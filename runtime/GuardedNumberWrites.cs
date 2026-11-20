@@ -22,6 +22,7 @@ sealed partial class OwnProperties
         }
         return tailOrder is SingleProperty single && key == single.Key ? BeginNumberWrite(ref single.Value) : null;
     }
+    internal static double ReadNumberWrite(object token) => ((NumberCell)token).Value;
     internal static void FinishNumberWrite(object token, double value)
     {
         var cell = (NumberCell)token;
@@ -54,5 +55,6 @@ public static partial class Js
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     public static object BeginNumberPropertyWrite(object receiver, string key) =>
         receiver is TsObject obj ? obj.TryBeginNumberPropertyWrite(key) : null;
+    public static double ReadNumberPropertyWrite(object token) => OwnProperties.ReadNumberWrite(token);
     public static void FinishNumberPropertyWrite(object token, double value) => OwnProperties.FinishNumberWrite(token, value);
 }

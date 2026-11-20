@@ -79,6 +79,7 @@ Runtime performance:
 | Numeric `any[]`, 1M iterations | 0.954 ms | 1.66 ms | 1.74x | — |
 | Typed-object loop, 500K iterations | 0.381 ms | 0.650 ms | 1.70x | — |
 | Write and sum a numeric property on `Object.create(null)`, 100K iterations | 0.610 ms | 1.02 ms | 1.67x | 1.43 ms (`Dictionary<string, object>`) |
+| Increment fifth numeric property of a parsed object, 100K times | 0.0699 ms | 0.1166 ms | 1.67x | 1.361 ms (dictionary), 0.261 ms (class) |
 | Parse 20 JSON arrays of 1K records with 16 numeric fields (3 processes) | 7.98 ms | 13.26 ms | 1.66x | 42.09 ms (dictionaries), 11.08 ms (read-only JsonDocument) |
 | Numeric class property increments, 2M updates | 1.418 ms | 2.342 ms | 1.65x | 1.415 ms |
 | `any` property loop, 350K iterations | 0.266 ms | 0.435 ms | 1.64x | — |
@@ -225,7 +226,6 @@ Runtime performance:
 | Retained class instances with number, string and boolean fields, 100K instances | 6.26 ms | 1.551 ms | 0.25x | 1.832 ms |
 | Attach 10K handlers to one pending promise and sum their results | 3.47 ms | 0.835 ms | 0.24x | 1.03 ms (queued Task continuations) |
 | map with source-array reads and sum, 10 passes over 10K integers from 0-255 | 1.20 ms | 0.276 ms | 0.23x | — |
-| Increment fifth numeric property of a parsed object, 100K times | 0.645 ms | 0.120 ms | 0.19x | 1.361 ms (dictionary), 0.258 ms (class) |
 | Construct and traverse 100K zero-argument class instances with a field initializer and method | 5.68 ms | 0.984 ms | 0.17x | 0.864 ms (class) |
 | Long meter units, 10K cached calls across German, French, Russian and British English | 51.31 ms | 8.94 ms | 0.17x | — |
 | Call a custom apply handler with an object and a one-number array, 100K calls | 0.612 ms | 0.0624 ms | 0.10x | 0.283 ms (`double[]`) |

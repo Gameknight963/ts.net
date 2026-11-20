@@ -16,7 +16,7 @@ guardedRecord.Set("value", 1d);
 var guardedToken = Js.BeginNumberPropertyWrite(guardedRecord, "value");
 if (guardedToken == null) throw new Exception("Ordinary numeric property did not pass its write guard");
 Js.FinishNumberPropertyWrite(guardedToken, 9);
-if (!Equals(guardedRecord.Get("value"), 9d)) throw new Exception("Guarded write leaked a cell or retained its old number box");
+if (Js.ReadNumberPropertyWrite(guardedToken) != 9d || !Equals(guardedRecord.Get("value"), 9d)) throw new Exception("Guarded write leaked a cell or retained its old number box");
 var guardedWarmup=System.Diagnostics.Stopwatch.StartNew();
 do {RewriteNumbers(guardedRecord,1000);} while(guardedWarmup.ElapsedMilliseconds<250);
 long guardedStart = GC.GetAllocatedBytesForCurrentThread();
