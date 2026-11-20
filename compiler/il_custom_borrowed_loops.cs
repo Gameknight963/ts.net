@@ -23,8 +23,10 @@ internal static partial class CompilerFunctions
             Node target = get_node(site.children, c);
             if (target.kind == NodeKind.Assert && get_type(target.type, c).kind == TypeKind.Any) target = get_node(target.left, c);
             if (target.kind != NodeKind.Name || target.symbol != functionSymbol) continue;
-            Node key = get_node(get_node(site.children, c).next, c);
-            if (key.kind != NodeKind.String || !is_text(get_token(key.token, c).text, apply ? "apply" : "call", c)) continue;
+            int keyEntry = get_node(site.children, c).next;
+            if (keyEntry == 0) continue;
+            Node key = get_node(keyEntry, c);
+            if (key.next == 0 || key.kind != NodeKind.String || !is_text(get_token(key.token, c).text, apply ? "apply" : "call", c)) continue;
             Node descriptor = get_node(key.next, c);
             if (descriptor.kind != NodeKind.Object || descriptor.next != 0) continue;
             int value = 0;
@@ -33,10 +35,12 @@ internal static partial class CompilerFunctions
             if (value == 0) continue;
             Node function = get_node(value, c);
             if (function.fourth != 0 || function.right != 0 || function.internal_continuation ||
-                function.left == 0 || get_type(function.type, c).kind != TypeKind.Number ||
+                function.left == 0 || function.children == 0 || get_type(function.type, c).kind != TypeKind.Number ||
                 b.function_contexts.at(function.symbol) != 0 || b.object_home_functions.Contains(function.symbol) ||
                 !b.function_class_types.TryGetValue(function.symbol, out int candidateType)) continue;
-            Node first = get_node(function.children, c), second = get_node(first.next, c);
+            Node first = get_node(function.children, c);
+            if (first.next == 0) continue;
+            Node second = get_node(first.next, c);
             bool plain(Node p) => p.kind == NodeKind.Variable && p.symbol != 0 && !p.constant &&
                 p.left == 0 && p.right == 0 && p.third == 0 && p.fourth == 0 && p.children == 0;
             if (!plain(first) || !plain(second) || second.next != 0) continue;
