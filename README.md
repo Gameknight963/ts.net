@@ -65,6 +65,7 @@ Runtime performance:
 | Call a numeric void method on a record with 16 numeric fields through a helper, 100K calls | 0.0675 ms | 0.2226 ms | 3.30x | 0.0675 ms (class) |
 | Call a numeric void class method through a helper, 100K calls | 0.0675 ms | 0.2222 ms | 3.29x | 0.0702 ms (class) |
 | Call a numeric void object-literal method through a helper, 100K calls | 0.0675 ms | 0.2222 ms | 3.29x | 0.0675 ms (class) |
+| Numeric indexOf on a map result, 1,000 searches through 10K integers | 2.5960 ms | 7.6440 ms | 2.94x | 4.7451 ms (`double[]`), 14.8626 ms (`object[]`) |
 | String includes, 1M searches | 11.19 ms | 28.84 ms | 2.58x | — |
 | Mixed array, 100K elements and 100 reversals | 3.07 ms | 7.70 ms | 2.51x | — |
 | Float64Array every/some/findIndex, 10 full scans each of 10K values | 1.091 ms | 2.711 ms | 2.49x | 0.314 ms (array methods) |
@@ -104,6 +105,7 @@ Runtime performance:
 | `==` on mixed values, 1M comparisons | 5.15 ms | 7.26 ms | 1.41x | — |
 | join, 20 joins of 10K integers from 0-99 | 1.64 ms | 2.23 ms | 1.36x | — |
 | map reading `source[(index + 1) & 8191]` and sum, 10 passes over 10K integers from 0-255 | 0.1726 ms | 0.2317 ms | 1.34x | 0.1743 ms (array loop) |
+| Search a map result and sum its 10K integers, 10 passes | 0.0932 ms | 0.1225 ms | 1.31x | 0.1194 ms (`double[]`), 0.1996 ms (`object[]`) |
 | Create and read 100K temporary class instances with default parameters | 0.0726 ms | 0.0939 ms | 1.29x | 0.313 ms (classes) |
 | Split 10K comma-separated strings, keep three parts, and sum lengths | 1.542 ms | 1.938 ms | 1.26x | 0.382 ms (`string[]`) |
 | Sum 100K local arrays of two numbers using index & 1 | 0.0702 ms | 0.0877 ms | 1.25x | — |

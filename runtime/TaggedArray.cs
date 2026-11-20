@@ -284,9 +284,12 @@ public sealed partial class TaggedArray : JsArray
     protected override JsArray SliceRange(uint start, uint count) => Materialize().Slice((double)start, (double)start + count);
     internal override double Search(object value, object fromIndex, bool includes)
     {
+        if (value is double number) return SearchNumber(number, fromIndex, includes);
+        if (Js.IsUndefined(value)) return SearchNumber(null, fromIndex, includes);
         uint count = Count;
         if (count == 0) return -1;
         uint start = SliceBound(fromIndex, count);
+        if (TryPackedNumbers(count) != null) return -1;
         return CanUseElementStorage && count == Count ? Materialize().Search(value, (double)start, includes)
             : Js.SearchArrayRange(this, value, count, start, includes);
     }
@@ -295,6 +298,20 @@ public sealed partial class TaggedArray : JsArray
         uint count = Count;
         if (count == 0) return -1;
         uint start = SliceBound(fromIndex, count);
+        // Coercing fromIndex can change the source. Validate storage afterward,
+        // retaining the length captured before coercion.
+        if (TryPackedNumbers(count) is { } packed)
+        {
+            if (!value.HasValue || start >= count) return -1;
+            double target = value.GetValueOrDefault();
+            if (double.IsNaN(target)) {
+                if (!includes) return -1;
+                for (int i = (int)start; i < (int)count; i++) if (double.IsNaN(packed[i])) return i;
+                return -1;
+            }
+            int found = NumberArray.FindNumber(packed, (int)start, (int)count, target);
+            return found < 0 ? -1 : start + (double)found;
+        }
         return CanUseElementStorage && count == Count ? Materialize().SearchNumber(value, (double)start, includes)
             : Js.SearchArrayRange(this, Js.BoxNumber(value), count, start, includes);
     }

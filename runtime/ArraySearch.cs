@@ -86,7 +86,7 @@ public sealed partial class NumberArray
             return Value.HasValue && (candidate == Value.Value || Includes && double.IsNaN(candidate) && double.IsNaN(Value.Value));
         }
     }
-    static int FindNumber(double[] data, int start, int end, double value)
+    internal static int FindNumber(double[] data, int start, int end, double value)
     {
         // The caller handles NaN separately. Ordinary floating-point equality
         // then matches both search methods, including +0 versus -0, while the
