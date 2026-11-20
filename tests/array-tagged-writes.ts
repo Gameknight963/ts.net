@@ -48,3 +48,27 @@ store(optional, undefined);
 console.log('undefined numeric write', optional[0], typeof optional[0] === 'number');
 store(optional, 14);
 console.log('defined numeric write', optional[0]);
+
+function fill(count:number):(number|string|undefined)[]{
+    const values:(number|string|undefined)[]=[];
+    for(let i=0;i<count;i++)values[i]=i%2===0?i:'text';
+    return values;
+}
+const appended=fill(64);appended[64]=64;appended[65]='plain';
+let appendSetterValue:any;
+Object.defineProperty(Array.prototype,'66',{configurable:true,set(value:any){appendSetterValue=value;}});
+try{appended[66]=66;console.log('append inherited setter',appendSetterValue,appended.length,Object.hasOwn(appended,'66'));}
+finally{delete (Array.prototype as any)[66];}
+appended[66]='restored';
+console.log('append restored',appended.length,appended[64],appended[65],appended[66]);
+const appendPrototype=Object.create(Array.prototype);
+Object.defineProperty(appendPrototype,'67',{configurable:true,set(value:any){appendSetterValue=value;}});
+Object.setPrototypeOf(appended,appendPrototype);appended[67]='custom';
+console.log('append custom prototype',appendSetterValue,appended.length,Object.hasOwn(appended,'67'));
+Object.setPrototypeOf(appended,Array.prototype);appended[67]=67;
+const undefinedNumber:number=undefined as any;appended[68]=undefinedNumber;appended[69]=-0;appended[70]=NaN;
+console.log('append special numbers',appended.length,Object.hasOwn(appended,'68'),appended[68]===undefined,Object.is(appended[69],-0),Number.isNaN(appended[70]));
+Object.defineProperty(appended,'length',{writable:false});
+try{appended[71]=71;}catch{console.log('append locked length',appended.length);}
+const stopped=fill(64);stopped[64]='grow';Object.preventExtensions(stopped);
+try{stopped[65]='blocked';}catch{console.log('append nonextensible',stopped.length,Object.hasOwn(stopped,'65'));}

@@ -150,6 +150,7 @@ Runtime performance:
 | String `charCodeAt(index)`, 1M calls | 2.27 ms | 1.66 ms | 0.73x | — |
 | Read varying keys through an `any` helper from a 64-field object, 100K reads | 2.04 ms | 1.49 ms | 0.73x | — |
 | `Object.keys` on 3 string fields plus a symbol, 100K calls and a key read | 1.403 ms | 1.026 ms | 0.73x | 6.434 ms (filtered dictionary) |
+| Mixed array, 100K elements and 5 traversals | 1.81 ms | 1.314 ms | 0.73x | 1.04 ms (`object[]`) |
 | Create, retain, and sum 100K two-number objects | 1.62 ms | 1.15 ms | 0.71x | 1.71 ms (`List<Point>`) |
 | Float64Array toSorted and traversal, 10 copies of 10K values | 11.56 ms | 8.06 ms | 0.70x | — |
 | Int32Array toSorted and traversal, 10 copies of 10K values | 5.74 ms | 4.03 ms | 0.70x | — |
@@ -198,7 +199,6 @@ Runtime performance:
 | Call `slice(5)` by name on an `any` six-character string, 100K calls | 0.0702 ms | 0.0276 ms | 0.39x | 0.389 ms (`Substring`), 0.0698 ms (span length) |
 | ReadableStream BYOB, read 1K one-byte chunks into a reused buffer | 4.46 ms | 1.71 ms | 0.38x | — |
 | Response text from 1K four-byte stream chunks | 0.916 ms | 0.343 ms | 0.37x | — |
-| Mixed array, 100K elements and 5 traversals | 3.19 ms | 1.15 ms | 0.36x | — |
 | Regional number formatting, 1K new formatters with one call each | 90.24 ms | 31.25 ms | 0.35x | — |
 | Numeric callback reading `arguments.length`, 100K calls | 1.26 ms | 0.435 ms | 0.35x | — |
 | Currency names, 10K cached calls across German, French, Russian and British English | 28.24 ms | 9.55 ms | 0.34x | — |

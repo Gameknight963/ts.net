@@ -188,6 +188,13 @@ public sealed partial class TaggedArray : JsArray
     }
     void SetNumberAtSlow(int index, double? value)
     {
+        if (value.HasValue && CanAppendReserved((uint)index))
+        {
+            tags[index] = 1;numbers[index] = value.Value;
+            if ((uint)index < (uint)references.Length) references[index] = null;
+            length++;
+            return;
+        }
         if (NeedsPrototypeSet((uint)index) && SetThroughPrototype((uint)index, Js.BoxNumber(value))) return;
         if (TryWriteDefinedNumber((uint)index, value)) return;
         if (!value.HasValue) { Write((uint)index, Js.Undefined);return; }
@@ -199,12 +206,21 @@ public sealed partial class TaggedArray : JsArray
     // The compiler uses this entry point only for statically nonnumeric values.
     public void SetReferenceAt(int index, object value)
     {
+        if (CanAppendReserved((uint)index))
+        {
+            EnsureReferences();tags[index] = 2;references[index] = value;length++;
+            return;
+        }
         if (SetThroughPrototype((uint)index, value)) return;
         if (TryWriteDefinedElement((uint)index, value)) return;
         if (!Prepare((uint)index)) { materialized.SetAt(index, value);return; }
         EnsureReferences();tags[index] = 2;references[index] = value;
         if ((uint)index >= length) length = (uint)index + 1;
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    bool CanAppendReserved(uint index) => index == length && materialized == null && index < (uint)tags.Length &&
+        !HasPropertyOverrides && IsExtensible && LengthWritable &&
+        ReferenceEquals(PropertyPrototype, Js.ArrayPrototype) && Js.ArraySlicePrototypesHaveNoIndices();
     protected override void Resize(uint count)
     {
         CheckLengthWritable();
