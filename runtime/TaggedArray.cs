@@ -148,6 +148,16 @@ public sealed partial class TaggedArray : JsArray
     {
         EnsureReferences(); return references[index] ??= numbers[index];
     }
+    internal object[] CopyPackedNumberBoxes(int count)
+    {
+        // The caller proves a packed numeric source and excludes user code.
+        // Keep cached boxes private; output writes must not change this cache.
+        if (count == 0) return Array.Empty<object>();
+        EnsureReferences();
+        var boxes = references.AsSpan(0, count);
+        for (int i = 0; i < boxes.Length; i++) boxes[i] ??= numbers[i];
+        return boxes.ToArray();
+    }
     JsArray Materialize()
     {
         if (materialized != null) return materialized;

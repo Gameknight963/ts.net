@@ -157,6 +157,7 @@ Runtime performance:
 | Object valueOf, 1M numeric conversions | 27.57 ms | 22.64 ms | 0.82x | — |
 | Serialize 1,000 records with 16 numeric fields 20 times, without a replacer | 6.748 ms | 5.471 ms | 0.81x | 11.84 ms (JsonElement) |
 | Call a callback with an object and a number, 100K calls | 0.0776 ms | 0.0621 ms | 0.80x | 0.0698 ms (delegate) |
+| Array.from of a map result, 20 copies of 10K numbers | 0.2124 ms | 0.1689 ms | 0.80x | 0.1459 ms (boxed array clone) |
 | Regional number formatting, 10K cached calls across four locales | 9.85 ms | 7.54 ms | 0.77x | — |
 | `== null` on nullable arrays, 1M comparisons | 1.51 ms | 1.15 ms | 0.76x | — |
 | String substring and first-character read, 1M calls | 14.27 ms | 10.75 ms | 0.75x | — |

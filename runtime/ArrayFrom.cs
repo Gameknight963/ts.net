@@ -38,6 +38,13 @@ public static partial class Js
                 return new JsArray(CopyPackedNumbers(numbers, packed, packedCount));
             }
         }
+        if (!mapping && intrinsic && (iteratorMethod == null || ReferenceEquals(iteratorMethod, ArrayMethods.Values) && HasIntrinsicSequenceNext(false)) &&
+            iterable is TaggedArray tagged && tagged.Length() <= Array.MaxLength)
+        {
+            int packedCount = (int)tagged.Length();
+            if (tagged.TryPackedNumbers(packedCount) != null)
+                return new JsArray(tagged.CopyPackedNumberBoxes(packedCount));
+        }
         object Map(object value, long index) => mapping ? CallMethod(mapper, thisArg, new object[] { value, (double)index }) : value;
         void Define(long index, object value)
         {
