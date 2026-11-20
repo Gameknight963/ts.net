@@ -36,3 +36,6 @@ console.log('ordinary numeric pair',missingPairSource);
 let effects=0;function touch(source:number[]):number {effects++;source[1]=9;return 1;}
 const changed=[1,2,3];console.log('called effect',changed.map((value,index,source)=>source[index]+touch(source)).join(','),effects);
 console.log("length read",[1,2,3].map((value,index,source)=>source.length+index).join(","));
+
+const dense=packed.map(same);console.log('dense result',Object.keys(dense).length,dense.length,dense[0],dense[1023]);
+dense[0]=999;console.log('independent source',packed[0]);

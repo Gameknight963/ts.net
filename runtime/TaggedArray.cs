@@ -30,10 +30,10 @@ public sealed partial class TaggedArray : JsArray
     }
     // Only for fresh intrinsic maps whose callback proof guarantees a number.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void StoreMappedDefinedNumber(int index, double value)
+    internal Span<double> PrepareMappedNumbers(int count)
     {
-        tags[index] = 1;
-        numbers[index] = value;
+        tags.AsSpan(0, count).Fill(1);
+        return numbers.AsSpan(0, count);
     }
     public void InitializeLiteralNumber(int index, double? value) => StoreMappedNumber(index, value);
     public void InitializeLiteralElement(int index, object value) => Write((uint)index, value);

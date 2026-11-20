@@ -72,6 +72,7 @@ Runtime performance:
 | Map 100K number/string/undefined values with a default parameter and sum | 0.801 ms | 1.65 ms | 2.06x | — |
 | Sum `codePointAt` over 100K UTF-16 positions with surrogate pairs | 0.0728 ms | 0.1483 ms | 2.04x | 0.0794 ms |
 | Alternate between two class methods through a helper, 100K calls | 0.0696 ms | 0.1406 ms | 2.02x | — |
+| map with source-array reads and sum, 10 passes over 10K integers from 0-255 | 0.1420 ms | 0.2822 ms | 1.99x | 0.1716 ms (array loop) |
 | String lastIndexOf, 1M searches | 10.07 ms | 19.54 ms | 1.94x | — |
 | Numeric callback reading `arguments.length`, 100K calls | 0.261 ms | 0.4974 ms | 1.91x | 0.261 ms (delegates) |
 | Gzip-compress 1 MiB of repeated ASCII A | 3.54 ms | 6.71 ms | 1.90x | — |
@@ -104,7 +105,6 @@ Runtime performance:
 | toSorted with numeric comparator and traversal, 10 copies of 10K integers | 10.31 ms | 12.78 ms | 1.24x | — |
 | Write and sum a numeric field on a function-constructed object, 100K iterations | 0.574 ms | 0.703 ms | 1.23x | 0.0702 ms (class) |
 | 100K numeric writes to a two-element mixed array, after reading its numeric element | 0.0282 ms | 0.0344 ms | 1.22x | 0.414 ms (`object[]`) |
-| map with source-array reads and sum, 10 passes over 10K integers from 0-255 | 0.2338 ms | 0.2812 ms | 1.20x | 0.1486 ms (array loop) |
 | Sum 1K values in a loop, awaiting each value | 0.0430 ms | 0.0491 ms | 1.14x | 0.0248 ms (queued) |
 | BigInt add/subtract loop, 100K iterations | 0.440 ms | 0.494 ms | 1.12x | 0.435 ms (`BigInteger`) |
 | 100K numeric writes to a four-element mapped array | 0.0378 ms | 0.0419 ms | 1.11x | 0.0377 ms (`double[]`) |

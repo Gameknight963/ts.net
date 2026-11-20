@@ -116,8 +116,10 @@ public static partial class Js
                 return numericMap;
             }
             if (kind == ArrayCallbackKind.Map && numericMap != null && stableNumbers != null && packedSourceResult) {
-                for (int index = 0; index < (int)length; index++)
-                    numericMap.StoreMappedDefinedNumber(index, callback.InvokePackedArrayNumberResult(stableNumbers[index], index));
+                var input = stableNumbers.AsSpan(0, (int)length);
+                var output = numericMap.PrepareMappedNumbers((int)length);
+                for (int index = 0; index < output.Length; index++)
+                    output[index] = callback.InvokePackedArrayNumberResult(input[index], index);
                 return numericMap;
             }
             bool testResult = kind is not ArrayCallbackKind.Map and not ArrayCallbackKind.ForEach;
