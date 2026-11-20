@@ -30,6 +30,13 @@ public static partial class Js
     }
     public static object GetFunctionCallProperty(object receiver) => receiver is JsFunction function
         ? function.GetCallProperty() : Get(receiver, "call");
+    // Used only after a generated sealed function-type guard. Never calls Get.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static object GetOwnFunctionMethod(object receiver, string name)
+    {
+        var function = (JsFunction)receiver;
+        return !function.TryOwnAccessor(name, out _) && function.TryReadOwnDataSlot(name, out var value) ? value : null;
+    }
     // Called only by generated function classes, which inherit ordinary property lookup.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static object ReadFunctionCallProperty(object receiver)

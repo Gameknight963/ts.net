@@ -136,6 +136,8 @@ Runtime performance:
 | Write and sum a numeric property on an ordinary constructor instance, 100K iterations | 0.0715 ms | 0.0650 ms | 0.91x | 1.83 ms (dictionary), 0.0715 ms (class field) |
 | Update a sealed class field and read its getter, 100K iterations | 0.0698 ms | 0.0629 ms | 0.90x | — |
 | Assign numbers or undefined and check the type, 1M iterations | 1.02 ms | 0.919 ms | 0.90x | — |
+| Call a custom apply handler with an object and a one-number array, 100K calls | 0.0686 ms | 0.0620 ms | 0.90x | 0.2872 ms (`double[]`) |
+| Call a custom call handler with an object and a number, 100K calls | 0.0702 ms | 0.0634 ms | 0.90x | 0.0679 ms (delegate) |
 | Serialize a 1 MiB ASCII string 10 times | 6.94 ms | 6.19 ms | 0.89x | — |
 | Local constructor parameter property and field read, 100K instances | 0.0698 ms | 0.0617 ms | 0.88x | — |
 | Class method through a helper, 100K calls | 0.0703 ms | 0.0619 ms | 0.88x | — |
@@ -228,8 +230,6 @@ Runtime performance:
 | map with source-array reads and sum, 10 passes over 10K integers from 0-255 | 1.20 ms | 0.276 ms | 0.23x | — |
 | Construct and traverse 100K zero-argument class instances with a field initializer and method | 5.68 ms | 0.984 ms | 0.17x | 0.864 ms (class) |
 | Long meter units, 10K cached calls across German, French, Russian and British English | 51.31 ms | 8.94 ms | 0.17x | — |
-| Call a custom apply handler with an object and a one-number array, 100K calls | 0.612 ms | 0.0624 ms | 0.10x | 0.283 ms (`double[]`) |
-| Call a custom call handler with an object and a number, 100K calls | 0.650 ms | 0.0651 ms | 0.10x | 0.0724 ms (delegate) |
 | Local year/hour reads, 1K daily timestamp changes on one Date, starting in 2020 | 0.759 ms | 0.0319 ms | 0.04x | — |
 | Local year/hour reads, 1K daily timestamp changes on one Date, starting in 20000 | 1.34 ms | 0.0317 ms | 0.02x | — |
 

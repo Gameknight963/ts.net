@@ -160,6 +160,8 @@ internal static partial class CompilerFunctions
         b.loop_getter_bodies[assignment.right] = new(method.Expression, fields, method.Parameter, counter);
         il_loop_code(entry, result, counter, bound, c, b);
         b.loop_getter_bodies.Remove(assignment.right); b.emit(0x38, done); b.mark(ordinary);
-        il_loop_code(entry, result, counter, bound, c, b); b.mark(done); return true;
+        if (!il_custom_borrowed_loop(entry, result, counter, bound, assignment.right, total.symbol, functionName.symbol,
+            functionType, receiverEntry, owner, ignored, ignoredType, callee.name, c, b)) il_loop_code(entry, result, counter, bound, c, b);
+        b.mark(done); return true;
     }
 }
