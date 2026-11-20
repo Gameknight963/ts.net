@@ -336,7 +336,9 @@ func (b *irBuilder) reflectionContainerValue(owner *ast.Node, names []string, se
 				}
 			}
 		case ast.KindCallExpression:
-			add(b.reflectionReturnedValue(n, visited, func(value *ast.Node, _ map[*ast.Node]bool) int { visit(value); return result }))
+			active := maps.Clone(seen)
+			maps.Copy(active, visited)
+			add(b.reflectionReturnedValue(n, active, func(value *ast.Node, _ map[*ast.Node]bool) int { visit(value); return result }))
 		case ast.KindConditionalExpression:
 			visit(n.AsConditionalExpression().WhenTrue)
 			visit(n.AsConditionalExpression().WhenFalse)
