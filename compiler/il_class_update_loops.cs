@@ -70,7 +70,9 @@ internal static partial class CompilerFunctions
         Node receiver = get_node(receiverEntry, c);
         if (name == 0 || receiver.kind != NodeKind.Name || receiver.symbol == 0 || receiver.symbol == counter ||
             b.global_fields.at(receiver.symbol) != 0 || b.capture_fields.at(receiver.symbol) != 0 ||
-            get_type(receiver.type, c).name == 0 || !il_numeric_class_eligible(receiver.type, c, b)) return false;
+            get_type(receiver.type, c).kind != TypeKind.Shape) return false;
+        bool literal = get_type(receiver.type, c).name == 0;
+        if (literal ? b.scalar_roots.at(receiver.symbol) != 0 : !il_numeric_class_eligible(receiver.type, c, b)) return false;
 
         int source = 0;
         for (int i = 1; i <= c.node_store.count(); i++) {
@@ -87,17 +89,21 @@ internal static partial class CompilerFunctions
                             if (is_text(get_node(descriptor, c).name, "get", c) || is_text(get_node(descriptor, c).name, "set", c)) return false;
                 }
             }
-            if (candidate.kind != NodeKind.ClassValue || candidate.fourth == 0 || get_node(candidate.fourth, c).type != receiver.type) continue;
+            if (literal) {
+                if (candidate.kind != NodeKind.Object || b.classes.at(candidate.type) == 0 || b.spread_types.at(candidate.type) != 0 ||
+                    !fits(candidate.type, receiver.type, c)) continue;
+            } else if (candidate.kind != NodeKind.ClassValue || candidate.fourth == 0 || get_node(candidate.fourth, c).type != receiver.type) continue;
             if (source != 0 || candidate.third != 0) return false;
             source = i;
         }
         if (source == 0) return false;
+        int owner = literal ? get_node(source, c).type : receiver.type;
         int functionSymbol = 0, fieldName = 0, operandCounter = 0;
         double operand = 0; bool subtract = false;
         for (int item = get_node(source, c).children; item != 0; item = get_node(item, c).next) {
             Node method = get_node(item, c);
             if (!same(method.name, name, c)) continue;
-            if (functionSymbol != 0 || method.constant || method.right != 0 || method.third != 0 || method.fourth != 0) return false;
+            if (functionSymbol != 0 || method.constant || method.right != 0 || method.third != 0 || method.fourth != 0 && (!literal || get_node(method.fourth, c).kind != NodeKind.Undefined)) return false;
             int functionEntry = scalar_field_function(method.left, c);
             if (functionEntry == 0) return false;
             Node function = get_node(functionEntry, c);
@@ -136,30 +142,54 @@ internal static partial class CompilerFunctions
             functionSymbol = function.symbol; fieldName = property.name;
         }
         if (functionSymbol == 0) return false;
-        var fields = b.numeric_class_members[receiver.type];
-        int fieldIndex = fields.FindIndex(field => same(get_field(field, c).name, fieldName, c) && get_type(get_field(field, c).type, c).kind == TypeKind.Number);
-        if (fieldIndex < 0) return false;
+        int fieldIndex = -1, literalField = 0, literalMethod = 0;
+        if (literal) {
+            literalField = field(owner, fieldName, c); literalMethod = field(owner, name, c);
+            if (literalField == 0 || literalMethod == 0 || get_field(literalField, c).optional || get_field(literalMethod, c).optional ||
+                get_type(get_field(literalField, c).type, c).kind != TypeKind.Number || b.field_token(literalField) == 0 || b.field_token(literalMethod) == 0 ||
+                il_dynamic_index_field(literalField, c) || il_dynamic_index_field(literalMethod, c) || b.field_storage(literalField, c) != -3) return false;
+        } else {
+            var fields = b.numeric_class_members[owner];
+            fieldIndex = fields.FindIndex(field => same(get_field(field, c).name, fieldName, c) && get_type(get_field(field, c).type, c).kind == TypeKind.Number);
+            if (fieldIndex < 0) return false;
+        }
         double initial = number(get_token(get_node(get_node(il_loop_binding(entry, c), c).left, c).token, c).text, c);
         Node limit = get_node(get_node(loop.right, c).right, c);
         if (limit.kind == NodeKind.Number && number(get_token(limit.token, c).text, c) <= initial + 31) return false;
-        int guard = il_class_update_guard(receiver.type, fieldIndex, b);
+        int guard = literal ? 0 : il_class_update_guard(owner, fieldIndex, b);
 
-        int fallback = b.label(), done = b.label(), instance = b.local(b.classes.at(receiver.type));
+        int fallback = b.label(), done = b.label(), instance = b.local(b.classes.at(owner));
         b.emit(0xfe0c, bound); b.plan.number(b.method, initial + 31); b.op(0xfe02); b.emit(0x39, fallback);
         if (helperSymbol != 0 && b.global_flags.at(helperSymbol) != 0) b.check_global(helperSymbol);
-        il_boxed(receiverEntry, c, b); b.emit(0x75, b.classes.at(receiver.type)); b.emit(0xfe0e, instance);
+        il_boxed(receiverEntry, c, b); b.emit(0x75, b.classes.at(owner)); b.emit(0xfe0e, instance);
         b.emit(0xfe0c, instance); b.emit(0x39, fallback);
-        b.emit(0xfe0c, instance); il_text(name, c, b); b.call(RuntimeMember.GetClassMethodData);
-        b.emit(0x75, b.function_class_types[functionSymbol]); b.emit(0x39, fallback);
-        b.emit(0xfe0c, instance); b.emit(0x28, guard); b.emit(0x39, fallback);
-        int value = b.local(-3), fieldToken = b.class_field_tokens[receiver.type][fieldIndex];
-        b.emit(0xfe0c, instance); b.emit(0x7b, fieldToken); b.emit(0xfe0e, value);
+        if (literal) {
+            b.emit(0xfe0c, instance); b.emit(0x28, b.plan.specialize(b.RuntimeToken(RuntimeMember.IsPlainDataRecord), b.classes.at(owner))); b.emit(0x39, fallback);
+            // Reading a lazy method value would allocate its function object.
+            // The private marker already proves which implementation it uses.
+            int selected = b.local(-5), accepted = b.label();
+            b.emit(0xfe0c, instance); b.emit(0x7b, b.field_token(literalMethod)); b.emit(0xfe0e, selected);
+            if (b.lazy_object_methods.TryGetValue(literalMethod, out var lazy) && lazy.Symbol == functionSymbol && lazy.Marker != 0) {
+                b.emit(0xfe0c, selected); b.emit(0x7e, lazy.Marker); b.op(0xfe01); b.emit(0x3a, accepted);
+            }
+            b.emit(0xfe0c, selected); b.emit(0x75, b.function_class_types[functionSymbol]); b.emit(0x39, fallback);
+            b.mark(accepted);
+        } else {
+            b.emit(0xfe0c, instance); il_text(name, c, b); b.call(RuntimeMember.GetClassMethodData);
+            b.emit(0x75, b.function_class_types[functionSymbol]); b.emit(0x39, fallback);
+        }
+        if (!literal) { b.emit(0xfe0c, instance); b.emit(0x28, guard); b.emit(0x39, fallback); }
+        int value = b.local(-3), fieldToken = literal ? 0 : b.class_field_tokens[owner][fieldIndex];
+        b.emit(0xfe0c, instance);
+        if (literal) { b.load_field(literalField, c); b.call(RuntimeMember.NumberValue); } else b.emit(0x7b, fieldToken);
+        b.emit(0xfe0e, value);
         b.loop_update_statements[statement] = (value, operand, subtract);
         if (operandCounter != 0) b.loop_update_counters[statement] = operandCounter;
         il_loop_code(entry, result, counter, bound, c, b);
         b.loop_update_statements.Remove(statement);
         b.loop_update_counters.Remove(statement);
-        b.emit(0xfe0c, instance); b.emit(0xfe0c, value); b.emit(0x7d, fieldToken);
+        b.emit(0xfe0c, instance); b.emit(0xfe0c, value);
+        if (literal) { b.call(RuntimeMember.WrapNumber); b.store_field(literalField, c); } else b.emit(0x7d, fieldToken);
         b.emit(0x38, done); b.mark(fallback);
         il_loop_code(entry, result, counter, bound, c, b); b.mark(done);
         return true;

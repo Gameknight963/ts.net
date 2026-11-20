@@ -60,7 +60,9 @@ Runtime performance:
 | Gzip-decompress 1,052 bytes into 1 MiB of repeated ASCII A | 1.19 ms | 4.38 ms | 3.68x | — |
 | Small integer bases and varying exponents, 1M iterations | 4.07 ms | 13.85 ms | 3.41x | — |
 | Sum `charCodeAt` over 100K ASCII characters | 0.0699 ms | 0.2366 ms | 3.38x | 0.0695 ms |
+| Call a numeric void method on a record with 16 numeric fields through a helper, 100K calls | 0.0675 ms | 0.2226 ms | 3.30x | 0.0675 ms (class) |
 | Call a numeric void class method through a helper, 100K calls | 0.0675 ms | 0.2222 ms | 3.29x | 0.0702 ms (class) |
+| Call a numeric void object-literal method through a helper, 100K calls | 0.0675 ms | 0.2222 ms | 3.29x | 0.0675 ms (class) |
 | Float64Array reduce, 10 sums of 10K values | 0.351 ms | 0.999 ms | 2.85x | 0.067 ms (Aggregate) |
 | String includes, 1M searches | 11.19 ms | 28.84 ms | 2.58x | — |
 | Mixed array, 100K elements and 100 reversals | 3.07 ms | 7.70 ms | 2.51x | — |
@@ -188,7 +190,6 @@ Runtime performance:
 | Read `arguments[0]`, 100K reads | 0.176 ms | 0.0949 ms | 0.54x | — |
 | Construct and run a chain of 10K handlers | 0.592 ms | 0.308 ms | 0.52x | 0.637 ms (queued Task continuations) |
 | ReadableStream tee, drain both branches of 1K numbers | 5.41 ms | 2.69 ms | 0.50x | — |
-| Call a numeric void method on a record with 16 numeric fields through a helper, 100K calls | 0.477 ms | 0.233 ms | 0.49x | 0.0711 ms (class) |
 | Pipe 1K numbers from a ReadableStream to a WritableStream | 2.06 ms | 0.998 ms | 0.48x | — |
 | Sum 1K values with an await in try and an increment in finally each iteration | 0.0994 ms | 0.0477 ms | 0.48x | 0.0266 ms (queued) |
 | Serialize 1,000 three-field records 20 times, without a replacer | 2.063 ms | 0.988 ms | 0.48x | 2.762 ms (`JsonSerializer`) |
@@ -199,7 +200,6 @@ Runtime performance:
 | Uint8Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0721 ms | 0.0312 ms | 0.43x | 0.0719 ms (byte[]) |
 | map and sum, 20 passes over 10K integers from 0-9999 | 1.01 ms | 0.413 ms | 0.41x | — |
 | from, 20 copies of 10K packed numbers | 0.427 ms | 0.173 ms | 0.41x | 1.11 ms (boxed values) |
-| Call a numeric void object-literal method through a helper, 100K calls | 0.571 ms | 0.231 ms | 0.40x | 0.0702 ms (class) |
 | Numeric string index and comparison, 1M reads | 4.86 ms | 1.93 ms | 0.40x | — |
 | Class getter returning `this.base * 2 + 1`, 100K reads | 0.0682 ms | 0.0274 ms | 0.40x | — |
 | Class numeric getter, 100K reads | 0.0702 ms | 0.0274 ms | 0.39x | — |
