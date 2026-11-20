@@ -172,6 +172,7 @@ Runtime performance:
 | Run 1K async calls with two awaits each, collect with all, and sum results | 0.228 ms | 0.158 ms | 0.69x | 0.105 ms (queued tasks) |
 | Sum five numeric fields from 10K parsed records typed as `any`, 20 passes | 0.510 ms | 0.352 ms | 0.69x | 0.211 ms (classes) |
 | ReadableStream, create and drain 1K numbers | 0.281 ms | 0.189 ms | 0.67x | — |
+| Parse ten JSON arrays of 10K integers from -5000 to 4999 | 1.3086 ms | 0.8663 ms | 0.66x | 4.2292 ms (`JsonSerializer`) |
 | Numeric getter on an Object.create object, 100K reads | 1.95 ms | 1.27 ms | 0.65x | — |
 | Construct and traverse 100K class instances whose constructor calls a helper | 2.07 ms | 1.32 ms | 0.64x | 1.18 ms (class) |
 | String `codePointAt(index)`, 1M calls | 3.00 ms | 1.90 ms | 0.63x | — |
@@ -190,7 +191,6 @@ Runtime performance:
 | Sum 100K values in a loop, awaiting only on the final iteration | 0.717 ms | 0.415 ms | 0.58x | — |
 | Read varying string keys through an `any` helper from a Float64Array, 100K reads | 1.23 ms | 0.713 ms | 0.58x | — |
 | Create a Map, insert and read 10K entries, then delete half | 1.184 ms | 0.658 ms | 0.56x | 0.395 ms (`Dictionary`) |
-| Parse ten JSON arrays of 10K integers from -5000 to 4999 | 1.587 ms | 0.866 ms | 0.55x | 4.25 ms (`JsonSerializer`) |
 | Read `arguments[0]`, 100K reads | 0.176 ms | 0.0949 ms | 0.54x | — |
 | Construct and run a chain of 10K handlers | 0.592 ms | 0.308 ms | 0.52x | 0.637 ms (queued Task continuations) |
 | ReadableStream tee, drain both branches of 1K numbers | 5.41 ms | 2.69 ms | 0.50x | — |

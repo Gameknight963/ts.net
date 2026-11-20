@@ -65,21 +65,37 @@ public static partial class Js
             "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f" +
             "\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\"\\");
         static readonly SearchValues<char> NumericArrayCharacters = SearchValues.Create("0123456789-+.eE, \t\r\n");
-        void ReserveNumericArray(TaggedArray array)
+        int NumericArrayLength()
         {
             // A bounded vector scan recognizes flat numeric candidates. The
             // normal parser still validates every token and separator.
             var remaining = text.AsSpan(position, Math.Min(text.Length - position, 1 << 20));
             int end = remaining.IndexOfAnyExcept(NumericArrayCharacters);
-            if (end < 1024 || remaining[end] != ']') return;
+            if (end < 1024 || remaining[end] != ']') return 0;
             int count = remaining[..end].Count(',') + 1;
-            if (count is >= 128 and <= 65536) array.ReserveCapacity(count);
+            return count is >= 128 and <= 65536 ? count : 0;
+        }
+        TaggedArray ReadNumericArray(int count)
+        {
+            // No source code observes this array until every number and separator
+            // has been validated. Its exact numeric layout can be initialized once.
+            var array = new TaggedArray(count);
+            array.ReserveCapacity(count);
+            var numbers = array.PrepareMappedNumbers(count);
+            for (int i = 0; i < numbers.Length; i++)
+            {
+                if (i != 0) { Expect(','); Space(); }
+                numbers[i] = ReadNumber(); Space();
+            }
+            Expect(']');
+            return array;
         }
         int position;
         JsonRecordShape recordShape;
         bool recordShapeAttempted;
         readonly Stack<JsonParseFrame> frames = new();
         Exception Invalid() => MakeThrown(new JsCaughtError("SyntaxError", "Invalid JSON at position " + position.ToString(CultureInfo.InvariantCulture)));
+        Exception Invalid(int at) { position = at; return Invalid(); }
         void Space() { while (position < text.Length && text[position] is ' ' or '\t' or '\r' or '\n') position++; }
         bool Consume(char ch) { if (position < text.Length && text[position] == ch) { position++; return true; } return false; }
         void Expect(char ch) { if (!Consume(ch)) throw Invalid(); }
@@ -122,31 +138,40 @@ public static partial class Js
         }
         double ReadNumber()
         {
-            int start = position;
-            bool negative = Consume('-');
-            int digitsStart = position;
+            string source = text;
+            int length = source.Length, cursor = position, start = cursor;
+            bool negative = cursor < length && source[cursor] == '-';
+            if (negative) cursor++;
+            int digitsStart = cursor;
             ulong integer = 0;
-            if (!Consume('0')) {
-                if (position == text.Length || text[position] is < '1' or > '9') throw Invalid();
-                while (position < text.Length && char.IsAsciiDigit(text[position])) {
-                    integer = unchecked(integer * 10 + (uint)(text[position] - '0'));
-                    position++;
+            if (cursor < length && source[cursor] == '0') cursor++;
+            else {
+                if (cursor == length || source[cursor] is < '1' or > '9') throw Invalid(cursor);
+                while (cursor < length && char.IsAsciiDigit(source[cursor])) {
+                    integer = unchecked(integer * 10 + (uint)(source[cursor] - '0'));
+                    cursor++;
                 }
             }
-            int integerEnd = position;
-            if (Consume('.')) { int digits = position; while (position < text.Length && char.IsAsciiDigit(text[position])) position++; if (digits == position) throw Invalid(); }
-            if (position < text.Length && text[position] is 'e' or 'E')
-            {
-                position++; if (position < text.Length && text[position] is '+' or '-') position++;
-                int digits = position; while (position < text.Length && char.IsAsciiDigit(text[position])) position++; if (digits == position) throw Invalid();
+            int integerEnd = cursor;
+            if (cursor < length && source[cursor] == '.') {
+                cursor++; int digits = cursor;
+                while (cursor < length && char.IsAsciiDigit(source[cursor])) cursor++;
+                if (digits == cursor) throw Invalid(cursor);
             }
+            if (cursor < length && source[cursor] is 'e' or 'E')
+            {
+                cursor++; if (cursor < length && source[cursor] is '+' or '-') cursor++;
+                int digits = cursor; while (cursor < length && char.IsAsciiDigit(source[cursor])) cursor++;
+                if (digits == cursor) throw Invalid(cursor);
+            }
+            position = cursor;
             double number;
             // Every integer with at most 15 decimal digits is exactly
             // representable as a double. Longer tokens use the full parser,
             // even if the unchecked accumulator wrapped while scanning.
-            if (position == integerEnd && integerEnd - digitsStart <= 15)
+            if (cursor == integerEnd && integerEnd - digitsStart <= 15)
                 number = negative ? -(double)integer : integer;
-            else if (!double.TryParse(text.AsSpan(start, position - start), NumberStyles.Float, CultureInfo.InvariantCulture, out number)) throw Invalid();
+            else if (!double.TryParse(source.AsSpan(start, cursor - start), NumberStyles.Float, CultureInfo.InvariantCulture, out number)) throw Invalid();
             return number;
         }
         bool TryReadRecordReference(out object value)
@@ -252,8 +277,8 @@ public static partial class Js
                 if (ch == '[' && !remember) Space();
                 bool packed = ch == '[' && !remember && position < text.Length &&
                     (text[position] == '-' || char.IsAsciiDigit(text[position]));
+                if (packed && NumericArrayLength() is > 0 and var count) return ReadNumericArray(count);
                 value = ch == '{' ? new JsDynamicObject() : packed ? new TaggedArray(0) : new JsArray(0);
-                if (packed) ReserveNumericArray((TaggedArray)value);
                 if (remember) record = new JsonValue(value, start) { Children = new(StringComparer.Ordinal) };
                 frames.Push(new(value, record, frames.Count == 0 ? null : frames.Peek().Keys)); return value;
             }
