@@ -1158,6 +1158,7 @@ internal static partial class CompilerFunctions
             for (int i = 0; i < text_size(location.file, c); i++) file.push(text_byte(location.file, i, c));
             b.plan.source_point(b.method, file.view(), location.line, Math.Clamp(location.column, 1, 65534));
         }
+        if (b.property_loop_statements.TryGetValue(entry, out var propertyStatement)) { propertyStatement(); return; }
         if (b.loop_update_statements.TryGetValue(entry, out var update)) {
             b.emit(0xfe0c, update.Slot); b.plan.number(b.method, update.Operand);
             b.op(update.Subtract ? 0x59 : 0x58); b.emit(0xfe0e, update.Slot);
