@@ -106,6 +106,19 @@ internal sealed class JsArguments : JsDynamicObject
 
 public static partial class Js
 {
+    sealed class ArgumentsCount(int value)
+    {
+        internal readonly int Value = value;
+    }
+    static class ArgumentCounts
+    {
+        internal static readonly object[] Receivers = [new ArgumentsCount(0), new ArgumentsCount(1), new ArgumentsCount(2)];
+    }
+    // Emitted only when the receiver cannot escape and arguments is read solely
+    // through its length. Generic calls can still pass a real arguments receiver.
+    public static object ArgumentsForCount(int count) => ArgumentCounts.Receivers[count];
+    public static double? CountedArgumentsLength(object receiver) => receiver is ArgumentsCount count
+        ? count.Value : ((JsArgumentsReceiver)receiver).Length;
     internal static string ArgumentsIteratorKey => PropertyKey(IteratorSymbol);
     public static object Arguments(object receiver) => ((JsArgumentsReceiver)receiver).Arguments;
     public static double? ArgumentsLength(object receiver) => ((JsArgumentsReceiver)receiver).Length;

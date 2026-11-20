@@ -834,7 +834,13 @@ internal static partial class CompilerFunctions
             }
             if (receiver.kind == NodeKind.Arguments && is_text(n.name, text_length, c) && get_type(n.type, c).kind == TypeKind.Number)
             {
-                il_boxed(receiver.left, c, b); b.call(RuntimeMember.ArgumentsLength); return;
+                il_boxed(receiver.left, c, b);
+                if (b.counted_argument_receivers.Contains(get_node(receiver.left, c).symbol))
+                {
+                    il_arguments_count_runtime(b); b.emit(0x28, b.counted_arguments_length);
+                }
+                else b.call(RuntimeMember.ArgumentsLength);
+                return;
             }
             if (is_text(n.name, text_length, c) && receiver.kind == NodeKind.Call &&
                 get_node(receiver.left, c).kind == NodeKind.ObjectKeysFunction && !il_call_has_spread(n.left, c))

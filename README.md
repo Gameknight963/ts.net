@@ -70,6 +70,7 @@ Runtime performance:
 | Sum `codePointAt` over 100K UTF-16 positions with surrogate pairs | 0.0728 ms | 0.1483 ms | 2.04x | 0.0794 ms |
 | Alternate between two class methods through a helper, 100K calls | 0.0696 ms | 0.1406 ms | 2.02x | — |
 | String lastIndexOf, 1M searches | 10.07 ms | 19.54 ms | 1.94x | — |
+| Numeric callback reading `arguments.length`, 100K calls | 0.261 ms | 0.4974 ms | 1.91x | 0.261 ms (delegates) |
 | Gzip-compress 1 MiB of repeated ASCII A | 3.54 ms | 6.71 ms | 1.90x | — |
 | Numeric array, 100K elements and 100 reversals | 4.37 ms | 7.87 ms | 1.80x | — |
 | Local function, 2M direct calls | 0.461 ms | 0.825 ms | 1.79x | — |
@@ -200,7 +201,6 @@ Runtime performance:
 | ReadableStream BYOB, read 1K one-byte chunks into a reused buffer | 4.46 ms | 1.71 ms | 0.38x | — |
 | Response text from 1K four-byte stream chunks | 0.916 ms | 0.343 ms | 0.37x | — |
 | Regional number formatting, 1K new formatters with one call each | 90.24 ms | 31.25 ms | 0.35x | — |
-| Numeric callback reading `arguments.length`, 100K calls | 1.26 ms | 0.435 ms | 0.35x | — |
 | Currency names, 10K cached calls across German, French, Russian and British English | 28.24 ms | 9.55 ms | 0.34x | — |
 | Reduce 10K number/string values to a numeric sum, 20 passes | 0.526 ms | 0.179 ms | 0.34x | 0.184 ms (`Aggregate`) |
 | Cached compact number formatters, 10K calls across four locales | 39.01 ms | 13.04 ms | 0.33x | — |

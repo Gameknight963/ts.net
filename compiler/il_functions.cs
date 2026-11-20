@@ -312,6 +312,7 @@ internal static partial class CompilerFunctions
         int value_count = b.function_values_needed.at(symbol) != 0 ? il_numeric_value_function(symbol, c) : -1;
         bool value_pair = value_count == 2;
         int receiver_count = il_numeric_receiver_function(symbol, c);
+        if (receiver_count < 0) receiver_count = il_counted_arguments_function(symbol, c, b);
         int receiver_arguments = il_class_receiver_arguments(symbol, c, b);
         int constructor_parameter = il_constructor_parameter(symbol, c);
         bool zero_constructor = b.function_values_needed.at(symbol) != 0 && il_zero_constructor(symbol, c);
