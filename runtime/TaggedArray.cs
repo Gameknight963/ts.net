@@ -28,6 +28,13 @@ public sealed partial class TaggedArray : JsArray
         tags[index] = value.HasValue ? (byte)1 : (byte)2;
         numbers[index] = value.GetValueOrDefault();
     }
+    // Only for fresh intrinsic maps whose callback proof guarantees a number.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void StoreMappedDefinedNumber(int index, double value)
+    {
+        tags[index] = 1;
+        numbers[index] = value;
+    }
     public void InitializeLiteralNumber(int index, double? value) => StoreMappedNumber(index, value);
     public void InitializeLiteralElement(int index, object value) => Write((uint)index, value);
     // Parsing and filtering fill a fresh, unexposed array. Like literal initialization,

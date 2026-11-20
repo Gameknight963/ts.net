@@ -104,6 +104,7 @@ Runtime performance:
 | toSorted with numeric comparator and traversal, 10 copies of 10K integers | 10.31 ms | 12.78 ms | 1.24x | — |
 | Write and sum a numeric field on a function-constructed object, 100K iterations | 0.574 ms | 0.703 ms | 1.23x | 0.0702 ms (class) |
 | 100K numeric writes to a two-element mixed array, after reading its numeric element | 0.0282 ms | 0.0344 ms | 1.22x | 0.414 ms (`object[]`) |
+| map with source-array reads and sum, 10 passes over 10K integers from 0-255 | 0.2338 ms | 0.2812 ms | 1.20x | 0.1486 ms (array loop) |
 | Sum 1K values in a loop, awaiting each value | 0.0430 ms | 0.0491 ms | 1.14x | 0.0248 ms (queued) |
 | BigInt add/subtract loop, 100K iterations | 0.440 ms | 0.494 ms | 1.12x | 0.435 ms (`BigInteger`) |
 | 100K numeric writes to a four-element mapped array | 0.0378 ms | 0.0419 ms | 1.11x | 0.0377 ms (`double[]`) |
@@ -227,7 +228,6 @@ Runtime performance:
 | Sum 1K values from a generator | 0.0461 ms | 0.0115 ms | 0.25x | — |
 | Retained class instances with number, string and boolean fields, 100K instances | 6.26 ms | 1.551 ms | 0.25x | 1.832 ms |
 | Attach 10K handlers to one pending promise and sum their results | 3.47 ms | 0.835 ms | 0.24x | 1.03 ms (queued Task continuations) |
-| map with source-array reads and sum, 10 passes over 10K integers from 0-255 | 1.20 ms | 0.276 ms | 0.23x | — |
 | Construct and traverse 100K zero-argument class instances with a field initializer and method | 5.68 ms | 0.984 ms | 0.17x | 0.864 ms (class) |
 | Long meter units, 10K cached calls across German, French, Russian and British English | 51.31 ms | 8.94 ms | 0.17x | — |
 | Local year/hour reads, 1K daily timestamp changes on one Date, starting in 2020 | 0.759 ms | 0.0319 ms | 0.04x | — |

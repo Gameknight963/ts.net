@@ -486,6 +486,7 @@ internal static partial class CompilerFunctions
         }
         if (callback >= 0 || source_callback)
         {
+            if (source_callback) il_packed_source_callback(symbol, type, c, b);
             if (callback >= 0 && il_pure_numeric_callback(symbol, c, b)) {
                 b.begin(b.plan.method0(5, type, 0xc6, -2, "HasPureNumericBody"));
                 b.emit(0x20, 1); b.op(0x2a);

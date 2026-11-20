@@ -164,6 +164,10 @@ public partial class JsFunction : JsDescriptorObject
     // callbacks advertise a separate calling convention.
     public virtual bool SupportsArrayNumberSource() => false;
     public virtual bool SupportsArrayNumberResult() => false;
+    // Only call after guarding a stable packed source: source[index] equals value.
+    public virtual bool SupportsPackedArrayNumberResult() => false;
+    public virtual double InvokePackedArrayNumberResult(double value, double index) =>
+        throw new InvalidOperationException("Callback does not support packed source arrays");
     public virtual double? InvokeArrayNumberResult(object receiver, double first, double second, object source) =>
         Js.Cast<double?>(InvokeArrayNumber(receiver, first, second, source), "Array callback result is not a number");
 }

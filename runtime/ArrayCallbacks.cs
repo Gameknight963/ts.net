@@ -86,6 +86,7 @@ public static partial class Js
             bool numericCallback = callback.SupportsArrayNumber() || callback.SupportsArrayNumberSource();
             bool numericResult = numericCallback && callback.SupportsNumberResult();
             bool sourceNumberResult = numericCallback && callback.SupportsArrayNumberResult();
+            bool packedSourceResult = numericCallback && callback.SupportsPackedArrayNumberResult();
             bool unboxedResult = numericResult || sourceNumberResult;
             TsObject result = null;
             Span<object> mapSlots = default;
@@ -101,7 +102,7 @@ public static partial class Js
             TaggedArray numericFilter = kind == ArrayCallbackKind.Filter && privateResult ? result as TaggedArray : null;
             // Species construction runs first because it can execute user code.
             // Only proved arithmetic callbacks keep this guarded buffer stable.
-            double[] stableNumbers = numericCallback && callback.HasPureNumericBody() ? source switch {
+            double[] stableNumbers = numericCallback && (callback.HasPureNumericBody() || packedSourceResult) ? source switch {
                 NumberArray numbers when !numbers.HasIndexedAccessors => numbers.TryPacked(length),
                 TaggedArray tagged => tagged.TryPackedNumbers(length),
                 _ => null
@@ -112,6 +113,11 @@ public static partial class Js
                 // both buffers. The fresh result cannot escape during these calls.
                 for (int index = 0; index < (int)length; index++)
                     numericMap.StoreMappedNumber(index, callback.InvokeNumber2(stableNumbers[index], index));
+                return numericMap;
+            }
+            if (kind == ArrayCallbackKind.Map && numericMap != null && stableNumbers != null && packedSourceResult) {
+                for (int index = 0; index < (int)length; index++)
+                    numericMap.StoreMappedDefinedNumber(index, callback.InvokePackedArrayNumberResult(stableNumbers[index], index));
                 return numericMap;
             }
             bool testResult = kind is not ArrayCallbackKind.Map and not ArrayCallbackKind.ForEach;
