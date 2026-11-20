@@ -49,6 +49,7 @@ Runtime performance:
 | copyWithin, 1K copies of 5K entries in a 10K packed array | 1 ms | 269 ms | 321x | — |
 | Positive decimal ranges, 10K cached calls across four locales | 10.81 ms | 578.08 ms | 53.48x | — |
 | map with a getter at index 1 and sum, 10 passes over 10K integers from 0-255 | 0.7382 ms | 10.6859 ms | 14.48x | 0.5895 ms (dictionary indexer) |
+| Float64Array reduce, 10 sums of 10K values | 0.0938 ms | 1.0139 ms | 10.81x | 0.0702 ms (array loop) |
 | Local object spread, 100K two-field copies | 0.095 ms | 1.02 ms | 10.77x | — |
 | `Object.keys(value).length`, 100K calls | 0.095 ms | 0.953 ms | 10.05x | — |
 | Digital durations, 10K cached calls across four locales | 51.09 ms | 506.65 ms | 9.92x | — |
@@ -64,7 +65,6 @@ Runtime performance:
 | Call a numeric void method on a record with 16 numeric fields through a helper, 100K calls | 0.0675 ms | 0.2226 ms | 3.30x | 0.0675 ms (class) |
 | Call a numeric void class method through a helper, 100K calls | 0.0675 ms | 0.2222 ms | 3.29x | 0.0702 ms (class) |
 | Call a numeric void object-literal method through a helper, 100K calls | 0.0675 ms | 0.2222 ms | 3.29x | 0.0675 ms (class) |
-| Float64Array reduce, 10 sums of 10K values | 0.351 ms | 0.999 ms | 2.85x | 0.067 ms (Aggregate) |
 | String includes, 1M searches | 11.19 ms | 28.84 ms | 2.58x | — |
 | Mixed array, 100K elements and 100 reversals | 3.07 ms | 7.70 ms | 2.51x | — |
 | Float64Array every/some/findIndex, 10 full scans each of 10K values | 1.091 ms | 2.711 ms | 2.49x | 0.314 ms (array methods) |

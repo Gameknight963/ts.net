@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 public static partial class Js
 {
@@ -70,6 +71,19 @@ public static partial class Js
     {
         bool backwards = TKind.Value == ArrayCallbackKind.ReduceRight;
         double? accumulator = initial as double?;
+        // Fixed Float64 views keep their storage and layout throughout the loop.
+        // Callbacks can still detach the buffer, so check before each read.
+        if (array.Kind == "Float64" && !array.Buffer.Resizable && !array.Buffer.Detached)
+        {
+            var values = MemoryMarshal.Cast<byte, double>(array.Buffer.Bytes.AsSpan(array.Offset, length * sizeof(double)));
+            for (int index = backwards ? length - 1 : 0; index >= 0 && index < length; index += backwards ? -1 : 1)
+            {
+                double? value = array.Buffer.Detached ? null : values[index];
+                if (!initialized) { accumulator = value; initialized = true; }
+                else accumulator = callback.InvokeNumber2(accumulator, value);
+            }
+            return BoxNumber(accumulator);
+        }
         for (int index = backwards ? length - 1 : 0; index >= 0 && index < length; index += backwards ? -1 : 1)
         {
             double? value = array.ReadCallbackNumber(index);
