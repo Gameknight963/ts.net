@@ -3,6 +3,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class IlBackend
 {
     internal readonly Dictionary<int, (int Slot, double Operand, bool Subtract)> loop_update_statements = [];
+    internal readonly Dictionary<int, int> loop_update_counters = [];
     internal readonly Dictionary<(int Type, int Index), int> loop_update_guards = [];
 }
 
@@ -32,18 +33,24 @@ internal static partial class CompilerFunctions
         if (expression.kind != NodeKind.Expression || expression.next != 0 || expression.left == 0) return false;
         Node call = get_node(expression.left, c);
         if (call.kind != NodeKind.Call) return false;
-        int receiverEntry = 0, name = 0, helperSymbol = 0;
+        int receiverEntry = 0, name = 0, helperSymbol = 0, argumentEntry = 0;
+        bool counterArgument(int id) => id != 0 && get_node(id, c).kind == NodeKind.Name &&
+            get_node(id, c).symbol == counter && get_node(id, c).next == 0;
         Node member = get_node(call.left, c);
-        if (member.kind == NodeKind.Property && member.fourth == 0 && call.children == 0) {
-            receiverEntry = member.left; name = member.name;
+        if (member.kind == NodeKind.Property && member.fourth == 0 && (call.children == 0 || counterArgument(call.children))) {
+            receiverEntry = member.left; name = member.name; argumentEntry = call.children;
         } else {
             helperSymbol = il_direct_function(call.left, c, b);
             if (helperSymbol == 0 || member.kind != NodeKind.Name || member.symbol != helperSymbol ||
-                b.function_contexts.at(helperSymbol) != 0 || call.children == 0 || get_node(call.children, c).next != 0) return false;
+                b.function_contexts.at(helperSymbol) != 0 || call.children == 0 ||
+                get_node(call.children, c).next != 0 && !counterArgument(get_node(call.children, c).next)) return false;
             Node helper = get_node(get_symbol(helperSymbol, c).function, c);
             if (helper.fourth != 0 || helper.right != 0 || helper.constant || helper.children == 0 || helper.left == 0) return false;
             Node parameter = get_node(helper.children, c);
-            if (!ordinary(parameter) || parameter.next != 0 ||
+            Node helperArgument = parameter.next == 0 ? default : get_node(parameter.next, c);
+            bool hasArgument = get_node(call.children, c).next != 0;
+            if (!ordinary(parameter) ||
+                (hasArgument ? !ordinary(helperArgument) || helperArgument.next != 0 || get_type(helperArgument.type, c).kind != TypeKind.Number : parameter.next != 0) ||
                 parameter.type != get_node(call.children, c).type && get_type(parameter.type, c).kind != TypeKind.Any) return false;
             Node body = get_node(helper.left, c);
             int forwardedEntry = body.kind == NodeKind.Block ? body.children : helper.left;
@@ -51,12 +58,14 @@ internal static partial class CompilerFunctions
             Node forwarded = get_node(forwardedEntry, c);
             if (forwarded.next != 0 || forwarded.left == 0 || forwarded.kind is not (NodeKind.Expression or NodeKind.Return)) return false;
             Node invocation = get_node(forwarded.left, c);
-            if (invocation.kind != NodeKind.Call || invocation.children != 0) return false;
+            if (invocation.kind != NodeKind.Call) return false;
+            Node forwardedArgument = invocation.children == 0 ? default : get_node(invocation.children, c);
+            if (hasArgument ? forwardedArgument.kind != NodeKind.Name || forwardedArgument.symbol != helperArgument.symbol || forwardedArgument.next != 0 : invocation.children != 0) return false;
             member = get_node(invocation.left, c);
             if (member.kind != NodeKind.Property || member.fourth != 0) return false;
             Node target = get_node(member.left, c);
             if (target.kind != NodeKind.Name || target.symbol != parameter.symbol) return false;
-            receiverEntry = call.children; name = member.name;
+            receiverEntry = call.children; name = member.name; argumentEntry = get_node(call.children, c).next;
         }
         Node receiver = get_node(receiverEntry, c);
         if (name == 0 || receiver.kind != NodeKind.Name || receiver.symbol == 0 || receiver.symbol == counter ||
@@ -66,12 +75,24 @@ internal static partial class CompilerFunctions
         int source = 0;
         for (int i = 1; i <= c.node_store.count(); i++) {
             Node candidate = get_node(i, c);
+            // An explicitly installed accessor cannot use the field guard.
+            // Avoid growing the fallback loop for this known dynamic case.
+            if (candidate.kind == NodeKind.Call && candidate.children != 0 &&
+                get_node(candidate.left, c).kind == NodeKind.Property && is_text(get_node(candidate.left, c).name, "defineProperty", c)) {
+                Node target = get_node(candidate.children, c);
+                if (target.kind == NodeKind.Name && target.symbol == receiver.symbol && target.next != 0) {
+                    Node key = get_node(target.next, c);
+                    if (key.next != 0 && get_node(key.next, c).kind == NodeKind.Object)
+                        for (int descriptor = get_node(key.next, c).children; descriptor != 0; descriptor = get_node(descriptor, c).next)
+                            if (is_text(get_node(descriptor, c).name, "get", c) || is_text(get_node(descriptor, c).name, "set", c)) return false;
+                }
+            }
             if (candidate.kind != NodeKind.ClassValue || candidate.fourth == 0 || get_node(candidate.fourth, c).type != receiver.type) continue;
             if (source != 0 || candidate.third != 0) return false;
             source = i;
         }
         if (source == 0) return false;
-        int functionSymbol = 0, fieldName = 0;
+        int functionSymbol = 0, fieldName = 0, operandCounter = 0;
         double operand = 0; bool subtract = false;
         for (int item = get_node(source, c).children; item != 0; item = get_node(item, c).next) {
             Node method = get_node(item, c);
@@ -84,7 +105,9 @@ internal static partial class CompilerFunctions
                 b.function_contexts.at(function.symbol) != 0 || b.object_home_functions.Contains(function.symbol) ||
                 !b.function_class_types.ContainsKey(function.symbol)) return false;
             Node self = get_node(function.fourth, c);
-            if (!ordinary(self) || self.next != 0 || self.name != 0) return false;
+            Node numericArgument = self.next == 0 ? default : get_node(self.next, c);
+            if (!ordinary(self) || self.name != 0 ||
+                (argumentEntry != 0 ? !ordinary(numericArgument) || numericArgument.next != 0 || get_type(numericArgument.type, c).kind != TypeKind.Number : self.next != 0)) return false;
             Node body = get_node(function.left, c);
             int actionEntry = body.kind == NodeKind.Block ? body.children : function.left;
             if (actionEntry == 0) return false;
@@ -101,10 +124,13 @@ internal static partial class CompilerFunctions
             if (update.kind == NodeKind.Update) {
                 if (!is_text(operation, text_increment, c) && !is_text(operation, text_decrement, c)) return false;
                 operand = 1; subtract = is_text(operation, text_decrement, c);
-            } else if (update.kind != NodeKind.Assign || get_node(update.right, c).kind != NodeKind.Number ||
+            } else if (update.kind != NodeKind.Assign ||
+                (get_node(update.right, c).kind != NodeKind.Number && !(argumentEntry != 0 &&
+                    get_node(update.right, c).kind == NodeKind.Name && get_node(update.right, c).symbol == numericArgument.symbol)) ||
                 !is_text(operation, text_add_assign, c) && !is_text(operation, text_subtract_assign, c)) return false;
             else {
-                operand = number(get_token(get_node(update.right, c).token, c).text, c);
+                if (get_node(update.right, c).kind == NodeKind.Name) operandCounter = counter;
+                else operand = number(get_token(get_node(update.right, c).token, c).text, c);
                 subtract = is_text(operation, text_subtract_assign, c);
             }
             functionSymbol = function.symbol; fieldName = property.name;
@@ -129,8 +155,10 @@ internal static partial class CompilerFunctions
         int value = b.local(-3), fieldToken = b.class_field_tokens[receiver.type][fieldIndex];
         b.emit(0xfe0c, instance); b.emit(0x7b, fieldToken); b.emit(0xfe0e, value);
         b.loop_update_statements[statement] = (value, operand, subtract);
+        if (operandCounter != 0) b.loop_update_counters[statement] = operandCounter;
         il_loop_code(entry, result, counter, bound, c, b);
         b.loop_update_statements.Remove(statement);
+        b.loop_update_counters.Remove(statement);
         b.emit(0xfe0c, instance); b.emit(0xfe0c, value); b.emit(0x7d, fieldToken);
         b.emit(0x38, done); b.mark(fallback);
         il_loop_code(entry, result, counter, bound, c, b); b.mark(done);

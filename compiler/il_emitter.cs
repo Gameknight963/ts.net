@@ -1160,7 +1160,9 @@ internal static partial class CompilerFunctions
         }
         if (b.property_loop_statements.TryGetValue(entry, out var propertyStatement)) { propertyStatement(); return; }
         if (b.loop_update_statements.TryGetValue(entry, out var update)) {
-            b.emit(0xfe0c, update.Slot); b.plan.number(b.method, update.Operand);
+            b.emit(0xfe0c, update.Slot);
+            if (b.loop_update_counters.TryGetValue(entry, out int updateCounter)) { b.load_storage(updateCounter); b.op(0x6c); }
+            else b.plan.number(b.method, update.Operand);
             b.op(update.Subtract ? 0x59 : 0x58); b.emit(0xfe0e, update.Slot);
             return;
         }

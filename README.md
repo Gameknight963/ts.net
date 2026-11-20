@@ -60,6 +60,7 @@ Runtime performance:
 | Gzip-decompress 1,052 bytes into 1 MiB of repeated ASCII A | 1.19 ms | 4.38 ms | 3.68x | — |
 | Small integer bases and varying exponents, 1M iterations | 4.07 ms | 13.85 ms | 3.41x | — |
 | Sum `charCodeAt` over 100K ASCII characters | 0.0699 ms | 0.2366 ms | 3.38x | 0.0695 ms |
+| Call a numeric void class method through a helper, 100K calls | 0.0675 ms | 0.2222 ms | 3.29x | 0.0702 ms (class) |
 | Float64Array reduce, 10 sums of 10K values | 0.351 ms | 0.999 ms | 2.85x | 0.067 ms (Aggregate) |
 | String includes, 1M searches | 11.19 ms | 28.84 ms | 2.58x | — |
 | Mixed array, 100K elements and 100 reversals | 3.07 ms | 7.70 ms | 2.51x | — |
@@ -211,7 +212,6 @@ Runtime performance:
 | Reduce 10K number/string values to a numeric sum, 20 passes | 0.526 ms | 0.179 ms | 0.34x | 0.184 ms (`Aggregate`) |
 | Cached compact number formatters, 10K calls across four locales | 39.01 ms | 13.04 ms | 0.33x | — |
 | Map 10K number/string values to numbers and sum, 20 passes | 1.69 ms | 0.540 ms | 0.32x | — |
-| Call a numeric void class method through a helper, 100K calls | 0.722 ms | 0.228 ms | 0.32x | 0.0702 ms (class) |
 | Count string values in a mixed array, 500K type checks | 1.38 ms | 0.429 ms | 0.31x | — |
 | Object spread, 100K copies stored in an array | 5.51 ms | 1.66 ms | 0.30x | — |
 | Add an `any` value to a number, 200K additions | 0.185 ms | 0.0548 ms | 0.30x | — |
