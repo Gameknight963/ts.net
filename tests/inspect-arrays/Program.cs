@@ -230,6 +230,38 @@ if (ordinaryTotal != 1050000 || ordinaryBytes != 0 ||
     Environment.ExitCode = 1;return;
 }
 Console.WriteLine("PASS generic numeric array keys avoid allocations and preserve subclass getters");
+var retainedSource = MakeCopySource();
+var droppedCopy = DropCopy(retainedSource);
+CollectCopies();
+if (droppedCopy.Item1.IsAlive || droppedCopy.Item2.IsAlive) throw new Exception("Array copy cache retained output or number boxes");
+GC.KeepAlive(retainedSource);
+var retainedCopy = DropSource();
+CollectCopies();
+if (retainedCopy.Item2.IsAlive) throw new Exception("Array copy cache retained its source");
+GC.KeepAlive(retainedCopy.Item1);
+Console.WriteLine("PASS repeated numeric copies retain neither source nor output boxes");
+static NumberArray MakeCopySource() {
+    var source = new NumberArray(0);
+    for (int i = 0; i < 1024; i++) source.SetNumber(i, i + .5);
+    return source;
+}
+static JsArray CopyNumbers(NumberArray source) {
+    object constructor = Js.BuiltinNamespaceById(3);
+    return (JsArray)Js.CallMethodArgument(Js.Get(constructor, "from"), constructor, source);
+}
+[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+static (WeakReference, WeakReference) DropCopy(NumberArray source) {
+    var copy = CopyNumbers(source);
+    return (new WeakReference(copy), new WeakReference(copy.ElementAt(500)));
+}
+[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+static (JsArray, WeakReference) DropSource() {
+    var source = MakeCopySource();
+    return (CopyNumbers(source), new WeakReference(source));
+}
+static void CollectCopies() {
+    for (int i = 0; i < 3; i++) { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); }
+}
 static double ReadGenericKeys(JsArray source, int count, object first, object second)
 {
     double sum = 0;

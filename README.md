@@ -192,6 +192,7 @@ Runtime performance:
 | Create 10K resolved promises, collect with all, and sum results | 1.20 ms | 0.514 ms | 0.43x | 0.196 ms (Task.WhenAll) |
 | Uint8Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0721 ms | 0.0312 ms | 0.43x | 0.0719 ms (byte[]) |
 | map and sum, 20 passes over 10K integers from 0-9999 | 1.01 ms | 0.413 ms | 0.41x | — |
+| from, 20 copies of 10K packed numbers | 0.427 ms | 0.173 ms | 0.41x | 1.11 ms (boxed values) |
 | Call a numeric void object-literal method through a helper, 100K calls | 0.571 ms | 0.231 ms | 0.40x | 0.0702 ms (class) |
 | Numeric string index and comparison, 1M reads | 4.86 ms | 1.93 ms | 0.40x | — |
 | Class getter returning `this.base * 2 + 1`, 100K reads | 0.0682 ms | 0.0274 ms | 0.40x | — |
@@ -204,7 +205,6 @@ Runtime performance:
 | Currency names, 10K cached calls across German, French, Russian and British English | 28.24 ms | 9.55 ms | 0.34x | — |
 | Reduce 10K number/string values to a numeric sum, 20 passes | 0.526 ms | 0.179 ms | 0.34x | 0.184 ms (`Aggregate`) |
 | Cached compact number formatters, 10K calls across four locales | 39.01 ms | 13.04 ms | 0.33x | — |
-| from, 20 copies of 10K packed numbers | 1 ms | 0 ms | 0.32x | — |
 | Map 10K number/string values to numbers and sum, 20 passes | 1.69 ms | 0.540 ms | 0.32x | — |
 | Call a numeric void class method through a helper, 100K calls | 0.722 ms | 0.228 ms | 0.32x | 0.0702 ms (class) |
 | Count string values in a mixed array, 500K type checks | 1.38 ms | 0.429 ms | 0.31x | — |

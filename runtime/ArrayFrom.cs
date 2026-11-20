@@ -35,9 +35,7 @@ public static partial class Js
             double[] packed = numbers.TryPacked(packedCount);
             if (packed != null)
             {
-                var buffer = new object[packedCount];
-                for (int index = 0; index < packedCount; index++) buffer[index] = packed[index];
-                return new JsArray(buffer);
+                return new JsArray(CopyPackedNumbers(numbers, packed, packedCount));
             }
         }
         object Map(object value, long index) => mapping ? CallMethod(mapper, thisArg, new object[] { value, (double)index }) : value;
