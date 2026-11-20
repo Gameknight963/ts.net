@@ -18,6 +18,19 @@ public static partial class Js
             }
             if (length > uint.MaxValue) throw new ArgumentOutOfRangeException(nameof(receiver), "Invalid array length");
             object replacement = FunctionArgument(arguments, 1);
+            if (length <= Array.MaxLength && source is TaggedArray packed && packed.TryPackedNumbers(length) != null)
+            {
+                var values = packed.CopyPackedNumberBoxes((int)length);
+                if (replace) values[(int)index] = replacement;
+                else Array.Reverse(values);
+                return new JsArray(values);
+            }
+            if (replace && length <= Array.MaxLength && source is NumberArray numbers && !numbers.HasIndexedAccessors && numbers.TryPacked(length) is { } buffer)
+            {
+                var values = CopyPackedNumbers(numbers, buffer, (int)length);
+                values[(int)index] = replacement;
+                return new JsArray(values);
+            }
             var result = new JsArray(0);
             result.ReserveCapacity((int)Math.Min(length, 4096));
             for (long i = 0; i < length; i++)

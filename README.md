@@ -152,6 +152,7 @@ Runtime performance:
 | Object literal method through a helper, 100K calls | 0.0715 ms | 0.0630 ms | 0.88x | 0.0710 ms |
 | `Object.keys(value)`, 100K calls and key reads | 1.281 ms | 1.121 ms | 0.88x | 0.942 ms (dictionary) |
 | Uint32Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0721 ms | 0.0619 ms | 0.86x | 0.0712 ms (uint[]) |
+| `with(5000, 10000)` on a map result, 20 copies of 10K integers from 0-9999 | 0.1739 ms | 0.1490 ms | 0.86x | 0.1050 ms (`object[]`) |
 | Response BYOB, read 1 MiB through a reused 16 KiB buffer | 0.957 ms | 0.797 ms | 0.83x | — |
 | Construct and traverse 10K class instances with 17 numeric fields | 0.257 ms | 0.213 ms | 0.83x | 0.163 ms (class) |
 | Object valueOf, 1M numeric conversions | 27.57 ms | 22.64 ms | 0.82x | — |
@@ -204,6 +205,7 @@ Runtime performance:
 | Create 10K resolved promises, collect with all, and sum results | 1.20 ms | 0.514 ms | 0.43x | 0.196 ms (Task.WhenAll) |
 | Uint8Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0721 ms | 0.0312 ms | 0.43x | 0.0719 ms (byte[]) |
 | from, 20 copies of 10K packed numbers | 0.427 ms | 0.173 ms | 0.41x | 1.11 ms (boxed values) |
+| `toReversed` on a map result, 20 copies of 10K integers from 0-9999 | 0.6054 ms | 0.2493 ms | 0.41x | 0.4299 ms (`object[]`) |
 | Numeric string index and comparison, 1M reads | 4.86 ms | 1.93 ms | 0.40x | — |
 | Class getter returning `this.base * 2 + 1`, 100K reads | 0.0682 ms | 0.0274 ms | 0.40x | — |
 | Class numeric getter, 100K reads | 0.0702 ms | 0.0274 ms | 0.39x | — |
