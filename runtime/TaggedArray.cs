@@ -35,6 +35,13 @@ public sealed partial class TaggedArray : JsArray
         tags.AsSpan(0, count).Fill(1);
         return numbers.AsSpan(0, count);
     }
+    // A proved numeric slot of a fresh map, including maps with other hole/accessor slots.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void StoreMappedDefinedNumber(int index, double value)
+    {
+        tags[index] = 1;
+        numbers[index] = value;
+    }
     public void InitializeLiteralNumber(int index, double? value) => StoreMappedNumber(index, value);
     public void InitializeLiteralElement(int index, object value) => Write((uint)index, value);
     // Parsing and filtering fill a fresh, unexposed array. Like literal initialization,

@@ -39,8 +39,11 @@ public static partial class Js
     static bool TryCallbackNumber(TsObject source, long index, double[] stableNumbers, out double value)
     {
         if (stableNumbers != null) { value = stableNumbers[(int)index]; return true; }
-        if (source is NumberArray numbers && !numbers.HasIndexedAccessors && numbers.TryPacked(index + 1) is { } packed) {
-            value = packed[(int)index]; return true;
+        if (source is NumberArray numbers && index < uint.MaxValue) {
+            if (!numbers.HasIndexedAccessors && numbers.TryPacked(index + 1) is { } packed) {
+                value = packed[(int)index]; return true;
+            }
+            return numbers.TryReadOwnNumber((uint)index, out value);
         }
         if (source is TaggedArray tagged && index <= int.MaxValue && tagged.TryReadNumberAt((int)index, out var number) && number.HasValue) {
             value = number.Value; return true;
@@ -130,6 +133,12 @@ public static partial class Js
                 // getters. Their current element is checked on every iteration.
                 if (numericCallback && TryCallbackNumber(source, i, stableNumbers, out double numberValue))
                 {
+                    // This particular own element is numeric and has no accessor.
+                    // The proved body can reuse it even when other indices have getters.
+                    if (numericMap != null && packedSourceResult && source is NumberArray) {
+                        numericMap.StoreMappedDefinedNumber((int)i, callback.InvokePackedArrayNumberResult(numberValue, i));
+                        continue;
+                    }
                     object numericMapped;
                     bool truth;
                     if (unboxedResult)

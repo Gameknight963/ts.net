@@ -78,23 +78,23 @@ public partial class JsArray
         SetWithReceiver(index.ToString(System.Globalization.CultureInfo.InvariantCulture), value, this);
         return true;
     }
-    protected bool HasDefinedElement(uint index) => HasIndexedAccessors && TryOwnAccessor(index.ToString(System.Globalization.CultureInfo.InvariantCulture), out _);
+    protected bool HasDefinedElement(uint index) => TryOwnIndexAccessor(index, out _);
     protected bool TryReadDefinedElement(uint index, out object value)
     {
         value = null;
-        if (!HasIndexedAccessors || !TryOwnAccessor(index.ToString(System.Globalization.CultureInfo.InvariantCulture), out var accessor)) return false;
+        if (!TryOwnIndexAccessor(index, out var accessor)) return false;
         value = accessor.Read(this);
         return true;
     }
     protected bool TryWriteDefinedElement(uint index, object value)
     {
-        if (!HasIndexedAccessors || !TryOwnAccessor(index.ToString(System.Globalization.CultureInfo.InvariantCulture), out var accessor)) return false;
+        if (!TryOwnIndexAccessor(index, out var accessor)) return false;
         accessor.Write(this, value);
         return true;
     }
     protected bool TryWriteDefinedNumber(uint index, double? value)
     {
-        if (!HasIndexedAccessors || !TryOwnAccessor(index.ToString(System.Globalization.CultureInfo.InvariantCulture), out var accessor)) return false;
+        if (!TryOwnIndexAccessor(index, out var accessor)) return false;
         accessor.Write(this, Js.BoxNumber(value));
         return true;
     }

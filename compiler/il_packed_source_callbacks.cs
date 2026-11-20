@@ -2,8 +2,8 @@ namespace Tsnet.Compiler;
 
 internal static partial class CompilerFunctions
 {
-    // The runtime only uses this body for a stable, fully packed numeric source.
-    // Its current index is in bounds, so source[index] equals the value argument.
+    // The runtime proves this element is an own numeric data value with no accessor.
+    // Reading source[index] then equals the already-read value argument.
     static void il_packed_source_callback(int symbol, int type, Compiler c, IlBackend b)
     {
         Node function = get_node(get_symbol(symbol, c).function, c);

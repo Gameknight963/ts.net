@@ -371,6 +371,24 @@ public sealed partial class NumberArray : JsArray
         if (!value.HasValue) { if (index < packedPrefix) packedPrefix = index; }
         else if (index == packedPrefix) packedPrefix++;
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryReadOwnNumber(uint index, out double value)
+    {
+        value = 0;
+        if (index >= numbers.Length || TryOwnIndexAccessor(index, out _)) return false;
+        double? number = Decode(numbers.Get(index));
+        if (!number.HasValue) return false;
+        value = number.GetValueOrDefault(); return true;
+    }
+    // Dense allocation is still bounded when descriptors replace numeric slots.
+    // Sparse arrays with many holes keep the ordinary result allocation path.
+    internal bool HasDenseMapStorage(long extent)
+    {
+        if (extent < 0 || extent > numbers.Dense.Length) return false;
+        if (!HasIndexedAccessors) return TryPacked(extent) != null;
+        int holes = MemoryMarshal.Cast<double, long>(numbers.Dense.AsSpan(0, (int)extent)).Count(MissingBits);
+        return holes <= OwnIndexedAccessorCount;
+    }
     public double[] TryPacked(double limit) =>
         limit >= 0 && limit <= packedPrefix && limit <= numbers.Dense.Length ? numbers.Dense : null;
     // Call only after ruling out indexed accessors and inherited elements.

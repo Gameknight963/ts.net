@@ -29,6 +29,18 @@ internal sealed class JsAccessor
 internal class JsAccessors : Dictionary<string, JsAccessor>
 {
     object version;
+    // Built only for numeric reads; ordinary property maps need no second lookup table.
+    Dictionary<uint, JsAccessor> indexed;
+    internal bool TryGetIndexed(uint index, out JsAccessor accessor) =>
+        (indexed ?? BuildIndexed()).TryGetValue(index, out accessor);
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    Dictionary<uint, JsAccessor> BuildIndexed()
+    {
+        indexed = new();
+        foreach (var entry in this)
+            if (JsArray.Index(entry.Key, out uint index)) indexed[index] = entry.Value;
+        return indexed;
+    }
     internal object WatchStructure() => version ??= new object();
     void Changed() { if (version != null) version = new object(); }
     internal int IndexedCount { get; private set; }
@@ -44,7 +56,10 @@ internal class JsAccessors : Dictionary<string, JsAccessor>
     {
         get => base[key];
         set {
-            if (!ContainsKey(key) && JsArray.Index(key, out _)) IndexedCount++;
+            if (JsArray.Index(key, out uint index)) {
+                if (!ContainsKey(key)) IndexedCount++;
+                if (indexed != null) indexed[index] = value;
+            }
             base[key] = value;
             Changed();
         }
@@ -52,7 +67,7 @@ internal class JsAccessors : Dictionary<string, JsAccessor>
     public new bool Remove(string key)
     {
         if (!base.Remove(key)) return false;
-        if (JsArray.Index(key, out _)) IndexedCount--;
+        if (JsArray.Index(key, out uint index)) {IndexedCount--;indexed?.Remove(index);}
         Changed();
         return true;
     }
@@ -94,6 +109,7 @@ public abstract partial class TsObject
             accessors = accessors == null ? new NonExtensibleAccessors() : new NonExtensibleAccessors(accessors);
     }
     internal bool HasIndexedAccessors => accessors is {IndexedCount: > 0};
+    internal int OwnIndexedAccessorCount => accessors?.IndexedCount ?? 0;
     internal bool HasOwnAccessors => accessors is {Count: > 0};
     internal IEnumerable<string> OwnAccessorKeys => accessors is { } own ? own.Keys : Array.Empty<string>();
     internal bool HasPropertyOverrides => propertyState != null && propertyState is not SharedClassPropertyState;
@@ -101,6 +117,12 @@ public abstract partial class TsObject
     {
         JsAccessors own = accessors;
         accessor = null; return own is not null && own.TryGetValue(key, out accessor);
+    }
+    internal bool TryOwnIndexAccessor(uint index, out JsAccessor accessor)
+    {
+        JsAccessors own = accessors;
+        accessor = null;
+        return own is {IndexedCount: > 0} && own.TryGetIndexed(index, out accessor);
     }
     public void DefineAccessor(string key, object function, int mode) => DefineAccessor(key, function, mode, true);
     internal void DefineAccessor(string key, object function, int mode, bool inferName)
