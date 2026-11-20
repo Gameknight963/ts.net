@@ -51,6 +51,7 @@ public static partial class Js
     };
     static TsObject ArraySpeciesCreate(TsObject source, long length, bool reserveDense = false)
         => ArraySpeciesCreate(source, length, reserveDense, out _);
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static TsObject ArraySpeciesCreate(TsObject source, long length, bool reserveDense, out bool privateResult, bool numericStorage = false)
     {
         var constructor = ArraySpeciesConstructor(source, out bool native);

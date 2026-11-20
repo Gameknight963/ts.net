@@ -48,7 +48,7 @@ Runtime performance:
 |---|---|---|---|---|
 | copyWithin, 1K copies of 5K entries in a 10K packed array | 1 ms | 269 ms | 321x | — |
 | Positive decimal ranges, 10K cached calls across four locales | 10.81 ms | 578.08 ms | 53.48x | — |
-| map with a getter at index 1 and sum, 10 passes over 10K integers from 0-255 | 0.8820 ms | 10.6137 ms | 12.03x | 0.5526 ms (dictionary indexer) |
+| map with a getter at index 1 and sum, 10 passes over 10K integers from 0-255 | 0.7382 ms | 10.6859 ms | 14.48x | 0.5895 ms (dictionary indexer) |
 | Local object spread, 100K two-field copies | 0.095 ms | 1.02 ms | 10.77x | — |
 | `Object.keys(value).length`, 100K calls | 0.095 ms | 0.953 ms | 10.05x | — |
 | Digital durations, 10K cached calls across four locales | 51.09 ms | 506.65 ms | 9.92x | — |
