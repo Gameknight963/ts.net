@@ -96,8 +96,20 @@ internal static partial class CompilerFunctions
         }
         Vector<int> classDefinitions = default, classDeclarations = default, classParameters = default;
         bool classProofReady = false;
+        var constructorGuards = new HashSet<int>();
         bool PureConstruction(int value)
         {
+            Node construction = get_node(value, c);
+            // In a single-push body this binding is the first source read after
+            // the guarded push lookup. The runtime proof excludes constructors
+            // with effects, proxies, inheritance, and complex initializers.
+            if (count == 1 && construction.children == 0 && construction.left != 0) {
+                Node reference = get_node(construction.left, c);
+                if (reference.kind == NodeKind.Name && reference.symbol != 0 && b.written_symbols.at(reference.symbol) == 0) {
+                    constructorGuards.Add(construction.left);
+                    return true;
+                }
+            }
             if (!classProofReady) {
                 classProofReady = true;
                 classDefinitions = zero_ids(c.symbol_store.count() + 1);
@@ -245,6 +257,9 @@ internal static partial class CompilerFunctions
             b.load(symbol); b.emit(0x28, b.plan.specialize(b.RuntimeToken(RuntimeMember.IsPlainDataRecord), klass)); b.emit(0x39, fallback);
         }
         b.load(array); b.emit(0xfe0c, bound); b.call(RuntimeMember.GuardPrivateArrayPush); b.emit(0x39, fallback);
+        foreach (int reference in constructorGuards) {
+            il_boxed(reference, c, b); b.call(RuntimeMember.CanConstructClassWithoutEffects); b.emit(0x39, fallback);
+        }
         // The accepted body cannot invoke user code or change the array's prototype or descriptors.
         b.guarded_push_call = push;
         il_loop_code(entry, result, counter, bound, c, b);

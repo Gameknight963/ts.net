@@ -14,6 +14,13 @@ public interface INumberArgumentFunction
     object InvokeNumberArgument(double? value);
 }
 
+// Compiler-proved field initializers that only read primitive bindings and
+// literals. They cannot expose the fresh instance or run user code.
+public interface IPureClassInitializer
+{
+    JsClassInstance CreateClassInstance(object owner);
+}
+
 public partial class JsFunction : JsDescriptorObject
 {
     FunctionBody body => functionStateKind == FunctionStateKind.Body ? (FunctionBody)functionState :

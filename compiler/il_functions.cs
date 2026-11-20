@@ -351,6 +351,7 @@ internal static partial class CompilerFunctions
             b.emit(0xfe09, 0); b.call(RuntimeMember.ReadFunctionApplyProperty); b.op(0x2a);
         }
         il_apply_array_override(symbol, type, c, b);
+        il_fresh_class_factory(symbol, type, context, environment_field, c, b);
         if (direct_method) il_method_array_arguments(symbol, type, context, environment_field, c, b);
         if (receiver_arguments >= 0) il_class_receiver_argument_methods(symbol, receiver_arguments, type, context, environment_field, c, b);
         if (constructor_parameter != 0) il_constructor_methods(symbol, constructor_parameter, type, context, environment_field, c, b);

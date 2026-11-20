@@ -199,6 +199,7 @@ Runtime performance:
 | Read `arguments[0]`, 100K reads | 0.176 ms | 0.0949 ms | 0.54x | — |
 | Construct and run a chain of 10K handlers | 0.592 ms | 0.308 ms | 0.52x | 0.637 ms (queued Task continuations) |
 | ReadableStream tee, drain both branches of 1K numbers | 5.41 ms | 2.69 ms | 0.50x | — |
+| Construct and traverse 100K zero-argument class instances with a field initializer and method | 3.6080 ms | 1.8131 ms | 0.50x | 0.8711 ms (class) |
 | Pipe 1K numbers from a ReadableStream to a WritableStream | 2.06 ms | 0.998 ms | 0.48x | — |
 | Sum 1K values with an await in try and an increment in finally each iteration | 0.0994 ms | 0.0477 ms | 0.48x | 0.0266 ms (queued) |
 | Serialize 1,000 three-field records 20 times, without a replacer | 2.063 ms | 0.988 ms | 0.48x | 2.762 ms (`JsonSerializer`) |
@@ -236,7 +237,6 @@ Runtime performance:
 | Sum 1K values from a generator | 0.0461 ms | 0.0115 ms | 0.25x | — |
 | Retained class instances with number, string and boolean fields, 100K instances | 6.26 ms | 1.551 ms | 0.25x | 1.832 ms |
 | Attach 10K handlers to one pending promise and sum their results | 3.47 ms | 0.835 ms | 0.24x | 1.03 ms (queued Task continuations) |
-| Construct and traverse 100K zero-argument class instances with a field initializer and method | 5.68 ms | 0.984 ms | 0.17x | 0.864 ms (class) |
 | Long meter units, 10K cached calls across German, French, Russian and British English | 51.31 ms | 8.94 ms | 0.17x | — |
 | Local year/hour reads, 1K daily timestamp changes on one Date, starting in 2020 | 0.759 ms | 0.0319 ms | 0.04x | — |
 | Local year/hour reads, 1K daily timestamp changes on one Date, starting in 20000 | 1.34 ms | 0.0317 ms | 0.02x | — |
