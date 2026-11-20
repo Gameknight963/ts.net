@@ -48,6 +48,16 @@ internal class CollectionEntry(object key, object value)
     }
     internal double? ReadNumberValue() => ReferenceEquals(storedValue, NumberTag)
         ? ((NumberCollectionEntry)this).Number : Js.Cast<double?>(storedValue, "Collection result violates number type");
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryReadNumbers(out double key, out double value)
+    {
+        if (storedKey is double numberKey) key = numberKey;
+        else if (ReferenceEquals(storedKey, NumberTag)) key = ((NumberCollectionEntry)this).NumberKey;
+        else { key = value = 0; return false; }
+        if (storedValue is double numberValue) { value = numberValue; return true; }
+        if (ReferenceEquals(storedValue, NumberTag)) { value = ((NumberCollectionEntry)this).Number; return true; }
+        value = 0; return false;
+    }
     protected void UseNumberPayload()
     {
         // Typed updates usually have no cached box to invalidate.
@@ -198,6 +208,17 @@ public sealed class JsCollectionIterator : JsDescriptorObject
         if (!Ensure()) { first = second = Js.Undefined; return false; }
         first = key; second = value; key = value = null; cached = false; return true;
     }
+    // forEach owns this cursor and never caches an iterator result. Keep its
+    // registered position so deletion and compaction still adjust the next slot.
+    internal bool TakeEntry(out CollectionEntry entry)
+    {
+        while (Owner != null && Position < Owner.Entries.Count)
+        {
+            entry = Owner.Entries[Position++];
+            if (entry.Active) return true;
+        }
+        entry = null; Finish(); return false;
+    }
     internal object TakeValue()
     {
         if (!Take(out object first, out object second)) return Js.Undefined;
@@ -341,12 +362,12 @@ public static partial class Js
                 bool arrayNumberResult = numeric && callback.SupportsArrayNumberResult();
                 var cursor = new JsCollectionIterator(collection, 2);
                 try {
-                    while (cursor.Take(out object key, out object value)) {
-                        if (numeric && value is double first && key is double second) {
+                    while (cursor.TakeEntry(out var entry)) {
+                        if (numeric && entry.TryReadNumbers(out double second, out double first)) {
                             if (numericResult) callback.InvokeNumber2(first, second);
                             else if (arrayNumberResult) callback.InvokeArrayNumberResult(receiver, first, second, collection);
                             else callback.InvokeArrayNumber(receiver, first, second, collection);
-                        } else CallMethod(callback, receiver, new[] { value, key, collection });
+                        } else CallMethod(callback, receiver, new[] { entry.Value, entry.Key, collection });
                     }
                 }
                 finally { cursor.Finish(); }

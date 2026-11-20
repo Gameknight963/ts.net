@@ -98,6 +98,8 @@ Runtime performance:
 | Count numeric values in a mixed array, 500K type checks | 0.285 ms | 0.440 ms | 1.54x | — |
 | forEach sum, every and findIndex, 10 passes over 10K integers from 0-255 | 0.577 ms | 0.865 ms | 1.50x | — |
 | Typed-object loop, 500K iterations | 0.5 ms | 0.4 ms | 1.49x | — |
+| Set.forEach numeric sum, 10 passes over 10K values | 0.4068 ms | 0.5937 ms | 1.46x | 0.0696 ms (HashSet loop) |
+| Map.forEach numeric sum, 10 passes over 10K entries | 0.4369 ms | 0.6321 ms | 1.45x | 0.0874 ms (dictionary loop) |
 | UTF-8 roundtrip, 1K chunks of 80 UTF-16 code units | 11.23 ms | 16.11 ms | 1.43x | — |
 | `==` on mixed values, 1M comparisons | 5.15 ms | 7.26 ms | 1.41x | — |
 | join, 20 joins of 10K integers from 0-99 | 1.64 ms | 2.23 ms | 1.36x | — |
@@ -113,11 +115,9 @@ Runtime performance:
 | BigInt add/subtract loop, 100K iterations | 0.440 ms | 0.494 ms | 1.12x | 0.435 ms (`BigInteger`) |
 | 100K numeric writes to a four-element mapped array | 0.0378 ms | 0.0419 ms | 1.11x | 0.0377 ms (`double[]`) |
 | Sum eight weighted boolean fields on 100K retained class instances | 0.714 ms | 0.778 ms | 1.09x | 0.512 ms (0.584 ms with `double` weights) |
-| Map.forEach numeric sum, 10 passes over 10K entries | 0.579 ms | 0.626 ms | 1.08x | — |
 | Reduce 100K number/string/undefined values with a default parameter | 0.596 ms | 0.640 ms | 1.08x | — |
 | Mixed numeric strings, 1M conversions | 28.60 ms | 30.37 ms | 1.06x | — |
 | Parse, filter, group, sort and serialize 1K records, 10 passes | 3.63 ms | 3.83 ms | 1.06x | 4.07 ms (`JsonSerializer`) |
-| Set.forEach numeric sum, 10 passes over 10K values | 0.580 ms | 0.608 ms | 1.05x | — |
 | Create/read a two-field object in a 100K-iteration loop, with conditional-key deletion elsewhere | 0.0679 ms | 0.0698 ms | 1.03x | 0.0704 ms (struct) |
 | Create/read a two-field object in a 100K-iteration loop, with a read-only Reflect alias in the program | 0.0706 ms | 0.0717 ms | 1.02x | — |
 | Create/read a two-field object in a 100K-iteration loop, with a constant-key deletion elsewhere in the program | 0.0706 ms | 0.0720 ms | 1.02x | — |
