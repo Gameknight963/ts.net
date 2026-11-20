@@ -161,6 +161,7 @@ Runtime performance:
 | Serialize 1,000 records with 16 numeric fields 20 times, without a replacer | 6.748 ms | 5.471 ms | 0.81x | 11.84 ms (JsonElement) |
 | Call a callback with an object and a number, 100K calls | 0.0776 ms | 0.0621 ms | 0.80x | 0.0698 ms (delegate) |
 | Array.from of a map result, 20 copies of 10K numbers | 0.2124 ms | 0.1689 ms | 0.80x | 0.1459 ms (boxed array clone) |
+| Construct and traverse 100K zero-argument class instances with a field initializer and method | 2.0246 ms | 1.6194 ms | 0.80x | 1.2258 ms (class) |
 | Regional number formatting, 10K cached calls across four locales | 9.85 ms | 7.54 ms | 0.77x | — |
 | `== null` on nullable arrays, 1M comparisons | 1.51 ms | 1.15 ms | 0.76x | — |
 | String substring and first-character read, 1M calls | 14.27 ms | 10.75 ms | 0.75x | — |
@@ -199,10 +200,10 @@ Runtime performance:
 | Read `arguments[0]`, 100K reads | 0.176 ms | 0.0949 ms | 0.54x | — |
 | Construct and run a chain of 10K handlers | 0.592 ms | 0.308 ms | 0.52x | 0.637 ms (queued Task continuations) |
 | ReadableStream tee, drain both branches of 1K numbers | 5.41 ms | 2.69 ms | 0.50x | — |
-| Construct and traverse 100K zero-argument class instances with a field initializer and method | 3.6080 ms | 1.8131 ms | 0.50x | 0.8711 ms (class) |
 | Pipe 1K numbers from a ReadableStream to a WritableStream | 2.06 ms | 0.998 ms | 0.48x | — |
 | Sum 1K values with an await in try and an increment in finally each iteration | 0.0994 ms | 0.0477 ms | 0.48x | 0.0266 ms (queued) |
 | Serialize 1,000 three-field records 20 times, without a replacer | 2.063 ms | 0.988 ms | 0.48x | 2.762 ms (`JsonSerializer`) |
+| Sum a numeric field through a method on 100K retained class instances | 0.1944 ms | 0.0927 ms | 0.48x | 0.0716 ms (class loop) |
 | Cached emoji collator, 10K comparisons with numeric and punctuation options | 2.43 ms | 1.11 ms | 0.46x | — |
 | forEach with source-array reads, 10 passes over 10K integers from 0-255 | 0.538 ms | 0.248 ms | 0.46x | — |
 | Object.assign, 1K copies of a three-number record | 0.125 ms | 0.0563 ms | 0.45x | — |

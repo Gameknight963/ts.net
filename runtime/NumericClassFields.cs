@@ -3,6 +3,14 @@ using System.Runtime.CompilerServices;
 
 public abstract class JsNumericClassInstance : JsClassInstance
 {
+    // Used by guarded array loops. A shared header excludes own overrides;
+    // an ordinary base-class prototype can then be checked once per owner.
+    protected object ClassMethodOwner()
+    {
+        var owner = Owner;
+        return !HasPropertyOverrides && owner != null && owner.Parent == null &&
+            owner.Prototype.GetType() == GetType() && ReferenceEquals(InheritedPrototype, owner.Prototype) ? owner : null;
+    }
     // Used only for freshly allocated classes whose initializer and constructor
     // have been proved to consist entirely of direct field definitions.
     protected void InitializeDirectClass(object owner, int initialStates)

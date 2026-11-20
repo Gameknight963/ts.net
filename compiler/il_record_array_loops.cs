@@ -108,6 +108,7 @@ internal static partial class CompilerFunctions
                 key.kind != NodeKind.Name || key.symbol != counter) return false;
         }
         int owner = 0;
+        (int Name, int Function)? methodGuard = null;
         var reads = new List<(int Entry, int Member)>();
         bool Pure(int item)
         {
@@ -116,6 +117,15 @@ internal static partial class CompilerFunctions
             if (kind is not (TypeKind.Number or TypeKind.String or TypeKind.Boolean)) return false;
             if (node.kind is NodeKind.Number or NodeKind.String or NodeKind.Boolean) return true;
             if (node.kind == NodeKind.Name) return kind == TypeKind.Number && node.symbol == counter;
+            if (node.kind == NodeKind.Call && node.children == 0 && node.left != 0 && kind == TypeKind.Number) {
+                Node method = get_node(node.left, c);
+                if (method.kind != NodeKind.Property || method.fourth != 0 || method.left == 0 || method.right != 0) return false;
+                int shape = get_node(method.left, c).type;
+                if (!il_class_field_method(shape, method.name, c, b, out var body) ||
+                    methodGuard is { } previous && (previous.Name != method.name || previous.Function != body.Function)) return false;
+                methodGuard = (method.name, body.Function);
+                node = method; node.name = body.Field; node.type = get_node(item, c).type;
+            }
             if (node.kind == NodeKind.Conditional)
                 return get_type(get_node(node.left, c).type, c).kind == TypeKind.Boolean &&
                     Pure(node.left) && Pure(node.right) && Pure(node.third);
@@ -162,28 +172,40 @@ internal static partial class CompilerFunctions
         if (!Pure(assignment.right) || reads.Count == 0 ||
             aliasValue != 0 && get_node(aliasValue, c).type != owner) return false;
         int buffer = b.local(-7), bound = b.local(-3), fallback = b.label(), done = b.label();
-        bool fused = il_numeric_class_eligible(owner, c, b);
+        bool fused = il_numeric_class_eligible(owner, c, b) && methodGuard == null;
         int element = -1, resume = 0;
         // Array-level guards invoke no user code. The class path checks each
         // element immediately before reading it; records retain their full probe.
         b.load(source.symbol);
-        if (fused) {
+        if (fused || methodGuard != null) {
             int lowMask = 0, highMask = 0;
             foreach (var read in reads) {
                 int index = b.numeric_class_members[owner].IndexOf(read.Member);
                 if (index < 16) lowMask |= 3 << (index * 2);
                 else highMask |= 3 << ((index - 16) * 2);
             }
-            int guard = il_class_array_element_guard(owner, lowMask, highMask, b);
-            element = b.local(b.classes.at(owner)); resume = b.label();
+            if (fused) {
+                int guard = il_class_array_element_guard(owner, lowMask, highMask, b);
+                element = b.local(b.classes.at(owner)); resume = b.label();
+                b.record_array_iteration = (entry, buffer, counter, element, guard, resume);
+            }
             if (b.class_array_storage_ref == 0)
                 b.class_array_storage_ref = b.plan.method1(6, b.RuntimeToken(RuntimeMember.JsType), 0, -7, -5, "TryClassArrayStorage");
             b.emit(0x28, b.class_array_storage_ref);
-            b.record_array_iteration = (entry, buffer, counter, element, guard, resume);
         }
         else b.emit(0x28, b.plan.specialize(b.RuntimeToken(RuntimeMember.TryPlainRecordArray), b.classes.at(owner)));
         b.emit(0xfe0e, buffer); b.emit(0xfe0c, buffer); b.emit(0x39, fallback);
         b.load(source.symbol); b.call(RuntimeMember.ArrayLength); b.emit(0xfe0e, bound);
+        if (methodGuard is { } method) {
+            b.emit(0xfe0c, buffer); b.emit(0xfe0c, bound); b.call(RuntimeMember.LoopLimit);
+            int lowMask = 0, highMask = 0;
+            foreach (var read in reads) {
+                int index = b.numeric_class_members[owner].IndexOf(read.Member);
+                if (index < 16) lowMask |= 3 << (index * 2); else highMask |= 3 << ((index - 16) * 2);
+            }
+            b.emit(0x28, il_class_method_array_guard(owner, method.Name, method.Function, lowMask, highMask, c, b));
+            b.emit(0x39, fallback);
+        }
         int saved = b.raw_slot(counter), nonnegative = b.nonnegative_ints.at(counter);
         b.raw_slots.at_mut(counter) = -6; b.nonnegative_ints.at_mut(counter) = 1; b.loop_versions++;
         foreach (var read in reads) b.record_array_fields[read.Entry] = (buffer, counter, owner, read.Member, element);
