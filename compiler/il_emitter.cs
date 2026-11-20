@@ -1372,7 +1372,11 @@ internal static partial class CompilerFunctions
         function = c.functions;
         while (function != 0)
         {
-            Node n = get_node(function, c); b.begin((int)b.function(n.symbol));
+            Node n = get_node(function, c);
+            int originalMethod = b.function(n.symbol);
+            JsonRecordSum recordSum = il_prepare_record_sum(function, program, c, b);
+            if (recordSum != null) b.methods.at_mut(n.symbol) = recordSum.Method;
+            b.begin(b.function(n.symbol));
             int context = b.function_contexts.at(n.symbol); b.context_scope = context; b.context_slot = -1;
             int parameter = n.children; int index = context == 0 ? 0 : 1;
             while (parameter != 0)
@@ -1422,8 +1426,14 @@ internal static partial class CompilerFunctions
             if (get_type(n.type, c).kind != TypeKind.Void) { b.empty(n.type, c); }
             b.op(0x2a);
             il_flat_parameter_body(function, c, b);
+            if (recordSum != null)
+            {
+                b.methods.at_mut(n.symbol) = originalMethod;
+                il_record_sum_wrapper(recordSum, function, originalMethod, c, b);
+            }
             function = n.next;
         }
+        if (b.record_sum_initializer != 0) b.plan.instruction(b.record_sum_initializer, 0x2a, 0);
         function = c.functions;
         while (function != 0) { il_raw_function_body(function, c, b); il_apply_array_body(function, c, b); il_function_adapter(function, c, b); function = get_node(function, c).next; }
         b.begin(main); il_prepare_iteration_vars(0, c, b); int statement = c.statements;

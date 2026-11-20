@@ -72,6 +72,8 @@ public static partial class Js
             return state != 2 && (state & Shape.PresenceMask) == Shape.PresenceMask && Shape.MatchesFields(names);
         }
         internal string[] JsonNames => Shape.Names;
+        internal object NumericReadLayout => Shape;
+        internal double[] NumericReadValues => values;
         public override double? TryReadOwnNumber(string key)
         {
             if (ClassFieldStates == 2) return null;
