@@ -90,6 +90,7 @@ public static partial class Js
             bool numericResult = numericCallback && callback.SupportsNumberResult();
             bool sourceNumberResult = numericCallback && callback.SupportsArrayNumberResult();
             bool packedSourceResult = numericCallback && callback.SupportsPackedArrayNumberResult();
+            int packedReadLength = numericCallback ? callback.PackedArrayReadLength() : 0;
             bool unboxedResult = numericResult || sourceNumberResult;
             TsObject result = null;
             Span<object> mapSlots = default;
@@ -105,7 +106,7 @@ public static partial class Js
             TaggedArray numericFilter = kind == ArrayCallbackKind.Filter && privateResult ? result as TaggedArray : null;
             // Species construction runs first because it can execute user code.
             // Only proved arithmetic callbacks keep this guarded buffer stable.
-            double[] stableNumbers = numericCallback && (callback.HasPureNumericBody() || packedSourceResult) ? source switch {
+            double[] stableNumbers = numericCallback && (callback.HasPureNumericBody() || packedSourceResult || packedReadLength > 0 && length >= packedReadLength) ? source switch {
                 NumberArray numbers when !numbers.HasIndexedAccessors => numbers.TryPacked(length),
                 TaggedArray tagged => tagged.TryPackedNumbers(length),
                 _ => null
@@ -123,6 +124,13 @@ public static partial class Js
                 var output = numericMap.PrepareMappedNumbers((int)length);
                 for (int index = 0; index < output.Length; index++)
                     output[index] = callback.InvokePackedArrayNumberResult(input[index], index);
+                return numericMap;
+            }
+            if (kind == ArrayCallbackKind.Map && numericMap != null && stableNumbers != null && packedReadLength > 0 && length >= packedReadLength) {
+                var input = stableNumbers.AsSpan(0, (int)length);
+                var output = numericMap.PrepareMappedNumbers((int)length);
+                for (int index = 0; index < output.Length; index++)
+                    output[index] = callback.InvokePackedArrayRead(input[index], index, stableNumbers);
                 return numericMap;
             }
             bool testResult = kind is not ArrayCallbackKind.Map and not ArrayCallbackKind.ForEach;

@@ -168,6 +168,10 @@ public partial class JsFunction : JsDescriptorObject
     public virtual bool SupportsPackedArrayNumberResult() => false;
     public virtual double InvokePackedArrayNumberResult(double value, double index) =>
         throw new InvalidOperationException("Callback does not support packed source arrays");
+    // The compiler proves masked reads; the caller guards the full numeric source and its length.
+    public virtual int PackedArrayReadLength() => 0;
+    public virtual double InvokePackedArrayRead(double value, int index, double[] source) =>
+        throw new InvalidOperationException("Callback does not support packed array reads");
     public virtual double? InvokeArrayNumberResult(object receiver, double first, double second, object source) =>
         Js.Cast<double?>(InvokeArrayNumber(receiver, first, second, source), "Array callback result is not a number");
 }

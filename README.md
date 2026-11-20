@@ -99,6 +99,7 @@ Runtime performance:
 | UTF-8 roundtrip, 1K chunks of 80 UTF-16 code units | 11.23 ms | 16.11 ms | 1.43x | — |
 | `==` on mixed values, 1M comparisons | 5.15 ms | 7.26 ms | 1.41x | — |
 | join, 20 joins of 10K integers from 0-99 | 1.64 ms | 2.23 ms | 1.36x | — |
+| map reading `source[(index + 1) & 8191]` and sum, 10 passes over 10K integers from 0-255 | 0.1726 ms | 0.2317 ms | 1.34x | 0.1743 ms (array loop) |
 | Create and read 100K temporary class instances with default parameters | 0.0726 ms | 0.0939 ms | 1.29x | 0.313 ms (classes) |
 | Split 10K comma-separated strings, keep three parts, and sum lengths | 1.542 ms | 1.938 ms | 1.26x | 0.382 ms (`string[]`) |
 | Sum 100K local arrays of two numbers using index & 1 | 0.0702 ms | 0.0877 ms | 1.25x | — |
