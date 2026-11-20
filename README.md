@@ -124,6 +124,7 @@ Runtime performance:
 | Serialize 10K numbers from 0-255, 20 times | 1.73 ms | 1.71 ms | 0.99x | — |
 | Captured numeric callback, 2M calls | 5.24 ms | 5.07 ms | 0.97x | — |
 | String ordering, 2M comparisons | 8.98 ms | 8.75 ms | 0.97x | — |
+| Map 10K numbers, replace one result with a string, and sum numeric results, 20 passes | 0.637 ms | 0.610 ms | 0.96x | 1.10 ms (LINQ, object[]) |
 | Sum mapped numbers and skip strings through a helper, 20 scans of 10,001 values | 0.143 ms | 0.134 ms | 0.94x | 0.143 ms (`object[]`) |
 | Float64Array traversal, 10K elements and 100 passes | 0.784 ms | 0.718 ms | 0.92x | — |
 | Local class constructor parameters and field read, 100K instances | 0.0687 ms | 0.0633 ms | 0.92x | — |
@@ -224,7 +225,6 @@ Runtime performance:
 | Attach 10K handlers to one pending promise and sum their results | 3.47 ms | 0.835 ms | 0.24x | 1.03 ms (queued Task continuations) |
 | map with source-array reads and sum, 10 passes over 10K integers from 0-255 | 1.20 ms | 0.276 ms | 0.23x | — |
 | Increment fifth numeric property of a parsed object, 100K times | 0.645 ms | 0.120 ms | 0.19x | 1.361 ms (dictionary), 0.258 ms (class) |
-| Map 10K numbers, replace one result with a string, and sum numeric results, 20 passes | 2.85 ms | 0.521 ms | 0.18x | — |
 | Construct and traverse 100K zero-argument class instances with a field initializer and method | 5.68 ms | 0.984 ms | 0.17x | 0.864 ms (class) |
 | Long meter units, 10K cached calls across German, French, Russian and British English | 51.31 ms | 8.94 ms | 0.17x | — |
 | Call a custom apply handler with an object and a one-number array, 100K calls | 0.612 ms | 0.0624 ms | 0.10x | 0.283 ms (`double[]`) |

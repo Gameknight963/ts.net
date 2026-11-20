@@ -64,3 +64,12 @@ function capturedGetter(): number[] {
     return values.map(value => value * state.factor);
 }
 console.log('captured getter', capturedGetter().join(','));
+
+const packedInput:number[]=[];
+for(let i=0;i<1024;i++)packedInput.push(i);
+const packedMapped=packedInput.map((value,index)=>value*2-index);
+packedMapped[0]=-0;
+console.log('packed pure map',packedMapped.length,packedMapped[1],packedMapped[1023],packedInput[0],Object.is(packedMapped[0],-0));
+const packedAgain=packedMapped.map(value=>value/2);
+packedMapped[1]=99;
+console.log('independent packed maps',packedAgain[1],Object.is(packedAgain[0],-0),packedAgain[1023]);

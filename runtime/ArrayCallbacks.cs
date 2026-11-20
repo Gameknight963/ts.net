@@ -106,6 +106,14 @@ public static partial class Js
                 TaggedArray tagged => tagged.TryPackedNumbers(length),
                 _ => null
             } : null;
+            if (kind == ArrayCallbackKind.Map && numericMap != null && stableNumbers != null && numericResult)
+            {
+                // Species construction and the callback proof above already guard
+                // both buffers. The fresh result cannot escape during these calls.
+                for (int index = 0; index < (int)length; index++)
+                    numericMap.StoreMappedNumber(index, callback.InvokeNumber2(stableNumbers[index], index));
+                return numericMap;
+            }
             bool testResult = kind is not ArrayCallbackKind.Map and not ArrayCallbackKind.ForEach;
             long selected = 0;
             for (long i = backwards ? length - 1 : 0; i >= 0 && i < length; i += backwards ? -1 : 1)
