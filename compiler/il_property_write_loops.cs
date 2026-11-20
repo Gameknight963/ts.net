@@ -26,6 +26,8 @@ internal static partial class CompilerFunctions
             total.kind != NodeKind.Name || total.symbol == 0 || total.symbol == counter || get_type(total.type, c).kind != TypeKind.Number ||
             get_type(get_symbol(total.symbol, c).type, c).kind != TypeKind.Number ||
             b.global_fields.at(total.symbol) != 0 || b.capture_fields.at(total.symbol) != 0) return false;
+        // An object already represented by locals has no heap receiver to guard.
+        if (il_scalar_field(assigned.left, c, b).slot >= 0) return false;
         Node receiver = get_node(property.left, c);
         if (receiver.kind != NodeKind.Name || receiver.symbol == 0 || receiver.symbol == counter || receiver.symbol == total.symbol ||
             b.written_symbols.at(receiver.symbol) != 0) return false;

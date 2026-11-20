@@ -61,3 +61,9 @@ function rounding(item:any):number {
     return sum;
 }
 console.log('rounding',rounding(new Item()));
+function localObject():number {
+    const point={value:0};let sum=0;
+    for(let i=0;i<100;i++){point.value=i;sum+=point.value;}
+    return sum+point.value;
+}
+console.log('local object',localObject());
