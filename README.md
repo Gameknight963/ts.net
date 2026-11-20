@@ -85,6 +85,7 @@ Runtime performance:
 | Typed-object loop, 500K iterations | 0.381 ms | 0.650 ms | 1.70x | — |
 | Write and sum a numeric property on `Object.create(null)`, 100K iterations | 0.610 ms | 1.02 ms | 1.67x | 1.43 ms (`Dictionary<string, object>`) |
 | Increment fifth numeric property of a parsed object, 100K times | 0.0699 ms | 0.1166 ms | 1.67x | 1.361 ms (dictionary), 0.261 ms (class) |
+| map and sum, 20 passes over 10K integers from 0-9999 | 0.2575 ms | 0.4292 ms | 1.67x | 0.2795 ms (Array.ConvertAll) |
 | Parse 20 JSON arrays of 1K records with 16 numeric fields (3 processes) | 7.98 ms | 13.26 ms | 1.66x | 42.09 ms (dictionaries), 11.08 ms (read-only JsonDocument) |
 | Numeric class property increments, 2M updates | 1.418 ms | 2.342 ms | 1.65x | 1.415 ms |
 | `any` property loop, 350K iterations | 0.266 ms | 0.435 ms | 1.64x | — |
@@ -201,7 +202,6 @@ Runtime performance:
 | Object.assign, 1K copies of a three-number record | 0.125 ms | 0.0563 ms | 0.45x | — |
 | Create 10K resolved promises, collect with all, and sum results | 1.20 ms | 0.514 ms | 0.43x | 0.196 ms (Task.WhenAll) |
 | Uint8Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0721 ms | 0.0312 ms | 0.43x | 0.0719 ms (byte[]) |
-| map and sum, 20 passes over 10K integers from 0-9999 | 1.01 ms | 0.413 ms | 0.41x | — |
 | from, 20 copies of 10K packed numbers | 0.427 ms | 0.173 ms | 0.41x | 1.11 ms (boxed values) |
 | Numeric string index and comparison, 1M reads | 4.86 ms | 1.93 ms | 0.40x | — |
 | Class getter returning `this.base * 2 + 1`, 100K reads | 0.0682 ms | 0.0274 ms | 0.40x | — |

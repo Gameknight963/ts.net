@@ -18,7 +18,7 @@ internal static partial class CompilerFunctions
             if (parameters.Count < 2 ? argument.kind != TypeKind.Number : argument.kind != TypeKind.Array || get_type(argument.element, c).kind != TypeKind.Number) return;
             parameters.Add(parameter.symbol);
         }
-        if (parameters.Count != 3) return;
+        if (parameters.Count == 0) return;
         Node body = get_node(function.left, c);
         int statement = body.kind == NodeKind.Block ? body.children : function.left;
         if (statement == 0) return;
@@ -55,10 +55,10 @@ internal static partial class CompilerFunctions
             Node value = get_node(id, c);
             if (get_type(value.type, c).kind != TypeKind.Number) return false;
             if (scalar_class_literal(id, TypeKind.Number, c)) return true;
-            if (value.kind == NodeKind.Name) return value.symbol == parameters[0] || value.symbol == parameters[1];
+            if (value.kind == NodeKind.Name) return value.symbol == parameters[0] || parameters.Count > 1 && value.symbol == parameters[1];
             if (value.kind == NodeKind.Index && value.third == 0 && value.fourth == 0 && value.children == 0) {
                 Node source = get_node(value.left, c), index = get_node(value.right, c);
-                if (source.kind != NodeKind.Name || source.symbol != parameters[2]) return false;
+                if (parameters.Count != 3 || source.kind != NodeKind.Name || source.symbol != parameters[2]) return false;
                 if (index.kind == NodeKind.Name && index.symbol == parameters[1]) return true;
                 if (!maskedIndex(value.right, out _, out int mask)) return false;
                 requiredLength = Math.Max(requiredLength, mask + 1); return true;

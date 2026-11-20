@@ -111,7 +111,7 @@ public static partial class Js
                 TaggedArray tagged => tagged.TryPackedNumbers(length),
                 _ => null
             } : null;
-            if (kind == ArrayCallbackKind.Map && numericMap != null && stableNumbers != null && numericResult)
+            if (kind == ArrayCallbackKind.Map && numericMap != null && stableNumbers != null && numericResult && !packedSourceResult)
             {
                 // Species construction and the callback proof above already guard
                 // both buffers. The fresh result cannot escape during these calls.
