@@ -13,6 +13,8 @@ function makeNumberSource(count: number): number[] {
     return values;
 }
 function replaceNumberSource(input: number[]): number[] { return input.with(0, 7); }
+function reverseNumberSource(input: number[]): number[] { return input.toReversed(); }
+function copyNumberSource(input: number[]): number[] { return Array.from(input); }
 const numbers = makeNumberSource(4);
 console.log('numeric storage', replaceNumberSource(numbers).join(','), numbers.join(','));
 numbers[1] = 40;
@@ -20,6 +22,24 @@ console.log('numeric write', replaceNumberSource(numbers).join(','));
 const numericCopy = numbers.with(0, 8);
 numericCopy[2] = 100;
 console.log('numeric snapshot', numbers.with(0, 9).join(','));
+const large = makeNumberSource(512);
+const largeReverse: (number | string)[] = reverseNumberSource(large);
+largeReverse[10] = 'text';
+console.log('cached reverse', reverseNumberSource(large)[10], large[501]);
+large[1] = -0; large[2] = NaN;
+const updatedReverse = reverseNumberSource(large);
+console.log('numeric special', Object.is(updatedReverse[510], -0), Number.isNaN(updatedReverse[509]));
+console.log('cache directions', copyNumberSource(large)[511], reverseNumberSource(large)[0], large.with(0, 9)[0]);
+large.length = 300;
+const shorter = reverseNumberSource(large);
+console.log('shrink cache', shorter.length, shorter[0], Object.is(shorter[298], -0));
+for (let i = 300; i < 640; i++) large.push(i);
+const longer = reverseNumberSource(large);
+console.log('grow cache', longer.length, longer[0], longer[639]);
+console.log('old reverse', largeReverse[0], largeReverse[511]);
+const numericHoles = makeNumberSource(512); delete numericHoles[7];
+console.log('numeric holes', numericHoles.toReversed()[504] === undefined, Object.keys(numericHoles.toReversed()).length);
+console.log('numeric empty', makeNumberSource(0).toReversed().length);
 const source = makePackedSource(4);
 const reversed = reversePackedSource(source), replaced = replacePackedSource(source);
 console.log('copies', reversed.join(','), replaced.join(','), source.join(','));

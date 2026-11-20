@@ -4,12 +4,13 @@ public static partial class Js
 {
     sealed class ArrayCopyFunction(string name, bool replace) : JsFunction((FunctionBody)(static _ => throw new InvalidOperationException("Array method requires a receiver")), null, name, replace ? 2 : 0)
     {
+        readonly bool replacing = replace;
         public override object InvokeWithReceiver(object receiver, object[] arguments)
         {
             var source = ToObject(receiver);
             long length = IndexedLength(source);
             double index = -1;
-            if (replace)
+            if (replacing)
             {
                 index = Number(FunctionArgument(arguments, 0));
                 index = double.IsNaN(index) ? 0 : Math.Truncate(index);
@@ -21,20 +22,20 @@ public static partial class Js
             if (length <= Array.MaxLength && source is TaggedArray packed && packed.TryPackedNumbers(length) != null)
             {
                 var values = packed.CopyPackedNumberBoxes((int)length);
-                if (replace) values[(int)index] = replacement;
+                if (replacing) values[(int)index] = replacement;
                 else Array.Reverse(values);
                 return new JsArray(values);
             }
-            if (replace && length <= Array.MaxLength && source is NumberArray numbers && !numbers.HasIndexedAccessors && numbers.TryPacked(length) is { } buffer)
+            if (length <= Array.MaxLength && source is NumberArray numbers && !numbers.HasIndexedAccessors && numbers.TryPacked(length) is { } buffer)
             {
-                var values = CopyPackedNumbers(numbers, buffer, (int)length);
-                values[(int)index] = replacement;
+                var values = replacing ? CopyPackedNumbers(numbers, buffer, (int)length) : CopyReversedPackedNumbers(numbers, buffer, (int)length);
+                if (replacing) values[(int)index] = replacement;
                 return new JsArray(values);
             }
             var result = new JsArray(0);
             result.ReserveCapacity((int)Math.Min(length, 4096));
             for (long i = 0; i < length; i++)
-                result.Append(replace && i == index ? replacement : IndexedValue(source, replace ? i : length - i - 1));
+                result.Append(replacing && i == index ? replacement : IndexedValue(source, replacing ? i : length - i - 1));
             return result;
         }
     }

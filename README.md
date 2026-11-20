@@ -181,6 +181,7 @@ Runtime performance:
 | Intl.Segmenter, 100 word-segmentation calls and full traversal | 4.14 ms | 2.59 ms | 0.63x | — |
 | BigInt64Array toSorted and Number conversion, 10 copies of 10K values | 7.99 ms | 5.00 ms | 0.63x | — |
 | Sum 10K numbers, 20 traversals | 0.139 ms | 0.0869 ms | 0.63x | — |
+| `toReversed`, 20 copies of 10K integers from 0-9999 | 0.4098 ms | 0.2582 ms | 0.63x | 0.4761 ms (`object[]`) |
 | String slice and first-character read, 1M calls | 14.55 ms | 8.98 ms | 0.62x | — |
 | Add a 32-digit BigInt literal 10K times | 0.212 ms | 0.132 ms | 0.62x | 0.221 ms (`BigInteger`) |
 | Create and traverse 100K retained objects with a numeric field and a method | 3.77 ms | 2.35 ms | 0.62x | 2.10 ms (class/list), 18.29 ms (fresh delegates) |
