@@ -134,6 +134,16 @@ public static partial class Js
                 return numericMap;
             }
             bool testResult = kind is not ArrayCallbackKind.Map and not ArrayCallbackKind.ForEach;
+            if (kind == ArrayCallbackKind.Filter && numericFilter != null && stableNumbers != null && !unboxedResult)
+            {
+                for (int index = 0; index < (int)length; index++)
+                {
+                    double value = stableNumbers[index];
+                    if (callback.InvokeArrayNumberTruth(thisValue, value, index, source))
+                        numericFilter.AppendUnexposedNumber(value);
+                }
+                return numericFilter;
+            }
             long selected = 0;
             for (long i = backwards ? length - 1 : 0; i >= 0 && i < length; i += backwards ? -1 : 1)
             {

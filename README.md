@@ -77,6 +77,7 @@ Runtime performance:
 | String lastIndexOf, 1M searches | 10.07 ms | 19.54 ms | 1.94x | — |
 | Numeric callback reading `arguments.length`, 100K calls | 0.261 ms | 0.4974 ms | 1.91x | 0.261 ms (delegates) |
 | Gzip-compress 1 MiB of repeated ASCII A | 3.54 ms | 6.71 ms | 1.90x | — |
+| map, filter and sum, 10 passes over 10K integers from 0-255 | 0.2562 ms | 0.4705 ms | 1.84x | 0.2192 ms (LINQ) |
 | Numeric array, 100K elements and 100 reversals | 4.37 ms | 7.87 ms | 1.80x | — |
 | Local function, 2M direct calls | 0.461 ms | 0.825 ms | 1.79x | — |
 | Intl.DisplayNames, 6K region-name lookups | 7.64 ms | 13.70 ms | 1.79x | — |
@@ -171,7 +172,6 @@ Runtime performance:
 | Run 1K async calls with two awaits each, collect with all, and sum results | 0.228 ms | 0.158 ms | 0.69x | 0.105 ms (queued tasks) |
 | Sum five numeric fields from 10K parsed records typed as `any`, 20 passes | 0.510 ms | 0.352 ms | 0.69x | 0.211 ms (classes) |
 | ReadableStream, create and drain 1K numbers | 0.281 ms | 0.189 ms | 0.67x | — |
-| map, filter and sum, 10 passes over 10K integers from 0-255 | 0.814 ms | 0.534 ms | 0.66x | 0.266 ms (array methods) |
 | Numeric getter on an Object.create object, 100K reads | 1.95 ms | 1.27 ms | 0.65x | — |
 | Construct and traverse 100K class instances whose constructor calls a helper | 2.07 ms | 1.32 ms | 0.64x | 1.18 ms (class) |
 | String `codePointAt(index)`, 1M calls | 3.00 ms | 1.90 ms | 0.63x | — |
