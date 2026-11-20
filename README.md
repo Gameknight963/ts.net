@@ -211,6 +211,7 @@ Runtime performance:
 | Uint8Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0721 ms | 0.0312 ms | 0.43x | 0.0719 ms (byte[]) |
 | from, 20 copies of 10K packed numbers | 0.427 ms | 0.173 ms | 0.41x | 1.11 ms (boxed values) |
 | `toReversed` on a map result, 20 copies of 10K integers from 0-9999 | 0.6054 ms | 0.2493 ms | 0.41x | 0.4299 ms (`object[]`) |
+| Attach 10K handlers to one pending promise and sum their results | 1.9108 ms | 0.7839 ms | 0.41x | 0.9745 ms (queued Task continuations) |
 | Numeric string index and comparison, 1M reads | 4.86 ms | 1.93 ms | 0.40x | — |
 | Class getter returning `this.base * 2 + 1`, 100K reads | 0.0682 ms | 0.0274 ms | 0.40x | — |
 | Class numeric getter, 100K reads | 0.0702 ms | 0.0274 ms | 0.39x | — |
@@ -237,7 +238,6 @@ Runtime performance:
 | Create and call 100K callbacks stored in an array | 5.33 ms | 1.37 ms | 0.26x | 6.47 ms (fresh delegates) |
 | Sum 1K values from a generator | 0.0461 ms | 0.0115 ms | 0.25x | — |
 | Retained class instances with number, string and boolean fields, 100K instances | 6.26 ms | 1.551 ms | 0.25x | 1.832 ms |
-| Attach 10K handlers to one pending promise and sum their results | 3.47 ms | 0.835 ms | 0.24x | 1.03 ms (queued Task continuations) |
 | Long meter units, 10K cached calls across German, French, Russian and British English | 51.31 ms | 8.94 ms | 0.17x | — |
 | Local year/hour reads, 1K daily timestamp changes on one Date, starting in 2020 | 0.759 ms | 0.0319 ms | 0.04x | — |
 | Local year/hour reads, 1K daily timestamp changes on one Date, starting in 20000 | 1.34 ms | 0.0317 ms | 0.02x | — |
