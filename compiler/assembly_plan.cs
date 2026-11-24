@@ -88,6 +88,10 @@ internal sealed class AssemblyPlan
         int id = this.command(12); this.integer(method); this.integer(type); return id;
     }
     public void local(int method, int type) { this.integer(7); this.integer(method); this.integer(type); }
+    public void parameter_attributes(int method, int sequence, int attributes)
+    {
+        this.integer(18); this.integer(method); this.integer(sequence); this.integer(attributes);
+    }
     public void instruction(int method, int code, int operand)
     {
         this.integer(8); this.integer(method); this.integer(code); this.integer(operand);

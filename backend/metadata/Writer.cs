@@ -24,6 +24,7 @@ sealed class AssemblyPlan
     {
         public int Id = id, Owner = owner, Attributes = attributes, Result = result;
         public int[] Parameters = parameters;
+        public SortedDictionary<int, int>? ParameterFlags;
         public string Name = name;
         public List<CatchRegion> Catches = [];
         public List<int> Locals = [];
@@ -106,6 +107,12 @@ sealed class AssemblyPlan
                     if (command == 5) typeRows[method.Owner].Methods.Add(method); else members.Add(method);
                     break;
                 case 7: methodRows[id].Locals.Add(reader.ReadInt32()); break;
+                case 18:
+                    var annotated = methodRows[id];
+                    int sequence = reader.ReadInt32(), flags = reader.ReadInt32();
+                    if (members.Contains(annotated) || sequence < 0 || sequence > annotated.Parameters.Length)
+                        throw new InvalidDataException("Invalid parameter annotation");
+                    (annotated.ParameterFlags ??= []).Add(sequence, flags); break;
                 case 8: methodRows[id].Instructions.Add(new(reader.ReadInt32(), reader.ReadInt32())); break;
                 case 9: methodRows[id].Instructions.Add(new(0x23, 0, reader.ReadDouble())); break;
                 case 10: methodRows[id].Instructions.Add(new(0x72, 0, Text: Text(reader))); break;
@@ -375,8 +382,12 @@ sealed class AssemblyPlan
             }
             foreach (var method in type.Methods)
             {
+                var firstParameter = MetadataTokens.ParameterHandle(metadata.GetRowCount(TableIndex.Param) + 1);
+                if (method.ParameterFlags is { } annotations)
+                    foreach (var annotation in annotations)
+                        metadata.AddParameter((ParameterAttributes)annotation.Value, default, annotation.Key);
                 metadata.AddMethodDefinition((MethodAttributes)method.Attributes, MethodImplAttributes.IL, metadata.GetOrAddString(method.Name),
-                    Signature(method, false), Body(method, bodies), MetadataTokens.ParameterHandle(1));
+                    Signature(method, false), Body(method, bodies), firstParameter);
                 methodIndex++;
             }
         }
