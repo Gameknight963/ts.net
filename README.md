@@ -48,6 +48,7 @@ Runtime performance:
 |---|---|---|---|
 | copyWithin, 1K copies of 5K entries in a 10K packed array | 1 ms | 269 ms | 321x |
 | Positive decimal ranges, 10K cached calls across four locales | 10.81 ms | 578.08 ms | 53.48x |
+| Construct objects with a numeric argument and sum their field, 100K instances | 0.0682 ms | 2.7906 ms | 40.91x |
 | map with a getter at index 1 and sum, 10 passes over 10K integers from 0-255 | 0.7382 ms | 10.6859 ms | 14.48x |
 | Float64Array reduce, 10 sums of 10K values | 0.0938 ms | 1.0139 ms | 10.81x |
 | Local object spread, 100K two-field copies | 0.095 ms | 1.02 ms | 10.77x |
@@ -232,7 +233,6 @@ Runtime performance:
 | Serialize 10K numbers divided by 7, 20 times | 23.89 ms | 6.95 ms | 0.29x |
 | Self-returning function, 2M calls | 1.97 ms | 0.572 ms | 0.29x |
 | Cached date formatter, 1K daily UTC dates in 2024, Chinese calendar | 83.9 ms | 23.8 ms | 0.28x |
-| Construct objects with a numeric argument and sum their field, 100K instances | 7.84 ms | 2.16 ms | 0.28x |
 | Retained class instances with number, string and boolean fields, 100K instances; one server GC heap for both .NET builds | 4.08 ms | 1.125 ms | 0.28x |
 | `Object.keys` on 16 fields added in a loop, 100K calls and a key read | 6.452 ms | 1.836 ms | 0.28x |
 | Retained numeric class instances and field traversal, 100K instances | 4.50 ms | 1.165 ms | 0.26x |
@@ -249,6 +249,7 @@ Runtime performance:
 
 | Workload | ts.net | C# |
 |---|---|---|
+| Construct objects with a numeric argument and sum their field, 100K instances | 0.0682 ms | 0.2729 ms |
 | map with a getter at index 1 and sum, 10 passes over 10K integers from 0-255 | 0.7382 ms | 0.5895 ms |
 | Float64Array reduce, 10 sums of 10K values | 0.0938 ms | 0.0702 ms |
 | Parse ten JSON arrays of 1K strings, 896 characters per string | 1.624 ms | 25.33 ms |
@@ -331,7 +332,6 @@ Runtime performance:
 | Call 100K callbacks stored in an array | 0.420 ms | 0.245 ms |
 | Serialize 10K numbers divided by 7, 20 times | 23.89 ms | 23.22 ms |
 | Self-returning function, 2M calls | 1.97 ms | 1.51 ms |
-| Construct objects with a numeric argument and sum their field, 100K instances | 7.84 ms | 0.278 ms |
 | Retained class instances with number, string and boolean fields, 100K instances; one server GC heap for both .NET builds | 4.08 ms | 1.100 ms |
 | `Object.keys` on 16 fields added in a loop, 100K calls and a key read | 6.452 ms | 4.585 ms |
 | Retained numeric class instances and field traversal, 100K instances | 4.50 ms | 1.012 ms |

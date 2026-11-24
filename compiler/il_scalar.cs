@@ -231,9 +231,10 @@ internal static partial class CompilerFunctions
             if (!found) { b.scalar_fields.push(new ScalarField { root = n.symbol, name = f.name, type = f.type, slot = slot }); }
             member = f.next;
         }
-        if (b.scalar_class_initializers.TryGetValue(n.left, out var initializers))
+        int construction = b.scalar_binding_constructions.GetValueOrDefault(entry, n.left);
+        if (b.scalar_class_initializers.TryGetValue(construction, out var initializers))
         {
-            il_scalar_class_initialize(n.left, b.scalar_fields.view().Where(storage => storage.root == n.symbol).ToList(), c, b);
+            il_scalar_class_initialize(construction, b.scalar_fields.view().Where(storage => storage.root == n.symbol).ToList(), c, b);
             return;
         }
         if (il_object_needs_entries(n.left, c)) { il_scalar_spread_initialize(entry, c, b); return; }

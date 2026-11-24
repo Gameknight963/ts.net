@@ -8,6 +8,7 @@ internal sealed partial class IlBackend
     internal readonly Dictionary<int, List<(int Argument, int Type, int Symbol)>> scalar_constructor_arguments = [];
     internal readonly Dictionary<int, List<(int Name, int Value)>> scalar_constructor_assignments = [];
     internal readonly Dictionary<int, Dictionary<int, int>> scalar_constructor_defaults = [];
+    internal readonly Dictionary<int, int> scalar_binding_constructions = [];
 }
 
 internal static partial class CompilerFunctions
@@ -120,9 +121,10 @@ internal static partial class CompilerFunctions
         return values;
     }
 
-    internal static bool scalar_constructor(int entry, int constructor, List<int> owned, int count, Compiler c, IlBackend b, bool recordPlan = true, bool allowEmptyConstructor = false)
+    internal static bool scalar_constructor(int entry, int constructor, List<int> owned, int count, Compiler c, IlBackend b, bool recordPlan = true, bool allowEmptyConstructor = false, int targetShape = 0)
     {
         Node construction = get_node(entry, c);
+        int shape = targetShape != 0 ? targetShape : construction.type;
         if (constructor == 0) return construction.children == 0 && owned.Count == count;
         int target = scalar_field_function(constructor, c);
         if (target == 0) return false;
@@ -200,7 +202,7 @@ internal static partial class CompilerFunctions
                 // Assignments must not skip a possible inherited setter.
                 if (!owned.Any(previous => same(previous, name, c))) return false;
             }
-            int member = field(construction.type, name, c);
+            int member = field(shape, name, c);
             if (member == 0) return false;
             int remaining = 32;
             if (!scalar_constructor_expression(expressionValue, get_type(get_field(member, c).type, c).kind,

@@ -76,6 +76,13 @@ public partial class JsFunction
 
 public static partial class Js
 {
+    // Used only after proving a fresh, unescaped ordinary constructor and a
+    // body whose primitive assignments cannot change the prototype chain.
+    public static bool CanInitializeFreshFunctionField(string name)
+    {
+        var prototype = DefaultClassObjectPrototype;
+        return prototype.PropertyPrototype is null && !prototype.HasOwn(name);
+    }
     public static object BeginOrdinaryConstruction(object target) => ((JsFunction)target).BeginOrdinaryConstruction();
     public static object FinishOrdinaryConstruction(object returned, object receiver) => returned is TsObject ? returned : ResolveThis(receiver);
     public static object Construct0(object target) => target is JsFunction function
