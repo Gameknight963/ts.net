@@ -3,9 +3,9 @@ namespace Tsnet.Compiler;
 internal sealed partial class IlBackend
 {
     internal HashSet<int> collection_accumulator_sites;
-    internal readonly Dictionary<int, (int Context, int Method)> collection_accumulators = [];
-    internal int collection_foreach_guard, collection_number_length, collection_number_view, collection_number_view_create,
-        collection_number_view_length, collection_number_read, collection_foreach_from;
+    internal readonly Dictionary<int, (int Context, int Method, int SetMethod)> collection_accumulators = [];
+    internal int collection_foreach_guard, collection_is_set, collection_number_length, collection_number_view, collection_number_view_create,
+        collection_number_view_length, collection_number_read, collection_key_read, collection_foreach_from;
 }
 
 internal static partial class CompilerFunctions
@@ -31,11 +31,13 @@ internal static partial class CompilerFunctions
         if (b.collection_foreach_guard != 0) return;
         int js = b.RuntimeToken(RuntimeMember.JsType), reference = b.plan.by_reference(-3);
         b.collection_foreach_guard = b.plan.method2(6, js, 0, -2, -5, -5, "IsCollectionForEach");
+        b.collection_is_set = b.plan.method1(6, js, 0, -2, -5, "IsSetCollection");
         b.collection_number_length = b.plan.method1(6, js, 0, -6, -5, "NumberCollectionLength");
         b.collection_number_view = b.plan.reference("Tsnet.Runtime", "", "CollectionNumberView", valueType: true);
         b.collection_number_view_create = b.plan.method1(6, js, 0, b.collection_number_view, -5, "GetCollectionNumberView");
         b.collection_number_view_length = b.plan.method0(6, b.collection_number_view, 1, -6, "get_Length");
         b.collection_number_read = b.plan.method(6, b.collection_number_view, 1, -2, [-6, reference, reference], "TryRead");
+        b.collection_key_read = b.plan.method(6, b.collection_number_view, 1, -2, [-6, reference], "TryReadKey");
         b.collection_foreach_from = b.plan.method(6, js, 0, -5, [-5, -5, -6], "CollectionForEachFrom");
     }
 
@@ -110,43 +112,48 @@ internal static partial class CompilerFunctions
         }
 
         il_collection_number_references(b);
-        int method = b.plan.method1(5, b.context_types.at(context), 0x86, -6, -5, "Visit_numbers_" + symbol);
-        b.plan.method_implementation_attributes(method, (int)System.Reflection.MethodImplAttributes.NoInlining);
-        b.collection_accumulators.Add(symbol, (context, method));
-        // Independent locals/labels keep the outer method's emitter state intact.
-        foreach (int type in new[] {-3, -6, -6, -3, -3, b.collection_number_view}) b.plan.local(method, type);
-        void Emit(int op, int operand = 0) => b.plan.instruction(method, op, operand);
-        void Owner() {
-            Emit(0xfe09, 0);
-            for (int owner = context; owner != scope; owner = b.context_parents.at(owner)) Emit(0x7b, b.context_parent_fields.at(owner));
+        int Generate(bool set)
+        {
+            int method = b.plan.method1(5, b.context_types.at(context), 0x86, -6, -5, "Visit_numbers_" + symbol + (set ? "_set" : ""));
+            b.plan.method_implementation_attributes(method, (int)System.Reflection.MethodImplAttributes.NoInlining);
+            // Independent locals/labels keep the outer method's emitter state intact.
+            foreach (int type in new[] {-3, -6, -6, -3, -3, b.collection_number_view}) b.plan.local(method, type);
+            void Emit(int op, int operand = 0) => b.plan.instruction(method, op, operand);
+            void Owner() {
+                Emit(0xfe09, 0);
+                for (int owner = context; owner != scope; owner = b.context_parents.at(owner)) Emit(0x7b, b.context_parent_fields.at(owner));
+            }
+            const int loop = 1, check = 2, commit = 3, done = 4;
+            Emit(0x20, 0); Emit(0xfe0e, 1);
+            Emit(0xfe09, 1); Emit(0x28, b.collection_number_view_create); Emit(0xfe0e, 5);
+            Emit(0xfe0d, 5); Emit(0x28, b.collection_number_view_length); Emit(0xfe0e, 2);
+            Emit(0xfe0c, 2); Emit(0x39, done);
+            int flag = b.capture_flags.at(target.symbol);
+            if (flag != 0) {Owner(); Emit(0x7b, flag); Emit(0x39, done);}
+            Owner(); Emit(0x7b, b.capture_fields.at(target.symbol));
+            if (storage == -10) Emit(0x28, b.RuntimeToken(RuntimeMember.NumberValue));
+            Emit(0xfe0e, 0); Emit(0x38, check); Emit(-1, loop);
+            Emit(0xfe0d, 5); Emit(0xfe0c, 1); Emit(0xfe0d, 3);
+            if (!set) Emit(0xfe0d, 4);
+            Emit(0x28, set ? b.collection_key_read : b.collection_number_read); Emit(0x39, commit);
+            if (!plain) Emit(0xfe0c, 0);
+            if (update) b.plan.number(method, 1);
+            else {
+                var slots = new Dictionary<int, int> {{target.symbol, 0}};
+                for (int i = 0; i < parameters.Count; i++) slots.Add(parameters[i], set ? 3 : 3 + i);
+                il_collection_number_expression(assignment.right, slots, method, c, b.plan);
+            }
+            if (!plain) Emit(opcode);
+            Emit(0xfe0e, 0); Emit(0xfe0c, 1); Emit(0x20, 1); Emit(0x58); Emit(0xfe0e, 1);
+            Emit(-1, check); Emit(0xfe0c, 1); Emit(0xfe0c, 2); Emit(0xfe04); Emit(0x3a, loop);
+            Emit(-1, commit); Emit(0xfe0c, 1); Emit(0x39, done);
+            Owner(); Emit(0xfe0c, 0);
+            if (storage == -10) Emit(0x28, b.RuntimeToken(RuntimeMember.WrapNumber));
+            Emit(0x7d, b.capture_fields.at(target.symbol));
+            Emit(-1, done); Emit(0xfe0c, 1); Emit(0x2a);
+            return method;
         }
-        const int loop = 1, check = 2, commit = 3, done = 4;
-        Emit(0x20, 0); Emit(0xfe0e, 1);
-        Emit(0xfe09, 1); Emit(0x28, b.collection_number_view_create); Emit(0xfe0e, 5);
-        Emit(0xfe0d, 5); Emit(0x28, b.collection_number_view_length); Emit(0xfe0e, 2);
-        Emit(0xfe0c, 2); Emit(0x39, done);
-        int flag = b.capture_flags.at(target.symbol);
-        if (flag != 0) {Owner(); Emit(0x7b, flag); Emit(0x39, done);}
-        Owner(); Emit(0x7b, b.capture_fields.at(target.symbol));
-        if (storage == -10) Emit(0x28, b.RuntimeToken(RuntimeMember.NumberValue));
-        Emit(0xfe0e, 0); Emit(0x38, check); Emit(-1, loop);
-        Emit(0xfe0d, 5); Emit(0xfe0c, 1); Emit(0xfe0d, 3); Emit(0xfe0d, 4);
-        Emit(0x28, b.collection_number_read); Emit(0x39, commit);
-        if (!plain) Emit(0xfe0c, 0);
-        if (update) b.plan.number(method, 1);
-        else {
-            var slots = new Dictionary<int, int> {{target.symbol, 0}};
-            for (int i = 0; i < parameters.Count; i++) slots.Add(parameters[i], 3 + i);
-            il_collection_number_expression(assignment.right, slots, method, c, b.plan);
-        }
-        if (!plain) Emit(opcode);
-        Emit(0xfe0e, 0); Emit(0xfe0c, 1); Emit(0x20, 1); Emit(0x58); Emit(0xfe0e, 1);
-        Emit(-1, check); Emit(0xfe0c, 1); Emit(0xfe0c, 2); Emit(0xfe04); Emit(0x3a, loop);
-        Emit(-1, commit); Emit(0xfe0c, 1); Emit(0x39, done);
-        Owner(); Emit(0xfe0c, 0);
-        if (storage == -10) Emit(0x28, b.RuntimeToken(RuntimeMember.WrapNumber));
-        Emit(0x7d, b.capture_fields.at(target.symbol));
-        Emit(-1, done); Emit(0xfe0c, 1); Emit(0x2a);
+        b.collection_accumulators.Add(symbol, (context, Generate(false), Generate(true)));
     }
 
     static bool il_collection_accumulator_call(int entry, Compiler c, IlBackend b)
@@ -158,7 +165,11 @@ internal static partial class CompilerFunctions
         b.emit(0xfe0e, target);
         int ordinary = b.label(), complete = b.label(), done = b.label(), next = b.local(-6);
         b.emit(0xfe0c, target); b.emit(0xfe0c, receiver); b.emit(0x28, b.collection_foreach_guard); b.emit(0x39, ordinary);
-        b.load_context(plan.Context); b.emit(0xfe0c, receiver); b.emit(0x28, plan.Method); b.emit(0xfe0e, next);
+        int map = b.label(), visited = b.label();
+        b.emit(0xfe0c, receiver); b.emit(0x28, b.collection_is_set); b.emit(0x39, map);
+        b.load_context(plan.Context); b.emit(0xfe0c, receiver); b.emit(0x28, plan.SetMethod); b.emit(0x38, visited);
+        b.mark(map); b.load_context(plan.Context); b.emit(0xfe0c, receiver); b.emit(0x28, plan.Method);
+        b.mark(visited); b.emit(0xfe0e, next);
         b.emit(0xfe0c, next); b.emit(0xfe0c, receiver); b.emit(0x28, b.collection_number_length); b.op(0xfe04); b.emit(0x39, complete);
         b.emit(0xfe0c, receiver); il_boxed(callback, c, b); b.emit(0xfe0c, next); b.emit(0x28, b.collection_foreach_from);
         il_function_result(call.type, c, b); b.emit(0x38, done);

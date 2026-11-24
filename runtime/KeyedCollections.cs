@@ -49,6 +49,13 @@ internal class CollectionEntry(object key, object value)
     internal double? ReadNumberValue() => ReferenceEquals(storedValue, NumberTag)
         ? ((NumberCollectionEntry)this).Number : Js.Cast<double?>(storedValue, "Collection result violates number type");
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryReadNumberKey(out double key)
+    {
+        if (storedKey is double number) {key = number; return true;}
+        if (this is NumberCollectionEntry numeric) {key = numeric.NumberKey; return true;}
+        key = 0; return false;
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryReadNumbers(out double key, out double value)
     {
         // Both callers have checked Active, so a numeric entry's immutable key

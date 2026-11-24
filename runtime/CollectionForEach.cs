@@ -46,6 +46,7 @@ public static partial class Js
         target is CollectionForEachFunction function && function.Matches(receiver);
 
     public static int NumberCollectionLength(object receiver) => ((JsKeyedCollection)receiver).Entries.Count;
+    public static bool IsSetCollection(object receiver) => ((JsKeyedCollection)receiver).IsSet;
 
     // Called only while a compiler-proved arithmetic callback cannot run source
     // code or mutate this collection. No property lookup or coercion occurs.
@@ -76,5 +77,13 @@ public readonly ref struct CollectionNumberView
         if (entry.Active && entry.TryReadNumbers(out key, out value)) return true;
         value = key = 0;
         return false;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryReadKey(int index, out double key)
+    {
+        var entry = entries[index];
+        if (entry.Active) return entry.TryReadNumberKey(out key);
+        key = 0; return false;
     }
 }

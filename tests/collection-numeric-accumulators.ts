@@ -40,6 +40,18 @@ function setTotal(input: Set<number>): number {
     return sum;
 }
 console.log('set', setTotal(new Set([1, 3, 5])));
+console.log('actual-set', total(new Set([1, 3, 5]) as unknown as Map<number, number>));
+console.log('actual-map', setTotal(map as unknown as Set<number>));
+const sparseSet = new Set<number>();
+for (let i = 0; i < 100; i++) sparseSet.add(i);
+sparseSet.delete(4);
+console.log('inactive-set', setTotal(sparseSet));
+function countSet(input: Set<any>): number {
+    let count = 0;
+    input.forEach(() => {count++;});
+    return count;
+}
+console.log('mixed-set-count', countSet(new Set<any>([1, 'text', 3])));
 const inactive = new Map<number, number>();
 for (let i = 0; i < 100; i++) inactive.set(i, i + 1);
 Array.from(inactive.keys()); // Materialize cached keys before the numeric traversal.
@@ -147,3 +159,6 @@ console.log('native-metadata', Map.prototype.forEach.name, Map.prototype.forEach
 try {(map.forEach as any)();} catch {console.log('missing-callback');}
 try {(Map.prototype.forEach as any).call({}, () => {});} catch {console.log('wrong-receiver');}
 try {(Set.prototype.forEach as any).call(map, () => {});} catch {console.log('wrong-brand');}
+const wrongBrand: any = new Map<number, number>([[1, 2]]);
+wrongBrand.forEach = Set.prototype.forEach;
+try {total(wrongBrand);} catch {console.log('wrong-brand-property');}

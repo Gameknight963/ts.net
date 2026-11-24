@@ -58,6 +58,7 @@ Runtime performance:
 | `Object.values(value)`, 100K calls and reads | 1.73 ms | 9.53 ms | 5.51x |
 | Map.forEach numeric sum, 10 passes over 10K entries | 0.1133 ms | 0.6205 ms | 5.48x |
 | Numeric loop, 20M iterations | 14.58 ms | 75.45 ms | 5.17x |
+| Set.forEach numeric sum, 10 passes over 10K values | 0.1203 ms | 0.5959 ms | 4.95x |
 | Computed keys, 100K objects and reads | 5.97 ms | 29.00 ms | 4.86x |
 | Parse ten JSON arrays of 1K strings, 896 characters per string | 1.624 ms | 7.520 ms | 4.63x |
 | Cached date formatter, 1K daily UTC dates in 2024, Gregorian calendar | 0.312 ms | 1.22 ms | 3.90x |
@@ -74,7 +75,6 @@ Runtime performance:
 | Mixed array, 100K elements and 100 reversals | 3.07 ms | 7.70 ms | 2.51x |
 | Float64Array every/some/findIndex, 10 full scans each of 10K values | 1.091 ms | 2.711 ms | 2.49x |
 | Cached list formatters, 10K three-element lists across four locales and all types/styles | 4.31 ms | 10.40 ms | 2.41x |
-| Set.forEach numeric sum, 10 passes over 10K values | 0.2583 ms | 0.5973 ms | 2.31x |
 | `Object.entries(value)`, 100K calls and reads | 8.09 ms | 16.71 ms | 2.07x |
 | Map 100K number/string/undefined values with a default parameter and sum | 0.801 ms | 1.65 ms | 2.06x |
 | Sum `codePointAt` over 100K UTF-16 positions with surrogate pairs | 0.0728 ms | 0.1483 ms | 2.04x |
@@ -253,6 +253,7 @@ Runtime performance:
 | map with a getter at index 1 and sum, 10 passes over 10K integers from 0-255 | 0.7382 ms | 0.5895 ms |
 | Float64Array reduce, 10 sums of 10K values | 0.0938 ms | 0.0702 ms |
 | Map.forEach numeric sum, 10 passes over 10K entries | 0.1133 ms | 0.0858 ms |
+| Set.forEach numeric sum, 10 passes over 10K values | 0.1203 ms | 0.0694 ms |
 | Parse ten JSON arrays of 1K strings, 896 characters per string | 1.624 ms | 25.33 ms |
 | Sum `charCodeAt` over 100K ASCII characters | 0.0699 ms | 0.0695 ms |
 | Call a numeric void method on a record with 16 numeric fields through a helper, 100K calls | 0.0675 ms | 0.0675 ms |
@@ -262,7 +263,6 @@ Runtime performance:
 | Numeric indexOf on a map result, 1,000 searches through 10K integers | 2.5960 ms | 4.7451 ms, 14.8626 ms |
 | Call 100K prebuilt numeric closures stored in an array | 0.1347 ms | 0.1023 ms |
 | Float64Array every/some/findIndex, 10 full scans each of 10K values | 1.091 ms | 0.314 ms |
-| Set.forEach numeric sum, 10 passes over 10K values | 0.2583 ms | 0.0707 ms |
 | Sum `codePointAt` over 100K UTF-16 positions with surrogate pairs | 0.0728 ms | 0.0794 ms |
 | map with source-array reads and sum, 10 passes over 10K integers from 0-255 | 0.1420 ms | 0.1716 ms |
 | Numeric callback reading `arguments.length`, 100K calls | 0.261 ms | 0.261 ms |

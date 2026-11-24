@@ -15,6 +15,17 @@ export function visitNumericMapChecked(input: Map<number, number>): number {
     catch {return total;}
     return total;
 }
+export function createNumericSet(count: number): Set<number> {
+    const result = new Set<number>();
+    for (let i = 0; i < count; i++) result.add(i);
+    return result;
+}
+export function visitNumericSetChecked(input: Set<number>): number {
+    let total = 0;
+    try {input.forEach((value, key) => {total += value + key;});}
+    catch {return total;}
+    return total;
+}
 console.log('numeric helpers', visitNumericMap(createNumericMap(4)));
 const map = new Map<number, number>();
 for (let i = 0; i < 100; i++) map.set(i, i + 1);
@@ -60,6 +71,13 @@ mixed.forEach((value, key) => { mixedSeen.push(key + ':' + value); });
 console.log('mixed', mixedSeen.join(','));
 const special = new Map<number, number>([[-0, -0], [NaN, Infinity]]);
 special.forEach((value, key) => console.log('special', Object.is(key, -0), Object.is(value, -0), key, value));
+function putGeneric(target: Map<any, any>, key: any, value: any): void {target.set(key, value);}
+const genericSpecial = new Map<number, number>();
+putGeneric(genericSpecial, -0, -0);
+putGeneric(genericSpecial, NaN, NaN);
+genericSpecial.forEach((value, key) => console.log('generic special', Object.is(key, -0), Object.is(value, -0), Object.is(value, key)));
+new Set<number>([-0, NaN, Infinity]).forEach((value, key) =>
+    console.log('shared set', Object.is(value, key), Object.is(value, -0), Number.isNaN(value)));
 try { map.forEach(() => { throw new Error('stop'); }); }
 catch (e) { console.log('exception', (e as Error).message); }
 let after = 0;
