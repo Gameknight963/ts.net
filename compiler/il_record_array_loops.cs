@@ -24,10 +24,9 @@ internal static partial class CompilerFunctions
             b.emit(0x74, b.classes.at(read.Owner));
         }
         if (read.Member == 0) return true; // The guarded element binding itself.
-        int token = il_numeric_class_eligible(read.Owner, c, b)
-            ? b.class_field_tokens[read.Owner][b.numeric_class_members[read.Owner].IndexOf(read.Member)]
-            : b.field_token(read.Member);
-        b.emit(0x7b, token);
+        if (il_numeric_class_eligible(read.Owner, c, b))
+            il_load_class_field(read.Owner, b.numeric_class_members[read.Owner].IndexOf(read.Member), c, b);
+        else b.emit(0x7b, b.field_token(read.Member));
         if (get_type(get_node(entry, c).type, c).kind == TypeKind.Boolean && il_numeric_class_eligible(read.Owner, c, b))
             b.call(RuntimeMember.WrapBoolean);
         else if (get_type(get_node(entry, c).type, c).kind != TypeKind.Number)

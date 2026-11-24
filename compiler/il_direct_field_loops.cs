@@ -49,7 +49,7 @@ internal static partial class CompilerFunctions
         il_boxed(property.left, c, b); b.emit(0x75, b.classes.at(owner)); b.emit(0xfe0e, instance);
         b.emit(0xfe0c, instance); b.emit(0x39, fallback);
         b.emit(0xfe0c, instance); b.emit(0x28, guard); b.emit(0x39, fallback);
-        int token = b.class_field_tokens[owner][field];
+        int token = b.class_field_token(owner, field);
         b.emit(0xfe0c, instance); b.emit(0x7b, token); b.emit(0xfe0e, value);
         b.loop_update_statements[statement] = (value, operand, subtract);
         il_loop_code(entry, result, counter, bound, c, b);

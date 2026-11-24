@@ -179,7 +179,7 @@ internal static partial class CompilerFunctions
             b.emit(0x75, b.function_class_types[functionSymbol]); b.emit(0x39, fallback);
         }
         if (!literal) { b.emit(0xfe0c, instance); b.emit(0x28, guard); b.emit(0x39, fallback); }
-        int value = b.local(-3), fieldToken = literal ? 0 : b.class_field_tokens[owner][fieldIndex];
+        int value = b.local(-3), fieldToken = literal ? 0 : b.class_field_token(owner, fieldIndex);
         b.emit(0xfe0c, instance);
         if (literal) { b.load_field(literalField, c); b.call(RuntimeMember.NumberValue); } else b.emit(0x7b, fieldToken);
         b.emit(0xfe0e, value);

@@ -137,7 +137,7 @@ internal static partial class CompilerFunctions
                     if (get_type(fieldType, c).kind == TypeKind.Number) b.call(RuntimeMember.NumberValue);
                     else if (get_type(fieldType, c).kind == TypeKind.Boolean) b.call(RuntimeMember.BooleanValue);
                     else b.box(fieldType, c);
-                    b.emit(0x7d, b.class_field_tokens[type][i]);
+                    il_store_class_field(type, i, literals[i], c, b);
                     states |= (get_node(literals[i], c).kind == NodeKind.Undefined ? 1ul : 3ul) << (i * 2);
                 }
                 b.emit(0xfe0c, instance); b.emit(0xfe09, 0); b.emit(0x20, unchecked((int)states));

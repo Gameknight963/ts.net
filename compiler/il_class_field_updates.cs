@@ -35,7 +35,7 @@ internal static partial class CompilerFunctions
         {
             var (type, index) = entry.Key;
             Field field = get_field(b.numeric_class_members[type][index], c);
-            int klass = b.classes.at(type), token = b.class_field_tokens[type][index];
+            int klass = b.classes.at(type), token = b.class_field_token(type, index);
             b.begin(entry.Value);
             int instance = b.local(klass), previous = b.local(-3), next = b.local(-3);
             int fallback = b.label(), prefix = b.label(), ready = b.label();

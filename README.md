@@ -237,6 +237,7 @@ Runtime performance:
 | `Object.keys` on 16 fields added in a loop, 100K calls and a key read | 6.452 ms | 1.836 ms | 0.28x |
 | Retained numeric class instances and field traversal, 100K instances | 4.50 ms | 1.165 ms | 0.26x |
 | Create and call 100K callbacks stored in an array | 5.33 ms | 1.37 ms | 0.26x |
+| Create and sum 100K class instances, keeping the array globally | 6.36 ms | 1.62 ms | 0.25x |
 | Sum 1K values from a generator | 0.0461 ms | 0.0115 ms | 0.25x |
 | Long meter units, 10K cached calls across German, French, Russian and British English | 51.31 ms | 8.94 ms | 0.17x |
 | Local year/hour reads, 1K daily timestamp changes on one Date, starting in 2020 | 0.759 ms | 0.0319 ms | 0.04x |
@@ -336,6 +337,7 @@ Runtime performance:
 | `Object.keys` on 16 fields added in a loop, 100K calls and a key read | 6.452 ms | 4.585 ms |
 | Retained numeric class instances and field traversal, 100K instances | 4.50 ms | 1.012 ms |
 | Create and call 100K callbacks stored in an array | 5.33 ms | 6.47 ms |
+| Create and sum 100K class instances, keeping the array globally | 6.36 ms | 7.55 ms |
 
 </details>
 

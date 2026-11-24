@@ -47,7 +47,7 @@ internal static partial class CompilerFunctions
                 b.emit(0xfe0c, instance); b.emit(0x20, index); b.emit(0xfe09, 1);
                 b.call(RuntimeMember.TryDefineClassNumberState); b.emit(0x39, fallback);
                 b.emit(0xfe0c, instance); b.emit(0xfe09, 1); b.call(RuntimeMember.NumberValue);
-                b.emit(0x7d, b.class_field_tokens[type][index]);
+                b.emit(0x7d, b.class_field_token(type, index));
             }
             else {
                 // Reference slots retain runtime handling of numeric values.

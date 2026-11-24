@@ -67,7 +67,7 @@ internal static partial class CompilerFunctions
             if (get_type(fieldType, c).kind == TypeKind.Number) b.call(RuntimeMember.NumberValue);
             else if (get_type(fieldType, c).kind == TypeKind.Boolean) b.call(RuntimeMember.BooleanValue);
             else b.box(fieldType, c);
-            b.emit(0x7d, b.class_field_tokens[plan.Type][i]);
+            il_store_class_field(plan.Type, i, plan.Values[i], c, b);
             int missing = b.label(), ready = b.label();
             b.emit(0xfe0c, states); b.emit(0xfe09, i + 1); b.missing(fieldType, c); b.emit(0x3a, missing);
             b.emit(0x20, 3 << ((i % 16) * 2)); b.emit(0x38, ready);

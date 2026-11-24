@@ -2,7 +2,6 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class IlBackend
 {
-    internal readonly Dictionary<int, List<int>> class_field_tokens = [];
     internal readonly Dictionary<(int Type, int Index), int> class_field_readers = [];
 }
 
@@ -43,7 +42,7 @@ internal static partial class CompilerFunctions
             // Only ordinary, present fields can bypass property lookup.
             b.emit(0xfe0c, instance); b.emit(0x20, index); b.call(RuntimeMember.NumericClassState);
             b.emit(0x20, 3); b.op(0xfe01); b.emit(0x39, fallback);
-            b.emit(0xfe0c, instance); b.emit(0x7b, b.class_field_tokens[type][index]);
+            b.emit(0xfe0c, instance); il_load_class_field(type, index, c, b);
             if (numeric) b.call(RuntimeMember.WrapNumber);
             else if (get_type(field.type, c).kind == TypeKind.Boolean) {b.call(RuntimeMember.WrapBoolean); b.call(RuntimeMember.BoxBoolean);}
             b.op(0x2a);

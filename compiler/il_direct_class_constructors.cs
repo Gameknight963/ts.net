@@ -87,7 +87,8 @@ internal static partial class CompilerFunctions
                 if (get_type(field.type, c).kind == TypeKind.Number) b.call(RuntimeMember.NumberValue);
                 else if (get_type(field.type, c).kind == TypeKind.Boolean) b.call(RuntimeMember.BooleanValue);
                 else b.box(field.type, c);
-                b.emit(0x7d, b.class_field_tokens[type][i]);
+                int sourceValue = assignment.Value != 0 ? assignment.Value : initializers.Last(item => same(item.Name, field.name, c)).Value;
+                il_store_class_field(type, i, sourceValue, c, b);
                 if (assignment.Value == 0) {
                     int initializer = initializers.Last(item => same(item.Name, field.name, c)).Value;
                     int state = get_node(initializer, c).kind == NodeKind.Undefined ? 1 : 3;
