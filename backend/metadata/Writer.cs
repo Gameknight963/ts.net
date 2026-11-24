@@ -235,6 +235,7 @@ sealed class AssemblyPlan
                 case 0x8e:
                 case 0xa5: pop = 1; push = 1; break;
                 case 0x7d: pop = 2; break;
+                case 0x57: pop = 2; break;
                 case 0x9c: case 0xa1: case 0xa2: pop = 3; break;
                 case 0x28:
                 case 0x6f:

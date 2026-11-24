@@ -37,11 +37,19 @@ static class ByReferences
             Method(13, -10, [-10], "NullableArgument");
             Instruction(13, 0xfe0a, 0); Instruction(13, 0x28, 7); Instruction(13, 0xfe09, 0); Instruction(13, 0x2a);
             Method(14, -6, [], "Main"); Instruction(14, 0x20); Instruction(14, 0x2a);
+            Method(15, -1, [4], "Set");
+            Instruction(15, 0xfe09, 0); Command(9, 15); writer.Write(9d);
+            Instruction(15, 0x57); Instruction(15, 0x2a);
+            Method(16, -3, [], "IndirectStore"); Command(7, 16, -3);
+            Instruction(16, 0xfe0d, 0); Instruction(16, 0x28, 15);
+            Instruction(16, 0xfe0c, 0); Instruction(16, 0x2a);
             Command(11, 14);
         }
         stream.Position = 0;
         byte[] image = new AssemblyPlan(new BinaryReader(stream)).Build();
         var type = Assembly.Load(image).GetType("ByRefChecks")!;
+        if (type.GetMethod("IndirectStore")!.CreateDelegate<Func<double>>()() != 9)
+            throw new Exception("Indirect double store did not update its target");
         if (type.GetMethod("Local")!.CreateDelegate<Func<double>>()() != 5 ||
             type.GetMethod("Argument")!.CreateDelegate<Func<double, double>>()(4) != 7)
             throw new Exception("Managed double references did not update local/argument storage");
