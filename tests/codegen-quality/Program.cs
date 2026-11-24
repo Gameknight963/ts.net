@@ -126,7 +126,8 @@ static class Program
         foreach (var method in assembly.GetTypes().SelectMany(t => t.GetMethods(
                      BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly))) {
             if (!method.Name.StartsWith("work_f", StringComparison.Ordinal) &&
-                !method.Name.StartsWith("Sum_class_array_", StringComparison.Ordinal)) continue;
+                !method.Name.StartsWith("Sum_class_array_", StringComparison.Ordinal) &&
+                !method.Name.StartsWith("Write_class_array_", StringComparison.Ordinal)) continue;
             var body = method.GetMethodBody()!;
             byte[] il = body.GetILAsByteArray()!;
             var instructions = new List<object>();
