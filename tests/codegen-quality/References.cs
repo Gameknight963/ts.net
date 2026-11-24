@@ -81,6 +81,34 @@ static class References
     }
 
     static readonly QueuedScheduler scheduler = new();
+    static class NumericMap
+    {
+        internal static readonly Dictionary<double, double> Values = Enumerable.Range(0, 10000)
+            .ToDictionary(i => (double)i, i => (double)i + 1);
+    }
+
+    static void VisitNumericMap(Action<double, double> action)
+    {
+        foreach (var pair in NumericMap.Values) action(pair.Value, pair.Key);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double MapForEach()
+    {
+        double total = 0;
+        for (int pass = 0; pass < 10; pass++)
+            foreach (var pair in NumericMap.Values) total += pair.Value + pair.Key;
+        return total;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double MapForEachCallbacks()
+    {
+        double total = 0;
+        for (int pass = 0; pass < 10; pass++) VisitNumericMap((value, key) => total += value + key);
+        return total;
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static double Promises()
     {
