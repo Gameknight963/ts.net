@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 public static partial class Js
 {
@@ -49,15 +50,31 @@ public static partial class Js
     // Called only while a compiler-proved arithmetic callback cannot run source
     // code or mutate this collection. No property lookup or coercion occurs.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool TryReadCollectionNumbers(object receiver, int index, out double value, out double key)
+    public static CollectionNumberView GetCollectionNumberView(object receiver) => new((JsKeyedCollection)receiver);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool TryReadCollectionNumbers(object receiver, int index, out double value, out double key) =>
+        GetCollectionNumberView(receiver).TryRead(index, out value, out key);
+
+    public static object CollectionForEachFrom(object receiver, object callback, int start) =>
+        CollectionForEach((JsKeyedCollection)receiver, callback, Undefined, start);
+}
+
+// The generated arithmetic helper keeps this view only while its callback
+// cannot invoke source code or mutate the collection. Fallback starts after
+// that helper returns, so no view survives a callback or compaction.
+public readonly ref struct CollectionNumberView
+{
+    readonly ReadOnlySpan<CollectionEntry> entries;
+    internal CollectionNumberView(JsKeyedCollection collection) {entries = CollectionsMarshal.AsSpan(collection.Entries);}
+    public int Length { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => entries.Length; }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryRead(int index, out double value, out double key)
     {
-        var collection = (JsKeyedCollection)receiver;
-        var entry = collection.Entries[index];
+        var entry = entries[index];
         if (entry.Active && entry.TryReadNumbers(out key, out value)) return true;
         value = key = 0;
         return false;
     }
-
-    public static object CollectionForEachFrom(object receiver, object callback, int start) =>
-        CollectionForEach((JsKeyedCollection)receiver, callback, Undefined, start);
 }

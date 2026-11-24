@@ -56,10 +56,10 @@ Runtime performance:
 | Digital durations, 10K cached calls across four locales | 51.09 ms | 506.65 ms | 9.92x |
 | Local class with number, string and boolean fields, 100K instances | 0.102 ms | 0.606 ms | 5.92x |
 | `Object.values(value)`, 100K calls and reads | 1.73 ms | 9.53 ms | 5.51x |
+| Map.forEach numeric sum, 10 passes over 10K entries | 0.1133 ms | 0.6205 ms | 5.48x |
 | Numeric loop, 20M iterations | 14.58 ms | 75.45 ms | 5.17x |
 | Computed keys, 100K objects and reads | 5.97 ms | 29.00 ms | 4.86x |
 | Parse ten JSON arrays of 1K strings, 896 characters per string | 1.624 ms | 7.520 ms | 4.63x |
-| Map.forEach numeric sum, 10 passes over 10K entries | 0.1451 ms | 0.6205 ms | 4.28x |
 | Cached date formatter, 1K daily UTC dates in 2024, Gregorian calendar | 0.312 ms | 1.22 ms | 3.90x |
 | Gzip-decompress 1,052 bytes into 1 MiB of repeated ASCII A | 1.19 ms | 4.38 ms | 3.68x |
 | Small integer bases and varying exponents, 1M iterations | 4.07 ms | 13.85 ms | 3.41x |
@@ -252,8 +252,8 @@ Runtime performance:
 | Construct objects with a numeric argument and sum their field, 100K instances | 0.0682 ms | 0.2729 ms |
 | map with a getter at index 1 and sum, 10 passes over 10K integers from 0-255 | 0.7382 ms | 0.5895 ms |
 | Float64Array reduce, 10 sums of 10K values | 0.0938 ms | 0.0702 ms |
+| Map.forEach numeric sum, 10 passes over 10K entries | 0.1133 ms | 0.0858 ms |
 | Parse ten JSON arrays of 1K strings, 896 characters per string | 1.624 ms | 25.33 ms |
-| Map.forEach numeric sum, 10 passes over 10K entries | 0.1451 ms | 0.0859 ms |
 | Sum `charCodeAt` over 100K ASCII characters | 0.0699 ms | 0.0695 ms |
 | Call a numeric void method on a record with 16 numeric fields through a helper, 100K calls | 0.0675 ms | 0.0675 ms |
 | Call a numeric void class method through a helper, 100K calls | 0.0675 ms | 0.0702 ms |
