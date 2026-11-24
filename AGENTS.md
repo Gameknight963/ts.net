@@ -47,6 +47,44 @@ Bad:
 The good example identifies the workload and comparison. The bad example
 generalizes a specific result to the whole runtime.
 
+## Code generation acceptance checks
+
+- Runtime performance is the primary optimization objective. Measure compiler
+  speed separately; it does not substitute for faster generated programs.
+- Start performance work with
+  `dotnet run --project tests/codegen-quality -c Release -- check --inspect`.
+  It checks objects, closures and promises against Node and C# references,
+  saves IL and native code, and ranks the failing cases. These are starting
+  cases, not a claim of complete workload coverage.
+- Pick one failing case and write its measured bottleneck and intended change
+  in the progress update before editing the compiler. Keep working on that
+  case until the change is validated, ruled out by evidence, or reprioritized
+  by the maintainer. Do not replace implementation with unrelated experiments.
+- Save the before report. For an optimization, run
+  `dotnet run --project tests/codegen-quality -c Release -- check --case NAME --compare BEFORE/report.json --require-improvement --inspect`.
+  Include other affected cases for shared compiler/runtime changes. A passing
+  change requires a clear runtime improvement and no measured material
+  regression; allocation reductions alone do not establish a runtime win.
+  The overall performance targets may still fail. Report both outcomes.
+- A correctness error, failed check or inconclusive measurement is not a
+  completed performance improvement. Do not loosen targets, change references
+  or simplify workloads to obtain a passing result. Fix measurement problems
+  explicitly and take a fresh baseline when the protocol changes.
+- Add differential tests for the affected behavior, including cases that must
+  retain the general path. Do not special-case fixture names or hard-code
+  benchmark iteration counts. General proofs may use constants and bounds.
+- Inspect the hot method and relevant helpers. When IL quality is in doubt,
+  retain the existing requirement to decompile/rebuild and compare equivalent
+  C#. A faster idiomatic C# implementation alone does not prove the IL writer
+  is responsible or justify changing backends.
+- Keep performance changes reviewable: compiler/runtime implementation,
+  relevant tests, before/after results and the remaining gap. Artifact-only
+  prototypes do not count as production compiler improvements.
+- When changing these checks, run
+  `dotnet run --project tests/codegen-quality -c Release -- self-test`.
+  It deliberately injects wrong results, slower output,
+  extra allocations, misleading controls and regressions.
+
 ## README and documentation
 
 Occasionally update the README’s Current Performance section when new
