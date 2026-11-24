@@ -16,10 +16,10 @@ public static partial class Js
         if (source is not JsArray array || array.ClassElementStorage() is not { } buffer) return start;
         int length = (int)array.ElementCount, next = start;
         for (; next < length; next++) {
-            var callback = TryPureNumberCallback(buffer[next]);
-            if (callback is null) break;
+            if (buffer[next] is not JsFunction callback) break;
             double previous = total;
-            total = previous + NumberValue(callback.InvokeNumber0());
+            if (!callback.TryReadPureNumber0(out double value)) break;
+            total = previous + value;
         }
         return next;
     }
@@ -30,10 +30,10 @@ public static partial class Js
         if (source is not JsArray array || array.ClassElementStorage() is not { } buffer) return start;
         int length = (int)array.ElementCount, next = start;
         for (; next < length; next++) {
-            var callback = TryPureNumberCallback(buffer[next]);
-            if (callback is null) break;
+            if (buffer[next] is not JsFunction callback) break;
             double previous = NumberValue(total);
-            total = WrapNumber(previous + NumberValue(callback.InvokeNumber0()));
+            if (!callback.TryReadPureNumber0(out double value)) break;
+            total = WrapNumber(previous + value);
         }
         return next;
     }
@@ -47,9 +47,8 @@ public static partial class Js
         int length = (int)array.ElementCount, next = start;
         double sum = total;
         for (; next < length; next++) {
-            var callback = TryPureNumberCallback(buffer[next]);
-            if (callback is null) break;
-            sum += NumberValue(callback.InvokeNumber0());
+            if (buffer[next] is not JsFunction callback || !callback.TryReadPureNumber0(out double value)) break;
+            sum += value;
         }
         total = sum;
         return next;
@@ -62,9 +61,8 @@ public static partial class Js
         int length = (int)array.ElementCount, next = start;
         double sum = NumberValue(total);
         for (; next < length; next++) {
-            var callback = TryPureNumberCallback(buffer[next]);
-            if (callback is null) break;
-            sum += NumberValue(callback.InvokeNumber0());
+            if (buffer[next] is not JsFunction callback || !callback.TryReadPureNumber0(out double value)) break;
+            sum += value;
         }
         if (next > start) total = WrapNumber(sum);
         return next;

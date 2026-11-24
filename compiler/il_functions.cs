@@ -491,6 +491,15 @@ internal static partial class CompilerFunctions
             if (callback >= 0 && il_pure_numeric_callback(symbol, c, b)) {
                 b.begin(b.plan.method0(5, type, 0xc6, -2, "HasPureNumericBody"));
                 b.emit(0x20, 1); b.op(0x2a);
+                if (count >= 0) {
+                    int invoke = b.plan.method0(6, type, 1, -10, "InvokeNumber0");
+                    int read = b.plan.method1(5, type, 0xc6, -2, b.plan.by_reference(-3), "TryReadPureNumber0");
+                    b.plan.parameter_attributes(read, 1, (int)System.Reflection.ParameterAttributes.Out);
+                    b.begin(read);
+                    b.emit(0xfe09, 1); b.emit(0xfe09, 0); b.emit(0x28, invoke);
+                    b.call(RuntimeMember.NumberValue); b.op(0x57);
+                    b.emit(0x20, 1); b.op(0x2a);
+                }
             }
             int supported = b.plan.method0(5, type, 0xc6, -2, source_callback ? "SupportsArrayNumberSource" : "SupportsArrayNumber");
             b.begin(supported); b.emit(0x20, 1); b.op(0x2a);

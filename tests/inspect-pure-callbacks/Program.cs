@@ -93,6 +93,23 @@ static class Program
         var makeBoolean = program.GetMethods().Single(m => m.Name.StartsWith("makeBoolean_f")).CreateDelegate<Func<double?, object>>();
         object boolean = makeBoolean(1);
         if (Js.TryPureNumberCallback(boolean) is null) throw new Exception("Pure boolean callback lost its purity proof");
+        if (((JsFunction)boolean).TryReadPureNumber0(out _)) throw new Exception("Boolean callback advertised a numeric entry");
+        int nativeCalls = 0;
+        var native = new JsFunction((FunctionBody)(_ => {nativeCalls++; return 7d;}), null, "", 0);
+        if (native.TryReadPureNumber0(out _) || nativeCalls != 0) throw new Exception("Rejected numeric entry invoked source code");
+        var numeric = (JsFunction)Create(make).Callback;
+        if (!numeric.GetType().GetMethod("TryReadPureNumber0")!.GetParameters()[0].IsOut)
+            throw new Exception("Generated numeric entry lost its out parameter metadata");
+        if (!numeric.TryReadPureNumber0(out double numericValue) || numericValue != 2)
+            throw new Exception("Pure numeric entry changed its result");
+        // Invalidate a captured numeric binding to exercise a throwing typed
+        // entry, rather than falling back before the invocation.
+        object environment = numeric.GetType().GetField("environment", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(numeric)!;
+        var capturedNumber = environment.GetType().GetFields().Single(f => f.FieldType == typeof(double?));
+        environment.GetType().GetField("i" + capturedNumber.Name[1..])!.SetValue(environment, false);
+        double failedValue = 9;
+        try {numeric.TryReadPureNumber0(out failedValue); throw new Exception("Uninitialized numeric entry did not fail");}
+        catch (InvalidOperationException) {if (failedValue != 9) throw new Exception("Failing numeric entry stored an output value");}
         static Exception Reject(Action call) {try {call();} catch (Exception error) {return error;} throw new Exception("Expected a checked number conversion failure");}
         var ordinaryError = Reject(() => Js.CallMethodNumber0(boolean, pair.Array));
         var typedError = Reject(() => traverse(new JsArray(new[] {boolean})));
@@ -102,6 +119,8 @@ static class Program
         var prefix = Create(make);
         var failures = new JsArray(new[] {prefix.Callback, boolean});
         if (caught(failures) != 2) throw new Exception("Catch lost completed pure callback additions");
+        if (caught(new JsArray(new object[] {prefix.Callback, numeric})) != 2)
+            throw new Exception("Throwing numeric entry lost completed callback additions");
         double? observed = null;
         var observe = new JsFunction((FunctionBody)(values => {observed = Js.Cast<double?>(values[0], "Expected numeric total"); return Js.Undefined;}), null, "", 1);
         Reject(() => Method("finalize").Invoke(null, new object[] {failures, observe}));

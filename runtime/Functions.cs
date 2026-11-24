@@ -92,6 +92,9 @@ public partial class JsFunction : JsDescriptorObject
         Js.Cast<double?>(InvokeWithReceiver(Js.Undefined, new[] { Js.BoxNumber(accumulator), value }), "Array callback result is not a number");
     public virtual bool SupportsArrayNumber() => false;
     public virtual bool HasPureNumericBody() => false;
+    // Arithmetic-only entry: undefined becomes NaN. Only compiler-proved pure
+    // numeric bodies override this; false runs no source.
+    public virtual bool TryReadPureNumber0(out double value) {value = 0; return false;}
     public virtual object InvokeArrayNumber(object receiver, double first, double second, object source) =>
         InvokeWithReceiver(receiver, new[] { Js.BoxNumber(first), Js.BoxNumber(second), source });
     public virtual bool InvokeArrayNumberTruth(object receiver, double first, double second, object source) =>

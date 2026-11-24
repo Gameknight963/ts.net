@@ -68,11 +68,11 @@ Runtime performance:
 | Call a numeric void object-literal method through a helper, 100K calls | 0.0675 ms | 0.2222 ms | 3.29x |
 | Retained class instances with number, string and boolean fields, 100K instances | 0.592 ms | 1.941 ms | 3.28x |
 | Numeric indexOf on a map result, 1,000 searches through 10K integers | 2.5960 ms | 7.6440 ms | 2.94x |
+| Call 100K prebuilt numeric closures stored in an array | 0.1347 ms | 0.3764 ms | 2.79x |
 | String includes, 1M searches | 11.19 ms | 28.84 ms | 2.58x |
 | Mixed array, 100K elements and 100 reversals | 3.07 ms | 7.70 ms | 2.51x |
 | Float64Array every/some/findIndex, 10 full scans each of 10K values | 1.091 ms | 2.711 ms | 2.49x |
 | Cached list formatters, 10K three-element lists across four locales and all types/styles | 4.31 ms | 10.40 ms | 2.41x |
-| Call 100K prebuilt numeric closures stored in an array | 0.1766 ms | 0.3844 ms | 2.18x |
 | `Object.entries(value)`, 100K calls and reads | 8.09 ms | 16.71 ms | 2.07x |
 | Map 100K number/string/undefined values with a default parameter and sum | 0.801 ms | 1.65 ms | 2.06x |
 | Sum `codePointAt` over 100K UTF-16 positions with surrogate pairs | 0.0728 ms | 0.1483 ms | 2.04x |
@@ -259,8 +259,8 @@ Runtime performance:
 | Call a numeric void object-literal method through a helper, 100K calls | 0.0675 ms | 0.0675 ms |
 | Retained class instances with number, string and boolean fields, 100K instances | 0.592 ms | 2.580 ms |
 | Numeric indexOf on a map result, 1,000 searches through 10K integers | 2.5960 ms | 4.7451 ms, 14.8626 ms |
+| Call 100K prebuilt numeric closures stored in an array | 0.1347 ms | 0.1023 ms |
 | Float64Array every/some/findIndex, 10 full scans each of 10K values | 1.091 ms | 0.314 ms |
-| Call 100K prebuilt numeric closures stored in an array | 0.1766 ms | 0.1047 ms |
 | Sum `codePointAt` over 100K UTF-16 positions with surrogate pairs | 0.0728 ms | 0.0794 ms |
 | map with source-array reads and sum, 10 passes over 10K integers from 0-255 | 0.1420 ms | 0.1716 ms |
 | Numeric callback reading `arguments.length`, 100K calls | 0.261 ms | 0.261 ms |
