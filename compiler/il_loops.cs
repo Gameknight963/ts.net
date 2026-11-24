@@ -196,6 +196,7 @@ internal static partial class CompilerFunctions
     {
         if (il_private_class_array_loop(entry, result, c, b)) return;
         if (il_string_code_loop(entry, result, c, b)) return;
+        if (il_pure_callback_loop(entry, result, c, b)) return;
         if (il_record_array_loop(entry, result, c, b)) return;
         if (il_typed_length_loop(entry, result, c, b)) return;
         int counter = il_counted_loop(entry, c, b);

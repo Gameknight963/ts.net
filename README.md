@@ -103,6 +103,7 @@ Runtime performance:
 | Typed-object loop, 500K iterations | 0.5 ms | 0.4 ms | 1.49x |
 | Set.forEach numeric sum, 10 passes over 10K values | 0.4068 ms | 0.5937 ms | 1.46x |
 | Map.forEach numeric sum, 10 passes over 10K entries | 0.4369 ms | 0.6321 ms | 1.45x |
+| Call 100K prebuilt numeric closures stored in an array | 0.2640 ms | 0.3800 ms | 1.44x |
 | UTF-8 roundtrip, 1K chunks of 80 UTF-16 code units | 11.23 ms | 16.11 ms | 1.43x |
 | `==` on mixed values, 1M comparisons | 5.15 ms | 7.26 ms | 1.41x |
 | join, 20 joins of 10K integers from 0-99 | 1.64 ms | 2.23 ms | 1.36x |
@@ -229,7 +230,6 @@ Runtime performance:
 | Count string values in a mixed array, 500K type checks | 1.38 ms | 0.429 ms | 0.31x |
 | Object spread, 100K copies stored in an array | 5.51 ms | 1.66 ms | 0.30x |
 | Add an `any` value to a number, 200K additions | 0.185 ms | 0.0548 ms | 0.30x |
-| Call 100K callbacks stored in an array | 0.420 ms | 0.126 ms | 0.30x |
 | Serialize 10K numbers divided by 7, 20 times | 23.89 ms | 6.95 ms | 0.29x |
 | Self-returning function, 2M calls | 1.97 ms | 0.572 ms | 0.29x |
 | Cached date formatter, 1K daily UTC dates in 2024, Chinese calendar | 83.9 ms | 23.8 ms | 0.28x |
@@ -273,6 +273,7 @@ Runtime performance:
 | Parse 1,000 three-field records 20 times, without a reviver | 2.77 ms | 7.14 ms, 10.36 ms |
 | Set.forEach numeric sum, 10 passes over 10K values | 0.4068 ms | 0.0696 ms |
 | Map.forEach numeric sum, 10 passes over 10K entries | 0.4369 ms | 0.0874 ms |
+| Call 100K prebuilt numeric closures stored in an array | 0.2640 ms | 0.1047 ms |
 | map reading `source[(index + 1) & 8191]` and sum, 10 passes over 10K integers from 0-255 | 0.1726 ms | 0.1743 ms |
 | Search a map result and sum its 10K integers, 10 passes | 0.0932 ms | 0.1194 ms, 0.1996 ms |
 | Create and read 100K temporary class instances with default parameters | 0.0726 ms | 0.313 ms |
@@ -329,7 +330,6 @@ Runtime performance:
 | Read and sum one numeric element 100K times through a mixed-array helper | 0.0698 ms | 0.0675 ms |
 | Call `slice(5)` by name on an `any` six-character string, 100K calls | 0.0702 ms | 0.389 ms, 0.0698 ms |
 | Reduce 10K number/string values to a numeric sum, 20 passes | 0.526 ms | 0.184 ms |
-| Call 100K callbacks stored in an array | 0.420 ms | 0.245 ms |
 | Serialize 10K numbers divided by 7, 20 times | 23.89 ms | 23.22 ms |
 | Self-returning function, 2M calls | 1.97 ms | 1.51 ms |
 | Retained class instances with number, string and boolean fields, 100K instances; one server GC heap for both .NET builds | 4.08 ms | 1.100 ms |
