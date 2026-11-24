@@ -145,6 +145,7 @@ Runtime performance:
 | Float64Array traversal, 10K elements and 100 passes | 0.784 ms | 0.718 ms | 0.92x |
 | Local class constructor parameters and field read, 100K instances | 0.0687 ms | 0.0633 ms | 0.92x |
 | Update a class field and read its getter, 100K iterations | 0.0675 ms | 0.0624 ms | 0.92x |
+| Sum a numeric field through a method on 100K retained class instances | 0.0760 ms | 0.0699 ms | 0.92x |
 | Local class field update and read, 100K instances | 0.0694 ms | 0.0631 ms | 0.91x |
 | Borrow an object method with call, 100K calls | 0.0719 ms | 0.0651 ms | 0.91x |
 | Borrow an object method with apply and a one-number array, 100K calls | 0.0720 ms | 0.0652 ms | 0.91x |
@@ -176,7 +177,6 @@ Runtime performance:
 | `Object.keys` on 3 string fields plus a symbol, 100K calls and a key read | 1.403 ms | 1.026 ms | 0.73x |
 | Mixed array, 100K elements and 5 traversals | 1.81 ms | 1.314 ms | 0.73x |
 | Attach 10K handlers to one pending promise and sum their results | 1.294 ms | 0.931 ms | 0.72x |
-| Sum a numeric field through a method on 100K retained class instances | 0.0965 ms | 0.0690 ms | 0.72x |
 | Create, retain, and sum 100K two-number objects | 1.62 ms | 1.15 ms | 0.71x |
 | Float64Array toSorted and traversal, 10 copies of 10K values | 11.56 ms | 8.06 ms | 0.70x |
 | Int32Array toSorted and traversal, 10 copies of 10K values | 5.74 ms | 4.03 ms | 0.70x |
@@ -296,6 +296,7 @@ Runtime performance:
 | Map 10K numbers, replace one result with a string, and sum numeric results, 20 passes | 0.637 ms | 1.10 ms |
 | Assign a string field on 100K prebuilt class instances and sum its length | 0.211 ms | 0.145 ms |
 | Sum mapped numbers and skip strings through a helper, 20 scans of 10,001 values | 0.143 ms | 0.143 ms |
+| Sum a numeric field through a method on 100K retained class instances | 0.0760 ms | 0.0699 ms |
 | Borrow an object method with call, 100K calls | 0.0719 ms | 0.217 ms |
 | Borrow an object method with apply and a one-number array, 100K calls | 0.0720 ms | 0.220 ms |
 | Write and sum a numeric property on an ordinary constructor instance, 100K iterations | 0.0715 ms | 1.83 ms, 0.0715 ms |
@@ -313,7 +314,6 @@ Runtime performance:
 | `Object.keys` on 3 string fields plus a symbol, 100K calls and a key read | 1.403 ms | 6.434 ms |
 | Mixed array, 100K elements and 5 traversals | 1.81 ms | 1.04 ms |
 | Attach 10K handlers to one pending promise and sum their results | 1.294 ms | 1.439 ms |
-| Sum a numeric field through a method on 100K retained class instances | 0.0965 ms | 0.0702 ms |
 | Create, retain, and sum 100K two-number objects | 1.62 ms | 1.71 ms |
 | Run 1K async calls with two awaits each, collect with all, and sum results | 0.228 ms | 0.105 ms |
 | Sum five numeric fields from 10K parsed records typed as `any`, 20 passes | 0.510 ms | 0.211 ms |

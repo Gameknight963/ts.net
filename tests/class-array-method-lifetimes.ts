@@ -13,6 +13,12 @@ export function install(payload: any, tail: any): void {
     source = tail === undefined ? [make(payload)] : [make(payload), tail];
 }
 export function current(): any {return source[0];}
+export function expand(): void {
+    const first = source[0], tail = source.length > 1 ? source[1] : undefined;
+    source = [];
+    for (let i = 0; i < 64; i++) source.push(first);
+    if (tail !== undefined) source.push(tail);
+}
 export function release(): void {
     for (let i = 0; i < source.length; i++) source[i] = null as any;
     source = [];

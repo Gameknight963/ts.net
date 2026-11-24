@@ -79,6 +79,9 @@ static class Program
                 bool fallback = mode == "fallback", late = mode == "lateThrowing";
                 var observation = new Observation();
                 var witness = Prepare(install, current, release, fallback, observation);
+                bool longLoop = args.Contains("--long");
+                int prefix = longLoop ? 64 : 1;
+                if (longLoop) Find("expand").Invoke(null, null);
                 if (mode.Contains("Throwing", StringComparison.Ordinal) || mode == "throwing")
                     Find("prepareThrow").Invoke(null, [late]);
                 Collect();
@@ -99,7 +102,7 @@ static class Program
                         total = 0d;
                     }
                 }
-                double expected = fallback ? 8d : mode == "success" || late ? 1d : 0d;
+                double expected = fallback ? prefix + 7d : mode == "success" || late ? prefix : 0d;
                 if (!Equals(total, expected)) throw new Exception($"Wrong prefix sum: {total}");
                 if (!observation.Called) throw new Exception("Native probe did not run");
                 Collect();

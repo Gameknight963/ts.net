@@ -1479,6 +1479,7 @@ internal static partial class CompilerFunctions
         il_class_field_initializer_bodies(c, b);
         il_class_update_loop_guards(c, b);
         il_lazy_object_method_bodies(c, b);
+        il_class_array_sum_bodies(c, b);
         b.plan.finish(entry, path);
     }
 }

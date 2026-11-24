@@ -265,7 +265,7 @@ internal static partial class CompilerFunctions
         var methodGuard = plan.MethodGuard;
         int buffer = b.local(-7), bound = b.local(-3), fallback = b.label(), done = b.label();
         bool fused = il_numeric_class_eligible(owner, c, b);
-        int element = -1, resume = 0, layout = -1, secondLayout = -1, misses = -1;
+        int element = -1, resume = 0, layout = -1, secondLayout = -1, misses = -1, elementGuard = 0;
         // Array-level guards invoke no user code. The class path checks each
         // element immediately before using it; records retain their full probe.
         b.load(plan.Source);
@@ -280,14 +280,14 @@ internal static partial class CompilerFunctions
                 // Keep the deoptimization path of a column traversal small.
                 // Its ordinary field guard does not need another cache/local.
                 bool cache = !b.private_class_traversals.ContainsKey(entry);
-                int guard = il_class_array_element_guard(owner, lowMask, highMask, cache, methodGuard, c, b);
+                elementGuard = il_class_array_element_guard(owner, lowMask, highMask, cache, methodGuard, c, b);
                 element = b.local(b.classes.at(owner)); resume = b.label();
                 if (cache) { layout = b.local(-5); b.op(0x14); b.emit(0xfe0e, layout); }
                 if (cache && methodGuard != null) {
                     secondLayout = b.local(-5); b.op(0x14); b.emit(0xfe0e, secondLayout);
                     misses = b.local(-6); b.emit(0x20, 0); b.emit(0xfe0e, misses);
                 }
-                b.record_array_iteration = (entry, buffer, counter, element, guard, resume, layout, secondLayout, misses);
+                b.record_array_iteration = (entry, buffer, counter, element, elementGuard, resume, layout, secondLayout, misses);
             }
             if (b.class_array_storage_ref == 0)
                 b.class_array_storage_ref = b.plan.method1(6, b.RuntimeToken(RuntimeMember.JsType), 0, -7, -5, "TryClassArrayStorage");
@@ -296,6 +296,23 @@ internal static partial class CompilerFunctions
         else b.emit(0x28, b.plan.specialize(b.RuntimeToken(RuntimeMember.TryPlainRecordArray), b.classes.at(owner)));
         b.emit(0xfe0e, buffer); b.emit(0xfe0c, buffer); b.emit(0x39, fallback);
         b.load(plan.Source); b.call(RuntimeMember.ArrayLength); b.emit(0xfe0e, bound);
+        int workerPosition = -1, workerResume = 0;
+        var worker = il_class_array_sum_worker(entry, plan, elementGuard, c, b, out int accumulator);
+        if (worker != null) {
+            int inline = b.label(), count = b.local(-6), subtotal = b.local(-3);
+            workerPosition = b.local(-6); workerResume = b.label();
+            // Keep short traversals inline; the call pays off over longer runs.
+            b.emit(0xfe0c, bound); b.plan.number(b.method, worker.Initial + 63d); b.op(0xfe02); b.emit(0x39, inline);
+            b.emit(0xfe0c, bound); b.call(RuntimeMember.LoopLimit); b.emit(0xfe0e, count);
+            // Only the scratch is address-exposed. The short inline loop keeps
+            // its source accumulator in ordinary scalar storage.
+            b.emit(0xfe0c, accumulator); b.emit(0xfe0e, subtotal);
+            b.emit(0xfe0c, buffer); b.emit(0x20, worker.Initial); b.emit(0xfe0c, count); b.emit(0xfe0d, subtotal);
+            b.emit(0x28, worker.Method); b.emit(0xfe0e, workerPosition);
+            b.emit(0xfe0c, subtotal); b.emit(0xfe0e, accumulator);
+            b.emit(0xfe0c, workerPosition); b.emit(0xfe0c, count); b.op(0xfe04); b.emit(0x3a, workerResume);
+            b.emit(0x38, done); b.mark(inline);
+        }
         int saved = b.raw_slot(counter), nonnegative = b.nonnegative_ints.at(counter);
         b.raw_slots.at_mut(counter) = -6; b.nonnegative_ints.at_mut(counter) = 1; b.loop_versions++;
         foreach (var read in reads) b.record_array_fields[read.Entry] = (buffer, counter, owner, read.Member, element);
@@ -325,6 +342,10 @@ internal static partial class CompilerFunctions
             // and resume at the first failed item, before its RHS or store.
             b.mark(resume); b.emit(0xfe0c, fastCounter); b.op(0x6c); b.emit(0xfe0e, ordinaryCounter);
             b.emit(0x38, ordinary);
+            if (workerResume != 0) {
+                b.mark(workerResume); b.emit(0xfe0c, workerPosition); b.op(0x6c); b.emit(0xfe0e, ordinaryCounter);
+                b.emit(0x38, ordinary);
+            }
             // An array-level failure has not executed the initializer yet.
             b.mark(fallback);
             Node initial = get_node(get_node(il_loop_binding(entry, c), c).left, c);
