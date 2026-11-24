@@ -10,6 +10,7 @@ internal sealed partial class IlBackend
     internal readonly Dictionary<int, (int Element, int Token, TypeKind Kind)> record_array_writes = [];
     internal readonly Dictionary<(int Type, int Low, int High, bool Cache, int Method, int Function), int> class_array_element_guards = [];
     internal int class_array_storage_ref, class_array_fields_ref, class_array_layout_ref, class_array_layout_match_ref;
+    internal int class_array_field_layout_ref, class_array_empty_field_layout_ref;
     internal (int Loop, int Buffer, int Counter, int Element, int Guard, int Failure, int Layout, int SecondLayout, int Misses)? record_array_iteration;
 }
 
@@ -42,6 +43,12 @@ internal static partial class CompilerFunctions
         b.emit(0xfe0c, probe.Buffer); b.load_storage(probe.Counter); b.op(0x9a);
         if (probe.Layout >= 0) b.emit(0xfe0d, probe.Layout);
         if (probe.SecondLayout >= 0) { b.emit(0xfe0d, probe.SecondLayout); b.emit(0xfe0d, probe.Misses); }
+        // A single cached layout identifies a field-only guard. Return its
+        // success separately so the checked receiver need not merge with null.
+        if (probe.Layout >= 0 && probe.SecondLayout < 0) {
+            b.emit(0xfe0d, probe.Element); b.emit(0x28, probe.Guard);
+            b.emit(0x39, probe.Failure); return;
+        }
         b.emit(0x28, probe.Guard); b.emit(0xfe0e, probe.Element);
         b.emit(0xfe0c, probe.Element); b.emit(0x39, probe.Failure);
     }
@@ -70,12 +77,19 @@ internal static partial class CompilerFunctions
             b.class_array_layout_ref = b.plan.method0(6, b.RuntimeToken(RuntimeMember.TsObjectType), 1, -5, "ClassLayoutToken");
             b.class_array_layout_match_ref = b.plan.method1(6, b.RuntimeToken(RuntimeMember.TsObjectType), 1, -2, -5, "MatchesClassLayout");
         }
+        if (cache && methodGuard == null && b.class_array_field_layout_ref == 0) {
+            b.class_array_field_layout_ref = b.plan.method0(6, b.RuntimeToken(RuntimeMember.TsObjectType), 1, -5, "ClassFieldLayoutToken");
+            b.class_array_empty_field_layout_ref = b.plan.method0(6, b.RuntimeToken(RuntimeMember.TsObjectType), 0, -5, "EmptyClassFieldLayoutToken");
+        }
         string name = "Try_element_" + b.class_array_element_guards.Count;
         bool methodCache = cache && methodGuard != null;
+        bool fieldCache = cache && !methodCache;
         method = methodCache ? b.plan.method(5, klass, 0x16, klass,
             new[] {-5, b.plan.by_reference(-5), b.plan.by_reference(-5), b.plan.by_reference(-6)}, name) :
-            cache ? b.plan.method2(5, klass, 0x16, klass, -5, b.plan.by_reference(-5), name) :
+            fieldCache ? b.plan.method(5, klass, 0x16, -2,
+                new[] {-5, b.plan.by_reference(-5), b.plan.by_reference(klass)}, name) :
             b.plan.method1(5, klass, 0x16, klass, -5, name);
+        if (fieldCache) b.plan.parameter_attributes(method, 3, (int)System.Reflection.ParameterAttributes.Out);
         if (cache) b.plan.method_implementation_attributes(method, (int)System.Reflection.MethodImplAttributes.AggressiveInlining);
         b.class_array_element_guards.Add(key, method);
         // Emit this small helper independently of the caller's locals and labels.
@@ -84,9 +98,10 @@ internal static partial class CompilerFunctions
         Emit(0xfe09, 0); Emit(0x75, klass); Emit(0xfe0e, 0);
         Emit(0xfe0c, 0); Emit(0x39, 1);
         // Only immutable shared layouts enter the cache. Private state always
-        // takes the original field-mask check; each caller owns a fresh cache.
+        // takes the original field-mask check. Field-only callers initialize
+        // a non-null marker; a cleared cache is used only while exiting.
         if (cache) {
-            Emit(0xfe09, 1); Emit(0x50); Emit(0x39, 2);
+            if (methodCache) { Emit(0xfe09, 1); Emit(0x50); Emit(0x39, 2); }
             Emit(0xfe0c, 0); Emit(0xfe09, 1); Emit(0x50);
             Emit(0x28, b.class_array_layout_match_ref); Emit(0x3a, 3);
             Emit(-1, 2);
@@ -117,15 +132,20 @@ internal static partial class CompilerFunctions
         }
         if (cache) {
             if (methodCache) { Emit(0xfe09, 2); Emit(0xfe09, 1); Emit(0x50); Emit(0x51); }
-            Emit(0xfe09, 1); Emit(0xfe0c, 0); Emit(0x28, b.class_array_layout_ref); Emit(0x51);
+            Emit(0xfe09, 1); Emit(0xfe0c, 0);
+            Emit(0x28, methodCache ? b.class_array_layout_ref : b.class_array_field_layout_ref); Emit(0x51);
             Emit(-1, 3);
         }
-        Emit(0xfe0c, 0); Emit(0x2a);
+        if (fieldCache) { Emit(0xfe09, 2); Emit(0xfe0c, 0); Emit(0x51); Emit(0x20, 1); }
+        else Emit(0xfe0c, 0);
+        Emit(0x2a);
         // Release the cached owner before the caller resumes source code.
         Emit(-1, 1);
         if (cache) { Emit(0xfe09, 1); Emit(0x14); Emit(0x51); }
         if (methodCache) { Emit(0xfe09, 2); Emit(0x14); Emit(0x51); }
-        Emit(0x14); Emit(0x2a);
+        if (fieldCache) { Emit(0xfe09, 2); Emit(0x14); Emit(0x51); Emit(0x20, 0); }
+        else Emit(0x14);
+        Emit(0x2a);
         return method;
     }
 
@@ -282,7 +302,12 @@ internal static partial class CompilerFunctions
                 bool cache = !b.private_class_traversals.ContainsKey(entry);
                 elementGuard = il_class_array_element_guard(owner, lowMask, highMask, cache, methodGuard, c, b);
                 element = b.local(b.classes.at(owner)); resume = b.label();
-                if (cache) { layout = b.local(-5); b.op(0x14); b.emit(0xfe0e, layout); }
+                if (cache) {
+                    layout = b.local(-5);
+                    if (methodGuard == null) b.emit(0x28, b.class_array_empty_field_layout_ref);
+                    else b.op(0x14);
+                    b.emit(0xfe0e, layout);
+                }
                 if (cache && methodGuard != null) {
                     secondLayout = b.local(-5); b.op(0x14); b.emit(0xfe0e, secondLayout);
                     misses = b.local(-6); b.emit(0x20, 0); b.emit(0xfe0e, misses);

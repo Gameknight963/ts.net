@@ -42,9 +42,11 @@ try {
         var inspected = Inspect(Method(name));
         if (!inspected.Guard || !inspected.Store || !inspected.Fallback)
             throw new Exception($"Missing guarded direct array write or ordinary fallback: {name}");
-        if (inspected.ElementGuard?.GetParameters() is not {Length: 2} parameters ||
-            parameters[1].ParameterType != typeof(object).MakeByRefType())
-            throw new Exception($"Missing per-loop layout cache: {name}");
+        if (inspected.ElementGuard?.GetParameters() is not {Length: 3} parameters ||
+            inspected.ElementGuard.ReturnType != typeof(bool) ||
+            parameters[1].ParameterType != typeof(object).MakeByRefType() ||
+            parameters[2].ParameterType != inspected.ElementGuard.DeclaringType!.MakeByRefType() || !parameters[2].IsOut)
+            throw new Exception($"Missing per-loop layout cache and checked element output: {name}");
     }
     var effectful = Inspect(Method("effectful"));
     if (effectful.Guard || effectful.Store) throw new Exception("Effectful RHS entered the guarded loop");
@@ -54,20 +56,35 @@ try {
     object items = Method("createItems").Invoke(null, null)!;
     object first = Js.ArrayGetAt(items, 0), second = Js.ArrayGetAt(items, 1), third = Js.ArrayGetAt(items, 2);
     MethodInfo nameGuard = Inspect(Method("names")).ElementGuard;
-    object[] guardArguments = {first, null};
-    if (!ReferenceEquals(nameGuard.Invoke(null, guardArguments), first) || guardArguments[1] == null)
+    object emptyLayout = TsObject.EmptyClassFieldLayoutToken();
+    object[] guardArguments = {first, emptyLayout, null};
+    if (!Equals(nameGuard.Invoke(null, guardArguments), true) || !ReferenceEquals(guardArguments[2], first) || guardArguments[1] == null ||
+        ReferenceEquals(guardArguments[1], emptyLayout))
         throw new Exception("Defined shared fields did not populate the layout cache");
     typeof(TsObject).GetProperty("ClassParentPrototype", BindingFlags.Instance | BindingFlags.NonPublic)!
         .SetValue(first, new JsDynamicObject());
-    if (!ReferenceEquals(nameGuard.Invoke(null, guardArguments), first) || guardArguments[1] != null)
+    if (!Equals(nameGuard.Invoke(null, guardArguments), true) || !ReferenceEquals(guardArguments[2], first) || !ReferenceEquals(guardArguments[1], emptyLayout))
         throw new Exception("Private mutable state entered the layout cache");
     Js.Set(first, "name", Js.GetUndefined());
-    if (nameGuard.Invoke(null, guardArguments) != null || guardArguments[1] != null)
+    if (!Equals(nameGuard.Invoke(null, guardArguments), false) || guardArguments[1] != null || guardArguments[2] != null)
         throw new Exception("Changed field state bypassed the guard");
     Js.Set(first, "name", "restored");
     ((JsNumericClassInstance)first).MaterializeProperties();
-    if (nameGuard.Invoke(null, guardArguments) != null || guardArguments[1] != null)
+    guardArguments[1] = emptyLayout;
+    guardArguments[2] = first;
+    if (!Equals(nameGuard.Invoke(null, guardArguments), false) || guardArguments[1] != null || guardArguments[2] != null)
         throw new Exception("Materialized descriptors bypassed the guard");
+
+    // A generated CLR instance without a TypeScript header has absent fields.
+    // The initial marker must not compare equal to its null property state.
+    object uninitialized = Activator.CreateInstance(first.GetType())!;
+    guardArguments = new[] {uninitialized, emptyLayout, first};
+    if (!Equals(nameGuard.Invoke(null, guardArguments), false) || guardArguments[1] != null || guardArguments[2] != null)
+        throw new Exception("Uninitialized instance bypassed the field mask");
+
+    guardArguments = new object[] {new JsDynamicObject(), emptyLayout, first};
+    if (!Equals(nameGuard.Invoke(null, guardArguments), false) || guardArguments[1] != null || guardArguments[2] != null)
+        throw new Exception("Wrong CLR class retained a guard output");
 
     items = Method("createItems").Invoke(null, null)!;
     first = Js.ArrayGetAt(items, 0); second = Js.ArrayGetAt(items, 1); third = Js.ArrayGetAt(items, 2);

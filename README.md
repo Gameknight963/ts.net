@@ -119,6 +119,7 @@ Runtime performance:
 | 100K numeric writes to a two-element mixed array, after reading its numeric element | 0.0282 ms | 0.0344 ms | 1.22x |
 | Sum 1K values in a loop, awaiting each value | 0.0430 ms | 0.0491 ms | 1.14x |
 | BigInt add/subtract loop, 100K iterations | 0.440 ms | 0.494 ms | 1.12x |
+| Assign a string field on 100K prebuilt class instances and sum its length | 0.1900 ms | 0.2118 ms | 1.11x |
 | 100K numeric writes to a four-element mapped array | 0.0378 ms | 0.0419 ms | 1.11x |
 | Sum eight weighted boolean fields on 100K retained class instances | 0.714 ms | 0.778 ms | 1.09x |
 | Reduce 100K number/string/undefined values with a default parameter | 0.596 ms | 0.640 ms | 1.08x |
@@ -140,7 +141,6 @@ Runtime performance:
 | Captured numeric callback, 2M calls | 5.24 ms | 5.07 ms | 0.97x |
 | String ordering, 2M comparisons | 8.98 ms | 8.75 ms | 0.97x |
 | Map 10K numbers, replace one result with a string, and sum numeric results, 20 passes | 0.637 ms | 0.610 ms | 0.96x |
-| Assign a string field on 100K prebuilt class instances and sum its length | 0.211 ms | 0.200 ms | 0.95x |
 | Sum mapped numbers and skip strings through a helper, 20 scans of 10,001 values | 0.143 ms | 0.134 ms | 0.94x |
 | Float64Array traversal, 10K elements and 100 passes | 0.784 ms | 0.718 ms | 0.92x |
 | Local class constructor parameters and field read, 100K instances | 0.0687 ms | 0.0633 ms | 0.92x |
@@ -286,6 +286,7 @@ Runtime performance:
 | 100K numeric writes to a two-element mixed array, after reading its numeric element | 0.0282 ms | 0.414 ms |
 | Sum 1K values in a loop, awaiting each value | 0.0430 ms | 0.0248 ms |
 | BigInt add/subtract loop, 100K iterations | 0.440 ms | 0.435 ms |
+| Assign a string field on 100K prebuilt class instances and sum its length | 0.1900 ms | 0.1655 ms |
 | 100K numeric writes to a four-element mapped array | 0.0378 ms | 0.0377 ms |
 | Sum eight weighted boolean fields on 100K retained class instances | 0.714 ms | 0.512 ms, 0.584 ms |
 | Parse, filter, group, sort and serialize 1K records, 10 passes | 3.63 ms | 4.07 ms |
@@ -294,7 +295,6 @@ Runtime performance:
 | Float32Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0714 ms | 0.0707 ms |
 | Float64Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0727 ms | 0.0724 ms |
 | Map 10K numbers, replace one result with a string, and sum numeric results, 20 passes | 0.637 ms | 1.10 ms |
-| Assign a string field on 100K prebuilt class instances and sum its length | 0.211 ms | 0.145 ms |
 | Sum mapped numbers and skip strings through a helper, 20 scans of 10,001 values | 0.143 ms | 0.143 ms |
 | Sum a numeric field through a method on 100K retained class instances | 0.0760 ms | 0.0699 ms |
 | Borrow an object method with call, 100K calls | 0.0719 ms | 0.217 ms |

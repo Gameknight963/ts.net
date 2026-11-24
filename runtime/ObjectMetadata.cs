@@ -12,6 +12,14 @@ sealed class ObjectMetadata
 
 public abstract partial class TsObject
 {
+    // A field-loop cache starts with this marker rather than null. It cannot
+    // equal propertyState (which holds only ObjectPropertyState instances), so
+    // the loop can compare headers without another cache-null test per item.
+    static readonly object emptyClassFieldLayout = new();
+    public static object EmptyClassFieldLayoutToken() => emptyClassFieldLayout;
+    protected object ClassFieldLayoutToken() =>
+        propertyState is SharedClassPropertyState ? propertyState : emptyClassFieldLayout;
+
     // Shared class headers are immutable. This token changes when fields become
     // absent/undefined or an instance acquires descriptors or a custom prototype.
     protected object ClassLayoutToken() => propertyState is SharedClassPropertyState ? propertyState : null;
