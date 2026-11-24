@@ -92,6 +92,10 @@ internal sealed class AssemblyPlan
     {
         this.integer(18); this.integer(method); this.integer(sequence); this.integer(attributes);
     }
+    public void method_implementation_attributes(int method, int attributes)
+    {
+        this.integer(19); this.integer(method); this.integer(attributes);
+    }
     public void instruction(int method, int code, int operand)
     {
         this.integer(8); this.integer(method); this.integer(code); this.integer(operand);

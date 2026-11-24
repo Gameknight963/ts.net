@@ -42,6 +42,7 @@ static class ByReferences
             Instruction(15, 0xfe09, 0); Command(9, 15); writer.Write(9d);
             Instruction(15, 0x57); Instruction(15, 0x2a);
             Method(16, -3, [], "IndirectStore"); Command(7, 16, -3);
+            Command(19, 16, (int)MethodImplAttributes.NoInlining);
             Instruction(16, 0xfe0d, 0); Instruction(16, 0x28, 15);
             Instruction(16, 0xfe0c, 0); Instruction(16, 0x2a);
             Method(17, -1, [-3, 4], "SecondOut");
@@ -56,6 +57,9 @@ static class ByReferences
         stream.Position = 0;
         byte[] image = new AssemblyPlan(new BinaryReader(stream)).Build();
         var type = Assembly.Load(image).GetType("ByRefChecks")!;
+        if ((type.GetMethod("IndirectStore")!.GetMethodImplementationFlags() & MethodImplAttributes.NoInlining) == 0 ||
+            (type.GetMethod("Argument")!.GetMethodImplementationFlags() & MethodImplAttributes.NoInlining) != 0)
+            throw new Exception("Method implementation flags leaked or were omitted");
         if (type.GetMethod("IndirectStore")!.CreateDelegate<Func<double>>()() != 9)
             throw new Exception("Indirect double store did not update its target");
         if (type.GetMethod("SecondStore")!.CreateDelegate<Func<double>>()() != 11 ||

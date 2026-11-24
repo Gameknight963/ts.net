@@ -32,6 +32,7 @@ sealed class AssemblyPlan
         public List<DebugPoint> Locations = [];
         public SortedDictionary<int, DebugPoint> DebugOffsets = [];
         public int LocalSignature;
+        public MethodImplAttributes Implementation = MethodImplAttributes.IL;
     }
     readonly List<(int Method,int Constructor,string Source)> functionSources = [];
     readonly List<ExternalType> references = [];
@@ -113,6 +114,12 @@ sealed class AssemblyPlan
                     if (members.Contains(annotated) || sequence < 0 || sequence > annotated.Parameters.Length)
                         throw new InvalidDataException("Invalid parameter annotation");
                     (annotated.ParameterFlags ??= []).Add(sequence, flags); break;
+                case 19:
+                    var implemented = methodRows[id];
+                    var implementation = (MethodImplAttributes)reader.ReadInt32();
+                    if (members.Contains(implemented) || (implementation & (MethodImplAttributes.CodeTypeMask | MethodImplAttributes.ManagedMask)) != 0)
+                        throw new InvalidDataException("Method implementation requires a managed IL body");
+                    implemented.Implementation = implementation; break;
                 case 8: methodRows[id].Instructions.Add(new(reader.ReadInt32(), reader.ReadInt32())); break;
                 case 9: methodRows[id].Instructions.Add(new(0x23, 0, reader.ReadDouble())); break;
                 case 10: methodRows[id].Instructions.Add(new(0x72, 0, Text: Text(reader))); break;
@@ -386,7 +393,7 @@ sealed class AssemblyPlan
                 if (method.ParameterFlags is { } annotations)
                     foreach (var annotation in annotations)
                         metadata.AddParameter((ParameterAttributes)annotation.Value, default, annotation.Key);
-                metadata.AddMethodDefinition((MethodAttributes)method.Attributes, MethodImplAttributes.IL, metadata.GetOrAddString(method.Name),
+                metadata.AddMethodDefinition((MethodAttributes)method.Attributes, method.Implementation, metadata.GetOrAddString(method.Name),
                     Signature(method, false), Body(method, bodies), firstParameter);
                 methodIndex++;
             }
