@@ -2,11 +2,11 @@ namespace Tsnet.Compiler;
 using static Tsnet.Compiler.CompilerFunctions;
 
 internal sealed class PrivateClassArrayPlan(int declaration, int creation, int push, int construction, int counter,
-    List<int> members, Dictionary<int, RecordArrayReadPlan> traversals)
+    List<int> members, Dictionary<int, RecordArrayLoopPlan> traversals)
 {
     internal readonly int Declaration = declaration, Creation = creation, Push = push, Construction = construction, Counter = counter;
     internal readonly List<int> Members = members;
-    internal readonly Dictionary<int, RecordArrayReadPlan> Traversals = traversals;
+    internal readonly Dictionary<int, RecordArrayLoopPlan> Traversals = traversals;
     internal int[] Columns = [];
     internal int Method, Owner;
 }
@@ -124,11 +124,12 @@ internal static partial class CompilerFunctions
                 if (!finalValues.TryGetValue(member, out int value) || !Defined(value, parameterNames, ref remaining)) {valid = false; break;}
             }
             if (!valid) continue;
-            var traversals = new Dictionary<int, RecordArrayReadPlan>();
+            var traversals = new Dictionary<int, RecordArrayLoopPlan>();
             var allowedNames = new HashSet<int> { method.left };
             foreach (int readLoop in uses.Where(use => use != creation)) {
                 if (!il_analyze_record_array_loop(readLoop, c, b, out var read) || read.Source != variable.symbol ||
-                    read.Owner != construction.type || read.AliasValue != 0 || read.MethodGuard != null) {valid = false; break;}
+                    read.Owner != construction.type || read.AliasValue != 0 || read.MethodGuard != null ||
+                    read.WriteReceiver != 0) {valid = false; break;}
                 traversals.Add(readLoop, read);
                 Node condition = get_node(get_node(readLoop, c).right, c);
                 allowedNames.Add(get_node(condition.right, c).left);

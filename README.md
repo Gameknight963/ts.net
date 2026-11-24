@@ -215,6 +215,7 @@ Runtime performance:
 | Uint8Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0721 ms | 0.0312 ms | 0.43x |
 | from, 20 copies of 10K packed numbers | 0.427 ms | 0.173 ms | 0.41x |
 | `toReversed` on a map result, 20 copies of 10K integers from 0-9999 | 0.6054 ms | 0.2493 ms | 0.41x |
+| Assign a string field on 100K prebuilt class instances and sum its length | 0.510 ms | 0.203 ms | 0.40x |
 | Numeric string index and comparison, 1M reads | 4.86 ms | 1.93 ms | 0.40x |
 | Class getter returning `this.base * 2 + 1`, 100K reads | 0.0682 ms | 0.0274 ms | 0.40x |
 | Class numeric getter, 100K reads | 0.0702 ms | 0.0274 ms | 0.39x |
@@ -328,6 +329,7 @@ Runtime performance:
 | Uint8Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0721 ms | 0.0719 ms |
 | from, 20 copies of 10K packed numbers | 0.427 ms | 1.11 ms |
 | `toReversed` on a map result, 20 copies of 10K integers from 0-9999 | 0.6054 ms | 0.4299 ms |
+| Assign a string field on 100K prebuilt class instances and sum its length | 0.510 ms | 0.148 ms |
 | Read and sum one numeric element 100K times through a mixed-array helper | 0.0698 ms | 0.0675 ms |
 | Call `slice(5)` by name on an `any` six-character string, 100K calls | 0.0702 ms | 0.389 ms, 0.0698 ms |
 | Reduce 10K number/string values to a numeric sum, 20 passes | 0.526 ms | 0.184 ms |

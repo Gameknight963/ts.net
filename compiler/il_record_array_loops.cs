@@ -1,8 +1,8 @@
 namespace Tsnet.Compiler;
 using static Tsnet.Compiler.CompilerFunctions;
 
-internal sealed record RecordArrayReadPlan(int Source, int Counter, int Owner, int AliasValue,
-    List<(int Entry, int Member)> Reads, (int Name, int Function)? MethodGuard);
+internal sealed record RecordArrayLoopPlan(int Source, int Counter, int Owner, int AliasValue,
+    List<(int Entry, int Member)> Reads, (int Name, int Function)? MethodGuard, int WriteReceiver = 0);
 
 internal sealed partial class IlBackend
 {
@@ -63,7 +63,7 @@ internal static partial class CompilerFunctions
         return method;
     }
 
-    internal static bool il_analyze_record_array_loop(int entry, Compiler c, IlBackend b, out RecordArrayReadPlan plan)
+    internal static bool il_analyze_record_array_loop(int entry, Compiler c, IlBackend b, out RecordArrayLoopPlan plan)
     {
         plan = null;
         if (b.loop_versions != 0 || b.record_array_fields.Count != 0) return false;
@@ -92,12 +92,16 @@ internal static partial class CompilerFunctions
         }
         if (expression.kind != NodeKind.Expression || expression.left == 0 || expression.next != 0) return false;
         Node assignment = get_node(expression.left, c);
-        if (assignment.kind != NodeKind.Assign ||
-            !is_text(get_token(assignment.token, c).text, text_add_assign, c)) return false;
+        if (assignment.kind != NodeKind.Assign) return false;
+        bool write = is_text(get_token(assignment.token, c).text, text_assign, c);
+        if (!write && !is_text(get_token(assignment.token, c).text, text_add_assign, c)) return false;
         Node total = get_node(assignment.left, c);
-        if (total.kind != NodeKind.Name || total.symbol == counter || total.symbol == source.symbol || total.symbol == alias ||
+        if (!write && (total.kind != NodeKind.Name || total.symbol == counter || total.symbol == source.symbol || total.symbol == alias ||
             get_type(total.type, c).kind != TypeKind.Number || b.global_fields.at(total.symbol) != 0 ||
-            b.capture_fields.at(total.symbol) != 0) return false;
+            b.capture_fields.at(total.symbol) != 0)) return false;
+        if (write && (total.kind != NodeKind.Property || total.fourth != 0 ||
+            get_type(total.type, c).kind is not (TypeKind.Number or TypeKind.String or TypeKind.Boolean) ||
+            get_type(total.type, c).kind != get_type(get_node(assignment.right, c).type, c).kind)) return false;
         if (aliasValue != 0) {
             Node index = get_node(aliasValue, c);
             int shape = index.type;
@@ -173,9 +177,17 @@ internal static partial class CompilerFunctions
             return node.kind == NodeKind.Binary && (sign || is_text(op, text_star, c) || is_text(op, text_slash, c)) &&
                 get_type(get_node(node.right, c).type, c).kind == TypeKind.Number && Pure(node.left) && Pure(node.right);
         }
-        if (!Pure(assignment.right) || reads.Count == 0 ||
+        // The same own-data-field proof used for reads also rules out setters.
+        // Keep the ordinary assignment emitter; only its array lookup changes.
+        if (write) {
+            if (!Pure(assignment.left) || !il_numeric_class_eligible(owner, c, b) ||
+                get_node(total.left, c).type != owner) return false;
+            int index = b.numeric_class_members[owner].IndexOf(reads[^1].Member);
+            if (b.class_field_storage[owner][index].Token == 0) return false;
+        }
+        if (!Pure(assignment.right) || reads.Count == 0 || write && methodGuard != null ||
             aliasValue != 0 && get_node(aliasValue, c).type != owner) return false;
-        plan = new(source.symbol, counter, owner, aliasValue, reads, methodGuard);
+        plan = new(source.symbol, counter, owner, aliasValue, reads, methodGuard, write ? total.left : 0);
         return true;
     }
 
@@ -189,7 +201,7 @@ internal static partial class CompilerFunctions
         bool fused = il_numeric_class_eligible(owner, c, b) && methodGuard == null;
         int element = -1, resume = 0;
         // Array-level guards invoke no user code. The class path checks each
-        // element immediately before reading it; records retain their full probe.
+        // element immediately before using it; records retain their full probe.
         b.load(plan.Source);
         if (fused || methodGuard != null) {
             int lowMask = 0, highMask = 0;
@@ -224,16 +236,18 @@ internal static partial class CompilerFunctions
         b.raw_slots.at_mut(counter) = -6; b.nonnegative_ints.at_mut(counter) = 1; b.loop_versions++;
         foreach (var read in reads) b.record_array_fields[read.Entry] = (buffer, counter, owner, read.Member, element);
         if (aliasValue != 0) b.record_array_fields[aliasValue] = (buffer, counter, owner, 0, element);
+        if (plan.WriteReceiver != 0) b.record_array_fields[plan.WriteReceiver] = (buffer, counter, owner, 0, element);
         il_loop_code(entry, result, counter, bound, c, b);
         foreach (var read in reads) b.record_array_fields.Remove(read.Entry);
         if (aliasValue != 0) b.record_array_fields.Remove(aliasValue);
+        if (plan.WriteReceiver != 0) b.record_array_fields.Remove(plan.WriteReceiver);
         b.record_array_iteration = null;
         b.raw_slots.at_mut(counter) = saved; b.nonnegative_ints.at_mut(counter) = nonnegative;
         b.emit(0x38, done);
         if (fused) {
             int fastCounter = b.slots.at(counter), ordinaryCounter = b.local(saved), ordinary = b.label();
-            // Validated iterations are ordinary evaluation with direct data
-            // reads. Keep their accumulator and resume at the first failed item.
+            // Validated iterations cannot invoke user code. Keep their effects
+            // and resume at the first failed item, before its RHS or store.
             b.mark(resume); b.emit(0xfe0c, fastCounter); b.op(0x6c); b.emit(0xfe0e, ordinaryCounter);
             b.emit(0x38, ordinary);
             // An array-level failure has not executed the initializer yet.
