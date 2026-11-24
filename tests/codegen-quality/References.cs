@@ -56,6 +56,24 @@ static class References
         return sum;
     }
 
+    sealed class TextItem(string name) {internal string Name = name;}
+    static class StoredTextItems
+    {
+        internal static readonly string[] Names = Enumerable.Repeat("value", 100000).ToArray();
+        internal static TextItem[] Output = [];
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double StringConstructors()
+    {
+        var names = StoredTextItems.Names;
+        var output = new TextItem[100000];
+        StoredTextItems.Output = output;
+        for (int i = 0; i < 100000; i++) output[i] = new TextItem(names[i]);
+        double sum = 0;
+        for (int i = 0; i < output.Length; i++) sum += output[i].Name.Length;
+        return sum;
+    }
+
     sealed class NumberPoint(double value) {internal double Value = value;}
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static double Constructors()

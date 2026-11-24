@@ -24,6 +24,7 @@ static class Program
                 "objects" => References.Objects,
                 "escapingobjects" => References.EscapingObjects,
                 "classstringwrites" => References.ClassStringWrites,
+                "stringconstructors" => References.StringConstructors,
                 "constructors" => References.Constructors,
                 "closures" => References.Closures,
                 "callbackcalls" => References.CallbackCalls,
