@@ -20,6 +20,32 @@
 - Do not introduce dependencies with licensing obligations without discussing
   those obligations first.
 
+## Design review before implementation
+
+For each substantial compiler change, review the approach before implementing
+it. Runtime measurements judge the result; they do not establish that the
+design is sound.
+
+1. Write the desired generated code first: a small TypeScript example,
+   equivalent efficient C#, and the TypeScript behavior that must be preserved.
+   Use this as a concrete implementation target.
+2. Trace why the compiler does not produce that code. Where output exists,
+   inspect the IL and optimized machine code. Identify the responsible
+   decision: storage, calls, boxing, control flow, or another specific cause.
+3. Have an independent reviewer challenge the proposed fix before
+   implementation. Does it address a general case? Where does it fail? Does it
+   duplicate an existing optimization? Is there a simpler approach? Resolve
+   these questions before investing in the implementation.
+4. Implement one complete path, including ordinary cases and cases requiring
+   a fallback. Then use differential tests and the code generation acceptance
+   checks to judge the result.
+
+Keep design notes and experiments under artifacts. Prefer one consistent
+implementation of a general decision over rediscovering it in individual
+loop optimizations. For example, decide when a function can use a typed
+delegate and when it requires the general callable representation, then
+apply that decision consistently.
+
 ## Validation and benchmarks
 
 - Test supported behavior against Node.
