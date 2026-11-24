@@ -69,10 +69,12 @@ Runtime performance:
 | Retained class instances with number, string and boolean fields, 100K instances | 0.592 ms | 1.941 ms | 3.28x |
 | Numeric indexOf on a map result, 1,000 searches through 10K integers | 2.5960 ms | 7.6440 ms | 2.94x |
 | Call 100K prebuilt numeric closures stored in an array | 0.1347 ms | 0.3764 ms | 2.79x |
+| Map.forEach numeric sum, 10 passes over 10K entries | 0.2363 ms | 0.6252 ms | 2.65x |
 | String includes, 1M searches | 11.19 ms | 28.84 ms | 2.58x |
 | Mixed array, 100K elements and 100 reversals | 3.07 ms | 7.70 ms | 2.51x |
 | Float64Array every/some/findIndex, 10 full scans each of 10K values | 1.091 ms | 2.711 ms | 2.49x |
 | Cached list formatters, 10K three-element lists across four locales and all types/styles | 4.31 ms | 10.40 ms | 2.41x |
+| Set.forEach numeric sum, 10 passes over 10K values | 0.2583 ms | 0.5973 ms | 2.31x |
 | `Object.entries(value)`, 100K calls and reads | 8.09 ms | 16.71 ms | 2.07x |
 | Map 100K number/string/undefined values with a default parameter and sum | 0.801 ms | 1.65 ms | 2.06x |
 | Sum `codePointAt` over 100K UTF-16 positions with surrogate pairs | 0.0728 ms | 0.1483 ms | 2.04x |
@@ -102,8 +104,6 @@ Runtime performance:
 | Count numeric values in a mixed array, 500K type checks | 0.285 ms | 0.440 ms | 1.54x |
 | forEach sum, every and findIndex, 10 passes over 10K integers from 0-255 | 0.577 ms | 0.865 ms | 1.50x |
 | Typed-object loop, 500K iterations | 0.5 ms | 0.4 ms | 1.49x |
-| Set.forEach numeric sum, 10 passes over 10K values | 0.4068 ms | 0.5937 ms | 1.46x |
-| Map.forEach numeric sum, 10 passes over 10K entries | 0.4369 ms | 0.6321 ms | 1.45x |
 | UTF-8 roundtrip, 1K chunks of 80 UTF-16 code units | 11.23 ms | 16.11 ms | 1.43x |
 | `==` on mixed values, 1M comparisons | 5.15 ms | 7.26 ms | 1.41x |
 | join, 20 joins of 10K integers from 0-99 | 1.64 ms | 2.23 ms | 1.36x |
@@ -260,7 +260,9 @@ Runtime performance:
 | Retained class instances with number, string and boolean fields, 100K instances | 0.592 ms | 2.580 ms |
 | Numeric indexOf on a map result, 1,000 searches through 10K integers | 2.5960 ms | 4.7451 ms, 14.8626 ms |
 | Call 100K prebuilt numeric closures stored in an array | 0.1347 ms | 0.1023 ms |
+| Map.forEach numeric sum, 10 passes over 10K entries | 0.2363 ms | 0.0856 ms |
 | Float64Array every/some/findIndex, 10 full scans each of 10K values | 1.091 ms | 0.314 ms |
+| Set.forEach numeric sum, 10 passes over 10K values | 0.2583 ms | 0.0707 ms |
 | Sum `codePointAt` over 100K UTF-16 positions with surrogate pairs | 0.0728 ms | 0.0794 ms |
 | map with source-array reads and sum, 10 passes over 10K integers from 0-255 | 0.1420 ms | 0.1716 ms |
 | Numeric callback reading `arguments.length`, 100K calls | 0.261 ms | 0.261 ms |
@@ -272,8 +274,6 @@ Runtime performance:
 | Numeric class property increments, 2M updates | 1.418 ms | 1.415 ms |
 | Update typed fields and sum through a helper, 2M iterations | 1.42 ms | 1.39 ms |
 | Parse 1,000 three-field records 20 times, without a reviver | 2.77 ms | 7.14 ms, 10.36 ms |
-| Set.forEach numeric sum, 10 passes over 10K values | 0.4068 ms | 0.0696 ms |
-| Map.forEach numeric sum, 10 passes over 10K entries | 0.4369 ms | 0.0874 ms |
 | map reading `source[(index + 1) & 8191]` and sum, 10 passes over 10K integers from 0-255 | 0.1726 ms | 0.1743 ms |
 | Search a map result and sum its 10K integers, 10 passes | 0.0932 ms | 0.1194 ms, 0.1996 ms |
 | Create and read 100K temporary class instances with default parameters | 0.0726 ms | 0.313 ms |

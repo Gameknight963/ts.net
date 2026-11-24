@@ -9,6 +9,12 @@ function visitNumericMap(input: Map<number, number>): number {
     input.forEach((value, key) => { total += value + key; });
     return total;
 }
+export function visitNumericMapChecked(input: Map<number, number>): number {
+    let total = 0;
+    try {input.forEach((value, key) => {total += value + key;});}
+    catch {return total;}
+    return total;
+}
 console.log('numeric helpers', visitNumericMap(createNumericMap(4)));
 const map = new Map<number, number>();
 for (let i = 0; i < 100; i++) map.set(i, i + 1);

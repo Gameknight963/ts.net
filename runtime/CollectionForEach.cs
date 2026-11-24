@@ -1,0 +1,63 @@
+using System;
+using System.Runtime.CompilerServices;
+
+public static partial class Js
+{
+    sealed class CollectionForEachFunction(bool set)
+        : JsFunction((FunctionBody)(static _ => throw new InvalidOperationException("Collection method requires a receiver")), null, "forEach", 1)
+    {
+        internal bool Matches(object receiver) => receiver is JsKeyedCollection collection && collection.IsSet == set;
+        public override object InvokeWithReceiver(object receiver, object[] arguments) =>
+            CollectionForEach(CollectionReceiver(receiver, set), FunctionArgument(arguments, 0), FunctionArgument(arguments, 1), 0);
+        public override object InvokeReceiver0(object receiver) =>
+            CollectionForEach(CollectionReceiver(receiver, set), Undefined, Undefined, 0);
+        public override object InvokeReceiverArgument1(object receiver, object callback) =>
+            CollectionForEach(CollectionReceiver(receiver, set), callback, Undefined, 0);
+        public override double? InvokeMethodNumber0(object receiver) =>
+            Cast<double?>(InvokeReceiver0(receiver), "Collection result violates number type");
+        public override double? InvokeMethodNumber1(object receiver, double? first) =>
+            Cast<double?>(InvokeWithReceiver(receiver, new[] {BoxNumber(first)}), "Collection result violates number type");
+        public override double? InvokeMethodNumber2(object receiver, double? first, double? second) =>
+            Cast<double?>(InvokeWithReceiver(receiver, new[] {BoxNumber(first), BoxNumber(second)}), "Collection result violates number type");
+    }
+
+    static object CollectionForEach(JsKeyedCollection collection, object value, object receiver, int start)
+    {
+        if (value is not JsFunction callback) throw new InvalidOperationException("Collection callback is not callable");
+        bool numeric = callback.SupportsArrayNumber() || callback.SupportsArrayNumberSource();
+        bool numericResult = numeric && callback.SupportsNumberResult();
+        bool arrayNumberResult = numeric && callback.SupportsArrayNumberResult();
+        var cursor = new JsCollectionIterator(collection, 2, start);
+        try {
+            while (cursor.TakeEntry(out var entry)) {
+                if (numeric && entry.TryReadNumbers(out double second, out double first)) {
+                    if (numericResult) callback.InvokeNumber2(first, second);
+                    else if (arrayNumberResult) callback.InvokeArrayNumberResult(receiver, first, second, collection);
+                    else callback.InvokeArrayNumber(receiver, first, second, collection);
+                } else CallMethod(callback, receiver, new[] {entry.Value, entry.Key, collection});
+            }
+        }
+        finally {cursor.Finish();}
+        return Undefined;
+    }
+
+    public static bool IsCollectionForEach(object target, object receiver) =>
+        target is CollectionForEachFunction function && function.Matches(receiver);
+
+    public static int NumberCollectionLength(object receiver) => ((JsKeyedCollection)receiver).Entries.Count;
+
+    // Called only while a compiler-proved arithmetic callback cannot run source
+    // code or mutate this collection. No property lookup or coercion occurs.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool TryReadCollectionNumbers(object receiver, int index, out double value, out double key)
+    {
+        var collection = (JsKeyedCollection)receiver;
+        var entry = collection.Entries[index];
+        if (entry.Active && entry.TryReadNumbers(out key, out value)) return true;
+        value = key = 0;
+        return false;
+    }
+
+    public static object CollectionForEachFrom(object receiver, object callback, int start) =>
+        CollectionForEach((JsKeyedCollection)receiver, callback, Undefined, start);
+}

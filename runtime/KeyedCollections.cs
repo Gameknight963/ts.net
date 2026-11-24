@@ -186,9 +186,9 @@ public sealed class JsCollectionIterator : JsDescriptorObject
     internal bool IsSetIterator => set;
     bool cached;
     object key, value;
-    internal JsCollectionIterator(JsKeyedCollection owner, int mode)
+    internal JsCollectionIterator(JsKeyedCollection owner, int mode, int position = 0)
     {
-        Owner = owner; this.mode = mode; set = owner.IsSet; owner.Register(this);
+        Owner = owner; this.mode = mode; set = owner.IsSet; Position = position; owner.Register(this);
     }
     internal override TsObject PropertyPrototype => TryExplicitPrototype(out var prototype) ? prototype : Js.KeyedIteratorPrototype(set);
     internal bool Ensure()
@@ -353,26 +353,7 @@ public static partial class Js
             var entries = Method("entries", 0, (collection, _) => new JsCollectionIterator(collection, 2));
             prototype.DefineMethod("entries", entries);
             prototype.DefineMethod(PropertyKey(IteratorSymbol), set ? values : entries);
-            prototype.DefineMethod("forEach", Method("forEach", 1, (collection, args) =>
-            {
-                object receiver = FunctionArgument(args, 1);
-                if (FunctionArgument(args, 0) is not JsFunction callback) throw new InvalidOperationException("Collection callback is not callable");
-                bool numeric = callback.SupportsArrayNumber() || callback.SupportsArrayNumberSource();
-                bool numericResult = numeric && callback.SupportsNumberResult();
-                bool arrayNumberResult = numeric && callback.SupportsArrayNumberResult();
-                var cursor = new JsCollectionIterator(collection, 2);
-                try {
-                    while (cursor.TakeEntry(out var entry)) {
-                        if (numeric && entry.TryReadNumbers(out double second, out double first)) {
-                            if (numericResult) callback.InvokeNumber2(first, second);
-                            else if (arrayNumberResult) callback.InvokeArrayNumberResult(receiver, first, second, collection);
-                            else callback.InvokeArrayNumber(receiver, first, second, collection);
-                        } else CallMethod(callback, receiver, new[] { entry.Value, entry.Key, collection });
-                    }
-                }
-                finally { cursor.Finish(); }
-                return Undefined;
-            }));
+            prototype.DefineMethod("forEach", new CollectionForEachFunction(set));
             if (set)
             {
                 prototype.DefineMethod("symmetricDifference", Method("symmetricDifference", 1, (collection, args) => SetSymmetricDifference(collection, FunctionArgument(args, 0))));

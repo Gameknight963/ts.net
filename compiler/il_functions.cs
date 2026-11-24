@@ -582,6 +582,7 @@ internal static partial class CompilerFunctions
             int supported = b.plan.method0(5, type, 0xc6, -2, "SupportsNumberResult");
             b.begin(supported); b.emit(0x20, 1); b.op(0x2a);
         }
+        il_collection_accumulator(symbol, c, b);
     }
     internal static void il_function_object(int symbol, Compiler c, IlBackend b)
     {
@@ -688,6 +689,7 @@ internal static partial class CompilerFunctions
     }
     internal static void il_value_call(int entry, Compiler c, IlBackend b)
     {
+        if (il_collection_accumulator_call(entry, c, b)) return;
         if (il_bigint_literal(entry, c, b)) return;
         if (il_lazy_object_method_call(entry, c, b)) return;
         Node n = get_node(entry, c); int count = 0; bool numeric = get_type(n.type, c).kind == TypeKind.Number; int argument = n.children;
