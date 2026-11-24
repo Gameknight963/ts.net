@@ -2,6 +2,8 @@ export {};
 function make(seed: number) {
     return class Item {
         value = seed;
+        name = 'text';
+        choose = false;
         read(): number {return this.value;}
     };
 }
@@ -99,3 +101,39 @@ function repeatedEntries(values: Item[]): string {
     return output;
 }
 console.log('repeated dynamic entries', repeatedEntries([new One(), new Two()]));
+
+function lengthAfter(values: Item[]): string {
+    let total = 0;
+    try {
+        for (let i = 0; i < values.length; i++) total += values[i].read() + values[i].name.length;
+    } catch {return 'caught:' + total;}
+    return 'complete:' + total;
+}
+function lengthBefore(values: Item[]): string {
+    let total = 0;
+    try {
+        for (let i = 0; i < values.length; i++) total += values[i].name.length + values[i].read();
+    } catch {return 'caught:' + total;}
+    return 'complete:' + total;
+}
+function selectedLength(values: Item[]): string {
+    let total = 0;
+    try {
+        for (let i = 0; i < values.length; i++)
+            total += values[i].read() + (values[i].choose ? values[i].name : 'ok').length;
+    } catch {return 'caught:' + total;}
+    return 'complete:' + total;
+}
+const nullLength = [new One(), new One()];
+nullLength[1].name = null!;
+console.log('null length prefix', lengthAfter(nullLength), lengthBefore(nullLength));
+console.log('untaken null', selectedLength(nullLength));
+nullLength[1].choose = true;
+console.log('selected null', selectedLength(nullLength));
+let throwingMethodCalls = 0;
+One.prototype.read = function() {throwingMethodCalls++; throw new Error('method');};
+const nullAndOverride = new One(); nullAndOverride.name = null!;
+console.log('method before null', lengthAfter([nullAndOverride]), throwingMethodCalls);
+throwingMethodCalls = 0;
+console.log('null before method', lengthBefore([nullAndOverride]), throwingMethodCalls);
+One.prototype.read = original;

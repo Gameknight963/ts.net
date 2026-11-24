@@ -881,7 +881,13 @@ internal static partial class CompilerFunctions
                     else { b.call(RuntimeMember.DynamicGet); b.from_object(n.type, c); }
                 }
             }
-            else if (get_type(owner, c).kind == TypeKind.String) { if (is_text(n.name, text_length, c)) { b.call(RuntimeMember.Length); b.op(0x6c); b.call(RuntimeMember.WrapNumber); } else { il_text(n.name, c, b); b.call(RuntimeMember.DynamicGet); b.from_object(n.type, c); } }
+            else if (get_type(owner, c).kind == TypeKind.String) {
+                if (is_text(n.name, text_length, c)) {
+                    il_release_method_array_throw_roots(b);
+                    b.call(RuntimeMember.Length); b.op(0x6c); b.call(RuntimeMember.WrapNumber);
+                }
+                else { il_text(n.name, c, b); b.call(RuntimeMember.DynamicGet); b.from_object(n.type, c); }
+            }
             else
             {
                 int member = field(owner, n.name, c);

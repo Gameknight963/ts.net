@@ -46,6 +46,18 @@ internal static partial class CompilerFunctions
         b.emit(0xfe0c, probe.Element); b.emit(0x39, probe.Failure);
     }
 
+    internal static void il_release_method_array_throw_roots(IlBackend b)
+    {
+        if (b.record_array_iteration is not {SecondLayout: >= 0} probe) return;
+        // StringLength(null) throws next. Release the optimization's references
+        // before a source catch/finally runs, keeping the operand on the stack.
+        int present = b.label(); b.op(0x25); b.emit(0x3a, present);
+        foreach (int slot in new[] {probe.Layout, probe.SecondLayout, probe.Element}) {
+            b.op(0x14); b.emit(0xfe0e, slot);
+        }
+        b.mark(present);
+    }
+
     static int il_class_array_element_guard(int type, int lowMask, int highMask, bool cache,
         (int Name, int Function)? methodGuard, Compiler c, IlBackend b)
     {

@@ -73,9 +73,14 @@ static class Program
             var releaseMethod = Find("release");
             Action release = () => releaseMethod.Invoke(null, null);
             bool failed = false;
-            foreach (bool fallback in new[] {false, true}) {
+            string[] modes = args.Contains("--alias") ? ["aliasThrowing"] :
+                ["success", "fallback", "throwing", "lateThrowing", "beforeThrowing", "finallyThrowing"];
+            foreach (string mode in modes) {
+                bool fallback = mode == "fallback", late = mode == "lateThrowing";
                 var observation = new Observation();
                 var witness = Prepare(install, current, release, fallback, observation);
+                if (mode.Contains("Throwing", StringComparison.Ordinal) || mode == "throwing")
+                    Find("prepareThrow").Invoke(null, [late]);
                 Collect();
                 if (!witness.Receiver.IsAlive || !witness.Payload.IsAlive)
                     throw new Exception("Live source failed to retain its receiver and factory payload");
@@ -86,14 +91,21 @@ static class Program
                         Probe(witness.Receiver, witness.Payload, release, observation);
                         return Js.GetUndefined();
                     }), null, "", 0);
-                    total = Find("success").Invoke(null, [probe])!;
+                    string method = late ? "throwing" : mode;
+                    try {
+                        total = Find(method).Invoke(null, [probe])!;
+                        if (mode == "finallyThrowing") throw new Exception("String length failed to throw");
+                    } catch (TargetInvocationException error) when (mode == "finallyThrowing" && error.InnerException is InvalidOperationException) {
+                        total = 0d;
+                    }
                 }
-                if (!Equals(total, fallback ? 8d : 1d)) throw new Exception($"Wrong prefix sum: {total}");
+                double expected = fallback ? 8d : mode == "success" || late ? 1d : 0d;
+                if (!Equals(total, expected)) throw new Exception($"Wrong prefix sum: {total}");
                 if (!observation.Called) throw new Exception("Native probe did not run");
                 Collect();
                 bool receiverAfterReturn = witness.Receiver.IsAlive, payloadAfterReturn = witness.Payload.IsAlive;
                 Console.WriteLine(JsonSerializer.Serialize(new {
-                    mode = fallback ? "fallback" : "success",
+                    mode,
                     receiverDuringProbe = observation.ReceiverAlive,
                     payloadDuringProbe = observation.PayloadAlive,
                     receiverAfterReturn,

@@ -310,11 +310,15 @@ try {
     if ($LASTEXITCODE) { throw 'Class method lifetime inspector build failed' }
     & dotnet tests/inspect-class-array-method-lifetimes/bin/Release/net10.0/Inspect.dll "$testRoot/class-array-method-lifetimes/bin/Release/net10.0/App.dll" --require-collected --require-fused
     if ($LASTEXITCODE) { throw 'Class method lifetime checks failed' }
+    & dotnet tests/inspect-class-array-method-lifetimes/bin/Release/net10.0/Inspect.dll "$testRoot/class-array-method-lifetimes/bin/Release/net10.0/App.dll" --alias --require-fused
+    if ($LASTEXITCODE) { throw 'Class method source-alias lifetime checks failed' }
     $previousTieredCompilation = $env:DOTNET_TieredCompilation
     try {
         $env:DOTNET_TieredCompilation = '0'
         & dotnet tests/inspect-class-array-method-lifetimes/bin/Release/net10.0/Inspect.dll "$testRoot/class-array-method-lifetimes/bin/Release/net10.0/App.dll" --require-collected --require-fused
         if ($LASTEXITCODE) { throw 'Optimized class method lifetime checks failed' }
+        & dotnet tests/inspect-class-array-method-lifetimes/bin/Release/net10.0/Inspect.dll "$testRoot/class-array-method-lifetimes/bin/Release/net10.0/App.dll" --alias --require-collected --require-fused
+        if ($LASTEXITCODE) { throw 'Optimized class method source-alias lifetime checks failed' }
     } finally {
         $env:DOTNET_TieredCompilation = $previousTieredCompilation
     }
