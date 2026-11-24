@@ -10,8 +10,25 @@ internal static partial class CompilerFunctions
 {
     internal static bool il_guarded_push_loop(int entry, int result, int counter, int bound, Compiler c, IlBackend b)
     {
-        if (counter == 0 || b.guarded_push_call != 0) return false;
+        if (b.guarded_push_call != 0) return false;
         Node loop = get_node(entry, c);
+        double capturedLimit = 0;
+        if (counter == 0)
+        {
+            if (loop.kind != NodeKind.For || loop.left == 0 || loop.right == 0 || loop.third == 0) return false;
+            int declaration = il_loop_binding(entry, c);
+            if (declaration == 0) return false;
+            Node binding = get_node(declaration, c), condition = get_node(loop.right, c);
+            // This storage is assigned only by the unique-initializer/sole-++
+            // proof in il_defined_captured_counters. Keep the captured double
+            // and all iteration-frame changes; only guard the array operations.
+            if (binding.symbol == 0 || b.capture_scopes.at(binding.symbol) != entry ||
+                b.capture_types.at(binding.symbol) != -3 || condition.right == 0) return false;
+            Node limit = get_node(condition.right, c);
+            if (limit.kind != NodeKind.Number) return false;
+            capturedLimit = number(get_token(limit.token, c).text, c);
+            if (!(capturedLimit > 0 && capturedLimit <= int.MaxValue) || Math.Floor(capturedLimit) != capturedLimit) return false;
+        }
         Node initial = get_node(get_node(il_loop_binding(entry, c), c).left, c);
         if (number(get_token(initial.token, c).text, c) != 0) return false;
         int parent = b.node_parents.at(entry);
@@ -246,6 +263,9 @@ internal static partial class CompilerFunctions
             push = n.left;array = owner.symbol;
         }
         if (push == 0 || guards.Count > 8) return false;
+        if (counter == 0) {
+            bound = b.local(-3); b.plan.number(b.method, capturedLimit); b.emit(0xfe0e, bound);
+        }
         int fallback = b.label(), done = b.label();
         // Empty loops must not inspect bindings earlier than their bodies would.
         b.emit(0xfe0c, bound); b.plan.number(b.method, 0); b.op(0xfe02); b.emit(0x39, fallback);
