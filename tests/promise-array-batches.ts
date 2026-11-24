@@ -7,6 +7,31 @@ async function main(): Promise<void> {
  const pending=Promise.all([first.promise,second.promise]);
  second.resolve(20);first.resolve(10);
  console.log('pending',(await pending).join(','));
+ const duplicate=(Promise as any).withResolvers() as Deferred;
+ const duplicateAll=Promise.all([duplicate.promise,one,duplicate.promise]);
+ const duplicateSettled=Promise.allSettled([duplicate.promise,Promise.reject('bad'),duplicate.promise]);
+ const duplicateRace=Promise.race([duplicate.promise,duplicate.promise]);
+ const duplicateAny=Promise.any([Promise.reject('first'),duplicate.promise,duplicate.promise]);
+ duplicate.resolve(4);
+ console.log('duplicate all',(await duplicateAll).join(','));
+ console.log('duplicate settled',(await duplicateSettled).map(v=>v.status==='fulfilled'?v.value:v.reason).join(','));
+ console.log('duplicate race',await duplicateRace,'any',await duplicateAny);
+ const rejected=Promise.reject('duplicate');
+ try {await Promise.any([rejected,Promise.reject('middle'),rejected]);}
+ catch(error) {const errors=(error as AggregateError).errors;console.log('duplicate errors',errors.length,errors.join(','));}
+ const ownValues=await Promise.all([Promise.resolve(null),Promise.resolve(undefined),Promise.resolve(0)]);
+ console.log('native own keys',ownValues.length,Object.keys(ownValues).join(','));
+ for(let i=0;i<ownValues.length;i++) {
+  const descriptor=Object.getOwnPropertyDescriptor(ownValues,String(i))!;
+  console.log('native own value',i,descriptor.value,descriptor.writable,descriptor.enumerable,descriptor.configurable);
+ }
+ const exposedLengths:number[]=[];
+ Object.defineProperty(Array.prototype,'then',{configurable:true,get(){
+  exposedLengths.push(this.length);this.length=20000;this[19999]='grown';this.length=0;return undefined;
+ }});
+ const exposed=await Promise.all([one,two,one]);
+ delete (Array.prototype as any).then;
+ console.log('result publication',exposedLengths.join(','),exposed.length);
  console.log('settled states',(await Promise.allSettled([one,Promise.reject('bad'),two])).map(v=>v.status).join(','));
  console.log('race',await Promise.race([one,two]),'any',await Promise.any([Promise.reject('bad'),two]));
 
