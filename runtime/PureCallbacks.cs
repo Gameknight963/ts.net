@@ -18,7 +18,8 @@ public static partial class Js
         for (; next < length; next++) {
             if (buffer[next] is not JsFunction callback) break;
             double previous = total;
-            if (!callback.TryReadPureNumber0(out double value)) break;
+            if (!callback.SupportsPureNumber0()) break;
+            double value = callback.ReadPureNumber0();
             total = previous + value;
         }
         return next;
@@ -32,7 +33,8 @@ public static partial class Js
         for (; next < length; next++) {
             if (buffer[next] is not JsFunction callback) break;
             double previous = NumberValue(total);
-            if (!callback.TryReadPureNumber0(out double value)) break;
+            if (!callback.SupportsPureNumber0()) break;
+            double value = callback.ReadPureNumber0();
             total = WrapNumber(previous + value);
         }
         return next;
@@ -47,7 +49,9 @@ public static partial class Js
         int length = (int)array.ElementCount, next = start;
         double sum = total;
         for (; next < length; next++) {
-            if (buffer[next] is not JsFunction callback || !callback.TryReadPureNumber0(out double value)) break;
+            if (buffer[next] is not JsFunction callback) break;
+            if (!callback.SupportsPureNumber0()) break;
+            double value = callback.ReadPureNumber0();
             sum += value;
         }
         total = sum;
@@ -61,7 +65,9 @@ public static partial class Js
         int length = (int)array.ElementCount, next = start;
         double sum = NumberValue(total);
         for (; next < length; next++) {
-            if (buffer[next] is not JsFunction callback || !callback.TryReadPureNumber0(out double value)) break;
+            if (buffer[next] is not JsFunction callback) break;
+            if (!callback.SupportsPureNumber0()) break;
+            double value = callback.ReadPureNumber0();
             sum += value;
         }
         if (next > start) total = WrapNumber(sum);

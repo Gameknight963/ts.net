@@ -94,14 +94,18 @@ static class Program
         object boolean = makeBoolean(1);
         if (Js.TryPureNumberCallback(boolean) is null) throw new Exception("Pure boolean callback lost its purity proof");
         if (((JsFunction)boolean).TryReadPureNumber0(out _)) throw new Exception("Boolean callback advertised a numeric entry");
+        if (((JsFunction)boolean).SupportsPureNumber0()) throw new Exception("Boolean callback advertised a raw numeric result");
         int nativeCalls = 0;
         var native = new JsFunction((FunctionBody)(_ => {nativeCalls++; return 7d;}), null, "", 0);
         if (native.TryReadPureNumber0(out _) || nativeCalls != 0) throw new Exception("Rejected numeric entry invoked source code");
+        if (native.SupportsPureNumber0() || nativeCalls != 0) throw new Exception("Rejected raw numeric entry invoked source code");
         var numeric = (JsFunction)Create(make).Callback;
         if (!numeric.GetType().GetMethod("TryReadPureNumber0")!.GetParameters()[0].IsOut)
             throw new Exception("Generated numeric entry lost its out parameter metadata");
         if (!numeric.TryReadPureNumber0(out double numericValue) || numericValue != 2)
             throw new Exception("Pure numeric entry changed its result");
+        if (!numeric.SupportsPureNumber0() || numeric.ReadPureNumber0() != 2)
+            throw new Exception("Pure raw numeric entry changed its result");
         // Invalidate a captured numeric binding to exercise a throwing typed
         // entry, rather than falling back before the invocation.
         object environment = numeric.GetType().GetField("environment", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(numeric)!;
@@ -110,6 +114,8 @@ static class Program
         double failedValue = 9;
         try {numeric.TryReadPureNumber0(out failedValue); throw new Exception("Uninitialized numeric entry did not fail");}
         catch (InvalidOperationException) {if (failedValue != 9) throw new Exception("Failing numeric entry stored an output value");}
+        try {numeric.ReadPureNumber0(); throw new Exception("Uninitialized raw numeric entry did not fail");}
+        catch (InvalidOperationException) { }
         static Exception Reject(Action call) {try {call();} catch (Exception error) {return error;} throw new Exception("Expected a checked number conversion failure");}
         var ordinaryError = Reject(() => Js.CallMethodNumber0(boolean, pair.Array));
         var typedError = Reject(() => traverse(new JsArray(new[] {boolean})));

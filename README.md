@@ -69,8 +69,8 @@ Runtime performance:
 | Call a numeric void class method through a helper, 100K calls | 0.0675 ms | 0.2222 ms | 3.29x |
 | Call a numeric void object-literal method through a helper, 100K calls | 0.0675 ms | 0.2222 ms | 3.29x |
 | Retained class instances with number, string and boolean fields, 100K instances | 0.592 ms | 1.941 ms | 3.28x |
+| Call 100K prebuilt numeric closures stored in an array | 0.1220 ms | 0.3820 ms | 3.13x |
 | Numeric indexOf on a map result, 1,000 searches through 10K integers | 2.5960 ms | 7.6440 ms | 2.94x |
-| Call 100K prebuilt numeric closures stored in an array | 0.1347 ms | 0.3764 ms | 2.79x |
 | String includes, 1M searches | 11.19 ms | 28.84 ms | 2.58x |
 | Mixed array, 100K elements and 100 reversals | 3.07 ms | 7.70 ms | 2.51x |
 | Float64Array every/some/findIndex, 10 full scans each of 10K values | 1.091 ms | 2.711 ms | 2.49x |
@@ -260,8 +260,8 @@ Runtime performance:
 | Call a numeric void class method through a helper, 100K calls | 0.0675 ms | 0.0702 ms |
 | Call a numeric void object-literal method through a helper, 100K calls | 0.0675 ms | 0.0675 ms |
 | Retained class instances with number, string and boolean fields, 100K instances | 0.592 ms | 2.580 ms |
+| Call 100K prebuilt numeric closures stored in an array | 0.1220 ms | 0.1034 ms |
 | Numeric indexOf on a map result, 1,000 searches through 10K integers | 2.5960 ms | 4.7451 ms, 14.8626 ms |
-| Call 100K prebuilt numeric closures stored in an array | 0.1347 ms | 0.1023 ms |
 | Float64Array every/some/findIndex, 10 full scans each of 10K values | 1.091 ms | 0.314 ms |
 | Sum `codePointAt` over 100K UTF-16 positions with surrogate pairs | 0.0728 ms | 0.0794 ms |
 | map with source-array reads and sum, 10 passes over 10K integers from 0-255 | 0.1420 ms | 0.1716 ms |

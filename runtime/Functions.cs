@@ -95,6 +95,9 @@ public partial class JsFunction : JsDescriptorObject
     // Arithmetic-only entry: undefined becomes NaN. Only compiler-proved pure
     // numeric bodies override this; false runs no source.
     public virtual bool TryReadPureNumber0(out double value) {value = 0; return false;}
+    // Guarded arithmetic calls return their number directly.
+    public virtual bool SupportsPureNumber0() => false;
+    public virtual double ReadPureNumber0() => 0;
     public virtual object InvokeArrayNumber(object receiver, double first, double second, object source) =>
         InvokeWithReceiver(receiver, new[] { Js.BoxNumber(first), Js.BoxNumber(second), source });
     public virtual bool InvokeArrayNumberTruth(object receiver, double first, double second, object source) =>

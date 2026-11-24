@@ -499,6 +499,10 @@ internal static partial class CompilerFunctions
                     b.emit(0xfe09, 1); b.emit(0xfe09, 0); b.emit(0x28, invoke);
                     b.call(RuntimeMember.NumberValue); b.op(0x57);
                     b.emit(0x20, 1); b.op(0x2a);
+                    b.begin(b.plan.method0(5, type, 0xc6, -2, "SupportsPureNumber0"));
+                    b.emit(0x20, 1); b.op(0x2a);
+                    b.begin(b.plan.method0(5, type, 0xc6, -3, "ReadPureNumber0"));
+                    b.emit(0xfe09, 0); b.emit(0x28, invoke); b.call(RuntimeMember.NumberValue); b.op(0x2a);
                 }
             }
             int supported = b.plan.method0(5, type, 0xc6, -2, source_callback ? "SupportsArrayNumberSource" : "SupportsArrayNumber");
