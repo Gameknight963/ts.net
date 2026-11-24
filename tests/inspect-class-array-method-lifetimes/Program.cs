@@ -1,0 +1,109 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
+using System.Text.Json;
+
+static class Program
+{
+    sealed class Payload {internal readonly byte[] Bytes = new byte[4097];}
+    sealed class Observation {internal bool Called, ReceiverAlive, PayloadAlive;}
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void Collect()
+    {
+        for (int i = 0; i < 3; i++) {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+        }
+    }
+
+    static void Probe(WeakReference receiver, WeakReference payload, Action release, Observation observation)
+    {
+        release();
+        Collect();
+        observation.Called = true;
+        observation.ReceiverAlive = receiver.IsAlive;
+        observation.PayloadAlive = payload.IsAlive;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static (WeakReference Receiver, WeakReference Payload) Prepare(Action<object, object> install,
+        Func<object> current, Action release, bool fallback, Observation observation)
+    {
+        object payload = new Payload();
+        var payloadWitness = new WeakReference(payload);
+        WeakReference receiverWitness = null;
+        object tail = Js.GetUndefined();
+        if (fallback) {
+            var receiver = new JsDynamicObject();
+            var getter = new JsFunction((FunctionBody)(_ => {
+                Probe(receiverWitness!, payloadWitness, release, observation);
+                return new JsFunction((FunctionBody)(_ => 7d), null, "", 0);
+            }), null, "", 0);
+            receiver.DefineAccessor("read", getter, 1);
+            tail = receiver;
+        }
+        install(payload, tail);
+        receiverWitness = new WeakReference(current());
+        return (receiverWitness, payloadWitness);
+    }
+
+    static int Main(string[] args)
+    {
+        try {
+            if (args.Length == 0) throw new ArgumentException("Pass the compiled fixture assembly path");
+            AssemblyLoadContext.Default.Resolving += (_, name) => name.Name == "Tsnet.Runtime" ? typeof(Js).Assembly : null;
+            Type program = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(args[0])).GetType("Program")!;
+            program.GetMethod("Body")!.Invoke(null, null);
+            if (args.Contains("--require-fused")) {
+                var methods = program.Assembly.GetTypes().SelectMany(type => type.GetMethods(
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly)).ToArray();
+                if (methods.Any(method => method.Name.StartsWith("Check_method_array_", StringComparison.Ordinal)))
+                    throw new Exception("Method traversal still performs a separate validation pass");
+                if (!methods.Any(method => method.Name.StartsWith("Try_element_", StringComparison.Ordinal) &&
+                    method.GetParameters().Select(parameter => parameter.ParameterType).SequenceEqual(
+                        new[] {typeof(object), typeof(object).MakeByRefType(), typeof(object).MakeByRefType(), typeof(int).MakeByRefType()})))
+                    throw new Exception("Missing fused method guard with two layout tokens and a miss limit");
+            }
+            MethodInfo Find(string name) => program.GetMethods().Single(method => method.Name.StartsWith(name + "_f", StringComparison.Ordinal));
+            var installMethod = Find("install");
+            Action<object, object> install = (payload, tail) => installMethod.Invoke(null, [payload, tail]);
+            var currentMethod = Find("current");
+            Func<object> current = () => currentMethod.Invoke(null, null)!;
+            var releaseMethod = Find("release");
+            Action release = () => releaseMethod.Invoke(null, null);
+            bool failed = false;
+            foreach (bool fallback in new[] {false, true}) {
+                var observation = new Observation();
+                var witness = Prepare(install, current, release, fallback, observation);
+                Collect();
+                if (!witness.Receiver.IsAlive || !witness.Payload.IsAlive)
+                    throw new Exception("Live source failed to retain its receiver and factory payload");
+                object total;
+                if (fallback) total = Find("fallback").Invoke(null, null)!;
+                else {
+                    var probe = new JsFunction((FunctionBody)(_ => {
+                        Probe(witness.Receiver, witness.Payload, release, observation);
+                        return Js.GetUndefined();
+                    }), null, "", 0);
+                    total = Find("success").Invoke(null, [probe])!;
+                }
+                if (!Equals(total, fallback ? 8d : 1d)) throw new Exception($"Wrong prefix sum: {total}");
+                if (!observation.Called) throw new Exception("Native probe did not run");
+                Collect();
+                bool receiverAfterReturn = witness.Receiver.IsAlive, payloadAfterReturn = witness.Payload.IsAlive;
+                Console.WriteLine(JsonSerializer.Serialize(new {
+                    mode = fallback ? "fallback" : "success",
+                    receiverDuringProbe = observation.ReceiverAlive,
+                    payloadDuringProbe = observation.PayloadAlive,
+                    receiverAfterReturn,
+                    payloadAfterReturn,
+                    tieredCompilation = Environment.GetEnvironmentVariable("DOTNET_TieredCompilation") ?? "default"
+                }));
+                failed |= receiverAfterReturn || payloadAfterReturn || args.Contains("--require-collected") &&
+                    (observation.ReceiverAlive || observation.PayloadAlive);
+            }
+            return failed ? 1 : 0;
+        } catch (Exception error) {Console.Error.WriteLine(error); return 1;}
+    }
+}

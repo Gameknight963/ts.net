@@ -8,9 +8,9 @@ internal sealed partial class IlBackend
 {
     internal readonly Dictionary<int, (int Buffer, int Counter, int Owner, int Member, int Element)> record_array_fields = [];
     internal readonly Dictionary<int, (int Element, int Token, TypeKind Kind)> record_array_writes = [];
-    internal readonly Dictionary<(int Type, int Low, int High, bool Cache), int> class_array_element_guards = [];
+    internal readonly Dictionary<(int Type, int Low, int High, bool Cache, int Method, int Function), int> class_array_element_guards = [];
     internal int class_array_storage_ref, class_array_fields_ref, class_array_layout_ref, class_array_layout_match_ref;
-    internal (int Loop, int Buffer, int Counter, int Element, int Guard, int Failure, int Layout)? record_array_iteration;
+    internal (int Loop, int Buffer, int Counter, int Element, int Guard, int Failure, int Layout, int SecondLayout, int Misses)? record_array_iteration;
 }
 
 internal static partial class CompilerFunctions
@@ -41,13 +41,15 @@ internal static partial class CompilerFunctions
         if (b.record_array_iteration is not { } probe || probe.Loop != entry) return;
         b.emit(0xfe0c, probe.Buffer); b.load_storage(probe.Counter); b.op(0x9a);
         if (probe.Layout >= 0) b.emit(0xfe0d, probe.Layout);
+        if (probe.SecondLayout >= 0) { b.emit(0xfe0d, probe.SecondLayout); b.emit(0xfe0d, probe.Misses); }
         b.emit(0x28, probe.Guard); b.emit(0xfe0e, probe.Element);
         b.emit(0xfe0c, probe.Element); b.emit(0x39, probe.Failure);
     }
 
-    static int il_class_array_element_guard(int type, int lowMask, int highMask, bool cache, IlBackend b)
+    static int il_class_array_element_guard(int type, int lowMask, int highMask, bool cache,
+        (int Name, int Function)? methodGuard, Compiler c, IlBackend b)
     {
-        var key = (type, lowMask, highMask, cache);
+        var key = (type, lowMask, highMask, cache, methodGuard?.Name ?? 0, methodGuard?.Function ?? 0);
         if (b.class_array_element_guards.TryGetValue(key, out int method)) return method;
         int klass = b.classes.at(type);
         if (b.class_array_fields_ref == 0)
@@ -57,7 +59,10 @@ internal static partial class CompilerFunctions
             b.class_array_layout_match_ref = b.plan.method1(6, b.RuntimeToken(RuntimeMember.TsObjectType), 1, -2, -5, "MatchesClassLayout");
         }
         string name = "Try_element_" + b.class_array_element_guards.Count;
-        method = cache ? b.plan.method2(5, klass, 0x16, klass, -5, b.plan.by_reference(-5), name) :
+        bool methodCache = cache && methodGuard != null;
+        method = methodCache ? b.plan.method(5, klass, 0x16, klass,
+            new[] {-5, b.plan.by_reference(-5), b.plan.by_reference(-5), b.plan.by_reference(-6)}, name) :
+            cache ? b.plan.method2(5, klass, 0x16, klass, -5, b.plan.by_reference(-5), name) :
             b.plan.method1(5, klass, 0x16, klass, -5, name);
         if (cache) b.plan.method_implementation_attributes(method, (int)System.Reflection.MethodImplAttributes.AggressiveInlining);
         b.class_array_element_guards.Add(key, method);
@@ -74,9 +79,32 @@ internal static partial class CompilerFunctions
             Emit(0x28, b.class_array_layout_match_ref); Emit(0x3a, 3);
             Emit(-1, 2);
         }
+        if (methodCache) {
+            Emit(0xfe09, 2); Emit(0x50); Emit(0x39, 4);
+            Emit(0xfe0c, 0); Emit(0xfe09, 2); Emit(0x50);
+            Emit(0x28, b.class_array_layout_match_ref); Emit(0x3a, 3);
+            Emit(-1, 4);
+            // Keep the former method-array guard's two-layout cache and bound
+            // on misses. Highly polymorphic arrays resume ordinary calls.
+            Emit(0xfe09, 3); Emit(0x4a); Emit(0x20, 8); Emit(0xfe01); Emit(0x3a, 1);
+            Emit(0xfe09, 3); Emit(0xfe09, 3); Emit(0x4a); Emit(0x20, 1); Emit(0x58); Emit(0x54);
+        }
         Emit(0xfe0c, 0); Emit(0x20, lowMask); Emit(0x20, highMask);
         Emit(0x28, b.class_array_fields_ref); Emit(0x39, 1);
+        if (methodGuard is { } sourceMethod) {
+            // A shared header also identifies its class factory/prototype. The
+            // loop is source-free, so this method proof lasts until it exits.
+            int ownerMethod = b.plan.method0(6, b.RuntimeToken(RuntimeMember.NumericClassInstanceType), 1, -5, "ClassMethodOwner");
+            Emit(0xfe0c, 0); Emit(0x28, ownerMethod); Emit(0x39, 1);
+            Emit(0xfe0c, 0);
+            var text = new Vector<byte>();
+            for (int i = 0; i < text_size(sourceMethod.Name, c); i++) text.push(text_byte(sourceMethod.Name, i, c));
+            b.plan.raw_string(method, text.view());
+            Emit(0x28, b.RuntimeToken(RuntimeMember.GetClassMethodData));
+            Emit(0x75, b.function_class_types[sourceMethod.Function]); Emit(0x39, 1);
+        }
         if (cache) {
+            if (methodCache) { Emit(0xfe09, 2); Emit(0xfe09, 1); Emit(0x50); Emit(0x51); }
             Emit(0xfe09, 1); Emit(0xfe0c, 0); Emit(0x28, b.class_array_layout_ref); Emit(0x51);
             Emit(-1, 3);
         }
@@ -84,6 +112,7 @@ internal static partial class CompilerFunctions
         // Release the cached owner before the caller resumes source code.
         Emit(-1, 1);
         if (cache) { Emit(0xfe09, 1); Emit(0x14); Emit(0x51); }
+        if (methodCache) { Emit(0xfe09, 2); Emit(0x14); Emit(0x51); }
         Emit(0x14); Emit(0x2a);
         return method;
     }
@@ -223,8 +252,8 @@ internal static partial class CompilerFunctions
         var reads = plan.Reads;
         var methodGuard = plan.MethodGuard;
         int buffer = b.local(-7), bound = b.local(-3), fallback = b.label(), done = b.label();
-        bool fused = il_numeric_class_eligible(owner, c, b) && methodGuard == null;
-        int element = -1, resume = 0, layout = -1;
+        bool fused = il_numeric_class_eligible(owner, c, b);
+        int element = -1, resume = 0, layout = -1, secondLayout = -1, misses = -1;
         // Array-level guards invoke no user code. The class path checks each
         // element immediately before using it; records retain their full probe.
         b.load(plan.Source);
@@ -239,10 +268,14 @@ internal static partial class CompilerFunctions
                 // Keep the deoptimization path of a column traversal small.
                 // Its ordinary field guard does not need another cache/local.
                 bool cache = !b.private_class_traversals.ContainsKey(entry);
-                int guard = il_class_array_element_guard(owner, lowMask, highMask, cache, b);
+                int guard = il_class_array_element_guard(owner, lowMask, highMask, cache, methodGuard, c, b);
                 element = b.local(b.classes.at(owner)); resume = b.label();
                 if (cache) { layout = b.local(-5); b.op(0x14); b.emit(0xfe0e, layout); }
-                b.record_array_iteration = (entry, buffer, counter, element, guard, resume, layout);
+                if (cache && methodGuard != null) {
+                    secondLayout = b.local(-5); b.op(0x14); b.emit(0xfe0e, secondLayout);
+                    misses = b.local(-6); b.emit(0x20, 0); b.emit(0xfe0e, misses);
+                }
+                b.record_array_iteration = (entry, buffer, counter, element, guard, resume, layout, secondLayout, misses);
             }
             if (b.class_array_storage_ref == 0)
                 b.class_array_storage_ref = b.plan.method1(6, b.RuntimeToken(RuntimeMember.JsType), 0, -7, -5, "TryClassArrayStorage");
@@ -251,16 +284,6 @@ internal static partial class CompilerFunctions
         else b.emit(0x28, b.plan.specialize(b.RuntimeToken(RuntimeMember.TryPlainRecordArray), b.classes.at(owner)));
         b.emit(0xfe0e, buffer); b.emit(0xfe0c, buffer); b.emit(0x39, fallback);
         b.load(plan.Source); b.call(RuntimeMember.ArrayLength); b.emit(0xfe0e, bound);
-        if (methodGuard is { } method) {
-            b.emit(0xfe0c, buffer); b.emit(0xfe0c, bound); b.call(RuntimeMember.LoopLimit);
-            int lowMask = 0, highMask = 0;
-            foreach (var read in reads) {
-                int index = b.numeric_class_members[owner].IndexOf(read.Member);
-                if (index < 16) lowMask |= 3 << (index * 2); else highMask |= 3 << ((index - 16) * 2);
-            }
-            b.emit(0x28, il_class_method_array_guard(owner, method.Name, method.Function, lowMask, highMask, c, b));
-            b.emit(0x39, fallback);
-        }
         int saved = b.raw_slot(counter), nonnegative = b.nonnegative_ints.at(counter);
         b.raw_slots.at_mut(counter) = -6; b.nonnegative_ints.at_mut(counter) = 1; b.loop_versions++;
         foreach (var read in reads) b.record_array_fields[read.Entry] = (buffer, counter, owner, read.Member, element);
@@ -275,6 +298,8 @@ internal static partial class CompilerFunctions
         }
         il_loop_code(entry, result, counter, bound, c, b);
         if (layout >= 0) { b.op(0x14); b.emit(0xfe0e, layout); }
+        if (secondLayout >= 0) { b.op(0x14); b.emit(0xfe0e, secondLayout); }
+        if (methodGuard != null) { b.op(0x14); b.emit(0xfe0e, element); }
         foreach (var read in reads) b.record_array_fields.Remove(read.Entry);
         if (aliasValue != 0) b.record_array_fields.Remove(aliasValue);
         if (plan.WriteReceiver != 0) b.record_array_fields.Remove(plan.WriteReceiver);
