@@ -177,7 +177,7 @@ static class QualityCommand
                 foreach (var contract in cases) {
                     string target = Path.Combine(output, contract.Name), disassembly = Path.Combine(target, "jit.txt");
                     QualityProcess.Checked(root, WorkerCommand(runner, Path.Combine(target, "App.dll"), contract),
-                        new Dictionary<string, string> { ["DOTNET_JitDisasm"] = "*work_f*", ["DOTNET_JitStdOutFile"] = disassembly });
+                        new Dictionary<string, string> { ["DOTNET_JitDisasm"] = "*work_f* *Sum_class_array_*", ["DOTNET_JitStdOutFile"] = disassembly });
                     if (!File.Exists(disassembly) || new FileInfo(disassembly).Length == 0)
                         throw new InvalidDataException("JIT disassembly was not captured");
                 }

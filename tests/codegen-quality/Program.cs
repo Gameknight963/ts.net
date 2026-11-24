@@ -125,7 +125,8 @@ static class Program
         var methods = new List<object>();
         foreach (var method in assembly.GetTypes().SelectMany(t => t.GetMethods(
                      BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly))) {
-            if (!method.Name.StartsWith("work_f", StringComparison.Ordinal)) continue;
+            if (!method.Name.StartsWith("work_f", StringComparison.Ordinal) &&
+                !method.Name.StartsWith("Sum_class_array_", StringComparison.Ordinal)) continue;
             var body = method.GetMethodBody()!;
             byte[] il = body.GetILAsByteArray()!;
             var instructions = new List<object>();
