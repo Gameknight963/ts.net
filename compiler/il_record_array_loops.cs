@@ -30,7 +30,8 @@ internal static partial class CompilerFunctions
         else b.emit(0x7b, b.field_token(read.Member));
         if (get_type(get_node(entry, c).type, c).kind == TypeKind.Boolean && il_numeric_class_eligible(read.Owner, c, b))
             b.call(RuntimeMember.WrapBoolean);
-        else if (get_type(get_node(entry, c).type, c).kind != TypeKind.Number)
+        else if (get_type(get_node(entry, c).type, c).kind != TypeKind.Number &&
+            !(il_numeric_class_eligible(read.Owner, c, b) && get_type(get_field(read.Member, c).type, c).kind == TypeKind.String))
             b.from_object(get_node(entry, c).type, c);
         return true;
     }

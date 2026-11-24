@@ -65,15 +65,15 @@ internal static partial class CompilerFunctions
     }
     static void il_numeric_class_fields(int type,int klass,Compiler c,IlBackend b)
     {
-        var fields=new List<(int Name,int Token,bool Numeric,bool Boolean,int DefaultValue)>();
+        var fields=new List<(int Name,int Token,bool Numeric,bool Boolean,bool String,int DefaultValue)>();
         foreach(int member in b.numeric_class_members[type])
         {
             TypeKind kind=get_type(get_field(member,c).type,c).kind;
-            bool numeric=kind==TypeKind.Number, boolean=kind==TypeKind.Boolean;
+            bool numeric=kind==TypeKind.Number, boolean=kind==TypeKind.Boolean, text=kind==TypeKind.String;
             // Guarded loops in this assembly can load these slots directly.
             int literal=il_class_field_default(type,fields.Count,c,b);
-            int token=literal==0 ? b.plan.field(klass,3,numeric ? -3 : boolean ? -2 : -5,"field_"+fields.Count) : 0;
-            fields.Add((get_field(member,c).name,token,numeric,boolean,literal));
+            int token=literal==0 ? b.plan.field(klass,3,numeric ? -3 : boolean ? -2 : text ? -4 : -5,"field_"+fields.Count) : 0;
+            fields.Add((get_field(member,c).name,token,numeric,boolean,text,literal));
         }
         b.class_field_storage[type] = fields.Select(field => new ClassFieldStorage(field.Token,field.DefaultValue)).ToList();
         b.begin(b.plan.method1(5,klass,0xc4,-6,-4,"NumericFieldIndex"));
@@ -143,6 +143,16 @@ internal static partial class CompilerFunctions
                     b.mark(defined);b.emit(0xfe09,2);b.emit(0x75,b.RuntimeToken(RuntimeMember.BooleanType));b.emit(0x39,rejected);
                     b.emit(0xfe09,0);b.emit(0xfe09,2);b.emit(0xa5,b.RuntimeToken(RuntimeMember.BooleanType));b.emit(0x7d,fields[i].Token);
                     b.emit(0x20,1);b.op(0x2a);b.mark(rejected);b.emit(0x20,0);b.op(0x2a);
+                }
+                else if(fields[i].String) {
+                    int value=b.local(-4), store=b.label(), rejected=b.label();
+                    b.emit(0xfe09,2);b.emit(0x75,b.RuntimeToken(RuntimeMember.StringType));b.emit(0xfe0e,value);
+                    b.emit(0xfe0c,value);b.emit(0x3a,store);
+                    b.emit(0xfe09,2);b.emit(0x39,store);
+                    b.emit(0xfe09,2);b.call(RuntimeMember.IsUndefined);b.emit(0x39,rejected);
+                    b.mark(store);b.emit(0xfe09,0);b.emit(0xfe0c,value);b.emit(0x7d,fields[i].Token);
+                    b.emit(0x20,1);b.op(0x2a);
+                    b.mark(rejected);b.emit(0x20,0);b.op(0x2a);
                 }
                 else {
                     int store=b.label();b.emit(0xfe09,0);b.emit(0xfe09,2);b.op(0x25);

@@ -92,7 +92,14 @@ internal static partial class CompilerFunctions
     static void il_store_class_field(int type, int index, int value, Compiler c, IlBackend b)
     {
         var storage = b.class_field_storage[type][index];
-        if (storage.DefaultValue == 0) {b.emit(0x7d, storage.Token); return;}
+        if (storage.DefaultValue == 0) {
+            // Original values remain in the construction locals/arguments.
+            // Undefined uses null storage; incompatible strings are replayed
+            // after the fresh instance's complete header is installed.
+            if (get_type(get_field(b.numeric_class_members[type][index], c).type, c).kind == TypeKind.String)
+                b.emit(0x75, b.RuntimeToken(RuntimeMember.StringType));
+            b.emit(0x7d, storage.Token); return;
+        }
         Node actual = get_node(value, c), expected = get_node(storage.DefaultValue, c);
         bool matches = actual.kind == expected.kind && (expected.kind == NodeKind.String
             ? same(get_token(actual.token, c).text, get_token(expected.token, c).text, c)
@@ -101,5 +108,23 @@ internal static partial class CompilerFunctions
         if (!matches)
             throw new InvalidOperationException("Unproved store to a deferred class default");
         b.op(0x26); b.op(0x26);
+    }
+
+    static void il_restore_class_string(int type, int index, int instance, int value, bool argument,
+        Compiler c, IlBackend b)
+    {
+        int member = b.numeric_class_members[type][index];
+        if (get_type(get_field(member, c).type, c).kind != TypeKind.String ||
+            b.class_field_storage[type][index].Token == 0) return;
+        void Load() => b.emit(argument ? 0xfe09 : 0xfe0c, value);
+        int done = b.label();
+        Load(); b.emit(0x75, b.RuntimeToken(RuntimeMember.StringType)); b.emit(0x3a, done);
+        Load(); b.emit(0x39, done);
+        Load(); b.call(RuntimeMember.IsUndefined); b.emit(0x3a, done);
+        // Every field already exists as writable own data. This cannot run an
+        // inherited setter or expose the temporary raw slots to source code.
+        b.emit(0xfe0c, instance); il_text(get_field(member, c).name, c, b); Load();
+        b.call(RuntimeMember.DynamicSet); b.op(0x26);
+        b.mark(done);
     }
 }

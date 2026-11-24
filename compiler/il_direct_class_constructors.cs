@@ -68,6 +68,7 @@ internal static partial class CompilerFunctions
                 parameters[arguments[i].Symbol] = (slot, arguments[i].Type);
             }
             int instance = b.local(b.classes.at(type)), states = b.local(-6);
+            var stringValues = new List<(int Index, int Slot)>();
             b.emit(0x73, b.constructors.at(type)); b.emit(0xfe0e, instance);
             b.emit(0x20, 0); b.emit(0xfe0e, states);
             int highStates = members.Count > 16 ? b.local(-6) : -1;
@@ -89,6 +90,7 @@ internal static partial class CompilerFunctions
                 else b.box(field.type, c);
                 int sourceValue = assignment.Value != 0 ? assignment.Value : initializers.Last(item => same(item.Name, field.name, c)).Value;
                 il_store_class_field(type, i, sourceValue, c, b);
+                if (get_type(field.type, c).kind == TypeKind.String) stringValues.Add((i, value));
                 if (assignment.Value == 0) {
                     int initializer = initializers.Last(item => same(item.Name, field.name, c)).Value;
                     int state = get_node(initializer, c).kind == NodeKind.Undefined ? 1 : 3;
@@ -103,6 +105,8 @@ internal static partial class CompilerFunctions
             b.emit(0xfe0c, instance); b.emit(0xfe09, 0); b.emit(0xfe0c, states);
             if (highStates >= 0) { b.emit(0xfe0c, highStates); b.call(RuntimeMember.InitializeDirectClassWide); }
             else b.call(RuntimeMember.InitializeDirectClass);
+            foreach (var value in stringValues)
+                il_restore_class_string(type, value.Index, instance, value.Slot, false, c, b);
             b.emit(0xfe0c, instance); b.op(0x2a);
         }
     }

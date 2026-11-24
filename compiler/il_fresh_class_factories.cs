@@ -76,6 +76,8 @@ internal static partial class CompilerFunctions
         b.emit(0xfe0c, instance); b.emit(0xfe09, 0); b.emit(0xfe0c, lowStates);
         if (highStates >= 0) { b.emit(0xfe0c, highStates); b.call(RuntimeMember.InitializeDirectClassWide); }
         else b.call(RuntimeMember.InitializeDirectClass);
+        for (int i = 0; i < fieldsList.Count; i++)
+            il_restore_class_string(plan.Type, i, instance, i + 1, true, c, b);
         b.emit(0xfe0c, instance); b.op(0x2a);
 
         b.plan.implements(functionType, b.RuntimeToken(RuntimeMember.PureClassInitializerType));

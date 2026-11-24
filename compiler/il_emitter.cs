@@ -448,6 +448,7 @@ internal static partial class CompilerFunctions
             b.emit(0xfe0c, guardedWrite.Element); b.emit(0xfe0c, value);
             if (guardedWrite.Kind == TypeKind.Number) b.call(RuntimeMember.NumberValue);
             else if (guardedWrite.Kind == TypeKind.Boolean) b.call(RuntimeMember.BooleanValue);
+            else if (guardedWrite.Kind == TypeKind.String) b.emit(0x74, b.RuntimeToken(RuntimeMember.StringType));
             else b.box(value_type, c);
             b.emit(0x7d, guardedWrite.Token);
         }

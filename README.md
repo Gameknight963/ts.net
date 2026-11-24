@@ -140,6 +140,7 @@ Runtime performance:
 | Captured numeric callback, 2M calls | 5.24 ms | 5.07 ms | 0.97x |
 | String ordering, 2M comparisons | 8.98 ms | 8.75 ms | 0.97x |
 | Map 10K numbers, replace one result with a string, and sum numeric results, 20 passes | 0.637 ms | 0.610 ms | 0.96x |
+| Assign a string field on 100K prebuilt class instances and sum its length | 0.211 ms | 0.200 ms | 0.95x |
 | Sum mapped numbers and skip strings through a helper, 20 scans of 10,001 values | 0.143 ms | 0.134 ms | 0.94x |
 | Float64Array traversal, 10K elements and 100 passes | 0.784 ms | 0.718 ms | 0.92x |
 | Local class constructor parameters and field read, 100K instances | 0.0687 ms | 0.0633 ms | 0.92x |
@@ -181,7 +182,6 @@ Runtime performance:
 | TransformStream pipeline, double 1K numbers | 5.17 ms | 3.57 ms | 0.69x |
 | Run 1K async calls with two awaits each, collect with all, and sum results | 0.228 ms | 0.158 ms | 0.69x |
 | Sum five numeric fields from 10K parsed records typed as `any`, 20 passes | 0.510 ms | 0.352 ms | 0.69x |
-| Assign a string field on 100K prebuilt class instances and sum its length | 0.294 ms | 0.200 ms | 0.68x |
 | ReadableStream, create and drain 1K numbers | 0.281 ms | 0.189 ms | 0.67x |
 | Parse ten JSON arrays of 10K integers from -5000 to 4999 | 1.3086 ms | 0.8663 ms | 0.66x |
 | Numeric getter on an Object.create object, 100K reads | 1.95 ms | 1.27 ms | 0.65x |
@@ -240,6 +240,7 @@ Runtime performance:
 | Create and call 100K callbacks stored in an array | 5.33 ms | 1.37 ms | 0.26x |
 | Create and sum 100K class instances, keeping the array globally | 6.36 ms | 1.62 ms | 0.25x |
 | Sum 1K values from a generator | 0.0461 ms | 0.0115 ms | 0.25x |
+| Construct and traverse 100K class instances with string arguments | 6.88 ms | 1.32 ms | 0.19x |
 | Long meter units, 10K cached calls across German, French, Russian and British English | 51.31 ms | 8.94 ms | 0.17x |
 | Local year/hour reads, 1K daily timestamp changes on one Date, starting in 2020 | 0.759 ms | 0.0319 ms | 0.04x |
 | Local year/hour reads, 1K daily timestamp changes on one Date, starting in 20000 | 1.34 ms | 0.0317 ms | 0.02x |
@@ -293,6 +294,7 @@ Runtime performance:
 | Float32Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0714 ms | 0.0707 ms |
 | Float64Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0727 ms | 0.0724 ms |
 | Map 10K numbers, replace one result with a string, and sum numeric results, 20 passes | 0.637 ms | 1.10 ms |
+| Assign a string field on 100K prebuilt class instances and sum its length | 0.211 ms | 0.145 ms |
 | Sum mapped numbers and skip strings through a helper, 20 scans of 10,001 values | 0.143 ms | 0.143 ms |
 | Borrow an object method with call, 100K calls | 0.0719 ms | 0.217 ms |
 | Borrow an object method with apply and a one-number array, 100K calls | 0.0720 ms | 0.220 ms |
@@ -314,7 +316,6 @@ Runtime performance:
 | Create, retain, and sum 100K two-number objects | 1.62 ms | 1.71 ms |
 | Run 1K async calls with two awaits each, collect with all, and sum results | 0.228 ms | 0.105 ms |
 | Sum five numeric fields from 10K parsed records typed as `any`, 20 passes | 0.510 ms | 0.211 ms |
-| Assign a string field on 100K prebuilt class instances and sum its length | 0.294 ms | 0.146 ms |
 | Parse ten JSON arrays of 10K integers from -5000 to 4999 | 1.3086 ms | 4.2292 ms |
 | Construct and traverse 100K class instances whose constructor calls a helper | 2.07 ms | 1.18 ms |
 | `toReversed`, 20 copies of 10K integers from 0-9999 | 0.4098 ms | 0.4761 ms |
@@ -340,6 +341,7 @@ Runtime performance:
 | Retained numeric class instances and field traversal, 100K instances | 4.50 ms | 1.012 ms |
 | Create and call 100K callbacks stored in an array | 5.33 ms | 6.47 ms |
 | Create and sum 100K class instances, keeping the array globally | 6.36 ms | 7.55 ms |
+| Construct and traverse 100K class instances with string arguments | 6.88 ms | 3.76 ms |
 
 </details>
 
