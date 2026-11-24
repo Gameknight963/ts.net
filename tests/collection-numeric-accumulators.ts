@@ -40,6 +40,17 @@ function setTotal(input: Set<number>): number {
     return sum;
 }
 console.log('set', setTotal(new Set([1, 3, 5])));
+for (const count of [0, 1, 1023, 1024, 1025, 2049]) {
+    const boundaryMap = new Map<number, number>();
+    const boundarySet = new Set<number>();
+    for (let i = 0; i < count; i++) {boundaryMap.set(i, i + 1); boundarySet.add(i);}
+    console.log('view boundary', count, total(boundaryMap), setTotal(boundarySet));
+    if (count > 0) {
+        boundaryMap.delete(count >>> 1);
+        boundarySet.delete(count >>> 1);
+        console.log('view boundary fallback', count, total(boundaryMap), setTotal(boundarySet));
+    }
+}
 console.log('actual-set', total(new Set([1, 3, 5]) as unknown as Map<number, number>));
 console.log('actual-map', setTotal(map as unknown as Set<number>));
 const sparseSet = new Set<number>();

@@ -145,7 +145,9 @@ internal static partial class CompilerFunctions
             }
             if (!plain) Emit(opcode);
             Emit(0xfe0e, 0); Emit(0xfe0c, 1); Emit(0x20, 1); Emit(0x58); Emit(0xfe0e, 1);
-            Emit(-1, check); Emit(0xfe0c, 1); Emit(0xfe0c, 2); Emit(0xfe04); Emit(0x3a, loop);
+            // Both values are nonnegative; match the view's unsigned bounds
+            // check so the JIT can remove it inside this loop.
+            Emit(-1, check); Emit(0xfe0c, 1); Emit(0xfe0c, 2); Emit(0xfe05); Emit(0x3a, loop);
             Emit(-1, commit); Emit(0xfe0c, 1); Emit(0x39, done);
             Owner(); Emit(0xfe0c, 0);
             if (storage == -10) Emit(0x28, b.RuntimeToken(RuntimeMember.WrapNumber));

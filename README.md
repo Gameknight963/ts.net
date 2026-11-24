@@ -56,8 +56,8 @@ Runtime performance:
 | Digital durations, 10K cached calls across four locales | 51.09 ms | 506.65 ms | 9.92x |
 | Map.forEach numeric sum, 10 passes over 10K entries | 0.0944 ms | 0.6235 ms | 6.60x |
 | Local class with number, string and boolean fields, 100K instances | 0.102 ms | 0.606 ms | 5.92x |
+| Set.forEach numeric sum, 10 passes over 10K values | 0.1058 ms | 0.5978 ms | 5.65x |
 | `Object.values(value)`, 100K calls and reads | 1.73 ms | 9.53 ms | 5.51x |
-| Set.forEach numeric sum, 10 passes over 10K values | 0.1145 ms | 0.5976 ms | 5.22x |
 | Numeric loop, 20M iterations | 14.58 ms | 75.45 ms | 5.17x |
 | Computed keys, 100K objects and reads | 5.97 ms | 29.00 ms | 4.86x |
 | Parse ten JSON arrays of 1K strings, 896 characters per string | 1.624 ms | 7.520 ms | 4.63x |
@@ -253,7 +253,7 @@ Runtime performance:
 | map with a getter at index 1 and sum, 10 passes over 10K integers from 0-255 | 0.7382 ms | 0.5895 ms |
 | Float64Array reduce, 10 sums of 10K values | 0.0938 ms | 0.0702 ms |
 | Map.forEach numeric sum, 10 passes over 10K entries | 0.0944 ms | 0.0854 ms |
-| Set.forEach numeric sum, 10 passes over 10K values | 0.1145 ms | 0.0699 ms |
+| Set.forEach numeric sum, 10 passes over 10K values | 0.1058 ms | 0.0693 ms |
 | Parse ten JSON arrays of 1K strings, 896 characters per string | 1.624 ms | 25.33 ms |
 | Sum `charCodeAt` over 100K ASCII characters | 0.0699 ms | 0.0695 ms |
 | Call a numeric void method on a record with 16 numeric fields through a helper, 100K calls | 0.0675 ms | 0.0675 ms |

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 
@@ -16,6 +17,29 @@ try {
     if (helpers.Any(method => method.GetMethodBody()!.LocalVariables.Count(local =>
         local.LocalType == typeof(CollectionNumberView) && local.LocalType.IsByRefLike) != 1))
         throw new Exception("Expected one stack-confined collection span per numeric helper");
+    var opcodes = typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static)
+        .Where(field => field.FieldType == typeof(OpCode)).Select(field => (OpCode)field.GetValue(null)!)
+        .ToDictionary(code => unchecked((ushort)code.Value));
+    foreach (var helper in helpers) {
+        byte[] il = helper.GetMethodBody()!.GetILAsByteArray()!;
+        int unsigned = 0, signed = 0;
+        for (int offset = 0; offset < il.Length;) {
+            ushort key = il[offset++];
+            if (key == 0xfe) key = (ushort)(0xfe00 | il[offset++]);
+            OpCode code = opcodes[key];
+            if (code == OpCodes.Clt_Un) unsigned++;
+            if (code == OpCodes.Clt) signed++;
+            offset += code.OperandType switch {
+                OperandType.InlineNone => 0,
+                OperandType.ShortInlineBrTarget or OperandType.ShortInlineI or OperandType.ShortInlineVar => 1,
+                OperandType.InlineVar => 2,
+                OperandType.InlineI8 or OperandType.InlineR => 8,
+                OperandType.InlineSwitch => 4 + 4 * BitConverter.ToInt32(il, offset),
+                _ => 4
+            };
+        }
+        if (unsigned != 1 || signed != 0) throw new Exception("Expected unsigned internal collection loop bounds");
+    }
     var create = methods.Single(m => m.Name.StartsWith("createNumericMap_f", StringComparison.Ordinal))
         .CreateDelegate<Func<double?, object>>();
     var visit = methods.Single(m => m.Name.StartsWith("visitNumericMap_f", StringComparison.Ordinal))
