@@ -137,6 +137,17 @@ static class References
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double MapLifecycle()
+    {
+        var map = new Dictionary<double, double>();
+        for (int i = 0; i < 10000; i++) map[i] = i + 1;
+        double total = 0;
+        for (int i = 0; i < 10000; i++) total += map[i];
+        for (int i = 0; i < 10000; i += 2) map.Remove(i);
+        return total + map.Count;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     internal static double Promises()
     {
         var source = new TaskCompletionSource<double>();

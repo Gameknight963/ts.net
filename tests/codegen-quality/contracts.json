@@ -8,6 +8,7 @@
     { "name": "callbackcalls", "result": 4999950000, "batch": 20, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "mapforeach", "result": 1000000000, "batch": 20, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "setforeach", "result": 999900000, "batch": 20, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
+    { "name": "maplifecycle", "result": 50010000, "batch": 20, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "promises", "result": 50005000, "batch": 20, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 }
   ]
 }
