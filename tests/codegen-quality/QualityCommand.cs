@@ -12,7 +12,7 @@ static class QualityCommand
         dotnet run --project tests/codegen-quality -c Release -- check [OPTIONS]
         dotnet run --project tests/codegen-quality -c Release -- self-test
 
-        --case NAME             Select objects, escapingobjects, classstringwrites, stringconstructors, constructors, closures, callbackcalls, mapforeach, setforeach, maplifecycle or promises (repeatable)
+        --case NAME             Select objects, escapingobjects, classstringwrites, classmethodreads, stringconstructors, constructors, closures, callbackcalls, mapforeach, setforeach, maplifecycle or promises (repeatable)
         --skip-build            Use existing compiler/runtime Release builds
         --compiler PATH         Use a different compiler assembly
         --runtime PATH          Use a different runtime assembly
@@ -73,7 +73,7 @@ static class QualityCommand
             var contracts = QualityJson.Read<ContractFile>(File.ReadAllText(Path.Combine(fixtures, "contracts.json")));
             ValidateContracts(contracts);
             if (options.Cases.Any(name => !contracts.Cases.Any(c => c.Name == name)))
-                throw new ArgumentException("Unknown case; choose objects, constructors, closures, callbackcalls, mapforeach, setforeach, maplifecycle or promises");
+                throw new ArgumentException("Unknown case; use --help to list the supported cases");
             var cases = contracts.Cases.Where(c => options.Cases.Count == 0 || options.Cases.Contains(c.Name)).ToArray();
             string stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N")[..6];
             string output = Path.Combine(root, "artifacts/codegen-quality", stamp);
@@ -222,10 +222,10 @@ static class QualityCommand
     static string[] WorkerCommand(string runner, string assembly, CaseContract contract) =>
         ["dotnet", runner, "measure", assembly, contract.Name, contract.Result.ToString("R", CultureInfo.InvariantCulture), contract.Batch.ToString(CultureInfo.InvariantCulture)];
 
-    static void ValidateContracts(ContractFile contracts)
+    internal static void ValidateContracts(ContractFile contracts)
     {
         if (contracts.Cases is not { Length: > 0 } || contracts.Cases.Select(c => c.Name).Distinct().Count() != contracts.Cases.Length ||
-            contracts.Cases.Any(c => c.Name is not ("objects" or "escapingobjects" or "classstringwrites" or "stringconstructors" or "constructors" or "closures" or "callbackcalls" or "mapforeach" or "setforeach" or "maplifecycle" or "promises") || !double.IsFinite(c.Result) ||
+            contracts.Cases.Any(c => c.Name is not ("objects" or "escapingobjects" or "classstringwrites" or "classmethodreads" or "stringconstructors" or "constructors" or "closures" or "callbackcalls" or "mapforeach" or "setforeach" or "maplifecycle" or "promises") || !double.IsFinite(c.Result) ||
                 c.Batch < 1 || !double.IsFinite(c.MaxCSharpTimeRatio) || c.MaxCSharpTimeRatio <= 0 ||
                 !double.IsFinite(c.MaxNodeTimeRatio) || c.MaxNodeTimeRatio <= 0 ||
                 !double.IsFinite(c.MaxCSharpAllocationRatio) || c.MaxCSharpAllocationRatio <= 0 || c.AllocationSlackBytes < 0))

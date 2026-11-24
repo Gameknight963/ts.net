@@ -56,6 +56,30 @@ static class References
         return sum;
     }
 
+    sealed class MethodItem(double value)
+    {
+        internal double Value = value;
+        internal double Read() => Value;
+    }
+    static class StoredMethodItems
+    {
+        internal static readonly MethodItem[] Values = Create();
+        static MethodItem[] Create()
+        {
+            var values = new MethodItem[100000];
+            for (int i = 0; i < values.Length; i++) values[i] = new MethodItem(1);
+            return values;
+        }
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double ClassMethodReads()
+    {
+        var values = StoredMethodItems.Values;
+        double sum = 0;
+        for (int i = 0; i < values.Length; i++) sum += values[i].Read();
+        return sum;
+    }
+
     sealed class TextItem(string name) {internal string Name = name;}
     static class StoredTextItems
     {

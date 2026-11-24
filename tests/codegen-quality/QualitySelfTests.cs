@@ -5,6 +5,13 @@ static class QualitySelfTests
     internal static int Run()
     {
         (string Name, Action Test)[] tests = [
+            ("Registered workloads have valid contracts", () => {
+                var contracts = QualityJson.Read<ContractFile>(File.ReadAllText(Path.Combine(
+                    QualityCommand.FindRoot(), "tests/codegen-quality/contracts.json")));
+                QualityCommand.ValidateContracts(contracts);
+                var unknown = contracts with {Cases = [Contract with {Name = "unregistered"}]};
+                Throws<InvalidDataException>(() => QualityCommand.ValidateContracts(unknown), "Invalid quality contracts");
+            }),
             ("Passing targets", () => Equal(CheckStatus.Pass, Entry([1, 1.1, 1.2]).Quality!.Status)),
             ("Slow output fails", () => {
                 var checks = Entry([4, 4.1, 4.2]).Quality!.Checks;
