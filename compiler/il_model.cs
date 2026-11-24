@@ -253,8 +253,12 @@ internal sealed partial class IlBackend
         int capture = this.capture_fields.at(symbol);
         if (capture != 0)
         {
-            int scope = this.capture_scopes.at(symbol); this.load_context(scope); this.op(0x25);
-            int flag = this.capture_flags.at(symbol); this.emit(0x7b, flag); this.call(RuntimeMember.CheckInitialized); this.emit(0x7b, capture); return;
+            int scope = this.capture_scopes.at(symbol); this.load_context(scope);
+            int flag = this.capture_flags.at(symbol);
+            if (flag != 0) { this.op(0x25); this.emit(0x7b, flag); this.call(RuntimeMember.CheckInitialized); }
+            this.emit(0x7b, capture);
+            if (this.capture_types.at(symbol) == -3) this.call(RuntimeMember.WrapNumber);
+            return;
         }
         int cached = this.global_cache.at(symbol);
         if (cached != 0) { this.emit(0xfe0c, cached - 1); return; }
@@ -285,9 +289,12 @@ internal sealed partial class IlBackend
         int capture = this.capture_fields.at(symbol);
         if (capture != 0)
         {
-            int storage = this.capture_types.at(symbol); int value = this.local(storage); this.emit(0xfe0e, value);
-            int scope = this.capture_scopes.at(symbol); this.load_context(scope); this.op(0x25);
-            int flag = this.capture_flags.at(symbol); this.emit(0x7b, flag); this.call(RuntimeMember.CheckInitialized);
+            int storage = this.capture_types.at(symbol);
+            if (storage == -3) this.call(RuntimeMember.NumberValue);
+            int value = this.local(storage); this.emit(0xfe0e, value);
+            int scope = this.capture_scopes.at(symbol); this.load_context(scope);
+            int flag = this.capture_flags.at(symbol);
+            if (flag != 0) { this.op(0x25); this.emit(0x7b, flag); this.call(RuntimeMember.CheckInitialized); }
             this.emit(0xfe0c, value); this.emit(0x7d, capture); return;
         }
         int cached = this.global_cache.at(symbol);
@@ -312,9 +319,15 @@ internal sealed partial class IlBackend
         int capture = this.capture_fields.at(symbol);
         if (capture != 0)
         {
-            int storage = this.capture_types.at(symbol); int value = this.local(storage); this.emit(0xfe0e, value);
-            int scope = this.capture_scopes.at(symbol); this.load_context(scope); this.op(0x25);
-            this.emit(0xfe0c, value); this.emit(0x7d, capture); this.emit(0x20, 1); int flagLocal = this.capture_flags.at(symbol); this.emit(0x7d, flagLocal); return;
+            int storage = this.capture_types.at(symbol);
+            if (storage == -3) this.call(RuntimeMember.NumberValue);
+            int value = this.local(storage); this.emit(0xfe0e, value);
+            int scope = this.capture_scopes.at(symbol); this.load_context(scope);
+            int flagLocal = this.capture_flags.at(symbol);
+            if (flagLocal != 0) this.op(0x25);
+            this.emit(0xfe0c, value); this.emit(0x7d, capture);
+            if (flagLocal != 0) { this.emit(0x20, 1); this.emit(0x7d, flagLocal); }
+            return;
         }
         int global = this.global_fields.at(symbol);
         if (global == 0) { this.store(symbol); return; }

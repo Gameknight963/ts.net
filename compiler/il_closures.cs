@@ -67,6 +67,7 @@ internal static partial class CompilerFunctions
             if ((binding.kind == NodeKind.Variable && binding.fourth != 0) || ((binding.kind == NodeKind.Binding || binding.kind == NodeKind.AsyncBindingScope) && binding.name != 0 && is_text(binding.name, text_var, c))) { b.capture_vars.at_mut(n.symbol) = 1; }
             b.raw_slots.at_mut(n.symbol) = 0; b.written_symbols.at_mut(n.symbol) = 1; b.scalar_roots.at_mut(n.symbol) = 0;
         }
+        var definedCounters = il_defined_captured_counters(c, b);
         // Only scopes with captured bindings receive a heap frame. Parent fields
         // retain the nearest outer frame, so unrelated locals stay in CLR locals.
         int object_type = b.RuntimeToken(RuntimeMember.ObjectType);
@@ -83,9 +84,10 @@ internal static partial class CompilerFunctions
             for (int symbol = 1; symbol < b.capture_scopes.count(); symbol++)
             {
                 if (b.capture_scopes.at(symbol) != (int)i) { continue; }
-                int storage = b.type(get_symbol(symbol, c).type, c); b.capture_types.at_mut(symbol) = storage;
+                int storage = definedCounters.Contains(symbol) ? -3 : b.type(get_symbol(symbol, c).type, c); b.capture_types.at_mut(symbol) = storage;
                 Vector<byte> name = numbered_name('v', (int)symbol); Vector<byte> flag = numbered_name('i', (int)symbol);
-                b.capture_fields.at_mut(symbol) = b.plan.field(type, 6, storage, name.view()); b.capture_flags.at_mut(symbol) = b.plan.field(type, 6, -2, flag.view());
+                b.capture_fields.at_mut(symbol) = b.plan.field(type, 6, storage, name.view());
+                if (storage != -3) b.capture_flags.at_mut(symbol) = b.plan.field(type, 6, -2, flag.view());
             }
             int parent_type = parent == 0 ? 0 : b.context_types.at((int)parent);
             int constructor = parent == 0 ? b.plan.method0(5, type, 0x1886, -1, ".ctor") : b.plan.method1(5, type, 0x1886, -1, parent_type, ".ctor");
@@ -94,9 +96,11 @@ internal static partial class CompilerFunctions
             for (int symbol = 1; symbol < b.capture_scopes.count(); symbol++)
             {
                 if (b.capture_scopes.at(symbol) != (int)i) { continue; }
-                b.emit(0xfe09, 0); b.empty(get_symbol(symbol, c).type, c);
+                b.emit(0xfe09, 0);
+                if (b.capture_types.at(symbol) == -3) b.plan.number(b.method, 0);
+                else b.empty(get_symbol(symbol, c).type, c);
                 { int operand = b.capture_fields.at(symbol); b.emit(0x7d, operand); }
-                if (b.capture_vars.at(symbol) != 0) { b.emit(0xfe09, 0); b.emit(0x20, 1); { int operand = b.capture_flags.at(symbol); b.emit(0x7d, operand); } }
+                if (b.capture_vars.at(symbol) != 0 && b.capture_flags.at(symbol) != 0) { b.emit(0xfe09, 0); b.emit(0x20, 1); { int operand = b.capture_flags.at(symbol); b.emit(0x7d, operand); } }
             }
             b.op(0x2a);
         }
@@ -122,7 +126,7 @@ void il_context_clone(int scope, Compiler c, IlBackend b)
             if (b.capture_scopes.at(symbol) != (int)scope) { continue; }
             int field = b.capture_fields.at(symbol); int flag = b.capture_flags.at(symbol);
             b.emit(0xfe0c, b.context_slot); b.emit(0xfe0c, previous); b.emit(0x7b, field); b.emit(0x7d, field);
-            b.emit(0xfe0c, b.context_slot); b.emit(0xfe0c, previous); b.emit(0x7b, flag); b.emit(0x7d, flag);
+            if (flag != 0) { b.emit(0xfe0c, b.context_slot); b.emit(0xfe0c, previous); b.emit(0x7b, flag); b.emit(0x7d, flag); }
         }
         b.emit(0xfe0c, b.context_slot); b.emit(0xfe0e, destination); b.context_slot = destination;
     }

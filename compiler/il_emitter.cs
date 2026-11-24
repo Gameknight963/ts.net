@@ -251,6 +251,7 @@ internal static partial class CompilerFunctions
     }
     internal static void il_mutation(int entry, Compiler c, IlBackend b, bool discardResult = false)
     {
+        if (il_captured_counter_update(entry, c, b)) return;
         if (il_bigint_mutation(entry, discardResult, c, b)) return;
         if (il_loop_field_write(entry, c, b)) return;
         if (il_numeric_update(entry, discardResult, c, b)) return;

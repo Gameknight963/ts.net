@@ -110,8 +110,13 @@ internal static partial class CompilerFunctions
         // Callback cache fields are compiler-owned and deliberately survive.
         for (int symbol = 1; symbol < b.capture_scopes.count(); symbol++) {
             if (b.capture_scopes.at(symbol) != scope) continue;
-            b.emit(0xfe0c, slot); b.empty(get_symbol(symbol, c).type, c); b.emit(0x7d, b.capture_fields.at(symbol));
-            b.emit(0xfe0c, slot); b.emit(0x20, b.capture_vars.at(symbol) != 0 ? 1 : 0); b.emit(0x7d, b.capture_flags.at(symbol));
+            b.emit(0xfe0c, slot);
+            if (b.capture_types.at(symbol) == -3) b.plan.number(b.method, 0);
+            else b.empty(get_symbol(symbol, c).type, c);
+            b.emit(0x7d, b.capture_fields.at(symbol));
+            if (b.capture_flags.at(symbol) != 0) {
+                b.emit(0xfe0c, slot); b.emit(0x20, b.capture_vars.at(symbol) != 0 ? 1 : 0); b.emit(0x7d, b.capture_flags.at(symbol));
+            }
         }
         b.mark(ready); b.context_scope = scope; b.context_slot = slot;
         return true;
