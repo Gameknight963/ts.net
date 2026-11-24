@@ -48,6 +48,29 @@ static class References
         return sum;
     }
 
+    static class StoredCallbacks
+    {
+        internal static readonly Func<double>[] Values = Create();
+        static Func<double>[] Create()
+        {
+            var values = new Func<double>[100000];
+            for (int i = 0; i < 100000; i++) {
+                double captured = i;
+                values[i] = () => captured;
+            }
+            return values;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double CallbackCalls()
+    {
+        var callbacks = StoredCallbacks.Values;
+        double sum = 0;
+        for (int i = 0; i < callbacks.Length; i++) sum += callbacks[i]();
+        return sum;
+    }
+
     sealed class QueuedScheduler : TaskScheduler
     {
         readonly Queue<Task> jobs = new();
