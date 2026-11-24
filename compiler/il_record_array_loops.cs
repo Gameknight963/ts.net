@@ -1,6 +1,9 @@
 namespace Tsnet.Compiler;
 using static Tsnet.Compiler.CompilerFunctions;
 
+internal sealed record RecordArrayReadPlan(int Source, int Counter, int Owner, int AliasValue,
+    List<(int Entry, int Member)> Reads, (int Name, int Function)? MethodGuard);
+
 internal sealed partial class IlBackend
 {
     internal readonly Dictionary<int, (int Buffer, int Counter, int Owner, int Member, int Element)> record_array_fields = [];
@@ -60,8 +63,9 @@ internal static partial class CompilerFunctions
         return method;
     }
 
-    internal static bool il_record_array_loop(int entry, int result, Compiler c, IlBackend b)
+    internal static bool il_analyze_record_array_loop(int entry, Compiler c, IlBackend b, out RecordArrayReadPlan plan)
     {
+        plan = null;
         if (b.loop_versions != 0 || b.record_array_fields.Count != 0) return false;
         Node loop = get_node(entry, c);
         if (loop.kind != NodeKind.For || loop.right == 0 || loop.fourth == 0) return false;
@@ -171,12 +175,22 @@ internal static partial class CompilerFunctions
         }
         if (!Pure(assignment.right) || reads.Count == 0 ||
             aliasValue != 0 && get_node(aliasValue, c).type != owner) return false;
+        plan = new(source.symbol, counter, owner, aliasValue, reads, methodGuard);
+        return true;
+    }
+
+    internal static bool il_record_array_loop(int entry, int result, Compiler c, IlBackend b)
+    {
+        if (!il_analyze_record_array_loop(entry, c, b, out var plan)) return false;
+        int counter = plan.Counter, owner = plan.Owner, aliasValue = plan.AliasValue;
+        var reads = plan.Reads;
+        var methodGuard = plan.MethodGuard;
         int buffer = b.local(-7), bound = b.local(-3), fallback = b.label(), done = b.label();
         bool fused = il_numeric_class_eligible(owner, c, b) && methodGuard == null;
         int element = -1, resume = 0;
         // Array-level guards invoke no user code. The class path checks each
         // element immediately before reading it; records retain their full probe.
-        b.load(source.symbol);
+        b.load(plan.Source);
         if (fused || methodGuard != null) {
             int lowMask = 0, highMask = 0;
             foreach (var read in reads) {
@@ -195,7 +209,7 @@ internal static partial class CompilerFunctions
         }
         else b.emit(0x28, b.plan.specialize(b.RuntimeToken(RuntimeMember.TryPlainRecordArray), b.classes.at(owner)));
         b.emit(0xfe0e, buffer); b.emit(0xfe0c, buffer); b.emit(0x39, fallback);
-        b.load(source.symbol); b.call(RuntimeMember.ArrayLength); b.emit(0xfe0e, bound);
+        b.load(plan.Source); b.call(RuntimeMember.ArrayLength); b.emit(0xfe0e, bound);
         if (methodGuard is { } method) {
             b.emit(0xfe0c, buffer); b.emit(0xfe0c, bound); b.call(RuntimeMember.LoopLimit);
             int lowMask = 0, highMask = 0;
