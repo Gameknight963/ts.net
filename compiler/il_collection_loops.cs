@@ -6,6 +6,7 @@ internal sealed partial class IlBackend
     internal int collection_method_guard;
     internal int collection_number_reserve;
     internal readonly int[] collection_direct_methods = new int[4];
+    internal readonly int[] collection_raw_methods = new int[4];
 }
 
 internal static partial class CompilerFunctions
@@ -20,15 +21,26 @@ internal static partial class CompilerFunctions
         b.collection_direct_methods[2] = b.plan.method2(6, js, 0, -2, -5, -10, "CollectionHasNumber");
         b.collection_direct_methods[3] = b.plan.method2(6, js, 0, -2, -5, -10, "CollectionDeleteNumber");
         b.collection_number_reserve = b.plan.method(6, js, 0, -1, [-5, -3, -3], "ReserveEmptyMapNumbers");
+        b.collection_raw_methods[0] = b.plan.method(6, js, 0, -5, [-5, -3, -3], "CollectionSetRawNumbers");
+        b.collection_raw_methods[1] = b.plan.method2(6, js, 0, -10, -5, -3, "CollectionGetNumberKey");
+        b.collection_raw_methods[2] = b.plan.method2(6, js, 0, -2, -5, -3, "CollectionHasNumberKey");
+        b.collection_raw_methods[3] = b.plan.method2(6, js, 0, -2, -5, -3, "CollectionDeleteNumberKey");
     }
 
     static bool il_guarded_collection_call(int entry, Compiler c, IlBackend b)
     {
         if (!b.guarded_collection_calls.TryGetValue(entry, out var call)) return false;
+        bool raw = true;
+        for (int argument = get_node(entry, c).children; argument != 0; argument = get_node(argument, c).next) {
+            Node n = get_node(argument, c);
+            if (!il_defined(argument, c) && !(n.kind == NodeKind.Name && b.raw_slot(n.symbol) is -3 or -6)) raw = false;
+        }
         b.emit(0xfe0c, call.Receiver);
-        for (int argument = get_node(entry, c).children; argument != 0; argument = get_node(argument, c).next)
-            il_expression(argument, c, b);
-        b.emit(0x28, b.collection_direct_methods[call.Kind]);
+        for (int argument = get_node(entry, c).children; argument != 0; argument = get_node(argument, c).next) {
+            if (raw) il_number(argument, c, b);
+            else il_expression(argument, c, b);
+        }
+        b.emit(0x28, raw ? b.collection_raw_methods[call.Kind] : b.collection_direct_methods[call.Kind]);
         if (call.Kind == 0) il_function_result(get_node(entry, c).type, c, b);
         else if (call.Kind >= 2) b.call(RuntimeMember.WrapBoolean);
         return true;

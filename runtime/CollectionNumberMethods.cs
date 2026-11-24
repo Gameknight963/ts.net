@@ -48,4 +48,23 @@ public static partial class Js
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static bool CollectionDeleteNumber(object receiver, double? key) =>
         CollectionKeyFunction.NumberKey((JsKeyedCollection)receiver, key, true);
+
+    // Existing value/storage proofs let these calls pass doubles directly.
+    // Lookup results remain nullable: a defined key can still be absent.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static object CollectionSetRawNumbers(object receiver, double key, double value)
+    {
+        var map = (JsKeyedCollection)receiver;
+        map.WriteMapNumbers(key, value);
+        return map;
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static double? CollectionGetNumberKey(object receiver, double key) =>
+        ((JsKeyedCollection)receiver).ReadNumberValue(key);
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static bool CollectionHasNumberKey(object receiver, double key) =>
+        ((JsKeyedCollection)receiver).ContainsNumber(key);
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static bool CollectionDeleteNumberKey(object receiver, double key) =>
+        ((JsKeyedCollection)receiver).RemoveNumber(key);
 }

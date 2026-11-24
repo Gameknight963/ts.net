@@ -33,8 +33,8 @@ try {
         }
         return names;
     }
-    foreach (var (function, operation) in new[] {("createMap", "CollectionSetNumbers"), ("lookupSum", "CollectionGetNumber"),
-        ("removeEven", "CollectionDeleteNumber"), ("lastHas", "CollectionHasNumber")}) {
+    foreach (var (function, operation) in new[] {("createMap", "CollectionSetRawNumbers"), ("lookupSum", "CollectionGetNumberKey"),
+        ("removeEven", "CollectionDeleteNumberKey"), ("lastHas", "CollectionHasNumberKey")}) {
         var calls = Calls(Function(function));
         if (!calls.Contains("GuardCollectionNumberMethod") || !calls.Contains(operation))
             throw new Exception($"Missing guarded native path for {function}");
@@ -42,6 +42,14 @@ try {
     foreach (string ordinary in new[] {"narrowed", "coercingSet", "multipleInitializers", "destructuredInitializer"})
         if (Calls(Function(ordinary)).Contains("GuardCollectionNumberMethod"))
             throw new Exception($"Expected ordinary loop for {ordinary}");
+    foreach (var (function, operation) in new[] {("nullableWrite", "CollectionSetNumbers"), ("fillValue", "CollectionSetNumbers"),
+        ("optionalKey", "CollectionGetNumber"), ("nullablePresence", "CollectionHasNumber"), ("nullableRemove", "CollectionDeleteNumber"),
+        ("assignedValue", "CollectionSetNumbers"), ("logicalValue", "CollectionSetNumbers"),
+        ("logicalOrValue", "CollectionSetNumbers"), ("nullishValue", "CollectionSetNumbers"),
+        ("nestedAssignment", "CollectionSetNumbers"), ("nestedCompound", "CollectionSetRawNumbers"),
+        ("updatedKey", "CollectionSetRawNumbers"), ("compoundValue", "CollectionSetRawNumbers"),
+        ("missingLookup", "CollectionGetNumberKey"), ("discardMissing", "CollectionGetNumberKey")})
+        if (!Calls(Function(function)).Contains(operation)) throw new Exception($"Wrong argument storage for {function}");
     foreach (string function in new[] {"createMap", "fillMap", "fillValue", "fillFromTwo"})
         if (!Calls(Function(function)).Contains("ReserveEmptyMapNumbers"))
             throw new Exception($"Missing counted insertion capacity hint: {function}");

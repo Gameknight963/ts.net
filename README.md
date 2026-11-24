@@ -97,6 +97,7 @@ Runtime performance:
 | Numeric class property increments, 2M updates | 1.418 ms | 2.342 ms | 1.65x |
 | `any` property loop, 350K iterations | 0.266 ms | 0.435 ms | 1.64x |
 | Update typed fields and sum through a helper, 2M iterations | 1.42 ms | 2.33 ms | 1.64x |
+| Create a Map, insert and read 10K entries, then delete half | 0.4003 ms | 0.6420 ms | 1.60x |
 | Map 10K number/string values to numbers or undefined and reduce, 20 passes | 1.76 ms | 2.80 ms | 1.59x |
 | Parse 1,000 three-field records 20 times, without a reviver | 2.77 ms | 4.38 ms | 1.58x |
 | WritableStream, queue and complete 1K numeric writes | 0.394 ms | 0.618 ms | 1.57x |
@@ -107,7 +108,6 @@ Runtime performance:
 | UTF-8 roundtrip, 1K chunks of 80 UTF-16 code units | 11.23 ms | 16.11 ms | 1.43x |
 | `==` on mixed values, 1M comparisons | 5.15 ms | 7.26 ms | 1.41x |
 | join, 20 joins of 10K integers from 0-99 | 1.64 ms | 2.23 ms | 1.36x |
-| Create a Map, insert and read 10K entries, then delete half | 0.4654 ms | 0.6275 ms | 1.35x |
 | map reading `source[(index + 1) & 8191]` and sum, 10 passes over 10K integers from 0-255 | 0.1726 ms | 0.2317 ms | 1.34x |
 | Search a map result and sum its 10K integers, 10 passes | 0.0932 ms | 0.1225 ms | 1.31x |
 | Create and read 100K temporary class instances with default parameters | 0.0726 ms | 0.0939 ms | 1.29x |
@@ -273,8 +273,8 @@ Runtime performance:
 | Parse 20 JSON arrays of 1K records with 16 numeric fields (3 processes) | 7.98 ms | 42.09 ms, 11.08 ms |
 | Numeric class property increments, 2M updates | 1.418 ms | 1.415 ms |
 | Update typed fields and sum through a helper, 2M iterations | 1.42 ms | 1.39 ms |
+| Create a Map, insert and read 10K entries, then delete half | 0.4003 ms | 0.3081 ms |
 | Parse 1,000 three-field records 20 times, without a reviver | 2.77 ms | 7.14 ms, 10.36 ms |
-| Create a Map, insert and read 10K entries, then delete half | 0.4654 ms | 0.2748 ms |
 | map reading `source[(index + 1) & 8191]` and sum, 10 passes over 10K integers from 0-255 | 0.1726 ms | 0.1743 ms |
 | Search a map result and sum its 10K integers, 10 passes | 0.0932 ms | 0.1194 ms, 0.1996 ms |
 | Create and read 100K temporary class instances with default parameters | 0.0726 ms | 0.313 ms |

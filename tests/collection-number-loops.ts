@@ -275,3 +275,95 @@ fillMap(overridden, 3);
 console.log('capacity override', setCalls, Array.from(overridden).join(';'));
 console.log('unreserved shapes', Array.from(constantKey(4)).join(';'), Array.from(multipleSets(2)).join(';'),
     Array.from(steppedKeys(5)).join(';'), Array.from(changedCounter(5)).join(';'));
+
+export function nullableWrite(input: Map<number, number>, key: number, value: number): void {
+    const map = input;
+    for (let i = 0; i < 1; i++) map.set(key, value);
+}
+export function nullablePresence(input: Map<number, number>, key: number): boolean {
+    const map = input;
+    let result = false;
+    for (let i = 0; i < 1; i++) result = map.has(key);
+    return result;
+}
+export function nullableRemove(input: Map<number, number>, key: number): boolean {
+    const map = input;
+    let result = false;
+    for (let i = 0; i < 1; i++) result = map.delete(key);
+    return result;
+}
+export function missingLookup(input: Map<number, number>): number | undefined {
+    const map = input;
+    let value: number | undefined;
+    for (let i = 0; i < 1; i++) value = map.get(i);
+    return value;
+}
+export function discardMissing(input: Map<number, number>): void {
+    const map = input;
+    for (let i = 0; i < 1; i++) map.get(i);
+}
+export function updatedKey(initial: number): Map<number, number> {
+    const map = new Map<number, number>();
+    let key = initial;
+    for (let i = 0; i < 1; i++) map.set(key++, i);
+    return map;
+}
+export function assignedValue(initial: number): Map<number, number> {
+    const map = new Map<number, number>();
+    let value = 0;
+    for (let i = 0; i < 1; i++) map.set(i, value = initial);
+    return map;
+}
+export function compoundValue(initial: number): Map<number, number> {
+    const map = new Map<number, number>();
+    let value = initial;
+    for (let i = 0; i < 1; i++) map.set(i, value += 1);
+    return map;
+}
+export function logicalValue(initial: number): Map<number, number> {
+    const map = new Map<number, number>();
+    let value = initial;
+    for (let i = 0; i < 1; i++) map.set(i, value &&= 1);
+    return map;
+}
+export function logicalOrValue(initial: number): Map<number, number> {
+    const map = new Map<number, number>();
+    let value = initial;
+    for (let i = 0; i < 1; i++) map.set(i, value ||= 2);
+    return map;
+}
+export function nullishValue(initial: number): Map<number, number> {
+    const map = new Map<number, number>();
+    let value = initial;
+    for (let i = 0; i < 1; i++) map.set(i, value ??= 3);
+    return map;
+}
+export function nestedAssignment(input: Map<number, number>): Map<number, number> {
+    const other = input;
+    const map = new Map<number, number>();
+    let value = 0;
+    for (let i = 0; i < 1; i++) map.set(i, value = other.get(i)!);
+    return map;
+}
+export function nestedCompound(input: Map<number, number>): Map<number, number> {
+    const other = input;
+    const map = new Map<number, number>();
+    let value = 0;
+    for (let i = 0; i < 1; i++) map.set(i, value += other.get(i)!);
+    return map;
+}
+const nullableArguments = new Map<number, number>();
+nullableWrite(nullableArguments, undefined as any, 42);
+console.log('nullable arguments', optionalKey(nullableArguments, undefined as any),
+    nullablePresence(nullableArguments, undefined as any), nullableRemove(nullableArguments, undefined as any));
+console.log('missing raw key', missingLookup(nullableArguments));
+discardMissing(nullableArguments);
+const postUndefined = updatedKey(undefined as any);
+console.log('defined update', postUndefined.has(NaN), postUndefined.has(undefined as any), postUndefined.get(NaN));
+console.log('assignment values', assignedValue(undefined as any).get(0), compoundValue(undefined as any).get(0),
+    logicalValue(undefined as any).get(0));
+console.log('logical values', logicalOrValue(undefined as any).get(0), nullishValue(undefined as any).get(0), nullishValue(0).get(0));
+console.log('nested missing values', nestedAssignment(nullableArguments).get(0), nestedCompound(nullableArguments).get(0));
+const special = new Map<number, number>();
+for (let i = 0; i < 2; i++) special.set(i / 0, -i);
+console.log('special raw numbers', special.has(NaN), special.has(Infinity), Object.is(special.get(NaN), -0));
