@@ -2,6 +2,23 @@ namespace Tsnet.Compiler;
 
 internal static partial class CompilerFunctions
 {
+    // A capacity hint for an already-proved captured counter. This does not
+    // narrow its storage or change any iteration-frame behavior.
+    static double il_captured_counter_limit(int entry, Compiler c, IlBackend b)
+    {
+        Node loop = get_node(entry, c);
+        if (loop.kind != NodeKind.For || loop.left == 0 || loop.right == 0 || loop.third == 0) return 0;
+        int declaration = il_loop_binding(entry, c);
+        if (declaration == 0) return 0;
+        Node binding = get_node(declaration, c), condition = get_node(loop.right, c);
+        if (binding.symbol == 0 || binding.left == 0 || b.capture_scopes.at(binding.symbol) != entry ||
+            b.capture_types.at(binding.symbol) != -3 || condition.right == 0) return 0;
+        Node initial = get_node(binding.left, c), limit = get_node(condition.right, c);
+        if (initial.kind != NodeKind.Number || number(get_token(initial.token, c).text, c) != 0 || limit.kind != NodeKind.Number) return 0;
+        double end = number(get_token(limit.token, c).text, c);
+        return end > 0 && end <= int.MaxValue && Math.Floor(end) == end ? end : 0;
+    }
+
     // Literal initialization precedes every read of these bounded for-let
     // counters. Their only later write is ++, so they never hold undefined.
     static HashSet<int> il_defined_captured_counters(Compiler c, IlBackend b)

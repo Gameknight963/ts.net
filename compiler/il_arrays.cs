@@ -8,29 +8,35 @@ internal static partial class CompilerFunctions
 {
     internal static // Reserve for a stable array shared by the loop, never a fresh array per
                     // iteration. Otherwise a capacity hint could turn linear allocation quadratic.
-bool il_push_capacity_hint(int entry, Compiler c, IlBackend b)
+int il_push_capacity_hint(int entry, Compiler c, IlBackend b)
     {
-        if (b.push_bound < 0) { return false; }
         Node receiver = get_node(get_node(get_node(entry, c).left, c).left, c);
-        if (receiver.kind != NodeKind.Name || b.written_symbols.at(receiver.symbol) != 0) { return false; }
+        if (receiver.kind != NodeKind.Name || b.written_symbols.at(receiver.symbol) != 0) { return -1; }
         int loop = (int)b.node_parents.at(entry);
         while (loop != 0 && get_node(loop, c).kind != NodeKind.For)
         {
             NodeKind kind = get_node(loop, c).kind;
-            if ((kind == NodeKind.ForOf || kind == NodeKind.ForIn) || kind == NodeKind.While || kind == NodeKind.Do || kind == NodeKind.Function) { return false; }
+            if ((kind == NodeKind.ForOf || kind == NodeKind.ForIn) || kind == NodeKind.While || kind == NodeKind.Do || kind == NodeKind.Function) { return -1; }
             loop = (int)b.node_parents.at(loop);
         }
-        if (loop == 0) { return false; }
+        if (loop == 0) { return -1; }
+        double limit = b.push_bound < 0 ? il_captured_counter_limit(loop, c, b) : 0;
+        if (b.push_bound < 0 && limit == 0) return -1;
         bool declared = false;
         for (int i = 1; i <= c.node_store.count(); i++)
         {
             Node n = get_node(i, c);
             if ((n.kind == NodeKind.Variable || n.kind == NodeKind.Binding) && n.symbol == receiver.symbol)
             {
-                declared = true; if (il_inside(i, loop, b)) { return false; }
+                declared = true; if (il_inside(i, loop, b)) { return -1; }
             }
         }
-        return declared;
+        if (!declared) return -1;
+        if (b.push_bound >= 0) return b.push_bound;
+        // Emit at this callsite after its argument. A conditional earlier push
+        // may not execute, so this local must not be shared through push_bound.
+        int hint = b.local(-3); b.plan.number(b.method, limit); b.emit(0xfe0e, hint);
+        return hint;
     }
     internal static bool il_number_array(int type, Compiler c)
     {
@@ -213,7 +219,8 @@ bool il_push_capacity_hint(int entry, Compiler c, IlBackend b)
         else if (n.children != 0 && get_node(n.children, c).next == 0)
         {
             il_boxed(n.children, c, b);
-            if (il_push_capacity_hint(entry, c, b)) { b.emit(0xfe0c, b.push_bound); b.call(RuntimeMember.ArrayPushOneReserved); }
+            int hint = il_push_capacity_hint(entry, c, b);
+            if (hint >= 0) { b.emit(0xfe0c, hint); b.call(RuntimeMember.ArrayPushOneReserved); }
             else { b.call(RuntimeMember.ArrayPushOne); }
         }
         else

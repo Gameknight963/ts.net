@@ -15,19 +15,11 @@ internal static partial class CompilerFunctions
         double capturedLimit = 0;
         if (counter == 0)
         {
-            if (loop.kind != NodeKind.For || loop.left == 0 || loop.right == 0 || loop.third == 0) return false;
-            int declaration = il_loop_binding(entry, c);
-            if (declaration == 0) return false;
-            Node binding = get_node(declaration, c), condition = get_node(loop.right, c);
             // This storage is assigned only by the unique-initializer/sole-++
             // proof in il_defined_captured_counters. Keep the captured double
             // and all iteration-frame changes; only guard the array operations.
-            if (binding.symbol == 0 || b.capture_scopes.at(binding.symbol) != entry ||
-                b.capture_types.at(binding.symbol) != -3 || condition.right == 0) return false;
-            Node limit = get_node(condition.right, c);
-            if (limit.kind != NodeKind.Number) return false;
-            capturedLimit = number(get_token(limit.token, c).text, c);
-            if (!(capturedLimit > 0 && capturedLimit <= int.MaxValue) || Math.Floor(capturedLimit) != capturedLimit) return false;
+            capturedLimit = il_captured_counter_limit(entry, c, b);
+            if (capturedLimit == 0) return false;
         }
         Node initial = get_node(get_node(il_loop_binding(entry, c), c).left, c);
         if (number(get_token(initial.token, c).text, c) != 0) return false;
