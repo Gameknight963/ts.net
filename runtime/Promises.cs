@@ -282,8 +282,7 @@ public static partial class Js
             if (ReferenceEquals(constructor, RuntimeNamespaces.Promise))
             {
                 if (rejected is not JsFunction) {
-                    var result = JsPromise.ForFulfilledReaction(fulfilled as JsFunction);
-                    promise.Then(result); return result;
+                    return PromiseThenGuarded(promise, fulfilled);
                 }
                 var target = new JsPromise();
                 promise.Then(new NativePromiseReaction(target, fulfilled as JsFunction, rejected as JsFunction));
@@ -298,6 +297,15 @@ public static partial class Js
         ? method.InvokeSingle(SuperReceiver(receiver), handler) : CallMethod(target, receiver, new[] { handler });
     public static bool CanReusePromiseHandler(object target, object receiver) =>
         target is PromiseThenFunction && receiver is JsPromise;
+    public static bool GuardPromiseThen(object receiver) => receiver is JsPromise promise && !promise.HasPropertyOverrides &&
+        RuntimeNamespaces.Promise is PromiseConstructorFunction constructor && constructor.HasDefaultThen;
+    // The guarded loop creates callbacks but cannot execute source code between
+    // this check and its subscriptions. Registration never runs the callback.
+    public static object PromiseThenGuarded(object receiver, object handler)
+    {
+        var result = JsPromise.ForFulfilledReaction(handler as JsFunction);
+        ((JsPromise)receiver).Then(result); return result;
+    }
     sealed class PromiseCatchFunction() : JsFunction((FunctionBody)(static _ => throw new InvalidOperationException("catch requires a receiver")), null, "catch", 1)
     {
         public override object InvokeWithReceiver(object receiver, object[] arguments) => CallMethod(Js.Get(receiver, "then"), receiver, new[] { Undefined, FunctionArgument(arguments, 0) });
@@ -357,6 +365,7 @@ public static partial class Js
         readonly JsFunction speciesGetter;
         internal bool HasDefaultSpecies => HasDefaultAwaitConstructor &&
             TryOwnAccessor(speciesKey, out var accessor) && ReferenceEquals(accessor.Getter, speciesGetter);
+        internal bool HasDefaultThen => HasDefaultSpecies && awaitPrototype.OwnDataValue("then") is PromiseThenFunction;
         internal bool HasDefaultAwaitConstructor => HasObjectPrototype(awaitPrototype) &&
             ReferenceEquals(awaitPrototype.OwnDataValue("constructor"), this);
         internal PromiseConstructorFunction() : base("Promise", static _ => throw new InvalidOperationException("Promise requires new"), 1)

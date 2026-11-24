@@ -171,6 +171,7 @@ Runtime performance:
 | Read varying keys through an `any` helper from a 64-field object, 100K reads | 2.04 ms | 1.49 ms | 0.73x |
 | `Object.keys` on 3 string fields plus a symbol, 100K calls and a key read | 1.403 ms | 1.026 ms | 0.73x |
 | Mixed array, 100K elements and 5 traversals | 1.81 ms | 1.314 ms | 0.73x |
+| Attach 10K handlers to one pending promise and sum their results | 1.294 ms | 0.931 ms | 0.72x |
 | Create, retain, and sum 100K two-number objects | 1.62 ms | 1.15 ms | 0.71x |
 | Float64Array toSorted and traversal, 10 copies of 10K values | 11.56 ms | 8.06 ms | 0.70x |
 | Int32Array toSorted and traversal, 10 copies of 10K values | 5.74 ms | 4.03 ms | 0.70x |
@@ -208,7 +209,6 @@ Runtime performance:
 | Cached emoji collator, 10K comparisons with numeric and punctuation options | 2.43 ms | 1.11 ms | 0.46x |
 | forEach with source-array reads, 10 passes over 10K integers from 0-255 | 0.538 ms | 0.248 ms | 0.46x |
 | Object.assign, 1K copies of a three-number record | 0.125 ms | 0.0563 ms | 0.45x |
-| Attach 10K handlers to one pending promise and sum their results | 2.051 ms | 0.904 ms | 0.44x |
 | Create 10K resolved promises, collect with all, and sum results | 1.20 ms | 0.514 ms | 0.43x |
 | Uint8Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0721 ms | 0.0312 ms | 0.43x |
 | from, 20 copies of 10K packed numbers | 0.427 ms | 0.173 ms | 0.41x |
@@ -305,6 +305,7 @@ Runtime performance:
 | Construct and traverse 100K zero-argument class instances with a field initializer and method | 2.0246 ms | 1.2258 ms |
 | `Object.keys` on 3 string fields plus a symbol, 100K calls and a key read | 1.403 ms | 6.434 ms |
 | Mixed array, 100K elements and 5 traversals | 1.81 ms | 1.04 ms |
+| Attach 10K handlers to one pending promise and sum their results | 1.294 ms | 1.439 ms |
 | Create, retain, and sum 100K two-number objects | 1.62 ms | 1.71 ms |
 | Run 1K async calls with two awaits each, collect with all, and sum results | 0.228 ms | 0.105 ms |
 | Sum five numeric fields from 10K parsed records typed as `any`, 20 passes | 0.510 ms | 0.211 ms |
@@ -320,7 +321,6 @@ Runtime performance:
 | Sum 1K values with an await in try and an increment in finally each iteration | 0.0994 ms | 0.0266 ms |
 | Serialize 1,000 three-field records 20 times, without a replacer | 2.063 ms | 2.762 ms |
 | Sum a numeric field through a method on 100K retained class instances | 0.1944 ms | 0.0716 ms |
-| Attach 10K handlers to one pending promise and sum their results | 2.051 ms | 1.316 ms |
 | Create 10K resolved promises, collect with all, and sum results | 1.20 ms | 0.196 ms |
 | Uint8Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0721 ms | 0.0719 ms |
 | from, 20 copies of 10K packed numbers | 0.427 ms | 1.11 ms |

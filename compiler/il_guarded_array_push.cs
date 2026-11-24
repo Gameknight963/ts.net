@@ -4,6 +4,7 @@ using static Tsnet.Compiler.CompilerFunctions;
 internal sealed partial class IlBackend
 {
     internal int guarded_push_call;
+    internal int guarded_promise_then_call;
 }
 
 internal static partial class CompilerFunctions
@@ -75,6 +76,7 @@ internal static partial class CompilerFunctions
             return count != 0 && count == properties;
         }
         var arrays = new HashSet<int>();
+        var initialized = new HashSet<int>();
         var records = new Dictionary<int, int>();
         var prefixes = new HashSet<int>();
         // Same-block declarations before this loop are already initialized.
@@ -84,6 +86,7 @@ internal static partial class CompilerFunctions
             if (statement == entry) {reached = true;break;}
             Node n = get_node(statement, c);
             if (n.kind != NodeKind.Variable || n.left == 0 || !Stable(n.symbol)) continue;
+            initialized.Add(n.symbol);
             Node value = get_node(n.left, c);
             if (value.kind == NodeKind.Array && value.children == 0 && get_type(n.type, c).kind == TypeKind.Array &&
                 get_type(get_type(n.type, c).element, c).kind is TypeKind.Shape or TypeKind.Any) arrays.Add(n.symbol);
@@ -106,6 +109,19 @@ internal static partial class CompilerFunctions
         Vector<int> classDefinitions = default, classDeclarations = default, classParameters = default;
         bool classProofReady = false;
         var constructorGuards = new HashSet<int>();
+        int promiseCall = 0, promiseReceiver = 0;
+        bool PureSubscription(int entry)
+        {
+            Node call = get_node(entry, c);
+            if (count != 1 || entry != candidate.children || call.left == 0 || call.children == 0 || !il_promise_then_call(entry, c)) return false;
+            Node method = get_node(call.left, c), argument = get_node(call.children, c);
+            if (method.kind != NodeKind.Property || method.left == 0 || method.fourth != 0 ||
+                argument.kind != NodeKind.FunctionValue || argument.next != 0) return false;
+            Node receiver = get_node(method.left, c);
+            if (receiver.kind != NodeKind.Name || !initialized.Contains(receiver.symbol)) return false;
+            promiseCall = entry; promiseReceiver = method.left;
+            return true;
+        }
         bool PureConstruction(int value)
         {
             Node construction = get_node(value, c);
@@ -147,7 +163,7 @@ internal static partial class CompilerFunctions
             Node n = get_node(value, c);
             if (n.kind == NodeKind.FunctionValue) return true;
             if (n.kind == NodeKind.Construct) return PureConstruction(value);
-            if (n.kind == NodeKind.Call) return PureFactory(value);
+            if (n.kind == NodeKind.Call) return PureSubscription(value) || PureFactory(value);
             if (il_key_may_invoke(n, c) || il_coercion_may_invoke(n, c)) return false;
             if (n.kind is NodeKind.Number or NodeKind.String or NodeKind.Boolean or NodeKind.Undefined) return true;
             if (n.kind == NodeKind.Name) return n.symbol != 0 && declarations.ContainsKey(n.symbol) &&
@@ -272,10 +288,15 @@ internal static partial class CompilerFunctions
         foreach (int reference in constructorGuards) {
             il_boxed(reference, c, b); b.call(RuntimeMember.CanConstructClassWithoutEffects); b.emit(0x39, fallback);
         }
+        if (promiseCall != 0) {
+            il_boxed(promiseReceiver, c, b); b.call(RuntimeMember.GuardPromiseThen); b.emit(0x39, fallback);
+        }
         // The accepted body cannot invoke user code or change the array's prototype or descriptors.
         b.guarded_push_call = push;
+        b.guarded_promise_then_call = promiseCall;
         il_loop_code(entry, result, counter, bound, c, b);
         b.guarded_push_call = 0;
+        b.guarded_promise_then_call = 0;
         b.emit(0x38, done); b.mark(fallback);
         il_loop_code(entry, result, counter, bound, c, b); b.mark(done);
         return true;

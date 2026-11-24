@@ -73,6 +73,11 @@ internal static partial class CompilerFunctions
     internal static void il_emit_promise_then_call(int entry, Compiler c, IlBackend b)
     {
         Node call = get_node(entry, c);
+        if (b.guarded_promise_then_call == entry) {
+            il_boxed(get_node(call.left, c).left, c, b);
+            il_cached_promise_handler(call.children, c, b);
+            b.call(RuntimeMember.PromiseThenGuarded); il_function_result(call.type, c, b); return;
+        }
         int receiver = il_method_target(call.left, c, b);
         int symbol = il_reusable_promise_handler(call.children, c, b);
         if (symbol != 0 && b.promise_handler_caches.TryGetValue(symbol, out int cache))
@@ -81,12 +86,21 @@ internal static partial class CompilerFunctions
             b.op(0x25); b.emit(0xfe0e, target); b.emit(0xfe0c, receiver);
             b.emit(0xfe0c, target); b.emit(0xfe0c, receiver); b.call(RuntimeMember.CanReusePromiseHandler);
             b.emit(0x39, fresh);
-            b.emit(0x7e, cache); b.op(0x25); b.emit(0x3a, ready); b.op(0x26);
-            il_boxed(call.children, c, b); b.op(0x25); b.emit(0x80, cache); b.emit(0x38, ready);
+            il_cached_promise_handler(call.children, c, b); b.emit(0x38, ready);
             b.mark(fresh); il_boxed(call.children, c, b);
             b.mark(ready);
         }
         else { b.emit(0xfe0c, receiver); il_boxed(call.children, c, b); }
         b.call(RuntimeMember.CallPromiseThen); il_function_result(call.type, c, b);
+    }
+    static void il_cached_promise_handler(int entry, Compiler c, IlBackend b)
+    {
+        int symbol = il_reusable_promise_handler(entry, c, b);
+        if (symbol == 0 || !b.promise_handler_caches.TryGetValue(symbol, out int cache)) {
+            il_boxed(entry, c, b); return;
+        }
+        int ready = b.label();
+        b.emit(0x7e, cache); b.op(0x25); b.emit(0x3a, ready); b.op(0x26);
+        il_boxed(entry, c, b); b.op(0x25); b.emit(0x80, cache); b.mark(ready);
     }
 }
