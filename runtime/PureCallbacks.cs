@@ -37,4 +37,36 @@ public static partial class Js
         }
         return next;
     }
+
+    // The compiler excludes captures and enclosing source exception handlers,
+    // so a throwing invocation cannot expose this accumulator after unwinding.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static int SumPureNumberCallbacksDeferred(object source, int start, ref double total)
+    {
+        if (source is not JsArray array || array.ClassElementStorage() is not { } buffer) return start;
+        int length = (int)array.ElementCount, next = start;
+        double sum = total;
+        for (; next < length; next++) {
+            var callback = TryPureNumberCallback(buffer[next]);
+            if (callback is null) break;
+            sum += NumberValue(callback.InvokeNumber0());
+        }
+        total = sum;
+        return next;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static int SumPureNumberCallbacksDeferred(object source, int start, ref double? total)
+    {
+        if (source is not JsArray array || array.ClassElementStorage() is not { } buffer) return start;
+        int length = (int)array.ElementCount, next = start;
+        double sum = NumberValue(total);
+        for (; next < length; next++) {
+            var callback = TryPureNumberCallback(buffer[next]);
+            if (callback is null) break;
+            sum += NumberValue(callback.InvokeNumber0());
+        }
+        if (next > start) total = WrapNumber(sum);
+        return next;
+    }
 }

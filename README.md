@@ -72,6 +72,7 @@ Runtime performance:
 | Mixed array, 100K elements and 100 reversals | 3.07 ms | 7.70 ms | 2.51x |
 | Float64Array every/some/findIndex, 10 full scans each of 10K values | 1.091 ms | 2.711 ms | 2.49x |
 | Cached list formatters, 10K three-element lists across four locales and all types/styles | 4.31 ms | 10.40 ms | 2.41x |
+| Call 100K prebuilt numeric closures stored in an array | 0.1766 ms | 0.3844 ms | 2.18x |
 | `Object.entries(value)`, 100K calls and reads | 8.09 ms | 16.71 ms | 2.07x |
 | Map 100K number/string/undefined values with a default parameter and sum | 0.801 ms | 1.65 ms | 2.06x |
 | Sum `codePointAt` over 100K UTF-16 positions with surrogate pairs | 0.0728 ms | 0.1483 ms | 2.04x |
@@ -103,7 +104,6 @@ Runtime performance:
 | Typed-object loop, 500K iterations | 0.5 ms | 0.4 ms | 1.49x |
 | Set.forEach numeric sum, 10 passes over 10K values | 0.4068 ms | 0.5937 ms | 1.46x |
 | Map.forEach numeric sum, 10 passes over 10K entries | 0.4369 ms | 0.6321 ms | 1.45x |
-| Call 100K prebuilt numeric closures stored in an array | 0.2640 ms | 0.3800 ms | 1.44x |
 | UTF-8 roundtrip, 1K chunks of 80 UTF-16 code units | 11.23 ms | 16.11 ms | 1.43x |
 | `==` on mixed values, 1M comparisons | 5.15 ms | 7.26 ms | 1.41x |
 | join, 20 joins of 10K integers from 0-99 | 1.64 ms | 2.23 ms | 1.36x |
@@ -260,6 +260,7 @@ Runtime performance:
 | Retained class instances with number, string and boolean fields, 100K instances | 0.592 ms | 2.580 ms |
 | Numeric indexOf on a map result, 1,000 searches through 10K integers | 2.5960 ms | 4.7451 ms, 14.8626 ms |
 | Float64Array every/some/findIndex, 10 full scans each of 10K values | 1.091 ms | 0.314 ms |
+| Call 100K prebuilt numeric closures stored in an array | 0.1766 ms | 0.1047 ms |
 | Sum `codePointAt` over 100K UTF-16 positions with surrogate pairs | 0.0728 ms | 0.0794 ms |
 | map with source-array reads and sum, 10 passes over 10K integers from 0-255 | 0.1420 ms | 0.1716 ms |
 | Numeric callback reading `arguments.length`, 100K calls | 0.261 ms | 0.261 ms |
@@ -273,7 +274,6 @@ Runtime performance:
 | Parse 1,000 three-field records 20 times, without a reviver | 2.77 ms | 7.14 ms, 10.36 ms |
 | Set.forEach numeric sum, 10 passes over 10K values | 0.4068 ms | 0.0696 ms |
 | Map.forEach numeric sum, 10 passes over 10K entries | 0.4369 ms | 0.0874 ms |
-| Call 100K prebuilt numeric closures stored in an array | 0.2640 ms | 0.1047 ms |
 | map reading `source[(index + 1) & 8191]` and sum, 10 passes over 10K integers from 0-255 | 0.1726 ms | 0.1743 ms |
 | Search a map result and sum its 10K integers, 10 passes | 0.0932 ms | 0.1194 ms, 0.1996 ms |
 | Create and read 100K temporary class instances with default parameters | 0.0726 ms | 0.313 ms |

@@ -2,11 +2,22 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class IlBackend
 {
-    internal readonly Dictionary<int, int> pure_callback_sums = [];
+    internal readonly Dictionary<(int Storage, bool Deferred), int> pure_callback_sums = [];
 }
 
 internal static partial class CompilerFunctions
 {
+    static bool il_defer_callback_total(int entry, Compiler c, IlBackend b)
+    {
+        if (b.exception_frames.Count != 0) return false;
+        for (int parent = b.node_parents.at(entry); parent != 0; parent = b.node_parents.at(parent)) {
+            Node scope = get_node(parent, c);
+            if (scope.kind == NodeKind.Try) return false;
+            if (scope.kind == NodeKind.Function) return true;
+        }
+        return false;
+    }
+
     static bool il_initialized_callback_total(int entry, int symbol, Compiler c, IlBackend b, out int declaredType)
     {
         declaredType = 0;
@@ -63,10 +74,12 @@ internal static partial class CompilerFunctions
         Node array = get_node(index.left, c), key = get_node(index.right, c);
         if (array.kind != NodeKind.Name || array.symbol != source.symbol || key.kind != NodeKind.Name || key.symbol != counter) return false;
 
-        if (!b.pure_callback_sums.TryGetValue(storage, out int helper)) {
+        bool deferred = il_defer_callback_total(entry, c, b);
+        var keyStorage = (storage, deferred);
+        if (!b.pure_callback_sums.TryGetValue(keyStorage, out int helper)) {
             helper = b.plan.method(6, b.RuntimeToken(RuntimeMember.JsType), 0, -6,
-                [-5, -6, b.plan.by_reference(storage)], "SumPureNumberCallbacks");
-            b.pure_callback_sums.Add(storage, helper);
+                [-5, -6, b.plan.by_reference(storage)], deferred ? "SumPureNumberCallbacksDeferred" : "SumPureNumberCallbacks");
+            b.pure_callback_sums.Add(keyStorage, helper);
         }
         Node initial = get_node(get_node(il_loop_binding(entry, c), c).left, c);
         b.load(source.symbol); b.emit(0x20, (int)number(get_token(initial.token, c).text, c));
@@ -76,9 +89,9 @@ internal static partial class CompilerFunctions
         int ordinaryCounter = b.local(-3);
         b.op(0x6c); b.emit(0xfe0e, ordinaryCounter);
         b.slots.at_mut(counter) = ordinaryCounter;
-        // The helper updates the accumulator after every completed invocation,
-        // including when a later callback throws. Its frame owns all cache
-        // references and ends before ordinary callbacks or later statements run.
+        // An enclosing handler must see each completed addition on exceptions.
+        // Otherwise publication can wait until the helper returns. Both helpers
+        // release their cache frame before ordinary callbacks or later statements.
         il_loop_code(entry, result, 0, -1, c, b, initialize: false);
         return true;
     }

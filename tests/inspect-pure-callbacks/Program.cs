@@ -1,8 +1,31 @@
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 
 static class Program
 {
+    static IEnumerable<string> Calls(MethodInfo method)
+    {
+        var codes = typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static)
+            .Where(f => f.FieldType == typeof(OpCode)).Select(f => (OpCode)f.GetValue(null)!)
+            .ToDictionary(op => unchecked((ushort)op.Value));
+        byte[] il = method.GetMethodBody()!.GetILAsByteArray()!;
+        for (int offset = 0; offset < il.Length;) {
+            ushort key = il[offset++];
+            if (key == 0xfe) key = (ushort)(0xfe00 | il[offset++]);
+            OpCode code = codes[key];
+            if (code == OpCodes.Call || code == OpCodes.Callvirt)
+                yield return method.Module.ResolveMethod(BitConverter.ToInt32(il, offset))!.Name;
+            offset += code.OperandType switch {
+                OperandType.InlineNone => 0,
+                OperandType.ShortInlineBrTarget or OperandType.ShortInlineI or OperandType.ShortInlineVar => 1,
+                OperandType.InlineVar => 2,
+                OperandType.InlineI8 or OperandType.InlineR => 8,
+                OperandType.InlineSwitch => 4 + 4 * BitConverter.ToInt32(il, offset),
+                _ => 4
+            };
+        }
+    }
     [MethodImpl(MethodImplOptions.NoInlining)]
     static (object Callback, WeakReference Witness) Create(Func<double?, object, object> make)
     {
@@ -47,6 +70,17 @@ static class Program
         _ = typeof(Js).Assembly;
         var assembly = Assembly.LoadFile(Path.GetFullPath(args[0]));
         var program = assembly.GetType("Program")!;
+        MethodInfo Method(string name) => assembly.GetTypes().SelectMany(t => t.GetMethods(
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            .Single(m => m.Name.StartsWith(name + "_f"));
+        foreach (string name in new[] {"traverse", "after", "nestedInner"})
+            if (!Calls(Method(name)).Contains("SumPureNumberCallbacksDeferred"))
+                throw new Exception($"Unobserved accumulator did not use deferred publication: {name}");
+        foreach (string name in new[] {"caught", "finalize", "insideFinally", "insideCatch"}) {
+            string[] calls = Calls(Method(name)).ToArray();
+            if (!calls.Contains("SumPureNumberCallbacks") || calls.Contains("SumPureNumberCallbacksDeferred"))
+                throw new Exception($"Exception handler lost observable accumulator updates: {name}");
+        }
         var make = program.GetMethods().Single(m => m.Name.StartsWith("make_f")).CreateDelegate<Func<double?, object, object>>();
         var traverse = program.GetMethods().Single(m => m.Name.StartsWith("traverse_f")).CreateDelegate<Func<object, double?>>();
         var after = program.GetMethods().Single(m => m.Name.StartsWith("after_f")).CreateDelegate<Func<object, object, double?>>();
@@ -64,8 +98,16 @@ static class Program
         var typedError = Reject(() => traverse(new JsArray(new[] {boolean})));
         if (ordinaryError.GetType() != typedError.GetType() || ordinaryError.Message != typedError.Message)
             throw new Exception("Pure callback calls changed checked result conversion");
+        var caught = Method("caught").CreateDelegate<Func<object, double?>>();
+        var prefix = Create(make);
+        var failures = new JsArray(new[] {prefix.Callback, boolean});
+        if (caught(failures) != 2) throw new Exception("Catch lost completed pure callback additions");
+        double? observed = null;
+        var observe = new JsFunction((FunctionBody)(values => {observed = Js.Cast<double?>(values[0], "Expected numeric total"); return Js.Undefined;}), null, "", 1);
+        Reject(() => Method("finalize").Invoke(null, new object[] {failures, observe}));
+        if (observed != 2) throw new Exception("Finally lost completed pure callback additions");
         GC.KeepAlive(pair.Array);
         GC.KeepAlive(completed.Array);
-        Console.WriteLine("PASS callback fallback and completion release cached storage; checked numeric results are preserved");
+        Console.WriteLine("PASS callback cache lifetime, checked results, and observable/deferred accumulator updates");
     }
 }
