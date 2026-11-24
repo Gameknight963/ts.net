@@ -9,6 +9,44 @@ try {
     var program = AssemblyLoadContext.Default.LoadFromAssemblyPath(path).GetType("Program")!;
     MethodInfo Function(string name) => program.GetMethods(BindingFlags.Public | BindingFlags.Static)
         .Single(method => method.Name.StartsWith(name + "_f", StringComparison.Ordinal));
+    var numberIndex = typeof(JsKeyedCollection).GetField("numberIndex", BindingFlags.NonPublic | BindingFlags.Instance)!;
+    var denseNumberIndex = typeof(JsKeyedCollection).GetField("denseNumberIndex", BindingFlags.NonPublic | BindingFlags.Instance)!;
+    object? IndexStorage(object target)
+    {
+        object? dictionary = numberIndex.GetValue(target), dense = denseNumberIndex.GetValue(target);
+        if (dictionary != null && dense != null) throw new Exception("Both numeric indexes are active");
+        return dictionary ?? dense;
+    }
+    if (args.Contains("--dense-index")) {
+        var seeded = (TsObject)Function("emptyDenseMap").Invoke(null, null)!;
+        if (IndexStorage(seeded)?.GetType().Name != "DenseNumberIndex" || Convert.ToDouble(seeded.Get("size")) != 0)
+            throw new Exception("Dense edge fixture did not retain the reserved empty representation");
+        Js.CollectionSetRawNumbers(seeded, -1, 7); Js.CollectionSetRawNumbers(seeded, 0, 8);
+        if (Js.CollectionHasNumberKey(seeded, double.Epsilon) || Js.CollectionHasNumberKey(seeded, -double.Epsilon))
+            throw new Exception("Fractional key aliased a dense integer");
+        Js.CollectionSetRawNumbers(seeded, double.Epsilon, 9);
+        if (IndexStorage(seeded) is not Dictionary<double, int> || Js.CollectionGetNumberKey(seeded, 0) != 8 ||
+            Js.CollectionGetNumberKey(seeded, double.Epsilon) != 9)
+            throw new Exception("Fractional key conversion lost the dense prefix");
+        foreach (double key in new[] {3d, 0.5}) {
+            var unhinted = Js.Construct0(Js.BuiltinNamespaceById(1));
+            Js.CollectionSetRawNumbers(unhinted, key, 1);
+            if (IndexStorage(unhinted) is not Dictionary<double, int>)
+                throw new Exception("Unhinted Map allocated a speculative range index");
+        }
+        var set = Js.Construct0(Js.BuiltinNamespaceById(2));
+        Js.CallMethod(Js.Get(set, "add"), set, [3d]);
+        if (IndexStorage(set) is not Dictionary<double, int>)
+            throw new Exception("Unhinted Set allocated a speculative range index");
+        var compacted = (TsObject)Function("emptyDenseMap").Invoke(null, null)!;
+        for (int i = 0; i < 129; i++) Js.CollectionSetRawNumbers(compacted, i, i);
+        for (int i = 0; i < 127; i++) Js.CollectionDeleteNumberKey(compacted, i);
+        if (IndexStorage(compacted) is not Dictionary<double, int> || Convert.ToDouble(compacted.Get("size")) != 2 ||
+            Js.CollectionGetNumberKey(compacted, 128) != 128)
+            throw new Exception("Compaction did not retire the dense index");
+        Console.WriteLine("PASS seeded dense fixture, exact keys and unhinted dictionary storage");
+        return;
+    }
     var codes = typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static)
         .Where(field => field.FieldType == typeof(OpCode)).Select(field => (OpCode)field.GetValue(null)!)
         .ToDictionary(code => unchecked((ushort)code.Value));
@@ -60,26 +98,39 @@ try {
     var lookup = Function("lookupSum").CreateDelegate<Func<object, double?, double?>>();
     var check = Function("checkedSum").CreateDelegate<Func<object, double?, double?>>();
     var map = (TsObject)create(4);
-    var numberIndex = typeof(JsKeyedCollection).GetField("numberIndex", BindingFlags.NonPublic | BindingFlags.Instance)!;
+    int Capacity(object storage) => storage is Dictionary<double, int> dictionary ? dictionary.EnsureCapacity(0) :
+        (int)storage.GetType().GetProperty("CapacityHint", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(storage)!;
+    int IndexCount(object storage) => storage is Dictionary<double, int> dictionary ? dictionary.Count :
+        (int)storage.GetType().GetProperty("Count", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(storage)!;
     var empty = (TsObject)create(0);
     Js.ReserveEmptyMapNumbers(empty, 0, 0);
     foreach (double limit in new[] {-1, 0, double.NaN, double.PositiveInfinity, (double)(1 << 20) + 1}) {
         long before = GC.GetAllocatedBytesForCurrentThread();
         Js.ReserveEmptyMapNumbers(empty, 0, limit);
-        if (GC.GetAllocatedBytesForCurrentThread() != before || numberIndex.GetValue(empty) != null)
+        if (GC.GetAllocatedBytesForCurrentThread() != before || IndexStorage(empty) != null)
             throw new Exception("Invalid capacity hint allocated storage");
     }
     Js.ReserveEmptyMapNumbers(empty, 2, 6.5);
-    var reserved = (Dictionary<double, int>)numberIndex.GetValue(empty)!;
-    if (reserved.Count != 0 || reserved.EnsureCapacity(0) < 5 || Convert.ToDouble(empty.Get("size")) != 0)
+    var reserved = IndexStorage(empty)!;
+    if (IndexCount(reserved) != 0 || Capacity(reserved) < 5 || Convert.ToDouble(empty.Get("size")) != 0)
         throw new Exception("Capacity hint changed logical contents or failed to reserve");
+    if (reserved is not Dictionary<double, int>) throw new Exception("Small hint allocated a speculative range index");
+    var denseEmpty = (TsObject)create(0);
+    Js.ReserveEmptyMapNumbers(denseEmpty, 2, 38.5);
+    if (IndexStorage(denseEmpty)?.GetType().Name != "DenseNumberIndex" ||
+        Capacity(IndexStorage(denseEmpty)!) < 37 || Convert.ToDouble(denseEmpty.Get("size")) != 0)
+        throw new Exception("Dense reservation changed contents or lost its hint");
+    Js.CollectionSetRawNumbers(denseEmpty, 0.5, 11);
+    if (IndexStorage(denseEmpty) is not Dictionary<double, int> converted || converted.EnsureCapacity(0) < 37 ||
+        converted.Count != 1 || Js.CollectionGetNumberKey(denseEmpty, 0.5) != 11 || Convert.ToDouble(denseEmpty.Get("size")) != 1)
+        throw new Exception("Dictionary conversion lost the capacity hint or logical contents");
     var emptySet = Js.Construct0(Js.BuiltinNamespaceById(2));
     Js.ReserveEmptyMapNumbers(emptySet, 0, 100);
-    if (numberIndex.GetValue(emptySet) != null)
+    if (IndexStorage(emptySet) != null)
         throw new Exception("Map capacity hint allocated Set storage");
-    int capacity = ((Dictionary<double, int>)numberIndex.GetValue(map)!).EnsureCapacity(0);
+    int capacity = Capacity(IndexStorage(map)!);
     Js.ReserveEmptyMapNumbers(map, 0, 1000);
-    if (((Dictionary<double, int>)numberIndex.GetValue(map)!).EnsureCapacity(0) != capacity)
+    if (Capacity(IndexStorage(map)!) != capacity)
         throw new Exception("Capacity hint changed a populated Map");
     if (lookup(map, 4) != 10 || lookup(Js.GetUndefined(), 0) != 0)
         throw new Exception("Native lookup or empty receiver behavior changed");

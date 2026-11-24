@@ -171,32 +171,38 @@ internal struct CollectionSlot
     }
 }
 
-public sealed class JsKeyedCollection : JsDescriptorObject
+public sealed partial class JsKeyedCollection : JsDescriptorObject
 {
     static readonly object NullKey = new();
     internal readonly bool IsSet;
     internal CollectionSlots Entries = new();
     Dictionary<object, int> index = new(CollectionKeyComparer.Instance);
+    // At most one index is active. Typed fields keep ordinary hash lookups
+    // free of representation casts; reservations can choose the range index.
     Dictionary<double, int> numberIndex;
+    DenseNumberIndex denseNumberIndex;
     readonly List<WeakReference<JsCollectionIterator>> iterators = new();
     int pruneAt = 64;
     internal JsKeyedCollection(bool set) { IsSet = set; }
     internal override TsObject PropertyPrototype => TryExplicitPrototype(out var prototype) ? prototype : Js.KeyedCollectionPrototype(IsSet);
-    internal int Size => index.Count + (numberIndex?.Count ?? 0);
-    internal bool HasOnlyLiveNumberKeys => index.Count == 0 && (numberIndex?.Count ?? 0) == Entries.Count;
+    internal int Size => index.Count + NumberIndexCount;
+    internal bool HasOnlyLiveNumberKeys => index.Count == 0 && NumberIndexCount == Entries.Count;
     static object Key(object value) => value ?? NullKey;
     internal bool Contains(object key) => key is double number ? ContainsNumber(number) : index.ContainsKey(Key(key));
-    internal bool ContainsNumber(double key) => numberIndex != null && numberIndex.ContainsKey(key);
+    internal bool ContainsNumber(double key) => TryNumberPosition(key, out _);
     internal void ReserveNumbers(int capacity)
     {
         if (IsSet || Entries.Count != 0 || Size != 0) return;
-        (numberIndex ??= new()).EnsureCapacity(capacity);
+        if (numberIndex != null) numberIndex.EnsureCapacity(capacity);
+        else if (denseNumberIndex != null) denseNumberIndex.Reserve(capacity);
+        else if (capacity >= DenseNumberIndex.MinimumCapacity) denseNumberIndex = new DenseNumberIndex(capacity);
+        else numberIndex = new Dictionary<double, int>(capacity);
     }
     internal object Read(object key) => key is double number ? ReadNumber(number) : index.TryGetValue(Key(key), out int slot)
         ? Entries[slot].Materialize().Value : Js.Undefined;
-    internal object ReadNumber(double key) => numberIndex != null && numberIndex.TryGetValue(key, out int slot)
+    internal object ReadNumber(double key) => TryNumberPosition(key, out int slot)
         ? Entries[slot].Materialize().Value : Js.Undefined;
-    internal double? ReadNumberValue(double key) => numberIndex != null && numberIndex.TryGetValue(key, out int slot)
+    internal double? ReadNumberValue(double key) => TryNumberPosition(key, out int slot)
         ? Entries[slot].ReadNumberValue() : Js.Cast<double?>(Js.Undefined, "Collection result violates number type");
     void ReserveEntry()
     {
@@ -214,13 +220,12 @@ public sealed class JsKeyedCollection : JsDescriptorObject
     }
     internal void WriteNumber(double key, object value, object boxedKey = null)
     {
-        var numbers = numberIndex ??= new();
-        if (numbers.TryGetValue(key, out int slot)) { if (!IsSet) Entries[slot].Materialize().Value = value; return; }
+        if (TryNumberPosition(key, out int slot)) { if (!IsSet) Entries[slot].Materialize().Value = value; return; }
         // Reuse boxes already supplied by the general calling convention.
         object boxed = key == 0 ? 0d : boxedKey ?? key;
         var entry = IsSet ? new CollectionSlot(key, boxed) : new CollectionSlot(new CollectionEntry(boxed, value));
         ReserveEntry();
-        numbers.Add(key, Entries.Count);
+        AddNumberPosition(key, Entries.Count);
         Entries.AddReserved(entry);
     }
     // Map.set's numeric entry point can retain the value without first boxing it.
@@ -228,15 +233,14 @@ public sealed class JsKeyedCollection : JsDescriptorObject
     {
         if (!value.HasValue) { WriteNumber(key, Js.Undefined); return; }
         double number = value.GetValueOrDefault();
-        var numbers = numberIndex ??= new();
-        if (numbers.TryGetValue(key, out int slot))
+        if (TryNumberPosition(key, out int slot))
         {
             Entries[slot].SetNumber(number);
             return;
         }
         var entry = new CollectionSlot(key, number);
         ReserveEntry();
-        numbers.Add(key, Entries.Count);
+        AddNumberPosition(key, Entries.Count);
         Entries.AddReserved(entry);
     }
     internal bool Remove(object key)
@@ -247,13 +251,13 @@ public sealed class JsKeyedCollection : JsDescriptorObject
     }
     internal bool RemoveNumber(double key)
     {
-        if (numberIndex == null || !numberIndex.Remove(key, out int slot)) return false;
+        if (!RemoveNumberPosition(key, out int slot)) return false;
         Entries[slot].Remove(); Compact(); return true;
     }
     internal void ClearEntries()
     {
         for (int i = 0; i < Entries.Count; i++) Entries[i].Remove();
-        index.Clear(); numberIndex?.Clear(); Compact();
+        index.Clear(); ClearNumberPositions(); Compact();
     }
     internal void Register(JsCollectionIterator iterator)
     {
@@ -276,7 +280,7 @@ public sealed class JsKeyedCollection : JsDescriptorObject
         var positions = new int[Entries.Count + 1];
         var live = new CollectionSlots(Size);
         var lookup = new Dictionary<object, int>(index.Count, CollectionKeyComparer.Instance);
-        var numbers = numberIndex == null ? null : new Dictionary<double, int>(numberIndex.Count);
+        var numbers = numberIndex == null && denseNumberIndex == null ? null : new Dictionary<double, int>(NumberIndexCount);
         for (int i = 0; i < Entries.Count; i++)
         {
             positions[i] = live.Count;
@@ -292,7 +296,7 @@ public sealed class JsKeyedCollection : JsDescriptorObject
             if (!reference.TryGetTarget(out var cursor) || cursor.Owner != this) return true;
             cursor.Position = positions[cursor.Position]; return false;
         });
-        Entries = live; index = lookup; numberIndex = numbers;
+        Entries = live; index = lookup; numberIndex = numbers; denseNumberIndex = null;
     }
 }
 

@@ -71,6 +71,7 @@ Runtime performance:
 | Retained class instances with number, string and boolean fields, 100K instances | 0.592 ms | 1.941 ms | 3.28x |
 | Call 100K prebuilt numeric closures stored in an array | 0.1220 ms | 0.3820 ms | 3.13x |
 | Numeric indexOf on a map result, 1,000 searches through 10K integers | 2.5960 ms | 7.6440 ms | 2.94x |
+| Create a Map, insert and read keys 0-9999, then delete even keys | 0.2427 ms | 0.6670 ms | 2.75x |
 | String includes, 1M searches | 11.19 ms | 28.84 ms | 2.58x |
 | Mixed array, 100K elements and 100 reversals | 3.07 ms | 7.70 ms | 2.51x |
 | Float64Array every/some/findIndex, 10 full scans each of 10K values | 1.091 ms | 2.711 ms | 2.49x |
@@ -97,7 +98,6 @@ Runtime performance:
 | Numeric class property increments, 2M updates | 1.418 ms | 2.342 ms | 1.65x |
 | `any` property loop, 350K iterations | 0.266 ms | 0.435 ms | 1.64x |
 | Update typed fields and sum through a helper, 2M iterations | 1.42 ms | 2.33 ms | 1.64x |
-| Create a Map, insert and read 10K entries, then delete half | 0.4003 ms | 0.6420 ms | 1.60x |
 | Map 10K number/string values to numbers or undefined and reduce, 20 passes | 1.76 ms | 2.80 ms | 1.59x |
 | Parse 1,000 three-field records 20 times, without a reviver | 2.77 ms | 4.38 ms | 1.58x |
 | WritableStream, queue and complete 1K numeric writes | 0.394 ms | 0.618 ms | 1.57x |
@@ -265,6 +265,7 @@ Runtime performance:
 | Retained class instances with number, string and boolean fields, 100K instances | 0.592 ms | 2.580 ms |
 | Call 100K prebuilt numeric closures stored in an array | 0.1220 ms | 0.1034 ms |
 | Numeric indexOf on a map result, 1,000 searches through 10K integers | 2.5960 ms | 4.7451 ms, 14.8626 ms |
+| Create a Map, insert and read keys 0-9999, then delete even keys | 0.2427 ms | 0.3190 ms |
 | Float64Array every/some/findIndex, 10 full scans each of 10K values | 1.091 ms | 0.314 ms |
 | Sum `codePointAt` over 100K UTF-16 positions with surrogate pairs | 0.0728 ms | 0.0794 ms |
 | map with source-array reads and sum, 10 passes over 10K integers from 0-255 | 0.1420 ms | 0.1716 ms |
@@ -276,7 +277,6 @@ Runtime performance:
 | Parse 20 JSON arrays of 1K records with 16 numeric fields (3 processes) | 7.98 ms | 42.09 ms, 11.08 ms |
 | Numeric class property increments, 2M updates | 1.418 ms | 1.415 ms |
 | Update typed fields and sum through a helper, 2M iterations | 1.42 ms | 1.39 ms |
-| Create a Map, insert and read 10K entries, then delete half | 0.4003 ms | 0.3081 ms |
 | Parse 1,000 three-field records 20 times, without a reviver | 2.77 ms | 7.14 ms, 10.36 ms |
 | map reading `source[(index + 1) & 8191]` and sum, 10 passes over 10K integers from 0-255 | 0.1726 ms | 0.1743 ms |
 | Search a map result and sum its 10K integers, 10 passes | 0.0932 ms | 0.1194 ms, 0.1996 ms |
