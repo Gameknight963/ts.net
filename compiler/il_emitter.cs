@@ -924,6 +924,7 @@ internal static partial class CompilerFunctions
         }
         else if (n.kind == NodeKind.Call)
         {
+            if (il_guarded_collection_call(entry, c, b)) return;
             if (il_private_class_array_push(entry, c, b)) return;
             if (il_number_predicate(entry, true, c, b)) { return; }
             if (il_number_call(entry, c, b)) return;

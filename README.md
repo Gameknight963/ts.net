@@ -151,6 +151,7 @@ Runtime performance:
 | Assign numbers or undefined and check the type, 1M iterations | 1.02 ms | 0.919 ms | 0.90x |
 | Call a custom apply handler with an object and a one-number array, 100K calls | 0.0686 ms | 0.0620 ms | 0.90x |
 | Call a custom call handler with an object and a number, 100K calls | 0.0702 ms | 0.0634 ms | 0.90x |
+| Create a Map, insert and read 10K entries, then delete half | 0.7817 ms | 0.6986 ms | 0.89x |
 | Serialize a 1 MiB ASCII string 10 times | 6.94 ms | 6.19 ms | 0.89x |
 | Local constructor parameter property and field read, 100K instances | 0.0698 ms | 0.0617 ms | 0.88x |
 | Class method through a helper, 100K calls | 0.0703 ms | 0.0619 ms | 0.88x |
@@ -200,7 +201,6 @@ Runtime performance:
 | Call a zero-argument void class method through a helper, 100K calls | 0.0711 ms | 0.0419 ms | 0.59x |
 | Sum 100K values in a loop, awaiting only on the final iteration | 0.717 ms | 0.415 ms | 0.58x |
 | Read varying string keys through an `any` helper from a Float64Array, 100K reads | 1.23 ms | 0.713 ms | 0.58x |
-| Create a Map, insert and read 10K entries, then delete half | 1.184 ms | 0.658 ms | 0.56x |
 | Read `arguments[0]`, 100K reads | 0.176 ms | 0.0949 ms | 0.54x |
 | Construct and run a chain of 10K handlers | 0.592 ms | 0.308 ms | 0.52x |
 | ReadableStream tee, drain both branches of 1K numbers | 5.41 ms | 2.69 ms | 0.50x |
@@ -296,6 +296,7 @@ Runtime performance:
 | Write and sum a numeric property on an ordinary constructor instance, 100K iterations | 0.0715 ms | 1.83 ms, 0.0715 ms |
 | Call a custom apply handler with an object and a one-number array, 100K calls | 0.0686 ms | 0.2872 ms |
 | Call a custom call handler with an object and a number, 100K calls | 0.0702 ms | 0.0679 ms |
+| Create a Map, insert and read 10K entries, then delete half | 0.7817 ms | 0.2929 ms |
 | Object literal method through a helper, 100K calls | 0.0715 ms | 0.0710 ms |
 | `Object.keys(value)`, 100K calls and key reads | 1.281 ms | 0.942 ms |
 | Uint32Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0721 ms | 0.0712 ms |
@@ -318,7 +319,6 @@ Runtime performance:
 | Create and traverse 100K retained objects with a numeric field and a method | 3.77 ms | 2.10 ms, 18.29 ms |
 | Read and sum 200K numeric array elements through a helper | 0.140 ms | 0.141 ms |
 | Call a zero-argument void class method through a helper, 100K calls | 0.0711 ms | 0.0711 ms |
-| Create a Map, insert and read 10K entries, then delete half | 1.184 ms | 0.395 ms |
 | Construct and run a chain of 10K handlers | 0.592 ms | 0.637 ms |
 | Sum 1K values with an await in try and an increment in finally each iteration | 0.0994 ms | 0.0266 ms |
 | Serialize 1,000 three-field records 20 times, without a replacer | 2.063 ms | 2.762 ms |

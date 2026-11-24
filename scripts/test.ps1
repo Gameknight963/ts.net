@@ -518,6 +518,11 @@ try {
     & dotnet tests/inspect-collection-foreach/bin/Release/net10.0/Inspect.CollectionForEach.dll "$testRoot/collection-foreach-entry-values/bin/Release/net10.0/App.dll"
     if ($LASTEXITCODE) { throw 'Collection callback allocation checks failed' }
 
+    & dotnet build tests/inspect-collection-number-loops/Inspect.csproj -c Release --configfile artifacts/metadata-writer/NuGet.Config --nologo -v quiet
+    if ($LASTEXITCODE) { throw 'Collection number loop inspector build failed' }
+    & dotnet tests/inspect-collection-number-loops/bin/Release/net10.0/Inspect.CollectionNumberLoops.dll "$testRoot/collection-number-loops/bin/Release/net10.0/App.dll"
+    if ($LASTEXITCODE) { throw 'Collection number loop checks failed' }
+
     & dotnet build tests/inspect-closures/Inspect.csproj -c Release --configfile artifacts/metadata-writer/NuGet.Config --nologo -v quiet
     if ($LASTEXITCODE) { throw 'Closure inspector build failed' }
     & dotnet tests/inspect-closures/bin/Release/net10.0/Inspect.dll "$testRoot/closure-loop/bin/Release/net10.0/App.dll"

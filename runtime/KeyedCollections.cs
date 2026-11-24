@@ -261,6 +261,10 @@ public static partial class Js
         : InvokeReceiver(target, receiver, new[] { BoxNumber(key) });
     sealed class CollectionKeyFunction(bool set, bool remove) : JsFunction((FunctionBody)(static _ => throw new InvalidOperationException("Collection method requires a receiver")), null, remove ? "delete" : "has", 1), ICollectionNumberKeyMethod
     {
+        internal bool Matches(bool expectedSet, bool expectedRemove) => set == expectedSet && remove == expectedRemove;
+        internal static bool NumberKey(JsKeyedCollection collection, double? key, bool remove) => key.HasValue
+            ? remove ? collection.RemoveNumber(key.Value) : collection.ContainsNumber(key.Value)
+            : remove ? collection.Remove(Undefined) : collection.Contains(Undefined);
         public override object InvokeWithReceiver(object receiver, object[] arguments)
         {
             var collection = CollectionReceiver(receiver, set);
@@ -275,9 +279,7 @@ public static partial class Js
         public object InvokeNumberKey(object receiver, double? key)
         {
             var collection = CollectionReceiver(receiver, set);
-            return BoxBoolean(key.HasValue
-                ? remove ? collection.RemoveNumber(key.Value) : collection.ContainsNumber(key.Value)
-                : remove ? collection.Remove(Undefined) : collection.Contains(Undefined));
+            return BoxBoolean(NumberKey(collection, key, remove));
         }
     }
     public static object CallCollectionNumberPair(object target, object receiver, double? first, double? second) =>
@@ -293,6 +295,10 @@ public static partial class Js
         internal object InvokeNumbers(object receiver, double? first, double? second)
         {
             var map = CollectionReceiver(receiver, false);
+            return SetNumbers(map, first, second);
+        }
+        internal static object SetNumbers(JsKeyedCollection map, double? first, double? second)
+        {
             if (first.HasValue) map.WriteMapNumbers(first.Value, second);
             else map.Write(Undefined, BoxNumber(second));
             return map;
@@ -313,6 +319,10 @@ public static partial class Js
         public override double? InvokeMethodNumber1(object receiver, double? first)
         {
             var map = CollectionReceiver(receiver, false);
+            return ReadNumber(map, first);
+        }
+        internal static double? ReadNumber(JsKeyedCollection map, double? first)
+        {
             return first.HasValue ? map.ReadNumberValue(first.Value)
                 : Cast<double?>(map.Read(Undefined), "Collection result violates number type");
         }

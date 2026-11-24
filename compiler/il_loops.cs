@@ -116,6 +116,7 @@ internal static partial class CompilerFunctions
     }
     internal static void il_loop_body_inner(int entry, int result, int counter, int bound, Compiler c, IlBackend b)
     {
+        if (il_collection_method_loop(entry, result, counter, bound, c, b)) return;
         if (il_private_class_array_creation(entry, result, counter, bound, c, b)) return;
         if (il_scalar_function_constructor_loop(entry, result, counter, bound, c, b)) return;
         if (il_checked_array_loop(entry, result, counter, bound, c, b)) return;
