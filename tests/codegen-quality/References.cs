@@ -23,6 +23,18 @@ static class References
         return sum;
     }
 
+    sealed class NumberPoint(double value) {internal double Value = value;}
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double Constructors()
+    {
+        double total = 0;
+        for (int i = 0; i < 100000; i++) {
+            var item = new NumberPoint(i);
+            total += item.Value;
+        }
+        return total;
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static double Closures()
     {
