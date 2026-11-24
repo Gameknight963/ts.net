@@ -109,6 +109,33 @@ static class References
         return total;
     }
 
+    static class NumericSet
+    {
+        internal static readonly HashSet<double> Values = Enumerable.Range(0, 10000).Select(i => (double)i).ToHashSet();
+    }
+
+    static void VisitNumericSet(Action<double, double> action)
+    {
+        foreach (double value in NumericSet.Values) action(value, value);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double SetForEach()
+    {
+        double total = 0;
+        for (int pass = 0; pass < 10; pass++)
+            foreach (double value in NumericSet.Values) total += value + value;
+        return total;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double SetForEachCallbacks()
+    {
+        double total = 0;
+        for (int pass = 0; pass < 10; pass++) VisitNumericSet((value, key) => total += value + key);
+        return total;
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static double Promises()
     {

@@ -27,6 +27,8 @@ static class Program
                 "callbackcalls" => References.CallbackCalls,
                 "mapforeach" => References.MapForEach,
                 "mapforeach-callback" => References.MapForEachCallbacks,
+                "setforeach" => References.SetForEach,
+                "setforeach-callback" => References.SetForEachCallbacks,
                 "promises" => References.Promises,
                 _ => throw new ArgumentException("Unknown reference case")
             } : LoadWork(args[1]);
