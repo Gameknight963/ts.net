@@ -74,6 +74,16 @@ special[1].other = null as any;
 conditional(special);
 console.log('conditional null', special[1].name === null);
 
+function differentMasks(items: Item[]): void {
+    for (let i = 0; i < items.length; i++) items[i].name = 'first mask';
+    for (let i = 0; i < items.length; i++) items[i].count = i;
+}
+const differentStates = [new Item(), new Item()];
+differentStates[0].count = undefined as any;
+differentStates[1].count = undefined as any;
+differentMasks(differentStates);
+console.log('separate masks', differentStates[0].count, differentStates[1].count);
+
 // Write plans cannot be consumed as read-only column storage plans.
 function localWrites(): number {
     const items: Item[] = [];

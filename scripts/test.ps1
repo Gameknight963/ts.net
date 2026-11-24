@@ -286,6 +286,20 @@ try {
     & dotnet tests/inspect-class-array-writes/bin/Release/net10.0/Inspect.dll "$testRoot/class-array-writes/bin/Release/net10.0/App.dll"
     if ($LASTEXITCODE) { throw 'Guarded class array write checks failed' }
 
+    & "$PSScriptRoot/build.ps1" -InputFile tests/class-array-layout-lifetimes.ts -OutputDirectory "$testRoot/class-array-layout-lifetimes" -SkipCompilerBuild -SkipRuntimeBuild -LinkRuntime
+    & dotnet build tests/inspect-class-array-layout-lifetimes/Inspect.csproj -c Release --nologo -v quiet
+    if ($LASTEXITCODE) { throw 'Class layout lifetime inspector build failed' }
+    & dotnet tests/inspect-class-array-layout-lifetimes/bin/Release/net10.0/Inspect.dll "$testRoot/class-array-layout-lifetimes/bin/Release/net10.0/App.dll"
+    if ($LASTEXITCODE) { throw 'Class layout lifetime checks failed' }
+    $previousTieredCompilation = $env:DOTNET_TieredCompilation
+    try {
+        $env:DOTNET_TieredCompilation = '0'
+        & dotnet tests/inspect-class-array-layout-lifetimes/bin/Release/net10.0/Inspect.dll "$testRoot/class-array-layout-lifetimes/bin/Release/net10.0/App.dll" --require-collected
+        if ($LASTEXITCODE) { throw 'Optimized class layout lifetime checks failed' }
+    } finally {
+        $env:DOTNET_TieredCompilation = $previousTieredCompilation
+    }
+
     & dotnet build tests/inspect-source-locations/Inspect.csproj -c Release --nologo -v quiet
     if ($LASTEXITCODE) { throw 'Source location inspector build failed' }
     & dotnet tests/inspect-source-locations/bin/Release/net10.0/Inspect.dll "$testRoot/stack-locations/bin/Release/net10.0/App.dll" "$testRoot/stack-location-classes/bin/Release/net10.0/App.dll" "$testRoot/stack-location-unicode/bin/Release/net10.0/App.dll"

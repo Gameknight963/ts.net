@@ -181,6 +181,7 @@ Runtime performance:
 | TransformStream pipeline, double 1K numbers | 5.17 ms | 3.57 ms | 0.69x |
 | Run 1K async calls with two awaits each, collect with all, and sum results | 0.228 ms | 0.158 ms | 0.69x |
 | Sum five numeric fields from 10K parsed records typed as `any`, 20 passes | 0.510 ms | 0.352 ms | 0.69x |
+| Assign a string field on 100K prebuilt class instances and sum its length | 0.294 ms | 0.200 ms | 0.68x |
 | ReadableStream, create and drain 1K numbers | 0.281 ms | 0.189 ms | 0.67x |
 | Parse ten JSON arrays of 10K integers from -5000 to 4999 | 1.3086 ms | 0.8663 ms | 0.66x |
 | Numeric getter on an Object.create object, 100K reads | 1.95 ms | 1.27 ms | 0.65x |
@@ -204,7 +205,6 @@ Runtime performance:
 | Read `arguments[0]`, 100K reads | 0.176 ms | 0.0949 ms | 0.54x |
 | Construct and run a chain of 10K handlers | 0.592 ms | 0.308 ms | 0.52x |
 | ReadableStream tee, drain both branches of 1K numbers | 5.41 ms | 2.69 ms | 0.50x |
-| Assign a string field on 100K prebuilt class instances and sum its length | 0.410 ms | 0.200 ms | 0.49x |
 | Pipe 1K numbers from a ReadableStream to a WritableStream | 2.06 ms | 0.998 ms | 0.48x |
 | Sum 1K values with an await in try and an increment in finally each iteration | 0.0994 ms | 0.0477 ms | 0.48x |
 | Serialize 1,000 three-field records 20 times, without a replacer | 2.063 ms | 0.988 ms | 0.48x |
@@ -314,6 +314,7 @@ Runtime performance:
 | Create, retain, and sum 100K two-number objects | 1.62 ms | 1.71 ms |
 | Run 1K async calls with two awaits each, collect with all, and sum results | 0.228 ms | 0.105 ms |
 | Sum five numeric fields from 10K parsed records typed as `any`, 20 passes | 0.510 ms | 0.211 ms |
+| Assign a string field on 100K prebuilt class instances and sum its length | 0.294 ms | 0.146 ms |
 | Parse ten JSON arrays of 10K integers from -5000 to 4999 | 1.3086 ms | 4.2292 ms |
 | Construct and traverse 100K class instances whose constructor calls a helper | 2.07 ms | 1.18 ms |
 | `toReversed`, 20 copies of 10K integers from 0-9999 | 0.4098 ms | 0.4761 ms |
@@ -322,7 +323,6 @@ Runtime performance:
 | Read and sum 200K numeric array elements through a helper | 0.140 ms | 0.141 ms |
 | Call a zero-argument void class method through a helper, 100K calls | 0.0711 ms | 0.0711 ms |
 | Construct and run a chain of 10K handlers | 0.592 ms | 0.637 ms |
-| Assign a string field on 100K prebuilt class instances and sum its length | 0.410 ms | 0.142 ms |
 | Sum 1K values with an await in try and an increment in finally each iteration | 0.0994 ms | 0.0266 ms |
 | Serialize 1,000 three-field records 20 times, without a replacer | 2.063 ms | 2.762 ms |
 | Sum a numeric field through a method on 100K retained class instances | 0.1944 ms | 0.0716 ms |

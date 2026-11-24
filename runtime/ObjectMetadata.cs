@@ -15,6 +15,8 @@ public abstract partial class TsObject
     // Shared class headers are immutable. This token changes when fields become
     // absent/undefined or an instance acquires descriptors or a custom prototype.
     protected object ClassLayoutToken() => propertyState is SharedClassPropertyState ? propertyState : null;
+    // The caller obtained a non-null token after validating its field mask.
+    protected bool MatchesClassLayout(object token) => ReferenceEquals(propertyState, token);
     // Empty class headers are shared and immutable. Copy before storing
     // metadata belonging to a particular instance.
     ObjectPropertyState WritablePropertyState()

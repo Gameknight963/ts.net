@@ -4,7 +4,11 @@ try {
     _ = typeof(Js).Assembly;
     var assembly = Assembly.LoadFile(Path.GetFullPath(args[0]));
     var output = Console.Out;
-    try {Console.SetOut(TextWriter.Null); assembly.EntryPoint!.Invoke(null, null);}
+    try {
+        Console.SetOut(TextWriter.Null);
+        if (assembly.EntryPoint!.Invoke(null, null) is int exitCode && exitCode != 0)
+            throw new Exception($"Generated fixture failed with exit code {exitCode}");
+    }
     finally {Console.SetOut(output);}
     var methods = assembly.GetType("Program")!.GetMethods(BindingFlags.Public | BindingFlags.Static);
     MethodInfo Method(string name) => methods.Single(m => m.Name.StartsWith(name + "_f", StringComparison.Ordinal));
