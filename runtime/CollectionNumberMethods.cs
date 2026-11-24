@@ -3,6 +3,13 @@ using System.Runtime.CompilerServices;
 
 public static partial class Js
 {
+    public static void ReserveEmptyMapNumbers(object receiver, double first, double limit)
+    {
+        double additions = Math.Ceiling(limit) - first;
+        // Bound eager reservation without changing the ordinary growth path.
+        if (additions > 0 && additions <= (1 << 20) && receiver is JsKeyedCollection collection)
+            collection.ReserveNumbers((int)additions);
+    }
     // These guards inspect data only. Accessors and custom prototype chains
     // retain the original per-call property lookup and argument evaluation.
     public static bool GuardCollectionNumberMethod(object receiver, int method)

@@ -185,6 +185,11 @@ public sealed class JsKeyedCollection : JsDescriptorObject
     static object Key(object value) => value ?? NullKey;
     internal bool Contains(object key) => key is double number ? ContainsNumber(number) : index.ContainsKey(Key(key));
     internal bool ContainsNumber(double key) => numberIndex != null && numberIndex.ContainsKey(key);
+    internal void ReserveNumbers(int capacity)
+    {
+        if (IsSet || Entries.Count != 0 || Size != 0) return;
+        (numberIndex ??= new()).EnsureCapacity(capacity);
+    }
     internal object Read(object key) => key is double number ? ReadNumber(number) : index.TryGetValue(Key(key), out int slot)
         ? Entries[slot].Materialize().Value : Js.Undefined;
     internal object ReadNumber(double key) => numberIndex != null && numberIndex.TryGetValue(key, out int slot)

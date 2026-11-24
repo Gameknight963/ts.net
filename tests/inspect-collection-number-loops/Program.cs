@@ -42,10 +42,37 @@ try {
     foreach (string ordinary in new[] {"narrowed", "coercingSet", "multipleInitializers", "destructuredInitializer"})
         if (Calls(Function(ordinary)).Contains("GuardCollectionNumberMethod"))
             throw new Exception($"Expected ordinary loop for {ordinary}");
+    foreach (string function in new[] {"createMap", "fillMap", "fillValue", "fillFromTwo"})
+        if (!Calls(Function(function)).Contains("ReserveEmptyMapNumbers"))
+            throw new Exception($"Missing counted insertion capacity hint: {function}");
+    foreach (string function in new[] {"lookupSum", "constantKey", "multipleSets", "steppedKeys", "changedCounter"})
+        if (Calls(Function(function)).Contains("ReserveEmptyMapNumbers"))
+            throw new Exception($"Unexpected capacity hint: {function}");
     var create = Function("createMap").CreateDelegate<Func<double?, object>>();
     var lookup = Function("lookupSum").CreateDelegate<Func<object, double?, double?>>();
     var check = Function("checkedSum").CreateDelegate<Func<object, double?, double?>>();
     var map = (TsObject)create(4);
+    var numberIndex = typeof(JsKeyedCollection).GetField("numberIndex", BindingFlags.NonPublic | BindingFlags.Instance)!;
+    var empty = (TsObject)create(0);
+    Js.ReserveEmptyMapNumbers(empty, 0, 0);
+    foreach (double limit in new[] {-1, 0, double.NaN, double.PositiveInfinity, (double)(1 << 20) + 1}) {
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Js.ReserveEmptyMapNumbers(empty, 0, limit);
+        if (GC.GetAllocatedBytesForCurrentThread() != before || numberIndex.GetValue(empty) != null)
+            throw new Exception("Invalid capacity hint allocated storage");
+    }
+    Js.ReserveEmptyMapNumbers(empty, 2, 6.5);
+    var reserved = (Dictionary<double, int>)numberIndex.GetValue(empty)!;
+    if (reserved.Count != 0 || reserved.EnsureCapacity(0) < 5 || Convert.ToDouble(empty.Get("size")) != 0)
+        throw new Exception("Capacity hint changed logical contents or failed to reserve");
+    var emptySet = Js.Construct0(Js.BuiltinNamespaceById(2));
+    Js.ReserveEmptyMapNumbers(emptySet, 0, 100);
+    if (numberIndex.GetValue(emptySet) != null)
+        throw new Exception("Map capacity hint allocated Set storage");
+    int capacity = ((Dictionary<double, int>)numberIndex.GetValue(map)!).EnsureCapacity(0);
+    Js.ReserveEmptyMapNumbers(map, 0, 1000);
+    if (((Dictionary<double, int>)numberIndex.GetValue(map)!).EnsureCapacity(0) != capacity)
+        throw new Exception("Capacity hint changed a populated Map");
     if (lookup(map, 4) != 10 || lookup(Js.GetUndefined(), 0) != 0)
         throw new Exception("Native lookup or empty receiver behavior changed");
     {

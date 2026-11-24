@@ -222,3 +222,56 @@ function optionalKey(input: Map<number, number>, key: number): number | undefine
     return result;
 }
 console.log('optional key', optionalKey(optional as Map<number, number>, undefined as any), optionalKey(optional as Map<number, number>, 0));
+
+export function fillMap(input: Map<number, number>, count: number): void {
+    const map = input;
+    for (let i = 0; i < count; i++) map.set(i, i + 1);
+}
+export function fillValue(input: Map<number, number>, count: number, value: number): void {
+    const map = input;
+    for (let i = 0; i < count; i++) map.set(i, value);
+}
+export function fillFromTwo(count: number): Map<number, number> {
+    const map = new Map<number, number>();
+    for (let i = 2; i < count; i++) map.set(i, i + 1);
+    return map;
+}
+export function constantKey(count: number): Map<number, number> {
+    const map = new Map<number, number>();
+    for (let i = 0; i < count; i++) map.set(0, i);
+    return map;
+}
+export function multipleSets(count: number): Map<number, number> {
+    const map = new Map<number, number>();
+    for (let i = 0; i < count; i++) {map.set(i, i); map.set(i + 10, i);}
+    return map;
+}
+export function steppedKeys(count: number): Map<number, number> {
+    const map = new Map<number, number>();
+    for (let i = 0; i < count; i += 2) map.set(i, i);
+    return map;
+}
+export function changedCounter(count: number): Map<number, number> {
+    const map = new Map<number, number>();
+    for (let i = 0; i < count; i++) map.set(i, i++);
+    return map;
+}
+for (const count of [-3, 0, NaN, 2.1, 4.5]) {
+    const target = new Map<number, number>();
+    const cursor = target.entries();
+    fillMap(target, count);
+    console.log('capacity range', count, Array.from(cursor).join(';'), Array.from(fillFromTwo(count)).join(';'));
+}
+const populated = new Map([[99, 100]]);
+fillMap(populated, 3);
+console.log('populated capacity', Array.from(populated).join(';'));
+const undefinedValues = new Map<number, number>();
+fillValue(undefinedValues, 3, undefined as any);
+console.log('capacity undefined values', undefinedValues.size, undefinedValues.has(2), undefinedValues.get(2) === undefined);
+const overridden = new Map<number, number>();
+let setCalls = 0;
+overridden.set = function(key, value) {setCalls++; return originalSet.call(this, key, value + 10);};
+fillMap(overridden, 3);
+console.log('capacity override', setCalls, Array.from(overridden).join(';'));
+console.log('unreserved shapes', Array.from(constantKey(4)).join(';'), Array.from(multipleSets(2)).join(';'),
+    Array.from(steppedKeys(5)).join(';'), Array.from(changedCounter(5)).join(';'));

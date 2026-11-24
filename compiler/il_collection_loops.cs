@@ -4,6 +4,7 @@ internal sealed partial class IlBackend
 {
     internal readonly Dictionary<int, (int Kind, int Receiver)> guarded_collection_calls = [];
     internal int collection_method_guard;
+    internal int collection_number_reserve;
     internal readonly int[] collection_direct_methods = new int[4];
 }
 
@@ -18,6 +19,7 @@ internal static partial class CompilerFunctions
         b.collection_direct_methods[1] = b.plan.method2(6, js, 0, -10, -5, -10, "CollectionGetNumber");
         b.collection_direct_methods[2] = b.plan.method2(6, js, 0, -2, -5, -10, "CollectionHasNumber");
         b.collection_direct_methods[3] = b.plan.method2(6, js, 0, -2, -5, -10, "CollectionDeleteNumber");
+        b.collection_number_reserve = b.plan.method(6, js, 0, -1, [-5, -3, -3], "ReserveEmptyMapNumbers");
     }
 
     static bool il_guarded_collection_call(int entry, Compiler c, IlBackend b)
@@ -132,6 +134,17 @@ internal static partial class CompilerFunctions
             }
             if (guards.Add((call.Symbol, call.Kind))) {
                 b.emit(0xfe0c, receiver); b.emit(0x20, call.Kind); b.emit(0x28, b.collection_method_guard); b.emit(0x39, fallback);
+            }
+        }
+        // The counted-loop proof gives a stable bound and distinct integer
+        // keys when the key is the counter itself. Reserve only after guards.
+        if (counter != 0 && calls.Count == 1) {
+            var call = calls.Values.First();
+            Node key = get_node(get_node(calls.Keys.First(), c).children, c);
+            if (call.Kind == 0 && key.kind == NodeKind.Name && key.symbol == counter) {
+                b.emit(0xfe0c, receivers[call.Symbol]);
+                il_number(binding.left, c, b); b.emit(0xfe0c, bound);
+                b.emit(0x28, b.collection_number_reserve);
             }
         }
         foreach (var call in calls) b.guarded_collection_calls.Add(call.Key, (call.Value.Kind, receivers[call.Value.Symbol]));

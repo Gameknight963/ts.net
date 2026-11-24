@@ -107,6 +107,7 @@ Runtime performance:
 | UTF-8 roundtrip, 1K chunks of 80 UTF-16 code units | 11.23 ms | 16.11 ms | 1.43x |
 | `==` on mixed values, 1M comparisons | 5.15 ms | 7.26 ms | 1.41x |
 | join, 20 joins of 10K integers from 0-99 | 1.64 ms | 2.23 ms | 1.36x |
+| Create a Map, insert and read 10K entries, then delete half | 0.4654 ms | 0.6275 ms | 1.35x |
 | map reading `source[(index + 1) & 8191]` and sum, 10 passes over 10K integers from 0-255 | 0.1726 ms | 0.2317 ms | 1.34x |
 | Search a map result and sum its 10K integers, 10 passes | 0.0932 ms | 0.1225 ms | 1.31x |
 | Create and read 100K temporary class instances with default parameters | 0.0726 ms | 0.0939 ms | 1.29x |
@@ -119,7 +120,6 @@ Runtime performance:
 | Sum 1K values in a loop, awaiting each value | 0.0430 ms | 0.0491 ms | 1.14x |
 | BigInt add/subtract loop, 100K iterations | 0.440 ms | 0.494 ms | 1.12x |
 | 100K numeric writes to a four-element mapped array | 0.0378 ms | 0.0419 ms | 1.11x |
-| Create a Map, insert and read 10K entries, then delete half | 0.5918 ms | 0.6532 ms | 1.10x |
 | Sum eight weighted boolean fields on 100K retained class instances | 0.714 ms | 0.778 ms | 1.09x |
 | Reduce 100K number/string/undefined values with a default parameter | 0.596 ms | 0.640 ms | 1.08x |
 | Mixed numeric strings, 1M conversions | 28.60 ms | 30.37 ms | 1.06x |
@@ -274,6 +274,7 @@ Runtime performance:
 | Numeric class property increments, 2M updates | 1.418 ms | 1.415 ms |
 | Update typed fields and sum through a helper, 2M iterations | 1.42 ms | 1.39 ms |
 | Parse 1,000 three-field records 20 times, without a reviver | 2.77 ms | 7.14 ms, 10.36 ms |
+| Create a Map, insert and read 10K entries, then delete half | 0.4654 ms | 0.2748 ms |
 | map reading `source[(index + 1) & 8191]` and sum, 10 passes over 10K integers from 0-255 | 0.1726 ms | 0.1743 ms |
 | Search a map result and sum its 10K integers, 10 passes | 0.0932 ms | 0.1194 ms, 0.1996 ms |
 | Create and read 100K temporary class instances with default parameters | 0.0726 ms | 0.313 ms |
@@ -283,7 +284,6 @@ Runtime performance:
 | Sum 1K values in a loop, awaiting each value | 0.0430 ms | 0.0248 ms |
 | BigInt add/subtract loop, 100K iterations | 0.440 ms | 0.435 ms |
 | 100K numeric writes to a four-element mapped array | 0.0378 ms | 0.0377 ms |
-| Create a Map, insert and read 10K entries, then delete half | 0.5918 ms | 0.3079 ms |
 | Sum eight weighted boolean fields on 100K retained class instances | 0.714 ms | 0.512 ms, 0.584 ms |
 | Parse, filter, group, sort and serialize 1K records, 10 passes | 3.63 ms | 4.07 ms |
 | Create/read a two-field object in a 100K-iteration loop, with conditional-key deletion elsewhere | 0.0679 ms | 0.0704 ms |
