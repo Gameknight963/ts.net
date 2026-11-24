@@ -23,6 +23,7 @@ static class Program
             Func<double> work = args[1] == "reference" ? args[2] switch {
                 "objects" => References.Objects,
                 "escapingobjects" => References.EscapingObjects,
+                "classstringwrites" => References.ClassStringWrites,
                 "constructors" => References.Constructors,
                 "closures" => References.Closures,
                 "callbackcalls" => References.CallbackCalls,

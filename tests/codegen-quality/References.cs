@@ -36,6 +36,26 @@ static class References
         return sum;
     }
 
+    static class StoredClassPoints
+    {
+        internal static readonly Point[] Values = Create();
+        static Point[] Create()
+        {
+            var points = new Point[100000];
+            for (int i = 0; i < points.Length; i++) points[i] = new Point(i);
+            return points;
+        }
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double ClassStringWrites()
+    {
+        var points = StoredClassPoints.Values;
+        for (int i = 0; i < points.Length; i++) points[i].Name = "changed";
+        double sum = 0;
+        for (int i = 0; i < points.Length; i++) sum += points[i].Name.Length;
+        return sum;
+    }
+
     sealed class NumberPoint(double value) {internal double Value = value;}
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static double Constructors()

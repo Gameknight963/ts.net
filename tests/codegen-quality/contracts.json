@@ -4,6 +4,7 @@
   "cases": [
     { "name": "objects", "result": 5000450000, "batch": 20, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "escapingobjects", "result": 5000450000, "batch": 5, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
+    { "name": "classstringwrites", "result": 700000, "batch": 20, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "constructors", "result": 4999950000, "batch": 5, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "closures", "result": 4999950000, "batch": 25, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "callbackcalls", "result": 4999950000, "batch": 20, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
