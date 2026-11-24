@@ -2,11 +2,12 @@ namespace Tsnet.Compiler;
 using static Tsnet.Compiler.CompilerFunctions;
 
 internal sealed record RecordArrayLoopPlan(int Source, int Counter, int Owner, int AliasValue,
-    List<(int Entry, int Member)> Reads, (int Name, int Function)? MethodGuard, int WriteReceiver = 0);
+    List<(int Entry, int Member)> Reads, (int Name, int Function)? MethodGuard, int WriteReceiver = 0, int Write = 0);
 
 internal sealed partial class IlBackend
 {
     internal readonly Dictionary<int, (int Buffer, int Counter, int Owner, int Member, int Element)> record_array_fields = [];
+    internal readonly Dictionary<int, (int Element, int Token, TypeKind Kind)> record_array_writes = [];
     internal readonly Dictionary<(int Type, int Low, int High), int> class_array_element_guards = [];
     internal int class_array_storage_ref, class_array_fields_ref;
     internal (int Loop, int Buffer, int Counter, int Element, int Guard, int Failure)? record_array_iteration;
@@ -178,7 +179,6 @@ internal static partial class CompilerFunctions
                 get_type(get_node(node.right, c).type, c).kind == TypeKind.Number && Pure(node.left) && Pure(node.right);
         }
         // The same own-data-field proof used for reads also rules out setters.
-        // Keep the ordinary assignment emitter; only its array lookup changes.
         if (write) {
             if (!Pure(assignment.left) || !il_numeric_class_eligible(owner, c, b) ||
                 get_node(total.left, c).type != owner) return false;
@@ -187,7 +187,8 @@ internal static partial class CompilerFunctions
         }
         if (!Pure(assignment.right) || reads.Count == 0 || write && methodGuard != null ||
             aliasValue != 0 && get_node(aliasValue, c).type != owner) return false;
-        plan = new(source.symbol, counter, owner, aliasValue, reads, methodGuard, write ? total.left : 0);
+        plan = new(source.symbol, counter, owner, aliasValue, reads, methodGuard,
+            write ? total.left : 0, write ? expression.left : 0);
         return true;
     }
 
@@ -237,10 +238,18 @@ internal static partial class CompilerFunctions
         foreach (var read in reads) b.record_array_fields[read.Entry] = (buffer, counter, owner, read.Member, element);
         if (aliasValue != 0) b.record_array_fields[aliasValue] = (buffer, counter, owner, 0, element);
         if (plan.WriteReceiver != 0) b.record_array_fields[plan.WriteReceiver] = (buffer, counter, owner, 0, element);
+        if (plan.Write != 0) {
+            int member = reads[0].Member, index = b.numeric_class_members[owner].IndexOf(member);
+            // Pure RHS values are defined: literals, counters, guarded state-3
+            // fields and primitive operations. Null strings remain defined.
+            // The own writable target therefore stays in state 3 after storing.
+            b.record_array_writes[plan.Write] = (element, b.class_field_token(owner, index), get_type(get_field(member, c).type, c).kind);
+        }
         il_loop_code(entry, result, counter, bound, c, b);
         foreach (var read in reads) b.record_array_fields.Remove(read.Entry);
         if (aliasValue != 0) b.record_array_fields.Remove(aliasValue);
         if (plan.WriteReceiver != 0) b.record_array_fields.Remove(plan.WriteReceiver);
+        if (plan.Write != 0) b.record_array_writes.Remove(plan.Write);
         b.record_array_iteration = null;
         b.raw_slots.at_mut(counter) = saved; b.nonnegative_ints.at_mut(counter) = nonnegative;
         b.emit(0x38, done);

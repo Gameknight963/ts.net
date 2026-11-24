@@ -88,7 +88,7 @@ internal static partial class CompilerFunctions
     }
 
     // Raw construction only stores the established, effect-free initializer.
-    // Later writes use the existing runtime property-state/materialization path.
+    // Later writes to deferred defaults retain the runtime property-state path.
     static void il_store_class_field(int type, int index, int value, Compiler c, IlBackend b)
     {
         var storage = b.class_field_storage[type][index];

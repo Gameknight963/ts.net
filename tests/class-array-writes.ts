@@ -19,6 +19,18 @@ function flags(items: Item[]): void {
         item.enabled = true;
     }
 }
+function clearFlags(items: Item[]): void {
+    for (let i = 0; i < items.length; i++) items[i].enabled = false;
+}
+function nonfinite(items: Item[]): void {
+    for (let i = 0; i < items.length; i++) items[i].count = i / 0;
+}
+function negativeZero(items: Item[]): void {
+    for (let i = 0; i < items.length; i++) items[i].count = i * -0;
+}
+function conditional(items: Item[]): void {
+    for (let i = 0; i < items.length; i++) items[i].name = items[i].enabled ? items[i].other : 'disabled';
+}
 function copies(items: Item[]): void {
     for (let i = 0; i < items.length; i++) items[i].name = items[i].name;
 }
@@ -50,6 +62,17 @@ transferred[1].other = null as any;
 transferred[2].other = undefined as any;
 transfer(transferred);
 console.log('nullable RHS', transferred[1].name === null, transferred[2].name === undefined);
+const special = [new Item(), new Item(), new Item()];
+nonfinite(special);
+console.log('nonfinite', Number.isNaN(special[0].count), special[1].count === Infinity);
+negativeZero(special);
+console.log('negative zero', Object.is(special[0].count, -0), Object.is(special[1].count, -0));
+flags(special); clearFlags(special); conditional(special);
+console.log('false', special[0].enabled === false, special[0].name, Object.hasOwn(special[0], 'enabled'));
+special[1].enabled = true;
+special[1].other = null as any;
+conditional(special);
+console.log('conditional null', special[1].name === null);
 
 // Write plans cannot be consumed as read-only column storage plans.
 function localWrites(): number {

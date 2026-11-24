@@ -204,6 +204,7 @@ Runtime performance:
 | Read `arguments[0]`, 100K reads | 0.176 ms | 0.0949 ms | 0.54x |
 | Construct and run a chain of 10K handlers | 0.592 ms | 0.308 ms | 0.52x |
 | ReadableStream tee, drain both branches of 1K numbers | 5.41 ms | 2.69 ms | 0.50x |
+| Assign a string field on 100K prebuilt class instances and sum its length | 0.410 ms | 0.200 ms | 0.49x |
 | Pipe 1K numbers from a ReadableStream to a WritableStream | 2.06 ms | 0.998 ms | 0.48x |
 | Sum 1K values with an await in try and an increment in finally each iteration | 0.0994 ms | 0.0477 ms | 0.48x |
 | Serialize 1,000 three-field records 20 times, without a replacer | 2.063 ms | 0.988 ms | 0.48x |
@@ -215,7 +216,6 @@ Runtime performance:
 | Uint8Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0721 ms | 0.0312 ms | 0.43x |
 | from, 20 copies of 10K packed numbers | 0.427 ms | 0.173 ms | 0.41x |
 | `toReversed` on a map result, 20 copies of 10K integers from 0-9999 | 0.6054 ms | 0.2493 ms | 0.41x |
-| Assign a string field on 100K prebuilt class instances and sum its length | 0.510 ms | 0.203 ms | 0.40x |
 | Numeric string index and comparison, 1M reads | 4.86 ms | 1.93 ms | 0.40x |
 | Class getter returning `this.base * 2 + 1`, 100K reads | 0.0682 ms | 0.0274 ms | 0.40x |
 | Class numeric getter, 100K reads | 0.0702 ms | 0.0274 ms | 0.39x |
@@ -322,6 +322,7 @@ Runtime performance:
 | Read and sum 200K numeric array elements through a helper | 0.140 ms | 0.141 ms |
 | Call a zero-argument void class method through a helper, 100K calls | 0.0711 ms | 0.0711 ms |
 | Construct and run a chain of 10K handlers | 0.592 ms | 0.637 ms |
+| Assign a string field on 100K prebuilt class instances and sum its length | 0.410 ms | 0.142 ms |
 | Sum 1K values with an await in try and an increment in finally each iteration | 0.0994 ms | 0.0266 ms |
 | Serialize 1,000 three-field records 20 times, without a replacer | 2.063 ms | 2.762 ms |
 | Sum a numeric field through a method on 100K retained class instances | 0.1944 ms | 0.0716 ms |
@@ -329,7 +330,6 @@ Runtime performance:
 | Uint8Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0721 ms | 0.0719 ms |
 | from, 20 copies of 10K packed numbers | 0.427 ms | 1.11 ms |
 | `toReversed` on a map result, 20 copies of 10K integers from 0-9999 | 0.6054 ms | 0.4299 ms |
-| Assign a string field on 100K prebuilt class instances and sum its length | 0.510 ms | 0.148 ms |
 | Read and sum one numeric element 100K times through a mixed-array helper | 0.0698 ms | 0.0675 ms |
 | Call `slice(5)` by name on an `any` six-character string, 100K calls | 0.0702 ms | 0.389 ms, 0.0698 ms |
 | Reduce 10K number/string values to a numeric sum, 20 passes | 0.526 ms | 0.184 ms |

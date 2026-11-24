@@ -441,6 +441,16 @@ internal static partial class CompilerFunctions
                 else { b.box(value_type, c); b.call(il_direct_index(n.left, c, b) ? RuntimeMember.ArrayIndexSetAt : RuntimeMember.IndexSet); }
             }
         }
+        else if (b.record_array_writes.TryGetValue(entry, out var guardedWrite))
+        {
+            // The loop proved this physical field is own, writable and defined.
+            // Keep the original RHS conversion above; only replace the store.
+            b.emit(0xfe0c, guardedWrite.Element); b.emit(0xfe0c, value);
+            if (guardedWrite.Kind == TypeKind.Number) b.call(RuntimeMember.NumberValue);
+            else if (guardedWrite.Kind == TypeKind.Boolean) b.call(RuntimeMember.BooleanValue);
+            else b.box(value_type, c);
+            b.emit(0x7d, guardedWrite.Token);
+        }
         else if (scalar.slot >= 0)
         {
             b.emit(0xfe0c, value); b.convert(value_type, scalar.type, c); b.emit(0xfe0e, scalar.slot);
