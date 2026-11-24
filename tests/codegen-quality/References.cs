@@ -23,6 +23,19 @@ static class References
         return sum;
     }
 
+    static List<Point> retainedPoints = [];
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double EscapingObjects()
+    {
+        var points = new List<Point>(100000);
+        for (int i = 0; i < 100000; i++) points.Add(new Point(i));
+        retainedPoints = points;
+        double sum = 0;
+        for (int i = 0; i < points.Count; i++)
+            sum += points[i].Value + points[i].Name.Length + (points[i].Enabled ? 1 : 0);
+        return sum;
+    }
+
     sealed class NumberPoint(double value) {internal double Value = value;}
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static double Constructors()

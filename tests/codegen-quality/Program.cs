@@ -22,6 +22,7 @@ static class Program
             if (batch < 1) throw new ArgumentException("Batch must be positive");
             Func<double> work = args[1] == "reference" ? args[2] switch {
                 "objects" => References.Objects,
+                "escapingobjects" => References.EscapingObjects,
                 "constructors" => References.Constructors,
                 "closures" => References.Closures,
                 "callbackcalls" => References.CallbackCalls,
