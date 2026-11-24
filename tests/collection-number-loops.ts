@@ -276,6 +276,23 @@ console.log('capacity override', setCalls, Array.from(overridden).join(';'));
 console.log('unreserved shapes', Array.from(constantKey(4)).join(';'), Array.from(multipleSets(2)).join(';'),
     Array.from(steppedKeys(5)).join(';'), Array.from(changedCounter(5)).join(';'));
 
+for (const count of [4, 5, 1024, 1025, 2048]) {
+    const target = createMap(count);
+    const snapshot = Array.from(target);
+    const cursor = target.entries();
+    fillMap(target, count);
+    target.delete(0);
+    fillMap(target, count);
+    const keys = Array.from(target.keys());
+    console.log('insert and update boundaries', count, target.size, target.get(count - 1), snapshot[0][1],
+        cursor.next().value![0], keys[0], keys[keys.length - 1]);
+}
+const clearedInsertion = createMap(5);
+const clearedCursor = clearedInsertion.entries();
+clearedInsertion.clear();
+fillMap(clearedInsertion, 5);
+console.log('cleared insertion order', Array.from(clearedCursor).join(';'));
+
 export function nullableWrite(input: Map<number, number>, key: number, value: number): void {
     const map = input;
     for (let i = 0; i < 1; i++) map.set(key, value);

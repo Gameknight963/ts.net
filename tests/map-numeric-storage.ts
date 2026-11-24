@@ -47,3 +47,17 @@ const optional = new Map<number, number | undefined>(); optional.set(1, 2);
 let absent: number | undefined;
 optional.set(1, absent); console.log('optional', optional.has(1), optional.get(1));
 optional.set(1, 3); console.log('optional numeric', optional.get(1));
+
+for (const keep of [5, 513]) {
+    const total = keep * 2 + 65;
+    const compacted = new Map<number, number>();
+    for (let i = 0; i < total; i++) compacted.set(i, i + 1);
+    const cursor = compacted.entries();
+    cursor.next();
+    for (let i = 0; i < total - keep; i++) compacted.delete(i);
+    for (let i = 0; i < 1100; i++) compacted.set(total + i, -i);
+    let checksum = 0, count = 0;
+    for (const [key, value] of cursor) {checksum += key + value; count++;}
+    console.log('append after compaction', keep, compacted.size, count, checksum,
+        compacted.get(total - 1), compacted.get(total + 1099));
+}
