@@ -88,13 +88,95 @@ internal sealed class NumberCollectionEntry(double key, double value) : Collecti
     internal void SetNumber(double value) { Number = value; UseNumberPayload(); }
 }
 
+// Numeric pairs stay inline until an object observer needs the existing boxed
+// representation. Slot references never survive a callback or storage growth.
+internal struct CollectionSlot
+{
+    static readonly CollectionEntry Removed = new(null, null) {Active = false};
+    readonly double numberKey;
+    double number;
+    // null: raw Map pair; boxed double: Set's existing key box;
+    // CollectionEntry: general data or an already observed numeric pair.
+    object storage;
+    internal CollectionSlot(double key, double value) {numberKey = key == 0 ? 0d : key; number = value; storage = null;}
+    internal CollectionSlot(CollectionEntry entry) {numberKey = number = 0; storage = entry;}
+    internal CollectionSlot(double key, object boxedSetKey)
+    {
+        System.Diagnostics.Debug.Assert(boxedSetKey is double);
+        numberKey = number = key == 0 ? 0d : key;
+        storage = boxedSetKey;
+    }
+    internal readonly bool Active
+    {
+        get {object current = storage; return current == null || current is double || ((CollectionEntry)current).Active;}
+    }
+    internal CollectionEntry Materialize()
+    {
+        object current = storage;
+        if (current == null) {
+            var entry = new NumberCollectionEntry(numberKey, number);
+            storage = entry; return entry;
+        }
+        if (current is double) {
+            var entry = new CollectionEntry(current, current);
+            storage = entry; return entry;
+        }
+        return (CollectionEntry)current;
+    }
+    internal void ReadSnapshot(out object key, out object value)
+    {
+        if (storage is double) {key = value = storage; return;}
+        var entry = Materialize();
+        key = entry.Key; value = entry.Value;
+    }
+    internal readonly double? ReadNumberValue()
+    {
+        object current = storage;
+        return current == null || current is double ? number : ((CollectionEntry)current).ReadNumberValue();
+    }
+    internal void SetNumber(double value)
+    {
+        if (storage == null) {number = value; return;}
+        var entry = Materialize();
+        if (entry is NumberCollectionEntry numeric) numeric.SetNumber(value);
+        else entry.Value = value;
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal readonly bool TryReadNumberKey(out double key)
+    {
+        object current = storage;
+        if (current == null || current is double) {key = numberKey; return true;}
+        var entry = (CollectionEntry)current;
+        if (entry.Active) return entry.TryReadNumberKey(out key);
+        key = 0; return false;
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal readonly bool TryReadNumbers(out double key, out double value)
+    {
+        object current = storage;
+        if (current == null || current is double) {key = numberKey; value = number; return true;}
+        var entry = (CollectionEntry)current;
+        if (entry.Active && entry.TryReadNumbers(out key, out value)) return true;
+        key = value = 0; return false;
+    }
+    internal void Remove()
+    {
+        object current = storage;
+        if (current != null && current is not double) {
+            var entry = (CollectionEntry)current;
+            if (entry.Active) entry.Remove();
+        }
+        storage = Removed; number = 0;
+    }
+}
+
 public sealed class JsKeyedCollection : JsDescriptorObject
 {
     static readonly object NullKey = new();
     internal readonly bool IsSet;
-    internal List<CollectionEntry> Entries = new();
+    internal CollectionSlots Entries = new();
     Dictionary<object, int> index = new(CollectionKeyComparer.Instance);
-    Dictionary<double, CollectionEntry> numberIndex;
+    Dictionary<double, int> numberIndex;
     readonly List<WeakReference<JsCollectionIterator>> iterators = new();
     int pruneAt = 64;
     internal JsKeyedCollection(bool set) { IsSet = set; }
@@ -103,26 +185,36 @@ public sealed class JsKeyedCollection : JsDescriptorObject
     static object Key(object value) => value ?? NullKey;
     internal bool Contains(object key) => key is double number ? ContainsNumber(number) : index.ContainsKey(Key(key));
     internal bool ContainsNumber(double key) => numberIndex != null && numberIndex.ContainsKey(key);
-    internal object Read(object key) => key is double number ? ReadNumber(number) : index.TryGetValue(Key(key), out int slot) ? Entries[slot].Value : Js.Undefined;
-    internal object ReadNumber(double key) => numberIndex != null && numberIndex.TryGetValue(key, out var entry) ? entry.Value : Js.Undefined;
-    internal double? ReadNumberValue(double key) => numberIndex != null && numberIndex.TryGetValue(key, out var entry)
-        ? entry.ReadNumberValue() : Js.Cast<double?>(Js.Undefined, "Collection result violates number type");
+    internal object Read(object key) => key is double number ? ReadNumber(number) : index.TryGetValue(Key(key), out int slot)
+        ? Entries[slot].Materialize().Value : Js.Undefined;
+    internal object ReadNumber(double key) => numberIndex != null && numberIndex.TryGetValue(key, out int slot)
+        ? Entries[slot].Materialize().Value : Js.Undefined;
+    internal double? ReadNumberValue(double key) => numberIndex != null && numberIndex.TryGetValue(key, out int slot)
+        ? Entries[slot].ReadNumberValue() : Js.Cast<double?>(Js.Undefined, "Collection result violates number type");
+    void ReserveEntry()
+    {
+        Entries.Reserve();
+    }
     internal void Write(object key, object value)
     {
         if (key is double number) { WriteNumber(number, value, key); return; }
         object lookup = Key(key);
-        if (index.TryGetValue(lookup, out int slot)) { if (!IsSet) Entries[slot].Value = value; return; }
+        if (index.TryGetValue(lookup, out int slot)) { if (!IsSet) Entries[slot].Materialize().Value = value; return; }
+        var entry = new CollectionSlot(new CollectionEntry(key, IsSet ? key : value));
+        ReserveEntry();
         index.Add(lookup, Entries.Count);
-        Entries.Add(new CollectionEntry(key, IsSet ? key : value));
+        Entries.AddReserved(entry);
     }
     internal void WriteNumber(double key, object value, object boxedKey = null)
     {
         var numbers = numberIndex ??= new();
-        if (numbers.TryGetValue(key, out var existing)) { if (!IsSet) existing.Value = value; return; }
+        if (numbers.TryGetValue(key, out int slot)) { if (!IsSet) Entries[slot].Materialize().Value = value; return; }
+        // Reuse boxes already supplied by the general calling convention.
         object boxed = key == 0 ? 0d : boxedKey ?? key;
-        var entry = new CollectionEntry(boxed, IsSet ? boxed : value);
-        numbers.Add(key, entry);
-        Entries.Add(entry);
+        var entry = IsSet ? new CollectionSlot(key, boxed) : new CollectionSlot(new CollectionEntry(boxed, value));
+        ReserveEntry();
+        numbers.Add(key, Entries.Count);
+        Entries.AddReserved(entry);
     }
     // Map.set's numeric entry point can retain the value without first boxing it.
     internal void WriteMapNumbers(double key, double? value)
@@ -130,15 +222,15 @@ public sealed class JsKeyedCollection : JsDescriptorObject
         if (!value.HasValue) { WriteNumber(key, Js.Undefined); return; }
         double number = value.GetValueOrDefault();
         var numbers = numberIndex ??= new();
-        if (numbers.TryGetValue(key, out var existing))
+        if (numbers.TryGetValue(key, out int slot))
         {
-            if (existing is NumberCollectionEntry numeric) numeric.SetNumber(number);
-            else existing.Value = number;
+            Entries[slot].SetNumber(number);
             return;
         }
-        var entry = new NumberCollectionEntry(key, number);
-        numbers.Add(key, entry);
-        Entries.Add(entry);
+        var entry = new CollectionSlot(key, number);
+        ReserveEntry();
+        numbers.Add(key, Entries.Count);
+        Entries.AddReserved(entry);
     }
     internal bool Remove(object key)
     {
@@ -148,12 +240,12 @@ public sealed class JsKeyedCollection : JsDescriptorObject
     }
     internal bool RemoveNumber(double key)
     {
-        if (numberIndex == null || !numberIndex.Remove(key, out var entry)) return false;
-        entry.Remove(); Compact(); return true;
+        if (numberIndex == null || !numberIndex.Remove(key, out int slot)) return false;
+        Entries[slot].Remove(); Compact(); return true;
     }
     internal void ClearEntries()
     {
-        foreach (var entry in Entries) entry.Remove();
+        for (int i = 0; i < Entries.Count; i++) Entries[i].Remove();
         index.Clear(); numberIndex?.Clear(); Compact();
     }
     internal void Register(JsCollectionIterator iterator)
@@ -168,18 +260,23 @@ public sealed class JsKeyedCollection : JsDescriptorObject
     void Compact()
     {
         if (Entries.Count <= (long)Size * 2 + 64) return;
+        CompactEntries();
+    }
+    // Keep the captured cursor-remapping state off ordinary deletion paths.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void CompactEntries()
+    {
         var positions = new int[Entries.Count + 1];
-        var live = new List<CollectionEntry>(Size);
+        var live = new CollectionSlots(Size);
         var lookup = new Dictionary<object, int>(index.Count, CollectionKeyComparer.Instance);
-        var numbers = numberIndex == null ? null : new Dictionary<double, CollectionEntry>(numberIndex.Count);
+        var numbers = numberIndex == null ? null : new Dictionary<double, int>(numberIndex.Count);
         for (int i = 0; i < Entries.Count; i++)
         {
             positions[i] = live.Count;
             var entry = Entries[i];
             if (!entry.Active) continue;
-            if (entry is NumberCollectionEntry numeric) numbers.Add(numeric.NumberKey, entry);
-            else if (entry.Key is double number) numbers.Add(number, entry);
-            else lookup.Add(Key(entry.Key), live.Count);
+            if (entry.TryReadNumberKey(out double number)) numbers.Add(number, live.Count);
+            else lookup.Add(Key(entry.Materialize().Key), live.Count);
             live.Add(entry);
         }
         positions[Entries.Count] = live.Count;
@@ -212,9 +309,9 @@ public sealed class JsCollectionIterator : JsDescriptorObject
         if (Owner == null) return false;
         while (Position < Owner.Entries.Count)
         {
-            var entry = Owner.Entries[Position++];
-            if (!entry.Active) continue;
-            key = entry.Key; value = entry.Value; cached = true; return true;
+            ref var slot = ref Owner.Entries[Position++];
+            if (!slot.Active) continue;
+            slot.ReadSnapshot(out key, out value); cached = true; return true;
         }
         Finish(); return false;
     }
@@ -225,14 +322,19 @@ public sealed class JsCollectionIterator : JsDescriptorObject
     }
     // forEach owns this cursor and never caches an iterator result. Keep its
     // registered position so deletion and compaction still adjust the next slot.
-    internal bool TakeEntry(out CollectionEntry entry)
+    internal bool TakeEntry(out CollectionSlot entry)
     {
         while (Owner != null && Position < Owner.Entries.Count)
         {
-            entry = Owner.Entries[Position++];
-            if (entry.Active) return true;
+            ref var slot = ref Owner.Entries[Position++];
+            if (slot.Active) {
+                // Map observations cache mutable values in the actual slot.
+                // A numeric Set already holds its complete immutable box.
+                if (!Owner.IsSet) slot.Materialize();
+                entry = slot; return true;
+            }
         }
-        entry = null; Finish(); return false;
+        entry = default; Finish(); return false;
     }
     internal object TakeValue()
     {

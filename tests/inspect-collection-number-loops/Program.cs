@@ -48,6 +48,19 @@ try {
     var map = (TsObject)create(4);
     if (lookup(map, 4) != 10 || lookup(Js.GetUndefined(), 0) != 0)
         throw new Exception("Native lookup or empty receiver behavior changed");
+    {
+        var view = Js.GetCollectionNumberView(map);
+        if (view.Length != 4 || !view.TryRead(3, out double value, out double key) || value != 4 || key != 3)
+            throw new Exception("Numeric collection view returned the wrong slot");
+        foreach (int index in new[] {-1, 4}) {
+            bool rejected = false;
+            try {view.TryRead(index, out _, out _);} catch (IndexOutOfRangeException) {rejected = true;}
+            if (!rejected) throw new Exception("Numeric view exposed unused storage");
+            rejected = false;
+            try {view.TryReadKey(index, out _);} catch (IndexOutOfRangeException) {rejected = true;}
+            if (!rejected) throw new Exception("Numeric key view exposed unused storage");
+        }
+    }
     for (int kind = 0; kind < 4; kind++)
         if (!Js.GuardCollectionNumberMethod(map, kind)) throw new Exception("Native data method was rejected");
     map.Set("get", null!);

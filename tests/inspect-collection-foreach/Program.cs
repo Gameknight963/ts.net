@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 
 try {
@@ -79,4 +80,53 @@ try {
     Js.CallMethod(mixedSet.Get("delete"), mixedSet, new object[] {"text"});
     if (checkSet(mixedSet) != 8) throw new Exception("Deleted Set key did not resume ordinary traversal");
     Console.WriteLine("PASS Set key conversion and prefix publication");
+    CollectionCallbackLifetime.Check();
 } catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+
+static class CollectionCallbackLifetime
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static (TsObject Source, WeakReference Marker) Mixed(bool set)
+    {
+        var source = (TsObject)Js.Construct0(Js.BuiltinNamespaceById(set ? 2 : 1));
+        object marker = new object();
+        Js.CallMethod(source.Get(set ? "add" : "set"), source, set ? new[] {marker} : new[] {marker, marker});
+        for (int i = 0; i < 3; i++)
+            Js.CallMethod(source.Get(set ? "add" : "set"), source,
+                set ? new object[] {(double)i} : new object[] {(double)i, (double)i});
+        return (source, new WeakReference(marker));
+    }
+    internal static void Check()
+    {
+        foreach (bool set in new[] {false, true}) {
+            var (source, marker) = Mixed(set);
+            var callback = new Observe(source, marker);
+            Js.CallMethod(source.Get("forEach"), source, new object[] {callback});
+            if (callback.Count != 3 || callback.Alive)
+                throw new Exception("Collection callback retained a deleted object during later numeric callbacks");
+        }
+        Console.WriteLine("PASS deleted callback objects are collected during later numeric callbacks");
+    }
+    sealed class Observe(TsObject source, WeakReference marker)
+        : JsFunction((FunctionBody)(static _ => null!), null!, "observe", 2)
+    {
+        internal int Count;
+        internal bool Alive;
+        public override bool SupportsArrayNumber() => true;
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override object InvokeWithReceiver(object receiver, object[] arguments)
+        {
+            Js.CallMethod(source.Get("delete"), source, new[] {arguments[0]});
+            return Js.GetUndefined();
+        }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override object InvokeArrayNumber(object receiver, double first, double second, object owner)
+        {
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            Alive |= marker.IsAlive;
+            Count++;
+            return Js.GetUndefined();
+        }
+    }
+}

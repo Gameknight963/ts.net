@@ -54,11 +54,11 @@ Runtime performance:
 | Local object spread, 100K two-field copies | 0.095 ms | 1.02 ms | 10.77x |
 | `Object.keys(value).length`, 100K calls | 0.095 ms | 0.953 ms | 10.05x |
 | Digital durations, 10K cached calls across four locales | 51.09 ms | 506.65 ms | 9.92x |
+| Map.forEach numeric sum, 10 passes over 10K entries | 0.0944 ms | 0.6235 ms | 6.60x |
 | Local class with number, string and boolean fields, 100K instances | 0.102 ms | 0.606 ms | 5.92x |
 | `Object.values(value)`, 100K calls and reads | 1.73 ms | 9.53 ms | 5.51x |
-| Map.forEach numeric sum, 10 passes over 10K entries | 0.1133 ms | 0.6205 ms | 5.48x |
+| Set.forEach numeric sum, 10 passes over 10K values | 0.1145 ms | 0.5976 ms | 5.22x |
 | Numeric loop, 20M iterations | 14.58 ms | 75.45 ms | 5.17x |
-| Set.forEach numeric sum, 10 passes over 10K values | 0.1203 ms | 0.5959 ms | 4.95x |
 | Computed keys, 100K objects and reads | 5.97 ms | 29.00 ms | 4.86x |
 | Parse ten JSON arrays of 1K strings, 896 characters per string | 1.624 ms | 7.520 ms | 4.63x |
 | Cached date formatter, 1K daily UTC dates in 2024, Gregorian calendar | 0.312 ms | 1.22 ms | 3.90x |
@@ -119,6 +119,7 @@ Runtime performance:
 | Sum 1K values in a loop, awaiting each value | 0.0430 ms | 0.0491 ms | 1.14x |
 | BigInt add/subtract loop, 100K iterations | 0.440 ms | 0.494 ms | 1.12x |
 | 100K numeric writes to a four-element mapped array | 0.0378 ms | 0.0419 ms | 1.11x |
+| Create a Map, insert and read 10K entries, then delete half | 0.5918 ms | 0.6532 ms | 1.10x |
 | Sum eight weighted boolean fields on 100K retained class instances | 0.714 ms | 0.778 ms | 1.09x |
 | Reduce 100K number/string/undefined values with a default parameter | 0.596 ms | 0.640 ms | 1.08x |
 | Mixed numeric strings, 1M conversions | 28.60 ms | 30.37 ms | 1.06x |
@@ -151,7 +152,6 @@ Runtime performance:
 | Assign numbers or undefined and check the type, 1M iterations | 1.02 ms | 0.919 ms | 0.90x |
 | Call a custom apply handler with an object and a one-number array, 100K calls | 0.0686 ms | 0.0620 ms | 0.90x |
 | Call a custom call handler with an object and a number, 100K calls | 0.0702 ms | 0.0634 ms | 0.90x |
-| Create a Map, insert and read 10K entries, then delete half | 0.7817 ms | 0.6986 ms | 0.89x |
 | Serialize a 1 MiB ASCII string 10 times | 6.94 ms | 6.19 ms | 0.89x |
 | Local constructor parameter property and field read, 100K instances | 0.0698 ms | 0.0617 ms | 0.88x |
 | Class method through a helper, 100K calls | 0.0703 ms | 0.0619 ms | 0.88x |
@@ -252,8 +252,8 @@ Runtime performance:
 | Construct objects with a numeric argument and sum their field, 100K instances | 0.0682 ms | 0.2729 ms |
 | map with a getter at index 1 and sum, 10 passes over 10K integers from 0-255 | 0.7382 ms | 0.5895 ms |
 | Float64Array reduce, 10 sums of 10K values | 0.0938 ms | 0.0702 ms |
-| Map.forEach numeric sum, 10 passes over 10K entries | 0.1133 ms | 0.0858 ms |
-| Set.forEach numeric sum, 10 passes over 10K values | 0.1203 ms | 0.0694 ms |
+| Map.forEach numeric sum, 10 passes over 10K entries | 0.0944 ms | 0.0854 ms |
+| Set.forEach numeric sum, 10 passes over 10K values | 0.1145 ms | 0.0699 ms |
 | Parse ten JSON arrays of 1K strings, 896 characters per string | 1.624 ms | 25.33 ms |
 | Sum `charCodeAt` over 100K ASCII characters | 0.0699 ms | 0.0695 ms |
 | Call a numeric void method on a record with 16 numeric fields through a helper, 100K calls | 0.0675 ms | 0.0675 ms |
@@ -283,6 +283,7 @@ Runtime performance:
 | Sum 1K values in a loop, awaiting each value | 0.0430 ms | 0.0248 ms |
 | BigInt add/subtract loop, 100K iterations | 0.440 ms | 0.435 ms |
 | 100K numeric writes to a four-element mapped array | 0.0378 ms | 0.0377 ms |
+| Create a Map, insert and read 10K entries, then delete half | 0.5918 ms | 0.3079 ms |
 | Sum eight weighted boolean fields on 100K retained class instances | 0.714 ms | 0.512 ms, 0.584 ms |
 | Parse, filter, group, sort and serialize 1K records, 10 passes | 3.63 ms | 4.07 ms |
 | Create/read a two-field object in a 100K-iteration loop, with conditional-key deletion elsewhere | 0.0679 ms | 0.0704 ms |
@@ -296,7 +297,6 @@ Runtime performance:
 | Write and sum a numeric property on an ordinary constructor instance, 100K iterations | 0.0715 ms | 1.83 ms, 0.0715 ms |
 | Call a custom apply handler with an object and a one-number array, 100K calls | 0.0686 ms | 0.2872 ms |
 | Call a custom call handler with an object and a number, 100K calls | 0.0702 ms | 0.0679 ms |
-| Create a Map, insert and read 10K entries, then delete half | 0.7817 ms | 0.2929 ms |
 | Object literal method through a helper, 100K calls | 0.0715 ms | 0.0710 ms |
 | `Object.keys(value)`, 100K calls and key reads | 1.281 ms | 0.942 ms |
 | Uint32Array traversal through `any`, 10 passes over 10K elements with a fixed bound | 0.0721 ms | 0.0712 ms |

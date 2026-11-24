@@ -110,8 +110,12 @@ public static partial class Js
                     copies.Add(source, target);
                     // Snapshot before recursively reading values, which may invoke getters.
                     var entries = new List<(object Key, object Value)>();
-                    foreach (var entry in collection.Entries)
-                        if (entry.Active) entries.Add((entry.Key, entry.Value));
+                    for (int i = 0; i < collection.Entries.Count; i++) {
+                        ref var slot = ref collection.Entries[i];
+                        if (!slot.Active) continue;
+                        slot.ReadSnapshot(out object key, out object item);
+                        entries.Add((key, item));
+                    }
                     foreach (var entry in entries) target.Write(Copy(entry.Key), Copy(entry.Value));
                     return target;
                 case JsArray array:

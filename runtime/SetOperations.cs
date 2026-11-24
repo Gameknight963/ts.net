@@ -32,7 +32,12 @@ public static partial class Js
     static JsKeyedCollection CopySet(JsKeyedCollection source)
     {
         var result = new JsKeyedCollection(true);
-        foreach (var entry in source.Entries) if (entry.Active) result.Write(entry.Key, entry.Key);
+        for (int i = 0; i < source.Entries.Count; i++) {
+            ref var slot = ref source.Entries[i];
+            if (!slot.Active) continue;
+            slot.ReadSnapshot(out object key, out _);
+            result.Write(key, key);
+        }
         return result;
     }
     static object SetIntersection(JsKeyedCollection source, object other)

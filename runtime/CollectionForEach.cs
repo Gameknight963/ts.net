@@ -1,6 +1,5 @@
 using System;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 
 public static partial class Js
 {
@@ -35,11 +34,20 @@ public static partial class Js
                     if (numericResult) callback.InvokeNumber2(first, second);
                     else if (arrayNumberResult) callback.InvokeArrayNumberResult(receiver, first, second, collection);
                     else callback.InvokeArrayNumber(receiver, first, second, collection);
-                } else CallMethod(callback, receiver, new[] {entry.Value, entry.Key, collection});
+                } else CallCollectionEntry(callback, receiver, collection, entry);
             }
         }
         finally {cursor.Finish();}
         return Undefined;
+    }
+
+    // End this frame before the next numeric callback. The cold JIT can keep
+    // argument-array temporaries alive even after explicit local assignments.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void CallCollectionEntry(JsFunction callback, object receiver, JsKeyedCollection collection, CollectionSlot entry)
+    {
+        entry.ReadSnapshot(out object key, out object value);
+        CallMethod(callback, receiver, new[] {value, key, collection});
     }
 
     public static bool IsCollectionForEach(object target, object receiver) =>
@@ -66,24 +74,24 @@ public static partial class Js
 // that helper returns, so no view survives a callback or compaction.
 public readonly ref struct CollectionNumberView
 {
-    readonly ReadOnlySpan<CollectionEntry> entries;
-    internal CollectionNumberView(JsKeyedCollection collection) {entries = CollectionsMarshal.AsSpan(collection.Entries);}
-    public int Length { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => entries.Length; }
+    readonly ReadOnlySpan<CollectionSlot[]> blocks;
+    readonly int length;
+    internal CollectionNumberView(JsKeyedCollection collection) {blocks = collection.Entries.Blocks; length = collection.Entries.Count;}
+    public int Length { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => length; }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryRead(int index, out double value, out double key)
     {
-        var entry = entries[index];
-        if (entry.Active && entry.TryReadNumbers(out key, out value)) return true;
-        value = key = 0;
-        return false;
+        if ((uint)index >= (uint)length) throw new IndexOutOfRangeException();
+        ref readonly var entry = ref blocks[index >> CollectionSlots.BlockShift][index & CollectionSlots.BlockMask];
+        return entry.TryReadNumbers(out key, out value);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryReadKey(int index, out double key)
     {
-        var entry = entries[index];
-        if (entry.Active) return entry.TryReadNumberKey(out key);
-        key = 0; return false;
+        if ((uint)index >= (uint)length) throw new IndexOutOfRangeException();
+        ref readonly var entry = ref blocks[index >> CollectionSlots.BlockShift][index & CollectionSlots.BlockMask];
+        return entry.TryReadNumberKey(out key);
     }
 }
