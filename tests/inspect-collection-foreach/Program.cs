@@ -17,6 +17,11 @@ try {
     if (helpers.Any(method => method.GetMethodBody()!.LocalVariables.Count(local =>
         local.LocalType == typeof(CollectionNumberView) && local.LocalType.IsByRefLike) != 1))
         throw new Exception("Expected one stack-confined collection span per numeric helper");
+    if (helpers.Any(method => method.GetMethodBody()!.LocalVariables.Count(local =>
+        local.LocalType == typeof(CollectionNumberBlock) && local.LocalType.IsByRefLike) != 1))
+        throw new Exception("Expected one stack-confined collection block per numeric helper");
+    if ((typeof(CollectionNumberView).GetMethod("GetBlock")!.GetMethodImplementationFlags() & MethodImplAttributes.NoInlining) == 0)
+        throw new Exception("Block selection must stay outside the hot traversal frame");
     var opcodes = typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static)
         .Where(field => field.FieldType == typeof(OpCode)).Select(field => (OpCode)field.GetValue(null)!)
         .ToDictionary(code => unchecked((ushort)code.Value));
@@ -38,7 +43,7 @@ try {
                 _ => 4
             };
         }
-        if (unsigned != 1 || signed != 0) throw new Exception("Expected unsigned internal collection loop bounds");
+        if (unsigned != 2 || signed != 0) throw new Exception("Expected unsigned block and element loop bounds");
     }
     var create = methods.Single(m => m.Name.StartsWith("createNumericMap_f", StringComparison.Ordinal))
         .CreateDelegate<Func<double?, object>>();
@@ -60,6 +65,21 @@ try {
     }
     object moving = create(10000);
     object movingSet = createSet(10000);
+    var sparseKeys = (TsObject)createSet(4);
+    Js.CallMethod(sparseKeys.Get("delete"), sparseKeys, new object[] {1d});
+    {
+        var view = Js.GetCollectionNumberView(sparseKeys);
+        var block = view.GetBlock(0);
+        if (block.TryReadKey(1, out _) || !block.TryReadKey(2, out double key) || key != 2)
+            throw new Exception("Numeric Set view ignored a deletion hole");
+    }
+    Js.CallMethod(sparseKeys.Get("add"), sparseKeys, new object[] {1d});
+    {
+        var view = Js.GetCollectionNumberView(sparseKeys);
+        var block = view.GetBlock(0);
+        if (block.TryReadKey(1, out _) || !block.TryReadKey(4, out double key) || key != 1)
+            throw new Exception("Numeric Set reinsertion reused a deleted position");
+    }
     using var stop = new ManualResetEventSlim();
     using var collected = new ManualResetEventSlim();
     var collector = new Thread(() => {
@@ -79,6 +99,18 @@ try {
     Console.WriteLine("PASS collection span during compacting GC");
     var check = methods.Single(method => method.Name.StartsWith("visitNumericMapChecked_f", StringComparison.Ordinal))
         .CreateDelegate<Func<object, double?>>();
+    foreach (int index in new[] {1023, 1024, 1025}) {
+        var boundary = (TsObject)create(2049);
+        Js.CallMethod(boundary.Get("set"), boundary, new object[] {(double)index, "text"});
+        if (check(boundary) != (double)index * index)
+            throw new Exception($"Wrong global fallback prefix at collection index {index}");
+    }
+    var boundarySet = (TsObject)createSet(1024);
+    Js.CallMethod(boundarySet.Get("add"), boundarySet, new object[] {"text"});
+    Js.CallMethod(boundarySet.Get("add"), boundarySet, new object[] {1024d});
+    if (checkSet(boundarySet) != 1024d * 1023)
+        throw new Exception("Set fallback lost the completed first block");
+    Console.WriteLine("PASS global fallback prefixes across block boundaries");
     var mixed = (TsObject)create(4);
     Js.CallMethod(mixed.Get("set"), mixed, new object[] {2d, "text"});
     if (check(mixed) != 4) throw new Exception("Mixed entry did not preserve the numeric prefix on error");

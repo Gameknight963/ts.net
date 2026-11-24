@@ -110,6 +110,7 @@ internal struct CollectionSlot
     {
         get {object current = storage; return current == null || current is double || ((CollectionEntry)current).Active;}
     }
+    internal readonly double KnownNumberKey => numberKey;
     internal CollectionEntry Materialize()
     {
         object current = storage;
@@ -182,6 +183,7 @@ public sealed class JsKeyedCollection : JsDescriptorObject
     internal JsKeyedCollection(bool set) { IsSet = set; }
     internal override TsObject PropertyPrototype => TryExplicitPrototype(out var prototype) ? prototype : Js.KeyedCollectionPrototype(IsSet);
     internal int Size => index.Count + (numberIndex?.Count ?? 0);
+    internal bool HasOnlyLiveNumberKeys => index.Count == 0 && (numberIndex?.Count ?? 0) == Entries.Count;
     static object Key(object value) => value ?? NullKey;
     internal bool Contains(object key) => key is double number ? ContainsNumber(number) : index.ContainsKey(Key(key));
     internal bool ContainsNumber(double key) => numberIndex != null && numberIndex.ContainsKey(key);

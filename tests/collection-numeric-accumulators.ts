@@ -57,6 +57,19 @@ const sparseSet = new Set<number>();
 for (let i = 0; i < 100; i++) sparseSet.add(i);
 sparseSet.delete(4);
 console.log('inactive-set', setTotal(sparseSet));
+sparseSet.add(4);
+console.log('reinserted numeric set', setTotal(sparseSet));
+console.log('copied numeric set', setTotal(new Set(sparseSet)), setTotal(sparseSet.union(new Set([100]))));
+console.log('cloned numeric set', setTotal(structuredClone(sparseSet)));
+for (const count of [3, 1025]) {
+    const clearedSet = new Set<number>();
+    for (let i = 0; i < count; i++) clearedSet.add(i);
+    clearedSet.clear(); clearedSet.add(7); clearedSet.add(8);
+    console.log('cleared numeric set', count, setTotal(clearedSet));
+}
+const mixedToNumeric = new Set<any>([1, 'text', 3]);
+mixedToNumeric.delete('text');
+console.log('removed mixed key', setTotal(mixedToNumeric));
 function countSet(input: Set<any>): number {
     let count = 0;
     input.forEach(() => {count++;});

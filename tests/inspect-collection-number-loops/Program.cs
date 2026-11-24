@@ -96,6 +96,22 @@ try {
             if (!rejected) throw new Exception("Numeric key view exposed unused storage");
         }
     }
+    {
+        var view = Js.GetCollectionNumberView(create(5));
+        var block = view.GetBlock(3);
+        if (block.Length != 2 || !block.TryRead(1, out double value, out double key) || value != 5 || key != 4)
+            throw new Exception("Collection block did not clip unused storage");
+        foreach (int index in new[] {-1, 2}) {
+            bool rejected = false;
+            try {block.TryReadKey(index, out _);} catch (IndexOutOfRangeException) {rejected = true;}
+            if (!rejected) throw new Exception("Collection block exposed unused storage");
+        }
+        foreach (int start in new[] {-1, 5}) {
+            bool rejected = false;
+            try {view.GetBlock(start);} catch (IndexOutOfRangeException) {rejected = true;}
+            if (!rejected) throw new Exception("Collection block accepted an invalid start");
+        }
+    }
     for (int kind = 0; kind < 4; kind++)
         if (!Js.GuardCollectionNumberMethod(map, kind)) throw new Exception("Native data method was rejected");
     map.Set("get", null!);

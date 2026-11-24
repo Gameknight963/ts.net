@@ -249,7 +249,7 @@ try {
         & "$PSScriptRoot/build.ps1" -InputFile $fixture -OutputDirectory "artifacts/tests/$name" -SkipCompilerBuild -SkipRuntimeBuild -LinkRuntime -ExperimentalDecorators:$legacyDecorators | Out-Host
         $moduleKind = if ($name -eq 'delete-modules') { 'es2022' } else { 'commonjs' }
         $referenceOptions = @()
-        if ($name -eq 'collection-inline-numbers') { $referenceOptions += @('--lib', 'esnext,dom') }
+        if ($name -in @('collection-inline-numbers', 'collection-numeric-accumulators')) { $referenceOptions += @('--lib', 'esnext,dom') }
         if ($name.StartsWith('stack-location')) { $referenceOptions += '--sourceMap' }
         if ($legacyDecorators) { $referenceOptions += '--experimentalDecorators' }
         if ($name -eq 'export-assignment-interop') { $referenceOptions += '--esModuleInterop' }

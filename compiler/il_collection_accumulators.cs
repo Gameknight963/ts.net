@@ -5,7 +5,8 @@ internal sealed partial class IlBackend
     internal HashSet<int> collection_accumulator_sites;
     internal readonly Dictionary<int, (int Context, int Method, int SetMethod)> collection_accumulators = [];
     internal int collection_foreach_guard, collection_is_set, collection_number_length, collection_number_view, collection_number_view_create,
-        collection_number_view_length, collection_number_read, collection_key_read, collection_foreach_from;
+        collection_number_view_length, collection_number_block, collection_number_block_create, collection_number_block_length,
+        collection_number_read, collection_key_read, collection_foreach_from;
 }
 
 internal static partial class CompilerFunctions
@@ -36,8 +37,11 @@ internal static partial class CompilerFunctions
         b.collection_number_view = b.plan.reference("Tsnet.Runtime", "", "CollectionNumberView", valueType: true);
         b.collection_number_view_create = b.plan.method1(6, js, 0, b.collection_number_view, -5, "GetCollectionNumberView");
         b.collection_number_view_length = b.plan.method0(6, b.collection_number_view, 1, -6, "get_Length");
-        b.collection_number_read = b.plan.method(6, b.collection_number_view, 1, -2, [-6, reference, reference], "TryRead");
-        b.collection_key_read = b.plan.method(6, b.collection_number_view, 1, -2, [-6, reference], "TryReadKey");
+        b.collection_number_block = b.plan.reference("Tsnet.Runtime", "", "CollectionNumberBlock", valueType: true);
+        b.collection_number_block_create = b.plan.method1(6, b.collection_number_view, 1, b.collection_number_block, -6, "GetBlock");
+        b.collection_number_block_length = b.plan.method0(6, b.collection_number_block, 1, -6, "get_Length");
+        b.collection_number_read = b.plan.method(6, b.collection_number_block, 1, -2, [-6, reference, reference], "TryRead");
+        b.collection_key_read = b.plan.method(6, b.collection_number_block, 1, -2, [-6, reference], "TryReadKey");
         b.collection_foreach_from = b.plan.method(6, js, 0, -5, [-5, -5, -6], "CollectionForEachFrom");
     }
 
@@ -117,13 +121,13 @@ internal static partial class CompilerFunctions
             int method = b.plan.method1(5, b.context_types.at(context), 0x86, -6, -5, "Visit_numbers_" + symbol + (set ? "_set" : ""));
             b.plan.method_implementation_attributes(method, (int)System.Reflection.MethodImplAttributes.NoInlining);
             // Independent locals/labels keep the outer method's emitter state intact.
-            foreach (int type in new[] {-3, -6, -6, -3, -3, b.collection_number_view}) b.plan.local(method, type);
+            foreach (int type in new[] {-3, -6, -6, -3, -3, b.collection_number_view, b.collection_number_block, -6, -6}) b.plan.local(method, type);
             void Emit(int op, int operand = 0) => b.plan.instruction(method, op, operand);
             void Owner() {
                 Emit(0xfe09, 0);
                 for (int owner = context; owner != scope; owner = b.context_parents.at(owner)) Emit(0x7b, b.context_parent_fields.at(owner));
             }
-            const int loop = 1, check = 2, commit = 3, done = 4;
+            const int loop = 1, check = 2, commit = 3, done = 4, block = 5, outerCheck = 6, failed = 7;
             Emit(0x20, 0); Emit(0xfe0e, 1);
             Emit(0xfe09, 1); Emit(0x28, b.collection_number_view_create); Emit(0xfe0e, 5);
             Emit(0xfe0d, 5); Emit(0x28, b.collection_number_view_length); Emit(0xfe0e, 2);
@@ -132,10 +136,14 @@ internal static partial class CompilerFunctions
             if (flag != 0) {Owner(); Emit(0x7b, flag); Emit(0x39, done);}
             Owner(); Emit(0x7b, b.capture_fields.at(target.symbol));
             if (storage == -10) Emit(0x28, b.RuntimeToken(RuntimeMember.NumberValue));
-            Emit(0xfe0e, 0); Emit(0x38, check); Emit(-1, loop);
-            Emit(0xfe0d, 5); Emit(0xfe0c, 1); Emit(0xfe0d, 3);
+            Emit(0xfe0e, 0); Emit(0x38, outerCheck);
+            Emit(-1, block);
+            Emit(0xfe0d, 5); Emit(0xfe0c, 1); Emit(0x28, b.collection_number_block_create); Emit(0xfe0e, 6);
+            Emit(0xfe0d, 6); Emit(0x28, b.collection_number_block_length); Emit(0xfe0e, 8);
+            Emit(0x20, 0); Emit(0xfe0e, 7); Emit(0x38, check); Emit(-1, loop);
+            Emit(0xfe0d, 6); Emit(0xfe0c, 7); Emit(0xfe0d, 3);
             if (!set) Emit(0xfe0d, 4);
-            Emit(0x28, set ? b.collection_key_read : b.collection_number_read); Emit(0x39, commit);
+            Emit(0x28, set ? b.collection_key_read : b.collection_number_read); Emit(0x39, failed);
             if (!plain) Emit(0xfe0c, 0);
             if (update) b.plan.number(method, 1);
             else {
@@ -144,10 +152,14 @@ internal static partial class CompilerFunctions
                 il_collection_number_expression(assignment.right, slots, method, c, b.plan);
             }
             if (!plain) Emit(opcode);
-            Emit(0xfe0e, 0); Emit(0xfe0c, 1); Emit(0x20, 1); Emit(0x58); Emit(0xfe0e, 1);
-            // Both values are nonnegative; match the view's unsigned bounds
-            // check so the JIT can remove it inside this loop.
-            Emit(-1, check); Emit(0xfe0c, 1); Emit(0xfe0c, 2); Emit(0xfe05); Emit(0x3a, loop);
+            Emit(0xfe0e, 0); Emit(0xfe0c, 7); Emit(0x20, 1); Emit(0x58); Emit(0xfe0e, 7);
+            Emit(-1, check); Emit(0xfe0c, 7); Emit(0xfe0c, 8); Emit(0xfe05); Emit(0x3a, loop);
+            Emit(0xfe0c, 1); Emit(0xfe0c, 8); Emit(0x58); Emit(0xfe0e, 1);
+            Emit(-1, outerCheck); Emit(0xfe0c, 1); Emit(0xfe0c, 2); Emit(0xfe05); Emit(0x3a, block);
+            Emit(0x38, commit);
+            // The fallback cursor needs the global position, even when the
+            // first entry of a later block failed its numeric check.
+            Emit(-1, failed); Emit(0xfe0c, 1); Emit(0xfe0c, 7); Emit(0x58); Emit(0xfe0e, 1);
             Emit(-1, commit); Emit(0xfe0c, 1); Emit(0x39, done);
             Owner(); Emit(0xfe0c, 0);
             if (storage == -10) Emit(0x28, b.RuntimeToken(RuntimeMember.WrapNumber));

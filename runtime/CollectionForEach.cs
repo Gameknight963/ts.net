@@ -76,8 +76,23 @@ public readonly ref struct CollectionNumberView
 {
     readonly ReadOnlySpan<CollectionSlot[]> blocks;
     readonly int length;
-    internal CollectionNumberView(JsKeyedCollection collection) {blocks = collection.Entries.Blocks; length = collection.Entries.Count;}
+    readonly bool denseNumberSet;
+    internal CollectionNumberView(JsKeyedCollection collection)
+    {
+        blocks = collection.Entries.Blocks; length = collection.Entries.Count;
+        denseNumberSet = collection.IsSet && collection.HasOnlyLiveNumberKeys;
+    }
     public int Length { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => length; }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public CollectionNumberBlock GetBlock(int start)
+    {
+        if ((uint)start >= (uint)length) throw new IndexOutOfRangeException();
+        var block = blocks[start >> CollectionSlots.BlockShift];
+        int offset = start & CollectionSlots.BlockMask;
+        int count = Math.Min(block.Length - offset, length - start);
+        return new CollectionNumberBlock(block.AsSpan(offset, count), denseNumberSet);
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryRead(int index, out double value, out double key)
@@ -92,6 +107,30 @@ public readonly ref struct CollectionNumberView
     {
         if ((uint)index >= (uint)length) throw new IndexOutOfRangeException();
         ref readonly var entry = ref blocks[index >> CollectionSlots.BlockShift][index & CollectionSlots.BlockMask];
+        return entry.TryReadNumberKey(out key);
+    }
+}
+
+// Like the whole view, this slice lives only inside a source-free helper.
+// Its length excludes spare capacity in the final storage block.
+public readonly ref struct CollectionNumberBlock
+{
+    readonly ReadOnlySpan<CollectionSlot> entries;
+    readonly bool denseNumberSet;
+    internal CollectionNumberBlock(ReadOnlySpan<CollectionSlot> entries, bool denseNumberSet)
+    {
+        this.entries = entries; this.denseNumberSet = denseNumberSet;
+    }
+    public int Length { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => entries.Length; }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryRead(int index, out double value, out double key) => entries[index].TryReadNumbers(out key, out value);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryReadKey(int index, out double key)
+    {
+        ref readonly var entry = ref entries[index];
+        // Numeric Set factories retain the canonical key inline. Matching
+        // physical/live numeric counts also proves there are no deleted slots.
+        if (denseNumberSet) {key = entry.KnownNumberKey; return true;}
         return entry.TryReadNumberKey(out key);
     }
 }
