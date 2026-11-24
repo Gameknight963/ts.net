@@ -22,6 +22,22 @@ for(let mask=0;mask<128;mask++) {
     }
 }
 console.log(total,missing);
+let repeatTotal=0;
+for(let mask=127;mask>=0;mask--) {
+    const left=make(mask),right=make(mask);
+    left.a=15;
+    if(right.a!==undefined)repeatTotal+=right.a;
+    if(left.b!==undefined)repeatTotal+=left.b;
+}
+console.log('repeated states',repeatTotal);
+function local(value:number) {
+    class Local {value=0;constructor(value:number){this.value=value;}}
+    return new Local(value);
+}
+const localFirst=local(3),localSecond=local(5);
+console.log('local owners',localFirst.value,localSecond.value,Object.getPrototypeOf(localFirst)!==Object.getPrototypeOf(localSecond));
+class Empty {}
+console.log('empty owners',new Empty() instanceof Empty,Object.keys(new Empty()).length);
 const first=make(127),second=make(127),third=make(127);
 first.a=undefined as unknown as number;
 second.b=20;
