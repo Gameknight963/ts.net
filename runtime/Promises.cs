@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 public static partial class Js
 {
-    // A nonnegative index identifies a settled combinator job; ordinary jobs use -1.
+    const int PromiseReactionBatch = -2;
+    // A nonnegative index identifies a combinator job; -2 is a subscriber batch.
     readonly struct PromiseJob(object target, object value, bool rejected, int index = -1)
     {
         internal void Run()
@@ -11,6 +13,7 @@ public static partial class Js
             if (target is JsPromise native) native.RunReaction(value, rejected);
             else if (target is PromiseReactionBase reaction) reaction.Run(value, rejected);
             else if (index >= 0) ((PromiseCombinationState)target).RunJob(index, value, rejected);
+            else if (index == PromiseReactionBatch) RunPromiseReactions((List<IPromiseReaction>)target, value, rejected);
             else if (target is Action callback) callback();
             else ((JsFunction)target).InvokeWithReceiver(Undefined, Array.Empty<object>());
         }
@@ -22,6 +25,8 @@ public static partial class Js
         (promiseJobs ??= new()).Enqueue(new(callback, null, false));
     static void EnqueuePromiseReaction(IPromiseReaction reaction, object value, bool rejected) =>
         (promiseJobs ??= new()).Enqueue(new(reaction, value, rejected));
+    static void EnqueuePromiseReactions(List<IPromiseReaction> reactions, object value, bool rejected) =>
+        (promiseJobs ??= new()).Enqueue(new(reactions, value, rejected, PromiseReactionBatch));
     static void EnqueuePromiseCombination(PromiseCombinationState combination, int index, object value, bool rejected) =>
         (promiseJobs ??= new()).Enqueue(new(combination, value, rejected, index));
     static void DrainPromiseJobs()
@@ -33,6 +38,20 @@ public static partial class Js
         if (unhandledPromises != null)
             foreach (var promise in unhandledPromises)
                 if (!promise.Handled) throw MakeThrown(promise.Result);
+    }
+    static void RunPromiseReactions(List<IPromiseReaction> reactions, object value, bool rejected)
+    {
+        // These jobs were consecutive when enqueued. Callbacks append later jobs
+        // to the queue; the detached subscriber list cannot change during this run.
+        foreach (ref var slot in CollectionsMarshal.AsSpan(reactions))
+        {
+            var job = new PromiseJob(slot, value, rejected);
+            slot = null;
+            try { job.Run(); }
+            // Keep the same per-job boundary as DrainPromiseJobs, including
+            // releasing completed handlers before the next callback can collect.
+            finally { ClearKeptWeakTargets(); }
+        }
     }
     sealed class PromiseCapability(JsPromise native = null) : PromiseResolvingFunctions(native)
     {
@@ -176,7 +195,7 @@ public static partial class Js
             if (rejected && !Handled) (unhandledPromises ??= new()).Add(this);
             if (reactions is IPromiseReaction single) EnqueuePromiseReaction(single, value, rejected);
             else if (reactions is List<IPromiseReaction> multiple)
-                foreach (var reaction in multiple) EnqueuePromiseReaction(reaction, value, rejected);
+                EnqueuePromiseReactions(multiple, value, rejected);
             reactions = null;
         }
         internal void Then(IPromiseReaction reaction)
