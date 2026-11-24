@@ -42,6 +42,8 @@ function setTotal(input: Set<number>): number {
 console.log('set', setTotal(new Set([1, 3, 5])));
 const inactive = new Map<number, number>();
 for (let i = 0; i < 100; i++) inactive.set(i, i + 1);
+Array.from(inactive.keys()); // Materialize cached keys before the numeric traversal.
+console.log('cached-keys', total(inactive));
 inactive.delete(4);
 console.log('inactive-prefix', total(inactive));
 inactive.delete(0);

@@ -59,6 +59,7 @@ Runtime performance:
 | Numeric loop, 20M iterations | 14.58 ms | 75.45 ms | 5.17x |
 | Computed keys, 100K objects and reads | 5.97 ms | 29.00 ms | 4.86x |
 | Parse ten JSON arrays of 1K strings, 896 characters per string | 1.624 ms | 7.520 ms | 4.63x |
+| Map.forEach numeric sum, 10 passes over 10K entries | 0.1451 ms | 0.6205 ms | 4.28x |
 | Cached date formatter, 1K daily UTC dates in 2024, Gregorian calendar | 0.312 ms | 1.22 ms | 3.90x |
 | Gzip-decompress 1,052 bytes into 1 MiB of repeated ASCII A | 1.19 ms | 4.38 ms | 3.68x |
 | Small integer bases and varying exponents, 1M iterations | 4.07 ms | 13.85 ms | 3.41x |
@@ -69,7 +70,6 @@ Runtime performance:
 | Retained class instances with number, string and boolean fields, 100K instances | 0.592 ms | 1.941 ms | 3.28x |
 | Numeric indexOf on a map result, 1,000 searches through 10K integers | 2.5960 ms | 7.6440 ms | 2.94x |
 | Call 100K prebuilt numeric closures stored in an array | 0.1347 ms | 0.3764 ms | 2.79x |
-| Map.forEach numeric sum, 10 passes over 10K entries | 0.2363 ms | 0.6252 ms | 2.65x |
 | String includes, 1M searches | 11.19 ms | 28.84 ms | 2.58x |
 | Mixed array, 100K elements and 100 reversals | 3.07 ms | 7.70 ms | 2.51x |
 | Float64Array every/some/findIndex, 10 full scans each of 10K values | 1.091 ms | 2.711 ms | 2.49x |
@@ -253,6 +253,7 @@ Runtime performance:
 | map with a getter at index 1 and sum, 10 passes over 10K integers from 0-255 | 0.7382 ms | 0.5895 ms |
 | Float64Array reduce, 10 sums of 10K values | 0.0938 ms | 0.0702 ms |
 | Parse ten JSON arrays of 1K strings, 896 characters per string | 1.624 ms | 25.33 ms |
+| Map.forEach numeric sum, 10 passes over 10K entries | 0.1451 ms | 0.0859 ms |
 | Sum `charCodeAt` over 100K ASCII characters | 0.0699 ms | 0.0695 ms |
 | Call a numeric void method on a record with 16 numeric fields through a helper, 100K calls | 0.0675 ms | 0.0675 ms |
 | Call a numeric void class method through a helper, 100K calls | 0.0675 ms | 0.0702 ms |
@@ -260,7 +261,6 @@ Runtime performance:
 | Retained class instances with number, string and boolean fields, 100K instances | 0.592 ms | 2.580 ms |
 | Numeric indexOf on a map result, 1,000 searches through 10K integers | 2.5960 ms | 4.7451 ms, 14.8626 ms |
 | Call 100K prebuilt numeric closures stored in an array | 0.1347 ms | 0.1023 ms |
-| Map.forEach numeric sum, 10 passes over 10K entries | 0.2363 ms | 0.0856 ms |
 | Float64Array every/some/findIndex, 10 full scans each of 10K values | 1.091 ms | 0.314 ms |
 | Set.forEach numeric sum, 10 passes over 10K values | 0.2583 ms | 0.0707 ms |
 | Sum `codePointAt` over 100K UTF-16 positions with surrogate pairs | 0.0728 ms | 0.0794 ms |

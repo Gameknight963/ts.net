@@ -51,6 +51,14 @@ internal class CollectionEntry(object key, object value)
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryReadNumbers(out double key, out double value)
     {
+        // Both callers have checked Active, so a numeric entry's immutable key
+        // is still valid even after an object read materialized its cached box.
+        if (this is NumberCollectionEntry numeric) {
+            key = numeric.NumberKey;
+            if (ReferenceEquals(storedValue, NumberTag)) { value = numeric.Number; return true; }
+            if (storedValue is double current) { value = current; return true; }
+            value = 0; return false;
+        }
         if (storedKey is double numberKey) key = numberKey;
         else if (ReferenceEquals(storedKey, NumberTag)) key = ((NumberCollectionEntry)this).NumberKey;
         else { key = value = 0; return false; }
