@@ -176,6 +176,7 @@ public sealed partial class JsClassFunction : JsFunction
     }
     internal override bool CanInitializeDerived => true;
     internal bool CanConstructWithoutEffects => !derived && constructor is null && fields is IPureClassInitializer;
+    internal bool CanPackArray<T>() => !derived && Parent is null && Prototype.GetType() == typeof(T);
     internal override object InitializeDerived(object instance, object[] arguments) => Initialize(instance, arguments);
     internal override object InitializeDerived(object instance, object[] arguments, JsFunction newTarget) => Initialize(instance, arguments, newTarget);
     public override bool HasInstance(object value) => value is TsObject instance && Js.PrototypeContains(instance, Prototype);
@@ -184,6 +185,8 @@ public sealed partial class JsClassFunction : JsFunction
 }
 public static partial class Js
 {
+    // The compiler separately proves this exact class's constructor and all array uses.
+    public static bool CanPackClassArray<T>(object value) => value is JsClassFunction klass && klass.CanPackArray<T>();
     public static bool CanConstructClassWithoutEffects(object value) => value is JsClassFunction klass && klass.CanConstructWithoutEffects;
     public static object CreateClass(string name, object factory, object fields, object constructor, object parent, bool derived) => new JsClassFunction(name, factory, fields, constructor, parent, derived);
     public static void DefineClassMethod(object target, string key, object method, bool isStatic, int mode)

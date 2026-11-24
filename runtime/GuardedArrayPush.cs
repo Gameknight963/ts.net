@@ -47,14 +47,20 @@ public static partial class Js
     public static object[] TryPlainRecordArray<T>(object receiver) where T : TsObject =>
         receiver is JsArray array ? array.PlainRecordElements<T>() : null;
 
-    public static bool GuardPrivateArrayPush(object receiver, double limit)
+    public static bool CanGuardPrivateArrayPush(object receiver, double limit)
     {
         if (receiver is not JsArray array || receiver.GetType() != typeof(JsArray) ||
             !(limit > 0 && limit <= 1048576) || array.Length() != 0 || !array.LengthWritable || array.HasOwn("push") || !array.CanAppendDirectly) return false;
         var prototype = ArrayPrototype;
         if (!prototype.HasOwn("push") || prototype.TryOwnAccessor("push", out _) ||
             !ReferenceEquals(prototype.Get("push"), ArrayMethods.Push)) return false;
-        array.ReserveCapacity((int)Math.Ceiling(limit));
+        return true;
+    }
+
+    public static bool GuardPrivateArrayPush(object receiver, double limit)
+    {
+        if (!CanGuardPrivateArrayPush(receiver, limit)) return false;
+        ((JsArray)receiver).ReserveCapacity((int)Math.Ceiling(limit));
         return true;
     }
 

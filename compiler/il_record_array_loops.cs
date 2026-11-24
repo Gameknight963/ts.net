@@ -16,6 +16,7 @@ internal static partial class CompilerFunctions
 {
     internal static bool il_record_array_field(int entry, Compiler c, IlBackend b)
     {
+        if (il_private_class_array_field(entry, b)) return true;
         if (!b.record_array_fields.TryGetValue(entry, out var read)) return false;
         if (read.Element >= 0) b.emit(0xfe0c, read.Element);
         else {

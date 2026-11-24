@@ -65,6 +65,7 @@ Runtime performance:
 | Call a numeric void method on a record with 16 numeric fields through a helper, 100K calls | 0.0675 ms | 0.2226 ms | 3.30x |
 | Call a numeric void class method through a helper, 100K calls | 0.0675 ms | 0.2222 ms | 3.29x |
 | Call a numeric void object-literal method through a helper, 100K calls | 0.0675 ms | 0.2222 ms | 3.29x |
+| Retained class instances with number, string and boolean fields, 100K instances | 0.592 ms | 1.941 ms | 3.28x |
 | Numeric indexOf on a map result, 1,000 searches through 10K integers | 2.5960 ms | 7.6440 ms | 2.94x |
 | String includes, 1M searches | 11.19 ms | 28.84 ms | 2.58x |
 | Mixed array, 100K elements and 100 reversals | 3.07 ms | 7.70 ms | 2.51x |
@@ -237,7 +238,6 @@ Runtime performance:
 | Retained numeric class instances and field traversal, 100K instances | 4.50 ms | 1.165 ms | 0.26x |
 | Create and call 100K callbacks stored in an array | 5.33 ms | 1.37 ms | 0.26x |
 | Sum 1K values from a generator | 0.0461 ms | 0.0115 ms | 0.25x |
-| Retained class instances with number, string and boolean fields, 100K instances | 6.26 ms | 1.551 ms | 0.25x |
 | Long meter units, 10K cached calls across German, French, Russian and British English | 51.31 ms | 8.94 ms | 0.17x |
 | Local year/hour reads, 1K daily timestamp changes on one Date, starting in 2020 | 0.759 ms | 0.0319 ms | 0.04x |
 | Local year/hour reads, 1K daily timestamp changes on one Date, starting in 20000 | 1.34 ms | 0.0317 ms | 0.02x |
@@ -256,6 +256,7 @@ Runtime performance:
 | Call a numeric void method on a record with 16 numeric fields through a helper, 100K calls | 0.0675 ms | 0.0675 ms |
 | Call a numeric void class method through a helper, 100K calls | 0.0675 ms | 0.0702 ms |
 | Call a numeric void object-literal method through a helper, 100K calls | 0.0675 ms | 0.0675 ms |
+| Retained class instances with number, string and boolean fields, 100K instances | 0.592 ms | 2.580 ms |
 | Numeric indexOf on a map result, 1,000 searches through 10K integers | 2.5960 ms | 4.7451 ms, 14.8626 ms |
 | Float64Array every/some/findIndex, 10 full scans each of 10K values | 1.091 ms | 0.314 ms |
 | Sum `codePointAt` over 100K UTF-16 positions with surrogate pairs | 0.0728 ms | 0.0794 ms |
@@ -335,7 +336,6 @@ Runtime performance:
 | `Object.keys` on 16 fields added in a loop, 100K calls and a key read | 6.452 ms | 4.585 ms |
 | Retained numeric class instances and field traversal, 100K instances | 4.50 ms | 1.012 ms |
 | Create and call 100K callbacks stored in an array | 5.33 ms | 6.47 ms |
-| Retained class instances with number, string and boolean fields, 100K instances | 6.26 ms | 1.832 ms |
 
 </details>
 

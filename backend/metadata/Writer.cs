@@ -140,6 +140,8 @@ sealed class AssemblyPlan
             case -11: encoder.GenericInstantiation(nullableType, 1, isValueType: true).AddArgument().Boolean(); break;
             case -12: encoder.SZArray().Double(); break;
             case -13: encoder.SZArray().Byte(); break;
+            case -14: encoder.SZArray().Boolean(); break;
+            case -15: encoder.SZArray().String(); break;
             default: encoder.Type(Handle(type), isValueType: externalValueTypes.Contains(type)); break;
         }
     }
@@ -224,7 +226,7 @@ sealed class AssemblyPlan
                 case 0x8e:
                 case 0xa5: pop = 1; push = 1; break;
                 case 0x7d: pop = 2; break;
-                case 0xa1: case 0xa2: pop = 3; break;
+                case 0x9c: case 0xa1: case 0xa2: pop = 3; break;
                 case 0x28:
                 case 0x6f:
                 case 0x73:

@@ -924,6 +924,7 @@ internal static partial class CompilerFunctions
         }
         else if (n.kind == NodeKind.Call)
         {
+            if (il_private_class_array_push(entry, c, b)) return;
             if (il_number_predicate(entry, true, c, b)) { return; }
             if (il_number_call(entry, c, b)) return;
             int assignSource = il_fresh_assign_source(entry, c);
@@ -1253,6 +1254,7 @@ internal static partial class CompilerFunctions
             if (raw == b.RuntimeToken(RuntimeMember.BigIntegerType)) { il_bigint_value(n.left, c, b); b.store_storage(n.symbol); }
             else if (raw == -6) { il_integer(n.left, c, b); b.store_storage(n.symbol); }
             else { il_as(n.left, n.type, c, b); b.store(n.symbol); }
+            il_private_class_array_initialize(entry, c, b);
         }
         else if(n.kind==NodeKind.SuperInitializer){il_boxed(n.left,c,b);il_boxed(n.right,c,b);b.call(RuntimeMember.SuperInitializer);}
         else if (n.kind == NodeKind.ClassStatic) { il_boxed(n.left,c,b);il_boxed(n.right,c,b);b.call(RuntimeMember.InitializeClass); }
@@ -1341,6 +1343,7 @@ internal static partial class CompilerFunctions
         il_prepare_async_contexts(c, b);
         il_globals(program, c, b); il_infer_scalar_values(c, b); il_infer_array_values(numeric_array, c, b);
         il_prove_scalar_arrays(c, b);
+        il_prove_private_class_arrays(c, b);
         int function = c.functions;
         while (function != 0)
         {

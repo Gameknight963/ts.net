@@ -116,6 +116,7 @@ internal static partial class CompilerFunctions
     }
     internal static void il_loop_body_inner(int entry, int result, int counter, int bound, Compiler c, IlBackend b)
     {
+        if (il_private_class_array_creation(entry, result, counter, bound, c, b)) return;
         if (il_checked_array_loop(entry, result, counter, bound, c, b)) return;
         if (il_property_write_loop(entry, result, counter, bound, c, b)) return;
         if (il_direct_field_loop(entry, result, counter, bound, c, b)) return;
@@ -192,6 +193,7 @@ internal static partial class CompilerFunctions
     }
     internal static void il_loop_inner(int entry, int result, Compiler c, IlBackend b)
     {
+        if (il_private_class_array_loop(entry, result, c, b)) return;
         if (il_string_code_loop(entry, result, c, b)) return;
         if (il_record_array_loop(entry, result, c, b)) return;
         if (il_typed_length_loop(entry, result, c, b)) return;
