@@ -69,6 +69,7 @@ public static partial class Js
         // lookups cannot execute user code while this loop runs.
         for (int i = 0; i < count; i++)
             if (slots[i] is not JsPromise promise || promise.HasPropertyOverrides) return false;
+        state.Reserve(count);
         for (int i = 0; i < count; i++) {
             position = i + 1; closeable = true;
             ((JsPromise)slots[i]).ThenCombination(null, state, state.Add());
@@ -96,6 +97,10 @@ public static partial class Js
     {
         readonly JsArray values = new(0);
         int remaining = 1;
+        internal void Reserve(int count)
+        {
+            if (mode != PromiseCombination.Race) values.ReserveCapacity(count);
+        }
         internal void RunJob(int index, object value, bool rejected)
         {
             try { Accept(index, value, rejected); }
