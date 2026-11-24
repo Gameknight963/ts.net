@@ -22,6 +22,28 @@ const absentSpecies=ordinary.then(value=>value+5);console.log('deleted species',
 Object.defineProperty(Promise,Symbol.species,{configurable:true,get(){throw new Error('species failure');}});
 try{ordinary.then(value=>value);}catch(error){console.log('throwing species',(error as Error).message);}
 Object.defineProperty(Promise,Symbol.species,speciesDescriptor);
+let changingReads=0;
+Object.defineProperty(Promise,Symbol.species,{configurable:true,get(){changingReads++;return Promise;}});
+values.push(ordinary.then(value=>value+6));
+values.push(ordinary.then(value=>value+7));
+console.log('repeated getter',changingReads);
+Object.defineProperty(Promise,Symbol.species,{get(){
+    changingReads++;Object.defineProperty(Promise,Symbol.species,speciesDescriptor);return Promise;
+}});
+values.push(ordinary.then(value=>value+8));
+values.push(ordinary.then(value=>value+9));
+console.log('reentrant restore',changingReads);
+delete (Promise as any)[Symbol.species];
+let inheritedReads=0;
+Object.defineProperty(Function.prototype,Symbol.species,{configurable:true,get(){inheritedReads++;return Promise;}});
+try {
+    values.push(ordinary.then(value=>value+10));
+    values.push(ordinary.then(value=>value+11));
+    console.log('inherited species',inheritedReads);
+} finally {
+    delete (Function.prototype as any)[Symbol.species];
+    Object.defineProperty(Promise,Symbol.species,speciesDescriptor);
+}
 Object.defineProperty(Promise.prototype,'constructor',{configurable:true,value:17});
 try{ordinary.then(value=>value);}catch(error){console.log('invalid constructor',(error as Error).name);}
 Object.defineProperty(Promise.prototype,'constructor',constructorDescriptor);

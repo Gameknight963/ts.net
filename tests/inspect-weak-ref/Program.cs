@@ -60,6 +60,40 @@ static class Program
         Check(checkedNextJob, "Both promise callbacks must run");
         GC.KeepAlive(created.Reference);
     }
+    static void DefineSpecies(TsObject constructor, object key, object descriptor)
+    {
+        var objects = (TsObject)Js.BuiltinNamespace("Object");
+        Js.CallMethod(objects.Get("defineProperty"), objects, new[] {constructor, key, descriptor});
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static WeakReference InstallCapturedSpecies(TsObject constructor, object key, TsObject promise)
+    {
+        var target = new JsDynamicObject();
+        var witness = new WeakReference(target);
+        var getter = new JsFunction((FunctionBody)(_ => {
+            GC.KeepAlive(target); return constructor;
+        }), null, "", 0);
+        var descriptor = new JsDynamicObject();
+        descriptor.Set("get", getter); descriptor.Set("configurable", true);
+        DefineSpecies(constructor, key, descriptor);
+        Js.CallMethod(promise.Get("then"), promise, new[] {Js.Undefined});
+        return witness;
+    }
+    static void CheckSpeciesGetterCache()
+    {
+        Check(Js.Run(() => {
+            var constructor = (TsObject)Js.BuiltinNamespace("Promise");
+            var objects = (TsObject)Js.BuiltinNamespace("Object");
+            object key = ((TsObject)Js.BuiltinNamespace("Symbol")).Get("species");
+            object original = Js.CallMethod(objects.Get("getOwnPropertyDescriptor"), objects, new[] {constructor, key});
+            var promise = (TsObject)Js.CallMethod(constructor.Get("resolve"), constructor, new object[] {1d});
+            var witness = InstallCapturedSpecies(constructor, key, promise);
+            DefineSpecies(constructor, key, original);
+            Collect();
+            Check(!witness.IsAlive, "The species guard must not retain replaced getter captures");
+            Js.CallMethod(promise.Get("then"), promise, new[] {Js.Undefined});
+        }) == 0, "Species getter lifetime checks failed");
+    }
     static void Main()
     {
         (TsObject Reference, WeakReference Witness) created = default;
@@ -76,6 +110,7 @@ static class Program
         Collect(); Check(!live.Witness.IsAlive, "deref retained its target after the job");
         Check(Js.IsUndefined(Deref(live.Reference)), "Collected deref target must return undefined");
         CheckPromiseJobs();
+        CheckSpeciesGetterCache();
         GC.KeepAlive(createdSymbol.Reference); GC.KeepAlive(created.Reference); GC.KeepAlive(live.Reference);
         Console.WriteLine("PASS WeakRef targets survive their job and are collectible afterward");
     }
