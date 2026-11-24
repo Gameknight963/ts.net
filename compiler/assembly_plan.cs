@@ -48,6 +48,10 @@ internal sealed class AssemblyPlan
         this.integer(attributes); this.text(name); this.integer(parent);
         return id;
     }
+    public int by_reference(int type)
+    {
+        int id = this.command(17); this.integer(type); return id;
+    }
     public void implements(int owner, int target) { this.integer(3); this.integer(owner); this.integer(target); }
     public int field(int owner, int attributes, int type, TextBytes name)
     {

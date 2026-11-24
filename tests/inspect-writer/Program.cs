@@ -25,3 +25,4 @@ foreach (byte[] bytes in invalid)
     throw new Exception("Accepted malformed string bytes");
 }
 Console.WriteLine("PASS Unicode, every surrogate code unit, and malformed string rejection");
+ByReferences.Check();

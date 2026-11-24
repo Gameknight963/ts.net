@@ -35,6 +35,7 @@ sealed class AssemblyPlan
     readonly List<(int Method,int Constructor,string Source)> functionSources = [];
     readonly List<ExternalType> references = [];
     readonly HashSet<int> externalValueTypes = [];
+    readonly Dictionary<int, int> byReferenceTypes = [];
     readonly List<TypeRow> types = [];
     readonly List<MethodRow> members = [];
     readonly List<(int Id, int Method, int Type)> specifications = [];
@@ -90,6 +91,7 @@ sealed class AssemblyPlan
                 case 16:
                     references.Add(new(id, Text(reader), Text(reader), Text(reader)));
                     externalValueTypes.Add(id); break;
+                case 17: byReferenceTypes.Add(id, reader.ReadInt32()); break;
                 case 2:
                     var type = new TypeRow(id, reader.ReadInt32(), Text(reader), reader.ReadInt32());
                     types.Add(type); typeRows.Add(id, type); break;
@@ -152,7 +154,12 @@ sealed class AssemblyPlan
         int genericCount = external && (method.Attributes & 2) != 0 ? 1 : 0;
         new BlobEncoder(signature).MethodSignature(genericParameterCount: genericCount, isInstanceMethod: instance).Parameters(method.Parameters.Length,
             result => { if (method.Result == -1) result.Void(); else EncodeType(result.Type(), method.Result); },
-            parameters => { foreach (int parameter in method.Parameters) EncodeType(parameters.AddParameter().Type(), parameter); });
+            parameters => {
+                foreach (int parameter in method.Parameters) {
+                    bool byReference = byReferenceTypes.TryGetValue(parameter, out int element);
+                    EncodeType(parameters.AddParameter().Type(isByRef: byReference), byReference ? element : parameter);
+                }
+            });
         return metadata.GetOrAddBlob(signature);
     }
     int MaxStack(MethodRow method)
@@ -192,6 +199,8 @@ sealed class AssemblyPlan
                 case 0x7e:
                 case 0xfe06:
                 case 0xfe09:
+                case 0xfe0a:
+                case 0xfe0d:
                 case 0xfe0c: push = 1; break;
                 case 0x25: pop = 1; push = 2; break;
                 case 0x7a: case 0x26: case 0x39: case 0x3a: case 0x80: case 0xfe0b: case 0xfe0e: pop = 1; break;
@@ -279,8 +288,10 @@ sealed class AssemblyPlan
                 case 0x23: il.LoadConstantR8(instruction.Number); break;
                 case 0x72: il.LoadString(metadata.GetOrAddUserString(instruction.Text!)); break;
                 case 0xfe09: il.LoadArgument(operand); break;
+                case 0xfe0a: il.LoadArgumentAddress(operand); break;
                 case 0xfe0b: il.StoreArgument(operand); break;
                 case 0xfe0c: il.LoadLocal(operand); break;
+                case 0xfe0d: il.LoadLocalAddress(operand); break;
                 case 0xfe0e: il.StoreLocal(operand); break;
                 case 0x38: case 0x39: case 0x3a: case 0xdd: il.Branch((ILOpCode)instruction.Code, Label(operand)); break;
                 case 0x28:
