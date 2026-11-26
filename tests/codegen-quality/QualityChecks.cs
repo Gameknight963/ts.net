@@ -64,6 +64,7 @@ sealed class QualityReport
     public string? Error { get; set; }
     public ControlIdentity? Controls { get; set; }
     public string? CompilerSha256 { get; set; }
+    public string CompilerBackend { get; set; } = "il";
     public string? RuntimeSha256 { get; set; }
     public Dictionary<string, CaseResult> Cases { get; init; } = new(StringComparer.Ordinal);
     public List<ProcessResult> Commands { get; init; } = [];

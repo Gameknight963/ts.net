@@ -12,7 +12,8 @@ static class QualityCommand
         dotnet run --project tests/codegen-quality -c Release -- check [OPTIONS]
         dotnet run --project tests/codegen-quality -c Release -- self-test
 
-        --case NAME             Select objects, escapingobjects, classstringwrites, classmethodreads, stringconstructors, constructors, closures, callbackcalls, mapforeach, setforeach, maplifecycle or promises (repeatable)
+        --case NAME             Select a registered workload (repeatable)
+        --backend il|csharp     Compiler backend (default: il)
         --skip-build            Use existing compiler/runtime Release builds
         --compiler PATH         Use a different compiler assembly
         --runtime PATH          Use a different runtime assembly
@@ -28,7 +29,7 @@ static class QualityCommand
         """);
 
     sealed record Options(HashSet<string> Cases, bool SkipBuild, string? Compiler, string? Runtime,
-        int Processes, string? Compare, bool RequireImprovement, bool Inspect)
+        int Processes, string? Compare, bool RequireImprovement, bool Inspect, string Backend)
     {
         internal static Options Parse(string[] args)
         {
@@ -36,6 +37,7 @@ static class QualityCommand
             bool skip = false, improve = false, inspect = false;
             string? compiler = null, runtime = null, compare = null;
             int processes = 3;
+            string backend = "il";
             for (int i = 0; i < args.Length; i++) {
                 string Value() => ++i < args.Length ? args[i] : throw new ArgumentException($"Missing value for {args[i - 1]}");
                 switch (args[i]) {
@@ -43,6 +45,7 @@ static class QualityCommand
                     case "--skip-build": skip = true; break;
                     case "--compiler": compiler = Path.GetFullPath(Value()); break;
                     case "--runtime": runtime = Path.GetFullPath(Value()); break;
+                    case "--backend": backend = Value(); if (backend is not ("il" or "csharp")) throw new ArgumentException("Invalid backend"); break;
                     case "--compare": compare = Path.GetFullPath(Value()); break;
                     case "--processes":
                         if (!int.TryParse(Value(), out processes)) throw new ArgumentException("Invalid process count");
@@ -54,7 +57,7 @@ static class QualityCommand
             }
             if (processes < 3) throw new ArgumentException("At least three fresh processes are required");
             if (improve && compare is null) throw new ArgumentException("--require-improvement requires --compare");
-            return new(cases, skip, compiler, runtime, processes, compare, improve, inspect);
+            return new(cases, skip, compiler, runtime, processes, compare, improve, inspect, backend);
         }
     }
 
@@ -66,6 +69,7 @@ static class QualityCommand
         void Save() { if (reportPath is not null) File.WriteAllText(reportPath, QualityJson.Write(report)); }
         try {
             var options = Options.Parse(args);
+            report.CompilerBackend = options.Backend;
             string root = FindRoot(), fixtures = Path.Combine(root, "tests/codegen-quality");
             string runner = typeof(Program).Assembly.Location;
             if (typeof(Program).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration != "Release")
@@ -125,8 +129,10 @@ static class QualityCommand
                 string target = Path.Combine(output, contract.Name), nodeDirectory = Path.Combine(target, "node");
                 Directory.CreateDirectory(nodeDirectory);
                 string source = Path.Combine(fixtures, contract.Name + ".ts"), app = Path.Combine(target, "App.dll");
-                entry.Compilation = QualityProcess.Checked(root, ["dotnet", compiler, source, app]);
-                File.Copy(runtime, Path.Combine(target, "Tsnet.Runtime.dll"));
+                string[] compileCommand = options.Backend == "il" ? ["dotnet",compiler,source,app] :
+                    ["dotnet",compiler,"--backend",options.Backend,source,app];
+                entry.Compilation = QualityProcess.Checked(root, compileCommand);
+                File.Copy(runtime, Path.Combine(target, "Tsnet.Runtime.dll"), overwrite: true);
                 File.WriteAllText(Path.Combine(target, "App.runtimeconfig.json"),
                     """{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}""");
                 entry.Transpilation = QualityProcess.Checked(root,
@@ -177,7 +183,7 @@ static class QualityCommand
                 foreach (var contract in cases) {
                     string target = Path.Combine(output, contract.Name), disassembly = Path.Combine(target, "jit.txt");
                     QualityProcess.Checked(root, WorkerCommand(runner, Path.Combine(target, "App.dll"), contract),
-                        new Dictionary<string, string> { ["DOTNET_JitDisasm"] = "*work_f* *Sum_class_array_* *Write_class_array_*", ["DOTNET_JitStdOutFile"] = disassembly });
+                        new Dictionary<string, string> { ["DOTNET_JitDisasm"] = "*work_f* *transition_f* *Sum_class_array_* *Write_class_array_*", ["DOTNET_JitStdOutFile"] = disassembly });
                     if (!File.Exists(disassembly) || new FileInfo(disassembly).Length == 0)
                         throw new InvalidDataException("JIT disassembly was not captured");
                 }
@@ -225,7 +231,7 @@ static class QualityCommand
     internal static void ValidateContracts(ContractFile contracts)
     {
         if (contracts.Cases is not { Length: > 0 } || contracts.Cases.Select(c => c.Name).Distinct().Count() != contracts.Cases.Length ||
-            contracts.Cases.Any(c => c.Name is not ("objects" or "escapingobjects" or "classstringwrites" or "classmethodreads" or "stringconstructors" or "constructors" or "closures" or "callbackcalls" or "mapforeach" or "setforeach" or "maplifecycle" or "promises") || !double.IsFinite(c.Result) ||
+            contracts.Cases.Any(c => c.Name is not ("objects" or "escapingobjects" or "classstringwrites" or "classmethodreads" or "stringconstructors" or "constructors" or "closures" or "callbackcalls" or "mapforeach" or "setforeach" or "maplifecycle" or "promises" or "numericjoin" or "stringswitch") || !double.IsFinite(c.Result) ||
                 c.Batch < 1 || !double.IsFinite(c.MaxCSharpTimeRatio) || c.MaxCSharpTimeRatio <= 0 ||
                 !double.IsFinite(c.MaxNodeTimeRatio) || c.MaxNodeTimeRatio <= 0 ||
                 !double.IsFinite(c.MaxCSharpAllocationRatio) || c.MaxCSharpAllocationRatio <= 0 || c.AllocationSlackBytes < 0))

@@ -5,6 +5,32 @@ using System.Runtime.CompilerServices;
 // Promise continuations are explicitly queued and drained on one thread.
 static class References
 {
+    static readonly double[] joinValues = Enumerable.Range(0, 10000).Select(i => (double)(i % 100)).ToArray();
+    static readonly string expectedJoin = string.Join(',', joinValues);
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double NumericJoin()
+    {
+        double total = 0;
+        for (int j = 0; j < 20; j++) {
+            string text = string.Join(',', joinValues);
+            if (text != expectedJoin) throw new Exception("join mismatch");
+            total += text.Length + text[0] + text[^1];
+        }
+        return total;
+    }
+    static string Transition(string key) => key switch {
+        "zero" => "one", "one" => "two", "two" => "three", "three" => "four",
+        "four" => "five", "five" => "six", "six" => "seven", "seven" => "eight",
+        "eight" => "nine", "nine" => "ten", "ten" => "eleven", "eleven" => "twelve",
+        "twelve" => "thirteen", "thirteen" => "fourteen", "fourteen" => "fifteen", "fifteen" => "zero", _ => "zero"
+    };
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double StringSwitch()
+    {
+        string key = "zero"; double total = 0;
+        for (int i = 0; i < 200000; i++) {key = Transition(key);total += key.Length;}
+        return total;
+    }
     sealed class Point(double value)
     {
         internal double Value = value;

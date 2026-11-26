@@ -35,6 +35,8 @@ static class Program
                 "setforeach-callback" => References.SetForEachCallbacks,
                 "maplifecycle" => References.MapLifecycle,
                 "promises" => References.Promises,
+                "numericjoin" => References.NumericJoin,
+                "stringswitch" => References.StringSwitch,
                 _ => throw new ArgumentException("Unknown reference case")
             } : LoadWork(args[1]);
 
@@ -127,6 +129,7 @@ static class Program
                      BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly))) {
             if (!method.Name.StartsWith("work_f", StringComparison.Ordinal) &&
                 !method.Name.StartsWith("Sum_class_array_", StringComparison.Ordinal) &&
+                !method.Name.StartsWith("transition_f", StringComparison.Ordinal) &&
                 !method.Name.StartsWith("Write_class_array_", StringComparison.Ordinal)) continue;
             var body = method.GetMethodBody()!;
             byte[] il = body.GetILAsByteArray()!;
