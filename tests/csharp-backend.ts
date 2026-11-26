@@ -55,3 +55,11 @@ console.log(choose('first'),choose('second'),choose('other'),choose('last'));
 function length(a: number, b = 1, c = 2): number {return a+b+c;}
 const named = (value: number): number => value + 1;
 console.log(length.length,named.name,named.length,named(4));
+const sharedCallbacks:(()=>number)[]=[];
+for(var shared=0;shared<3;shared++)sharedCallbacks.push(()=>shared);
+console.log(sharedCallbacks[0](),sharedCallbacks[1](),sharedCallbacks[2]());
+console.log([1,2,3].map(value=>value+1).join(','));
+const identity=(value:number):number=>value;
+let callbackSum=0;
+for(let i=0;i<3;i++)callbackSum+=identity(i);
+console.log(callbackSum);

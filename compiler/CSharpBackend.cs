@@ -14,7 +14,8 @@ internal sealed class CSharpBackend
     readonly Dictionary<int, int> functions = [];
     readonly HashSet<int> parameters = [];
     readonly HashSet<int> vars = [];
-    readonly HashSet<(int Node,int Scope)> gathered = [];
+    readonly HashSet<(int Node,int Scope,bool Repeated)> gathered = [];
+    readonly HashSet<int> repeatedBindings = [];
     readonly List<string> temporaries = [];
     readonly Stack<(int Node,string Label)> breaks = [];
     readonly Stack<int> loops = [];
@@ -51,7 +52,7 @@ internal sealed class CSharpBackend
     string Storage(int symbol) => Raw(symbol) ? Kind(get_symbol(symbol,c).type) == TypeKind.Boolean ? "bool" : "double" : TypeName(get_symbol(symbol,c).type);
     string Name(int symbol)
     {
-        if (!owners.TryGetValue(symbol, out int scope) || scope != 0 && scope != owner)
+        if (!owners.TryGetValue(symbol, out int scope) || scope != 0 && scope != owner || owner != 0 && repeatedBindings.Contains(symbol))
             throw new CompilationException("C# backend does not yet support captured bindings");
         return "v" + symbol;
     }
@@ -67,14 +68,20 @@ internal sealed class CSharpBackend
         throw new CompilationException($"C# backend does not yet support {n.kind} at {token.line}:{token.column}");
     }
     IEnumerable<int> Chain(int first) {for (int id=first; id!=0; id=Node(id).next) yield return id;}
-    void Gather(int id, int scope)
+    void Gather(int id, int scope, bool repeated = false)
     {
-        if (id == 0 || !gathered.Add((id,scope))) return;
+        if (id == 0 || !gathered.Add((id,scope,repeated))) return;
         Node n = Node(id);
         if (n.kind is NodeKind.FunctionValue or NodeKind.Break or NodeKind.Continue) return;
-        if (n.kind == NodeKind.Variable) {owners[n.symbol] = scope;if(n.fourth!=0)vars.Add(n.symbol);}
-        Gather(n.left,scope); Gather(n.right,scope); Gather(n.third,scope); Gather(n.fourth,scope);
-        foreach (int child in Chain(n.children)) Gather(child,scope);
+        repeated |= n.kind is NodeKind.For or NodeKind.While or NodeKind.Do;
+        if (n.kind == NodeKind.Variable) {
+            owners[n.symbol] = scope;if(n.fourth!=0)vars.Add(n.symbol);
+            // These bindings need a fresh captured cell on each iteration.
+            // A shared static field is only valid when they are not captured.
+            if(scope==0 && repeated && n.fourth==0)repeatedBindings.Add(n.symbol);
+        }
+        Gather(n.left,scope,repeated); Gather(n.right,scope,repeated); Gather(n.third,scope,repeated); Gather(n.fourth,scope,repeated);
+        foreach (int child in Chain(n.children)) Gather(child,scope,repeated);
     }
     string Generate()
     {

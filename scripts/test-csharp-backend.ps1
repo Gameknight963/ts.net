@@ -36,6 +36,8 @@ try {
     $unsupported=@{
         classes='export {}; class Item {value=1;} console.log(new Item().value);'
         captures='export {}; function make(x:number){return ()=>x;} console.log(make(3)());'
+        loopCaptures='export {}; const callbacks:(()=>number)[]=[];for(let i=0;i<3;i++)callbacks.push(()=>i);console.log(callbacks[0]());'
+        loopBodyCaptures='export {}; const callbacks:(()=>number)[]=[];let i=0;while(i<3){const value=i;callbacks.push(()=>value);i++;}console.log(callbacks[0]());'
         destructuring='export {}; function f([unused]:number[]):number{return 0;} console.log(f([1]));'
         async='export {}; async function f():Promise<number>{return 1;} console.log(f());'
         objects='export {}; const value={x:1}; console.log(value.x);'
