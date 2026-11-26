@@ -1,0 +1,86 @@
+using System.Globalization;
+using System.Text;
+using static Tsnet.Compiler.CompilerFunctions;
+namespace Tsnet.Compiler;
+internal sealed partial class CSharpBackend
+{
+    string Statement(int id)
+    {
+        if(id==0)return "";
+        Node n=Node(id);
+        switch(n.kind) {
+            case NodeKind.ForOf:
+            case NodeKind.ForIn:return IterationStatement(id);
+            case NodeKind.Block:return "{\n"+ResetLexicalBindings(id)+string.Concat(Chain(n.children).Select(Statement))+"}\n";
+            case NodeKind.Variable: {
+                if(vars.Contains(n.symbol)&&(n.left==0||Node(n.left).kind==NodeKind.Undefined&&Node(n.left).constant))return "";
+                string value=n.left==0?ConvertObject("Js.GetUndefined()",n.type):As(n.left,n.type);
+                if(Raw(n.symbol))value=Kind(n.type)==TypeKind.Number?$"Js.NumberValue({value})":$"Js.BooleanValue({value})";
+                return $"{Name(n.symbol)}={value}; i{n.symbol}=true;\n";
+            }
+            case NodeKind.Expression:return $"Discard({Expression(n.left)});\n";
+            case NodeKind.Return:return "return "+(n.left==0?ConvertObject("Js.GetUndefined()",Node(owner).type):As(n.left,Node(owner).type))+";\n";
+            case NodeKind.If:return $"if({Condition(n.left)}) {{ {Statement(n.right)} }}"+(n.third==0?"":$" else {{ {Statement(n.third)} }}")+"\n";
+            case NodeKind.While:
+            case NodeKind.For:
+            case NodeKind.Do: {
+                string label="break"+id;breaks.Push((id,label));loops.Push(id);
+                string body=Statement(n.kind==NodeKind.For?n.fourth:n.right);
+                loops.Pop();breaks.Pop();
+                string loop=n.kind==NodeKind.While?$"while({Condition(n.left)}) {{ {body} }}":n.kind==NodeKind.Do?$"do {{ {body} }} while({Condition(n.left)});":Statement(n.left)+$"for(;{(n.right==0?"true":Condition(n.right))};{(n.third==0?"":$"Discard({Expression(n.third)})")}) {{ {body} }}";
+                return loop+$"\n{label}:;\n";
+            }
+            case NodeKind.Break: {
+                var target=breaks.FirstOrDefault(x=>n.left==0||x.Node==n.left);
+                if(target.Label==null)Unsupported(id);return "goto "+target.Label+";\n";
+            }
+            case NodeKind.Continue:
+                if(loops.Count==0||n.left!=0&&loops.Peek()!=n.left)Unsupported(id);return "continue;\n";
+            case NodeKind.Switch: return Switch(id);
+            case NodeKind.Throw:return $"throw new JsThrownException({Box(n.left)});\n";
+            case NodeKind.Try: {
+                string body=Statement(n.left), handler="";
+                if(n.right!=0) {
+                    string previous=caught; caught="exception"+id;
+                    handler=$"catch(Exception {caught}) {{ {Statement(n.right)} }}"; caught=previous;
+                }
+                return $"try {{ {body} }} {handler}"+(n.third==0?"":$" finally {{ {Statement(n.third)} }}")+"\n";
+            }
+            default: Unsupported(id);return "";
+        }
+    }
+    string ResetLexicalBindings(int root) {
+        var seen=new HashSet<int>();var symbols=new HashSet<int>();
+        void Visit(int id) {
+            if(id==0||!seen.Add(id))return;Node n=Node(id);
+            if(n.kind is NodeKind.FunctionValue or NodeKind.Break or NodeKind.Continue)return;
+            if(n.kind==NodeKind.Variable&&!vars.Contains(n.symbol)&&owners.GetValueOrDefault(n.symbol,-1)==owner)symbols.Add(n.symbol);
+            Visit(n.left);Visit(n.right);Visit(n.third);Visit(n.fourth);
+            foreach(int child in Chain(n.children))Visit(child);
+        }
+        Visit(root);return string.Concat(symbols.Order().Select(s=>$"i{s}=false;\n"));
+    }
+    string Switch(int id) {
+        Node n=Node(id);var cases=Chain(n.children).ToArray();string done="switchDone"+id;
+        bool constant=cases.All(clause=>Node(clause).left==0||Node(Node(clause).left).kind is NodeKind.String or NodeKind.Boolean or NodeKind.Null||
+            Node(Node(clause).left).kind==NodeKind.Number&&!double.IsNaN(number(get_token(Node(Node(clause).left).token,c).text,c)));
+        bool scalar=constant&&(Kind(Node(n.left).type) is TypeKind.Number or TypeKind.Boolean)&&
+            cases.All(clause=>Node(clause).left==0||Kind(Node(Node(clause).left).type)==Kind(Node(n.left).type));
+        string input=constant?null:Temp();
+        var code=new StringBuilder(ResetLexicalBindings(id)+(constant?$"switch({(scalar?Expression(n.left):Box(n.left))}) {{\n":$"{input}={Box(n.left)};\n"));
+        var emitted=new HashSet<string>();int defaultCase=0;
+        var stringPlan=StringSwitchPlan.TryCreate(id,c);
+        if(stringPlan!=null)foreach(var item in stringPlan.Cases)code.AppendLine($"case {Literal(item.Value)}: goto case{item.Clause};");
+        foreach(int clause in cases) {
+            int value=Node(clause).left;if(value==0){defaultCase=clause;continue;}
+            if(stringPlan!=null)continue;
+            if(!constant){code.AppendLine($"if(Js.Equal({input},{Box(value)})) goto case{clause};");continue;}
+            string literal=Node(value).kind switch {NodeKind.String=>Literal(Op(Node(value))),NodeKind.Number=>Number(value),NodeKind.Boolean=>Op(Node(value)),NodeKind.Null=>"null",_=>FailExpression(value)};
+            if(emitted.Add(literal))code.AppendLine($"case {literal}: goto case{clause};");
+        }
+        code.AppendLine((constant?"default: ":"")+$"goto {(defaultCase==0?done:"case"+defaultCase)};"+(constant?" }":""));
+        breaks.Push((id,done));
+        for(int i=0;i<cases.Length;i++)code.AppendLine($"case{cases[i]}: {{ {string.Concat(Chain(Node(cases[i]).children).Select(Statement))} goto {(i+1<cases.Length?"case"+cases[i+1]:done)}; }}");
+        breaks.Pop();return code.AppendLine(done+":;").ToString();
+    }
+}

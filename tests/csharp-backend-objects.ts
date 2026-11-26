@@ -1,0 +1,34 @@
+export {};
+let effects='';
+function key():string{effects+='K';return 'computed';}
+function value():number{effects+='V';return 7;}
+const first={a:1,b:'text',enabled:true};
+const second={...first,[key()]:value(),a:9};
+console.log(first.a,first.b,first.enabled,second.a,(second as any).computed,effects,Object.keys(second).join(','));
+const shorthand=3;
+const functions={shorthand, named:()=>4,['computed']:()=>5};
+console.log(functions.shorthand,functions.named(),functions.named.name,functions.computed.name);
+const proto={inherited:12};
+const inherited={__proto__:proto,own:6};
+console.log(Object.getPrototypeOf(inherited)===proto,Object.keys(inherited).join(','));
+const ownProto={['__proto__']:17};
+console.log(ownProto.__proto__,Object.keys(ownProto).join(','));
+const plain={__proto__:null,x:1};
+console.log(Object.getPrototypeOf(plain)===null,plain.x);
+const text={...'abc' as any};
+console.log(Object.keys(text).join(','),text[0],text[2]);
+const ignored={...null as any,...undefined as any,x:8};
+console.log(ignored.x,Object.keys(ignored).join(','));
+const discarded={a:void value(),b:effects};
+console.log(discarded.a,discarded.b);
+effects='';
+const source:any={};
+Object.defineProperty(source,'field',{enumerable:true,get:()=>{effects+='G';return 2;}});
+const computedKey:any={toString:()=>{effects+='C';return 'key';}};
+const ordered={...source,[computedKey]:value()};
+console.log(effects,ordered.field,(ordered as any).key);
+let sets=0;
+Object.defineProperty(Object.prototype,'literalTest',{configurable:true,set:(value:any)=>{sets++;}});
+const own={literalTest:3};
+Reflect.deleteProperty(Object.prototype,'literalTest');
+console.log(own.literalTest,sets);

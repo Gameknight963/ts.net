@@ -12,7 +12,7 @@ try {
     $compiler=Join-Path $root 'compiler/bin/Release/net10.0/tsnetc.dll'
     $runtime=Join-Path $root 'runtime/bin/Release/net10.0/Tsnet.Runtime.dll'
     $directory=Join-Path $root 'artifacts/csharp-backend-tests'
-    $fixtures=@('csharp-backend','csharp-backend-call-order','csharp-backend-switch')
+    $fixtures=@('csharp-backend','csharp-backend-call-order','csharp-backend-switch','csharp-backend-objects','csharp-backend-iteration')
     $sources=@($fixtures | ForEach-Object {"tests/$_.ts"})
     tsc.cmd @sources --strict --target ES2022 --module commonjs --lib ESNext,DOM --skipDefaultLibCheck --outDir "$directory/node"
     if($LASTEXITCODE){throw 'Node reference compilation failed'}
@@ -40,7 +40,7 @@ try {
         loopBodyCaptures='export {}; const callbacks:(()=>number)[]=[];let i=0;while(i<3){const value=i;callbacks.push(()=>value);i++;}console.log(callbacks[0]());'
         destructuring='export {}; function f([unused]:number[]):number{return 0;} console.log(f([1]));'
         async='export {}; async function f():Promise<number>{return 1;} console.log(f());'
-        objects='export {}; const value={x:1}; console.log(value.x);'
+        accessors='export {}; const value={get x(){return 1;}}; console.log(value.x);'
     }
     foreach($entry in $unsupported.GetEnumerator()) {
         $source=Join-Path $directory ($entry.Key+'.ts')
