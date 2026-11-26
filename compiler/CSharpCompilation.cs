@@ -7,7 +7,7 @@ namespace Tsnet.Compiler;
 // Roslyn or relying on implementation assemblies as compilation references.
 internal static class CSharpCompilation
 {
-    internal static void Emit(string output, string source)
+    internal static void Emit(string output, string source, bool library = false)
     {
         output = Path.GetFullPath(output);
         string directory = Path.GetDirectoryName(output)!;
@@ -15,7 +15,7 @@ internal static class CSharpCompilation
         string runtime = Path.Combine(AppContext.BaseDirectory, "Tsnet.Runtime.dll");
         if (!File.Exists(runtime)) runtime = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
             "../../../../runtime/bin/Release/net10.0/Tsnet.Runtime.dll"));
-        if (!File.Exists(runtime)) throw new CompilationException("Build Tsnet.Runtime in Release before using the C# backend");
+        if (!library && !File.Exists(runtime)) throw new CompilationException("Build Tsnet.Runtime in Release before using the C# backend");
         string sdks = Run("dotnet", ["--list-sdks"]);
         var candidates = new List<(Version Version, string Directory)>();
         foreach (string line in sdks.Split('\n')) {
@@ -34,8 +34,9 @@ internal static class CSharpCompilation
         try {
             string generated = Path.Combine(staging, "Program.cs"), assembly = Path.Combine(staging, Path.GetFileName(output));
             File.WriteAllText(generated, source, new UTF8Encoding(false));
-            var options = new List<string> {"/nologo", "/nostdlib+", "/target:exe", "/optimize+", "/checked-", "/langversion:14", "/nullable:disable",
-                "/out:" + Quote(assembly), "/reference:" + Quote(runtime)};
+            var options = new List<string> {"/nologo", "/nostdlib+", library ? "/target:library" : "/target:exe", "/optimize+", "/checked-", "/langversion:14", "/nullable:disable",
+                "/out:" + Quote(assembly)};
+            if (!library) options.Add("/reference:" + Quote(runtime));
             options.AddRange(Directory.GetFiles(Path.Combine(pack, "ref/net10.0"), "*.dll").Select(p => "/reference:" + Quote(p)));
             options.Add(Quote(generated));
             string response = Path.Combine(staging, "compile.rsp");
@@ -48,6 +49,7 @@ internal static class CSharpCompilation
             }
             File.Move(assembly, output, overwrite: true);
             File.WriteAllText(Path.ChangeExtension(output, ".g.cs"), source, new UTF8Encoding(false));
+            if (library) return;
             string targetRuntime=Path.Combine(directory,"Tsnet.Runtime.dll");
             if(!Path.GetFullPath(runtime).Equals(targetRuntime,StringComparison.OrdinalIgnoreCase))File.Copy(runtime,targetRuntime,overwrite:true);
             File.WriteAllText(Path.ChangeExtension(output, ".runtimeconfig.json"),

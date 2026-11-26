@@ -55,8 +55,8 @@ internal static class Program
             {
                 if (args[i] == "--backend")
                 {
-                    if (++i == args.Length || args[i] is not ("il" or "csharp"))
-                        throw new CompilationException("--backend must be il or csharp");
+                    if (++i == args.Length || args[i] is not ("il" or "csharp" or "hybrid"))
+                        throw new CompilationException("--backend must be il, csharp or hybrid");
                     backend = args[i];
                 }
                 else if (args[i] is "--project" or "-p")
@@ -68,10 +68,11 @@ internal static class Program
                 else positional.Add(args[i]);
             }
             args = positional.ToArray();
-            if (args.Length != 2) { Console.Error.WriteLine("Usage: tsnetc [--backend il|csharp] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll"); return 2; }
+            if (args.Length != 2) { Console.Error.WriteLine("Usage: tsnetc [--backend il|csharp|hybrid] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll"); return 2; }
             var compiler = Compiler.create(args[0]);
             CompilerFunctions.import_frontend(args[0], compiler, experimentalDecorators, project);
             if (backend == "csharp") CSharpBackend.Emit(args[1], compiler);
+            else if (backend == "hybrid") HybridBackend.Emit(args[1],compiler);
             else CompilerFunctions.emit_assembly(args[1], compiler);
             return 0;
         }

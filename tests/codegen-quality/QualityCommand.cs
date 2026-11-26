@@ -13,7 +13,7 @@ static class QualityCommand
         dotnet run --project tests/codegen-quality -c Release -- self-test
 
         --case NAME             Select a registered workload (repeatable)
-        --backend il|csharp     Compiler backend (default: il)
+        --backend il|csharp|hybrid Compiler backend (default: il)
         --skip-build            Use existing compiler/runtime Release builds
         --compiler PATH         Use a different compiler assembly
         --runtime PATH          Use a different runtime assembly
@@ -45,7 +45,7 @@ static class QualityCommand
                     case "--skip-build": skip = true; break;
                     case "--compiler": compiler = Path.GetFullPath(Value()); break;
                     case "--runtime": runtime = Path.GetFullPath(Value()); break;
-                    case "--backend": backend = Value(); if (backend is not ("il" or "csharp")) throw new ArgumentException("Invalid backend"); break;
+                    case "--backend": backend = Value(); if (backend is not ("il" or "csharp" or "hybrid")) throw new ArgumentException("Invalid backend"); break;
                     case "--compare": compare = Path.GetFullPath(Value()); break;
                     case "--processes":
                         if (!int.TryParse(Value(), out processes)) throw new ArgumentException("Invalid process count");
