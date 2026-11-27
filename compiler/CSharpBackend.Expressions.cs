@@ -34,6 +34,13 @@ internal sealed partial class CSharpBackend
     {
         Node n=Node(id);
         switch(n.kind) {
+            case NodeKind.AsyncAwait:case NodeKind.AsyncResume:case NodeKind.AsyncTry:case NodeKind.AsyncTryEnd:
+            case NodeKind.AsyncIteratorTry:case NodeKind.CloseAsyncIteration:case NodeKind.CloseDestructuring:
+            case NodeKind.ForAwaitNext:case NodeKind.ForAwaitClose:case NodeKind.RequireIteratorResult:
+            case NodeKind.ForAwaitAccept:case NodeKind.ForAwaitNeedsClose:case NodeKind.AsyncIterationStart:
+            case NodeKind.AsyncIterationNext:case NodeKind.AsyncIterationValue:case NodeKind.DestructuringState:
+            case NodeKind.DestructuringRead:case NodeKind.DestructuringRest:case NodeKind.AsyncPropertyKey:
+            case NodeKind.SavedCall:return AsyncExpression(id);
             case NodeKind.Object: return ObjectExpression(id);
             case NodeKind.OptionalChain:return ConvertObject($"({OptionalReference(id)}).Value",n.type);
             case NodeKind.ClassValue:return ClassExpression(id);
@@ -73,7 +80,7 @@ internal sealed partial class CSharpBackend
                 if(caught==null)return FailExpression(id);
                 return $"Js.CaughtValue({caught})";
             case NodeKind.Assert:
-                if(Kind(n.type)==TypeKind.Shape)return FailExpression(id);
+                if(Kind(n.type)==TypeKind.Shape&&!fits(Node(n.left).type,n.type,c))return FailExpression(id);
                 return As(n.left,n.type);
             case NodeKind.Binary: return Binary(id);
             case NodeKind.Unary:
@@ -189,7 +196,7 @@ internal sealed partial class CSharpBackend
     {
         Node n=Node(id), callee=Node(n.left); var args=Chain(n.children).ToArray();
         if(callee.kind is NodeKind.OptionalChain or NodeKind.Index or NodeKind.Assert)return ConvertObject($"CallReference({ReferenceExpression(n.left)},{ArgumentVector(n.children)})",n.type);
-        if(callee.kind==NodeKind.Name && functions.TryGetValue(callee.symbol,out int fn)&&Node(fn).fourth==0&&!HasRest(fn)&&!HasSpread(n.children)) {
+        if(callee.kind==NodeKind.Name && functions.TryGetValue(callee.symbol,out int fn)&&Node(fn).right==0&&Node(fn).fourth==0&&!HasRest(fn)&&!HasSpread(n.children)) {
             var pars=Chain(Node(fn).children).ToArray();
             if(args.Length<=pars.Length)return DirectCall(fn,pars.Select((p,i)=>i<args.Length?As(args[i],Node(p).type):ConvertObject("Js.GetUndefined()",Node(p).type)).ToArray());
         }

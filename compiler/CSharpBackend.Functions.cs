@@ -8,7 +8,6 @@ internal sealed partial class CSharpBackend
     {
         foreach (int fn in Chain(c.functions)) {
             Node f = Node(fn);
-            if (f.right != 0 || f.internal_continuation) Unsupported(fn);
             functions.Add(f.symbol,fn);
             foreach (int p in Chain(f.children)) {
                 if (Node(p).right!=0&&Node(Node(p).right).kind!=NodeKind.Destructure || Node(p).children != 0) Unsupported(p);
@@ -60,11 +59,15 @@ internal sealed partial class CSharpBackend
             if(Node(f.fourth).constant)value=$"Js.EnableNewTarget({value})";
             if(Node(f.fourth).name!=0)value=$"Js.EnableArguments({value})";
         }
+        if(f.right!=0) {
+            string marker=Text(Node(f.right).name);
+            value=$"Js.{(marker=="async generator"?"AsyncGeneratorFunction":marker=="generator"?"GeneratorFunction":"AsyncFunction")}({value})";
+        }
         return f.third!=0?$"Js.MarkFunctionPrototype({value})":value;
     }
     string EmitFunction(int fn)
     {
-        Node f=Node(fn); owner=fn; temporaries.Clear();
+        Node f=Node(fn); owner=fn; temporaries.Clear();returnCompletionUsed=false;
         var declarations = new StringBuilder();
         foreach (int p in Chain(f.children)) {
             int symbol=Node(p).symbol;
@@ -88,6 +91,7 @@ internal sealed partial class CSharpBackend
             foreach(int symbol in parameterBindings.Where(s=>owners[s]==fn&&Captured(s)&&vars.Contains(s)))
                 declarations.AppendLine($"cell{symbol}=cell{symbol}.Copy();");
         string body=Statement(f.left);
+        if(returnCompletionUsed)body=$"try {{ {body} }} catch(ReturnCompletion completion) {{ return {ConvertObject("completion.Value",f.type)}; }}";
         string signature=string.Join(",",freeCells[fn].Select(s=>CellType(s)+" cell"+s).Concat(Chain(f.children).Select(p=>TypeName(Node(p).type)+" v"+Node(p).symbol)));
         return $"{(freeCells[fn].Count==0?"public":"private")} static {TypeName(f.type)} {Function(f.symbol)}({signature}) {{\n" +
             string.Join("\n",temporaries)+"\n"+declarations+body+"\nreturn "+Missing(f.type)+";\n}";

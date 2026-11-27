@@ -50,7 +50,7 @@ internal sealed partial class CSharpBackend
                 bool {{suppress}}=false;
                 try {
                     {{body}}
-                }catch { {{suppress}}=true;throw; }
+                }catch(Exception bindingError{{id}}) when(bindingError{{id}} is not ReturnCompletion) { {{suppress}}=true;throw; }
                 finally {
                     if({{suppress}}) {
                         try { Js.CloseDestructuring({{cursor}}); } catch { }

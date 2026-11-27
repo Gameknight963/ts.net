@@ -14,14 +14,25 @@ internal sealed partial class CSharpBackend
     {
         proofs.node_parents=il_node_parents(c);
         captures=LexicalCapturePlan.Create(c,proofs);
-        foreach(int symbol in captures.Scopes.Keys)proofs.raw_slots.at_mut(symbol)=0;
+        var moduleGlobals=captures.Declarations.Where(pair=>il_module_binding(pair.Value,c,proofs)).Select(pair=>pair.Key).ToHashSet();
+        foreach(int symbol in moduleGlobals){owners[symbol]=0;captures.Scopes.Remove(symbol);}
+        // Scope markers retain the source declaration kind after suspension.
+        foreach(var pair in captures.Declarations) {
+            Node declaration=Node(pair.Value);
+            if(declaration.kind!=NodeKind.AsyncBindingScope)continue;
+            if(declaration.name!=0&&Text(declaration.name)=="var")vars.Add(pair.Key);else vars.Remove(pair.Key);
+        }
+        foreach(var pair in captures.Scopes) {
+            proofs.raw_slots.at_mut(pair.Key)=0;
+            owners[pair.Key]=scalar_owner(pair.Value,proofs.node_parents,c);
+        }
         var references=new Dictionary<int,HashSet<int>>();
         foreach(int fn in functions.Values){freeCells[fn]=[];references[fn]=[];}
         for(int id=1;id<=c.node_store.count();id++) {
             int fn=scalar_owner(id,proofs.node_parents,c);
             if(!freeCells.ContainsKey(fn))continue;
             Node n=Node(id);
-            if(n.kind==NodeKind.Name&&Captured(n.symbol)&&owners[n.symbol]!=fn)freeCells[fn].Add(n.symbol);
+            if(n.kind is NodeKind.Name or NodeKind.Variable or NodeKind.Binding&&Captured(n.symbol)&&owners[n.symbol]!=fn)freeCells[fn].Add(n.symbol);
             int target=n.kind==NodeKind.FunctionValue?get_symbol(n.symbol,c).function:
                 n.kind==NodeKind.Name?functions.GetValueOrDefault(n.symbol):0;
             if(target!=0)references[fn].Add(target);

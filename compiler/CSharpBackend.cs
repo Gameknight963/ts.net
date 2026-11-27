@@ -40,13 +40,15 @@ internal sealed partial class CSharpBackend
     {
         if(Captured(symbol))return "cell"+symbol+".Value";
         if (!owners.TryGetValue(symbol, out int scope) || scope != 0 && scope != owner)
-            throw new CompilationException("C# backend could not resolve a lexical binding");
+            throw new CompilationException($"C# backend could not resolve lexical binding '{Text(get_symbol(symbol,c).name)}'");
         return "v" + symbol;
     }
     string Function(int symbol)
     {
         string name = Text(get_symbol(symbol,c).name);
-        return new string(name.Select(ch => char.IsAsciiLetterOrDigit(ch) || ch == '_' ? ch : '_').ToArray()) + "_f" + symbol;
+        string identifier=new string(name.Select(ch => char.IsAsciiLetterOrDigit(ch) || ch == '_' ? ch : '_').ToArray());
+        if(identifier.Length!=0&&char.IsAsciiDigit(identifier[0]))identifier="_"+identifier;
+        return identifier + "_f" + symbol;
     }
     string Temp() {string name = "t" + temporaries.Count; temporaries.Add("object " + name + " = null;"); return name;}
     void Unsupported(int id)
@@ -87,6 +89,7 @@ internal sealed partial class CSharpBackend
     string As(int id,int type) => Node(id).kind==NodeKind.Array&&Kind(type)==TypeKind.Array ? ArrayExpression(id,type) :
         Kind(type)==Kind(Node(id).type) ? Expression(id) : ConvertObject(Box(id),type);
     const string Helpers = """
+sealed class ReturnCompletion(object value):Exception {public readonly object Value=value;}
 static T Read<T>(bool initialized,T value) {Js.CheckInitialized(initialized);return value;}
 static T Set<T>(ref T storage,ref bool initialized,T value) {Js.CheckInitialized(initialized);storage=value;return value;}
 static T Sequence<T>(object ignored,T value)=>value;

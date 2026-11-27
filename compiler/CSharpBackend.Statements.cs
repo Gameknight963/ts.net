@@ -4,11 +4,14 @@ using static Tsnet.Compiler.CompilerFunctions;
 namespace Tsnet.Compiler;
 internal sealed partial class CSharpBackend
 {
+    readonly Stack<HashSet<int>> finalizerTargets=[];
+    bool returnCompletionUsed;
     string Statement(int id)
     {
         if(id==0)return "";
         Node n=Node(id);
         switch(n.kind) {
+            case NodeKind.AsyncBindingScope:return "";
             case NodeKind.Destructure:return Destructure(id,Box(n.left));
             case NodeKind.ClassField:return ClassFieldStatement(id);
             case NodeKind.ClassStatic:return $"Js.InitializeClass({Box(n.left)},{Box(n.right)});\n";
@@ -23,7 +26,12 @@ internal sealed partial class CSharpBackend
                 return $"{Name(n.symbol)}={value}; {Flag(n.symbol)}=true;\n";
             }
             case NodeKind.Expression:return $"Discard({Expression(n.left)});\n";
-            case NodeKind.Return:return "return "+(n.left==0?ConvertObject("Js.GetUndefined()",Node(owner).type):As(n.left,Node(owner).type))+";\n";
+            case NodeKind.Return:
+                if(finalizerTargets.Count!=0) {
+                    returnCompletionUsed=true;
+                    return $"throw new ReturnCompletion({(n.left==0?"Js.GetUndefined()":BoxCode(As(n.left,Node(owner).type),Node(owner).type))});\n";
+                }
+                return "return "+(n.left==0?ConvertObject("Js.GetUndefined()",Node(owner).type):As(n.left,Node(owner).type))+";\n";
             case NodeKind.If:return $"if({Condition(n.left)}) {{ {Statement(n.right)} }}"+(n.third==0?"":$" else {{ {Statement(n.third)} }}")+"\n";
             case NodeKind.While:
             case NodeKind.For:
@@ -37,19 +45,25 @@ internal sealed partial class CSharpBackend
             }
             case NodeKind.Break: {
                 var target=breaks.FirstOrDefault(x=>n.left==0||x.Node==n.left);
-                if(target.Label==null)Unsupported(id);return "goto "+target.Label+";\n";
+                if(target.Label==null||finalizerTargets.Any(targets=>targets.Contains(target.Node)))Unsupported(id);return "goto "+target.Label+";\n";
             }
             case NodeKind.Continue:
-                if(loops.Count==0||n.left!=0&&loops.Peek()!=n.left)Unsupported(id);return "continue;\n";
+                if(loops.Count==0||n.left!=0&&loops.Peek()!=n.left||finalizerTargets.Any(targets=>targets.Contains(loops.Peek())))Unsupported(id);return "continue;\n";
             case NodeKind.Switch: return Switch(id);
             case NodeKind.Throw:return $"throw new JsThrownException({Box(n.left)});\n";
             case NodeKind.Try: {
                 string body=Statement(n.left), handler="";
                 if(n.right!=0) {
                     string previous=caught; caught="exception"+id;
-                    handler=$"catch(Exception {caught}) {{ {Statement(n.right)} }}"; caught=previous;
+                    handler=$"catch(Exception {caught}) when({caught} is not ReturnCompletion) {{ {Statement(n.right)} }}"; caught=previous;
                 }
-                return $"try {{ {body} }} {handler}"+(n.third==0?"":$" finally {{ {Statement(n.third)} }}")+"\n";
+                string finalizer="";
+                if(n.third!=0) {
+                    finalizerTargets.Push(breaks.Select(target=>target.Node).ToHashSet());
+                    finalizer=$" finally {{ {Statement(n.third)} }}";
+                    finalizerTargets.Pop();
+                }
+                return $"try {{ {body} }} {handler}"+finalizer+"\n";
             }
             default: Unsupported(id);return "";
         }

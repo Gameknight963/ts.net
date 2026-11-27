@@ -53,7 +53,7 @@ internal sealed partial class CSharpBackend
                     {{body}}
                 }
             }
-            catch { {{suppress}}=true;throw; }
+            catch(Exception iterationError{{id}}) when(iterationError{{id}} is not ReturnCompletion) { {{suppress}}=true;throw; }
             finally { if({{closeable}})Js.CloseIterationAt({{iterator}},{{position}},{{suppress}}); }
             }
             {{done}}:;

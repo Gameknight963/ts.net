@@ -33,7 +33,8 @@ try {
     }
     # Unsupported input must not silently fall back or overwrite a prior output.
     $unsupported=@{
-        async='export {}; async function f():Promise<number>{return 1;} console.log(f());'
+        shapeAssertion='export {}; const value:unknown={a:1}; console.log((value as {a:number}).a);'
+        finalizerExit='export {}; for(let i=0;i<1;i++){try{}finally{break;}}'
     }
     foreach($entry in $unsupported.GetEnumerator()) {
         $source=Join-Path $directory ($entry.Key+'.ts')
