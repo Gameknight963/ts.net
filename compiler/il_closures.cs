@@ -44,28 +44,14 @@ internal static partial class CompilerFunctions
     }
     internal static void il_prepare_closures(Compiler c, IlBackend b)
     {
-        Vector<int> declarations = zero_ids(c.symbol_store.count() + 1);
-        for (int i = 1; i <= c.node_store.count(); i++)
+        var capturePlan=LexicalCapturePlan.Create(c,b);
+        foreach(var capture in capturePlan.Scopes)
         {
-            Node n = get_node(i, c);
-            if ((n.kind == NodeKind.Variable || n.kind == NodeKind.Binding || n.kind == NodeKind.AsyncBindingScope) && n.symbol != 0)
-            {
-                int previous = (int)declarations.at(n.symbol);
-                if (previous == 0 || n.kind == NodeKind.AsyncBindingScope || get_node(previous, c).kind != NodeKind.AsyncBindingScope && !il_parameter_binding(previous, c, b)) { declarations.at_mut(n.symbol) = (int)i; }
-            }
-        }
-        for (int i = 1; i <= c.node_store.count(); i++)
-        {
-            Node n = get_node(i, c);
-            if (n.kind != NodeKind.Name || n.symbol == 0 || declarations.at(n.symbol) == 0) { continue; }
-            int declaration = (int)declarations.at(n.symbol); int owner = scalar_owner(declaration, b.node_parents, c);
-            if (owner == scalar_owner(i, b.node_parents, c)) { continue; }
-            if (il_module_binding(declaration, c, b)) continue;
-            int scope = il_binding_scope(declaration, c, b); if (scope == 0) { continue; }
-            b.capture_scopes.at_mut(n.symbol) = (int)scope; b.context_types.at_mut(scope) = -1;
-            Node binding = get_node(declaration, c);
-            if ((binding.kind == NodeKind.Variable && binding.fourth != 0) || ((binding.kind == NodeKind.Binding || binding.kind == NodeKind.AsyncBindingScope) && binding.name != 0 && is_text(binding.name, text_var, c))) { b.capture_vars.at_mut(n.symbol) = 1; }
-            b.raw_slots.at_mut(n.symbol) = 0; b.written_symbols.at_mut(n.symbol) = 1; b.scalar_roots.at_mut(n.symbol) = 0;
+            int symbol=capture.Key,scope=capture.Value;
+            b.capture_scopes.at_mut(symbol)=scope;b.context_types.at_mut(scope)=-1;
+            Node binding=get_node(capturePlan.Declarations[symbol],c);
+            if((binding.kind==NodeKind.Variable&&binding.fourth!=0)||((binding.kind==NodeKind.Binding||binding.kind==NodeKind.AsyncBindingScope)&&binding.name!=0&&is_text(binding.name,text_var,c)))b.capture_vars.at_mut(symbol)=1;
+            b.raw_slots.at_mut(symbol)=0;b.written_symbols.at_mut(symbol)=1;b.scalar_roots.at_mut(symbol)=0;
         }
         var definedCounters = il_defined_captured_counters(c, b);
         // Only scopes with captured bindings receive a heap frame. Parent fields

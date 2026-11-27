@@ -72,7 +72,7 @@ internal static partial class CompilerFunctions
     }
     internal static void il_prove_scalars(Compiler c, IlBackend b)
     {
-        Vector<int> parents = zero_ids(c.node_store.count() + 1);
+        Vector<int> parents = il_node_parents(c);
         Vector<int> definitions = zero_ids(c.symbol_store.count() + 1);
         Vector<int> initializers = zero_ids(c.symbol_store.count() + 1);
         Vector<int> invalid = zero_ids(c.symbol_store.count() + 1);
@@ -94,12 +94,6 @@ internal static partial class CompilerFunctions
             Node n = get_node(i, c);
             // Jump targets are control-flow edges, not lexical parents.
             if (n.kind == NodeKind.Break || n.kind == NodeKind.Continue) { continue; }
-            if (n.left != 0) { parents.at_mut(n.left) = (int)i; }
-            if (n.right != 0) { parents.at_mut(n.right) = (int)i; }
-            if (n.third != 0) { parents.at_mut(n.third) = (int)i; }
-            if (n.fourth != 0) { parents.at_mut(n.fourth) = (int)i; }
-            int child = n.children;
-            while (child != 0) { parents.at_mut(child) = (int)i; child = get_node(child, c).next; }
             if (n.kind == NodeKind.Property && n.fourth == 0 && n.left != 0 && get_node(n.left, c).kind == NodeKind.Construct)
             {
                 Node construction = get_node(n.left, c);
