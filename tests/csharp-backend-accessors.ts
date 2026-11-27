@@ -1,0 +1,13 @@
+export {};
+const parent={base:3,read(this:any){return this.base+this.own;},get value(){return (this as any).own*2;},set value(value:number){(this as any).own=value/2;}};
+const home={__proto__:parent,own:5,read(){return super.read();},get value(){return super.value;},set value(value:number){super.value=value;},arrow(){return()=>super.read();}};
+console.log(home.read(),home.value);home.value=20;console.log(home.own,home.value);
+const borrowed={base:100,own:7,read:home.read};console.log(borrowed.read(),home.read.call({base:10,own:9}));
+const read=home.arrow();Object.setPrototypeOf(home,{read(this:any){return this.own*10;},get value(){return 99;}});
+console.log(home.read(),borrowed.read(),read(),home.value);
+const descriptor=Object.getOwnPropertyDescriptor(home,'value')!;
+console.log(descriptor.get!.name,descriptor.set!.name,descriptor.enumerable,descriptor.configurable);
+let order='';
+const dynamic={get ['computed'](){order+='G';return 3;},set ['computed'](value:number){order+='S'+value;}};
+console.log(dynamic.computed);dynamic.computed=5;console.log(order);
+const spread={...dynamic};console.log(spread.computed,order);

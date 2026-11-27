@@ -26,11 +26,12 @@ internal sealed partial class CSharpBackend
         Node n=Node(id);
         switch(n.kind) {
             case NodeKind.Object: return ObjectExpression(id);
+            case NodeKind.OptionalChain:return ConvertObject($"({OptionalReference(id)}).Value",n.type);
             case NodeKind.ClassValue:return ClassExpression(id);
             case NodeKind.SuperBase:return $"Js.SuperBase({Box(n.left)},{Box(n.right)},{(n.constant?"true":"false")})";
             case NodeKind.SuperCall:return SuperCallExpression(id);
             case NodeKind.HasProperty:
-                if(n.constant)return FailExpression(id);
+                if(n.constant)return $"((bool?)Js.PrivateHas({Box(n.left)},{Box(n.right)}))";
                 return $"((bool?)Js.In({Box(n.left)},{Box(n.right)}))";
             case NodeKind.Number:
                 if(Kind(n.type)!=TypeKind.Number)return FailExpression(id);
@@ -78,7 +79,7 @@ internal sealed partial class CSharpBackend
             case NodeKind.Array: return ArrayExpression(id,n.type);
             case NodeKind.Index: return ConvertObject($"Js.IndexGet({Box(n.left)},{Box(n.right)})",n.type);
             case NodeKind.Property:
-                if(n.fourth!=0)return FailExpression(id);
+                if(n.fourth!=0)return ConvertObject($"Js.PrivateGet({Box(n.left)},{Box(n.fourth)})",n.type);
                 if(Text(n.name)=="length" && Kind(Node(n.left).type)==TypeKind.Array) return $"((double?)Js.ArrayLength({Box(n.left)}))";
                 if(Text(n.name)=="length" && Kind(Node(n.left).type)==TypeKind.String) return $"((double?)Js.StringLength({Expression(n.left)}))";
                 return ConvertObject($"Js.Get({Box(n.left)},{Literal(Text(n.name))})",n.type);
@@ -87,8 +88,11 @@ internal sealed partial class CSharpBackend
             case NodeKind.Update: {
                 Node target=Node(n.left);
                 if(target.kind is NodeKind.Property or NodeKind.Index)return ConvertObject($"UpdateProperty({PropertyReference(n.left)},{(Op(n)=="++"?1:-1)},{(n.constant?"true":"false")})",n.type);
-                if(target.kind!=NodeKind.Name||Kind(target.type)!=TypeKind.Number) return FailExpression(id);
+                if(target.kind!=NodeKind.Name)return FailExpression(id);
                 string v=Name(target.symbol), amount=Op(n)=="++"?"1":"-1";
+                if(Kind(get_symbol(target.symbol,c).type) is TypeKind.Any or TypeKind.Unknown)
+                    return ConvertObject($"UpdateValue(ref {v},ref {Flag(target.symbol)},{amount},{(n.constant?"true":"false")})",n.type);
+                if(Kind(get_symbol(target.symbol,c).type)!=TypeKind.Number)return FailExpression(id);
                 if(Raw(target.symbol))return $"((double?)Update(ref {v},ref {Flag(target.symbol)},{amount},{(n.constant?"true":"false")}))";
                 return $"UpdateNullable(ref {v},ref {Flag(target.symbol)},{amount},{(n.constant?"true":"false")})";
             }
@@ -157,7 +161,7 @@ internal sealed partial class CSharpBackend
         if(target.kind==NodeKind.Name) return StoredResult(target.symbol,Store(target.symbol,As(n.right,get_symbol(target.symbol,c).type)),n.type);
         if(target.kind==NodeKind.Index) return ConvertObject($"SetIndex({Box(target.left)},{Box(target.right)},{Box(n.right)})",n.type);
         if(target.kind==NodeKind.Property) {
-            if(target.fourth!=0)return FailExpression(n.left);
+            if(target.fourth!=0)return ConvertObject($"Js.PrivateSet({Box(target.left)},{Box(target.fourth)},{Box(n.right)})",n.type);
             return ConvertObject($"Js.Set({Box(target.left)},{Literal(Text(target.name))},{Box(n.right)})",n.type);
         }
         return FailExpression(id);
@@ -175,13 +179,14 @@ internal sealed partial class CSharpBackend
     string Call(int id)
     {
         Node n=Node(id), callee=Node(n.left); var args=Chain(n.children).ToArray();
+        if(callee.kind is NodeKind.OptionalChain or NodeKind.Index or NodeKind.Assert)return ConvertObject($"CallReference({ReferenceExpression(n.left)},{ArgumentVector(n.children)})",n.type);
         if(callee.kind==NodeKind.Name && functions.TryGetValue(callee.symbol,out int fn)&&Node(fn).fourth==0&&!HasRest(fn)&&!HasSpread(n.children)) {
             var pars=Chain(Node(fn).children).ToArray();
             if(args.Length<=pars.Length)return DirectCall(fn,pars.Select((p,i)=>i<args.Length?As(args[i],Node(p).type):ConvertObject("Js.GetUndefined()",Node(p).type)).ToArray());
         }
         if(callee.kind==NodeKind.Property) {
             string receiver=Temp(), method=Text(callee.name);
-            string first=receiver+"="+Box(callee.left), lookup=$"Js.Get({receiver},{Literal(method)})";
+            string first=receiver+"="+Box(callee.left), lookup=callee.fourth==0?$"Js.Get({receiver},{Literal(method)})":$"Js.PrivateGet({receiver},{Box(callee.fourth)})";
             if(HasSpread(n.children))return ConvertObject($"MemberCall({first},{lookup},{ArgumentVector(n.children)})",n.type);
             if(method=="push" && args.Length==1 && Kind(Node(callee.left).type)==TypeKind.Array && Kind(get_type(Node(callee.left).type,c).element)==TypeKind.Number)
                 return $"((double?)PushNumber({first},{lookup},{AsNumber(args[0])}))";

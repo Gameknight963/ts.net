@@ -9,3 +9,7 @@ console.log(separate(),shared(),unchanged(),later(),simple(1));
 const scopes=body();console.log(scopes.parameter(),scopes.body());
 function rest(a:any=1,read:()=>any=()=>values,...values:any[]){var values:any[]=[9];return read().join(',');}
 console.log(rest(undefined,undefined,3,4));
+function sharedPattern([a]=[1],read=()=>a){a=2;return read();}
+function separatePattern([a]=[1],read=()=>a){var a=2;return read();}
+function unchangedPattern([a]=[1],read=()=>a){var a:number;return read();}
+console.log(sharedPattern(),separatePattern(),unchangedPattern());

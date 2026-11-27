@@ -9,6 +9,7 @@ internal sealed partial class CSharpBackend
         if(id==0)return "";
         Node n=Node(id);
         switch(n.kind) {
+            case NodeKind.Destructure:return Destructure(id,Box(n.left));
             case NodeKind.ClassField:return ClassFieldStatement(id);
             case NodeKind.ClassStatic:return $"Js.InitializeClass({Box(n.left)},{Box(n.right)});\n";
             case NodeKind.SuperInitializer:return $"Js.SuperInitializer({Box(n.left)},{Box(n.right)});\n";
@@ -58,7 +59,7 @@ internal sealed partial class CSharpBackend
         void Visit(int id) {
             if(id==0||!seen.Add(id))return;Node n=Node(id);
             if(n.kind is NodeKind.FunctionValue or NodeKind.Break or NodeKind.Continue)return;
-            if(n.kind==NodeKind.Variable&&!Captured(n.symbol)&&!vars.Contains(n.symbol)&&owners.GetValueOrDefault(n.symbol,-1)==owner)symbols.Add(n.symbol);
+            if(n.kind is NodeKind.Variable or NodeKind.Binding && n.symbol!=0&&!Captured(n.symbol)&&!vars.Contains(n.symbol)&&owners.GetValueOrDefault(n.symbol,-1)==owner)symbols.Add(n.symbol);
             Visit(n.left);Visit(n.right);Visit(n.third);Visit(n.fourth);
             foreach(int child in Chain(n.children))Visit(child);
         }

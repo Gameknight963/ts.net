@@ -65,8 +65,12 @@ internal sealed partial class CSharpBackend
             int binding=n.left;if(Node(binding).kind==NodeKind.Block)binding=Node(binding).children;
             if(binding!=0 && Node(binding).symbol!=0)proofs.raw_slots.at_mut(Node(binding).symbol)=0;
         }
-        if (n.kind == NodeKind.Variable) {
+        if (n.kind is NodeKind.Variable or NodeKind.Binding && n.symbol!=0) {
             owners[n.symbol] = scope;if(n.fourth!=0)vars.Add(n.symbol);
+            if(n.kind==NodeKind.Binding) {
+                vars.Remove(n.symbol);
+                if(n.name!=0&&Text(n.name)=="var")vars.Add(n.symbol);
+            }
         }
         Gather(n.left,scope,repeated); Gather(n.right,scope,repeated); Gather(n.third,scope,repeated); Gather(n.fourth,scope,repeated);
         foreach (int child in Chain(n.children)) Gather(child,scope,repeated);
@@ -89,15 +93,18 @@ static T Sequence<T>(object ignored,T value)=>value;
 static void Discard<T>(T value) {}
 static double Update(ref double value,ref bool initialized,double step,bool prefix) {Js.CheckInitialized(initialized);double old=value;value+=step;return prefix?value:old;}
 static double? UpdateNullable(ref double? value,ref bool initialized,double step,bool prefix) {Js.CheckInitialized(initialized);double old=Js.NumberValue(value);value=old+step;return prefix?value:old;}
+static object UpdateValue(ref object value,ref bool initialized,int step,bool prefix) {Js.CheckInitialized(initialized);object old=Js.NumericValue(value);value=Js.NumericStep(old,step);return prefix?value:old;}
 static object ArrayLiteral(object[] values,bool[] holes,bool numeric) {JsArray a=numeric?new NumberArray(0):new JsArray(0);for(int i=0;i<values.Length;i++){if(holes[i])Js.ArrayHole(a);else if(numeric)((NumberArray)a).AppendLiteralNumber(Js.Cast<double?>(values[i],"checked conversion failed"));else Js.ArrayAppend(a,values[i]);}return a;}
 static object MemberCall(object receiver,object method,object[] args)=>Js.CallMethod(method,receiver,args);
 static object ArgumentMemberCall(object receiver,object method,object value)=>Js.CallMethodArgument(method,receiver,value);
 static object NumberArgumentMemberCall(object receiver,object method,double? value)=>Js.CallMethodNumberArgument(method,receiver,value);
 static double? NumericMemberCall(object receiver,object method,double? value)=>Js.CallMethodNumber1(method,receiver,value);
 static object SetIndex(object receiver,object key,object value) {Js.IndexSet(receiver,key,value);return value;}
-static object DefineLiteral(object target,string key,object value,bool inferName) {((TsObject)target).DefineOwn(key,inferName?Js.NamePropertyFunction(value,key):value);return target;}
+static object DefineLiteral(object target,string key,object value,bool inferName,bool home,int mode) {if(home)value=Js.MarkObjectHome(value,target);if(inferName)value=Js.NamePropertyFunction(value,key);if(mode==0)((TsObject)target).DefineOwn(key,value);else Js.DefineAccessor(target,key,value,mode);return target;}
 static object SpreadLiteral(object target,object source) {Js.ObjectSpread(target,source);return target;}
 static object PrototypeLiteral(object target,object prototype) {Js.SetLiteralPrototype(target,prototype);return target;}
+static object EnumLiteral(object target) {Js.InitializeEnum(target);return target;}
+static object ModuleLiteral(object target) {Js.SealModuleNamespace(target);return target;}
 static double PushNumber(object receiver,object method,double? value)=>Js.IsArrayBuiltin(receiver,method,"push")?Js.ArrayPushNumber(receiver,value):Js.NumberValue(Js.Cast<double?>(Js.CallMethodNumberArgument(method,receiver,value),"checked conversion failed"));
 """;
 }

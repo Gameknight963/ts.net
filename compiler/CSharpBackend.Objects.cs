@@ -5,23 +5,20 @@ internal sealed partial class CSharpBackend
     string ObjectExpression(int id)
     {
         Node n=Node(id);
-        // Enum initialization and module namespace sealing require their own
-        // representations; do not silently emit an ordinary mutable object.
-        if(n.constant||n.fourth!=0)return FailExpression(id);
         string value="new JsDynamicObject()";
+        if(n.constant)value=$"EnumLiteral({value})";
         foreach(int property in Chain(n.children)) {
             Node p=Node(property);
             if(p.kind==NodeKind.Spread){value=$"SpreadLiteral({value},{Box(p.left)})";continue;}
-            if(p.third!=0)return FailExpression(property);
-            if(p.fourth!=0) {
-                if(Node(p.fourth).kind!=NodeKind.Undefined)return FailExpression(property);
+            if(p.fourth!=0&&Node(p.fourth).kind==NodeKind.Undefined) {
                 value=$"PrototypeLiteral({value},{Box(p.left)})";continue;
             }
             string key=p.right==0?Literal(Text(p.name)):$"Js.PropertyKey({Box(p.right)})";
             // Nested calls finish all preceding entries before converting this
             // key, evaluating its value and creating the own data property.
-            value=$"DefineLiteral({value},{key},{Box(p.left)},{(p.constant?"true":"false")})";
+            int mode=p.third==0?0:Node(p.third).constant?1:2;
+            value=$"DefineLiteral({value},{key},{Box(p.left)},{(p.constant?"true":"false")},{(p.fourth!=0?"true":"false")},{mode})";
         }
-        return value;
+        return n.fourth==0?value:$"ModuleLiteral({value})";
     }
 }

@@ -37,11 +37,11 @@ internal sealed partial class CSharpBackend
     {
         if(captures==null)return "";
         return string.Concat(captures.Scopes.Where(p=>p.Value==scope).OrderBy(p=>p.Key).Select(p=>
-            clone?$"cell{p.Key}=cell{p.Key}.Copy();\n":$"cell{p.Key}=new {CellType(p.Key)}({Missing(get_symbol(p.Key,c).type)},{(vars.Contains(p.Key)&&!parameters.Contains(p.Key)?"true":"false")});\n"));
+            clone?$"cell{p.Key}=cell{p.Key}.Copy();\n":$"cell{p.Key}=new {CellType(p.Key)}({Missing(get_symbol(p.Key,c).type)},{(vars.Contains(p.Key)&&!parameterBindings.Contains(p.Key)?"true":"false")});\n"));
     }
     string CloneExpressions(int scope)=>string.Join(",",captures.Scopes.Where(p=>p.Value==scope).OrderBy(p=>p.Key).Select(p=>$"cell{p.Key}=cell{p.Key}.Copy()"));
     string LocalStorage(int fn)=>string.Concat(owners.Where(p=>p.Value==fn&&!parameters.Contains(p.Key)).Select(p=>
-        Captured(p.Key)?$"{CellType(p.Key)} cell{p.Key}=null;\n":fn==0?"":$"{Storage(p.Key)} v{p.Key}={Initial(p.Key)};bool i{p.Key}={(vars.Contains(p.Key)?"true":"false")};\n"));
+        Captured(p.Key)?$"{CellType(p.Key)} cell{p.Key}=null;\n":fn==0?"":$"{Storage(p.Key)} v{p.Key}={Initial(p.Key)};bool i{p.Key}={(vars.Contains(p.Key)&&!parameterBindings.Contains(p.Key)?"true":"false")};\n"));
     string AdapterCall(int fn,string array)
     {
         var args=Chain(Node(fn).children).Select((p,index)=>ConvertObject(Node(p).third==0?$"Js.FunctionArgument({array},{index})":

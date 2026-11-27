@@ -12,7 +12,7 @@ try {
     $compiler=Join-Path $root 'compiler/bin/Release/net10.0/tsnetc.dll'
     $runtime=Join-Path $root 'runtime/bin/Release/net10.0/Tsnet.Runtime.dll'
     $directory=Join-Path $root 'artifacts/csharp-backend-tests'
-    $fixtures=@('csharp-backend','csharp-backend-call-order','csharp-backend-switch','csharp-backend-objects','csharp-backend-iteration','csharp-backend-closures','csharp-backend-receivers','csharp-backend-parameter-environments','csharp-backend-class-order','csharp-backend-rest','classes','inheritance')
+    $fixtures=@('csharp-backend','csharp-backend-call-order','csharp-backend-switch','csharp-backend-objects','csharp-backend-iteration','csharp-backend-closures','csharp-backend-receivers','csharp-backend-parameter-environments','csharp-backend-class-order','csharp-backend-rest','csharp-backend-private','csharp-backend-accessors','classes','inheritance','accessors','optional-chaining','private-members','destructured-parameters','auto-accessors','functions','object-rest','csharp-backend-destructuring')
     foreach($fixture in $fixtures) {
         tsc.cmd "tests/$fixture.ts" --strict --target ES2022 --module commonjs --lib ESNext,DOM --skipDefaultLibCheck --outDir "$directory/node"
         if($LASTEXITCODE){throw "Node reference compilation failed: $fixture"}
@@ -33,10 +33,8 @@ try {
     }
     # Unsupported input must not silently fall back or overwrite a prior output.
     $unsupported=@{
-        privateClasses='export {}; class Item {#value=1;read(){return this.#value;}} console.log(new Item().read());'
-        destructuring='export {}; function f([unused]:number[]):number{return 0;} console.log(f([1]));'
+        destructuringAssignment='export {}; let value=0; [value]=[1]; console.log(value);'
         async='export {}; async function f():Promise<number>{return 1;} console.log(f());'
-        accessors='export {}; const value={get x(){return 1;}}; console.log(value.x);'
     }
     foreach($entry in $unsupported.GetEnumerator()) {
         $source=Join-Path $directory ($entry.Key+'.ts')

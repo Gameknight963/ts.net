@@ -47,3 +47,7 @@ const factorial=function fact(value:number):number{return value<2?1:value*fact(v
 console.log(factorial(5));
 function blockTDZ(){let read:()=>number=()=>0;{read=()=>value;try{read();}catch{console.log('block TDZ');}let value=8;}return read;}
 console.log(blockTDZ()());
+function makeAny(seed:any){return()=>++seed;}
+const textCounter=makeAny('4');console.log(textCounter(),textCounter());
+const bigCounter=makeAny(BigInt(1));console.log(String(bigCounter()),typeof bigCounter());
+let narrowed:any=1;if(typeof narrowed==='number')console.log(narrowed++,narrowed);

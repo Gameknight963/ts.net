@@ -11,8 +11,15 @@ internal sealed partial class CSharpBackend
             if (f.right != 0 || f.internal_continuation) Unsupported(fn);
             functions.Add(f.symbol,fn);
             foreach (int p in Chain(f.children)) {
-                if (Node(p).right != 0 || Node(p).children != 0) Unsupported(p);
+                if (Node(p).right!=0&&Node(Node(p).right).kind!=NodeKind.Destructure || Node(p).children != 0) Unsupported(p);
                 owners[Node(p).symbol] = fn; parameters.Add(Node(p).symbol);
+                parameterBindings.Add(Node(p).symbol);
+                if(Node(p).right!=0) {
+                    Gather(Node(p).right,fn);
+                    // The frontend also marks parameter-pattern leaves as var.
+                    // Only declarations in the body create a separate var cell.
+                    foreach(int symbol in PatternBindings(Node(p).right)){parameterBindings.Add(symbol);vars.Remove(symbol);}
+                }
             }
             Gather(f.left,fn);
         }
@@ -39,6 +46,7 @@ internal sealed partial class CSharpBackend
         output.AppendLine(ClassHelpers);
         output.AppendLine(PropertyHelpers);
         output.AppendLine(ArgumentHelpers);
+        output.AppendLine(OptionalHelpers);
         return output.AppendLine("}").ToString();
     }
     string FunctionObject(int fn) {
@@ -72,12 +80,13 @@ internal sealed partial class CSharpBackend
                 declarations.AppendLine($"if ({absent}) {Name(parameter.symbol)} = {As(parameter.left,parameter.type)};");
             }
             declarations.AppendLine($"{Flag(parameter.symbol)}=true;");
+            if(parameter.right!=0)declarations.Append(Destructure(parameter.right,BoxCode(Name(parameter.symbol),parameter.type)));
         }
         // Default/rest parameter closures retain the parameter environment.
         // A body var with the same name gets a separate, initially copied cell.
         if(Chain(f.children).Any(p=>Node(p).left!=0||Node(p).right!=0||Node(p).third!=0))
-            foreach(int p in Chain(f.children))if(Captured(Node(p).symbol)&&vars.Contains(Node(p).symbol))
-                declarations.AppendLine($"cell{Node(p).symbol}=cell{Node(p).symbol}.Copy();");
+            foreach(int symbol in parameterBindings.Where(s=>owners[s]==fn&&Captured(s)&&vars.Contains(s)))
+                declarations.AppendLine($"cell{symbol}=cell{symbol}.Copy();");
         string body=Statement(f.left);
         string signature=string.Join(",",freeCells[fn].Select(s=>CellType(s)+" cell"+s).Concat(Chain(f.children).Select(p=>TypeName(Node(p).type)+" v"+Node(p).symbol)));
         return $"{(freeCells[fn].Count==0?"public":"private")} static {TypeName(f.type)} {Function(f.symbol)}({signature}) {{\n" +

@@ -23,8 +23,15 @@ internal sealed partial class CSharpBackend
             Node method=Node(member);
             if(method.kind==NodeKind.Expression){code.Append(Statement(member));continue;}
             if(method.kind==NodeKind.Variable){code.AppendLine($"{Name(method.symbol)}=Js.PropertyKey({Box(method.left)});{Flag(method.symbol)}=true;");continue;}
-            if(method.fourth!=0||method.symbol!=0&&method.left==0)return FailExpression(member);
+            if(method.fourth!=0) {
+                int kind=checked((int)number(get_token(Node(method.fourth).token,c).text,c));
+                code.AppendLine($"{Name(method.symbol)}=Js.DefinePrivateMember({result},{Literal(Text(method.name))},{kind},{(method.left==0?"Js.GetUndefined()":Box(method.left))},{Box(method.right)});{Flag(method.symbol)}=true;");
+                continue;
+            }
             string key=method.right==0?Literal(Text(method.name)):$"Js.PropertyKey({Box(method.right)})";
+            if(method.symbol!=0&&method.left==0) {
+                code.AppendLine($"{Name(method.symbol)}=Js.DefineAutoAccessor({result},{key},{(method.constant?"true":"false")});{Flag(method.symbol)}=true;");continue;
+            }
             int mode=method.third==0?0:Node(method.third).constant?1:2;
             code.AppendLine($"Js.DefineClassMethod({result},{key},{Box(method.left)},{(method.constant?"true":"false")},{mode});");
         }
@@ -33,7 +40,12 @@ internal sealed partial class CSharpBackend
     string ClassFieldStatement(int id)
     {
         Node n=Node(id);
-        if(n.symbol!=0||n.fourth!=0)return FailExpression(id);
+        if(n.symbol!=0) {
+            int mode=checked((int)number(get_token(Node(n.third).token,c).text,c));
+            return $"Js.InitializePrivateMember({Box(n.left)},{Box(n.fourth)},{Box(n.right)},{mode},{(n.constant?"true":"false")});\n";
+        }
+        if(n.fourth!=0)return n.children!=0?$"Js.AssignAutoAccessorBacking({Box(n.left)},{Box(n.fourth)},{Box(n.right)});\n":
+            $"Js.InitializeAutoAccessor({Box(n.left)},{Box(n.fourth)},{Box(n.right)},{(n.constant?"true":"false")});\n";
         string key=n.third==0?Literal(Text(n.name)):$"Js.PropertyKey({Box(n.third)})";
         return $"DefineField({Box(n.left)},{key},{Box(n.right)},{(n.constant?"true":"false")});\n";
     }
