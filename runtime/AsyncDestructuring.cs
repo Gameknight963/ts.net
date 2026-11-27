@@ -28,12 +28,12 @@ public static partial class Js
             return IndexGet(cursor.Source, name);
         }
         try {
-            if (cursor.Finished || cursor.Position >= Iteration.Length(cursor.Source)) {
+            if (cursor.Finished || (double)(uint)cursor.Position >= Iteration.Length(cursor.Source)) {
                 cursor.Finished = true;
                 return Undefined;
             }
             object value = Iteration.Value(cursor.Source, cursor.Position);
-            cursor.Position += Iteration.Step(cursor.Source, cursor.Position);
+            cursor.Position = unchecked(cursor.Position + Iteration.Step(cursor.Source, cursor.Position));
             return value;
         }
         catch {cursor.Finished = true;throw;}
@@ -47,10 +47,11 @@ public static partial class Js
         else
         {
             var array = (JsArray)destination;
-            while (!cursor.Finished && cursor.Position < Iteration.Length(cursor.Source))
+            while (!cursor.Finished)
             {
                 object value = ReadDestructuring(cursor, Undefined);
-                if (array is NumberArray numbers) numbers.PushNumber(Cast<double?>(value, "Iteration value violates number binding type"));
+                if (cursor.Finished) break;
+                if (array is NumberArray numbers) numbers.AppendLiteralNumber(Cast<double?>(value, "Iteration value violates number binding type"));
                 else array.Append(value);
             }
             cursor.Finished = true;
@@ -61,11 +62,11 @@ public static partial class Js
     {
         var cursor = (DestructuringState)state;
         try {
-            if (cursor.Finished || cursor.Position >= Iteration.Length(cursor.Source)) {
+            if (cursor.Finished || (double)(uint)cursor.Position >= Iteration.Length(cursor.Source)) {
                 cursor.Finished = true; return Undefined;
             }
             Iteration.Skip(cursor.Source,cursor.Position);
-            cursor.Position += Iteration.Step(cursor.Source,cursor.Position);
+            cursor.Position = unchecked(cursor.Position + Iteration.Step(cursor.Source,cursor.Position));
             return Undefined;
         }
         catch {cursor.Finished = true;throw;}
