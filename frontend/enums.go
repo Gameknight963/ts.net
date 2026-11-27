@@ -158,6 +158,9 @@ func (b *irBuilder) enumInitialization(n *ast.Node) int {
 	// Other enums retain their ordinary typed field accessors.
 	for field := b.types[typ-1].fields; field != 0; field = b.fields[field-1].next {
 		if b.texts[b.fields[field-1].name-1] == "__proto__" {
+			checkedType := b.node(20, n, "object literal type")
+			b.nodes[checkedType-1].typ = typ
+			b.nodes[object-1].right = checkedType
 			b.nodes[object-1].typ = b.typ(b.c.GetAnyType())
 			break
 		}
