@@ -12,3 +12,15 @@ report('literal',()=>{console.log({} as {required:number});});
 report('rest missing',()=>{let value:any;({...value}={});console.log(value as {required:number});});
 report('origin incompatible',()=>{const {a,...rest}={a:1,b:2};const raw:unknown=rest;console.log(raw as {required:number});});
 report('origin value',()=>{const value={required:1};(value as any).required='bad';console.log(value.required+1);});
+let conversionOrder='';
+class CheckedMethod {
+    field=(conversionOrder+='F',1);
+    constructor(value:{required:number}){conversionOrder+='B';}
+    read(value:{required:number}){return value.required;}
+}
+function badArgument():any{conversionOrder+='A';return {};}
+report('constructor argument',()=>{new CheckedMethod(badArgument());});
+console.log('constructor check order',conversionOrder);
+const checked=new CheckedMethod({required:1});conversionOrder='';
+report('method argument',()=>{(checked.read as any)(badArgument(),(conversionOrder+='E',2));});
+console.log('method check order',conversionOrder);

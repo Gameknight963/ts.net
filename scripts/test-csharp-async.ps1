@@ -1,4 +1,4 @@
-param([switch]$SkipBuild,[switch]$CompareLegacy,[string[]]$Fixtures=@('async-binding-initialization','csharp-backend-async','await-return','await-expressions','await-assignments','await-exceptions','await-loops','await-switch','await-destructuring','await-destructuring-rest','await-optional-chaining','generators','async-generators','destructuring-assignment','destructuring-assignment-order','await-job-order','await-conditional-paths','await-statement-values','async-numeric-arguments','custom-async-iterables','await-return-modules','await-statements-modules','csharp-backend-module-await','await-class-definitions','await-class-context'))
+param([switch]$SkipBuild,[switch]$CompareLegacy,[string[]]$Fixtures=@('async-binding-initialization','csharp-backend-async','await-return','await-expressions','await-assignments','await-exceptions','await-loops','await-switch','await-destructuring','await-destructuring-rest','await-optional-chaining','generators','async-generators','destructuring-assignment','destructuring-assignment-order','await-job-order','await-conditional-paths','await-statement-values','async-numeric-arguments','custom-async-iterables','await-return-modules','await-statements-modules','csharp-backend-module-await','await-class-definitions','await-class-context','await-using'))
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 Push-Location $root
@@ -11,7 +11,7 @@ try {
     }
     $directory=Join-Path $root 'artifacts/csharp-async-tests'
     foreach($fixture in $Fixtures) {
-        $module=if($fixture -in @('csharp-backend-module-await','await-class-definitions','await-class-context')){'ESNext'}else{'commonjs'}
+        $module=if($fixture -in @('csharp-backend-module-await','await-class-definitions','await-class-context','await-using')){'ESNext'}else{'commonjs'}
         tsc.cmd "tests/$fixture.ts" --strict --target ES2022 --module $module --lib ESNext,DOM --skipDefaultLibCheck --outDir "$directory/node"
         if($LASTEXITCODE){throw "Node reference compilation failed: $fixture"}
         $reference="$directory/node/$fixture.js"

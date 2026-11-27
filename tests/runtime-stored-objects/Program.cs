@@ -66,24 +66,32 @@ static class Program
         object json=Js.BuiltinNamespace("JSON");
         Check((string)Js.CallMethod(Js.Get(json,"stringify"),json,new object[]{wrong})=="{\"x\":1}","wrong-family JSON fallback");
         for(int i=0;i<args.Length;i++) {
-            bool native=args[i]=="--native";
-            CheckGeneratedTypes(native?args[++i]:args[i],native);
+            bool native=args[i]=="--native",methods=args[i]=="--methods";
+            CheckGeneratedTypes(native||methods?args[++i]:args[i],native,methods);
         }
         Console.WriteLine("PASS stored object contracts and CLR fallbacks");
     }
-    static void CheckGeneratedTypes(string path,bool requireNative)
+    static void CheckGeneratedTypes(string path,bool requireNative,bool requireMethods)
     {
         using var file=File.OpenRead(path);using var pe=new PEReader(file);var reader=pe.GetMetadataReader();
-        string Name(EntityHandle handle)=>handle.Kind switch {
+        string Name(EntityHandle handle)=>handle.IsNil?"":handle.Kind switch {
             HandleKind.TypeReference=>reader.GetString(reader.GetTypeReference((TypeReferenceHandle)handle).Name),
             HandleKind.TypeDefinition=>reader.GetString(reader.GetTypeDefinition((TypeDefinitionHandle)handle).Name),_=>""
         };
-        int count=0,nativeCount=0,ordinaryClassCount=0;var fieldKinds=new HashSet<byte>();
+        int count=0,nativeCount=0,ordinaryClassCount=0,methodCount=0,capturedMethods=0;var fieldKinds=new HashSet<byte>();
         foreach(var handle in reader.TypeDefinitions) {
             var type=reader.GetTypeDefinition(handle);
             var contracts=type.GetInterfaceImplementations().Select(item=>Name(reader.GetInterfaceImplementation(item).Interface)).ToArray();
             bool dynamic=contracts.Contains(nameof(IStoredDynamicObject)),instance=contracts.Contains(nameof(IStoredClassInstance));
             string name=reader.GetString(type.Name);
+            if(Name(type.BaseType)==nameof(JsMethodFunction)) {
+                methodCount++;
+                Check((type.Attributes&TypeAttributes.Sealed)!=0,"generated method must be sealed: "+name);
+                if(type.GetFields().Count>0)capturedMethods++;
+                Check(type.GetFields().All(field=>(reader.GetFieldDefinition(field).Attributes&FieldAttributes.InitOnly)!=0),"method capture cells must be readonly: "+name);
+                var overrides=type.GetMethods().Select(method=>reader.GetString(reader.GetMethodDefinition(method).Name)).ToHashSet();
+                Check(overrides.IsSupersetOf(new[]{"InvokeWithReceiver","InvokeReceiver0","InvokeReceiverNumber1","InvokeReceiverArgument1","InvokeReceiverNumber2"}),"typed method entries: "+name);
+            }
             if(name.StartsWith("NativeClass",StringComparison.Ordinal)) {
                 nativeCount++;
                 Check(!dynamic&&!instance,"native fields cannot use ordinary storage contracts: "+name);
@@ -110,6 +118,13 @@ static class Program
             Check(nativeCount>0,"eligible fixture did not generate native fields");
             Check(fieldKinds.IsSupersetOf(new byte[]{0x0d,0x0e,0x02,0x1c}),"expected double/string/bool/object fields");
             Check(ordinaryClassCount>0,"inherited class did not retain ordinary storage");
+        }
+        if(requireMethods) {
+            Check(methodCount>0&&capturedMethods>0,"eligible methods and captured methods were not generated");
+            Check(reader.MemberReferences.Any(handle=> {
+                var member=reader.GetMemberReference(handle);
+                return reader.GetString(member.Name)==".ctor"&&Name(member.Parent)==nameof(JsReceiverFunction);
+            }),"ineligible methods did not retain receiver-function fallback");
         }
     }
 }

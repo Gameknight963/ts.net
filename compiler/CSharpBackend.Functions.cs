@@ -31,6 +31,11 @@ internal sealed partial class CSharpBackend
             output.AppendLine($"static {Storage(symbol)} v{symbol} = {Initial(symbol)}; static bool i{symbol} = {(vars.Contains(symbol)?"true":"false")};");
         foreach (var (symbol,fn) in functions) {
             if (proofs.written_symbols.at(symbol) != 0) throw new CompilationException("C# backend does not yet support reassigned function declarations");
+            if(TypedMethod(fn)) {
+                output.AppendLine(EmitMethodObject(fn));
+                if(freeCells[fn].Count==0)output.AppendLine($"static readonly object fn{symbol} = {FunctionObject(fn)};");
+                continue;
+            }
             if(freeCells[fn].Count!=0){output.AppendLine(EmitClosureAdapter(fn));continue;}
             output.AppendLine($"static readonly object fn{symbol} = {FunctionObject(fn)};");
             if(c.function_sources.TryGetValue(fn,out int source))output.AppendLine($"[FunctionSource({Literal(Text(source))})]");
@@ -50,6 +55,7 @@ internal sealed partial class CSharpBackend
         return output.AppendLine("}").ToString();
     }
     string FunctionObject(int fn) {
+        if(TypedMethod(fn))return MethodObject(fn);
         return freeCells[fn].Count==0?FunctionInstance(fn,"adapter"+Node(fn).symbol):$"Create{Node(fn).symbol}({CellArguments(fn)})";
     }
     string FunctionInstance(int fn,string adapter) {

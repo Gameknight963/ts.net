@@ -73,7 +73,7 @@ internal sealed partial class CSharpBackend
             case NodeKind.TypeOf: return $"Js.TypeOf({Box(n.left)})";
             case NodeKind.BuiltinError: return $"Js.GetErrorConstructor({Literal(Op(n))})";
             case NodeKind.Construct:
-                return ConvertObject($"Js.Construct({Box(n.left)},{ArgumentVector(n.children)})",n.type);
+                return Construct(id);
             case NodeKind.ResolveThis:return $"Js.{(n.constant?"NewTarget":"ResolveThis")}({Box(n.left)})";
             case NodeKind.Arguments:return $"Js.Arguments({Box(n.left)})";
             case NodeKind.CatchValue:
