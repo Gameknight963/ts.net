@@ -246,8 +246,9 @@ internal sealed partial class CSharpBackend
             string receiver=Temp(), method=Text(callee.name);
             string first=receiver+"="+Box(callee.left), lookup=callee.fourth==0?$"Js.Get({receiver},{Literal(method)})":$"Js.PrivateGet({receiver},{Box(callee.fourth)})";
             if(HasSpread(n.children))return ConvertObject($"MemberCall({first},{lookup},{ArgumentVector(n.children)})",n.type);
-            if(method=="push" && args.Length==1 && Kind(Node(callee.left).type)==TypeKind.Array && Kind(get_type(Node(callee.left).type,c).element)==TypeKind.Number)
-                return $"((double?)PushNumber({first},{lookup},{AsNumber(args[0])}))";
+            if(method=="push" && args.Length==1 && callee.fourth==0 && Kind(n.type)==TypeKind.Number && Kind(Node(callee.left).type)==TypeKind.Array)
+                return Kind(get_type(Node(callee.left).type,c).element)==TypeKind.Number?
+                    $"PushNumber({first},{lookup},{AsNumber(args[0])})":$"PushValue({first},{lookup},{Box(args[0])})";
             if(args.Length==1) {
                 if(Kind(Node(args[0]).type)==TypeKind.Number) {
                     if(Kind(n.type)==TypeKind.Number)return $"NumericMemberCall({first},{lookup},{Expression(args[0])})";

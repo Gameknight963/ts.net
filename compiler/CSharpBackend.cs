@@ -117,6 +117,7 @@ static object SpreadLiteral(object target,object source) {Js.ObjectSpread(target
 static object PrototypeLiteral(object target,object prototype) {Js.SetLiteralPrototype(target,prototype);return target;}
 static object EnumLiteral(object target) {Js.InitializeEnum(target);return target;}
 static object ModuleLiteral(object target) {Js.SealModuleNamespace(target);return target;}
-static double PushNumber(object receiver,object method,double? value)=>Js.IsArrayBuiltin(receiver,method,"push")?Js.ArrayPushNumber(receiver,value):Js.NumberValue(Js.Cast<double?>(Js.CallMethodNumberArgument(method,receiver,value),"checked conversion failed"));
+static double? PushNumber(object receiver,object method,double? value)=>Js.IsArrayBuiltin(receiver,method,"push")?Js.ArrayPushNumber(receiver,value):Js.Cast<double?>(Js.CallMethodNumberArgument(method,receiver,value),"checked conversion failed");
+static double? PushValue(object receiver,object method,object value)=>Js.IsArrayBuiltin(receiver,method,"push")?Js.ArrayPushOne(receiver,value):Js.Cast<double?>(Js.CallMethodArgument(method,receiver,value),"checked conversion failed");
 """;
 }
