@@ -127,6 +127,7 @@ internal struct Symbol
 
 internal sealed class Compiler
 {
+    internal ClassFieldPlan ClassFields;
     internal readonly Dictionary<int,int> function_sources = [];
     internal readonly Dictionary<int,int> class_sources = [];
     public Source source;

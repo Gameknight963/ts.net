@@ -12,8 +12,8 @@ try {
     $compiler=Join-Path $root 'compiler/bin/Release/net10.0/tsnetc.dll'
     $runtime=Join-Path $root 'runtime/bin/Release/net10.0/Tsnet.Runtime.dll'
     $directory=Join-Path $root 'artifacts/csharp-backend-tests'
-    $inspectionAssembly=$null
-    if(-not $Fixtures){$fixtures=@('csharp-backend','csharp-backend-call-order','csharp-backend-switch','csharp-backend-objects','csharp-backend-iteration','csharp-backend-closures','csharp-backend-receivers','csharp-backend-parameter-environments','csharp-backend-class-order','csharp-backend-rest','csharp-backend-private','csharp-backend-accessors','classes','inheritance','accessors','optional-chaining','private-members','destructured-parameters','auto-accessors','functions','object-rest','csharp-backend-destructuring','csharp-backend-patterns','array-spread','csharp-backend-control','await-statements','csharp-backend-operators','logical-assignment','lvalue-assertions','delete','delete-super','number-predicates','dynamic-arithmetic','bitwise','exponentiation','csharp-backend-conversions','structural-runtime-objects','empty-structural-types','structural-fields','private-loop-targets','super-loop-targets','csharp-backend-namespaces','generic-types','classes-modules','inheritance-modules','private-members-modules','default-modules','enums','enums-namespaces','enums-modules','enums-nested-namespaces','enum-initialization','csharp-backend-proxy-types')}
+    $inspectionInputs=[Collections.Generic.List[string]]::new()
+    if(-not $Fixtures){$fixtures=@('csharp-backend','csharp-backend-call-order','csharp-backend-switch','csharp-backend-objects','csharp-backend-iteration','csharp-backend-closures','csharp-backend-receivers','csharp-backend-parameter-environments','csharp-backend-class-order','csharp-backend-rest','csharp-backend-private','csharp-backend-accessors','classes','inheritance','accessors','optional-chaining','private-members','destructured-parameters','auto-accessors','functions','object-rest','csharp-backend-destructuring','csharp-backend-patterns','array-spread','csharp-backend-control','await-statements','csharp-backend-operators','logical-assignment','lvalue-assertions','delete','delete-super','number-predicates','dynamic-arithmetic','bitwise','exponentiation','csharp-backend-conversions','structural-runtime-objects','empty-structural-types','structural-fields','private-loop-targets','super-loop-targets','csharp-backend-namespaces','generic-types','classes-modules','inheritance-modules','private-members-modules','default-modules','enums','enums-namespaces','enums-modules','enums-nested-namespaces','enum-initialization','csharp-backend-proxy-types','csharp-backend-native-fields')}
     foreach($fixture in $fixtures) {
         tsc.cmd "tests/$fixture.ts" --strict --target ES2022 --module commonjs --lib ESNext,DOM --skipDefaultLibCheck --outDir "$directory/node"
         if($LASTEXITCODE){throw "Node reference compilation failed: $fixture"}
@@ -30,7 +30,8 @@ try {
             $actual=(& dotnet "$output/App.dll") -join "`n"
             if($LASTEXITCODE -or $actual -cne $expected){throw "Output differs from Node: $fixture $backend`n$actual`nExpected:`n$expected"}
             Write-Host "PASS $fixture $backend vs Node"
-            if($fixture -eq 'csharp-backend-proxy-types' -and $backend -eq 'csharp'){$inspectionAssembly="$output/App.dll"}
+            if($fixture -eq 'csharp-backend-proxy-types' -and $backend -eq 'csharp'){$inspectionInputs.Add("$output/App.dll")}
+            if($fixture -eq 'csharp-backend-native-fields' -and $backend -eq 'csharp'){$inspectionInputs.Add('--native');$inspectionInputs.Add("$output/App.dll")}
         }
     }
     # Invalid input must preserve the frontend diagnostic and prior output.
@@ -66,8 +67,7 @@ try {
     Write-Host 'PASS checked conversion errors'
     dotnet build tests/runtime-stored-objects/Tests.csproj -c Release --nologo -v quiet -p:BuildProjectReferences=false -p:UseSharedCompilation=false
     if($LASTEXITCODE){throw 'Stored object inspector build failed'}
-    [string[]]$inspectionInputs=@()
-    if($inspectionAssembly){$inspectionInputs=@($inspectionAssembly)}
+    [string[]]$inspectionInputs=$inspectionInputs.ToArray()
     dotnet tests/runtime-stored-objects/bin/Release/net10.0/Tests.dll @inspectionInputs
     if($LASTEXITCODE){throw 'Stored object contract checks failed'}
     $global:LASTEXITCODE=0

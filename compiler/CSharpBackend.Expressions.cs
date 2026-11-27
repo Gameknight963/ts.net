@@ -93,11 +93,15 @@ internal sealed partial class CSharpBackend
             }
             case NodeKind.Sequence: return $"Sequence({Box(n.left)},{Expression(n.right)})";
             case NodeKind.Array: return ArrayExpression(id,n.type);
-            case NodeKind.Index: return ConvertObject($"Js.IndexGet({Box(n.left)},{Box(n.right)})",n.type);
+            case NodeKind.Index:
+                if(Kind(n.type)==TypeKind.Number)return Kind(Node(n.right).type)==TypeKind.Number?
+                    $"Js.IndexGetNumber({Box(n.left)},{Expression(n.right)})":$"Js.IndexGetNumberValue({Box(n.left)},{Box(n.right)})";
+                return ConvertObject(IndexRead(Box(n.left),n.right),n.type);
             case NodeKind.Property:
                 if(n.fourth!=0)return ConvertObject($"Js.PrivateGet({Box(n.left)},{Box(n.fourth)})",n.type);
                 if(Text(n.name)=="length" && Kind(Node(n.left).type)==TypeKind.Array) return $"((double?)Js.ArrayLength({Box(n.left)}))";
                 if(Text(n.name)=="length" && Kind(Node(n.left).type)==TypeKind.String) return $"((double?)Js.StringLength({Expression(n.left)}))";
+                if(Kind(n.type)==TypeKind.Number)return $"Js.GetNumber({Box(n.left)},{Literal(Text(n.name))})";
                 return ConvertObject($"Js.Get({Box(n.left)},{Literal(Text(n.name))})",n.type);
             case NodeKind.Call: return Call(id);
             case NodeKind.Assign: return Assign(id);
@@ -130,6 +134,8 @@ internal sealed partial class CSharpBackend
         }
     }
     string FailExpression(int id) {Unsupported(id); return "";}
+    string IndexRead(string receiver,int key)=>Kind(Node(key).type)==TypeKind.Number?
+        $"Js.IndexGetNumberKey({receiver},{Expression(key)})":$"Js.IndexGet({receiver},{Box(key)})";
     string Binary(int id)
     {
         Node n=Node(id); string op=Op(n);

@@ -65,29 +65,52 @@ static class Program
         Check(sets==1&&!child.HasOwn("value"),"inherited setter");
         object json=Js.BuiltinNamespace("JSON");
         Check((string)Js.CallMethod(Js.Get(json,"stringify"),json,new object[]{wrong})=="{\"x\":1}","wrong-family JSON fallback");
-        foreach(string path in args)CheckGeneratedTypes(path);
+        for(int i=0;i<args.Length;i++) {
+            bool native=args[i]=="--native";
+            CheckGeneratedTypes(native?args[++i]:args[i],native);
+        }
         Console.WriteLine("PASS stored object contracts and CLR fallbacks");
     }
-    static void CheckGeneratedTypes(string path)
+    static void CheckGeneratedTypes(string path,bool requireNative)
     {
         using var file=File.OpenRead(path);using var pe=new PEReader(file);var reader=pe.GetMetadataReader();
         string Name(EntityHandle handle)=>handle.Kind switch {
             HandleKind.TypeReference=>reader.GetString(reader.GetTypeReference((TypeReferenceHandle)handle).Name),
             HandleKind.TypeDefinition=>reader.GetString(reader.GetTypeDefinition((TypeDefinitionHandle)handle).Name),_=>""
         };
-        int count=0;
+        int count=0,nativeCount=0,ordinaryClassCount=0;var fieldKinds=new HashSet<byte>();
         foreach(var handle in reader.TypeDefinitions) {
             var type=reader.GetTypeDefinition(handle);
             var contracts=type.GetInterfaceImplementations().Select(item=>Name(reader.GetInterfaceImplementation(item).Interface)).ToArray();
             bool dynamic=contracts.Contains(nameof(IStoredDynamicObject)),instance=contracts.Contains(nameof(IStoredClassInstance));
+            string name=reader.GetString(type.Name);
+            if(name.StartsWith("NativeClass",StringComparison.Ordinal)) {
+                nativeCount++;
+                Check(!dynamic&&!instance,"native fields cannot use ordinary storage contracts: "+name);
+                Check(Name(type.BaseType)==nameof(JsNumericClassInstance),"native field runtime base: "+name);
+                Check((type.Attributes&TypeAttributes.Sealed)!=0&&type.GetFields().Count>0,"native fields must be sealed and contain CLR fields: "+name);
+                var methods=type.GetMethods().Select(method=>reader.GetString(reader.GetMethodDefinition(method).Name)).ToHashSet();
+                Check(methods.IsSupersetOf(new[]{"NumericFieldIndex","ReadNumericField","WriteNumericField","CopyNumericFields"}),"native field accessors: "+name);
+                foreach(var field in type.GetFields()) {
+                    byte[] signature=reader.GetBlobBytes(reader.GetFieldDefinition(field).Signature);
+                    Check(signature.Length==2&&signature[0]==0x06,"native field signature: "+name);
+                    fieldKinds.Add(signature[1]);
+                }
+            }
             if(!dynamic&&!instance)continue;
-            count++;string name=reader.GetString(type.Name);
+            count++;
+            if(instance)ordinaryClassCount++;
             Check(dynamic!=instance&&Name(type.BaseType)==(dynamic?nameof(JsDynamicObject):nameof(JsClassInstance)),"generated storage family: "+name);
             Check((type.Attributes&TypeAttributes.Sealed)!=0,"generated storage type must be sealed: "+name);
             Check(type.GetFields().Count==0,"generated storage type adds fields: "+name);
             Check(type.GetMethods().All(method=>reader.GetString(reader.GetMethodDefinition(method).Name)==".ctor"),"generated storage type adds methods: "+name);
         }
         Check(count>0,"no generated storage contracts in "+path);
+        if(requireNative) {
+            Check(nativeCount>0,"eligible fixture did not generate native fields");
+            Check(fieldKinds.IsSupersetOf(new byte[]{0x0d,0x0e,0x02,0x1c}),"expected double/string/bool/object fields");
+            Check(ordinaryClassCount>0,"inherited class did not retain ordinary storage");
+        }
     }
 }
 

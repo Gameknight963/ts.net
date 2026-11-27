@@ -39,7 +39,8 @@ internal sealed partial class CSharpBackend
         }
         foreach(int source in constructedClasses) {
             string markers=string.Concat(shapeChecks.Where(target=>source==target||fits(source,target,c)).Select(target=>$",CheckedShape{target}"));
-            code.AppendLine($"sealed class ConstructedClass{source}:JsClassInstance,IStoredClassInstance{markers} {{}}");
+            if(ClassFieldPlan.For(c).Eligible.Contains(source))code.AppendLine(NativeClass(source,markers));
+            else code.AppendLine($"sealed class ConstructedClass{source}:JsClassInstance,IStoredClassInstance{markers} {{}}");
         }
         return code.ToString();
     }
@@ -53,6 +54,7 @@ internal sealed partial class CSharpBackend
     string NewConstructedClass(int source)
     {
         if(Kind(source)!=TypeKind.Shape||get_type(source,c).fields==0)return "new JsClassInstance()";
-        constructedClasses.Add(source);return $"new ConstructedClass{source}()";
+        constructedClasses.Add(source);
+        return ClassFieldPlan.For(c).Eligible.Contains(source)?$"new NativeClass{source}()":$"new ConstructedClass{source}()";
     }
 }

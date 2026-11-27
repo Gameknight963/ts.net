@@ -9,7 +9,7 @@ internal sealed partial class CSharpBackend
         if(n.kind==NodeKind.OptionalChain)return OptionalReference(id);
         if(n.kind is not (NodeKind.Property or NodeKind.Index))return $"new ChainReference({Box(id)},Js.GetUndefined())";
         string receiver="referenceReceiver"+id;
-        string value=n.kind==NodeKind.Index?$"Js.IndexGet({receiver},{Box(n.right)})":
+        string value=n.kind==NodeKind.Index?IndexRead(receiver,n.right):
             n.fourth!=0?$"Js.PrivateGet({receiver},{Box(n.fourth)})":$"Js.Get({receiver},{Literal(Text(n.name))})";
         value=BoxCode(ConvertObject(value,n.type),n.type);
         return $"((Func<ChainReference>)(()=>{{object {receiver}={Box(n.left)};return new ChainReference({value},{receiver});}}))()";
@@ -27,7 +27,7 @@ internal sealed partial class CSharpBackend
                 code.AppendLine($"{receiver}={value};");
                 string key=step.kind==NodeKind.ChainIndex?Box(step.right):Literal(Text(step.name));
                 if(child==steps[^1]&&root.constant)code.AppendLine($"{value}=Js.BoxBoolean(Js.DeleteProperty({receiver},{key}));");
-                else if(step.kind==NodeKind.ChainIndex)code.AppendLine($"{value}=Js.IndexGet({receiver},{key});");
+                else if(step.kind==NodeKind.ChainIndex)code.AppendLine($"{value}={IndexRead(receiver,step.right)};");
                 else code.AppendLine($"{value}="+(step.left==0?$"Js.Get({receiver},{key})":$"Js.PrivateGet({receiver},{Box(step.left)})")+";");
             } else if(step.kind==NodeKind.ChainCall)code.AppendLine($"{value}=Js.CallMethod({value},{receiver},{ArgumentVector(step.children)});{receiver}=Js.GetUndefined();");
             else return FailExpression(child);
