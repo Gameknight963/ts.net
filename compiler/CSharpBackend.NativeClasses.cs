@@ -33,6 +33,8 @@ internal sealed partial class CSharpBackend
         code.AppendLine("protected override void CopyNumericFields(){");
         foreach(var field in fields)code.AppendLine($"CopyNumericField({field.Index},{Literal(Text(field.Field.name))});");
         foreach(var field in references)code.AppendLine($"field{field.Index}={(Kind(field.Field.type)==TypeKind.Boolean?"false":"null")};");
-        return code.AppendLine("}\n}").ToString();
+        code.AppendLine("}");
+        code.Append(NativeFieldHelpers(type));
+        return code.AppendLine("}").ToString();
     }
 }

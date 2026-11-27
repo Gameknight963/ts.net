@@ -24,3 +24,12 @@ console.log('constructor check order',conversionOrder);
 const checked=new CheckedMethod({required:1});conversionOrder='';
 report('method argument',()=>{(checked.read as any)(badArgument(),(conversionOrder+='E',2));});
 console.log('method check order',conversionOrder);
+class CheckedFields {
+    n=1;flag=true;text='ok';
+    number(){return this.n;}
+    boolean(){return this.flag;}
+    string(){return this.text;}
+}
+report('class number',()=>{const value=new CheckedFields();(value as any).n='bad';console.log(value.number());});
+report('class boolean',()=>{const value=new CheckedFields();(value as any).flag='bad';console.log(value.boolean());});
+report('class string',()=>{const value=new CheckedFields();(value as any).text=42;console.log(value.string());});

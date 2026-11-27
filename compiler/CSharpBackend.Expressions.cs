@@ -101,6 +101,7 @@ internal sealed partial class CSharpBackend
                 if(n.fourth!=0)return ConvertObject($"Js.PrivateGet({Box(n.left)},{Box(n.fourth)})",n.type);
                 if(Text(n.name)=="length" && Kind(Node(n.left).type)==TypeKind.Array) return $"((double?)Js.ArrayLength({Box(n.left)}))";
                 if(Text(n.name)=="length" && Kind(Node(n.left).type)==TypeKind.String) return $"((double?)Js.StringLength({Expression(n.left)}))";
+                if(NativeFieldRead(id) is string fieldRead)return fieldRead;
                 if(Kind(n.type)==TypeKind.Number)return $"Js.GetNumber({Box(n.left)},{Literal(Text(n.name))})";
                 return ConvertObject($"Js.Get({Box(n.left)},{Literal(Text(n.name))})",n.type);
             case NodeKind.Call: return Call(id);
@@ -191,6 +192,7 @@ internal sealed partial class CSharpBackend
         if(target.kind==NodeKind.Index) return ConvertObject($"SetIndex({Box(target.left)},{Box(target.right)},{Box(n.right)})",n.type);
         if(target.kind==NodeKind.Property) {
             if(target.fourth!=0)return ConvertObject($"Js.PrivateSet({Box(target.left)},{Box(target.fourth)},{Box(n.right)})",n.type);
+            if(NativeFieldWrite(n.left,n.right,n.type) is string fieldWrite)return fieldWrite;
             return ConvertObject($"Js.Set({Box(target.left)},{Literal(Text(target.name))},{Box(n.right)})",n.type);
         }
         return FailExpression(id);

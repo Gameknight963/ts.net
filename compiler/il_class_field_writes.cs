@@ -49,7 +49,7 @@ internal static partial class CompilerFunctions
         if (symbol != 0) b.class_field_receivers[symbol] = type;
     }
 
-    static int il_class_field_owner(int receiverEntry, Compiler c, IlBackend b)
+    internal static int il_class_field_owner(int receiverEntry, Compiler c, IlBackend b)
     {
         int owner = get_node(receiverEntry, c).type;
         if (!il_numeric_class_eligible(owner, c, b))

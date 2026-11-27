@@ -78,7 +78,7 @@ static class Program
             HandleKind.TypeReference=>reader.GetString(reader.GetTypeReference((TypeReferenceHandle)handle).Name),
             HandleKind.TypeDefinition=>reader.GetString(reader.GetTypeDefinition((TypeDefinitionHandle)handle).Name),_=>""
         };
-        int count=0,nativeCount=0,ordinaryClassCount=0,methodCount=0,capturedMethods=0;var fieldKinds=new HashSet<byte>();
+        int count=0,nativeCount=0,ordinaryClassCount=0,methodCount=0,capturedMethods=0;var fieldKinds=new HashSet<byte>();var nativeHelpers=new HashSet<string>();
         foreach(var handle in reader.TypeDefinitions) {
             var type=reader.GetTypeDefinition(handle);
             var contracts=type.GetInterfaceImplementations().Select(item=>Name(reader.GetInterfaceImplementation(item).Interface)).ToArray();
@@ -98,6 +98,7 @@ static class Program
                 Check(Name(type.BaseType)==nameof(JsNumericClassInstance),"native field runtime base: "+name);
                 Check((type.Attributes&TypeAttributes.Sealed)!=0&&type.GetFields().Count>0,"native fields must be sealed and contain CLR fields: "+name);
                 var methods=type.GetMethods().Select(method=>reader.GetString(reader.GetMethodDefinition(method).Name)).ToHashSet();
+                nativeHelpers.UnionWith(methods);
                 Check(methods.IsSupersetOf(new[]{"NumericFieldIndex","ReadNumericField","WriteNumericField","CopyNumericFields"}),"native field accessors: "+name);
                 foreach(var field in type.GetFields()) {
                     byte[] signature=reader.GetBlobBytes(reader.GetFieldDefinition(field).Signature);
@@ -118,6 +119,8 @@ static class Program
             Check(nativeCount>0,"eligible fixture did not generate native fields");
             Check(fieldKinds.IsSupersetOf(new byte[]{0x0d,0x0e,0x02,0x1c}),"expected double/string/bool/object fields");
             Check(ordinaryClassCount>0,"inherited class did not retain ordinary storage");
+            foreach(string access in new[]{"ReadNumber","ReadBoolean","ReadValue","WriteNumber","WriteValue","DefineNumber","DefineValue"})
+                Check(nativeHelpers.Any(name=>name.StartsWith(access,StringComparison.Ordinal)),"missing guarded field helper: "+access);
         }
         if(requireMethods) {
             Check(methodCount>0&&capturedMethods>0,"eligible methods and captured methods were not generated");

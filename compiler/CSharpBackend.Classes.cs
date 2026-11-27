@@ -46,6 +46,7 @@ internal sealed partial class CSharpBackend
         }
         if(n.fourth!=0)return n.children!=0?$"Js.AssignAutoAccessorBacking({Box(n.left)},{Box(n.fourth)},{Box(n.right)});\n":
             $"Js.InitializeAutoAccessor({Box(n.left)},{Box(n.fourth)},{Box(n.right)},{(n.constant?"true":"false")});\n";
+        if(NativeFieldDefinition(id) is string definition)return definition;
         string key=n.third==0?Literal(Text(n.name)):$"Js.PropertyKey({Box(n.third)})";
         return $"DefineField({Box(n.left)},{key},{Box(n.right)},{(n.constant?"true":"false")});\n";
     }
