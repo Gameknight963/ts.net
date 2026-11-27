@@ -22,7 +22,8 @@ internal sealed partial class CSharpBackend
             if(binding.kind==NodeKind.Undefined){body.AppendLine($"Js.SkipDestructuring({cursor});");continue;}
             if(binding.kind!=NodeKind.Binding)return FailExpression(child);
             bool assignment=binding.name!=0&&Text(binding.name)=="$assignment";
-            if(binding.fourth!=0&&!assignment)return FailExpression(child);
+            bool exported=binding.fourth!=0&&!assignment;
+            if(exported&&(Node(binding.fourth).kind!=NodeKind.Property||Node(binding.fourth).fourth!=0))return FailExpression(child);
             string key=n.constant&&!binding.constant?Box(binding.third):"Js.GetUndefined()";
             // Source property coercion precedes evaluation of an assignment target.
             if(n.constant&&!binding.constant&&assignment) {
@@ -37,6 +38,11 @@ internal sealed partial class CSharpBackend
             if(binding.left!=0)body.AppendLine($"if(Js.IsUndefined({value})){value}={Box(binding.left)};");
             if(binding.right!=0)body.Append(Destructure(binding.right,value));
             else if(store!=null)body.AppendLine(store(value));
+            else if(exported) {
+                Node target=Node(binding.fourth);string converted="exportValue"+child;
+                body.AppendLine($"{TypeName(binding.type)} {converted}={ConvertObject(value,binding.type)};");
+                body.AppendLine($"Js.Set({Box(target.left)},{Literal(Text(target.name))},{BoxCode(converted,binding.type)});");
+            }
             else {
                 int type=get_symbol(binding.symbol,c).type;
                 string converted=ConvertObject(value,binding.type);
