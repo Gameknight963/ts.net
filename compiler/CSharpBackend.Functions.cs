@@ -37,7 +37,7 @@ internal sealed partial class CSharpBackend
             output.AppendLine($"static object adapter{symbol}(object[] a) => {AdapterCall(fn,"a")};");
         }
         foreach (var (_,fn) in functions) output.AppendLine(EmitFunction(fn));
-        owner = 0; temporaries.Clear();
+        owner = 0; temporaries.Clear();jumpTargets.Clear();
         string body = string.Concat(Chain(c.statements).Select(Statement));
         output.AppendLine("public static void Body() {" + LocalStorage(0) + string.Join("\n",temporaries) + body + "}");
         output.AppendLine("public static int Main() => Js.Run(Body);");
@@ -67,7 +67,7 @@ internal sealed partial class CSharpBackend
     }
     string EmitFunction(int fn)
     {
-        Node f=Node(fn); owner=fn; temporaries.Clear();returnCompletionUsed=false;
+        Node f=Node(fn); owner=fn; temporaries.Clear();returnCompletionUsed=false;jumpTargets.Clear();
         var declarations = new StringBuilder();
         foreach (int p in Chain(f.children)) {
             int symbol=Node(p).symbol;

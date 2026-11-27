@@ -16,7 +16,7 @@ internal sealed partial class CSharpBackend
         string iterator="iterator"+id,position="position"+id,closeable="closeable"+id,suppress="suppress"+id,item="item"+id;
         string done="break"+id;
         breaks.Push((id,done));loops.Push(id);
-        string body=Statement(n.fourth);
+        string body=LoopBody(id,Statement(n.fourth));
         loops.Pop();breaks.Pop();
         string value=pattern?item:ConvertObject(item,type);
         string store=pattern?Destructure(binding,item):target.kind==NodeKind.Name?$"Discard({Store(target.symbol,value)});":
@@ -53,7 +53,7 @@ internal sealed partial class CSharpBackend
                     {{body}}
                 }
             }
-            catch(Exception iterationError{{id}}) when(iterationError{{id}} is not ReturnCompletion) { {{suppress}}=true;throw; }
+            catch(Exception iterationError{{id}}) when(iterationError{{id}} is not ControlCompletion) { {{suppress}}=true;throw; }
             finally { if({{closeable}})Js.CloseIterationAt({{iterator}},{{position}},{{suppress}}); }
             }
             {{done}}:;

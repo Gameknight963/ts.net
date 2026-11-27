@@ -5,6 +5,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class CSharpBackend
 {
     readonly Stack<HashSet<int>> finalizerTargets=[];
+    readonly HashSet<int> jumpTargets=[];
     bool returnCompletionUsed;
     string Statement(int id)
     {
@@ -12,6 +13,12 @@ internal sealed partial class CSharpBackend
         Node n=Node(id);
         switch(n.kind) {
             case NodeKind.AsyncBindingScope:return "";
+            case NodeKind.Debugger:return "Js.DebugStatement();\n";
+            case NodeKind.Label: {
+                string done="labelDone"+id;breaks.Push((id,done));
+                string body=Statement(n.left);breaks.Pop();
+                return BreakTarget(id,body,done)+done+":;\n";
+            }
             case NodeKind.Destructure:return Destructure(id,Box(n.left));
             case NodeKind.ClassField:return ClassFieldStatement(id);
             case NodeKind.ClassStatic:return $"Js.InitializeClass({Box(n.left)},{Box(n.right)});\n";
@@ -37,7 +44,7 @@ internal sealed partial class CSharpBackend
             case NodeKind.For:
             case NodeKind.Do: {
                 string label="break"+id;breaks.Push((id,label));loops.Push(id);
-                string body=Statement(n.kind==NodeKind.For?n.fourth:n.right);
+                string body=LoopBody(id,Statement(n.kind==NodeKind.For?n.fourth:n.right));
                 loops.Pop();breaks.Pop();
                 string increment=string.Join(",",new[]{CloneExpressions(id),n.third==0?"":$"Discard({Expression(n.third)})"}.Where(s=>s.Length!=0));
                 string loop=n.kind==NodeKind.While?$"while({Condition(n.left)}) {{ {body} }}":n.kind==NodeKind.Do?$"do {{ {body} }} while({Condition(n.left)});":ScopeCells(id)+Statement(n.left)+ScopeCells(id,clone:true)+$"for(;{(n.right==0?"true":Condition(n.right))};{increment}) {{ {body} }}";
@@ -45,17 +52,21 @@ internal sealed partial class CSharpBackend
             }
             case NodeKind.Break: {
                 var target=breaks.FirstOrDefault(x=>n.left==0||x.Node==n.left);
-                if(target.Label==null||finalizerTargets.Any(targets=>targets.Contains(target.Node)))Unsupported(id);return "goto "+target.Label+";\n";
+                if(target.Label==null)Unsupported(id);
+                return Jump(target.Node,false,target.Label);
             }
-            case NodeKind.Continue:
-                if(loops.Count==0||n.left!=0&&loops.Peek()!=n.left||finalizerTargets.Any(targets=>targets.Contains(loops.Peek())))Unsupported(id);return "continue;\n";
+            case NodeKind.Continue: {
+                int target=loops.FirstOrDefault(loop=>n.left==0||loop==n.left);
+                if(target==0)Unsupported(id);
+                return Jump(target,true,"continue"+target);
+            }
             case NodeKind.Switch: return Switch(id);
             case NodeKind.Throw:return $"throw new JsThrownException({Box(n.left)});\n";
             case NodeKind.Try: {
                 string body=Statement(n.left), handler="";
                 if(n.right!=0) {
                     string previous=caught; caught="exception"+id;
-                    handler=$"catch(Exception {caught}) when({caught} is not ReturnCompletion) {{ {Statement(n.right)} }}"; caught=previous;
+                    handler=$"catch(Exception {caught}) when({caught} is not ControlCompletion) {{ {Statement(n.right)} }}"; caught=previous;
                 }
                 string finalizer="";
                 if(n.third!=0) {
@@ -68,6 +79,19 @@ internal sealed partial class CSharpBackend
             default: Unsupported(id);return "";
         }
     }
+    string Jump(int target,bool next,string label)
+    {
+        if(!finalizerTargets.Any(targets=>targets.Contains(target)))return "goto "+label+";\n";
+        jumpTargets.Add(target);
+        return $"throw new JumpCompletion({target},{(next?"true":"false")});\n";
+    }
+    string LoopBody(int id,string body)
+    {
+        if(jumpTargets.Contains(id))body=$"try {{ {body} }} catch(JumpCompletion jump{id}) when(jump{id}.Target=={id}) {{ if(!jump{id}.IsContinue)goto break{id}; }}\n";
+        return body+$"continue{id}:;\n";
+    }
+    string BreakTarget(int id,string body,string done)=>jumpTargets.Contains(id)?
+        $"try {{ {body} }} catch(JumpCompletion jump{id}) when(jump{id}.Target=={id}&&!jump{id}.IsContinue) {{ goto {done}; }}\n":body;
     string ResetLexicalBindings(int root) {
         var seen=new HashSet<int>();var symbols=new HashSet<int>();
         void Visit(int id) {
@@ -100,6 +124,6 @@ internal sealed partial class CSharpBackend
         code.AppendLine((constant?"default: ":"")+$"goto {(defaultCase==0?done:"case"+defaultCase)};"+(constant?" }":""));
         breaks.Push((id,done));
         for(int i=0;i<cases.Length;i++)code.AppendLine($"case{cases[i]}: {{ {string.Concat(Chain(Node(cases[i]).children).Select(Statement))} goto {(i+1<cases.Length?"case"+cases[i+1]:done)}; }}");
-        breaks.Pop();return code.AppendLine(done+":;").ToString();
+        breaks.Pop();return BreakTarget(id,code.ToString(),done)+done+":;\n";
     }
 }

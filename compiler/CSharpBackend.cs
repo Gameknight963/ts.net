@@ -89,7 +89,9 @@ internal sealed partial class CSharpBackend
     string As(int id,int type) => Node(id).kind==NodeKind.Array&&Kind(type)==TypeKind.Array ? ArrayExpression(id,type) :
         Kind(type)==Kind(Node(id).type) ? Expression(id) : ConvertObject(Box(id),type);
     const string Helpers = """
-sealed class ReturnCompletion(object value):Exception {public readonly object Value=value;}
+abstract class ControlCompletion:Exception {}
+sealed class ReturnCompletion(object value):ControlCompletion {public readonly object Value=value;}
+sealed class JumpCompletion(int target,bool isContinue):ControlCompletion {public readonly int Target=target;public readonly bool IsContinue=isContinue;}
 static T Read<T>(bool initialized,T value) {Js.CheckInitialized(initialized);return value;}
 static T Set<T>(ref T storage,ref bool initialized,T value) {Js.CheckInitialized(initialized);storage=value;return value;}
 static T Sequence<T>(object ignored,T value)=>value;
