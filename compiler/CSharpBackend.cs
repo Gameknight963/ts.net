@@ -15,7 +15,6 @@ internal sealed partial class CSharpBackend
     readonly HashSet<int> parameters = [];
     readonly HashSet<int> vars = [];
     readonly HashSet<(int Node,int Scope,bool Repeated)> gathered = [];
-    readonly HashSet<int> repeatedBindings = [];
     readonly List<string> temporaries = [];
     readonly Stack<(int Node,string Label)> breaks = [];
     readonly Stack<int> loops = [];
@@ -34,13 +33,14 @@ internal sealed partial class CSharpBackend
     string Op(Node n) => Text(get_token(n.token,c).text);
     string Literal(string text) => CompilerText.Literal(text);
     string TypeName(int type) => Kind(type) switch {TypeKind.Number => "double?", TypeKind.Boolean => "bool?", _ => "object"};
-    bool Raw(int symbol) => owners.GetValueOrDefault(symbol, -1) != 0 && !parameters.Contains(symbol) && !vars.Contains(symbol) &&
+    bool Raw(int symbol) => !Captured(symbol) && owners.GetValueOrDefault(symbol, -1) != 0 && !parameters.Contains(symbol) && !vars.Contains(symbol) &&
         proofs.raw_slots.at(symbol) is -6 or -3 or -2;
     string Storage(int symbol) => Raw(symbol) ? Kind(get_symbol(symbol,c).type) == TypeKind.Boolean ? "bool" : "double" : TypeName(get_symbol(symbol,c).type);
     string Name(int symbol)
     {
-        if (!owners.TryGetValue(symbol, out int scope) || scope != 0 && scope != owner || owner != 0 && repeatedBindings.Contains(symbol))
-            throw new CompilationException("C# backend does not yet support captured bindings");
+        if(Captured(symbol))return "cell"+symbol+".Value";
+        if (!owners.TryGetValue(symbol, out int scope) || scope != 0 && scope != owner)
+            throw new CompilationException("C# backend could not resolve a lexical binding");
         return "v" + symbol;
     }
     string Function(int symbol)
@@ -67,16 +67,13 @@ internal sealed partial class CSharpBackend
         }
         if (n.kind == NodeKind.Variable) {
             owners[n.symbol] = scope;if(n.fourth!=0)vars.Add(n.symbol);
-            // These bindings need a fresh captured cell on each iteration.
-            // A shared static field is only valid when they are not captured.
-            if(scope==0 && repeated && n.fourth==0)repeatedBindings.Add(n.symbol);
         }
         Gather(n.left,scope,repeated); Gather(n.right,scope,repeated); Gather(n.third,scope,repeated); Gather(n.fourth,scope,repeated);
         foreach (int child in Chain(n.children)) Gather(child,scope,repeated);
     }
     string Initial(int symbol) => Raw(symbol) ? "default" : Missing(get_symbol(symbol,c).type);
     string Missing(int type) => Kind(type) is TypeKind.Number or TypeKind.Boolean ? "default" : "Js.GetUndefined()";
-    string DirectCall(int fn, string[] args) => Function(Node(fn).symbol)+"("+string.Join(",",args)+")";
+    string DirectCall(int fn, string[] args) => Function(Node(fn).symbol)+"("+string.Join(",",freeCells[fn].Select(s=>"cell"+s).Concat(args))+")";
     string BoxCode(string code, int type) => Kind(type) switch {TypeKind.Number => $"Js.BoxNumber({code})", TypeKind.Boolean => $"Js.BoxBoolean({code})", _ => code};
     string Box(int id) => BoxCode(Expression(id),Node(id).type);
     string ConvertObject(string code,int type) => Kind(type) switch {

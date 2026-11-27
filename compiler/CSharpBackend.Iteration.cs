@@ -19,13 +19,14 @@ internal sealed partial class CSharpBackend
         loops.Pop();breaks.Pop();
         string value=ConvertObject(item,type);
         string store=target.kind==NodeKind.Name?$"Discard({Store(target.symbol,value)});":
-            $"{Name(target.symbol)}={value};i{target.symbol}=true;";
-        string reset=target.kind==NodeKind.Variable&&!vars.Contains(target.symbol)?$"i{target.symbol}=false;":"";
+            $"{Name(target.symbol)}={value};{Flag(target.symbol)}=true;";
+        string reset=ScopeCells(id)+(target.kind==NodeKind.Variable&&!vars.Contains(target.symbol)?$"{Flag(target.symbol)}=false;":"");
         if(n.kind==NodeKind.ForIn)return "{"+reset+$$"""
             object {{iterator}}=Js.ForInStart({{Box(n.right)}});
             for(;;) {
                 object {{item}}=Js.ForInNext({{iterator}});
                 if(Js.IsUndefined({{item}}))break;
+                {{ScopeCells(id)}}
                 {{store}}
                 {{body}}
             }
@@ -42,6 +43,7 @@ internal sealed partial class CSharpBackend
                     object {{item}}=Iteration.Value({{iterator}},{{position}});
                     {{closeable}}=true;
                     {{position}}=unchecked({{position}}+Iteration.Step({{iterator}},{{position}}));
+                    {{ScopeCells(id)}}
                     {{store}}
                     {{body}}
                 }

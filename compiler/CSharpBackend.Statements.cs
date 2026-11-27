@@ -9,14 +9,17 @@ internal sealed partial class CSharpBackend
         if(id==0)return "";
         Node n=Node(id);
         switch(n.kind) {
+            case NodeKind.ClassField:return ClassFieldStatement(id);
+            case NodeKind.ClassStatic:return $"Js.InitializeClass({Box(n.left)},{Box(n.right)});\n";
+            case NodeKind.SuperInitializer:return $"Js.SuperInitializer({Box(n.left)},{Box(n.right)});\n";
             case NodeKind.ForOf:
             case NodeKind.ForIn:return IterationStatement(id);
-            case NodeKind.Block:return "{\n"+ResetLexicalBindings(id)+string.Concat(Chain(n.children).Select(Statement))+"}\n";
+            case NodeKind.Block:return "{\n"+ScopeCells(id)+ResetLexicalBindings(id)+string.Concat(Chain(n.children).Select(Statement))+"}\n";
             case NodeKind.Variable: {
                 if(vars.Contains(n.symbol)&&(n.left==0||Node(n.left).kind==NodeKind.Undefined&&Node(n.left).constant))return "";
                 string value=n.left==0?ConvertObject("Js.GetUndefined()",n.type):As(n.left,n.type);
                 if(Raw(n.symbol))value=Kind(n.type)==TypeKind.Number?$"Js.NumberValue({value})":$"Js.BooleanValue({value})";
-                return $"{Name(n.symbol)}={value}; i{n.symbol}=true;\n";
+                return $"{Name(n.symbol)}={value}; {Flag(n.symbol)}=true;\n";
             }
             case NodeKind.Expression:return $"Discard({Expression(n.left)});\n";
             case NodeKind.Return:return "return "+(n.left==0?ConvertObject("Js.GetUndefined()",Node(owner).type):As(n.left,Node(owner).type))+";\n";
@@ -27,7 +30,8 @@ internal sealed partial class CSharpBackend
                 string label="break"+id;breaks.Push((id,label));loops.Push(id);
                 string body=Statement(n.kind==NodeKind.For?n.fourth:n.right);
                 loops.Pop();breaks.Pop();
-                string loop=n.kind==NodeKind.While?$"while({Condition(n.left)}) {{ {body} }}":n.kind==NodeKind.Do?$"do {{ {body} }} while({Condition(n.left)});":Statement(n.left)+$"for(;{(n.right==0?"true":Condition(n.right))};{(n.third==0?"":$"Discard({Expression(n.third)})")}) {{ {body} }}";
+                string increment=string.Join(",",new[]{CloneExpressions(id),n.third==0?"":$"Discard({Expression(n.third)})"}.Where(s=>s.Length!=0));
+                string loop=n.kind==NodeKind.While?$"while({Condition(n.left)}) {{ {body} }}":n.kind==NodeKind.Do?$"do {{ {body} }} while({Condition(n.left)});":ScopeCells(id)+Statement(n.left)+ScopeCells(id,clone:true)+$"for(;{(n.right==0?"true":Condition(n.right))};{increment}) {{ {body} }}";
                 return loop+$"\n{label}:;\n";
             }
             case NodeKind.Break: {
@@ -54,7 +58,7 @@ internal sealed partial class CSharpBackend
         void Visit(int id) {
             if(id==0||!seen.Add(id))return;Node n=Node(id);
             if(n.kind is NodeKind.FunctionValue or NodeKind.Break or NodeKind.Continue)return;
-            if(n.kind==NodeKind.Variable&&!vars.Contains(n.symbol)&&owners.GetValueOrDefault(n.symbol,-1)==owner)symbols.Add(n.symbol);
+            if(n.kind==NodeKind.Variable&&!Captured(n.symbol)&&!vars.Contains(n.symbol)&&owners.GetValueOrDefault(n.symbol,-1)==owner)symbols.Add(n.symbol);
             Visit(n.left);Visit(n.right);Visit(n.third);Visit(n.fourth);
             foreach(int child in Chain(n.children))Visit(child);
         }
@@ -67,7 +71,7 @@ internal sealed partial class CSharpBackend
         bool scalar=constant&&(Kind(Node(n.left).type) is TypeKind.Number or TypeKind.Boolean)&&
             cases.All(clause=>Node(clause).left==0||Kind(Node(Node(clause).left).type)==Kind(Node(n.left).type));
         string input=constant?null:Temp();
-        var code=new StringBuilder(ResetLexicalBindings(id)+(constant?$"switch({(scalar?Expression(n.left):Box(n.left))}) {{\n":$"{input}={Box(n.left)};\n"));
+        var code=new StringBuilder(ScopeCells(id)+ResetLexicalBindings(id)+(constant?$"switch({(scalar?Expression(n.left):Box(n.left))}) {{\n":$"{input}={Box(n.left)};\n"));
         var emitted=new HashSet<string>();int defaultCase=0;
         var stringPlan=StringSwitchPlan.TryCreate(id,c);
         if(stringPlan!=null)foreach(var item in stringPlan.Cases)code.AppendLine($"case {Literal(item.Value)}: goto case{item.Clause};");

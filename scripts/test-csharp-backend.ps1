@@ -12,11 +12,10 @@ try {
     $compiler=Join-Path $root 'compiler/bin/Release/net10.0/tsnetc.dll'
     $runtime=Join-Path $root 'runtime/bin/Release/net10.0/Tsnet.Runtime.dll'
     $directory=Join-Path $root 'artifacts/csharp-backend-tests'
-    $fixtures=@('csharp-backend','csharp-backend-call-order','csharp-backend-switch','csharp-backend-objects','csharp-backend-iteration')
-    $sources=@($fixtures | ForEach-Object {"tests/$_.ts"})
-    tsc.cmd @sources --strict --target ES2022 --module commonjs --lib ESNext,DOM --skipDefaultLibCheck --outDir "$directory/node"
-    if($LASTEXITCODE){throw 'Node reference compilation failed'}
+    $fixtures=@('csharp-backend','csharp-backend-call-order','csharp-backend-switch','csharp-backend-objects','csharp-backend-iteration','csharp-backend-closures','csharp-backend-receivers','csharp-backend-parameter-environments','csharp-backend-class-order','csharp-backend-rest','classes','inheritance')
     foreach($fixture in $fixtures) {
+        tsc.cmd "tests/$fixture.ts" --strict --target ES2022 --module commonjs --lib ESNext,DOM --skipDefaultLibCheck --outDir "$directory/node"
+        if($LASTEXITCODE){throw "Node reference compilation failed: $fixture"}
         $expected=(& node "$directory/node/$fixture.js") -join "`n"
         if($LASTEXITCODE){throw "Node execution failed: $fixture"}
         $backends=if($CompareLegacy){@('il','csharp')}else{@('csharp')}
@@ -34,10 +33,7 @@ try {
     }
     # Unsupported input must not silently fall back or overwrite a prior output.
     $unsupported=@{
-        classes='export {}; class Item {value=1;} console.log(new Item().value);'
-        captures='export {}; function make(x:number){return ()=>x;} console.log(make(3)());'
-        loopCaptures='export {}; const callbacks:(()=>number)[]=[];for(let i=0;i<3;i++)callbacks.push(()=>i);console.log(callbacks[0]());'
-        loopBodyCaptures='export {}; const callbacks:(()=>number)[]=[];let i=0;while(i<3){const value=i;callbacks.push(()=>value);i++;}console.log(callbacks[0]());'
+        privateClasses='export {}; class Item {#value=1;read(){return this.#value;}} console.log(new Item().read());'
         destructuring='export {}; function f([unused]:number[]):number{return 0;} console.log(f([1]));'
         async='export {}; async function f():Promise<number>{return 1;} console.log(f());'
         accessors='export {}; const value={get x(){return 1;}}; console.log(value.x);'
