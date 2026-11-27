@@ -309,6 +309,11 @@ func (b *irBuilder) prepareDeletion(files []*ast.SourceFile) {
 		visit(file.AsNode())
 	}
 }
+func (b *irBuilder) objectTypeHint(n *ast.Node, typ int) int {
+	descriptor := b.node(20, n, "object literal type")
+	b.nodes[descriptor-1].typ = typ
+	return descriptor
+}
 func (b *irBuilder) deletableLiteral(n *ast.Node, row *irNode) {
 	if n.Kind != ast.KindObjectLiteralExpression || len(b.deletedNames) == 0 && !b.deleteAnyName && !b.dynamicWriteLiterals[n] {
 		return
@@ -322,6 +327,9 @@ func (b *irBuilder) deletableLiteral(n *ast.Node, row *irNode) {
 	}
 	if !affected {
 		return
+	}
+	if row.right == 0 {
+		row.right = b.objectTypeHint(n, row.typ)
 	}
 	empty := b.node(20, n, "undefined")
 	b.nodes[empty-1].typ = b.typ(b.c.GetUndefinedType())

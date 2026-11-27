@@ -412,5 +412,5 @@ public abstract partial class TsObject
 {
     // No user code can run between this guard and writing scalar data properties.
     internal bool HasOnlyJsonScalars() => (extra == null || extra.HasOnlyJsonScalars()) &&
-        GetType() == typeof(JsDynamicObject) && !((JsDynamicObject)this).HasPropertyDescriptors && !HasOwnAccessors;
+        UsesDynamicObjectStorage && !((JsDynamicObject)this).HasPropertyDescriptors && !HasOwnAccessors;
 }

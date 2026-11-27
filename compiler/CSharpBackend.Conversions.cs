@@ -5,6 +5,7 @@ internal sealed partial class CSharpBackend
 {
     readonly SortedSet<int> shapeChecks=[];
     readonly SortedSet<int> constructedShapes=[];
+    readonly SortedSet<int> constructedClasses=[];
     string ConvertCode(string code,int source,int target)
     {
         if(source==target||fits(source,target,c)||Kind(source)==Kind(target)&&Kind(target)!=TypeKind.Shape)return code;
@@ -34,7 +35,11 @@ internal sealed partial class CSharpBackend
         }
         foreach(int source in constructedShapes) {
             string markers=string.Concat(shapeChecks.Where(target=>source==target||fits(source,target,c)).Select(target=>$",CheckedShape{target}"));
-            code.AppendLine($"sealed class ConstructedShape{source}:JsDynamicObject{markers} {{}}");
+            code.AppendLine($"sealed class ConstructedShape{source}:JsDynamicObject,IStoredDynamicObject{markers} {{}}");
+        }
+        foreach(int source in constructedClasses) {
+            string markers=string.Concat(shapeChecks.Where(target=>source==target||fits(source,target,c)).Select(target=>$",CheckedShape{target}"));
+            code.AppendLine($"sealed class ConstructedClass{source}:JsClassInstance,IStoredClassInstance{markers} {{}}");
         }
         return code.ToString();
     }
@@ -44,5 +49,10 @@ internal sealed partial class CSharpBackend
         // These interfaces retain the checked construction type, not a proof
         // that mutable properties still exist or have their original values.
         constructedShapes.Add(source);return $"new ConstructedShape{source}()";
+    }
+    string NewConstructedClass(int source)
+    {
+        if(Kind(source)!=TypeKind.Shape||get_type(source,c).fields==0)return "new JsClassInstance()";
+        constructedClasses.Add(source);return $"new ConstructedClass{source}()";
     }
 }

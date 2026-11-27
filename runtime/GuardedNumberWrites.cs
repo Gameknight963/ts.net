@@ -37,7 +37,7 @@ public abstract partial class TsObject
     {
         // Only ordinary own data properties pass. CLR overrides, descriptors,
         // proxies, accessors and absent properties keep the original loop.
-        if (GetType() != typeof(JsDynamicObject) && GetType() != typeof(JsClassInstance) && this is not JsCreatedObject) return null;
+        if (!UsesDynamicObjectStorage && !UsesClassInstanceStorage && this is not JsCreatedObject) return null;
         return BeginStoredNumberWrite(key);
     }
     // Compiler-generated sealed dynamic records explicitly opt into this path.

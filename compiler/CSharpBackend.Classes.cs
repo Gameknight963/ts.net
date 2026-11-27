@@ -10,7 +10,7 @@ internal sealed partial class CSharpBackend
             Node n=Node(id);if(n.kind!=NodeKind.ClassValue)continue;
             int type=Node(n.fourth).type;if(!types.Add(type))continue;
             if(c.class_sources.TryGetValue(type,out int source))code.AppendLine($"[FunctionSource({Literal(Text(source))})]");
-            code.AppendLine($"static object AllocateClass{type}(object[] ignored)=>new JsClassInstance();");
+            code.AppendLine($"static object AllocateClass{type}(object[] ignored)=>{NewConstructedClass(type)};");
         }
         return code.ToString();
     }

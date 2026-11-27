@@ -5,7 +5,7 @@ internal sealed partial class CSharpBackend
     string ObjectExpression(int id)
     {
         Node n=Node(id);
-        string value=n.right!=0?NewConstructedObject(Node(n.right).type):n.constant?NewConstructedObject(n.type):"new JsDynamicObject()";
+        string value=NewConstructedObject(n.right!=0?Node(n.right).type:n.type);
         if(n.constant)value=$"EnumLiteral({value})";
         foreach(int property in Chain(n.children)) {
             Node p=Node(property);

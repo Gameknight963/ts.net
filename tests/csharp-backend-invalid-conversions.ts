@@ -11,3 +11,4 @@ report('return',()=>{console.log(returned());});
 report('literal',()=>{console.log({} as {required:number});});
 report('rest missing',()=>{let value:any;({...value}={});console.log(value as {required:number});});
 report('origin incompatible',()=>{const {a,...rest}={a:1,b:2};const raw:unknown=rest;console.log(raw as {required:number});});
+report('origin value',()=>{const value={required:1};(value as any).required='bad';console.log(value.required+1);});

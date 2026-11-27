@@ -10,15 +10,15 @@ public class JsClassInstance : JsDescriptorObject
     internal override bool HasInProperty(string key) => HasOwn(key) || InheritedPrototype is not null && InheritedPrototype.HasInProperty(key);
     public override bool HasProperty(string key) => HasOwn(key) || InheritedPrototype is not null && InheritedPrototype.HasProperty(key);
     public override object Get(string key) => GetWithReceiver(key, this);
-    public override double? GetNumberProperty(string key) => GetType() == typeof(JsClassInstance)
+    public override double? GetNumberProperty(string key) => UsesClassInstanceStorage
         ? GetStoredNumberWithReceiver(key, this) : base.GetNumberProperty(key);
-    public override double? GetNumberWithReceiver(string key, object receiver) => GetType() == typeof(JsClassInstance)
+    public override double? GetNumberWithReceiver(string key, object receiver) => UsesClassInstanceStorage
         ? GetStoredNumberWithReceiver(key, receiver) : base.GetNumberWithReceiver(key, receiver);
-    // The exact-type check preserves HasOwn overrides in CLR subclasses.
-    public override object GetWithReceiver(string key, object receiver) => GetType() == typeof(JsClassInstance)
+    // Unmarked CLR subclasses retain their HasOwn and Get overrides.
+    public override object GetWithReceiver(string key, object receiver) => UsesClassInstanceStorage
         ? GetStoredWithReceiver(key, receiver)
         : TryOwnAccessor(key, out var accessor) ? accessor.Read(receiver) : HasOwn(key) ? base.Get(key) : InheritedPrototype is null ? Js.Undefined : InheritedPrototype.GetWithReceiver(key, receiver);
-    public override bool TrySetNumberProperty(string key, double? value) => GetType() == typeof(JsClassInstance) && TrySetStoredNumber(key, value);
+    public override bool TrySetNumberProperty(string key, double? value) => UsesClassInstanceStorage && TrySetStoredNumber(key, value);
     public override object Set(string key, object value) => SetWithReceiver(key, value, this);
     internal void DefineClassAccessor(string key, object function, int mode)
     {

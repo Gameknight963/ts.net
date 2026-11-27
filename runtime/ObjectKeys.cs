@@ -46,7 +46,7 @@ public abstract partial class TsObject
     }
     internal object[] JsonPropertyNames(object[] previous)
     {
-        if (GetType() != typeof(JsDynamicObject) || IsModuleNamespace || ((JsDynamicObject)this).HasPropertyDescriptors) return null;
+        if (!UsesDynamicObjectStorage || IsModuleNamespace || ((JsDynamicObject)this).HasPropertyDescriptors) return null;
         if (previous != null && (extra?.Count ?? 0) == previous.Length)
         {
             // Compare every key before sharing an immutable snapshot. A nested

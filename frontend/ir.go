@@ -711,8 +711,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			if objectMethodHasSuper(property) || property.Kind == ast.KindGetAccessor || property.Kind == ast.KindSetAccessor || property.Kind == ast.KindPropertyAssignment && property.Name().Kind != ast.KindComputedPropertyName && property.Name().Text() == "__proto__" && !ast.IsInJsonFile(property) {
 				// Keep the checked type separate from the generic representation.
 				// Conversions of this literal can still use the compiler's proof.
-				row.right = b.node(20, n, "object literal type")
-				b.nodes[row.right-1].typ = b.typ(b.c.GetTypeAtLocation(n))
+				row.right = b.objectTypeHint(n, b.typ(b.c.GetTypeAtLocation(n)))
 				row.typ = b.typ(b.c.GetAnyType())
 				break
 			}

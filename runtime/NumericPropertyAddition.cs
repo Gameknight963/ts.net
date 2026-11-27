@@ -19,7 +19,7 @@ public abstract partial class TsObject
     {
         value = null;
         // Unknown CLR overrides and descriptor-backed properties retain Get.
-        if (this is not JsCreatedObject && GetType() != typeof(JsDynamicObject)) {
+        if (this is not JsCreatedObject && !UsesDynamicObjectStorage) {
             value = TryReadOwnNumber(key);
             return value.HasValue;
         }

@@ -2,14 +2,14 @@
 // directly; fixed-layout objects use the table only when their prototype changes.
 public partial class JsDynamicObject : JsDescriptorObject
 {
-    public override object OwnStringKeys() => GetType() == typeof(JsDynamicObject) && !IsModuleNamespace && !HasPropertyDescriptors
+    public override object OwnStringKeys() => UsesDynamicObjectStorage && !IsModuleNamespace && !HasPropertyDescriptors
         ? StringKeysFromTextFields(System.Array.Empty<object>()) : base.OwnStringKeys();
-    public override object GetWithReceiver(string key, object receiver) => GetType() == typeof(JsDynamicObject)
+    public override object GetWithReceiver(string key, object receiver) => UsesDynamicObjectStorage
         ? GetStoredWithReceiver(key, receiver) : base.GetWithReceiver(key, receiver);
-    public override bool TrySetNumberProperty(string key, double? value) => GetType() == typeof(JsDynamicObject) && TrySetStoredNumber(key, value);
-    public override double? GetNumberProperty(string key) => GetType() == typeof(JsDynamicObject)
+    public override bool TrySetNumberProperty(string key, double? value) => UsesDynamicObjectStorage && TrySetStoredNumber(key, value);
+    public override double? GetNumberProperty(string key) => UsesDynamicObjectStorage
         ? GetStoredNumberWithReceiver(key, this) : base.GetNumberProperty(key);
-    public override double? GetNumberWithReceiver(string key, object receiver) => GetType() == typeof(JsDynamicObject)
+    public override double? GetNumberWithReceiver(string key, object receiver) => UsesDynamicObjectStorage
         ? GetStoredNumberWithReceiver(key, receiver) : base.GetNumberWithReceiver(key, receiver);
     private TsObject prototype = Js.DefaultClassObjectPrototype;
     // The caller must own a fresh object that has not been exposed to user code.

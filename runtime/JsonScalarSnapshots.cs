@@ -47,7 +47,7 @@ public abstract partial class TsObject
 {
     internal JsonScalarSnapshotStatus CopyJsonScalars(object[] names, ref object[] values)
     {
-        if (names.Length <= 4 || names.Length > 16 || GetType() != typeof(JsDynamicObject) || IsModuleNamespace ||
+        if (names.Length <= 4 || names.Length > 16 || !UsesDynamicObjectStorage || IsModuleNamespace ||
             ((JsDynamicObject)this).HasPropertyDescriptors || HasOwnAccessors) return JsonScalarSnapshotStatus.Unavailable;
         var properties = extra;
         if ((properties?.Count ?? 0) != names.Length) return JsonScalarSnapshotStatus.Unavailable;
