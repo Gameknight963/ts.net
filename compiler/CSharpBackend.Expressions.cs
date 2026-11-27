@@ -84,6 +84,7 @@ internal sealed partial class CSharpBackend
                 return As(n.left,n.type);
             case NodeKind.Binary: return Binary(id);
             case NodeKind.Unary:
+                if(Op(n)=="delete")return DeleteExpression(id);
                 if(Op(n)=="-" && Kind(Node(n.left).type)!=TypeKind.Number)return ConvertObject($"Js.NumericNegate({Box(n.left)})",n.type);
                 if(Op(n)=="~" && Kind(Node(n.left).type)!=TypeKind.Number)return ConvertObject($"Js.NumericBitNot({Box(n.left)})",n.type);
                 return Op(n) switch {"-"=>$"((double?)(-{Number(n.left)}))", "+"=>$"((double?){Number(n.left)})", "!"=>$"((bool?)(!{Condition(n.left)}))", "~"=>$"((double?)(~Js.ToInt32({Number(n.left)})))", _=>FailExpression(id)};
@@ -117,9 +118,14 @@ internal sealed partial class CSharpBackend
                 return FunctionObject(fn);
             }
             default:
+                if(n.kind>=NodeKind.NumberIsNaNFunction&&n.kind<=NodeKind.NumberIsSafeIntegerFunction)
+                    return $"Js.NumberPredicateFunction({(int)n.kind-(int)NodeKind.NumberIsNaNFunction})";
                 if(n.kind>=NodeKind.NumberIsNaN&&n.kind<=NodeKind.NumberIsSafeInteger) {
+                    int mode=(int)n.kind-(int)NodeKind.NumberIsNaN;
+                    if(HasSpread(n.children)||n.children!=0&&Node(n.children).next!=0)
+                        return ConvertObject($"Js.CallFunction(Js.NumberPredicateFunction({mode}),{ArgumentVector(n.children)})",n.type);
                     int value=n.children!=0?n.children:n.left;
-                    return $"((bool?)Js.NumberPredicate({(value==0?"Js.GetUndefined()":Box(value))},{(int)n.kind-(int)NodeKind.NumberIsNaN}))";
+                    return $"((bool?)Js.NumberPredicate({(value==0?"Js.GetUndefined()":Box(value))},{mode}))";
                 }
                 return FailExpression(id);
         }
@@ -148,7 +154,7 @@ internal sealed partial class CSharpBackend
         }
         if(op=="+" && (Kind(Node(n.left).type)!=TypeKind.Number || Kind(Node(n.right).type)!=TypeKind.Number))
             return ConvertObject($"Js.Add({Box(n.left)},{Box(n.right)})",n.type);
-        if(Kind(Node(n.left).type)!=TypeKind.Number && Kind(Node(n.right).type)!=TypeKind.Number && op is "-" or "*" or "/" or "%" or "**" or "&" or "|" or "^" or "<<" or ">>" or ">>>")
+        if((Kind(Node(n.left).type)!=TypeKind.Number || Kind(Node(n.right).type)!=TypeKind.Number) && op is "-" or "*" or "/" or "%" or "**" or "&" or "|" or "^" or "<<" or ">>" or ">>>")
             return ConvertObject($"Js.NumericBinary({Box(n.left)},{Box(n.right)},{Literal(op)})",n.type);
         if(op=="**") return $"((double?)Js.Power({Number(n.left)},{Number(n.right)}))";
         if(op is "+" or "-" or "*" or "/" or "%") return $"((double?)({Number(n.left)} {op} {Number(n.right)}))";
@@ -159,15 +165,16 @@ internal sealed partial class CSharpBackend
     string Assign(int id)
     {
         Node n=Node(id), target=Node(n.left); string op=Op(n);
+        if(op is "&&=" or "||=" or "??=")return LogicalAssignment(id);
         if(op!="=") {
             if(target.kind is NodeKind.Property or NodeKind.Index) {
                 if(op is not ("+=" or "-=" or "*=" or "/=" or "%=" or "**=" or "&=" or "|=" or "^=" or "<<=" or ">>=" or ">>>="))return FailExpression(id);
                 return ConvertObject($"CompoundProperty({PropertyReference(n.left)},{Box(n.right)},{Literal(op)})",n.type);
             }
-            if(target.kind!=NodeKind.Name || op is not ("+=" or "-=" or "*=" or "/=" or "%="))return FailExpression(id);
+            if(target.kind!=NodeKind.Name || op is not ("+=" or "-=" or "*=" or "/=" or "%=" or "**=" or "&=" or "|=" or "^=" or "<<=" or ">>=" or ">>>="))return FailExpression(id);
             string value=op=="+=" && (Kind(target.type)!=TypeKind.Number || Kind(Node(n.right).type)!=TypeKind.Number)
                 ? ConvertObject($"Js.Add({Box(n.left)},{Box(n.right)})",target.type)
-                : Kind(target.type)!=TypeKind.Number && Kind(Node(n.right).type)!=TypeKind.Number
+                : Kind(target.type)!=TypeKind.Number || Kind(Node(n.right).type)!=TypeKind.Number || op is "**=" or "&=" or "|=" or "^=" or "<<=" or ">>=" or ">>>="
                 ? ConvertObject($"Js.NumericBinary({Box(n.left)},{Box(n.right)},{Literal(op)})",target.type)
                 : $"((double?)({Number(n.left)} {op[..^1]} {Number(n.right)}))";
             int storage=get_symbol(target.symbol,c).type;
@@ -181,6 +188,33 @@ internal sealed partial class CSharpBackend
             return ConvertObject($"Js.Set({Box(target.left)},{Literal(Text(target.name))},{Box(n.right)})",n.type);
         }
         return FailExpression(id);
+    }
+    string LogicalAssignment(int id)
+    {
+        Node n=Node(id),target=Node(n.left);string saved=Temp(),first,previous,next;
+        if(target.kind==NodeKind.Name) {
+            first=$"({saved}={Box(n.left)})";previous=saved;
+            int storage=get_symbol(target.symbol,c).type;
+            next=BoxCode(Store(target.symbol,As(n.right,storage)),storage);
+        }else if(target.kind is NodeKind.Property or NodeKind.Index) {
+            first=$"((PropertyTarget)({saved}={PropertyReference(n.left)})).Previous";
+            previous=$"((PropertyTarget){saved}).Previous";
+            next=$"((PropertyTarget){saved}).Store({Box(n.right)})";
+        }else return FailExpression(id);
+        string test=Op(n) switch {"??="=>$"Js.IsNullish({first})","||="=>$"!Js.Truthy({first})",_=>$"Js.Truthy({first})"};
+        return ConvertObject($"({test}?{next}:{previous})",n.type);
+    }
+    string DeleteExpression(int id)
+    {
+        Node n=Node(id);int reference=n.left;
+        while(Node(reference).kind==NodeKind.Assert)reference=Node(reference).left;
+        Node target=Node(reference);
+        if(target.kind is NodeKind.Property or NodeKind.Index) {
+            if(target.fourth!=0)return FailExpression(id);
+            string key=target.kind==NodeKind.Property?Literal(Text(target.name)):Box(target.right);
+            return n.constant||Node(target.left).kind==NodeKind.SuperBase?$"((bool?)Js.DeleteSuperProperty({key}))":$"((bool?)Js.DeleteProperty({Box(target.left)},{key}))";
+        }
+        return $"Sequence({Box(n.left)},(bool?)true)";
     }
     string Store(int symbol,string value) {
         if(Raw(symbol) && Kind(get_symbol(symbol,c).type)==TypeKind.Number)value=$"Js.NumberValue({value})";
