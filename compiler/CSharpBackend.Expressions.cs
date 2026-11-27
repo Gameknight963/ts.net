@@ -6,8 +6,17 @@ internal sealed partial class CSharpBackend
 {
     string ArrayExpression(int id,int target) {
         Node n=Node(id);
-        if(Chain(n.children).Any(x=>Node(x).kind==NodeKind.Spread))return FailExpression(id);
         int element=get_type(target,c).element;
+        if(HasSpread(n.children)) {
+            string array=Kind(element)==TypeKind.Number?"new NumberArray(0)":"new JsArray(0)";
+            foreach(int child in Chain(n.children)) {
+                Node item=Node(child);
+                array=item.kind==NodeKind.Spread?$"SpreadArrayLiteral({array},{Box(item.left)})":
+                    item.kind==NodeKind.Undefined&&item.constant?$"HoleArrayLiteral({array})":
+                    $"AppendArrayLiteral({array},{BoxCode(As(child,element),element)})";
+            }
+            return array;
+        }
         return $"ArrayLiteral(new object[] {{{string.Join(",",Chain(n.children).Select(x=>BoxCode(As(x,element),element)))}}}, new bool[] {{{string.Join(",",Chain(n.children).Select(x=>Node(x).kind==NodeKind.Undefined&&Node(x).constant?"true":"false"))}}}, {(Kind(element)==TypeKind.Number?"true":"false")})";
     }
     string Number(int id) {

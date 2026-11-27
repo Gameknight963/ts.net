@@ -20,13 +20,23 @@ internal sealed partial class CSharpBackend
         foreach(int child in Chain(n.children)) {
             Node binding=Node(child);
             if(binding.kind==NodeKind.Undefined){body.AppendLine($"Js.SkipDestructuring({cursor});");continue;}
-            if(binding.kind!=NodeKind.Binding||binding.fourth!=0||binding.name!=0&&Text(binding.name)=="$assignment")return FailExpression(child);
+            if(binding.kind!=NodeKind.Binding)return FailExpression(child);
+            bool assignment=binding.name!=0&&Text(binding.name)=="$assignment";
+            if(binding.fourth!=0&&!assignment)return FailExpression(child);
+            string key=n.constant&&!binding.constant?Box(binding.third):"Js.GetUndefined()";
+            // Source property coercion precedes evaluation of an assignment target.
+            if(n.constant&&!binding.constant&&assignment) {
+                body.AppendLine($"object sourceKey{child}=Js.PropertyKey({key});");
+                key="sourceKey"+child;
+            }
+            Func<string,string> store=assignment&&binding.fourth!=0?PrepareBindingAssignment(binding.fourth,child,body):null;
             string value="bindingValue"+child;
             string read=binding.constant?$"Js.RestDestructuring({cursor},new {(n.constant?"JsDynamicObject":il_number_array(binding.type,c)?"NumberArray":"JsArray")}({(n.constant?"":"0")}))":
-                $"Js.ReadDestructuring({cursor},{(n.constant?Box(binding.third):"Js.GetUndefined()")})";
+                $"Js.ReadDestructuring({cursor},{key})";
             body.AppendLine($"object {value}={read};");
             if(binding.left!=0)body.AppendLine($"if(Js.IsUndefined({value})){value}={Box(binding.left)};");
             if(binding.right!=0)body.Append(Destructure(binding.right,value));
+            else if(store!=null)body.AppendLine(store(value));
             else {
                 int type=get_symbol(binding.symbol,c).type;
                 string converted=ConvertObject(value,binding.type);
@@ -48,5 +58,23 @@ internal sealed partial class CSharpBackend
                 }
             }
             """;
+    }
+    Func<string,string> PrepareBindingAssignment(int assignment,int binding,StringBuilder body)
+    {
+        int id=Node(assignment).left;Node target=Node(id);
+        if(target.kind==NodeKind.Name)
+            return value=>$"Discard({Store(target.symbol,ConvertObject(value,get_symbol(target.symbol,c).type))});";
+        if(target.kind is not (NodeKind.Property or NodeKind.Index)){Unsupported(id);return null;}
+        string receiver="bindingReceiver"+binding,key="bindingKey"+binding;
+        body.AppendLine($"object {receiver}={Box(target.left)};");
+        if(target.kind==NodeKind.Index) {
+            body.AppendLine($"object {key}={Box(target.right)};");
+            return value=>$"Js.IndexSet({receiver},{key},{value});";
+        }
+        if(target.fourth!=0) {
+            body.AppendLine($"object {key}={Box(target.fourth)};");
+            return value=>$"Js.PrivateSet({receiver},{key},{value});";
+        }
+        return value=>$"Js.Set({receiver},{Literal(Text(target.name))},{value});";
     }
 }

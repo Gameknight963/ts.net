@@ -12,7 +12,7 @@ try {
     $compiler=Join-Path $root 'compiler/bin/Release/net10.0/tsnetc.dll'
     $runtime=Join-Path $root 'runtime/bin/Release/net10.0/Tsnet.Runtime.dll'
     $directory=Join-Path $root 'artifacts/csharp-backend-tests'
-    $fixtures=@('csharp-backend','csharp-backend-call-order','csharp-backend-switch','csharp-backend-objects','csharp-backend-iteration','csharp-backend-closures','csharp-backend-receivers','csharp-backend-parameter-environments','csharp-backend-class-order','csharp-backend-rest','csharp-backend-private','csharp-backend-accessors','classes','inheritance','accessors','optional-chaining','private-members','destructured-parameters','auto-accessors','functions','object-rest','csharp-backend-destructuring')
+    $fixtures=@('csharp-backend','csharp-backend-call-order','csharp-backend-switch','csharp-backend-objects','csharp-backend-iteration','csharp-backend-closures','csharp-backend-receivers','csharp-backend-parameter-environments','csharp-backend-class-order','csharp-backend-rest','csharp-backend-private','csharp-backend-accessors','classes','inheritance','accessors','optional-chaining','private-members','destructured-parameters','auto-accessors','functions','object-rest','csharp-backend-destructuring','csharp-backend-patterns','array-spread')
     foreach($fixture in $fixtures) {
         tsc.cmd "tests/$fixture.ts" --strict --target ES2022 --module commonjs --lib ESNext,DOM --skipDefaultLibCheck --outDir "$directory/node"
         if($LASTEXITCODE){throw "Node reference compilation failed: $fixture"}
@@ -33,7 +33,6 @@ try {
     }
     # Unsupported input must not silently fall back or overwrite a prior output.
     $unsupported=@{
-        destructuringAssignment='export {}; let value=0; [value]=[1]; console.log(value);'
         async='export {}; async function f():Promise<number>{return 1;} console.log(f());'
     }
     foreach($entry in $unsupported.GetEnumerator()) {
