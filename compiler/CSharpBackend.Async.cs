@@ -25,7 +25,7 @@ internal sealed partial class CSharpBackend
             NodeKind.AsyncIterationValue=>$"Js.AsyncIterationValue({Box(n.left)})",
             NodeKind.DestructuringState=>$"Js.BeginDestructuring({Box(n.left)},{(n.constant?"true":"false")})",
             NodeKind.DestructuringRead=>n.constant?$"Js.SkipDestructuring({Box(n.left)})":$"Js.ReadDestructuring({Box(n.left)},{Box(n.right)})",
-            NodeKind.DestructuringRest=>$"Js.RestDestructuring({Box(n.left)},new {(n.constant?"JsDynamicObject":il_number_array(n.type,c)?"NumberArray":"JsArray")}({(n.constant?"":"0")}))",
+            NodeKind.DestructuringRest=>$"Js.RestDestructuring({Box(n.left)},{(n.constant?NewConstructedObject(n.type):il_number_array(n.type,c)?"new NumberArray(0)":"new JsArray(0)")})",
             NodeKind.SavedCall=>n.right==0?$"Js.CallFunction({Box(n.left)},{ArgumentVector(n.children)})":$"Js.CallMethod({Box(n.left)},{Box(n.right)},{ArgumentVector(n.children)})",
             _=>FailExpression(id)
         };

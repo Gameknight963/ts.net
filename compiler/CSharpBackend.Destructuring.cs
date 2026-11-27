@@ -31,7 +31,7 @@ internal sealed partial class CSharpBackend
             }
             Func<string,string> store=assignment&&binding.fourth!=0?PrepareBindingAssignment(binding.fourth,child,body):null;
             string value="bindingValue"+child;
-            string read=binding.constant?$"Js.RestDestructuring({cursor},new {(n.constant?"JsDynamicObject":il_number_array(binding.type,c)?"NumberArray":"JsArray")}({(n.constant?"":"0")}))":
+            string read=binding.constant?$"Js.RestDestructuring({cursor},{(n.constant?NewConstructedObject(binding.type):il_number_array(binding.type,c)?"new NumberArray(0)":"new JsArray(0)")})":
                 $"Js.ReadDestructuring({cursor},{key})";
             body.AppendLine($"object {value}={read};");
             if(binding.left!=0)body.AppendLine($"if(Js.IsUndefined({value})){value}={Box(binding.left)};");
@@ -40,7 +40,7 @@ internal sealed partial class CSharpBackend
             else {
                 int type=get_symbol(binding.symbol,c).type;
                 string converted=ConvertObject(value,binding.type);
-                if(Kind(type)!=Kind(binding.type))converted=ConvertObject(BoxCode(converted,binding.type),type);
+                converted=ConvertCode(converted,binding.type,type);
                 body.AppendLine($"{Name(binding.symbol)}={converted};{Flag(binding.symbol)}=true;");
             }
         }
@@ -61,7 +61,12 @@ internal sealed partial class CSharpBackend
     }
     Func<string,string> PrepareBindingAssignment(int assignment,int binding,StringBuilder body)
     {
-        int id=Node(assignment).left;Node target=Node(id);
+        return PrepareTargetAssignment(Node(assignment).left,binding,body);
+    }
+    Func<string,string> PrepareTargetAssignment(int id,int binding,StringBuilder body)
+    {
+        while(Node(id).kind==NodeKind.Assert)id=Node(id).left;
+        Node target=Node(id);
         if(target.kind==NodeKind.Name)
             return value=>$"Discard({Store(target.symbol,ConvertObject(value,get_symbol(target.symbol,c).type))});";
         if(target.kind is not (NodeKind.Property or NodeKind.Index)){Unsupported(id);return null;}

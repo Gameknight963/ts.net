@@ -1,0 +1,13 @@
+﻿export {};
+function report(name:string,action:()=>void){try{action();console.log(name,'missed');}catch(error){console.log(name,error instanceof TypeError);}}
+report('shape',()=>{const value:unknown={};const typed=value as {required:number};console.log(typed);});
+report('array',()=>{const value:unknown={0:1,length:1};const typed=value as number[];console.log(typed);});
+report('number',()=>{const value:unknown='text';const typed=value as number;console.log(typed);});
+report('nested',()=>{const value:unknown={child:{}};const typed=value as {child:{required:number}};console.log(typed.child);});
+function use(value:{required:number}){console.log(value.required);}
+report('argument',()=>{const value:any={};use(value);});
+function returned():{required:number}{const value:any={};return value;}
+report('return',()=>{console.log(returned());});
+report('literal',()=>{console.log({} as {required:number});});
+report('rest missing',()=>{let value:any;({...value}={});console.log(value as {required:number});});
+report('origin incompatible',()=>{const {a,...rest}={a:1,b:2};const raw:unknown=rest;console.log(raw as {required:number});});

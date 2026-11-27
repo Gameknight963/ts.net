@@ -1,4 +1,4 @@
-param([switch]$SkipBuild,[switch]$CompareLegacy)
+param([switch]$SkipBuild,[switch]$CompareLegacy,[string[]]$Fixtures)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 Push-Location $root
@@ -12,7 +12,7 @@ try {
     $compiler=Join-Path $root 'compiler/bin/Release/net10.0/tsnetc.dll'
     $runtime=Join-Path $root 'runtime/bin/Release/net10.0/Tsnet.Runtime.dll'
     $directory=Join-Path $root 'artifacts/csharp-backend-tests'
-    $fixtures=@('csharp-backend','csharp-backend-call-order','csharp-backend-switch','csharp-backend-objects','csharp-backend-iteration','csharp-backend-closures','csharp-backend-receivers','csharp-backend-parameter-environments','csharp-backend-class-order','csharp-backend-rest','csharp-backend-private','csharp-backend-accessors','classes','inheritance','accessors','optional-chaining','private-members','destructured-parameters','auto-accessors','functions','object-rest','csharp-backend-destructuring','csharp-backend-patterns','array-spread','csharp-backend-control','await-statements','csharp-backend-operators','logical-assignment','lvalue-assertions','delete','delete-super','number-predicates','dynamic-arithmetic','bitwise','exponentiation')
+    if(-not $Fixtures){$fixtures=@('csharp-backend','csharp-backend-call-order','csharp-backend-switch','csharp-backend-objects','csharp-backend-iteration','csharp-backend-closures','csharp-backend-receivers','csharp-backend-parameter-environments','csharp-backend-class-order','csharp-backend-rest','csharp-backend-private','csharp-backend-accessors','classes','inheritance','accessors','optional-chaining','private-members','destructured-parameters','auto-accessors','functions','object-rest','csharp-backend-destructuring','csharp-backend-patterns','array-spread','csharp-backend-control','await-statements','csharp-backend-operators','logical-assignment','lvalue-assertions','delete','delete-super','number-predicates','dynamic-arithmetic','bitwise','exponentiation','csharp-backend-conversions','structural-runtime-objects','empty-structural-types','structural-fields','private-loop-targets','super-loop-targets')}
     foreach($fixture in $fixtures) {
         tsc.cmd "tests/$fixture.ts" --strict --target ES2022 --module commonjs --lib ESNext,DOM --skipDefaultLibCheck --outDir "$directory/node"
         if($LASTEXITCODE){throw "Node reference compilation failed: $fixture"}
@@ -31,11 +31,11 @@ try {
             Write-Host "PASS $fixture $backend vs Node"
         }
     }
-    # Unsupported input must not silently fall back or overwrite a prior output.
-    $unsupported=@{
-        shapeAssertion='export {}; const value:unknown={a:1}; console.log((value as {a:number}).a);'
+    # Invalid input must preserve the frontend diagnostic and prior output.
+    $invalid=@{
+        functionAssignment='export {}; function f():number{return 1;} f=()=>2; console.log(f());'
     }
-    foreach($entry in $unsupported.GetEnumerator()) {
+    foreach($entry in $invalid.GetEnumerator()) {
         $source=Join-Path $directory ($entry.Key+'.ts')
         [IO.File]::WriteAllText($source,$entry.Value)
         $output=Join-Path $directory ($entry.Key+'.dll')
@@ -46,10 +46,21 @@ try {
             $diagnostic=(& dotnet $compiler --backend csharp $source $output 2>&1) -join "`n"
             $compileExit=$LASTEXITCODE
         } finally {$ErrorActionPreference=$preference}
-        if($compileExit -eq 0 -or [IO.File]::ReadAllText($output) -cne 'preserve existing output' -or $diagnostic -notmatch 'does not yet support') {
-            throw "Unsupported input was not rejected safely: $($entry.Key) $diagnostic"
+        if($compileExit -eq 0 -or [IO.File]::ReadAllText($output) -cne 'preserve existing output' -or $diagnostic -notmatch 'error TS2630') {
+            throw "Invalid input was not rejected safely: $($entry.Key) $diagnostic"
         }
-        Write-Host "PASS unsupported $($entry.Key) preserves output"
+        Write-Host "PASS invalid $($entry.Key) preserves output"
     }
+    # These deliberate type violations use the stricter checked-runtime policy.
+    # Their expected errors differ from Node's erased assertions.
+    $fixture='csharp-backend-invalid-conversions'
+    $output=Join-Path $directory $fixture
+    New-Item -ItemType Directory -Force $output | Out-Null
+    dotnet $compiler --backend csharp "tests/$fixture.ts" "$output/App.dll"
+    if($LASTEXITCODE){throw 'Checked conversion fixture compilation failed'}
+    $actual=(& dotnet "$output/App.dll") -join "`n"
+    $expected=@('shape true','array true','number true','nested true','argument true','return true','literal true','rest missing true','origin incompatible true') -join "`n"
+    if($LASTEXITCODE -or $actual -cne $expected){throw "Checked conversions did not reject invalid values: $actual"}
+    Write-Host 'PASS checked conversion errors'
     $global:LASTEXITCODE=0
 } finally {Pop-Location}

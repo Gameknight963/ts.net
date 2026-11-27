@@ -11,16 +11,22 @@ internal sealed partial class CSharpBackend
         }
         Node target=Node(binding);
         bool pattern=target.kind==NodeKind.Destructure;
-        if(!pattern&&target.kind is not (NodeKind.Variable or NodeKind.Name))return FailExpression(binding);
-        int type=pattern?0:get_symbol(target.symbol,c).type;
+        bool named=target.kind is NodeKind.Variable or NodeKind.Name;
+        int type=named?get_symbol(target.symbol,c).type:0;
         string iterator="iterator"+id,position="position"+id,closeable="closeable"+id,suppress="suppress"+id,item="item"+id;
         string done="break"+id;
         breaks.Push((id,done));loops.Push(id);
         string body=LoopBody(id,Statement(n.fourth));
         loops.Pop();breaks.Pop();
         string value=pattern?item:ConvertObject(item,type);
-        string store=pattern?Destructure(binding,item):target.kind==NodeKind.Name?$"Discard({Store(target.symbol,value)});":
-            $"{Name(target.symbol)}={value};{Flag(target.symbol)}=true;";
+        string store;
+        if(pattern)store=Destructure(binding,item);
+        else if(target.kind==NodeKind.Variable)store=$"{Name(target.symbol)}={value};{Flag(target.symbol)}=true;";
+        else {
+            var prelude=new System.Text.StringBuilder();
+            var write=PrepareTargetAssignment(binding,id,prelude);
+            store=prelude+write(item);
+        }
         string patternReset=pattern?string.Concat(PatternBindings(binding).Where(s=>!vars.Contains(s)).Select(s=>$"{Flag(s)}=false;")):"";
         string reset=ScopeCells(id)+(pattern?patternReset:
             target.kind==NodeKind.Variable&&!vars.Contains(target.symbol)?$"{Flag(target.symbol)}=false;":"");

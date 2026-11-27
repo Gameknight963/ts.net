@@ -46,6 +46,7 @@ internal sealed partial class CSharpBackend
         output.AppendLine(PropertyHelpers);
         output.AppendLine(ArgumentHelpers);
         output.AppendLine(OptionalHelpers);
+        output.AppendLine(ShapeChecks());
         return output.AppendLine("}").ToString();
     }
     string FunctionObject(int fn) {
@@ -91,7 +92,7 @@ internal sealed partial class CSharpBackend
             foreach(int symbol in parameterBindings.Where(s=>owners[s]==fn&&Captured(s)&&vars.Contains(s)))
                 declarations.AppendLine($"cell{symbol}=cell{symbol}.Copy();");
         string body=Statement(f.left);
-        if(returnCompletionUsed)body=$"try {{ {body} }} catch(ReturnCompletion completion) {{ return {ConvertObject("completion.Value",f.type)}; }}";
+        if(returnCompletionUsed)body=$"try {{ {body} }} catch(ReturnCompletion completion) {{ return {RestoreStorage("completion.Value",f.type)}; }}";
         string signature=string.Join(",",freeCells[fn].Select(s=>CellType(s)+" cell"+s).Concat(Chain(f.children).Select(p=>TypeName(Node(p).type)+" v"+Node(p).symbol)));
         return $"{(freeCells[fn].Count==0?"public":"private")} static {TypeName(f.type)} {Function(f.symbol)}({signature}) {{\n" +
             string.Join("\n",temporaries)+"\n"+declarations+body+"\nreturn "+Missing(f.type)+";\n}";

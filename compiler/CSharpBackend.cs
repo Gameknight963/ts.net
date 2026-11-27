@@ -85,9 +85,16 @@ internal sealed partial class CSharpBackend
     string ConvertObject(string code,int type) => Kind(type) switch {
         TypeKind.Number => $"Js.Cast<double?>({code},\"checked conversion failed\")",
         TypeKind.Boolean => $"Js.CastBoolean({code},\"checked conversion failed\")",
-        TypeKind.String => $"Js.Check<string>({code},\"checked conversion failed\")", _ => code};
-    string As(int id,int type) => Node(id).kind==NodeKind.Array&&Kind(type)==TypeKind.Array ? ArrayExpression(id,type) :
-        Kind(type)==Kind(Node(id).type) ? Expression(id) : ConvertObject(Box(id),type);
+        TypeKind.String => $"Js.Check<string>({code},\"checked conversion failed\")",
+        TypeKind.Array => $"Js.Check<JsArray>({code},\"checked conversion failed\")",
+        TypeKind.Shape => ShapeConversion(code,type), _ => code};
+    string As(int id,int type)
+    {
+        Node value=Node(id);
+        if(value.kind==NodeKind.Array&&Kind(type)==TypeKind.Array)return ArrayExpression(id,type);
+        int source=value.kind==NodeKind.Object&&value.right!=0&&Kind(type)==TypeKind.Shape?Node(value.right).type:value.type;
+        return ConvertCode(Expression(id),source,type);
+    }
     const string Helpers = """
 abstract class ControlCompletion:Exception {}
 sealed class ReturnCompletion(object value):ControlCompletion {public readonly object Value=value;}
