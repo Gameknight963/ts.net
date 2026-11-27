@@ -35,6 +35,7 @@ internal sealed partial class CSharpBackend
         foreach(var field in references)code.AppendLine($"field{field.Index}={(Kind(field.Field.type)==TypeKind.Boolean?"false":"null")};");
         code.AppendLine("}");
         code.Append(NativeFieldHelpers(type));
+        code.Append(KnownAllocation(type));
         return code.AppendLine("}").ToString();
     }
 }

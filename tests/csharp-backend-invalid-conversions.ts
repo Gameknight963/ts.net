@@ -33,3 +33,12 @@ class CheckedFields {
 report('class number',()=>{const value=new CheckedFields();(value as any).n='bad';console.log(value.number());});
 report('class boolean',()=>{const value=new CheckedFields();(value as any).flag='bad';console.log(value.boolean());});
 report('class string',()=>{const value=new CheckedFields();(value as any).text=42;console.log(value.string());});
+let mutationArgument:any=Object.create(null);mutationArgument.required=1;
+class CheckedMutation {
+    field=(Reflect.deleteProperty(mutationArgument,'required'),1);
+    constructor(value:{required:number}){}
+}
+report('constructor mutation',()=>{new CheckedMutation(mutationArgument);});
+function fieldFailure():number{throw 'field first';}
+class CheckedFieldFailure {field=fieldFailure();constructor(value:{required:number}){}}
+try{new CheckedFieldFailure({} as any);}catch(error){console.log('field before check',error==='field first');}

@@ -38,7 +38,7 @@ internal static partial class CompilerFunctions
         return function.kind == NodeKind.Function && function.right == 0 && !function.internal_continuation ? reference.left : 0;
     }
 
-    static int known_class_definition(int entry, Vector<int> definitions, Vector<int> declarations,
+    internal static int known_class_definition(int entry, Vector<int> definitions, Vector<int> declarations,
         Vector<int> parameters, Compiler c, IlBackend b, bool allowMembers = false)
     {
         Node construction = get_node(entry, c);

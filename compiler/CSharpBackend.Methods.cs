@@ -48,6 +48,7 @@ internal sealed partial class CSharpBackend
     }
     string Construct(int id)
     {
+        if(KnownConstruction(id) is string known)return known;
         Node n=Node(id);int[] args=Chain(n.children).ToArray();string call;
         if(HasSpread(n.children))call=$"Js.Construct({Box(n.left)},{ArgumentVector(n.children)})";
         else if(args.Length==0)call=$"Js.Construct0({Box(n.left)})";

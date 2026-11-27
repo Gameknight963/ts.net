@@ -1,5 +1,7 @@
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 
 sealed class PlainDynamic:JsDynamicObject,IStoredDynamicObject { }
@@ -66,12 +68,12 @@ static class Program
         object json=Js.BuiltinNamespace("JSON");
         Check((string)Js.CallMethod(Js.Get(json,"stringify"),json,new object[]{wrong})=="{\"x\":1}","wrong-family JSON fallback");
         for(int i=0;i<args.Length;i++) {
-            bool native=args[i]=="--native",methods=args[i]=="--methods";
-            CheckGeneratedTypes(native||methods?args[++i]:args[i],native,methods);
+            bool native=args[i]=="--native",methods=args[i]=="--methods",literals=args[i]=="--literals";
+            CheckGeneratedTypes(native||methods||literals?args[++i]:args[i],native,methods,literals);
         }
         Console.WriteLine("PASS stored object contracts and CLR fallbacks");
     }
-    static void CheckGeneratedTypes(string path,bool requireNative,bool requireMethods)
+    static void CheckGeneratedTypes(string path,bool requireNative,bool requireMethods,bool requireLiterals)
     {
         using var file=File.OpenRead(path);using var pe=new PEReader(file);var reader=pe.GetMetadataReader();
         string Name(EntityHandle handle)=>handle.IsNil?"":handle.Kind switch {
@@ -119,6 +121,8 @@ static class Program
             Check(nativeCount>0,"eligible fixture did not generate native fields");
             Check(fieldKinds.IsSupersetOf(new byte[]{0x0d,0x0e,0x02,0x1c}),"expected double/string/bool/object fields");
             Check(ordinaryClassCount>0,"inherited class did not retain ordinary storage");
+            Check(nativeHelpers.Contains("AllocateKnown"),"missing known-class allocation helper");
+            Check(reader.TypeDefinitions.Any(handle=>reader.GetTypeDefinition(handle).GetMethods().Any(method=>reader.GetString(reader.GetMethodDefinition(method).Name).StartsWith("ConstructKnown",StringComparison.Ordinal))),"missing direct constructor call helper");
             foreach(string access in new[]{"ReadNumber","ReadBoolean","ReadValue","WriteNumber","WriteValue","DefineNumber","DefineValue"})
                 Check(nativeHelpers.Any(name=>name.StartsWith(access,StringComparison.Ordinal)),"missing guarded field helper: "+access);
         }
@@ -129,6 +133,52 @@ static class Program
                 return reader.GetString(member.Name)==".ctor"&&Name(member.Parent)==nameof(JsReceiverFunction);
             }),"ineligible methods did not retain receiver-function fallback");
         }
+        if(requireLiterals)CheckLiteralCalls(pe,reader);
+    }
+    static void CheckLiteralCalls(PEReader pe,MetadataReader reader)
+    {
+        var codes=typeof(OpCodes).GetFields(BindingFlags.Public|BindingFlags.Static).Where(field=>field.FieldType==typeof(OpCode))
+            .Select(field=>(OpCode)field.GetValue(null)!).ToDictionary(code=>unchecked((ushort)code.Value));
+        string MethodName(EntityHandle handle)=>handle.Kind switch {
+            HandleKind.MethodDefinition=>reader.GetString(reader.GetMethodDefinition((MethodDefinitionHandle)handle).Name),
+            HandleKind.MemberReference=>reader.GetString(reader.GetMemberReference((MemberReferenceHandle)handle).Name),
+            HandleKind.MethodSpecification=>MethodName(reader.GetMethodSpecification((MethodSpecificationHandle)handle).Method),_=>""
+        };
+        List<(OpCode Code,string Name)> Instructions(MethodDefinition method)
+        {
+            var result=new List<(OpCode,string)>();byte[] bytes=pe.GetMethodBody(method.RelativeVirtualAddress).GetILBytes()!;
+            for(int offset=0;offset<bytes.Length;) {
+                ushort key=bytes[offset++];if(key==0xfe)key=(ushort)(0xfe00|bytes[offset++]);
+                OpCode code=codes[key];int size=code.OperandType switch {
+                    OperandType.InlineNone=>0,OperandType.ShortInlineBrTarget or OperandType.ShortInlineI or OperandType.ShortInlineVar=>1,
+                    OperandType.InlineVar=>2,OperandType.InlineI8 or OperandType.InlineR=>8,
+                    OperandType.InlineSwitch=>4+4*BitConverter.ToInt32(bytes,offset),_=>4
+                };
+                string name=code.OperandType==OperandType.InlineMethod?MethodName(MetadataTokens.EntityHandle(BitConverter.ToInt32(bytes,offset))):"";
+                result.Add((code,name));offset+=size;
+            }
+            return result;
+        }
+        int literalCalls=0,wideCalls=0,bodyFreeCalls=0,fallbackCalls=0;
+        foreach(var handle in reader.MethodDefinitions) {
+            var method=reader.GetMethodDefinition(handle);string name=reader.GetString(method.Name);
+            if(name=="AllocateLiterals") {
+                var instructions=Instructions(method);var calls=instructions.Where(item=>item.Code==OpCodes.Call||item.Code==OpCodes.Callvirt).ToArray();
+                Check(calls.Count(item=>item.Name is "InitializeDirectClass" or "InitializeDirectClassWide")==1,"literal allocation needs one final header");
+                Check(instructions.Any(item=>item.Code==OpCodes.Stfld),"literal allocation must store CLR fields");
+                Check(!calls.Any(item=>item.Name.Contains("DefineClass",StringComparison.Ordinal)||item.Name.Contains("_f",StringComparison.Ordinal)),"literal allocation must avoid runtime definitions and source bodies");
+                if(calls.Any(item=>item.Name=="InitializeDirectClassWide"))wideCalls++;
+            }
+            if(!name.StartsWith("ConstructKnown",StringComparison.Ordinal))continue;
+            var targets=Instructions(method).Where(item=>item.Code==OpCodes.Call||item.Code==OpCodes.Callvirt).Select(item=>item.Name).ToArray();
+            if(targets.Contains("AllocateLiterals")) {
+                literalCalls++;
+                if(!targets.Any(target=>target.Contains("_f",StringComparison.Ordinal)))bodyFreeCalls++;
+            }
+            if(targets.Contains("AllocateKnown")&&targets.Any(target=>target.Contains("_f",StringComparison.Ordinal)))fallbackCalls++;
+        }
+        Check(literalCalls>0&&wideCalls>0&&bodyFreeCalls>0,"literal and wide paths must actually be generated");
+        Check(fallbackCalls>0,"effectful or nonprimitive initializers must retain source-body calls");
     }
 }
 

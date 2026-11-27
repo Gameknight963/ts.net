@@ -51,6 +51,7 @@ internal sealed partial class CSharpBackend
         output.AppendLine(PropertyHelpers);
         output.AppendLine(ArgumentHelpers);
         output.AppendLine(OptionalHelpers);
+        output.AppendLine(KnownClassHelpers());
         output.AppendLine(ShapeChecks());
         return output.AppendLine("}").ToString();
     }

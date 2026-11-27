@@ -7,6 +7,27 @@ internal sealed class ClassFieldPlan
     internal readonly HashSet<int> Eligible=[];
     internal readonly Dictionary<int,List<int>> Members=[];
     internal static ClassFieldPlan For(Compiler c)=>c.ClassFields??=Create(c);
+    internal List<int> LiteralInitializers(int symbol,int type,Compiler c)
+    {
+        if(!Eligible.Contains(type))return null;
+        Node function=get_node(get_symbol(symbol,c).function,c);
+        if(function.fourth==0||function.children!=function.fourth||function.left==0)return null;
+        Node receiver=get_node(function.fourth,c),body=get_node(function.left,c);
+        if(receiver.next!=0||body.kind!=NodeKind.Block)return null;
+        var members=Members[type];var values=new List<int>();
+        for(int statement=body.children;statement!=0;statement=get_node(statement,c).next) {
+            Node field=get_node(statement,c);
+            if(values.Count>=members.Count||field.kind!=NodeKind.ClassField||field.name==0||field.left==0||field.right==0||field.third!=0||field.fourth!=0||
+                get_node(field.left,c).kind!=NodeKind.Name||get_node(field.left,c).symbol!=receiver.symbol)return null;
+            Field member=get_field(members[values.Count],c);TypeKind kind=get_type(member.type,c).kind;
+            if(!same(field.name,member.name,c)||kind is not (TypeKind.Number or TypeKind.String or TypeKind.Boolean))return null;
+            Node value=get_node(field.right,c);
+            bool empty=value.kind==NodeKind.Undefined&&!value.constant&&value.left==0&&value.right==0&&value.third==0&&value.fourth==0&&value.children==0;
+            if(!empty&&!scalar_class_literal(field.right,kind,c))return null;
+            values.Add(field.right);
+        }
+        return values.Count==members.Count?values:null;
+    }
     static ClassFieldPlan Create(Compiler c)
     {
         var plan=new ClassFieldPlan();var seen=new HashSet<int>();var ambiguous=new HashSet<int>();

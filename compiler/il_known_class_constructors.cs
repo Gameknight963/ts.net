@@ -10,28 +10,31 @@ internal sealed partial class IlBackend
 
 internal static partial class CompilerFunctions
 {
+    internal static void il_prepare_constructor_bindings(Compiler c,IlBackend b)
+    {
+        if(b.constructor_bindings_ready)return;
+        b.constructor_bindings_ready = true;
+        b.constructor_definitions = zero_ids(c.symbol_store.count() + 1);
+        b.constructor_declarations = zero_ids(c.symbol_store.count() + 1);
+        b.constructor_parameters = zero_ids(c.symbol_store.count() + 1);
+        for (int i = 1; i <= c.node_store.count(); i++) {
+            Node node = get_node(i, c);
+            if ((node.kind is NodeKind.Variable or NodeKind.Binding) && node.symbol != 0) {
+                b.constructor_definitions.at_mut(node.symbol) = i;
+                b.constructor_declarations.at_mut(node.symbol)++;
+            }
+            if (node.kind == NodeKind.Function)
+                for (int parameter = node.children; parameter != 0; parameter = get_node(parameter, c).next)
+                    if (get_node(parameter, c).symbol != 0) b.constructor_parameters.at_mut(get_node(parameter, c).symbol) = 1;
+        }
+    }
     // Stable base-class bindings can call their generated bodies without a
     // function-object invocation when no frame or captured environment is needed.
     static bool il_known_class_construction(int entry, Compiler c, IlBackend b)
     {
         Node construction = get_node(entry, c);
         if (!il_numeric_class_eligible(construction.type, c, b) || b.classes.at(construction.type) == 0) return false;
-        if (!b.constructor_bindings_ready) {
-            b.constructor_bindings_ready = true;
-            b.constructor_definitions = zero_ids(c.symbol_store.count() + 1);
-            b.constructor_declarations = zero_ids(c.symbol_store.count() + 1);
-            b.constructor_parameters = zero_ids(c.symbol_store.count() + 1);
-            for (int i = 1; i <= c.node_store.count(); i++) {
-                Node node = get_node(i, c);
-                if ((node.kind is NodeKind.Variable or NodeKind.Binding) && node.symbol != 0) {
-                    b.constructor_definitions.at_mut(node.symbol) = i;
-                    b.constructor_declarations.at_mut(node.symbol)++;
-                }
-                if (node.kind == NodeKind.Function)
-                    for (int parameter = node.children; parameter != 0; parameter = get_node(parameter, c).next)
-                        if (get_node(parameter, c).symbol != 0) b.constructor_parameters.at_mut(get_node(parameter, c).symbol) = 1;
-            }
-        }
+        il_prepare_constructor_bindings(c,b);
         int definition = known_class_definition(entry, b.constructor_definitions, b.constructor_declarations,
             b.constructor_parameters, c, b, allowMembers: true);
         if (definition == 0) return false;
@@ -97,27 +100,7 @@ internal static partial class CompilerFunctions
     // Require every field, in layout order, and only effect-free literal values.
     static List<int> il_class_literal_fields(int symbol, int type, Compiler c, IlBackend b)
     {
-        Node function = get_node(get_symbol(symbol, c).function, c);
-        if (function.fourth == 0 || function.children != function.fourth || function.left == 0) return null;
-        Node receiver = get_node(function.fourth, c), body = get_node(function.left, c);
-        if (receiver.next != 0 || body.kind != NodeKind.Block) return null;
-        var members = b.numeric_class_members[type];
-        var values = new List<int>();
-        for (int statement = body.children; statement != 0; statement = get_node(statement, c).next) {
-            Node field = get_node(statement, c);
-            if (values.Count >= members.Count || field.kind != NodeKind.ClassField || field.name == 0 ||
-                field.left == 0 || field.right == 0 || field.third != 0 || field.fourth != 0 ||
-                get_node(field.left, c).kind != NodeKind.Name || get_node(field.left, c).symbol != receiver.symbol) return null;
-            Field member = get_field(members[values.Count], c);
-            TypeKind kind = get_type(member.type, c).kind;
-            if (!same(field.name, member.name, c) || kind is not (TypeKind.Number or TypeKind.String or TypeKind.Boolean)) return null;
-            Node value = get_node(field.right, c);
-            bool empty = value.kind == NodeKind.Undefined && !value.constant && value.left == 0 && value.right == 0 &&
-                value.third == 0 && value.fourth == 0 && value.children == 0;
-            if (!empty && !scalar_class_literal(field.right, kind, c)) return null;
-            values.Add(field.right);
-        }
-        return values.Count == members.Count ? values : null;
+        return ClassFieldPlan.For(c).LiteralInitializers(symbol,type,c);
     }
 
     static void il_known_class_constructor_bodies(Compiler c, IlBackend b)
