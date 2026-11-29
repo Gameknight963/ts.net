@@ -135,6 +135,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_builtin(%name: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_error_constructor(%name: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_function_arguments(%target: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_function0(%target: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_arguments(%target: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_instanceof(%value: !tsnet.value, %target: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_log_arguments(%arguments: !tsnet.value)");
@@ -148,6 +149,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_checked_boolean(%value: !tsnet.value) -> !tsnet.optional_boolean");
         module.AppendLine("  func.func private @__tsnet_checked_string(%value: !tsnet.value) -> !tsnet.optional_string");
         module.AppendLine("  func.func private @__tsnet_call_arguments(%method: !tsnet.value, %receiver: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_call0(%method: !tsnet.value, %receiver: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_in(%key: !tsnet.value, %target: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_box_boolean(%value: i1) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_box_string(%value: !tsnet.string) -> !tsnet.value");
@@ -325,6 +327,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_builtin"] = new("Tsnet.Runtime", "", "Js", "BuiltinNamespace"),
             ["__tsnet_error_constructor"] = new("Tsnet.Runtime", "", "Js", "GetErrorConstructor"),
             ["__tsnet_function_arguments"] = new("Tsnet.Runtime", "", "Js", "CallFunctionArguments"),
+            ["__tsnet_function0"] = new("Tsnet.Runtime", "", "Js", "CallFunction0"),
             ["__tsnet_construct_arguments"] = new("Tsnet.Runtime", "", "Js", "ConstructArguments"),
             ["__tsnet_instanceof"] = new("Tsnet.Runtime", "", "Js", "InstanceOf"),
             ["__tsnet_log_arguments"] = new("Tsnet.Runtime", "", "Js", "LogArguments"),
@@ -338,6 +341,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_checked_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedBoolean"),
             ["__tsnet_checked_string"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedString"),
             ["__tsnet_call_arguments"] = new("Tsnet.Runtime", "", "Js", "CallMethodArguments"),
+            ["__tsnet_call0"] = new("Tsnet.Runtime", "", "Js", "CallMethod0"),
             ["__tsnet_in"] = new("Tsnet.Runtime", "", "Js", "In"),
             ["__tsnet_box_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirBoxBoolean"),
             ["__tsnet_box_string"] = new("Tsnet.Runtime", "", "Js", "MlirBoxString"),
@@ -574,8 +578,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 }
                 else if (step.kind == NodeKind.ChainCall)
                 {
-                    var arguments = ArgumentArray(step.children);
-                    var value = Call("__tsnet_call_arguments", "!tsnet.value", current.Value, current.Receiver, arguments);
+                    var value = RuntimeInvoke(current.Value, current.Receiver, step.children);
                     current = (delete && final ? Convert(Boolean(true), "!tsnet.value", node) : value, Undefined());
                 }
                 else throw Error(step, "Unsupported optional chain step");
@@ -663,8 +666,16 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         Value RuntimeMethodCall(Reference reference, int arguments, Node node)
         {
             var target = ReferenceTarget(reference);
+            return ProducerResult(RuntimeInvoke(target, reference.Receiver, arguments), node);
+        }
+        Value RuntimeInvoke(Value target, Value? receiver, int arguments)
+        {
+            if (arguments == 0)
+                return receiver is {} methodReceiver ? Call("__tsnet_call0", "!tsnet.value", target, methodReceiver)
+                    : Call("__tsnet_function0", "!tsnet.value", target);
             var list = ArgumentArray(arguments);
-            return ProducerResult(Call("__tsnet_call_arguments", "!tsnet.value", target, reference.Receiver, list), node);
+            return receiver is {} boundReceiver ? Call("__tsnet_call_arguments", "!tsnet.value", target, boundReceiver, list)
+                : Call("__tsnet_function_arguments", "!tsnet.value", target, list);
         }
         Value ObjectLiteral(Node node)
         {
@@ -1631,8 +1642,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     return Call("__tsnet_property_key", "!tsnet.string", Boxed(n.left, n));
                 case NodeKind.SavedCall:
                 {
-                    var target = Boxed(n.left, n); var receiver = Boxed(n.right, n); var arguments = ArgumentArray(n.children);
-                    return ProducerResult(Call("__tsnet_call_arguments", "!tsnet.value", target, receiver, arguments), n);
+                    var target = Boxed(n.left, n); var receiver = Boxed(n.right, n);
+                    return ProducerResult(RuntimeInvoke(target, receiver, n.children), n);
                 }
                 case NodeKind.OptionalChain: return ProducerResult(OptionalChain(n).Value, n);
                 case NodeKind.Number: return Constant(number(get_token(n.token, C).text, C));
@@ -1936,14 +1947,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         if (target.kind is NodeKind.OptionalChain or NodeKind.Assert)
                         {
                             var selected = CallableTarget(n.left);
-                            var capturedArguments = ArgumentArray(n.children);
-                            return ProducerResult(Call("__tsnet_call_arguments", "!tsnet.value", selected.Value, selected.Receiver, capturedArguments), n);
+                            return ProducerResult(RuntimeInvoke(selected.Value, selected.Receiver, n.children), n);
                         }
                         if (target.kind is not (NodeKind.Property or NodeKind.Index))
                         {
                             var callable = Convert(Expression(n.left), "!tsnet.value", n);
-                            var capturedArguments = ArgumentArray(n.children);
-                            return ProducerResult(Call("__tsnet_function_arguments", "!tsnet.value", callable, capturedArguments), n);
+                            return ProducerResult(RuntimeInvoke(callable, null, n.children), n);
                         }
                         return RuntimeMethodCall(PropertyReference(target), n.children, n);
                     }
