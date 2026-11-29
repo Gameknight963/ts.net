@@ -1604,7 +1604,70 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         }
         Value ToInt32(Value value) => Instruction($"func.call @__tsnet_int32({value.Name}) : (f64) -> i32", "i32");
         Value FromInt32(Value value, bool unsigned) => Instruction($"arith.{(unsigned ? "uitofp" : "sitofp")} {value.Name} : i32 to f64", "f64");
-        Value Expression(int id)
+        bool EagerBinary(Node node) => node.kind == NodeKind.Binary && owner.Op(node) is not ("&&" or "||");
+        Value Expression(int id) => EagerBinary(N(id)) ? BinaryExpression(id) : ExpressionCore(id);
+        Value BinaryExpression(int root)
+        {
+            var pending = new Stack<(Node Node, Value? Left)>();
+            int current = root;
+            while (true)
+            {
+                var node = N(current);
+                if (EagerBinary(node))
+                {
+                    pending.Push((node, null)); current = node.left; continue;
+                }
+                var value = ExpressionCore(current);
+                while (true)
+                {
+                    if (!pending.TryPop(out var frame)) return value;
+                    if (frame.Left is {} left)
+                    {
+                        value = BinaryValues(frame.Node, left, value); continue;
+                    }
+                    pending.Push((frame.Node, value)); current = frame.Node.right; break;
+                }
+            }
+        }
+        Value BinaryValues(Node node, Value left, Value right)
+        {
+            var n = node;
+            string op = owner.Op(n);
+            if (op == "instanceof") return Call("__tsnet_instanceof", "i1", Convert(left, "!tsnet.value", n), Convert(right, "!tsnet.value", n));
+            if (op is "+" or "-" or "*" or "/" or "%" or "**" or "&" or "|" or "^" or "<<" or ">>" or ">>>") return Arithmetic(op, left, right, n);
+            if (op is "==" or "===" or "!=" or "!==")
+            {
+                bool scalarPair = left.Type == right.Type && left.Type is "f64" or "i1" or "!tsnet.string";
+                var equal = op is "===" or "!==" || scalarPair ? StrictEqual(left, right, n)
+                    : Call("__tsnet_loose_equal", "i1", Convert(left, "!tsnet.value", n), Convert(right, "!tsnet.value", n));
+                return op is "!=" or "!==" ? Not(equal) : equal;
+            }
+            if (left.Type != right.Type || left.Type is "!tsnet.value" or "void")
+            {
+                left = Convert(left, "!tsnet.value", n); right = Convert(right, "!tsnet.value", n);
+                int mode = op switch { "<" => 0, ">" => 1, "<=" => 2, ">=" => 3, _ => throw Error(n, "Unsupported comparison " + op) };
+                return Call("__tsnet_relational", "i1", left, right, Integer(mode));
+            }
+            if (left.Type == "!tsnet.string")
+            {
+                if (op is not ("<" or ">" or "<=" or ">=")) throw Error(n, "Unsupported string operator " + op);
+                var comparison = Instruction($"\"tsnet.string_compare\"({left.Name}, {right.Name}) : (!tsnet.string, !tsnet.string) -> i32", "i32");
+                var zero = Instruction("arith.constant 0 : i32", "i32");
+                bool swap = op is ">" or "<=";
+                var less = Instruction($"arith.cmpi slt, {(swap ? zero.Name : comparison.Name)}, {(swap ? comparison.Name : zero.Name)} : i32", "i1");
+                var result = op is "<=" or ">=" ? Not(less) : less;
+                return Present(Present(result, left), right);
+            }
+            Expect(left, "f64", n); Expect(right, "f64", n);
+            left = NumericValue(left, n); right = NumericValue(right, n);
+            string predicate = op switch
+            {
+                "<" => "olt", ">" => "ogt", "<=" => "ole", ">=" => "oge",
+                "==" or "===" => "oeq", "!=" or "!==" => "une", _ => throw Error(n, "Unsupported binary operator " + op)
+            };
+            return Instruction($"arith.cmpf {predicate}, {left.Name}, {right.Name} : f64", "i1");
+        }
+        Value ExpressionCore(int id)
         {
             var n = N(id);
             switch (n.kind)
@@ -1777,42 +1840,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         return op == "&&" ? Merge(condition, () => Expression(n.right), () => value, n)
                             : Merge(condition, () => value, () => Expression(n.right), n);
                     }
-                    // Emit each operand exactly once in source order, even when
-                    // the chosen comparison could otherwise swap operands.
-                    var left = Expression(n.left); var right = Expression(n.right);
-                    if (op == "instanceof") return Call("__tsnet_instanceof", "i1", Convert(left, "!tsnet.value", n), Convert(right, "!tsnet.value", n));
-                    if (op is "+" or "-" or "*" or "/" or "%" or "**" or "&" or "|" or "^" or "<<" or ">>" or ">>>") return Arithmetic(op, left, right, n);
-                    if (op is "==" or "===" or "!=" or "!==")
-                    {
-                        bool scalarPair = left.Type == right.Type && left.Type is "f64" or "i1" or "!tsnet.string";
-                        var equal = op is "===" or "!==" || scalarPair ? StrictEqual(left, right, n)
-                            : Call("__tsnet_loose_equal", "i1", Convert(left, "!tsnet.value", n), Convert(right, "!tsnet.value", n));
-                        return op is "!=" or "!==" ? Not(equal) : equal;
-                    }
-                    if (left.Type != right.Type || left.Type is "!tsnet.value" or "void")
-                    {
-                        left = Convert(left, "!tsnet.value", n); right = Convert(right, "!tsnet.value", n);
-                        int mode = op switch { "<" => 0, ">" => 1, "<=" => 2, ">=" => 3, _ => throw Error(n, "Unsupported comparison " + op) };
-                        return Call("__tsnet_relational", "i1", left, right, Integer(mode));
-                    }
-                    if (left.Type == "!tsnet.string")
-                    {
-                        if (op is not ("<" or ">" or "<=" or ">=")) throw Error(n, "Unsupported string operator " + op);
-                        var comparison = Instruction($"\"tsnet.string_compare\"({left.Name}, {right.Name}) : (!tsnet.string, !tsnet.string) -> i32", "i32");
-                        var zero = Instruction("arith.constant 0 : i32", "i32");
-                        bool swap = op is ">" or "<=";
-                        var less = Instruction($"arith.cmpi slt, {(swap ? zero.Name : comparison.Name)}, {(swap ? comparison.Name : zero.Name)} : i32", "i1");
-                        var result = op is "<=" or ">=" ? Not(less) : less;
-                        return Present(Present(result, left), right);
-                    }
-                    Expect(left, "f64", n); Expect(right, "f64", n);
-                    left = NumericValue(left, n); right = NumericValue(right, n);
-                    string predicate = op switch
-                    {
-                        "<" => "olt", ">" => "ogt", "<=" => "ole", ">=" => "oge",
-                        "==" or "===" => "oeq", "!=" or "!==" => "une", _ => throw Error(n, "Unsupported binary operator " + op)
-                    };
-                    return Instruction($"arith.cmpf {predicate}, {left.Name}, {right.Name} : f64", "i1");
+                    throw new InvalidOperationException("Eager binary expression bypassed its work stack");
                 }
                 case NodeKind.Conditional:
                     return Merge(Condition(n.left), () => Expression(n.right), () => Expression(n.third), n);
