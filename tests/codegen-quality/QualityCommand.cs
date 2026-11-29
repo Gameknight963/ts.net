@@ -13,7 +13,7 @@ static class QualityCommand
         dotnet run --project tests/codegen-quality -c Release -- self-test
 
         --case NAME             Select a registered workload (repeatable)
-        --backend il|csharp|hybrid Compiler backend (default: il)
+        --backend il             Compiler backend (default: il)
         --skip-build            Use existing compiler/runtime Release builds
         --compiler PATH         Use a different compiler assembly
         --runtime PATH          Use a different runtime assembly
@@ -45,7 +45,7 @@ static class QualityCommand
                     case "--skip-build": skip = true; break;
                     case "--compiler": compiler = Path.GetFullPath(Value()); break;
                     case "--runtime": runtime = Path.GetFullPath(Value()); break;
-                    case "--backend": backend = Value(); if (backend is not ("il" or "csharp" or "hybrid")) throw new ArgumentException("Invalid backend"); break;
+                    case "--backend": backend = Value(); if (backend != "il") throw new ArgumentException("Only --backend il is supported"); break;
                     case "--compare": compare = Path.GetFullPath(Value()); break;
                     case "--processes":
                         if (!int.TryParse(Value(), out processes)) throw new ArgumentException("Invalid process count");
@@ -129,8 +129,7 @@ static class QualityCommand
                 string target = Path.Combine(output, contract.Name), nodeDirectory = Path.Combine(target, "node");
                 Directory.CreateDirectory(nodeDirectory);
                 string source = Path.Combine(fixtures, contract.Name + ".ts"), app = Path.Combine(target, "App.dll");
-                string[] compileCommand = options.Backend == "il" ? ["dotnet",compiler,source,app] :
-                    ["dotnet",compiler,"--backend",options.Backend,source,app];
+                string[] compileCommand = ["dotnet",compiler,source,app];
                 entry.Compilation = QualityProcess.Checked(root, compileCommand);
                 File.Copy(runtime, Path.Combine(target, "Tsnet.Runtime.dll"), overwrite: true);
                 File.WriteAllText(Path.Combine(target, "App.runtimeconfig.json"),

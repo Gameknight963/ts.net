@@ -26,7 +26,6 @@ internal struct ScalarField
 
 internal sealed partial class IlBackend
 {
-    internal readonly Dictionary<int,int> HybridSwitchMethods = [];
     public AssemblyPlan plan;
     public Vector<int> runtime;
     public Vector<int> interfaces;

@@ -1204,18 +1204,13 @@ internal static partial class CompilerFunctions
             int scope = b.context_scope; int context_slot = b.context_slot; il_context_enter(entry, c, b);
             int done = b.label(); b.breaks.at_mut(entry) = done;
             il_boxed(n.left, c, b); int value = b.local(-5); b.emit(0xfe0e, value);
-            int dispatch=-1;
-            if(b.HybridSwitchMethods.TryGetValue(entry,out int dispatcher)) {
-                dispatch=b.local(-6);b.emit(0xfe0c,value);b.emit(0x28,dispatcher);b.emit(0xfe0e,dispatch);
-            }
-            int fallback = done; int clause = n.children;int ordinal=0;
+            int fallback = done; int clause = n.children;
             while (clause != 0)
             {
                 int label = b.label(); b.breaks.at_mut(clause) = label; Node item = get_node(clause, c);
                 if (item.left == 0) { fallback = label; }
-                else if(dispatch>=0){b.emit(0xfe0c,dispatch);b.emit(0x20,ordinal);b.op(0xfe01);b.emit(0x3a,label);}
                 else { b.emit(0xfe0c, value); il_boxed(item.left, c, b); b.call(RuntimeMember.Equal); b.emit(0x3a, label); }
-                clause = item.next;ordinal++;
+                clause = item.next;
             }
             b.emit(0x38, fallback); clause = n.children;
             while (clause != 0)
@@ -1342,16 +1337,12 @@ internal static partial class CompilerFunctions
         }
         else { fail(n.token, "unsupported lowered statement", c); }
     }
-    internal static void emit_assembly(TextBytes path, Compiler c, HybridSwitches hybrid = null)
+    internal static void emit_assembly(TextBytes path, Compiler c)
     {
         string assemblyName = System.IO.Path.GetFileNameWithoutExtension(path.Decode());
         if (assemblyName.Length == 0) throw new CompilationException("Output filename must include an assembly name");
         int numeric_array = il_numeric_array_type(c);
         IlBackend b = IlBackend.create(c, assemblyName); il_prove_locals(c, b); il_prove_scalars(c, b); il_prove_var_initializers(c, b); il_prove_reversible_arrays(c, b); il_choose_tagged_arrays(c, b); il_runtime(b); il_prove_bigint_locals(c, b); il_prepare_enumeration(c, b); il_prepare_spreads(c, b); il_prepare_key_layouts(c, b); il_prepare_lazy_object_methods(c, b); il_shapes(c, b); il_prepare_raw_property_reads(c, b); il_key_layouts(c, b); il_spread_shapes(c, b); il_prepare_spread_hints(c, b); il_spread_clones(c, b);
-        if(hybrid!=null) {
-            int helper=b.plan.reference(hybrid.Assembly,"","SwitchHelpers");
-            foreach(var pair in hybrid.Plans)b.HybridSwitchMethods.Add(pair.Key,b.plan.method1(6,helper,0,-6,-5,"Dispatch"+pair.Key));
-        }
         int object_type = b.RuntimeToken(RuntimeMember.ObjectType);
         int program = b.plan.type("Program", object_type, 0x181);
         // Keep the constructor allocator with this assembly so its instances
