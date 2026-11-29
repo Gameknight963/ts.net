@@ -11,6 +11,12 @@ static class QualityCommand
 
         dotnet run --project tests/codegen-quality -c Release -- check [OPTIONS]
         dotnet run --project tests/codegen-quality -c Release -- self-test
+        dotnet run --project tests/codegen-quality -c Release -- parity [--case NAME] [--skip N] [--take N]
+
+        Parity compares checked-in positive fixtures with Node using existing Release
+        binaries. Options: --backend mlir|il, --compiler PATH, --runtime PATH,
+        --typescript PATH, --diagnose-il. Generated server fixtures are reported as
+        excluded. Run parity --self-test for its output and selection checks.
 
         --case NAME             Select a registered workload (repeatable)
         --backend il|mlir       Compiler backend (default: il)

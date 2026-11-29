@@ -5,6 +5,7 @@ static class QualitySelfTests
     internal static int Run()
     {
         (string Name, Action Test)[] tests = [
+            ("Parity output and fixture selection", ParityCommand.SelfTest),
             ("Registered workloads have valid contracts", () => {
                 var contracts = QualityJson.Read<ContractFile>(File.ReadAllText(Path.Combine(
                     QualityCommand.FindRoot(), "tests/codegen-quality/contracts.json")));

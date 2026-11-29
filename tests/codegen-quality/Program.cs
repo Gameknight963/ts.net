@@ -13,6 +13,7 @@ static class Program
             QualityProcess.PreventErrorDialogs();
             if (args.Length == 0 || args[0] is "--help" or "help") { QualityCommand.Help(); return 0; }
             if (args[0] == "check") return QualityCommand.Run(args[1..]);
+            if (args[0] == "parity") return ParityCommand.Run(args[1..]);
             if (args[0] == "self-test") return QualitySelfTests.Run();
             if (args[0] == "inspect" && args.Length == 2) { Inspect(args[1]); return 0; }
             bool verify = args[0] == "verify";
