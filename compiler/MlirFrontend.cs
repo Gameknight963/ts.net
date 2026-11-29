@@ -147,6 +147,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_array_hole(%array: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_array_spread(%array: !tsnet.value, %source: !tsnet.value, %extra: i32)");
         module.AppendLine("  func.func private @__tsnet_index_get(%receiver: !tsnet.value, %key: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_index_get_number_key(%receiver: !tsnet.value, %key: !tsnet.number) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_index_get_number(%receiver: !tsnet.value, %key: !tsnet.number) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_index_get_number_value(%receiver: !tsnet.value, %key: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_property_get_number(%receiver: !tsnet.value, %key: !tsnet.string) -> !tsnet.number");
@@ -347,6 +348,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_array_hole"] = new("Tsnet.Runtime", "", "Js", "ArrayHole"),
             ["__tsnet_array_spread"] = new("Tsnet.Runtime", "", "Js", "ArraySpread"),
             ["__tsnet_index_get"] = new("Tsnet.Runtime", "", "Js", "IndexGet"),
+            ["__tsnet_index_get_number_key"] = new("Tsnet.Runtime", "", "Js", "IndexGetNumberKey"),
             ["__tsnet_index_get_number"] = new("Tsnet.Runtime", "", "Js", "IndexGetNumber"),
             ["__tsnet_index_get_number_value"] = new("Tsnet.Runtime", "", "Js", "IndexGetNumberValue"),
             ["__tsnet_property_get_number"] = new("Tsnet.Runtime", "", "Js", "GetNumber"),
@@ -567,7 +569,10 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             }
             return ProducerResult(ReferenceTarget(reference), node);
         }
-        Value ReferenceTarget(Reference reference) => Call(reference.Private ? "__tsnet_private_get" : "__tsnet_index_get", "!tsnet.value", reference.Receiver, KeyValue(reference));
+        Value ReferenceTarget(Reference reference)
+            => reference.Private ? Call("__tsnet_private_get", "!tsnet.value", reference.Receiver, KeyValue(reference))
+                : reference.Numeric ? Call("__tsnet_index_get_number_key", "!tsnet.value", reference.Receiver, reference.Key)
+                : Call("__tsnet_index_get", "!tsnet.value", reference.Receiver, KeyValue(reference));
         (Value Value, Value Receiver) CallableTarget(int id)
         {
             var node = N(id);

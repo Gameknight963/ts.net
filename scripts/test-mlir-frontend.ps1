@@ -68,6 +68,9 @@ try {
         if($fixture -eq 'mlir-numeric-properties' -and -not ([IO.File]::ReadAllText("$directory/input.mlir")).Contains('func.call @__tsnet_property_get_number(')) {
             throw 'Numeric property reads did not use the numeric ABI'
         }
+        if($fixture -eq 'mlir-numeric-keys' -and -not ([IO.File]::ReadAllText("$directory/input.mlir")).Contains('func.call @__tsnet_index_get_number_key(')) {
+            throw 'Numeric index reads did not retain numeric keys'
+        }
         if($fixture -eq 'mlir-numeric-property-boundaries') {
             dotnet tests/mlir-bridge/bin/Release/net10.0/MlirBridge.Tests.dll --check-numeric-properties "$directory/App.dll"
             if($LASTEXITCODE){throw 'Numeric property boundary checks failed'}
