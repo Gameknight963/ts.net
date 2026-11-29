@@ -64,8 +64,9 @@ public sealed class MlirSession : IDisposable
 
     public byte[] CompileAssembly(string source, string assemblyName,
         IReadOnlyDictionary<string, MlirExternalBinding>? bindings = null,
-        string pipeline = DefaultPipeline, bool allowUnregisteredDialects = false, string? entryFunction = null)
-        => MlirAssemblyEmitter.Emit(OptimizeSnapshot(source, pipeline, allowUnregisteredDialects), assemblyName, bindings, entryFunction);
+        string pipeline = DefaultPipeline, bool allowUnregisteredDialects = false, string? entryFunction = null,
+        bool useRuntimeEntry = false)
+        => MlirAssemblyEmitter.Emit(OptimizeSnapshot(source, pipeline, allowUnregisteredDialects), assemblyName, bindings, entryFunction, useRuntimeEntry);
 
     void Run(string source, string pipeline, bool allowUnregisteredDialects, bool skipText = false)
     {

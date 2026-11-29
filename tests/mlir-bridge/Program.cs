@@ -123,3 +123,4 @@ NullableNumbers.Check();
 OptionalPrimitives.Check();
 IntegerComparisons.Check();
 StringQueries.Check();
+RuntimeEntryChecks.Check();

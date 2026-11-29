@@ -75,7 +75,7 @@ internal static class MlirAssemblyEmitter
     }
 
     internal static byte[] Emit(MlirModuleSnapshot module, string assemblyName,
-        IReadOnlyDictionary<string, MlirExternalBinding>? bindings, string? entryFunction)
+        IReadOnlyDictionary<string, MlirExternalBinding>? bindings, string? entryFunction, bool useRuntimeEntry)
     {
         if (module.Version != 1 || module.IndexBits != 64 || IntPtr.Size != 8)
             throw Unsupported("Requires snapshot version 1 and the 64-bit index target");
@@ -145,10 +145,25 @@ internal static class MlirAssemblyEmitter
         string entryName = "__tsnet_entry";
         while (byName.ContainsKey(entryName)) entryName += "_";
         int entry = plan.Method(5, program, entryName, -6, []);
+        if (useRuntimeEntry && entryFunction == null)
+            throw Unsupported("Runtime entry requires an entry function");
         if (entryFunction != null)
         {
             if (!byName.TryGetValue(entryFunction, out var body) || body.Inputs.Length != 0 || body.Output.Kind != Kind.Void || body.Source.Blocks.IsEmpty)
                 throw Unsupported("Entry function must be a defined void function without parameters");
+            if (useRuntimeEntry)
+            {
+                int action = plan.Ref("System.Runtime", "System", "Action");
+                int constructor = plan.Method(6, action, ".ctor", -1, [-5, -9], flags: 1);
+                int js = plan.Ref("Tsnet.Runtime", "", "Js");
+                int run = plan.Method(6, js, "Run", -6, [action]);
+                plan.Instruction(entry, 0x14);
+                plan.Instruction(entry, 0xfe06, body.Method);
+                plan.Instruction(entry, 0x73, constructor);
+                plan.Instruction(entry, 0x28, run);
+                plan.Instruction(entry, 0x2a);
+                return plan.Build(entry);
+            }
             plan.Instruction(entry, 0x28, body.Method);
         }
         plan.Instruction(entry, 0x20, 0); plan.Instruction(entry, 0x2a);
