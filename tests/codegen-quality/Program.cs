@@ -15,10 +15,11 @@ static class Program
             if (args[0] == "check") return QualityCommand.Run(args[1..]);
             if (args[0] == "self-test") return QualitySelfTests.Run();
             if (args[0] == "inspect" && args.Length == 2) { Inspect(args[1]); return 0; }
-            if (args[0] != "measure" || args.Length != 5)
-                throw new ArgumentException("measure ASSEMBLY|reference CASE EXPECTED BATCH");
+            bool verify = args[0] == "verify";
+            if (verify ? args.Length != 4 : args[0] != "measure" || args.Length != 5)
+                throw new ArgumentException("verify ASSEMBLY|reference CASE EXPECTED, or measure ASSEMBLY|reference CASE EXPECTED BATCH");
             double expected = double.Parse(args[3], CultureInfo.InvariantCulture);
-            int batch = int.Parse(args[4], CultureInfo.InvariantCulture);
+            int batch = verify ? 1 : int.Parse(args[4], CultureInfo.InvariantCulture);
             if (batch < 1) throw new ArgumentException("Batch must be positive");
             Func<double> work = args[1] == "reference" ? args[2] switch {
                 "objects" => References.Objects,
@@ -40,6 +41,7 @@ static class Program
                 _ => throw new ArgumentException("Unknown reference case")
             } : LoadWork(args[1]);
 
+            if (verify) { Check(work(), expected); Console.WriteLine(expected.ToString("R", CultureInfo.InvariantCulture)); return 0; }
             var warm = Stopwatch.StartNew();
             while (warm.Elapsed.TotalSeconds < 1) Check(work(), expected);
             double[] samples = new double[7];
@@ -87,26 +89,43 @@ static class Program
         var assembly = Load(path);
         var program = assembly.GetType("Program", throwOnError: true)!;
         var method = program.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
-            .Single(m => m.Name.StartsWith("work_f", StringComparison.Ordinal));
+            .Single(m => m.Name.StartsWith("work_f", StringComparison.Ordinal) &&
+                int.TryParse(m.Name.AsSpan("work_f".Length), NumberStyles.None, CultureInfo.InvariantCulture, out _));
         var runtime = AssemblyLoadContext.Default.LoadFromAssemblyPath(
             Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "Tsnet.Runtime.dll"));
         var drain = runtime.GetType("Js", throwOnError: true)!
             .GetMethod("DrainPromiseJobs", BindingFlags.Static | BindingFlags.NonPublic)!
             .CreateDelegate<Action>();
+        var run = runtime.GetType("Js", throwOnError: true)!
+            .GetMethod("Run", BindingFlags.Static | BindingFlags.Public, [typeof(Action)])!
+            .CreateDelegate<Func<Action, int>>();
+        object? environment = null;
         TextWriter output = Console.Out;
         try {
             Console.SetOut(TextWriter.Null);
-            program.GetMethod("Body", BindingFlags.Static | BindingFlags.Public)!.Invoke(null, null);
-            drain();
+            var initialize = program.GetMethod("__tsnet_initialize", BindingFlags.Static | BindingFlags.Public);
+            Action setup;
+            if (initialize is not null) {
+                var create = initialize.CreateDelegate<Func<object>>();
+                setup = () => environment = create();
+            } else setup = program.GetMethod("Body", BindingFlags.Static | BindingFlags.Public)!.CreateDelegate<Action>();
+            if (run(setup) != 0) throw new InvalidOperationException("Generated program initialization failed");
         } finally { Console.SetOut(output); }
 
-        if (method.ReturnType == typeof(double)) return method.CreateDelegate<Func<double>>();
+        T Bind<T>() where T : Delegate {
+            var parameters = method.GetParameters();
+            if (parameters.Length == 0) return method.CreateDelegate<T>();
+            if (parameters.Length == 1 && parameters[0].ParameterType == typeof(object) && environment is not null)
+                return method.CreateDelegate<T>(environment);
+            throw new NotSupportedException("Unexpected work parameter signature");
+        }
+        if (method.ReturnType == typeof(double)) return Bind<Func<double>>();
         if (method.ReturnType == typeof(double?)) {
-            var invoke = method.CreateDelegate<Func<double?>>();
+            var invoke = Bind<Func<double?>>();
             return () => invoke() ?? throw new InvalidOperationException("Undefined benchmark result");
         }
         if (method.ReturnType != typeof(object)) throw new NotSupportedException("Unexpected work return type");
-        var call = method.CreateDelegate<Func<object>>();
+        var call = Bind<Func<object>>();
         FieldInfo? resultField = null;
         return () => {
             object promise = call();

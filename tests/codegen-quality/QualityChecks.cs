@@ -68,7 +68,7 @@ sealed class QualityReport
     public string? RuntimeSha256 { get; set; }
     public Dictionary<string, CaseResult> Cases { get; init; } = new(StringComparer.Ordinal);
     public List<ProcessResult> Commands { get; init; } = [];
-    public string Protocol { get; } = "Release; >=1s warmup; seven batches; fresh process per variant per round; timings exclude startup/compilation; allocations measured on the executing thread";
+    public string Protocol { get; } = "Release; source initialized once with jobs drained; >=1s warmup; seven batches; fresh process per variant per round; timings exclude startup/compilation; allocations measured on the executing thread";
     public string[] Limits { get; } = [
         "Three microbenchmarks do not establish application-wide performance.",
         "C# references are target-quality implementations, not equivalent-emitter controls.",
@@ -154,7 +154,7 @@ static class QualityChecks
     {
         var a = current.Controls;
         var b = baseline.Controls;
-        if (current.Schema != baseline.Schema || a is null || b is null ||
+        if (current.Schema != baseline.Schema || current.CompilerBackend != baseline.CompilerBackend || a is null || b is null ||
             a.RunnerAssemblySha256 != b.RunnerAssemblySha256 || a.ProcessCount != b.ProcessCount ||
             a.Machine != b.Machine || !Same(a.Sources, b.Sources) || !Same(a.ToolVersions, b.ToolVersions))
             throw new InvalidDataException("Baseline controls, protocol or machine differ; take a fresh baseline");

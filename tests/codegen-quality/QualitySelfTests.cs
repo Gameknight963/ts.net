@@ -70,6 +70,12 @@ static class QualitySelfTests
                 baseline.Controls!.Sources["References.cs"] = "changed-reference";
                 Throws<InvalidDataException>(() => QualityChecks.ValidateBaseline(current, baseline), "controls, protocol or machine differ");
             }),
+            ("Changed compiler backend is rejected", () => {
+                var current = Report();
+                var baseline = QualityJson.Read<QualityReport>(QualityJson.Write(current));
+                baseline.CompilerBackend = "mlir";
+                Throws<InvalidDataException>(() => QualityChecks.ValidateBaseline(current, baseline), "controls, protocol or machine differ");
+            }),
             ("Invalid worker data is rejected", () => {
                 var valid = new WorkerResult([1, 1, 1, 1, 1, 1, 1], [100, 100, 100, 100, 100], Contract.Result);
                 QualityCommand.ValidateMeasurement(valid, Contract, node: false);
