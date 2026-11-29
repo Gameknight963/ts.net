@@ -59,6 +59,24 @@ internal sealed class MlirCapturePlan
             for (int p = fn.children; p != 0; p = get_node(p, c).next)
                 if (get_node(p, c).left != 0 || get_node(p, c).right != 0 || get_node(p, c).third != 0) result.SeparateBodyVars.Add(id);
         }
+        var asyncScopes = new Dictionary<int, (Node Marker, int Scope, int Owner)>();
+        for (int id = 1; id <= c.node_store.count(); id++)
+        {
+            var marker = get_node(id, c);
+            if (marker.kind != NodeKind.AsyncBindingScope) continue;
+            if (marker.symbol == 0 || marker.left == 0 || get_node(marker.left, c).kind != NodeKind.Number)
+                throw new CompilationException("Invalid async binding scope marker");
+            double value = number(get_token(get_node(marker.left, c).token, c).text, c);
+            if (value < 1 || value > c.node_store.count() || value != Math.Truncate(value))
+                throw new CompilationException("Invalid async source scope ID");
+            int scope = (int)value; var sourceScope = get_node(scope, c);
+            if (sourceScope.kind != NodeKind.Function && !(sourceScope.kind == NodeKind.Block && sourceScope.name != 0) &&
+                sourceScope.kind is not (NodeKind.For or NodeKind.ForOf or NodeKind.ForIn or NodeKind.Switch))
+                throw new CompilationException("Async binding source scope is not entered by MLIR");
+            if (asyncScopes.TryGetValue(marker.symbol, out var previous) && previous.Scope != scope)
+                throw new CompilationException("Conflicting async source scopes");
+            asyncScopes[marker.symbol] = (marker, scope, Function(id));
+        }
         int Scope(int id, bool parameter, bool variable)
         {
             int owner = Function(id);
@@ -81,6 +99,14 @@ internal sealed class MlirCapturePlan
             bool variable = !parameter && (node.kind == NodeKind.Binding ? Text(node.name) == "var" :
                 node.fourth != 0 && get_node(node.fourth, c).kind == NodeKind.String && Op(get_node(node.fourth, c)) == "var");
             int scope = Scope(id, parameter, variable);
+            (Node Marker, int Scope, int Owner) asyncScope = default;
+            bool asyncSource = !parameter && asyncScopes.TryGetValue(node.symbol, out asyncScope);
+            if (asyncSource)
+            {
+                variable = Text(asyncScope.Marker.name) == "var";
+                scope = variable && result.SeparateBodyVars.Contains(asyncScope.Scope) ? -asyncScope.Scope : asyncScope.Scope;
+                if (Function(id) != asyncScope.Owner) result.Captured.Add(node.symbol);
+            }
             var storage = node;
             if (node.kind == NodeKind.Binding)
             {
@@ -89,9 +115,10 @@ internal sealed class MlirCapturePlan
                 storage.constant = Text(node.name) == "const";
             }
             if (parameter) { storage.constant = false; storage.right = storage.third = storage.fourth = 0; }
+            else if (asyncSource && Text(asyncScope.Marker.name) == "const") storage.constant = true;
             var binding = new MlirLexicalBinding(node, storage, variable, parameter, scope);
             declarations.Add(binding); result.Declarations.Add(id, binding);
-            declarationOwners.TryAdd(node.symbol, Function(id));
+            declarationOwners.TryAdd(node.symbol, asyncSource ? asyncScope.Owner : Function(id));
             if (!result.Bindings.ContainsKey(node.symbol) || parameter) result.Bindings[node.symbol] = binding;
         }
         for (int id = 1; id <= c.node_store.count(); id++)
@@ -114,6 +141,7 @@ internal sealed class MlirCapturePlan
         foreach (int symbol in result.RootFunctions.Keys)
         {
             var declaration = result.RootFunctions[symbol];
+            if (declaration.right != 0) result.Captured.Add(symbol);
             if (declaration.fourth != 0 && Text(get_node(declaration.fourth, c).name) == "arguments receiver")
                 result.Captured.Add(symbol);
             if (declarations.Any(d => d.Scope == 0 && d.Storage.symbol != symbol && Text(get_symbol(d.Storage.symbol, c).name) == Text(declaration.name)))

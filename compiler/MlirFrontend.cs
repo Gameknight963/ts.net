@@ -25,8 +25,16 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         for (int id = compiler.functions; id != 0; id = get_node(id, compiler).next)
         {
             Node f = get_node(id, compiler);
-            if (f.left == 0 || !SupportedType(f.type) || f.right != 0 || f.internal_continuation || f.constant && f.third == 0)
+            if (f.left == 0 || !SupportedType(f.type) || f.constant && f.third == 0 && f.right == 0)
                 throw Error(f, "Unsupported function form or value type");
+            if (f.right != 0)
+            {
+                var marker = get_node(f.right, compiler);
+                if (marker.kind != NodeKind.Undefined || Op(marker) != "async" || marker.name != 0 || marker.left != 0 || marker.right != 0 || marker.third != 0 || marker.fourth != 0 || marker.children != 0)
+                    throw Error(f, "Generators or unsupported suspending function markers are not implemented");
+            }
+            if (f.internal_continuation && (f.right != 0 || f.third != 0 || f.fourth != 0))
+                throw Error(f, "An internal continuation must be an ordinary synchronous callback");
             if (f.fourth != 0)
             {
                 var receiver = get_node(f.fourth, compiler);
@@ -84,6 +92,20 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_destructure_close(%state: !tsnet.value, %throwing: i1)");
         module.AppendLine("  func.func private @__tsnet_delete(%receiver: !tsnet.value, %key: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_delete_super(%key: !tsnet.value) -> i1");
+        module.AppendLine("  func.func private @__tsnet_async_function(%arg0: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_async_await(%arg0: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_async_await_continue(%arg0: !tsnet.value, %arg1: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_async_resume(%arg0: !tsnet.value, %arg1: i32) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_async_try(%arg0: !tsnet.value, %arg1: !tsnet.value, %arg2: !tsnet.value, %arg3: !tsnet.value, %arg4: i32) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_async_try_end(%arg0: i32) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_async_iterator_try(%arg0: !tsnet.value, %arg1: !tsnet.value, %arg2: !tsnet.value, %arg3: i32) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_async_iteration_close(%arg0: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_async_destructure_close(%arg0: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_for_await_next(%arg0: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_for_await_accept(%arg0: !tsnet.value, %arg1: !tsnet.value) -> i1");
+        module.AppendLine("  func.func private @__tsnet_for_await_needs_close(%arg0: !tsnet.value) -> i1");
+        module.AppendLine("  func.func private @__tsnet_for_await_close(%arg0: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_require_iterator_result(%arg0: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_define_private(%class: !tsnet.value, %name: !tsnet.string, %kind: i32, %function: !tsnet.value, %existing: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_initialize_private(%receiver: !tsnet.value, %member: !tsnet.value, %value: !tsnet.value, %mode: i32, %name: i1)");
         module.AppendLine("  func.func private @__tsnet_private_get(%receiver: !tsnet.value, %member: !tsnet.value) -> !tsnet.value");
@@ -172,11 +194,11 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         return Encoding.UTF8.GetString(bytes);
     }
     string Op(Node node) => Text(get_token(node.token, compiler).text);
-    bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
+    bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
     string StorageType(Node node) => get_type(node.type, compiler).kind switch
     {
         TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => generalStrings ? "!tsnet.value" : "!tsnet.string",
-        TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape => "!tsnet.value",
+        TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape => "!tsnet.value",
         _ => throw Error(node, "Unsupported value type")
     };
     static bool Paired(string type) => type is "f64" or "i1" or "!tsnet.string";
@@ -249,6 +271,20 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_destructure_close"] = new("Tsnet.Runtime", "", "Js", "CloseDestructuringState"),
             ["__tsnet_delete"] = new("Tsnet.Runtime", "", "Js", "DeleteProperty"),
             ["__tsnet_delete_super"] = new("Tsnet.Runtime", "", "Js", "DeleteSuperProperty"),
+            ["__tsnet_async_function"] = new("Tsnet.Runtime", "", "Js", "AsyncFunction"),
+            ["__tsnet_async_await"] = new("Tsnet.Runtime", "", "Js", "AsyncAwait"),
+            ["__tsnet_async_await_continue"] = new("Tsnet.Runtime", "", "Js", "AsyncAwaitContinue"),
+            ["__tsnet_async_resume"] = new("Tsnet.Runtime", "", "Js", "AsyncResumeRegion"),
+            ["__tsnet_async_try"] = new("Tsnet.Runtime", "", "Js", "AsyncTry"),
+            ["__tsnet_async_try_end"] = new("Tsnet.Runtime", "", "Js", "AsyncTryEnd"),
+            ["__tsnet_async_iterator_try"] = new("Tsnet.Runtime", "", "Js", "AsyncIteratorTry"),
+            ["__tsnet_async_iteration_close"] = new("Tsnet.Runtime", "", "Js", "CloseAsyncIteration"),
+            ["__tsnet_async_destructure_close"] = new("Tsnet.Runtime", "", "Js", "CloseDestructuring"),
+            ["__tsnet_for_await_next"] = new("Tsnet.Runtime", "", "Js", "ForAwaitNext"),
+            ["__tsnet_for_await_accept"] = new("Tsnet.Runtime", "", "Js", "ForAwaitAccept"),
+            ["__tsnet_for_await_needs_close"] = new("Tsnet.Runtime", "", "Js", "ForAwaitNeedsClose"),
+            ["__tsnet_for_await_close"] = new("Tsnet.Runtime", "", "Js", "ForAwaitClose"),
+            ["__tsnet_require_iterator_result"] = new("Tsnet.Runtime", "", "Js", "RequireIteratorResult"),
             ["__tsnet_define_private"] = new("Tsnet.Runtime", "", "Js", "DefinePrivateMember"),
             ["__tsnet_initialize_private"] = new("Tsnet.Runtime", "", "Js", "InitializePrivateMember"),
             ["__tsnet_private_get"] = new("Tsnet.Runtime", "", "Js", "PrivateGet"),
@@ -553,7 +589,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             // Compiler-internal namespace helpers require their own lowering;
             // accepting those here would silently skip their calling contracts.
             if (name is not ("Object" or "Array" or "Number" or "Boolean" or "String" or
-                "Math" or "JSON" or "Reflect" or "Date" or "RegExp" or "Map" or "Set" or "WeakMap" or "WeakSet" or "Symbol" or
+                "Math" or "JSON" or "Reflect" or "Date" or "RegExp" or "Map" or "Set" or "WeakMap" or "WeakSet" or "Symbol" or "BigInt" or
                 "Promise" or "queueMicrotask" or "setTimeout" or "setInterval" or "clearTimeout" or "clearInterval" or
                 "ArrayBuffer" or "DataView" or "Int8Array" or "Uint8Array" or "Uint8ClampedArray" or
                 "Int16Array" or "Uint16Array" or "Int32Array" or "Uint32Array" or "Float32Array" or "Float64Array" or
@@ -651,6 +687,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 throw Error(ownerNode, "Unsupported private member mode");
             double value = number(get_token(marker.token, C).text, C);
             if (value < 0 || value > maximum || value != Math.Truncate(value)) throw Error(ownerNode, "Invalid private member mode");
+            return (int)value;
+        }
+        int RegionId(int text, Node node)
+        {
+            double value = number(text, C);
+            if (value < 0 || value > int.MaxValue || value != Math.Truncate(value)) throw Error(node, "Invalid async region ID");
             return (int)value;
         }
         int PrivateKind(Node member)
@@ -779,6 +821,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             return value;
         }
         Value Undefined() => Instruction("func.call @__tsnet_undefined() : () -> !tsnet.value", "!tsnet.value") with { Missing = true };
+        Value Boxed(int id, Node source) => id == 0 ? Undefined() : Convert(Expression(id), "!tsnet.value", source);
         Value Defined(Value value) => value.Defined == null ? Boolean(true) : new(value.Defined, "i1");
         Value Pack(Value value) => Instruction($"\"tsnet.{ScalarTag(value.Type)}_pack\"({value.Name}, {Defined(value).Name}) : ({value.Type}, i1) -> {Abi(value.Type)}", Abi(value.Type));
         Value Unpack(Value value)
@@ -925,7 +968,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         {
             foreach (int symbol in hoistedVars)
             {
-                if (parameterSymbols.Contains(symbol) || owner.captures.Enabled && owner.captures.RootFunctions.ContainsKey(symbol)) continue;
+                // Captured var cells were initialized when their source scope
+                // was entered. A continuation must not reset that shared cell.
+                if (Captured(symbol) || parameterSymbols.Contains(symbol) || owner.captures.Enabled && owner.captures.RootFunctions.ContainsKey(symbol)) continue;
                 Store(symbol, Undefined(), initialize: true); initialized.Add(symbol);
             }
         }
@@ -974,6 +1019,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             foreach (var p in owner.Parameters(fn)) { if (p.symbol == owner.ReceiverSymbol(fn)) continue; if (p.left != 0 || p.third != 0) break; length++; }
             string source = C.function_sources.TryGetValue(id, out int text) ? owner.LiteralBytes(text) : "";
             var callable = Instruction($"\"tsnet.make_function\"({environment.Name}) {{callee = @{owner.FunctionName(fn)}_adapter, name = \"{owner.LiteralBytes(get_symbol(fn.symbol, C).name)}\", length = {length} : i32, source = \"{source}\", ordinary = {(fn.third != 0 ? "true" : "false")}}} : (!tsnet.value) -> !tsnet.value", "!tsnet.value");
+            if (fn.right != 0) return Call("__tsnet_async_function", "!tsnet.value", callable);
             return fn.fourth != 0 && N(fn.fourth).constant ? Call("__tsnet_enable_new_target", "!tsnet.value", callable) : callable;
         }
         void Collect(int id)
@@ -984,6 +1030,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             {
                 case NodeKind.Block: for (int child = n.children; child != 0; child = N(child).next) Collect(child); break;
                 case NodeKind.Variable: Slot(n); break;
+                case NodeKind.AsyncBindingScope: break;
                 case NodeKind.Destructure: CollectPattern(id); break;
                 case NodeKind.If: Collect(n.right); Collect(n.third); break;
                 case NodeKind.Try: Collect(n.left); Collect(n.right); Collect(n.third); break;
@@ -1452,6 +1499,47 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 case NodeKind.Null:
                     return Instruction("func.call @__tsnet_null() : () -> !tsnet.value", "!tsnet.value");
                 case NodeKind.CatchValue: return caughtValue ?? throw Error(n, "Caught value outside a catch binding");
+                case NodeKind.AsyncAwait:
+                    return n.right == 0 ? Call("__tsnet_async_await", "!tsnet.value", Boxed(n.left, n))
+                        : Call("__tsnet_async_await_continue", "!tsnet.value", Boxed(n.left, n), Boxed(n.right, n));
+                case NodeKind.AsyncResume:
+                    return Call("__tsnet_async_resume", "!tsnet.value", Boxed(n.left, n), Integer(n.right == 0 ? 0 : NumberMarker(n.right, int.MaxValue, n)));
+                case NodeKind.AsyncTry:
+                    return Call("__tsnet_async_try", "!tsnet.value", Boxed(n.left, n), Boxed(n.right, n), Boxed(n.third, n), Boxed(n.fourth, n), Integer(RegionId(n.name, n)));
+                case NodeKind.AsyncTryEnd:
+                    return Call("__tsnet_async_try_end", "!tsnet.value", Integer(RegionId(n.name, n)));
+                case NodeKind.AsyncIteratorTry:
+                    return Call("__tsnet_async_iterator_try", "!tsnet.value", Boxed(n.left, n), Boxed(n.right, n), Boxed(n.third, n), Integer(RegionId(n.name, n)));
+                case NodeKind.AsyncIterationStart:
+                    return Call("__tsnet_iteration_start", "!tsnet.value", Boxed(n.left, n), Boolean(n.constant));
+                case NodeKind.AsyncIterationNext:
+                    return Call("__tsnet_iteration_next", "i1", Boxed(n.left, n));
+                case NodeKind.AsyncIterationValue:
+                    return Call("__tsnet_iteration_value", "!tsnet.value", Boxed(n.left, n));
+                case NodeKind.CloseAsyncIteration:
+                    return Call("__tsnet_async_iteration_close", "!tsnet.value", Boxed(n.left, n));
+                case NodeKind.ForAwaitNext: case NodeKind.ForAwaitClose: case NodeKind.RequireIteratorResult:
+                    return Call(n.kind == NodeKind.ForAwaitNext ? "__tsnet_for_await_next" : n.kind == NodeKind.ForAwaitClose ? "__tsnet_for_await_close" : "__tsnet_require_iterator_result", "!tsnet.value", Boxed(n.left, n));
+                case NodeKind.ForAwaitAccept:
+                    return Call("__tsnet_for_await_accept", "i1", Boxed(n.left, n), Boxed(n.right, n));
+                case NodeKind.ForAwaitNeedsClose:
+                    return Call("__tsnet_for_await_needs_close", "i1", Boxed(n.left, n));
+                case NodeKind.DestructuringState:
+                    return Call("__tsnet_destructure_start", "!tsnet.value", Boxed(n.left, n), Boolean(n.constant));
+                case NodeKind.DestructuringRead:
+                    return n.constant ? Call("__tsnet_destructure_skip", "!tsnet.value", Boxed(n.left, n))
+                        : Call("__tsnet_destructure_read", "!tsnet.value", Boxed(n.left, n), Boxed(n.right, n));
+                case NodeKind.DestructuringRest:
+                    return Call("__tsnet_destructure_rest", "!tsnet.value", Boxed(n.left, n), Call(n.constant ? "__tsnet_object" : "__tsnet_array", "!tsnet.value"));
+                case NodeKind.CloseDestructuring:
+                    return Call("__tsnet_async_destructure_close", "!tsnet.value", Boxed(n.left, n));
+                case NodeKind.AsyncPropertyKey:
+                    return Call("__tsnet_property_key", "!tsnet.string", Boxed(n.left, n));
+                case NodeKind.SavedCall:
+                {
+                    var target = Boxed(n.left, n); var receiver = Boxed(n.right, n); var arguments = ArgumentArray(n.children);
+                    return ProducerResult(Call("__tsnet_call_arguments", "!tsnet.value", target, receiver, arguments), n);
+                }
                 case NodeKind.OptionalChain: return ProducerResult(OptionalChain(n).Value, n);
                 case NodeKind.Number: return Constant(number(get_token(n.token, C).text, C));
                 case NodeKind.String:
@@ -1666,14 +1754,14 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         string method = value.Type switch { "f64" => "__tsnet_log", "i1" => "__tsnet_log_boolean", "!tsnet.string" => "__tsnet_log_string", "!tsnet.value" => "__tsnet_log_value", _ => throw Error(n, "Unsupported console argument") };
                         Line($"func.call @{method}({value.Name}) : ({value.Type}) -> ()"); return new("", "void");
                     }
-                    if (target.kind == NodeKind.Name && function is {} recursive && recursive.symbol == target.symbol && recursive.constant && owner.UsesArguments(recursive))
+                    if (target.kind == NodeKind.Name && function is {} recursive && recursive.right == 0 && recursive.symbol == target.symbol && recursive.constant && owner.UsesArguments(recursive))
                     {
                         var capturedArguments = Call("__tsnet_raw_arguments", "!tsnet.value", ArgumentArray(n.children));
                         var parent = owner.captures.Enabled ? new Value("%parent_environment", "!tsnet.value") : Undefined();
                         var adapterResult = Instruction($"func.call @{owner.FunctionName(recursive)}_adapter({parent.Name}, {Undefined().Name}, {capturedArguments.Name}) : (!tsnet.value, !tsnet.value, !tsnet.value) -> !tsnet.value", "!tsnet.value");
                         return owner.StorageType(n) == "!tsnet.string" ? Convert(adapterResult, "!tsnet.string", n) : ProducerResult(adapterResult, n);
                     }
-                    if (target.kind != NodeKind.Name || !owner.functions.TryGetValue(target.symbol, out var callee) || owner.UsesArguments(callee) ||
+                    if (target.kind != NodeKind.Name || !owner.functions.TryGetValue(target.symbol, out var callee) || callee.right != 0 || owner.UsesArguments(callee) ||
                         owner.captures.WrittenFunctions.Contains(target.symbol) ||
                         !owner.captures.RootFunctions.ContainsKey(target.symbol) && !(function is {} self && self.symbol == target.symbol && self.constant))
                     {
@@ -1819,6 +1907,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 }
                 case NodeKind.Try:
                     TryStatement(n); break;
+                case NodeKind.AsyncBindingScope: break;
                 case NodeKind.ForOf: case NodeKind.ForIn:
                     IterationStatement(id, n); break;
                 case NodeKind.Destructure:

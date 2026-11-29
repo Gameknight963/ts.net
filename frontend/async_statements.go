@@ -30,6 +30,10 @@ func (a *asyncExpressionLowering) bindingScopes(id, function, scope int, seen ma
 		a.b.nodes[marker-1].typ = a.b.symbols[n.symbol-1].typ
 		if variable {
 			a.b.nodes[marker-1].name = a.b.text("var")
+		} else if n.kind == 13 && n.constant != 0 || n.kind == 37 && n.name != 0 && a.b.texts[n.name-1] == "const" {
+			a.b.nodes[marker-1].name = a.b.text("const")
+		} else {
+			a.b.nodes[marker-1].name = a.b.text("let")
 		}
 		descriptor := a.node(0, strconv.Itoa(owner))
 		a.b.nodes[marker-1].left = descriptor

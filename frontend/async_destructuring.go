@@ -106,6 +106,8 @@ func (a *asyncExpressionLowering) binding(n irNode, value int, next func() int) 
 		a.b.nodes[declaration-1].left = value
 		if n.name != 0 && a.b.texts[n.name-1] == "var" {
 			a.b.nodes[declaration-1].fourth = a.node(1, "var")
+		} else if n.name != 0 && a.b.texts[n.name-1] == "const" {
+			a.b.nodes[declaration-1].constant = 1
 		}
 		return a.sequence(declaration, next())
 	}

@@ -1,5 +1,9 @@
 using Tsnet.Mlir;
 
+if (args.Length == 2 && args[0] == "--check-async")
+{
+    AsyncChecks.Check(args[1]); return;
+}
 if (args.Length == 2 && args[0] == "--check-private")
 {
     PrivateChecks.Check(args[1]); return;
