@@ -680,6 +680,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         Value ObjectLiteral(Node node)
         {
             bool moduleNamespace = owner.Op(node) == "module namespace";
+            bool spreadSnapshot = owner.Op(node) == "await spread snapshot";
             bool NamespaceMarker(int id, string op, bool constant = false)
             {
                 if (id == 0) return false;
@@ -689,8 +690,18 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             }
             if (node.left != 0 || node.third != 0 || (moduleNamespace
                 ? node.constant || node.symbol != 0 || node.right != 0 || !NamespaceMarker(node.fourth, "module namespace")
-                : owner.Op(node) != "{" || node.fourth != 0 || node.right != 0 && (N(node.right).kind != NodeKind.Undefined || owner.Op(N(node.right)) != "object literal type")))
+                : !spreadSnapshot && owner.Op(node) != "{" || node.fourth != 0 || node.right != 0 && (N(node.right).kind != NodeKind.Undefined || owner.Op(N(node.right)) != "object literal type")))
                 throw Error(node, "Unsupported object, enum or namespace form");
+            if (spreadSnapshot)
+            {
+                if (node.constant || node.name != 0 || node.symbol != 0 || node.right != 0 || node.children == 0)
+                    throw Error(node, "Unsupported async spread snapshot");
+                var spread = N(node.children);
+                if (spread.kind != NodeKind.Spread || owner.Op(spread) != "await spread snapshot" || spread.left == 0 ||
+                    spread.name != 0 || spread.symbol != 0 || spread.constant || spread.right != 0 || spread.third != 0 ||
+                    spread.fourth != 0 || spread.children != 0 || spread.next != 0)
+                    throw Error(node, "Unsupported async spread snapshot");
+            }
             if (node.constant)
             {
                 if (node.children == 0) throw Error(node, "Missing enum initializer marker");
