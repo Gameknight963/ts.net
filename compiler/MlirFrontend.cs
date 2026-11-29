@@ -71,6 +71,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_array() -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_object() -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_create_class(%name: !tsnet.string, %fields: !tsnet.value, %constructor: !tsnet.value, %parent: !tsnet.value, %derived: i1, %source: !tsnet.string) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_create_class_fields(%name: !tsnet.string, %fields: !tsnet.value, %constructor: !tsnet.value, %parent: !tsnet.value, %derived: i1, %source: !tsnet.string, %count: i32, %references: i32, %key0: !tsnet.string, %key1: !tsnet.string, %key2: !tsnet.string, %key3: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_class_method(%class: !tsnet.value, %key: !tsnet.string, %method: !tsnet.value, %static: i1, %mode: i32)");
         module.AppendLine("  func.func private @__tsnet_class_field(%receiver: !tsnet.value, %key: !tsnet.string, %value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_initialize_class(%receiver: !tsnet.value, %fields: !tsnet.value)");
@@ -267,6 +268,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_array"] = new("Tsnet.Runtime", "", "Js", "MlirArray"),
             ["__tsnet_object"] = new("Tsnet.Runtime", "", "Js", "MlirObject"),
             ["__tsnet_create_class"] = new("Tsnet.Runtime", "", "Js", "MlirCreateClass"),
+            ["__tsnet_create_class_fields"] = new("Tsnet.Runtime", "", "Js", "MlirCreateClassFields"),
             ["__tsnet_class_method"] = new("Tsnet.Runtime", "", "Js", "DefineClassMethod"),
             ["__tsnet_class_field"] = new("Tsnet.Runtime", "", "Js", "DefineClassField"),
             ["__tsnet_initialize_class"] = new("Tsnet.Runtime", "", "Js", "InitializeClass"),
@@ -816,7 +818,23 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             var constructor = node.right == 0 ? Undefined() : Convert(Expression(node.right), "!tsnet.value", node);
             var parent = node.third == 0 ? Undefined() : Convert(Expression(node.third), "!tsnet.value", node);
             var source = C.class_sources.TryGetValue(marker.type, out int sourceText) ? Literal(sourceText) : Text("");
-            var result = Call("__tsnet_create_class", "!tsnet.value", name, fields, constructor, parent, Boolean(node.third != 0), source);
+            var plan = ClassFieldPlan.For(C);
+            List<int> members = plan.Eligible.Contains(marker.type) ? plan.Members[marker.type] : null;
+            bool scalarFields = node.third == 0 && members is { Count: >= 1 and <= 4 } &&
+                members.All(id => get_type(get_field(id, C).type, C).kind is TypeKind.Number or TypeKind.String or TypeKind.Boolean);
+            Value result;
+            if (scalarFields)
+            {
+                var keys = new Value[4]; int references = 0;
+                for (int i = 0; i < keys.Length; i++)
+                {
+                    keys[i] = i < members.Count ? Literal(get_field(members[i], C).name) : Text("");
+                    if (i < members.Count && get_type(get_field(members[i], C).type, C).kind != TypeKind.Number) references |= 1 << i;
+                }
+                result = Call("__tsnet_create_class_fields", "!tsnet.value", name, fields, constructor, parent,
+                    Boolean(false), source, Integer(members.Count), Integer(references), keys[0], keys[1], keys[2], keys[3]);
+            }
+            else result = Call("__tsnet_create_class", "!tsnet.value", name, fields, constructor, parent, Boolean(node.third != 0), source);
             // Private lexical names exist before computed keys execute. Allocate
             // their tokens now, but configure methods and install receiver
             // storage only at the existing descriptor/initializer positions.

@@ -162,6 +162,7 @@ StringQueries.Check();
 RuntimeEntryChecks.Check();
 FunctionValues.Check();
 NativeInputs.Check();
+ClassFieldStorage.Check();
 CaptureChecks.RuntimeCells();
 ExceptionRegions.Check();
 try { UsingChecks.Check(); }
