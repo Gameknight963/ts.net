@@ -11,7 +11,10 @@
     <AssemblyName>tsnetc</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../backend/mlir/Tsnet.Mlir.csproj" />
     <Compile Include="../backend/metadata/Writer.cs" Link="MetadataWriter.cs" />
+    <None Include="$(TsnetMlirNativeLibrary)" Link="$([System.IO.Path]::GetFileName('$(TsnetMlirNativeLibrary)'))"
+          CopyToOutputDirectory="PreserveNewest" Condition="'$(TsnetMlirNativeLibrary)' != ''" />
   </ItemGroup>
   <Import Project="Frontend.targets" />
 </Project>

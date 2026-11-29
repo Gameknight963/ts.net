@@ -1,0 +1,922 @@
+using System.Text;
+using Tsnet.Mlir;
+
+namespace Tsnet.Compiler;
+
+using static CompilerFunctions;
+
+// Straight lowering only. Mutable bindings are entry-block allocas; MLIR's
+// existing promotion passes construct SSA and optimize them.
+internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = false)
+{
+    Compiler Source => compiler;
+    bool GeneralStrings => generalStrings;
+    readonly Dictionary<int, Node> functions = [];
+    readonly StringBuilder module = new();
+    internal string Lower()
+    {
+        for (int id = compiler.functions; id != 0; id = get_node(id, compiler).next)
+        {
+            Node f = get_node(id, compiler);
+            if (f.left == 0 || !SupportedType(f.type) || f.right != 0 || f.fourth != 0 || f.constant || f.internal_continuation)
+                throw Error(f, "Unsupported function form or value type");
+            if (f.third != 0 && (get_node(f.third, compiler).kind != NodeKind.Undefined || Op(get_node(f.third, compiler)) != "function prototype"))
+                throw Error(f, "Unsupported function marker");
+            functions.Add(f.symbol, f);
+            foreach (var p in Parameters(f))
+                if (!SupportedType(p.type) || p.constant || p.left != 0 || p.right != 0 || p.third != 0 || p.fourth != 0 || p.children != 0)
+                    throw Error(p, "Parameters must be required values without defaults or binding patterns");
+        }
+        module.AppendLine("module {");
+        module.AppendLine("  func.func private @__tsnet_log(%value: f64)");
+        module.AppendLine("  func.func private @__tsnet_log_boolean(%value: i1)");
+        module.AppendLine("  func.func private @__tsnet_log_string(%value: !tsnet.string)");
+        module.AppendLine("  func.func private @__tsnet_log_value(%value: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_box_number(%value: f64) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_box_nullable(%value: !tsnet.number) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_box_optional_boolean(%value: !tsnet.optional_boolean) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_box_optional_string(%value: !tsnet.optional_string) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_require_string(%payload: !tsnet.string, %defined: i1) -> !tsnet.string");
+        module.AppendLine("  func.func private @__tsnet_array() -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_array_append(%array: !tsnet.value, %value: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_array_hole(%array: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_array_spread(%array: !tsnet.value, %source: !tsnet.value, %extra: i32)");
+        module.AppendLine("  func.func private @__tsnet_index_get(%receiver: !tsnet.value, %key: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_index_get_number(%receiver: !tsnet.value, %key: !tsnet.number) -> !tsnet.number");
+        module.AppendLine("  func.func private @__tsnet_index_set(%receiver: !tsnet.value, %key: !tsnet.value, %value: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_checked_number(%value: !tsnet.value) -> !tsnet.number");
+        module.AppendLine("  func.func private @__tsnet_checked_boolean(%value: !tsnet.value) -> !tsnet.optional_boolean");
+        module.AppendLine("  func.func private @__tsnet_checked_string(%value: !tsnet.value) -> !tsnet.optional_string");
+        module.AppendLine("  func.func private @__tsnet_call_arguments(%method: !tsnet.value, %receiver: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_in(%key: !tsnet.value, %target: !tsnet.value) -> i1");
+        module.AppendLine("  func.func private @__tsnet_box_boolean(%value: i1) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_box_string(%value: !tsnet.string) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_undefined() -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_null() -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_typeof(%value: !tsnet.value) -> !tsnet.string");
+        module.AppendLine("  func.func private @__tsnet_truthy(%value: !tsnet.value) -> i1");
+        module.AppendLine("  func.func private @__tsnet_nullish(%value: !tsnet.value) -> i1");
+        module.AppendLine("  func.func private @__tsnet_add(%left: !tsnet.value, %right: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_numeric_binary(%left: !tsnet.value, %right: !tsnet.value, %op: !tsnet.string) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_equal(%left: !tsnet.value, %right: !tsnet.value) -> i1");
+        module.AppendLine("  func.func private @__tsnet_loose_equal(%left: !tsnet.value, %right: !tsnet.value) -> i1");
+        module.AppendLine("  func.func private @__tsnet_relational(%left: !tsnet.value, %right: !tsnet.value, %mode: i32) -> i1");
+        module.AppendLine("  func.func private @__tsnet_number(%value: !tsnet.value) -> f64");
+        module.AppendLine("  func.func private @__tsnet_numeric_value(%value: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_numeric_step(%value: !tsnet.value, %delta: i32) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_negate(%value: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_bitnot(%value: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_text(%value: !tsnet.value) -> !tsnet.string");
+        module.AppendLine("  func.func private @__tsnet_template_text(%value: !tsnet.value) -> !tsnet.string");
+        module.AppendLine("  func.func private @__tsnet_concat(%left: !tsnet.string, %right: !tsnet.string) -> !tsnet.string");
+        module.AppendLine("  func.func private @__tsnet_int32(%value: f64) -> i32");
+        module.AppendLine("  func.func private @__tsnet_remainder(%left: f64, %right: f64) -> f64");
+        module.AppendLine("  func.func private @__tsnet_power(%left: f64, %right: f64) -> f64");
+        module.AppendLine("  func.func private @__tsnet_number_text(%value: f64) -> !tsnet.string");
+        module.AppendLine("  func.func private @__tsnet_boolean_text(%value: i1) -> !tsnet.string");
+        foreach (var f in functions.Values) new Body(this, f).Emit();
+        new Body(this, null).Emit();
+        module.AppendLine("}");
+        return module.ToString();
+    }
+    IEnumerable<Node> Parameters(Node function)
+    {
+        for (int p = function.children; p != 0; p = get_node(p, compiler).next) yield return get_node(p, compiler);
+    }
+    string Text(int id)
+    {
+        byte[] bytes = new byte[text_size(id, compiler)];
+        for (int i = 0; i < bytes.Length; i++) bytes[i] = text_byte(id, i, compiler);
+        return Encoding.UTF8.GetString(bytes);
+    }
+    string Op(Node node) => Text(get_token(node.token, compiler).text);
+    bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Any or TypeKind.Unknown or TypeKind.Array;
+    string StorageType(Node node) => get_type(node.type, compiler).kind switch
+    {
+        TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => generalStrings ? "!tsnet.value" : "!tsnet.string",
+        TypeKind.Any or TypeKind.Unknown or TypeKind.Array => "!tsnet.value",
+        _ => throw Error(node, "Unsupported value type")
+    };
+    static bool Paired(string type) => type is "f64" or "i1" or "!tsnet.string";
+    static string Abi(string type) => type switch {
+        "f64" => "!tsnet.number", "i1" => "!tsnet.optional_boolean", "!tsnet.string" => "!tsnet.optional_string", _ => type
+    };
+    static string ScalarTag(string type) => type switch {
+        "f64" or "!tsnet.number" => "number", "i1" or "!tsnet.optional_boolean" => "boolean",
+        "!tsnet.string" or "!tsnet.optional_string" => "string", _ => throw new InvalidOperationException("Not a scalar representation")
+    };
+    string AbiType(Node node) => Abi(StorageType(node));
+    string ParameterType(Node node) => StorageType(node) == "!tsnet.string" ? "!tsnet.string" : AbiType(node);
+    string LiteralBytes(int text)
+    {
+        StringBuilder escaped = new();
+        for (int i = 0; i < text_size(text, compiler); i++) escaped.Append('\\').Append(text_byte(text, i, compiler).ToString("X2"));
+        return escaped.ToString();
+    }
+    string FunctionName(Node function)
+    {
+        string name = new(Text(function.name).Select(c => char.IsAsciiLetterOrDigit(c) || c == '_' ? c : '_').ToArray());
+        if (name.Length == 0 || char.IsDigit(name[0])) name = "function_" + name;
+        return name + "_f" + function.symbol;
+    }
+    CompilationException Error(Node node, string message)
+    {
+        Token t = get_token(node.token, compiler);
+        return new CompilationException($"MLIR backend ({t.line},{t.column}): {message}");
+    }
+    internal static void Compile(string path, Compiler compiler, string dump)
+    {
+        using var session = new MlirSession();
+        var bindings = new Dictionary<string, MlirExternalBinding>
+        {
+            ["__tsnet_log"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogNumber"),
+            ["__tsnet_log_boolean"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogBoolean"),
+            ["__tsnet_log_string"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogString"),
+            ["__tsnet_log_value"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogValue"),
+            ["__tsnet_box_number"] = new("Tsnet.Runtime", "", "Js", "MlirBoxNumber"),
+            ["__tsnet_box_nullable"] = new("Tsnet.Runtime", "", "Js", "BoxNumber"),
+            ["__tsnet_box_optional_boolean"] = new("Tsnet.Runtime", "", "Js", "BoxBoolean"),
+            ["__tsnet_box_optional_string"] = new("Tsnet.Runtime", "", "Js", "MlirBoxOptionalString"),
+            ["__tsnet_require_string"] = new("Tsnet.Runtime", "", "Js", "MlirRequireString"),
+            ["__tsnet_array"] = new("Tsnet.Runtime", "", "Js", "MlirArray"),
+            ["__tsnet_array_append"] = new("Tsnet.Runtime", "", "Js", "ArrayAppend"),
+            ["__tsnet_array_hole"] = new("Tsnet.Runtime", "", "Js", "ArrayHole"),
+            ["__tsnet_array_spread"] = new("Tsnet.Runtime", "", "Js", "ArraySpread"),
+            ["__tsnet_index_get"] = new("Tsnet.Runtime", "", "Js", "IndexGet"),
+            ["__tsnet_index_get_number"] = new("Tsnet.Runtime", "", "Js", "IndexGetNumber"),
+            ["__tsnet_index_set"] = new("Tsnet.Runtime", "", "Js", "IndexSet"),
+            ["__tsnet_checked_number"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedNumber"),
+            ["__tsnet_checked_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedBoolean"),
+            ["__tsnet_checked_string"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedString"),
+            ["__tsnet_call_arguments"] = new("Tsnet.Runtime", "", "Js", "CallMethodArguments"),
+            ["__tsnet_in"] = new("Tsnet.Runtime", "", "Js", "In"),
+            ["__tsnet_box_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirBoxBoolean"),
+            ["__tsnet_box_string"] = new("Tsnet.Runtime", "", "Js", "MlirBoxString"),
+            ["__tsnet_undefined"] = new("Tsnet.Runtime", "", "Js", "GetUndefined"),
+            ["__tsnet_null"] = new("Tsnet.Runtime", "", "Js", "MlirNull"),
+            ["__tsnet_typeof"] = new("Tsnet.Runtime", "", "Js", "TypeOf"),
+            ["__tsnet_truthy"] = new("Tsnet.Runtime", "", "Js", "Truthy"),
+            ["__tsnet_nullish"] = new("Tsnet.Runtime", "", "Js", "IsNullish"),
+            ["__tsnet_add"] = new("Tsnet.Runtime", "", "Js", "Add"),
+            ["__tsnet_numeric_binary"] = new("Tsnet.Runtime", "", "Js", "NumericBinary"),
+            ["__tsnet_equal"] = new("Tsnet.Runtime", "", "Js", "Equal"),
+            ["__tsnet_loose_equal"] = new("Tsnet.Runtime", "", "Js", "LooseEqual"),
+            ["__tsnet_relational"] = new("Tsnet.Runtime", "", "Js", "Relational"),
+            ["__tsnet_number"] = new("Tsnet.Runtime", "", "Js", "Number"),
+            ["__tsnet_numeric_value"] = new("Tsnet.Runtime", "", "Js", "NumericValue"),
+            ["__tsnet_numeric_step"] = new("Tsnet.Runtime", "", "Js", "NumericStep"),
+            ["__tsnet_negate"] = new("Tsnet.Runtime", "", "Js", "NumericNegate"),
+            ["__tsnet_bitnot"] = new("Tsnet.Runtime", "", "Js", "NumericBitNot"),
+            ["__tsnet_text"] = new("Tsnet.Runtime", "", "Js", "Text"),
+            ["__tsnet_template_text"] = new("Tsnet.Runtime", "", "Js", "MlirTemplateText"),
+            ["__tsnet_concat"] = new("System.Runtime", "System", "String", "Concat"),
+            ["__tsnet_int32"] = new("Tsnet.Runtime", "", "Js", "ToInt32"),
+            ["__tsnet_remainder"] = new("Tsnet.Runtime", "", "Js", "Remainder"),
+            ["__tsnet_power"] = new("Tsnet.Runtime", "", "Js", "Power"),
+            ["__tsnet_number_text"] = new("Tsnet.Runtime", "", "Js", "MlirNumberText"),
+            ["__tsnet_boolean_text"] = new("Tsnet.Runtime", "", "Js", "MlirBooleanText")
+        };
+        string source;
+        byte[] assembly;
+        try
+        {
+            source = new MlirFrontend(compiler).Lower();
+            assembly = session.CompileAssembly(source, Path.GetFileNameWithoutExtension(path), bindings, entryFunction: "__tsnet_body");
+        }
+        catch (MlirStringRepresentationException error)
+        {
+            // A string annotation cannot represent every unchecked TypeScript
+            // result (for example, an absent string element plus 1 is NaN).
+            // Retry from the unchanged checked CIR with general string storage.
+            // Unrelated compiler/native errors never select this fallback.
+            source = "// General string storage fallback: " + error.Message.Replace('\r', ' ').Replace('\n', ' ') + "\n" +
+                new MlirFrontend(compiler, generalStrings: true).Lower();
+            assembly = session.CompileAssembly(source, Path.GetFileNameWithoutExtension(path), bindings, entryFunction: "__tsnet_body");
+        }
+        // No output is replaced until lowering, native verification, all passes
+        // and metadata emission have succeeded.
+        if (dump != null) File.WriteAllText(dump, source);
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try { File.WriteAllBytes(temporary, assembly); File.Move(temporary, path, overwrite: true); }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
+    readonly record struct Value(string Name, string Type, string Defined = null, bool Missing = false, StringOrNaN Addition = null);
+    // Primitive '+' with an optional string has exactly two result domains:
+    // concatenation when a string operand is present, otherwise numeric NaN.
+    // Capture operand SSA values once; each consumer chooses a projection.
+    sealed record StringOrNaN(Value Left, Value Right, Value IsString, Node Source);
+    sealed class Body(MlirFrontend owner, Node? function)
+    {
+        readonly Dictionary<int, Node> slots = [];
+        HashSet<int> initialized = [];
+        readonly Dictionary<int, (string Break, string Continue)> loops = [];
+        readonly HashSet<int> breakEdges = [];
+        int nextValue, nextBlock;
+        bool terminated;
+        string returnLabel;
+        Compiler C => owner.Source;
+        Node N(int id) => get_node(id, C);
+        CompilationException Error(Node node, string text) => owner.Error(node, text);
+        void Line(string text) => owner.module.Append("    ").AppendLine(text);
+        string Label() => "bb" + nextBlock++;
+        void Mark(string label) { owner.module.Append("  ^").Append(label).AppendLine(":"); terminated = false; }
+        void Jump(string target) { Line("cf.br ^" + target); terminated = true; }
+        Value Instruction(string code, string type)
+        {
+            string name = "%v" + nextValue++; Line(name + " = " + code); return new(name, type);
+        }
+        Value Constant(double value) => Instruction($"arith.constant 0x{BitConverter.DoubleToUInt64Bits(value):X16} : f64", "f64");
+        Value Boolean(bool value) => Instruction("arith.constant " + (value ? "true" : "false"), "i1");
+        Value Integer(int value) => Instruction($"arith.constant {value} : i32", "i32");
+        Value Text(string value) => Instruction($"\"tsnet.string_constant\"() {{value = \"{value}\"}} : () -> !tsnet.string", "!tsnet.string");
+        Value Call(string helper, string result, params Value[] arguments)
+        {
+            for (int i = 0; i < arguments.Length; i++)
+                if (arguments[i].Addition is {} addition) arguments[i] = Convert(arguments[i], "!tsnet.value", addition.Source);
+            return Instruction($"func.call @{helper}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> {result}", result);
+        }
+        Value Concat(Value left, Value right, Node node)
+        {
+            left = StringValue(left, node); right = StringValue(right, node);
+            return Call("__tsnet_concat", "!tsnet.string", left, right);
+        }
+        Value ProveString(Value payload, Value flag) => Instruction(
+            $"\"tsnet.proven_string\"({payload.Name}, {flag.Name}) : (!tsnet.string, i1) -> !tsnet.string", "!tsnet.string");
+        void Effect(string helper, params Value[] arguments)
+        {
+            for (int i = 0; i < arguments.Length; i++)
+                if (arguments[i].Addition is {} addition) arguments[i] = Convert(arguments[i], "!tsnet.value", addition.Source);
+            Line($"func.call @{helper}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> ()");
+        }
+        readonly record struct Reference(Value Receiver, Value Key, bool Numeric);
+        Reference PropertyReference(Node node, Value? capturedReceiver = null)
+        {
+            if (node.fourth != 0) throw Error(node, "Private/optional property references are not implemented");
+            var receiver = Convert(capturedReceiver ?? Expression(node.left), "!tsnet.value", node);
+            var key = node.kind == NodeKind.Property ?
+                Instruction($"\"tsnet.string_constant\"() {{value = \"{owner.LiteralBytes(node.name)}\"}} : () -> !tsnet.string", "!tsnet.string") : Expression(node.right);
+            // Keep the raw key value frozen, not its property-key coercion.
+            // Compound get/set may coerce an object key twice, with intervening
+            // source effects. Numeric keys are immutable primitive values.
+            return key.Type == "f64" ? new(receiver, Pack(key), true) : new(receiver, Convert(key, "!tsnet.value", node), false);
+        }
+        Value KeyValue(Reference reference) => reference.Numeric ? Call("__tsnet_box_nullable", "!tsnet.value", reference.Key) : reference.Key;
+        Value ProducerResult(Value value, Node node)
+        {
+            string type = owner.StorageType(node);
+            return Paired(type) ? Unpack(Call("__tsnet_checked_" + ScalarTag(type), Abi(type), value)) : value;
+        }
+        Value PropertyRead(Reference reference, Node node)
+            => reference.Numeric && owner.StorageType(node) == "f64"
+                ? Unpack(Call("__tsnet_index_get_number", "!tsnet.number", reference.Receiver, reference.Key))
+                : ProducerResult(Call("__tsnet_index_get", "!tsnet.value", reference.Receiver, KeyValue(reference)), node);
+        Value PropertyWrite(Node node)
+        {
+            var target = N(node.left); var reference = PropertyReference(target);
+            string op = owner.Op(node);
+            Value value;
+            if (node.kind == NodeKind.Assign && op == "=") value = Expression(node.right);
+            else
+            {
+                var old = PropertyRead(reference, target);
+                if (node.kind == NodeKind.Update)
+                {
+                    if (old.Type == "f64")
+                    {
+                        old = NumericValue(old, node);
+                        value = Arithmetic(op == "++" ? "+" : "-", old, Constant(1), node);
+                    }
+                    else
+                    {
+                        old = Call("__tsnet_numeric_value", "!tsnet.value", Convert(old, "!tsnet.value", node));
+                        value = Call("__tsnet_numeric_step", "!tsnet.value", old, Integer(op == "++" ? 1 : -1));
+                    }
+                    Effect("__tsnet_index_set", reference.Receiver, KeyValue(reference), Convert(value, "!tsnet.value", node));
+                    return node.constant ? value : old;
+                }
+                if (!op.EndsWith('=') || op is "&&=" or "||=" or "??=") throw Error(node, "Unsupported property assignment " + op);
+                value = Arithmetic(op[..^1], old, Expression(node.right), node);
+            }
+            if (owner.StorageType(target) == "!tsnet.string" &&
+                (value.Addition != null || get_type(node.type, C).kind == TypeKind.String))
+                value = Convert(value, "!tsnet.string", node);
+            Effect("__tsnet_index_set", reference.Receiver, KeyValue(reference), Convert(value, "!tsnet.value", node));
+            return value;
+        }
+        Value ArgumentArray(int first, int elementType = 0)
+        {
+            var array = Call("__tsnet_array", "!tsnet.value");
+            for (int id = first; id != 0; id = N(id).next)
+            {
+                var child = N(id);
+                if (child.kind == NodeKind.Spread) Effect("__tsnet_array_spread", array, Convert(Expression(child.left), "!tsnet.value", child), Integer(0));
+                else if (child.kind == NodeKind.Undefined && child.constant) Effect("__tsnet_array_hole", array);
+                else
+                {
+                    var value = Expression(id);
+                    if (!owner.GeneralStrings && elementType != 0 && get_type(elementType, C).kind == TypeKind.String && get_type(child.type, C).kind == TypeKind.String)
+                        value = Convert(value, "!tsnet.string", child);
+                    Effect("__tsnet_array_append", array, Convert(value, "!tsnet.value", child));
+                }
+            }
+            return array;
+        }
+        Value Expect(Value value, string type, Node node)
+        {
+            if (value.Type != type) throw Error(node, "Expected " + type + "; unsupported conversion or condition");
+            return value;
+        }
+        Value Undefined() => Instruction("func.call @__tsnet_undefined() : () -> !tsnet.value", "!tsnet.value") with { Missing = true };
+        Value Defined(Value value) => value.Defined == null ? Boolean(true) : new(value.Defined, "i1");
+        Value Pack(Value value) => Instruction($"\"tsnet.{ScalarTag(value.Type)}_pack\"({value.Name}, {Defined(value).Name}) : ({value.Type}, i1) -> {Abi(value.Type)}", Abi(value.Type));
+        Value Unpack(Value value)
+        {
+            string type = value.Type switch {
+                "!tsnet.number" => "f64", "!tsnet.optional_boolean" => "i1", "!tsnet.optional_string" => "!tsnet.string", _ => null
+            };
+            if (type == null) return value;
+            var payload = Instruction($"\"tsnet.{ScalarTag(type)}_payload\"({value.Name}) : ({value.Type}) -> {type}", type);
+            var defined = Instruction($"\"tsnet.{ScalarTag(type)}_defined\"({value.Name}) : ({value.Type}) -> i1", "i1");
+            return payload with { Defined = defined.Name };
+        }
+        Value NumericValue(Value value, Node node)
+        {
+            Expect(value, "f64", node);
+            if (value.Defined == null) return value;
+            var nan = Constant(double.NaN);
+            return Instruction($"arith.select {value.Defined}, {value.Name}, {nan.Name} : f64", "f64");
+        }
+        Value PresenceEqual(Value equal, Value left, Value right)
+        {
+            if (left.Defined == null && right.Defined == null) return equal;
+            var lhs = Defined(left); var rhs = Defined(right);
+            var both = Instruction($"arith.andi {lhs.Name}, {rhs.Name} : i1", "i1");
+            var either = Instruction($"arith.ori {lhs.Name}, {rhs.Name} : i1", "i1");
+            var neither = Not(either);
+            return Instruction($"arith.select {both.Name}, {equal.Name}, {neither.Name} : i1", "i1");
+        }
+        Value StrictEqual(Value left, Value right, Node node)
+        {
+            if (left.Type == "f64" && right.Type == "f64")
+                return PresenceEqual(Instruction($"arith.cmpf oeq, {left.Name}, {right.Name} : f64", "i1"), left, right);
+            if (left.Type == "i1" && right.Type == "i1")
+                return PresenceEqual(Not(Instruction($"arith.xori {left.Name}, {right.Name} : i1", "i1")), left, right);
+            if (left.Type == "!tsnet.string" && right.Type == "!tsnet.string")
+                return PresenceEqual(Instruction($"\"tsnet.string_equal\"({left.Name}, {right.Name}) : (!tsnet.string, !tsnet.string) -> i1", "i1"), left, right);
+            return Call("__tsnet_equal", "i1", Convert(left, "!tsnet.value", node), Convert(right, "!tsnet.value", node));
+        }
+        Value Convert(Value value, string type, Node node)
+        {
+            if (value.Addition is {} addition)
+            {
+                if (type == "!tsnet.string")
+                    return ProveString(Concat(addition.Left, addition.Right, addition.Source), addition.IsString);
+                if (type == "!tsnet.value")
+                    return Merge(addition.IsString,
+                        () => Call("__tsnet_box_string", "!tsnet.value", Concat(addition.Left, addition.Right, addition.Source)),
+                        () => Call("__tsnet_box_number", "!tsnet.value", Constant(double.NaN)), addition.Source);
+            }
+            if (value.Type == type) return value;
+            if (Paired(type) && value.Missing)
+            {
+                var payload = type == "f64" ? Constant(0) : type == "i1" ? Boolean(false) : Text("");
+                return payload with { Defined = Boolean(false).Name };
+            }
+            if (type == "!tsnet.string" && value.Type == "!tsnet.value")
+                throw new MlirStringRepresentationException("String storage needs to retain a general TypeScript value");
+            if (type != "!tsnet.value") return Expect(value, type, node);
+            if (value.Type == "void") return Undefined();
+            if (Paired(value.Type) && value.Defined != null)
+                return Call(value.Type == "f64" ? "__tsnet_box_nullable" : "__tsnet_box_optional_" + ScalarTag(value.Type), "!tsnet.value", Pack(value));
+            string helper = value.Type switch {
+                "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string",
+                _ => throw Error(node, "Unsupported value conversion")
+            };
+            return Instruction($"func.call @__tsnet_box_{helper}({value.Name}) : ({value.Type}) -> !tsnet.value", "!tsnet.value");
+        }
+        Value Not(Value value)
+        {
+            var one = Boolean(true); return Instruction($"arith.xori {value.Name}, {one.Name} : i1", "i1");
+        }
+        Value StringLength(Value value)
+        {
+            if (value.Defined != null) value = Call("__tsnet_require_string", "!tsnet.string", value with { Defined = null }, Defined(value));
+            return Instruction($"\"tsnet.string_length\"({value.Name}) : (!tsnet.string) -> f64", "f64");
+        }
+        Value Present(Value result, Value value)
+            => value.Defined == null ? result : Instruction($"arith.andi {value.Defined}, {result.Name} : i1", "i1");
+        Value Truthy(Value value, Node node)
+        {
+            if (value.Addition is {} addition)
+                return Merge(addition.IsString, () => Truthy(Concat(addition.Left, addition.Right, addition.Source), node), () => Boolean(false), node);
+            if (value.Type == "!tsnet.value") return Instruction($"func.call @__tsnet_truthy({value.Name}) : (!tsnet.value) -> i1", "i1");
+            if (value.Type == "i1") return Present(value with { Defined = null }, value);
+            if (value.Type == "!tsnet.string")
+            {
+                var length = StringLength(value with { Defined = null }); var zeroLength = Constant(0);
+                return Present(Instruction($"arith.cmpf one, {length.Name}, {zeroLength.Name} : f64", "i1"), value);
+            }
+            value = NumericValue(value, node); var zero = Constant(0);
+            return Instruction($"arith.cmpf one, {value.Name}, {zero.Name} : f64", "i1");
+        }
+        Value Condition(int id) => Truthy(Expression(id), N(id));
+        static string Join(Value first, Value second)
+        {
+            if (Paired(first.Type) && second.Missing) return first.Type;
+            if (Paired(second.Type) && first.Missing) return second.Type;
+            return first.Type == second.Type && first.Type != "void" ? first.Type : "!tsnet.value";
+        }
+        Value Merge(Value condition, Func<Value> whenTrue, Func<Value> whenFalse, Node node)
+        {
+            string yes = Label(), no = Label(), yesEdge = Label(), noEdge = Label(), done = Label();
+            Line($"cf.cond_br {condition.Name}, ^{yes}, ^{no}");
+            Mark(yes); var first = whenTrue(); Jump(yesEdge);
+            Mark(no); var second = whenFalse(); Jump(noEdge);
+            string resultType = Join(first, second);
+            bool missing = first.Missing && second.Missing;
+            Mark(yesEdge); first = Convert(first, resultType, node);
+            string Arguments(Value v) => Paired(v.Type) ? $"{v.Name}, {Defined(v).Name} : {v.Type}, i1" : $"{v.Name} : {v.Type}";
+            Line($"cf.br ^{done}({Arguments(first)})");
+            Mark(noEdge); second = Convert(second, resultType, node);
+            Line($"cf.br ^{done}({Arguments(second)})");
+            var result = new Value("%v" + nextValue++, first.Type, Missing: missing);
+            if (Paired(result.Type)) result = result with { Defined = "%v" + nextValue++ };
+            owner.module.Append("  ^").Append(done).Append('(').Append(result.Name).Append(": ").Append(result.Type);
+            if (result.Defined != null) owner.module.Append(", ").Append(result.Defined).Append(": i1");
+            owner.module.AppendLine("):");
+            terminated = false; return result;
+        }
+        void Slot(Node node)
+        {
+            if (node.symbol == 0 || !owner.SupportedType(node.type) || node.right != 0 || node.third != 0 || node.fourth != 0 || node.children != 0)
+                throw Error(node, "Only let/const bindings without binding patterns are implemented; var is unsupported");
+            if (!slots.TryAdd(node.symbol, node)) throw Error(node, "Repeated binding declaration is unsupported");
+        }
+        void Collect(int id)
+        {
+            if (id == 0) return;
+            var n = N(id);
+            switch (n.kind)
+            {
+                case NodeKind.Block: for (int child = n.children; child != 0; child = N(child).next) Collect(child); break;
+                case NodeKind.Variable: Slot(n); break;
+                case NodeKind.If: Collect(n.right); Collect(n.third); break;
+                case NodeKind.For: Collect(n.left); Collect(n.fourth); break;
+                case NodeKind.While: case NodeKind.Do: Collect(n.right); break;
+                case NodeKind.Switch:
+                    for (int clause = n.children; clause != 0; clause = N(clause).next)
+                    {
+                        if (N(clause).kind != NodeKind.Case) throw Error(N(clause), "Invalid switch clause");
+                        for (int child = N(clause).children; child != 0; child = N(child).next) Collect(child);
+                    }
+                    break;
+                case NodeKind.Expression: case NodeKind.Return: case NodeKind.Break: case NodeKind.Continue: break;
+                default: throw Error(n, "Unsupported statement " + n.kind);
+            }
+        }
+        public void Emit()
+        {
+            if (function is {} f)
+            {
+                returnLabel = Label();
+                foreach (var p in owner.Parameters(f)) { Slot(p); initialized.Add(p.symbol); }
+                Collect(f.left);
+                owner.module.Append("  func.func @").Append(owner.FunctionName(f)).Append('(')
+                    .Append(string.Join(", ", owner.Parameters(f).Select(p => $"%a{p.symbol}: {owner.ParameterType(p)}")))
+                    .Append(") -> ").Append(owner.AbiType(f)).AppendLine(" {");
+            }
+            else
+            {
+                for (int id = C.statements; id != 0; id = N(id).next) Collect(id);
+                owner.module.AppendLine("  func.func @__tsnet_body() {");
+            }
+            Line("%zero_index = arith.constant 0 : index");
+            foreach (var slot in slots)
+            {
+                Line($"%s{slot.Key} = \"tsnet.local\"() : () -> memref<1x{owner.StorageType(slot.Value)}>");
+                if (Paired(owner.StorageType(slot.Value))) Line($"%d{slot.Key} = \"tsnet.local\"() : () -> memref<1xi1>");
+            }
+            if (function is {} fn)
+            {
+                foreach (var p in owner.Parameters(fn)) Store(p.symbol, Unpack(new($"%a{p.symbol}", owner.ParameterType(p))));
+                Statement(fn.left);
+                if (!terminated)
+                {
+                    EmitReturn(Undefined(), fn);
+                }
+                // Merge scalar payloads and flags before packing the ABI.
+                // Inlining can then expose those separate values to stock
+                // constant propagation, including functions with many returns.
+                var returned = new Value("%v" + nextValue++, owner.StorageType(fn));
+                if (Paired(returned.Type)) returned = returned with { Defined = "%v" + nextValue++ };
+                owner.module.Append("  ^").Append(returnLabel).Append('(').Append(returned.Name).Append(": ").Append(returned.Type);
+                if (returned.Defined != null) owner.module.Append(", ").Append(returned.Defined).Append(": i1");
+                owner.module.AppendLine("):");
+                if (Paired(returned.Type)) returned = Pack(returned);
+                Line($"return {returned.Name} : {returned.Type}"); terminated = true;
+            }
+            else
+            {
+                for (int id = C.statements; id != 0; id = N(id).next) Statement(id);
+                if (!terminated) { Line("return"); terminated = true; }
+            }
+            owner.module.AppendLine("  }");
+        }
+        void Ready(Node node)
+        {
+            if (!slots.ContainsKey(node.symbol) || !initialized.Contains(node.symbol))
+                throw Error(node, "Binding is captured, global, uninitialized or used before its declaration");
+        }
+        Value Read(Node node)
+        {
+            Ready(node);
+            string type = owner.StorageType(slots[node.symbol]);
+            var value = Instruction($"memref.load %s{node.symbol}[%zero_index] : memref<1x{type}>", type);
+            if (Paired(type)) value = value with { Defined = Instruction($"memref.load %d{node.symbol}[%zero_index] : memref<1xi1>", "i1").Name };
+            return value;
+        }
+        Value Store(int symbol, Value value)
+        {
+            string type = owner.StorageType(slots[symbol]); value = Convert(value, type, slots[symbol]);
+            Line($"memref.store {value.Name}, %s{symbol}[%zero_index] : memref<1x{type}>");
+            if (Paired(type)) Line($"memref.store {Defined(value).Name}, %d{symbol}[%zero_index] : memref<1xi1>");
+            return value;
+        }
+        void EmitReturn(Value value, Node fn)
+        {
+            value = Convert(value, owner.StorageType(fn), fn);
+            string arguments = Paired(value.Type) ? $"{value.Name}, {Defined(value).Name} : {value.Type}, i1" : $"{value.Name} : {value.Type}";
+            Line($"cf.br ^{returnLabel}({arguments})"); terminated = true;
+        }
+        Value Arithmetic(string op, Value left, Value right, Node node)
+        {
+            if (left.Type == "!tsnet.value" || right.Type == "!tsnet.value" || left.Type == "void" || right.Type == "void")
+            {
+                left = Convert(left, "!tsnet.value", node); right = Convert(right, "!tsnet.value", node);
+                return op == "+" ? Call("__tsnet_add", "!tsnet.value", left, right)
+                    : Call("__tsnet_numeric_binary", "!tsnet.value", left, right, Text(op));
+            }
+            if (op == "+" && (left.Type == "!tsnet.string" || right.Type == "!tsnet.string"))
+            {
+                if (left.Type == "!tsnet.string" && left.Defined == null || right.Type == "!tsnet.string" && right.Defined == null)
+                    return Concat(left, right, node);
+                var isString = left.Type == "!tsnet.string" ? Defined(left) : Defined(right);
+                if (left.Type == "!tsnet.string" && right.Type == "!tsnet.string")
+                {
+                    var other = Defined(right);
+                    isString = Instruction($"arith.ori {isString.Name}, {other.Name} : i1", "i1");
+                }
+                return new("", "!tsnet.value", Addition: new(left, right, isString, node));
+            }
+            left = NumericValue(left, node); right = NumericValue(right, node);
+            if (op is "%" or "**")
+            {
+                string helper = op == "%" ? "__tsnet_remainder" : "__tsnet_power";
+                return Instruction($"func.call @{helper}({left.Name}, {right.Name}) : (f64, f64) -> f64", "f64");
+            }
+            if (op is "&" or "|" or "^" or "<<" or ">>" or ">>>")
+            {
+                var first = ToInt32(left); var second = ToInt32(right);
+                if (op is "<<" or ">>" or ">>>")
+                {
+                    var mask = Instruction("arith.constant 31 : i32", "i32");
+                    second = Instruction($"arith.andi {second.Name}, {mask.Name} : i32", "i32");
+                }
+                string operation = op switch { "&" => "andi", "|" => "ori", "^" => "xori", "<<" => "shli", ">>" => "shrsi", _ => "shrui" };
+                var result = Instruction($"arith.{operation} {first.Name}, {second.Name} : i32", "i32");
+                return FromInt32(result, op == ">>>");
+            }
+            string instruction = op switch { "+" => "addf", "-" => "subf", "*" => "mulf", "/" => "divf", _ => throw Error(node, "Unsupported arithmetic " + op) };
+            return Instruction($"arith.{instruction} {left.Name}, {right.Name} : f64", "f64");
+        }
+        Value StringValue(Value value, Node node)
+        {
+            if (value.Type == "!tsnet.string")
+            {
+                if (value.Defined == null) return value;
+                var missing = Text("undefined");
+                return Instruction($"arith.select {value.Defined}, {value.Name}, {missing.Name} : !tsnet.string", "!tsnet.string");
+            }
+            if (value.Type == "f64" && value.Defined != null) return Call("__tsnet_text", "!tsnet.string", Convert(value, "!tsnet.value", node));
+            if (value.Type == "i1" && value.Defined != null)
+            {
+                var text = Call("__tsnet_boolean_text", "!tsnet.string", value with { Defined = null }); var missing = Text("undefined");
+                return Instruction($"arith.select {value.Defined}, {text.Name}, {missing.Name} : !tsnet.string", "!tsnet.string");
+            }
+            if (value.Type is "!tsnet.value" or "void") return Call("__tsnet_text", "!tsnet.string", Convert(value, "!tsnet.value", node));
+            string helper = value.Type switch { "f64" => "__tsnet_number_text", "i1" => "__tsnet_boolean_text", _ => throw Error(node, "Unsupported string coercion") };
+            return Instruction($"func.call @{helper}({value.Name}) : ({value.Type}) -> !tsnet.string", "!tsnet.string");
+        }
+        Value ToInt32(Value value) => Instruction($"func.call @__tsnet_int32({value.Name}) : (f64) -> i32", "i32");
+        Value FromInt32(Value value, bool unsigned) => Instruction($"arith.{(unsigned ? "uitofp" : "sitofp")} {value.Name} : i32 to f64", "f64");
+        Value Expression(int id)
+        {
+            var n = N(id);
+            switch (n.kind)
+            {
+                case NodeKind.Undefined:
+                    if (n.left != 0) Expression(n.left);
+                    return Undefined();
+                case NodeKind.Null:
+                    return Instruction("func.call @__tsnet_null() : () -> !tsnet.value", "!tsnet.value");
+                case NodeKind.Number: return Constant(number(get_token(n.token, C).text, C));
+                case NodeKind.String:
+                    return Instruction($"\"tsnet.string_constant\"() {{value = \"{owner.LiteralBytes(get_token(n.token, C).text)}\"}} : () -> !tsnet.string", "!tsnet.string");
+                case NodeKind.TypeOf:
+                {
+                    var value = Expression(n.left);
+                    if (value.Addition is {} addition)
+                    {
+                        var text = Text("string"); var number = Text("number");
+                        return Instruction($"arith.select {addition.IsString.Name}, {text.Name}, {number.Name} : !tsnet.string", "!tsnet.string");
+                    }
+                    if (value.Type == "!tsnet.value") return Instruction($"func.call @__tsnet_typeof({value.Name}) : (!tsnet.value) -> !tsnet.string", "!tsnet.string");
+                    if (Paired(value.Type) && value.Defined != null)
+                    {
+                        var defined = Text(ScalarTag(value.Type)); var missing = Text("undefined");
+                        return Instruction($"arith.select {value.Defined}, {defined.Name}, {missing.Name} : !tsnet.string", "!tsnet.string");
+                    }
+                    string type = value.Type switch { "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string", "void" => "undefined", _ => throw Error(n, "Unsupported typeof operand") };
+                    return Instruction($"\"tsnet.string_constant\"() {{value = \"{type}\"}} : () -> !tsnet.string", "!tsnet.string");
+                }
+                case NodeKind.Boolean: return Boolean(owner.Op(n) == "true");
+                case NodeKind.Name: return Read(n);
+                case NodeKind.Array:
+                    return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
+                case NodeKind.Index: return PropertyRead(PropertyReference(n), n);
+                case NodeKind.HasProperty:
+                {
+                    if (n.constant) throw Error(n, "Private field membership is not implemented");
+                    var key = Convert(Expression(n.left), "!tsnet.value", n);
+                    var receiver = Convert(Expression(n.right), "!tsnet.value", n);
+                    return Call("__tsnet_in", "i1", key, receiver);
+                }
+                case NodeKind.Sequence:
+                    Expression(n.left); return Expression(n.right);
+                case NodeKind.Nullish:
+                {
+                    var left = Expression(n.left);
+                    if (left.Addition != null) left = Convert(left, "!tsnet.value", n);
+                    var isNullish = Paired(left.Type) ? Not(Defined(left))
+                        : Call("__tsnet_nullish", "i1", Convert(left, "!tsnet.value", n));
+                    return Merge(isNullish, () => Expression(n.right), () => left, n);
+                }
+                case NodeKind.Unary:
+                {
+                    string op = owner.Op(n);
+                    // General values require coercion. Keep actual scalar
+                    // operands on the arithmetic path below.
+                    if (op is "+" or "-" or "~")
+                    {
+                        var value = Expression(n.left);
+                        if (value.Type is "!tsnet.value" or "void")
+                        {
+                            value = Convert(value, "!tsnet.value", n);
+                            return Call(op == "+" ? "__tsnet_number" : op == "-" ? "__tsnet_negate" : "__tsnet_bitnot",
+                                op == "+" ? "f64" : "!tsnet.value", value);
+                        }
+                        value = NumericValue(value, n);
+                        if (op == "+") return value;
+                        if (op == "-") return Instruction($"arith.negf {value.Name} : f64", "f64");
+                        var integer = ToInt32(value); var mask = Integer(-1);
+                        return FromInt32(Instruction($"arith.xori {integer.Name}, {mask.Name} : i32", "i32"), false);
+                    }
+                    if (op == "!") return Not(Condition(n.left));
+                    throw Error(n, "Unsupported unary operator " + op);
+                }
+                case NodeKind.Binary:
+                {
+                    string op = owner.Op(n);
+                    if (op is "&&" or "||")
+                    {
+                        var value = Expression(n.left);
+                        if (value.Addition != null) value = Convert(value, "!tsnet.value", n);
+                        var condition = Truthy(value, n);
+                        return op == "&&" ? Merge(condition, () => Expression(n.right), () => value, n)
+                            : Merge(condition, () => value, () => Expression(n.right), n);
+                    }
+                    // Emit each operand exactly once in source order, even when
+                    // the chosen comparison could otherwise swap operands.
+                    var left = Expression(n.left); var right = Expression(n.right);
+                    if (op is "+" or "-" or "*" or "/" or "%" or "**" or "&" or "|" or "^" or "<<" or ">>" or ">>>") return Arithmetic(op, left, right, n);
+                    if (op is "==" or "===" or "!=" or "!==")
+                    {
+                        bool scalarPair = left.Type == right.Type && left.Type is "f64" or "i1" or "!tsnet.string";
+                        var equal = op is "===" or "!==" || scalarPair ? StrictEqual(left, right, n)
+                            : Call("__tsnet_loose_equal", "i1", Convert(left, "!tsnet.value", n), Convert(right, "!tsnet.value", n));
+                        return op is "!=" or "!==" ? Not(equal) : equal;
+                    }
+                    if (left.Type != right.Type || left.Type is "!tsnet.value" or "void")
+                    {
+                        left = Convert(left, "!tsnet.value", n); right = Convert(right, "!tsnet.value", n);
+                        int mode = op switch { "<" => 0, ">" => 1, "<=" => 2, ">=" => 3, _ => throw Error(n, "Unsupported comparison " + op) };
+                        return Call("__tsnet_relational", "i1", left, right, Integer(mode));
+                    }
+                    if (left.Type == "!tsnet.string")
+                    {
+                        if (op is not ("<" or ">" or "<=" or ">=")) throw Error(n, "Unsupported string operator " + op);
+                        var comparison = Instruction($"\"tsnet.string_compare\"({left.Name}, {right.Name}) : (!tsnet.string, !tsnet.string) -> i32", "i32");
+                        var zero = Instruction("arith.constant 0 : i32", "i32");
+                        bool swap = op is ">" or "<=";
+                        var less = Instruction($"arith.cmpi slt, {(swap ? zero.Name : comparison.Name)}, {(swap ? comparison.Name : zero.Name)} : i32", "i1");
+                        var result = op is "<=" or ">=" ? Not(less) : less;
+                        return Present(Present(result, left), right);
+                    }
+                    Expect(left, "f64", n); Expect(right, "f64", n);
+                    left = NumericValue(left, n); right = NumericValue(right, n);
+                    string predicate = op switch
+                    {
+                        "<" => "olt", ">" => "ogt", "<=" => "ole", ">=" => "oge",
+                        "==" or "===" => "oeq", "!=" or "!==" => "une", _ => throw Error(n, "Unsupported binary operator " + op)
+                    };
+                    return Instruction($"arith.cmpf {predicate}, {left.Name}, {right.Name} : f64", "i1");
+                }
+                case NodeKind.Conditional:
+                    return Merge(Condition(n.left), () => Expression(n.right), () => Expression(n.third), n);
+                case NodeKind.Assign: case NodeKind.Update:
+                {
+                    var target = N(n.left);
+                    if (target.kind is NodeKind.Property or NodeKind.Index) return PropertyWrite(n);
+                    if (target.kind != NodeKind.Name) throw Error(n, "Unsupported assignment target");
+                    Ready(target);
+                    if (slots[target.symbol].constant) throw Error(n, "Cannot write a constant binding");
+                    string op = owner.Op(n);
+                    if (n.kind == NodeKind.Assign && op == "=")
+                    {
+                        var value = Expression(n.right); var stored = Store(target.symbol, value);
+                        return value.Addition != null && stored.Type == "!tsnet.string" ? stored : value;
+                    }
+                    var previous = Read(target);
+                    if (n.kind == NodeKind.Update && previous.Type == "!tsnet.value")
+                    {
+                        var oldNumber = Call("__tsnet_numeric_value", "!tsnet.value", previous);
+                        var updated = Call("__tsnet_numeric_step", "!tsnet.value", oldNumber, Integer(op == "++" ? 1 : -1));
+                        Store(target.symbol, updated);
+                        return n.constant ? updated : oldNumber;
+                    }
+                    if (n.kind == NodeKind.Update && previous.Type == "f64") previous = NumericValue(previous, n);
+                    var rhs = n.kind == NodeKind.Update ? Constant(1) : Expression(n.right);
+                    string arithmetic = op switch
+                    {
+                        "++" or "+=" => "+", "--" or "-=" => "-", "*=" => "*", "/=" => "/", "%=" => "%", "**=" => "**",
+                        "&=" => "&", "|=" => "|", "^=" => "^", "<<=" => "<<", ">>=" => ">>", ">>>=" => ">>>", _ => throw Error(n, "Unsupported assignment " + op)
+                    };
+                    var next = Arithmetic(arithmetic, previous, rhs, n); var storedNext = Store(target.symbol, next);
+                    if (next.Addition != null && storedNext.Type == "!tsnet.string") next = storedNext;
+                    return n.kind == NodeKind.Update && !n.constant ? previous : next;
+                }
+                case NodeKind.Call:
+                {
+                    var target = N(n.left);
+                    if (target.kind == NodeKind.BuiltinNamespace && owner.Op(target) == "__templateText")
+                    {
+                        if (n.children == 0 || N(n.children).next != 0) throw Error(n, "Template conversion requires one value");
+                        return Call("__tsnet_template_text", "!tsnet.string", Convert(Expression(n.children), "!tsnet.value", n));
+                    }
+                    if (target.kind == NodeKind.Property && owner.Text(target.name) == "log" &&
+                        N(target.left).kind == NodeKind.Name && N(target.left).symbol == 0 && owner.Text(N(target.left).name) == "console")
+                    {
+                        if (n.children == 0 || N(n.children).next != 0) throw Error(n, "console.log currently accepts one scalar");
+                        var value = Expression(n.children);
+                        if (value.Addition != null) value = Convert(value, "!tsnet.value", n);
+                        if (value.Type == "void") value = Undefined();
+                        if (Paired(value.Type) && value.Defined != null) value = Convert(value, "!tsnet.value", n);
+                        string method = value.Type switch { "f64" => "__tsnet_log", "i1" => "__tsnet_log_boolean", "!tsnet.string" => "__tsnet_log_string", "!tsnet.value" => "__tsnet_log_value", _ => throw Error(n, "Unsupported console argument") };
+                        Line($"func.call @{method}({value.Name}) : ({value.Type}) -> ()"); return new("", "void");
+                    }
+                    if (target.kind != NodeKind.Name || !owner.functions.TryGetValue(target.symbol, out var callee))
+                    {
+                        if (target.kind is not (NodeKind.Property or NodeKind.Index)) throw Error(n, "Only direct function or property calls are implemented");
+                        var reference = PropertyReference(target);
+                        var method = Call("__tsnet_index_get", "!tsnet.value", reference.Receiver, KeyValue(reference));
+                        var list = ArgumentArray(n.children);
+                        return ProducerResult(Call("__tsnet_call_arguments", "!tsnet.value", method, reference.Receiver, list), n);
+                    }
+                    var arguments = new List<Value>();
+                    for (int arg = n.children; arg != 0; arg = N(arg).next) arguments.Add(Expression(arg));
+                    var parameters = owner.Parameters(callee).ToArray();
+                    if (arguments.Count != parameters.Length) throw Error(n, "Direct call requires every argument with exact arity");
+                    for (int i = 0; i < arguments.Count; i++)
+                    {
+                        arguments[i] = Convert(arguments[i], owner.StorageType(parameters[i]), n);
+                        if (owner.ParameterType(parameters[i]) == "!tsnet.string")
+                            arguments[i] = ProveString(arguments[i], Defined(arguments[i]));
+                        else if (Paired(arguments[i].Type)) arguments[i] = Pack(arguments[i]);
+                    }
+                    string resultType = owner.AbiType(callee);
+                    return Unpack(Instruction($"func.call @{owner.FunctionName(callee)}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> {resultType}", resultType));
+                }
+                case NodeKind.Property:
+                    if (owner.Text(n.name) == "length" && n.fourth == 0 && owner.StorageType(N(n.left)) == "!tsnet.string")
+                    {
+                        var value = Expression(n.left);
+                        return value.Type == "!tsnet.string" ? StringLength(value) : PropertyRead(PropertyReference(n, value), n);
+                    }
+                    return PropertyRead(PropertyReference(n), n);
+                default: throw Error(n, "Unsupported expression " + n.kind);
+            }
+        }
+        void Statement(int id)
+        {
+            if (id == 0) return;
+            var n = N(id);
+            if (terminated) throw Error(n, "Unreachable statements are not implemented in this backend yet");
+            switch (n.kind)
+            {
+                case NodeKind.Block:
+                    for (int child = n.children; child != 0; child = N(child).next) Statement(child);
+                    break;
+                case NodeKind.Variable:
+                    var value = Expression(n.left); Store(n.symbol, value); initialized.Add(n.symbol); break;
+                case NodeKind.Expression: Expression(n.left); break;
+                case NodeKind.Return:
+                    if (function == null) throw Error(n, "Return outside a function");
+                    EmitReturn(n.left == 0 ? Undefined() : Expression(n.left), function.Value); break;
+                case NodeKind.If:
+                {
+                    var condition = Condition(n.left); var before = new HashSet<int>(initialized);
+                    string yes = Label(), no = Label(), done = Label();
+                    Line($"cf.cond_br {condition.Name}, ^{yes}, ^{no}");
+                    Mark(yes); Statement(n.right); bool yesDone = terminated; var yesInitialized = new HashSet<int>(initialized);
+                    if (!terminated) Jump(done);
+                    initialized = new(before); Mark(no); Statement(n.third); bool noDone = terminated;
+                    if (!terminated) Jump(done);
+                    if (yesDone && noDone) { initialized = before; terminated = true; }
+                    else
+                    {
+                        if (yesDone) { /* Only the else branch reaches the merge. */ }
+                        else if (noDone) initialized = yesInitialized;
+                        else initialized.IntersectWith(yesInitialized);
+                        Mark(done);
+                    }
+                    break;
+                }
+                case NodeKind.For: case NodeKind.While: case NodeKind.Do:
+                {
+                    if (n.kind == NodeKind.For) Statement(n.left);
+                    var before = new HashSet<int>(initialized);
+                    string check = Label(), body = Label(), increment = Label(), done = Label();
+                    loops.Add(id, (done, n.kind == NodeKind.While ? check : n.kind == NodeKind.Do ? check : increment));
+                    Jump(n.kind == NodeKind.Do ? body : check);
+                    Mark(body); Statement(n.kind == NodeKind.For ? n.fourth : n.right);
+                    if (!terminated) Jump(n.kind == NodeKind.For ? increment : check);
+                    // A continue may reach these blocks even if the body's last
+                    // statement returns/breaks. Conservative initialization is
+                    // therefore the state from before entering the loop.
+                    initialized = new(before);
+                    if (n.kind == NodeKind.For)
+                    {
+                        Mark(increment); if (n.third != 0) Expression(n.third); Jump(check);
+                    }
+                    Mark(check);
+                    int test = n.kind == NodeKind.For ? n.right : n.left;
+                    if (test == 0) Jump(body);
+                    else { var condition = Condition(test); Line($"cf.cond_br {condition.Name}, ^{body}, ^{done}"); terminated = true; }
+                    Mark(done); initialized = before; loops.Remove(id); breakEdges.Remove(id); break;
+                }
+                case NodeKind.Switch:
+                {
+                    var discriminant = Expression(n.left);
+                    var before = new HashSet<int>(initialized);
+                    var clauses = new List<Node>();
+                    for (int clause = n.children; clause != 0; clause = N(clause).next) clauses.Add(N(clause));
+                    var labels = clauses.Select(_ => Label()).ToArray();
+                    string done = Label(); int defaultIndex = -1;
+                    loops.Add(id, (done, null));
+                    for (int i = 0; i < clauses.Count; i++)
+                    {
+                        var clause = clauses[i];
+                        if (clause.left == 0)
+                        {
+                            if (defaultIndex >= 0) throw Error(clause, "Repeated default clause");
+                            defaultIndex = i; continue;
+                        }
+                        var equal = StrictEqual(discriminant, Expression(clause.left), clause);
+                        string next = Label();
+                        Line($"cf.cond_br {equal.Name}, ^{labels[i]}, ^{next}"); Mark(next);
+                    }
+                    Jump(defaultIndex >= 0 ? labels[defaultIndex] : done);
+                    bool fallsOut = clauses.Count == 0;
+                    for (int i = 0; i < clauses.Count; i++)
+                    {
+                        initialized = new(before); Mark(labels[i]);
+                        for (int child = clauses[i].children; child != 0; child = N(child).next) Statement(child);
+                        fallsOut = !terminated;
+                        if (fallsOut) Jump(i + 1 < labels.Length ? labels[i + 1] : done);
+                    }
+                    bool reachesDone = defaultIndex < 0 || fallsOut || breakEdges.Contains(id);
+                    loops.Remove(id); breakEdges.Remove(id); initialized = before;
+                    if (reachesDone) Mark(done); else terminated = true;
+                    break;
+                }
+                case NodeKind.Break: case NodeKind.Continue:
+                    if (!loops.TryGetValue(n.left, out var loop)) throw Error(n, "Unsupported jump target");
+                    if (n.kind == NodeKind.Break) breakEdges.Add(n.left);
+                    else if (loop.Continue == null) throw Error(n, "Switch is not a continue target");
+                    Jump(n.kind == NodeKind.Break ? loop.Break : loop.Continue); break;
+                default: throw Error(n, "Unsupported statement " + n.kind);
+            }
+        }
+    }
+}

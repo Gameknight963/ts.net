@@ -1,0 +1,127 @@
+export {};
+function append(value: string, suffix: string): string {
+    let result = value;
+    result += suffix;
+    return result;
+}
+function choose(flag: boolean, left: string, right: string): string {
+    let result = left;
+    if (flag) result = right;
+    return result;
+}
+function same(a: string, b: string): boolean { return a === b; }
+function different(a: string, b: string): boolean { return a !== b; }
+function compare(a: string, b: string): number {
+    let result = 0;
+    if (a < b) result += 1;
+    if (a <= b) result += 2;
+    if (a > b) result += 4;
+    if (a >= b) result += 8;
+    return result;
+}
+function effects(): string {
+    let x = "a";
+    console.log(x + (x = "b"));
+    x = "a";
+    x += (x = "b");
+    return x;
+}
+function echo(value: string): string { console.log(value); return value; }
+function flags(value: boolean): boolean {
+    let flag = value;
+    flag = !flag;
+    return flag;
+}
+function boolEqual(a: boolean, b: boolean): boolean { return a === b; }
+function boolDifferent(a: boolean, b: boolean): boolean { return a !== b; }
+function ternary(flag: boolean): string { return flag ? "yes" : "no"; }
+function stringOr(a: string, b: string): string { return a || b; }
+function stringAnd(a: string, b: string): string { return a && b; }
+function lazyOr(value: string): string { return value || echo("OR RHS"); }
+function lazyAnd(value: string): string { return value && echo("AND RHS"); }
+function notString(value: string): boolean { return !value; }
+function notNumber(value: number): boolean { return !value; }
+function numericOr(a: number, b: number): number { return a || b; }
+function numericAnd(a: number, b: number): number { return a && b; }
+function stringTruthy(value: string): number { if (value) return 1; return 0; }
+function loopLocals(count: number): string {
+    let result = "";
+    for (let i = 0; i < count; i++) {
+        let piece = "x";
+        if (i > 0) {
+            const suffix = "a";
+            piece += suffix;
+        }
+        result += piece;
+    }
+    return result;
+}
+console.log(append("hello", " world"));
+console.log(choose(true, "left", "right"));
+console.log(choose(false, "left", "right"));
+console.log(effects());
+console.log(flags(true));
+console.log(flags(false));
+console.log(same("same", append("sa", "me")));
+console.log(different("same", "other"));
+console.log(compare("a", "b"));
+console.log(compare("b", "a"));
+console.log(compare("a", "a"));
+console.log(compare("\uE000", "\u{10000}"));
+console.log(compare("\ud800", "\ufffd"));
+console.log(compare("a\0b", "a\0c"));
+console.log(same("\ud800", "\ufffd"));
+console.log(same(append("\ud800", "\udc00"), "\u{10000}"));
+console.log(same("\udc00", "\ufffd"));
+console.log(append("\ud800", "x").length);
+console.log("😀".length);
+console.log("".length);
+console.log("a\0b".length);
+console.log(same("雪 // \"quote\" \\ slash", append("雪 // ", "\"quote\" \\ slash")));
+console.log(append(echo("first"), echo("second")));
+let truth = true;
+let falsity = false;
+console.log(boolEqual(truth, !falsity));
+console.log(boolDifferent(truth, falsity));
+console.log(truth && flags(false));
+console.log(falsity || flags(true));
+console.log(ternary(truth));
+console.log(ternary(falsity));
+console.log(stringOr("", "fallback"));
+console.log(stringAnd("kept", "result"));
+console.log(lazyOr("kept"));
+console.log(lazyAnd(""));
+console.log(lazyOr(""));
+console.log(lazyAnd("kept"));
+console.log(notNumber(0 / 0));
+console.log(notNumber(-0));
+console.log(notString(""));
+console.log(notString("x"));
+console.log(numericOr(0 / 0, 7));
+console.log(numericAnd(2, 3));
+console.log(stringTruthy("text"));
+console.log(stringTruthy(""));
+console.log(loopLocals(0));
+console.log(loopLocals(3));
+console.log("value=" + 12.5);
+console.log(12.5 + "=value");
+console.log("bool=" + true);
+console.log(false + "=bool");
+console.log("zero=" + -0);
+console.log("nan=" + (0 / 0));
+console.log("infinity=" + (1 / 0));
+console.log("small=" + 1e-7);
+console.log("large=" + 1e21);
+console.log(`template ${42} ${false} ${"text"}`);
+let assigned = "number=";
+assigned += 3;
+console.log(assigned);
+console.log(typeof 1);
+console.log(typeof true);
+console.log(typeof "text");
+console.log(typeof echo("typeof side effect"));
+console.log(typeof console.log("void side effect"));
+console.log(typeof (assigned = "changed"));
+console.log(assigned);
+console.log(1 / numericAnd(-0, 3));
+console.log(numericAnd(0 / 0, 3));

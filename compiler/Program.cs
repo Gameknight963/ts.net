@@ -49,13 +49,21 @@ internal static class Program
             bool experimentalDecorators = args.Contains("--experimentalDecorators");
             args = args.Where(arg => arg != "--experimentalDecorators").ToArray();
             string project = null;
+            string backend = "il", mlirOutput = null;
             var positional = new List<string>();
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--backend")
                 {
-                    if (++i == args.Length || args[i] != "il")
-                        throw new CompilationException("--backend must be il");
+                    if (++i == args.Length || args[i] is not ("il" or "mlir"))
+                        throw new CompilationException("--backend requires il or mlir");
+                    backend = args[i];
+                }
+                else if (args[i] == "--emit-mlir")
+                {
+                    if (mlirOutput != null || ++i == args.Length || args[i].Length == 0 || args[i].StartsWith('-'))
+                        throw new CompilationException("--emit-mlir requires one output path");
+                    mlirOutput = args[i];
                 }
                 else if (args[i] is "--project" or "-p")
                 {
@@ -66,10 +74,15 @@ internal static class Program
                 else positional.Add(args[i]);
             }
             args = positional.ToArray();
-            if (args.Length != 2) { Console.Error.WriteLine("Usage: tsnetc [--backend il] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll"); return 2; }
+            if (args.Length != 2) { Console.Error.WriteLine("Usage: tsnetc [--backend il|mlir] [--emit-mlir FILE] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll"); return 2; }
+            if (backend != "mlir" && mlirOutput != null) throw new CompilationException("--emit-mlir requires --backend mlir");
+            if (mlirOutput != null && (Path.GetFullPath(mlirOutput).Equals(Path.GetFullPath(args[0]), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) ||
+                Path.GetFullPath(mlirOutput).Equals(Path.GetFullPath(args[1]), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
+                throw new CompilationException("--emit-mlir must differ from the input source and output assembly");
             var compiler = Compiler.create(args[0]);
             CompilerFunctions.import_frontend(args[0], compiler, experimentalDecorators, project);
-            CompilerFunctions.emit_assembly(args[1], compiler);
+            if (backend == "mlir") MlirFrontend.Compile(args[1], compiler, mlirOutput);
+            else CompilerFunctions.emit_assembly(args[1], compiler);
             return 0;
         }
         catch (Exception error) { Console.Error.WriteLine("tsnetc: " + error.Message); return 1; }
