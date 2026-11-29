@@ -72,8 +72,11 @@ int tsnet_mlir_run(tsnet_mlir_session *s, const char *source, size_t source_size
             diag.print(stream); stream << '\n'; return mlir::success();
         });
         s->context.allowUnregisteredDialects((options & 1) != 0);
+        // The parser expects a sentinel beyond its StringRef. The public ABI
+        // accepts sized buffers whose next byte need not be accessible or NUL.
+        std::string owned_source(source, source_size);
         s->module = mlir::parseSourceString<mlir::ModuleOp>(
-            llvm::StringRef(source, source_size), &s->context);
+            llvm::StringRef(owned_source), &s->context);
         if (!s->module) return TSNET_MLIR_PARSE_FAILED;
         if (mlir::failed(mlir::verify(*s->module))) return TSNET_MLIR_VERIFY_FAILED;
         llvm::raw_string_ostream errors(s->diagnostics);
