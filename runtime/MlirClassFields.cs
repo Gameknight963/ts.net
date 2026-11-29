@@ -2,6 +2,10 @@ using System;
 
 public static partial class Js
 {
+    public static object MlirCreateClassAllocated(string name, object fields, object constructor, object parent, bool derived,
+        string source, object allocator)
+        => new JsClassFunction(name, (FunctionBody)allocator, fields, constructor, parent, derived) { DeclaredSource = source };
+
     // The layout belongs to a class definition, never to its JS identity or
     // environment. Instances still receive their own Owner through Allocate.
     sealed class MlirClassLayout(string[] names, int references)

@@ -1,5 +1,12 @@
 using Tsnet.Mlir;
 
+if (args.SequenceEqual(new[] { "--check-class-storage" }))
+{
+    try { GeneratedClassStorage.Check(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+
 if (args.SequenceEqual(new[] { "--check-array-push" }))
 {
     try { ArrayPushChecks.Check(); }
@@ -199,6 +206,7 @@ ScalarSlots.Check();
 SourceLocations.Check();
 NumericAdapters.Check();
 ArrayPushChecks.Check();
+GeneratedClassStorage.Check();
 ValueSlots.Check();
 NullableNumbers.Check();
 ScalarProjectionLoops.Check();

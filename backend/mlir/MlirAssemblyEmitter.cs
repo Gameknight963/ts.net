@@ -8,7 +8,7 @@ public sealed class MlirStringRepresentationException(string message) : Exceptio
 
 // A deliberately limited IL lowering, not an optimizer. Only verified snapshots
 // obtained by MlirSession are accepted; the emitter has no public raw-DTO entry.
-internal static class MlirAssemblyEmitter
+internal static partial class MlirAssemblyEmitter
 {
     static readonly Encoding Utf8 = new UTF8Encoding(false, true);
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, String, Value, Number, OptionalBoolean, OptionalString, Void }
@@ -127,6 +127,7 @@ internal static class MlirAssemblyEmitter
             stringQueries.Add(name, method); return method;
         }
         int program = plan.DefineType("Program", obj);
+        var classStorage = new ClassStorageEmitter(plan, program, jsRuntime, text);
         foreach (var f in functions)
         {
             if (string.IsNullOrEmpty(f.Name) || f.Name.IndexOf('\0') >= 0) throw Unsupported("Invalid function name");
@@ -178,6 +179,7 @@ internal static class MlirAssemblyEmitter
 
         void EmitFunction(Function f)
         {
+            var definitions = new Dictionary<int, MlirOperation>();
             int Local(Storage storage) { int slot = f.NextLocal++; plan.Local(f.Method, storage.IlType); return slot; }
             void Define(MlirValue value)
             {
@@ -194,7 +196,10 @@ internal static class MlirAssemblyEmitter
                     foreach (var value in block.Arguments) Define(value);
                     foreach (var op in block.Operations)
                     {
-                        foreach (var value in op.Results) Define(value);
+                        foreach (var value in op.Results) {
+                            Define(value);
+                            if (op.Name is "arith.constant" or "tsnet.string_constant") definitions.Add(value.Id, op);
+                        }
                         foreach (var region in op.Regions) Allocate(region.Blocks);
                     }
                 }
@@ -475,9 +480,17 @@ internal static class MlirAssemblyEmitter
                             var attr = Take("callee"); if (attr.Kind != "symbol") throw Unsupported("Only flat direct calls are implemented");
                             var callee = byName[Text(attr.Hex)];
                             Arity(callee.Inputs.Length, callee.Output.Kind == Kind.Void ? 0 : 1);
-                            for (int i = 0; i < op.Operands.Length; i++) { Expect(op.Operands[i], callee.Inputs[i]); Load(op.Operands[i]); }
+                            for (int i = 0; i < op.Operands.Length; i++) Expect(op.Operands[i], callee.Inputs[i]);
                             if (op.Results.Length != 0) Expect(op.Results[0].Id, callee.Output);
-                            Ins(0x28, callee.Method); break;
+                            if (classStorage.TryLayout(callee, op, definitions, bindings, out int allocator)) {
+                                for (int i = 0; i < 6; i++) Load(op.Operands[i]);
+                                classStorage.LoadAllocator(f.Method, allocator, f.NextLabel++);
+                                Ins(0x28, classStorage.CreateMethod);
+                            } else {
+                                foreach (int operand in op.Operands) Load(operand);
+                                Ins(0x28, callee.Method);
+                            }
+                            break;
                         }
                         case "tsnet.make_function":
                         {
@@ -600,10 +613,10 @@ internal static class MlirAssemblyEmitter
         void Text(string text) { byte[] bytes = Utf8.GetBytes(text); writer.Write(bytes.Length); writer.Write(bytes); }
         int Command(int code) { int id = next++; writer.Write(code); writer.Write(id); return id; }
         public int Ref(string assembly, string ns, string name) { int id = Command(1); Text(assembly); Text(ns); Text(name); return id; }
-        public int DefineType(string name, int parent) { int id = Command(2); writer.Write(0x181); Text(name); writer.Write(parent); return id; }
-        public int Field(int owner, int type, string name)
+        public int DefineType(string name, int parent, int flags = 0x181) { int id = Command(2); writer.Write(flags); Text(name); writer.Write(parent); return id; }
+        public int Field(int owner, int type, string name, int flags = 0x11)
         {
-            int id = Command(4); writer.Write(owner); writer.Write(0x11); writer.Write(type); Text(name); return id;
+            int id = Command(4); writer.Write(owner); writer.Write(flags); writer.Write(type); Text(name); return id;
         }
         public int Method(int code, int owner, string name, int result, int[] args, int flags = 0x96)
         {
