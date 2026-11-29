@@ -77,4 +77,11 @@ public static partial class Js
         if (!cursor.ObjectPattern && !cursor.Finished) CloseIterationAt(cursor.Source, cursor.Position, false);
         return Undefined;
     }
+    public static void CloseDestructuringState(object state, bool suppressError)
+    {
+        var cursor = (DestructuringState)state;
+        if (cursor.ObjectPattern || cursor.Finished) return;
+        cursor.Finished = true;
+        CloseIterationAt(cursor.Source, cursor.Position, suppressError);
+    }
 }

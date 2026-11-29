@@ -17,7 +17,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
     readonly StringBuilder module = new();
     internal string Lower()
     {
-        if (!generalStrings && captures.Scopes.Values.SelectMany(s => s.Values).Any(n => get_type(n.type, compiler).kind == TypeKind.String))
+        if (!generalStrings && captures.Scopes.Values.SelectMany(s => s.Values).Any(n => get_type(n.Storage.type, compiler).kind == TypeKind.String))
             throw new MlirStringRepresentationException("Captured string bindings need general value storage");
         if (captures.Enabled) adapters.UnionWith(captures.RootFunctions.Keys);
         for (int id = 1; id <= compiler.node_store.count(); id++)
@@ -41,7 +41,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             functions.Add(f.symbol, f);
             foreach (var p in Parameters(f))
             {
-                if (!SupportedType(p.type) || p.right != 0 || p.fourth != 0 || p.children != 0)
+                if (!SupportedType(p.type) || p.right != 0 && get_node(p.right, compiler).kind != NodeKind.Destructure || p.fourth != 0 || p.children != 0)
                     throw Error(p, "Unsupported parameter type or binding pattern");
                 if (p.third != 0 && (get_node(p.third, compiler).kind != NodeKind.Array || Op(get_node(p.third, compiler)) != "rest" || p.next != 0 || p.left != 0))
                     throw Error(p, "Unsupported rest parameter form");
@@ -77,6 +77,11 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_iteration_next(%state: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_iteration_value(%state: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_iteration_close(%state: !tsnet.value, %throwing: i1)");
+        module.AppendLine("  func.func private @__tsnet_destructure_start(%source: !tsnet.value, %object: i1) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_destructure_read(%state: !tsnet.value, %key: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_destructure_skip(%state: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_destructure_rest(%state: !tsnet.value, %target: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_destructure_close(%state: !tsnet.value, %throwing: i1)");
         module.AppendLine("  func.func private @__tsnet_define_private(%class: !tsnet.value, %name: !tsnet.string, %kind: i32, %function: !tsnet.value, %existing: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_initialize_private(%receiver: !tsnet.value, %member: !tsnet.value, %value: !tsnet.value, %mode: i32, %name: i1)");
         module.AppendLine("  func.func private @__tsnet_private_get(%receiver: !tsnet.value, %member: !tsnet.value) -> !tsnet.value");
@@ -235,6 +240,11 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_iteration_next"] = new("Tsnet.Runtime", "", "Js", "NextAsyncIteration"),
             ["__tsnet_iteration_value"] = new("Tsnet.Runtime", "", "Js", "AsyncIterationValue"),
             ["__tsnet_iteration_close"] = new("Tsnet.Runtime", "", "Js", "CloseIterationState"),
+            ["__tsnet_destructure_start"] = new("Tsnet.Runtime", "", "Js", "BeginDestructuring"),
+            ["__tsnet_destructure_read"] = new("Tsnet.Runtime", "", "Js", "ReadDestructuring"),
+            ["__tsnet_destructure_skip"] = new("Tsnet.Runtime", "", "Js", "SkipDestructuring"),
+            ["__tsnet_destructure_rest"] = new("Tsnet.Runtime", "", "Js", "RestDestructuring"),
+            ["__tsnet_destructure_close"] = new("Tsnet.Runtime", "", "Js", "CloseDestructuringState"),
             ["__tsnet_define_private"] = new("Tsnet.Runtime", "", "Js", "DefinePrivateMember"),
             ["__tsnet_initialize_private"] = new("Tsnet.Runtime", "", "Js", "InitializePrivateMember"),
             ["__tsnet_private_get"] = new("Tsnet.Runtime", "", "Js", "PrivateGet"),
@@ -366,15 +376,16 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         Node N(int id) => get_node(id, C);
         int FunctionId => function is {} fn ? get_symbol(fn.symbol, C).function : 0;
         bool Captured(int symbol) => owner.captures.Captured.Contains(symbol);
-        Node Binding(int symbol) => slots.TryGetValue(symbol, out var node) ? node : owner.captures.Bindings[symbol];
+        Node Binding(int symbol) => slots.TryGetValue(symbol, out var node) ? node : owner.captures.Bindings[symbol].Storage;
         Value Environment() => environmentSlot == null ? environment : Instruction($"memref.load {environmentSlot}[%zero_index] : memref<1x!tsnet.value>", "!tsnet.value");
         bool EnterScope(int scope, Value? parent = null, Value? parameterFrame = null)
         {
             if (!owner.captures.Enabled || !owner.captures.Scopes.TryGetValue(scope, out var bindings)) return false;
             environment = Call("__tsnet_frame_create", "!tsnet.value", parent ?? Environment()); environmentSlot = null;
-            foreach (var binding in bindings.Values)
+            foreach (var descriptor in bindings.Values)
             {
-                bool initialized = IsVar(binding);
+                var binding = descriptor.Storage;
+                bool initialized = descriptor.IsVar;
                 var value = initialized && parameterFrame != null && parameterSymbols.Contains(binding.symbol)
                     ? Call("__tsnet_frame_read", "!tsnet.value", parameterFrame.Value, Integer(binding.symbol)) : Undefined();
                 Effect("__tsnet_frame_declare", environment, Integer(binding.symbol), value, Boolean(initialized), Boolean(binding.constant));
@@ -814,9 +825,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         bool IsVar(Node node) => node.fourth != 0 && N(node.fourth).kind == NodeKind.String && owner.Op(N(node.fourth)) == "var";
         bool MissingInitializer(Node node) => node.left != 0 && N(node.left).kind == NodeKind.Undefined &&
             N(node.left).constant && N(node.left).left == 0 && owner.Op(N(node.left)) == "undefined";
-        void Slot(Node node)
+        void Slot(Node node, bool? isVar = null)
         {
-            bool variable = IsVar(node);
+            bool variable = isVar ?? IsVar(node);
             if (node.symbol == 0 || !owner.SupportedType(node.type) || node.right != 0 || node.third != 0 ||
                 node.fourth != 0 && !variable || node.children != 0 || variable && node.constant)
                 throw Error(node, "Unsupported binding type, marker or binding pattern");
@@ -895,6 +906,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             {
                 case NodeKind.Block: for (int child = n.children; child != 0; child = N(child).next) Collect(child); break;
                 case NodeKind.Variable: Slot(n); break;
+                case NodeKind.Destructure: CollectPattern(id); break;
                 case NodeKind.If: Collect(n.right); Collect(n.third); break;
                 case NodeKind.Try: Collect(n.left); Collect(n.right); Collect(n.third); break;
                 case NodeKind.Label: Collect(n.left); break;
@@ -902,7 +914,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     if (owner.captures.Scopes.ContainsKey(id)) frameSlots.Add(id);
                     Collect(n.left); Collect(n.fourth); break;
                 case NodeKind.ForOf: case NodeKind.ForIn:
-                    if (N(n.left).kind is NodeKind.Block or NodeKind.Variable) Collect(n.left);
+                    if (N(n.left).kind is NodeKind.Block or NodeKind.Variable or NodeKind.Destructure) Collect(n.left);
                     Collect(n.fourth); break;
                 case NodeKind.While: case NodeKind.Do: Collect(n.right); break;
                 case NodeKind.Switch:
@@ -917,6 +929,24 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 default: throw Error(n, "Unsupported statement " + n.kind);
             }
         }
+        void CollectPattern(int id)
+        {
+            var pattern = N(id);
+            if (pattern.kind != NodeKind.Destructure) throw Error(pattern, "Expected binding pattern");
+            for (int child = pattern.children; child != 0; child = N(child).next)
+            {
+                var binding = N(child);
+                if (binding.kind == NodeKind.Undefined) continue;
+                if (binding.kind != NodeKind.Binding) throw Error(binding, "Expected destructuring binding");
+                if (binding.symbol != 0)
+                {
+                    var descriptor = owner.captures.Declarations[child];
+                    if (descriptor.IsParameter) parameterSymbols.Add(binding.symbol);
+                    Slot(descriptor.Storage, descriptor.IsVar);
+                }
+                if (binding.right != 0) CollectPattern(binding.right);
+            }
+        }
         public void Emit()
         {
             if (function is {} f)
@@ -925,8 +955,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 foreach (var p in owner.Parameters(f))
                 {
                     parameterSymbols.Add(p.symbol);
-                    var slot = p; slot.constant = false; slot.third = 0;
+                    var slot = p; slot.constant = false; slot.third = slot.right = 0;
                     Slot(slot);
+                    if (p.right != 0) CollectPattern(p.right);
                 }
                 Collect(f.left);
                 owner.module.Append("  func.func @").Append(owner.FunctionName(f)).Append('(')
@@ -966,6 +997,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         argument = Merge(missing, () => Expression(p.left), () => argument with { Defined = null }, p);
                     }
                     Store(p.symbol, argument, initialize: true); initialized.Add(p.symbol);
+                    if (p.right != 0) BindingPattern(p.right, Convert(argument, "!tsnet.value", p));
                 }
                 if (owner.captures.Enabled) EnterScope(-FunctionId, parameterFrame: Environment());
                 InitializeVars();
@@ -1128,6 +1160,89 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             foreach (var exit in scope.Exits)
                 Dispatch(exit.Key, () => AbruptJump(exit.Value.Target, exit.Value.Continue, node));
         }
+        void BindingPattern(int id, Value source)
+        {
+            var pattern = N(id);
+            if (pattern.kind != NodeKind.Destructure) throw Error(pattern, "Expected destructuring pattern");
+            var state = Call("__tsnet_destructure_start", "!tsnet.value", source, Boolean(pattern.constant));
+            void Bind()
+            {
+                for (int child = pattern.children; child != 0; child = N(child).next)
+                {
+                    var binding = N(child);
+                    if (binding.kind == NodeKind.Undefined)
+                    {
+                        if (pattern.constant) throw Error(binding, "Object patterns cannot contain elisions");
+                        Call("__tsnet_destructure_skip", "!tsnet.value", state); continue;
+                    }
+                    if (binding.kind != NodeKind.Binding) throw Error(binding, "Expected destructuring element");
+                    bool assignment = owner.Text(binding.name) == "$assignment";
+                    var key = pattern.constant && !binding.constant
+                        ? Convert(Call("__tsnet_property_key", "!tsnet.string", Convert(Expression(binding.third), "!tsnet.value", binding)), "!tsnet.value", binding)
+                        : Undefined();
+                    Node? target = null; Reference? reference = null;
+                    if (assignment && binding.fourth != 0)
+                    {
+                        var store = N(binding.fourth);
+                        if (store.kind != NodeKind.Assign || owner.Op(store) != "=") throw Error(binding, "Unsupported assignment binding marker");
+                        target = N(store.left);
+                        if (target.Value.kind is NodeKind.Property or NodeKind.Index) reference = PropertyReference(target.Value);
+                        else if (target.Value.kind != NodeKind.Name) throw Error(binding, "Unsupported destructuring assignment target");
+                    }
+                    var value = binding.constant
+                        ? Call("__tsnet_destructure_rest", "!tsnet.value", state, Call(pattern.constant ? "__tsnet_object" : "__tsnet_array", "!tsnet.value"))
+                        : Call("__tsnet_destructure_read", "!tsnet.value", state, key);
+                    if (binding.left != 0)
+                    {
+                        value = Merge(Call("__tsnet_is_undefined", "i1", value), () =>
+                        {
+                            var initial = Convert(Expression(binding.left), "!tsnet.value", binding);
+                            int symbol = binding.symbol != 0 ? binding.symbol : target is { kind: NodeKind.Name } named ? named.symbol : 0;
+                            var expression = N(binding.left);
+                            if (symbol != 0 && expression.kind == NodeKind.FunctionValue && owner.Text(get_symbol(expression.symbol, C).name).Length == 0)
+                                initial = Call("__tsnet_name_function", "!tsnet.value", initial, Literal(get_symbol(symbol, C).name));
+                            return initial;
+                        }, () => value, binding);
+                    }
+                    if (binding.right != 0) BindingPattern(binding.right, value);
+                    else if (target is {} assigned)
+                    {
+                        if (reference is {} captured) PropertyStore(captured, Convert(value, owner.StorageType(assigned), assigned), assigned);
+                        else
+                        {
+                            Ready(assigned);
+                            if (Binding(assigned.symbol).constant && !parameterSymbols.Contains(assigned.symbol)) throw Error(binding, "Cannot write a constant binding");
+                            Store(assigned.symbol, value);
+                        }
+                    }
+                    else if (binding.fourth != 0)
+                        PropertyStore(PropertyReference(N(binding.fourth)), value, binding);
+                    else
+                    {
+                        var declaration = owner.captures.Declarations[child];
+                        Store(binding.symbol, value, initialize: !declaration.IsVar); initialized.Add(binding.symbol);
+                    }
+                }
+            }
+            if (pattern.constant) Bind();
+            else
+            {
+                var scope = new ProtectedScope(loops.Keys);
+                var completion = ProtectedRegion(Bind, scope);
+                Effect("__tsnet_destructure_close", state, CompletionIs(completion, -1));
+                DispatchCompletion(completion, scope, pattern);
+                void MarkInitialized(int patternId)
+                {
+                    for (int child = N(patternId).children; child != 0; child = N(child).next)
+                    {
+                        var binding = N(child);
+                        if (binding.symbol != 0) initialized.Add(binding.symbol);
+                        if (binding.kind == NodeKind.Binding && binding.right != 0) MarkInitialized(binding.right);
+                    }
+                }
+                MarkInitialized(id);
+            }
+        }
         void IterationStatement(int id, Node node)
         {
             if (node.third != 0) throw Error(node, "Async iteration is not implemented");
@@ -1138,8 +1253,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 if (target.children == 0 || N(target.children).next != 0) throw Error(target, "Expected one iteration binding");
                 binding = target.children; target = N(binding);
             }
-            if (target.kind is not (NodeKind.Variable or NodeKind.Name or NodeKind.Property or NodeKind.Index))
-                throw Error(target, "Iteration destructuring is not implemented");
+            if (target.kind is not (NodeKind.Variable or NodeKind.Name or NodeKind.Property or NodeKind.Index or NodeKind.Destructure))
+                throw Error(target, "Unsupported iteration target");
             bool keys = node.kind == NodeKind.ForIn;
             var previous = (environment, environmentSlot, initialized);
             initialized = new(initialized);
@@ -1156,7 +1271,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 Mark(body);
                 if (lexical) { environment = Call("__tsnet_frame_clone", "!tsnet.value", headFrame); environmentSlot = null; }
                 var value = Call("__tsnet_iteration_value", "!tsnet.value", state);
-                if (target.kind is NodeKind.Variable or NodeKind.Name)
+                if (target.kind == NodeKind.Destructure) BindingPattern(binding, value);
+                else if (target.kind is NodeKind.Variable or NodeKind.Name)
                 {
                     Store(target.symbol, value, initialize: target.kind == NodeKind.Variable && !IsVar(target));
                     initialized.Add(target.symbol);
@@ -1619,6 +1735,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     TryStatement(n); break;
                 case NodeKind.ForOf: case NodeKind.ForIn:
                     IterationStatement(id, n); break;
+                case NodeKind.Destructure:
+                    BindingPattern(id, Convert(Expression(n.left), "!tsnet.value", n)); break;
                 case NodeKind.Label:
                 {
                     string done = Label(); loops.Add(id, (done, null));

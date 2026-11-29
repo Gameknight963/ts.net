@@ -1106,6 +1106,10 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row.left = b.lower(n.Initializer())
 		if ast.GetCombinedNodeFlags(n)&ast.NodeFlagsBlockScoped == 0 {
 			row.name = b.text("var")
+		} else if ast.GetCombinedNodeFlags(n)&ast.NodeFlagsConst != 0 {
+			row.name = b.text("const")
+		} else {
+			row.name = b.text("let")
 		}
 		if n.Name().Kind == ast.KindIdentifier {
 			row.symbol = b.symbol(n.Name())

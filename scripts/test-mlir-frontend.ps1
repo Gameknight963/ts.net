@@ -14,7 +14,7 @@ try {
     Copy-Item -LiteralPath $native -Destination compiler/bin/Release/net10.0/tsnet_mlir.dll -Force
     $destination=Join-Path $root 'artifacts/mlir-native/frontend'
     [IO.Directory]::CreateDirectory($destination) | Out-Null
-    foreach($fixture in @('mlir-numeric','mlir-numeric-edge','mlir-strings','mlir-number-operators','mlir-values','mlir-value-operators','mlir-nullable-numbers','mlir-switch','mlir-optional-primitives','mlir-arrays','mlir-string-fallback','mlir-string-proof-fallback','mlir-parameters','mlir-parameter-strings','mlir-parameter-boundaries','mlir-objects','mlir-builtins','mlir-runtime-jobs','mlir-builtin-writes','mlir-builtin-constructor-writes','mlir-generics-assertions','mlir-generic-strings','mlir-assertion-boundaries','mlir-var','mlir-var-strings','mlir-enums','mlir-function-values','mlir-function-strings','mlir-closures','mlir-globals','mlir-arrow-captures','mlir-captured-strings','mlir-closure-boundaries','mlir-namespaces','mlir-receivers','mlir-function-constructors','mlir-direct-arguments','mlir-classes','mlir-class-order','mlir-class-descriptors','mlir-class-boundaries','mlir-any-conversions','mlir-any-boundaries','mlir-private','mlir-auto-accessors','mlir-private-boundaries','mlir-exceptions','mlir-exception-scalars','mlir-iteration','mlir-iterator-close','mlir-iteration-numbers')) {
+    foreach($fixture in @('mlir-numeric','mlir-numeric-edge','mlir-strings','mlir-number-operators','mlir-values','mlir-value-operators','mlir-nullable-numbers','mlir-switch','mlir-optional-primitives','mlir-arrays','mlir-string-fallback','mlir-string-proof-fallback','mlir-parameters','mlir-parameter-strings','mlir-parameter-boundaries','mlir-objects','mlir-builtins','mlir-runtime-jobs','mlir-builtin-writes','mlir-builtin-constructor-writes','mlir-generics-assertions','mlir-generic-strings','mlir-assertion-boundaries','mlir-var','mlir-var-strings','mlir-enums','mlir-function-values','mlir-function-strings','mlir-closures','mlir-globals','mlir-arrow-captures','mlir-captured-strings','mlir-closure-boundaries','mlir-namespaces','mlir-receivers','mlir-function-constructors','mlir-direct-arguments','mlir-classes','mlir-class-order','mlir-class-descriptors','mlir-class-boundaries','mlir-any-conversions','mlir-any-boundaries','mlir-private','mlir-auto-accessors','mlir-private-boundaries','mlir-exceptions','mlir-exception-scalars','mlir-iteration','mlir-iterator-close','mlir-iteration-numbers','mlir-destructuring','mlir-destructuring-parameters','mlir-destructuring-order')) {
         $directory=Join-Path $destination $fixture
         [IO.Directory]::CreateDirectory($directory) | Out-Null
         tsc.cmd "tests/$fixture.ts" --strict --target ES2022 --module commonjs --outDir "$directory/node"
@@ -81,7 +81,7 @@ try {
         $actual | Set-Content "$directory/output.txt" -Encoding UTF8
         Write-Host "PASS $fixture assignment-mode vs Node"
     }
-    foreach($fixture in @('mlir-exceptions','mlir-exception-scalars','mlir-iteration','mlir-iterator-close','mlir-iteration-numbers')) {
+    foreach($fixture in @('mlir-exceptions','mlir-exception-scalars','mlir-iteration','mlir-iterator-close','mlir-iteration-numbers','mlir-destructuring','mlir-destructuring-parameters','mlir-destructuring-order')) {
         $unoptimized=Join-Path $destination "$fixture-unoptimized"
         [IO.Directory]::CreateDirectory($unoptimized) | Out-Null
         dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --mlir-pipeline 'builtin.module()' --emit-mlir "$unoptimized/input.mlir" "tests/$fixture.ts" "$unoptimized/App.dll"
@@ -107,7 +107,6 @@ try {
         ambient='declare function f(x:number):number; console.log(f(1));'
         ambient_value='declare function f():unknown; console.log(f());'
         async='async function f():Promise<number>{return 1;} f();'
-        iteration_destructure='for(const [a,b] of [[1,2]]) console.log(a,b);'
         self_default='function f(value:any=value):any{return value;} console.log(f());'
         later_default='function f(a=b,b=1):number{return a+b;} console.log(f());'
     }
