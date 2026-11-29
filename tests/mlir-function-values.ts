@@ -1,0 +1,26 @@
+export {};
+const square = (value: number): number => value * value;
+console.log([1, 2, 3].map(square).join(","));
+console.log([1, 2, 3].filter(value => value > 1).join(","));
+console.log([1, 2, 3].reduce((sum, value) => sum + value, 0));
+console.log([2, 4].map((value, index, source) => value + index + source.length).join(","));
+const withDefault = (value = 7): number => value;
+console.log(withDefault(), withDefault(undefined), withDefault(0));
+const rest = (...values: number[]): number[] => values;
+const a = rest(1, 2), b = rest(3);
+a.push(4);
+console.log(a.join(","), b.join(","), rest().length, a !== b);
+const optional = (value?: number): number | undefined => value;
+console.log(typeof optional(), optional(3));
+const ordinary = function (value: number): number { return value + 1; };
+console.log(ordinary(2), ordinary.call(null, 3), ordinary.apply(null, [4]), ordinary.bind(null, 5)());
+console.log(square.name, square.length, withDefault.length, rest.length, optional.length);
+console.log(square.toString().includes("=>"), ordinary.toString().includes("function"));
+console.log(Object.hasOwn(ordinary, "prototype"), Object.hasOwn(square, "prototype"));
+function make(): () => number { return () => 1; }
+const first = make(), second = make();
+console.log(first === first, first !== second, first(), second());
+const object = { method(value: number): number { return value + 3; }, arrow: (value: number): number => value + 4 };
+console.log(object.method(2), object.arrow(2), Object.hasOwn(object.method, "prototype"));
+[8, 9].forEach(value => console.log(value));
+Promise.resolve(6).then(value => value + 1).then(console.log);

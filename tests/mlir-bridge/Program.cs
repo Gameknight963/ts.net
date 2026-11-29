@@ -130,3 +130,4 @@ OptionalPrimitives.Check();
 IntegerComparisons.Check();
 StringQueries.Check();
 RuntimeEntryChecks.Check();
+FunctionValues.Check();

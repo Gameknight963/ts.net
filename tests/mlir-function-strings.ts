@@ -1,0 +1,15 @@
+export {};
+const upper = (value: string): string => value.toUpperCase();
+console.log(["hello", "world"].map(upper).join(","));
+const identity = (value: string): string => value;
+const unchecked: any = identity;
+console.log(typeof unchecked());
+const defaultValue = (value = "default"): string => value;
+console.log(defaultValue(), defaultValue("supplied"), defaultValue.length);
+const optional = (value?: string): string | undefined => value;
+console.log(typeof optional(), optional("ok"), optional.length);
+const rest = (...values: string[]): string => values.join("|");
+console.log(rest("a", "b"), rest(), rest.length);
+const literal = (): string => "text";
+console.log(literal(), literal.length);
+console.log(identity.name, identity.toString().includes("=>"));

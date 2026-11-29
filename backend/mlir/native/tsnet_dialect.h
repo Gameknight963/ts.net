@@ -7,6 +7,19 @@
 #include "mlir/Interfaces/MemorySlotInterfaces.h"
 
 namespace tsnet {
+// Creating a function allocates a fresh, observable identity. Keep unknown
+// effects and do not implement folding or speculation for this operation.
+class MakeFunctionOp : public mlir::Op<MakeFunctionOp, mlir::OpTrait::OneOperand,
+    mlir::OpTrait::OneResult, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(MakeFunctionOp)
+    static llvm::StringRef getOperationName() { return "tsnet.make_function"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() {
+        static const llvm::StringRef names[] = {"callee", "length", "name", "ordinary", "source"}; return names;
+    }
+    mlir::LogicalResult verify();
+};
 class ValueType : public mlir::Type::TypeBase<ValueType, mlir::Type,
     mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
 public:

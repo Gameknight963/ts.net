@@ -12,9 +12,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
     Compiler Source => compiler;
     bool GeneralStrings => generalStrings;
     readonly Dictionary<int, Node> functions = [];
+    readonly HashSet<int> adapters = [];
     readonly StringBuilder module = new();
     internal string Lower()
     {
+        for (int id = 1; id <= compiler.node_store.count(); id++)
+            if (get_node(id, compiler).kind == NodeKind.FunctionValue) adapters.Add(get_node(id, compiler).symbol);
         for (int id = compiler.functions; id != 0; id = get_node(id, compiler).next)
         {
             Node f = get_node(id, compiler);
@@ -74,6 +77,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_nullish(%value: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_is_undefined(%value: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_call_rest(%arguments: !tsnet.value, %start: i32, %numeric: i1) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_function_argument(%arguments: !tsnet.value, %index: i32) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_function_rest(%arguments: !tsnet.value, %index: i32) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_add(%left: !tsnet.value, %right: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_numeric_binary(%left: !tsnet.value, %right: !tsnet.value, %op: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_equal(%left: !tsnet.value, %right: !tsnet.value) -> i1");
@@ -94,6 +99,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_boolean_text(%value: i1) -> !tsnet.string");
         foreach (var f in functions.Values) new Body(this, f).Emit();
         new Body(this, null).Emit();
+        foreach (int symbol in adapters) new Body(this, functions[symbol]).EmitAdapter();
         module.AppendLine("}");
         return module.ToString();
     }
@@ -189,6 +195,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_nullish"] = new("Tsnet.Runtime", "", "Js", "IsNullish"),
             ["__tsnet_is_undefined"] = new("Tsnet.Runtime", "", "Js", "IsUndefined"),
             ["__tsnet_call_rest"] = new("Tsnet.Runtime", "", "Js", "CallRest"),
+            ["__tsnet_function_argument"] = new("Tsnet.Runtime", "", "Js", "MlirArgument"),
+            ["__tsnet_function_rest"] = new("Tsnet.Runtime", "", "Js", "MlirRest"),
             ["__tsnet_add"] = new("Tsnet.Runtime", "", "Js", "Add"),
             ["__tsnet_numeric_binary"] = new("Tsnet.Runtime", "", "Js", "NumericBinary"),
             ["__tsnet_equal"] = new("Tsnet.Runtime", "", "Js", "Equal"),
@@ -607,6 +615,42 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 Store(symbol, Undefined()); initialized.Add(symbol);
             }
         }
+        internal void EmitAdapter()
+        {
+            var fn = function.Value;
+            owner.module.Append("  func.func private @").Append(owner.FunctionName(fn)).AppendLine("_adapter(%environment: !tsnet.value, %receiver: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value {");
+            var args = new List<Value>();
+            int index = 0;
+            foreach (var p in owner.Parameters(fn))
+            {
+                var value = Call(p.third != 0 ? "__tsnet_function_rest" : "__tsnet_function_argument", "!tsnet.value", new("%arguments", "!tsnet.value"), Integer(index++));
+                string type = owner.ParameterType(p);
+                if (type == "!tsnet.string")
+                {
+                    value = Unpack(Call("__tsnet_checked_string", "!tsnet.optional_string", value));
+                    value = ProveString(value, Defined(value));
+                }
+                else if (type != "!tsnet.value") value = Call("__tsnet_checked_" + ScalarTag(type), type, value);
+                args.Add(value);
+            }
+            string resultType = owner.AbiType(fn);
+            var result = Instruction($"func.call @{owner.FunctionName(fn)}({string.Join(", ", args.Select(v => v.Name))}) : ({string.Join(", ", args.Select(v => v.Type))}) -> {resultType}", resultType);
+            if (resultType != "!tsnet.value")
+                result = Call(resultType == "!tsnet.number" ? "__tsnet_box_nullable" : "__tsnet_box_optional_" + ScalarTag(resultType), "!tsnet.value", result);
+            Line($"return {result.Name} : !tsnet.value");
+            owner.module.AppendLine("  }");
+        }
+        Value FunctionValue(Node node)
+        {
+            if (!owner.functions.TryGetValue(node.symbol, out var fn) || node.left != get_symbol(node.symbol, C).function ||
+                node.right != 0 || node.third != 0 || node.fourth != 0 || node.children != 0 || node.constant)
+                throw Error(node, "Unsupported function value form");
+            int length = 0;
+            foreach (var p in owner.Parameters(fn)) { if (p.left != 0 || p.third != 0) break; length++; }
+            string source = C.function_sources.TryGetValue(node.left, out int text) ? owner.LiteralBytes(text) : "";
+            var environment = Undefined();
+            return Instruction($"\"tsnet.make_function\"({environment.Name}) {{callee = @{owner.FunctionName(fn)}_adapter, name = \"{owner.LiteralBytes(fn.name)}\", length = {length} : i32, source = \"{source}\", ordinary = {(fn.third != 0 ? "true" : "false")}}} : (!tsnet.value) -> !tsnet.value", "!tsnet.value");
+        }
         void Collect(int id)
         {
             if (id == 0) return;
@@ -821,6 +865,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 }
                 case NodeKind.Boolean: return Boolean(owner.Op(n) == "true");
                 case NodeKind.Name: return Read(n);
+                case NodeKind.FunctionValue: return FunctionValue(n);
                 case NodeKind.Assert: return Assertion(n);
                 case NodeKind.BuiltinNamespace: return Builtin(n);
                 case NodeKind.BuiltinError: return Call("__tsnet_error_constructor", "!tsnet.value", Text(owner.Op(n)));

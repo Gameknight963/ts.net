@@ -430,6 +430,28 @@ internal static class MlirAssemblyEmitter
                             if (op.Results.Length != 0) Expect(op.Results[0].Id, callee.Output);
                             Ins(0x28, callee.Method); break;
                         }
+                        case "tsnet.make_function":
+                        {
+                            Arity(1, 1); Expect(op.Operands[0], new(Kind.Value)); Expect(op.Results[0].Id, new(Kind.Value));
+                            var symbol = Take("callee");
+                            if (symbol.Kind != "symbol" || !byName.TryGetValue(Text(symbol.Hex), out var target) ||
+                                target.Source.Blocks.IsEmpty || target.Inputs.Length != 3 ||
+                                target.Inputs.Any(t => t.Kind != Kind.Value) || target.Output.Kind != Kind.Value)
+                                throw Unsupported("Invalid callable adapter");
+                            var name = Take("name"); var source = Take("source"); var length = Take("length"); var ordinary = Take("ordinary");
+                            if (name.Kind != "string" || source.Kind != "string" || length.Kind != "integer" || length.Width != 32 ||
+                                Bits(length) > int.MaxValue || ordinary.Kind != "integer" || ordinary.Width != 1 || Bits(ordinary) > 1)
+                                throw Unsupported("Invalid callable metadata");
+                            int bodyType = plan.Ref("Tsnet.Runtime", "", "MlirFunctionBody");
+                            int constructor = plan.Method(6, bodyType, ".ctor", -1, [-5, -9], flags: 1);
+                            int js = plan.Ref("Tsnet.Runtime", "", "Js");
+                            int create = plan.Method(6, js, "MlirFunction", -5, [bodyType, -5, -4, -6, -4, -2]);
+                            Ins(0x14); Ins(0xfe06, target.Method); Ins(0x73, constructor); Load(op.Operands[0]);
+                            plan.StringBytes(f.Method, Convert.FromHexString(name.Hex ?? throw Unsupported("Missing callable name")));
+                            Ins(0x20, (int)Bits(length));
+                            plan.StringBytes(f.Method, Convert.FromHexString(source.Hex ?? throw Unsupported("Missing callable source")));
+                            Ins(0x20, (int)Bits(ordinary)); Ins(0x28, create); break;
+                        }
                         case "cf.br": Arity(op.Successors[0].Arguments.Length, 0, 1); Edge(op.Successors[0]); break;
                         case "cf.cond_br":
                         {
