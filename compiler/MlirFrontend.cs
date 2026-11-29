@@ -623,6 +623,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 "__decoratorRun" or "__decoratorInit" or "__decoratorAfter" or "__decoratorDone" or
                 "__legacyParam" or "__legacyClass" or "__legacyMember")
                 return Call("__tsnet_builtin", "!tsnet.value", Text(name));
+            if (name is "__templateObject" or "__templateText")
+                return Call("__tsnet_builtin", "!tsnet.value", Text(name));
             if (name is not ("Object" or "Array" or "Number" or "Boolean" or "String" or
                 "Math" or "JSON" or "Reflect" or "Date" or "RegExp" or "Map" or "Set" or "WeakMap" or "WeakSet" or "Symbol" or "BigInt" or
                 "Promise" or "DisposableStack" or "AsyncDisposableStack" or "queueMicrotask" or "setTimeout" or "setInterval" or "clearTimeout" or "clearInterval" or

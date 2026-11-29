@@ -10,11 +10,15 @@ try {
     }
     Copy-Item -LiteralPath $native -Destination compiler/bin/Release/net10.0/tsnet_mlir.dll -Force
     $destination=Join-Path $root 'artifacts/mlir-native/frontend'
-    foreach($fixture in @('mlir-modules','modules','default-modules','module-this','module-namespace-order','module-namespace-definition','closure-module-access','dynamic-import','dynamic-import-bindings','import-meta','top-level-await','top-level-await-cycle','top-level-await-siblings','top-level-await-errors','top-level-await-var','csharp-backend-module-await','await-class-definitions','await-class-context','decorators-modules','using-modules','await-using-modules','disposable-stack-modules')) {
+    foreach($fixture in @('mlir-modules','modules','default-modules','module-this','module-namespace-order','module-namespace-definition','closure-module-access','dynamic-import','dynamic-import-bindings','import-meta','top-level-await','top-level-await-cycle','top-level-await-siblings','top-level-await-errors','top-level-await-var','csharp-backend-module-await','await-class-definitions','await-class-context','decorators-modules','tagged-templates-modules','json-modules','using-modules','await-using-modules','disposable-stack-modules')) {
         if($Cases -and $fixture -notin $Cases){continue}
         $directory=Join-Path $destination $fixture
         [IO.Directory]::CreateDirectory($directory) | Out-Null
-        tsc.cmd "tests/$fixture.ts" --strict --target ES2022 --module ES2022 --outDir "$directory/node"
+        if($fixture -eq 'json-modules') {
+            tsc.cmd "tests/$fixture.ts" --strict --target ES2022 --module ESNext --moduleResolution bundler --resolveJsonModule --esModuleInterop --outDir "$directory/node"
+        } else {
+            tsc.cmd "tests/$fixture.ts" --strict --target ES2022 --module ES2022 --outDir "$directory/node"
+        }
         if($LASTEXITCODE){throw "Node module compilation failed: $fixture"}
         '{"type":"module"}' | Set-Content "$directory/node/package.json" -Encoding UTF8
         $expected=(& node "$directory/node/$fixture.js") -join "`n"
