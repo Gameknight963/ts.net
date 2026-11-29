@@ -43,6 +43,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_require_string(%payload: !tsnet.string, %defined: i1) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_array() -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_object() -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_initialize_enum(%value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_define_own(%target: !tsnet.value, %key: !tsnet.string, %value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_property_key(%key: !tsnet.value) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_object_spread(%target: !tsnet.value, %source: !tsnet.value)");
@@ -157,6 +158,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_require_string"] = new("Tsnet.Runtime", "", "Js", "MlirRequireString"),
             ["__tsnet_array"] = new("Tsnet.Runtime", "", "Js", "MlirArray"),
             ["__tsnet_object"] = new("Tsnet.Runtime", "", "Js", "MlirObject"),
+            ["__tsnet_initialize_enum"] = new("Tsnet.Runtime", "", "Js", "InitializeEnum"),
             ["__tsnet_define_own"] = new("Tsnet.Runtime", "", "Js", "MlirDefineOwn"),
             ["__tsnet_property_key"] = new("Tsnet.Runtime", "", "Js", "PropertyKey"),
             ["__tsnet_object_spread"] = new("Tsnet.Runtime", "", "Js", "ObjectSpread"),
@@ -239,6 +241,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
     sealed class Body(MlirFrontend owner, Node? function)
     {
         readonly Dictionary<int, Node> slots = [];
+        readonly HashSet<int> parameterSymbols = [];
+        readonly HashSet<int> hoistedVars = [];
         HashSet<int> initialized = [];
         readonly Dictionary<int, (string Break, string Continue)> loops = [];
         readonly HashSet<int> breakEdges = [];
@@ -356,9 +360,22 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         }
         Value ObjectLiteral(Node node)
         {
-            if (owner.Op(node) != "{" || node.constant || node.left != 0 || node.third != 0 || node.fourth != 0 ||
+            if (owner.Op(node) != "{" || node.left != 0 || node.third != 0 || node.fourth != 0 ||
                 node.right != 0 && (N(node.right).kind != NodeKind.Undefined || owner.Op(N(node.right)) != "object literal type"))
                 throw Error(node, "Unsupported object, enum or namespace form");
+            if (node.constant)
+            {
+                if (node.children == 0) throw Error(node, "Missing enum initializer marker");
+                var spread = N(node.children);
+                if (spread.kind != NodeKind.Spread || spread.next != 0 || spread.left == 0 ||
+                    spread.right != 0 || spread.third != 0 || spread.fourth != 0 || spread.children != 0 ||
+                    spread.constant)
+                    throw Error(node, "Unsupported enum initializer marker");
+                var missing = N(spread.left);
+                if (missing.kind != NodeKind.Undefined || owner.Op(missing) != "undefined" ||
+                    missing.left != 0 || missing.right != 0 || missing.third != 0 || missing.fourth != 0 || missing.children != 0)
+                    throw Error(node, "Unsupported enum initializer marker");
+            }
             var result = Call("__tsnet_object", "!tsnet.value");
             for (int id = node.children; id != 0; id = N(id).next)
             {
@@ -382,6 +399,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 if (prototype) Effect("__tsnet_literal_prototype", result, value);
                 else Effect("__tsnet_define_own", result, key, value);
             }
+            if (node.constant) Effect("__tsnet_initialize_enum", result);
             return result;
         }
         Value PropertyWrite(Node node)
@@ -560,11 +578,34 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             owner.module.AppendLine("):");
             terminated = false; return result;
         }
+        bool IsVar(Node node) => node.fourth != 0 && N(node.fourth).kind == NodeKind.String && owner.Op(N(node.fourth)) == "var";
+        bool MissingInitializer(Node node) => node.left != 0 && N(node.left).kind == NodeKind.Undefined &&
+            N(node.left).constant && N(node.left).left == 0 && owner.Op(N(node.left)) == "undefined";
         void Slot(Node node)
         {
-            if (node.symbol == 0 || !owner.SupportedType(node.type) || node.right != 0 || node.third != 0 || node.fourth != 0 || node.children != 0)
-                throw Error(node, "Only let/const bindings without binding patterns are implemented; var is unsupported");
-            if (!slots.TryAdd(node.symbol, node)) throw Error(node, "Repeated binding declaration is unsupported");
+            bool variable = IsVar(node);
+            if (node.symbol == 0 || !owner.SupportedType(node.type) || node.right != 0 || node.third != 0 ||
+                node.fourth != 0 && !variable || node.children != 0 || variable && node.constant)
+                throw Error(node, "Unsupported binding type, marker or binding pattern");
+            if (slots.TryGetValue(node.symbol, out var existing))
+            {
+                if (!variable || !(hoistedVars.Contains(node.symbol) || parameterSymbols.Contains(node.symbol)) || existing.constant)
+                    throw Error(node, "Unsupported binding redeclaration");
+                string previous = owner.StorageType(existing), current = owner.StorageType(node);
+                if ((previous == "!tsnet.string" && current == "!tsnet.value") || (previous == "!tsnet.value" && current == "!tsnet.string"))
+                    throw new MlirStringRepresentationException("String var and parameter binding need one shared representation");
+                if (previous != current) throw Error(node, "Unsupported binding redeclaration storage");
+            }
+            else slots.Add(node.symbol, node);
+            if (variable) hoistedVars.Add(node.symbol);
+        }
+        void InitializeVars()
+        {
+            foreach (int symbol in hoistedVars)
+            {
+                if (parameterSymbols.Contains(symbol)) continue;
+                Store(symbol, Undefined()); initialized.Add(symbol);
+            }
         }
         void Collect(int id)
         {
@@ -595,6 +636,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 returnLabel = Label();
                 foreach (var p in owner.Parameters(f))
                 {
+                    parameterSymbols.Add(p.symbol);
                     var slot = p; slot.constant = false; slot.third = 0;
                     Slot(slot);
                 }
@@ -630,6 +672,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     }
                     Store(p.symbol, argument); initialized.Add(p.symbol);
                 }
+                InitializeVars();
                 Statement(fn.left);
                 if (!terminated)
                 {
@@ -648,6 +691,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             }
             else
             {
+                InitializeVars();
                 for (int id = C.statements; id != 0; id = N(id).next) Statement(id);
                 if (!terminated) { Line("return"); terminated = true; }
             }
@@ -1027,6 +1071,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     for (int child = n.children; child != 0; child = N(child).next) Statement(child);
                     break;
                 case NodeKind.Variable:
+                    if (IsVar(n) && MissingInitializer(n)) break;
                     var value = Expression(n.left); Store(n.symbol, value); initialized.Add(n.symbol); break;
                 case NodeKind.Expression: Expression(n.left); break;
                 case NodeKind.Return:
