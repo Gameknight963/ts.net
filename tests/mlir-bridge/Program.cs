@@ -1,5 +1,13 @@
 using Tsnet.Mlir;
 
+if (args.Length == 2 && args[0] == "--check-capture-boundaries")
+{
+    CaptureChecks.Boundaries(args[1]); return;
+}
+if (args.Length == 2 && args[0] == "--check-capture-roots")
+{
+    CaptureChecks.Roots(args[1]); return;
+}
 if (args.Length == 2 && args[0] == "--check-assertions")
 {
     AssertionChecks.Check(args[1]);
@@ -131,3 +139,4 @@ IntegerComparisons.Check();
 StringQueries.Check();
 RuntimeEntryChecks.Check();
 FunctionValues.Check();
+CaptureChecks.RuntimeCells();

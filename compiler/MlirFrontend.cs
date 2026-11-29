@@ -13,15 +13,19 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
     bool GeneralStrings => generalStrings;
     readonly Dictionary<int, Node> functions = [];
     readonly HashSet<int> adapters = [];
+    readonly MlirCapturePlan captures = MlirCapturePlan.Create(compiler);
     readonly StringBuilder module = new();
     internal string Lower()
     {
+        if (!generalStrings && captures.Scopes.Values.SelectMany(s => s.Values).Any(n => get_type(n.type, compiler).kind == TypeKind.String))
+            throw new MlirStringRepresentationException("Captured string bindings need general value storage");
+        if (captures.Enabled) adapters.UnionWith(captures.RootFunctions.Keys);
         for (int id = 1; id <= compiler.node_store.count(); id++)
             if (get_node(id, compiler).kind == NodeKind.FunctionValue) adapters.Add(get_node(id, compiler).symbol);
         for (int id = compiler.functions; id != 0; id = get_node(id, compiler).next)
         {
             Node f = get_node(id, compiler);
-            if (f.left == 0 || !SupportedType(f.type) || f.right != 0 || f.fourth != 0 || f.constant || f.internal_continuation)
+            if (f.left == 0 || !SupportedType(f.type) || f.right != 0 || f.fourth != 0 || f.internal_continuation || f.constant && f.third == 0)
                 throw Error(f, "Unsupported function form or value type");
             if (f.third != 0 && (get_node(f.third, compiler).kind != NodeKind.Undefined || Op(get_node(f.third, compiler)) != "function prototype"))
                 throw Error(f, "Unsupported function marker");
@@ -79,6 +83,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_call_rest(%arguments: !tsnet.value, %start: i32, %numeric: i1) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_function_argument(%arguments: !tsnet.value, %index: i32) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_function_rest(%arguments: !tsnet.value, %index: i32) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_frame_create(%parent: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_frame_root(%frame: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_frame_clone(%frame: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_frame_declare(%frame: !tsnet.value, %symbol: i32, %value: !tsnet.value, %initialized: i1, %constant: i1)");
+        module.AppendLine("  func.func private @__tsnet_frame_read(%frame: !tsnet.value, %symbol: i32) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_frame_write(%frame: !tsnet.value, %symbol: i32, %value: !tsnet.value, %initialize: i1)");
         module.AppendLine("  func.func private @__tsnet_add(%left: !tsnet.value, %right: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_numeric_binary(%left: !tsnet.value, %right: !tsnet.value, %op: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_equal(%left: !tsnet.value, %right: !tsnet.value) -> i1");
@@ -197,6 +207,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_call_rest"] = new("Tsnet.Runtime", "", "Js", "CallRest"),
             ["__tsnet_function_argument"] = new("Tsnet.Runtime", "", "Js", "MlirArgument"),
             ["__tsnet_function_rest"] = new("Tsnet.Runtime", "", "Js", "MlirRest"),
+            ["__tsnet_frame_create"] = new("Tsnet.Runtime", "", "Js", "MlirFrameCreate"),
+            ["__tsnet_frame_root"] = new("Tsnet.Runtime", "", "Js", "MlirFrameRoot"),
+            ["__tsnet_frame_clone"] = new("Tsnet.Runtime", "", "Js", "MlirFrameClone"),
+            ["__tsnet_frame_declare"] = new("Tsnet.Runtime", "", "Js", "MlirFrameDeclare"),
+            ["__tsnet_frame_read"] = new("Tsnet.Runtime", "", "Js", "MlirFrameRead"),
+            ["__tsnet_frame_write"] = new("Tsnet.Runtime", "", "Js", "MlirFrameWrite"),
             ["__tsnet_add"] = new("Tsnet.Runtime", "", "Js", "Add"),
             ["__tsnet_numeric_binary"] = new("Tsnet.Runtime", "", "Js", "NumericBinary"),
             ["__tsnet_equal"] = new("Tsnet.Runtime", "", "Js", "Equal"),
@@ -251,6 +267,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         readonly Dictionary<int, Node> slots = [];
         readonly HashSet<int> parameterSymbols = [];
         readonly HashSet<int> hoistedVars = [];
+        readonly HashSet<int> frameSlots = [];
+        Value environment;
+        string environmentSlot;
         HashSet<int> initialized = [];
         readonly Dictionary<int, (string Break, string Continue)> loops = [];
         readonly HashSet<int> breakEdges = [];
@@ -259,6 +278,23 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         string returnLabel;
         Compiler C => owner.Source;
         Node N(int id) => get_node(id, C);
+        int FunctionId => function is {} fn ? get_symbol(fn.symbol, C).function : 0;
+        bool Captured(int symbol) => owner.captures.Captured.Contains(symbol);
+        Node Binding(int symbol) => slots.TryGetValue(symbol, out var node) ? node : owner.captures.Bindings[symbol];
+        Value Environment() => environmentSlot == null ? environment : Instruction($"memref.load {environmentSlot}[%zero_index] : memref<1x!tsnet.value>", "!tsnet.value");
+        bool EnterScope(int scope, Value? parent = null, Value? parameterFrame = null)
+        {
+            if (!owner.captures.Enabled || !owner.captures.Scopes.TryGetValue(scope, out var bindings)) return false;
+            environment = Call("__tsnet_frame_create", "!tsnet.value", parent ?? Environment()); environmentSlot = null;
+            foreach (var binding in bindings.Values)
+            {
+                bool initialized = IsVar(binding);
+                var value = initialized && parameterFrame != null && parameterSymbols.Contains(binding.symbol)
+                    ? Call("__tsnet_frame_read", "!tsnet.value", parameterFrame.Value, Integer(binding.symbol)) : Undefined();
+                Effect("__tsnet_frame_declare", environment, Integer(binding.symbol), value, Boolean(initialized), Boolean(binding.constant));
+            }
+            return true;
+        }
         CompilationException Error(Node node, string text) => owner.Error(node, text);
         void Line(string text) => owner.module.Append("    ").AppendLine(text);
         string Label() => "bb" + nextBlock++;
@@ -611,8 +647,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         {
             foreach (int symbol in hoistedVars)
             {
-                if (parameterSymbols.Contains(symbol)) continue;
-                Store(symbol, Undefined()); initialized.Add(symbol);
+                if (parameterSymbols.Contains(symbol) || owner.captures.Enabled && owner.captures.RootFunctions.ContainsKey(symbol)) continue;
+                Store(symbol, Undefined(), initialize: true); initialized.Add(symbol);
             }
         }
         internal void EmitAdapter()
@@ -620,6 +656,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             var fn = function.Value;
             owner.module.Append("  func.func private @").Append(owner.FunctionName(fn)).AppendLine("_adapter(%environment: !tsnet.value, %receiver: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value {");
             var args = new List<Value>();
+            if (owner.captures.Enabled) args.Add(new("%environment", "!tsnet.value"));
             int index = 0;
             foreach (var p in owner.Parameters(fn))
             {
@@ -645,10 +682,13 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             if (!owner.functions.TryGetValue(node.symbol, out var fn) || node.left != get_symbol(node.symbol, C).function ||
                 node.right != 0 || node.third != 0 || node.fourth != 0 || node.children != 0 || node.constant)
                 throw Error(node, "Unsupported function value form");
+            return CreateFunction(fn, node.left, owner.captures.Enabled ? Environment() : Undefined());
+        }
+        Value CreateFunction(Node fn, int id, Value environment)
+        {
             int length = 0;
             foreach (var p in owner.Parameters(fn)) { if (p.left != 0 || p.third != 0) break; length++; }
-            string source = C.function_sources.TryGetValue(node.left, out int text) ? owner.LiteralBytes(text) : "";
-            var environment = Undefined();
+            string source = C.function_sources.TryGetValue(id, out int text) ? owner.LiteralBytes(text) : "";
             return Instruction($"\"tsnet.make_function\"({environment.Name}) {{callee = @{owner.FunctionName(fn)}_adapter, name = \"{owner.LiteralBytes(fn.name)}\", length = {length} : i32, source = \"{source}\", ordinary = {(fn.third != 0 ? "true" : "false")}}} : (!tsnet.value) -> !tsnet.value", "!tsnet.value");
         }
         void Collect(int id)
@@ -660,7 +700,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 case NodeKind.Block: for (int child = n.children; child != 0; child = N(child).next) Collect(child); break;
                 case NodeKind.Variable: Slot(n); break;
                 case NodeKind.If: Collect(n.right); Collect(n.third); break;
-                case NodeKind.For: Collect(n.left); Collect(n.fourth); break;
+                case NodeKind.For:
+                    if (owner.captures.Scopes.ContainsKey(id)) frameSlots.Add(id);
+                    Collect(n.left); Collect(n.fourth); break;
                 case NodeKind.While: case NodeKind.Do: Collect(n.right); break;
                 case NodeKind.Switch:
                     for (int clause = n.children; clause != 0; clause = N(clause).next)
@@ -686,7 +728,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 }
                 Collect(f.left);
                 owner.module.Append("  func.func @").Append(owner.FunctionName(f)).Append('(')
-                    .Append(string.Join(", ", owner.Parameters(f).Select(p => $"%a{p.symbol}: {owner.ParameterType(p)}")))
+                    .Append(string.Join(", ", (owner.captures.Enabled ? new[] { "%parent_environment: !tsnet.value" } : []).Concat(owner.Parameters(f).Select(p => $"%a{p.symbol}: {owner.ParameterType(p)}"))))
                     .Append(") -> ").Append(owner.AbiType(f)).AppendLine(" {");
             }
             else
@@ -697,11 +739,18 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             Line("%zero_index = arith.constant 0 : index");
             foreach (var slot in slots)
             {
+                if (Captured(slot.Key)) continue;
                 Line($"%s{slot.Key} = \"tsnet.local\"() : () -> memref<1x{owner.StorageType(slot.Value)}>");
                 if (Paired(owner.StorageType(slot.Value))) Line($"%d{slot.Key} = \"tsnet.local\"() : () -> memref<1xi1>");
             }
+            foreach (int scope in frameSlots) Line($"%e{scope} = \"tsnet.local\"() : () -> memref<1x!tsnet.value>");
             if (function is {} fn)
             {
+                if (owner.captures.Enabled)
+                {
+                    environment = new("%parent_environment", "!tsnet.value");
+                    EnterScope(FunctionId);
+                }
                 foreach (var p in owner.Parameters(fn))
                 {
                     var argument = Unpack(new($"%a{p.symbol}", owner.ParameterType(p)));
@@ -714,8 +763,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         // unknown at compile time.
                         argument = Merge(missing, () => Expression(p.left), () => argument with { Defined = null }, p);
                     }
-                    Store(p.symbol, argument); initialized.Add(p.symbol);
+                    Store(p.symbol, argument, initialize: true); initialized.Add(p.symbol);
                 }
+                if (owner.captures.Enabled) EnterScope(-FunctionId, parameterFrame: Environment());
                 InitializeVars();
                 Statement(fn.left);
                 if (!terminated)
@@ -735,6 +785,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             }
             else
             {
+                if (owner.captures.Enabled)
+                {
+                    EnterScope(0, parent: Undefined());
+                    foreach (var global in owner.captures.RootFunctions.Values)
+                        Store(global.symbol, CreateFunction(global, get_symbol(global.symbol, C).function, Environment()), initialize: true);
+                }
                 InitializeVars();
                 for (int id = C.statements; id != 0; id = N(id).next) Statement(id);
                 if (!terminated) { Line("return"); terminated = true; }
@@ -743,6 +799,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         }
         void Ready(Node node)
         {
+            if (Captured(node.symbol)) return;
             if (!slots.ContainsKey(node.symbol) || !initialized.Contains(node.symbol))
                 throw Error(node, "Binding is captured, global, uninitialized or used before its declaration");
         }
@@ -753,15 +810,26 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             // BuiltinNamespace node. Ordinary unbound names remain errors.
             if (node.symbol == 0 && owner.Text(node.name) is "console" or "performance" or "Object")
                 return Call("__tsnet_builtin", "!tsnet.value", Text(owner.Text(node.name)));
+            if (Captured(node.symbol))
+            {
+                var capturedValue = Call("__tsnet_frame_read", "!tsnet.value", Environment(), Integer(node.symbol));
+                return ProducerResult(capturedValue, Binding(node.symbol));
+            }
             Ready(node);
             string type = owner.StorageType(slots[node.symbol]);
             var value = Instruction($"memref.load %s{node.symbol}[%zero_index] : memref<1x{type}>", type);
             if (Paired(type)) value = value with { Defined = Instruction($"memref.load %d{node.symbol}[%zero_index] : memref<1xi1>", "i1").Name };
             return value;
         }
-        Value Store(int symbol, Value value)
+        Value Store(int symbol, Value value, bool initialize = false)
         {
-            string type = owner.StorageType(slots[symbol]); value = Convert(value, type, slots[symbol]);
+            var binding = Binding(symbol);
+            string type = owner.StorageType(binding); value = Convert(value, type, binding);
+            if (Captured(symbol))
+            {
+                Effect("__tsnet_frame_write", Environment(), Integer(symbol), Convert(value, "!tsnet.value", binding), Boolean(initialize));
+                return value;
+            }
             Line($"memref.store {value.Name}, %s{symbol}[%zero_index] : memref<1x{type}>");
             if (Paired(type)) Line($"memref.store {Defined(value).Name}, %d{symbol}[%zero_index] : memref<1xi1>");
             return value;
@@ -991,7 +1059,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     if (target.kind is NodeKind.Property or NodeKind.Index) return PropertyWrite(n);
                     if (target.kind != NodeKind.Name) throw Error(n, "Unsupported assignment target");
                     Ready(target);
-                    if (slots[target.symbol].constant) throw Error(n, "Cannot write a constant binding");
+                    if (Binding(target.symbol).constant && !parameterSymbols.Contains(target.symbol)) throw Error(n, "Cannot write a constant binding");
                     string op = owner.Op(n);
                     if (n.kind == NodeKind.Assign && op == "=")
                     {
@@ -1039,7 +1107,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         string method = value.Type switch { "f64" => "__tsnet_log", "i1" => "__tsnet_log_boolean", "!tsnet.string" => "__tsnet_log_string", "!tsnet.value" => "__tsnet_log_value", _ => throw Error(n, "Unsupported console argument") };
                         Line($"func.call @{method}({value.Name}) : ({value.Type}) -> ()"); return new("", "void");
                     }
-                    if (target.kind != NodeKind.Name || !owner.functions.TryGetValue(target.symbol, out var callee))
+                    if (target.kind != NodeKind.Name || !owner.functions.TryGetValue(target.symbol, out var callee) ||
+                        owner.captures.WrittenFunctions.Contains(target.symbol) ||
+                        !owner.captures.RootFunctions.ContainsKey(target.symbol) && !(function is {} self && self.symbol == target.symbol && self.constant))
                     {
                         if (BuiltinMember(target.kind) != null)
                             return RuntimeMethodCall(BuiltinReference(target), n.children, n);
@@ -1058,6 +1128,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     var captured = spread ? ArgumentArray(n.children) : default;
                     var inputs = spread ? [] : inputIds.Select(Expression).ToArray();
                     var arguments = new List<Value>();
+                    if (owner.captures.Enabled)
+                        arguments.Add(function is {} selfCall && selfCall.symbol == callee.symbol && selfCall.constant
+                            ? new("%parent_environment", "!tsnet.value") : Call("__tsnet_frame_root", "!tsnet.value", Environment()));
                     for (int i = 0; i < parameters.Length; i++)
                     {
                         var parameter = parameters[i]; Value argument;
@@ -1113,11 +1186,16 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             switch (n.kind)
             {
                 case NodeKind.Block:
-                    for (int child = n.children; child != 0; child = N(child).next) Statement(child);
+                {
+                    var previous = (environment, environmentSlot);
+                    EnterScope(id);
+                    try { for (int child = n.children; child != 0; child = N(child).next) Statement(child); }
+                    finally { (environment, environmentSlot) = previous; }
                     break;
+                }
                 case NodeKind.Variable:
                     if (IsVar(n) && MissingInitializer(n)) break;
-                    var value = Expression(n.left); Store(n.symbol, value); initialized.Add(n.symbol); break;
+                    var value = Expression(n.left); Store(n.symbol, value, initialize: true); initialized.Add(n.symbol); break;
                 case NodeKind.Expression: Expression(n.left); break;
                 case NodeKind.Return:
                     if (function == null) throw Error(n, "Return outside a function");
@@ -1143,7 +1221,15 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 }
                 case NodeKind.For: case NodeKind.While: case NodeKind.Do:
                 {
+                    var outerEnvironment = (environment, environmentSlot);
+                    bool capturedLoop = n.kind == NodeKind.For && EnterScope(id);
                     if (n.kind == NodeKind.For) Statement(n.left);
+                    if (capturedLoop)
+                    {
+                        var firstIteration = Call("__tsnet_frame_clone", "!tsnet.value", Environment());
+                        environmentSlot = "%e" + id;
+                        Line($"memref.store {firstIteration.Name}, {environmentSlot}[%zero_index] : memref<1x!tsnet.value>");
+                    }
                     var before = new HashSet<int>(initialized);
                     string check = Label(), body = Label(), increment = Label(), done = Label();
                     loops.Add(id, (done, n.kind == NodeKind.While ? check : n.kind == NodeKind.Do ? check : increment));
@@ -1156,17 +1242,26 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     initialized = new(before);
                     if (n.kind == NodeKind.For)
                     {
-                        Mark(increment); if (n.third != 0) Expression(n.third); Jump(check);
+                        Mark(increment);
+                        if (capturedLoop)
+                        {
+                            var nextIteration = Call("__tsnet_frame_clone", "!tsnet.value", Environment());
+                            Line($"memref.store {nextIteration.Name}, {environmentSlot}[%zero_index] : memref<1x!tsnet.value>");
+                        }
+                        if (n.third != 0) Expression(n.third); Jump(check);
                     }
                     Mark(check);
                     int test = n.kind == NodeKind.For ? n.right : n.left;
                     if (test == 0) Jump(body);
                     else { var condition = Condition(test); Line($"cf.cond_br {condition.Name}, ^{body}, ^{done}"); terminated = true; }
-                    Mark(done); initialized = before; loops.Remove(id); breakEdges.Remove(id); break;
+                    Mark(done); initialized = before; loops.Remove(id); breakEdges.Remove(id);
+                    (environment, environmentSlot) = outerEnvironment; break;
                 }
                 case NodeKind.Switch:
                 {
                     var discriminant = Expression(n.left);
+                    var outerEnvironment = (environment, environmentSlot);
+                    EnterScope(id);
                     var before = new HashSet<int>(initialized);
                     var clauses = new List<Node>();
                     for (int clause = n.children; clause != 0; clause = N(clause).next) clauses.Add(N(clause));
@@ -1197,6 +1292,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     bool reachesDone = defaultIndex < 0 || fallsOut || breakEdges.Contains(id);
                     loops.Remove(id); breakEdges.Remove(id); initialized = before;
                     if (reachesDone) Mark(done); else terminated = true;
+                    (environment, environmentSlot) = outerEnvironment;
                     break;
                 }
                 case NodeKind.Break: case NodeKind.Continue:
