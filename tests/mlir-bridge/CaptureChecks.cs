@@ -63,6 +63,36 @@ static class CaptureChecks
         if (!ReferenceEquals(Js.MlirFrameRead(clone, 2), value)) throw new Exception("Cloning changed referenced value identity");
         Js.MlirFrameWrite(clone, 2, 9.0, false);
         if (!ReferenceEquals(Js.MlirFrameRead(child, 2), value)) throw new Exception("Cloned frames shared mutable cells");
+        static void Fails<T>(Action action) where T : Exception
+        {
+            try { action(); } catch (T) { return; }
+            throw new Exception("Expected lexical operation to throw " + typeof(T).Name);
+        }
+        Fails<InvalidOperationException>(() => Js.MlirFrameRead(root, 0));
+        var emptyClone = Js.MlirFrameClone(root);
+        if (ReferenceEquals(emptyClone, root) || !ReferenceEquals(Js.MlirFrameRoot(emptyClone), emptyClone))
+            throw new Exception("Cloning an empty root changed its identity or parent");
+        Js.MlirFrameDeclare(root, 0, null!, true, false);
+        if (Js.MlirFrameRead(child, 0) != null) throw new Exception("Symbol zero or null captured value was lost");
+        var singleClone = Js.MlirFrameClone(root);
+        Js.MlirFrameWrite(singleClone, 0, 5.0, false);
+        if (Js.MlirFrameRead(root, 0) != null) throw new Exception("Single-cell clone shared a mutable cell");
+        Js.MlirFrameDeclare(child, 0, 6.0, true, false);
+        Js.MlirFrameDeclare(child, 3, Js.Undefined, false, true);
+        foreach (int symbol in new[] { 1, 2, 0, 3 })
+            Fails<ArgumentException>(() => Js.MlirFrameDeclare(child, symbol, 99.0, true, false));
+        if (!Js.Equal(Js.MlirFrameRead(child, 1), 3.0) || !ReferenceEquals(Js.MlirFrameRead(child, 2), value) ||
+            !Js.Equal(Js.MlirFrameRead(child, 0), 6.0)) throw new Exception("Duplicate declaration mutated a cell");
+        var manyClone = Js.MlirFrameClone(child);
+        Fails<InvalidOperationException>(() => Js.MlirFrameRead(manyClone, 3));
+        Fails<InvalidOperationException>(() => Js.MlirFrameWrite(manyClone, 1, 10.0, false));
+        Js.MlirFrameWrite(manyClone, 3, 11.0, true);
+        Fails<InvalidOperationException>(() => Js.MlirFrameWrite(manyClone, 3, 12.0, false));
+        Fails<InvalidOperationException>(() => Js.MlirFrameRead(child, 3));
+        Js.MlirFrameWrite(manyClone, 0, 13.0, false);
+        if (!Js.Equal(Js.MlirFrameRead(child, 0), 6.0) || !ReferenceEquals(Js.MlirFrameRoot(manyClone), root))
+            throw new Exception("Cloning changed shadowed bindings or the parent/root relationship");
+        Fails<InvalidOperationException>(() => Js.MlirFrameRead(manyClone, 999));
         Console.WriteLine("PASS lexical cell initialization, const and shallow-value/deep-cell cloning");
     }
 }
