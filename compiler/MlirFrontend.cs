@@ -148,6 +148,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_array_spread(%array: !tsnet.value, %source: !tsnet.value, %extra: i32)");
         module.AppendLine("  func.func private @__tsnet_index_get(%receiver: !tsnet.value, %key: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_index_get_number(%receiver: !tsnet.value, %key: !tsnet.number) -> !tsnet.number");
+        module.AppendLine("  func.func private @__tsnet_property_get_number(%receiver: !tsnet.value, %key: !tsnet.string) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_index_set(%receiver: !tsnet.value, %key: !tsnet.value, %value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_checked_number(%value: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_checked_boolean(%value: !tsnet.value) -> !tsnet.optional_boolean");
@@ -345,6 +346,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_array_spread"] = new("Tsnet.Runtime", "", "Js", "ArraySpread"),
             ["__tsnet_index_get"] = new("Tsnet.Runtime", "", "Js", "IndexGet"),
             ["__tsnet_index_get_number"] = new("Tsnet.Runtime", "", "Js", "IndexGetNumber"),
+            ["__tsnet_property_get_number"] = new("Tsnet.Runtime", "", "Js", "GetNumber"),
             ["__tsnet_index_set"] = new("Tsnet.Runtime", "", "Js", "IndexSet"),
             ["__tsnet_checked_number"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedNumber"),
             ["__tsnet_checked_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedBoolean"),
@@ -525,6 +527,10 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         Value ProducerResult(Value value, Node node)
         {
             string type = owner.StorageType(node);
+            // Library signatures do not prove a runtime string: Date.toJSON,
+            // for example, legitimately returns null. Retain the raw value;
+            // Convert requests general storage if a typed string slot needs it.
+            if (type == "!tsnet.string") return value;
             return Paired(type) ? Unpack(Call("__tsnet_checked_" + ScalarTag(type), Abi(type), value)) : value;
         }
         Value Assertion(Node node) => Assertion(node, Expression(node.left));
@@ -2081,10 +2087,11 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     return owner.StorageType(n) == "!tsnet.string" ? Convert(result, "!tsnet.string", n) : ProducerResult(result, n);
                 }
                 case NodeKind.Property:
-                    if (owner.Text(n.name) == "length" && n.fourth == 0 && owner.StorageType(N(n.left)) == "!tsnet.string")
+                    if (owner.Text(n.name) == "length" && n.fourth == 0 && get_type(N(n.left).type, C).kind == TypeKind.String)
                     {
                         var value = Expression(n.left);
-                        return value.Type == "!tsnet.string" ? StringLength(value) : PropertyRead(PropertyReference(n, value), n);
+                        return value.Type == "!tsnet.string" ? StringLength(value)
+                            : Unpack(Call("__tsnet_property_get_number", "!tsnet.number", Convert(value, "!tsnet.value", n), Text("length")));
                     }
                     return PropertyRead(PropertyReference(n), n);
                 default: throw Error(n, "Unsupported expression " + n.kind);
