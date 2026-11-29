@@ -8,7 +8,11 @@ try {
         dotnet build tsnet.sln -c Release --nologo -v quiet -m:1 -nr:false -p:UseSharedCompilation=false "-p:TsnetMlirNativeLibrary=$native"
         if($LASTEXITCODE){throw 'MLIR compiler build failed'}
     }
-    Copy-Item -LiteralPath $native -Destination compiler/bin/Release/net10.0/tsnet_mlir.dll -Force
+    $installedNative=Join-Path $root 'compiler/bin/Release/net10.0/tsnet_mlir.dll'
+    if(-not (Test-Path -LiteralPath $installedNative) -or
+        (Get-FileHash -LiteralPath $native).Hash -ne (Get-FileHash -LiteralPath $installedNative).Hash) {
+        Copy-Item -LiteralPath $native -Destination $installedNative -Force
+    }
     foreach($variant in @(
         @{Name='legacy-decorators';Legacy=$true;Define=$true},
         @{Name='legacy-decorators';Legacy=$true;Define=$false},

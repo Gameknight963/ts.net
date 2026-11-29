@@ -8,7 +8,11 @@ try {
         dotnet build tsnet.sln -c Release --nologo -v quiet -m:1 -nr:false -p:UseSharedCompilation=false "-p:TsnetMlirNativeLibrary=$native"
         if($LASTEXITCODE){throw 'MLIR compiler build failed'}
     }
-    Copy-Item -LiteralPath $native -Destination compiler/bin/Release/net10.0/tsnet_mlir.dll -Force
+    $installedNative=Join-Path $root 'compiler/bin/Release/net10.0/tsnet_mlir.dll'
+    if(-not (Test-Path -LiteralPath $installedNative) -or
+        (Get-FileHash -LiteralPath $native).Hash -ne (Get-FileHash -LiteralPath $installedNative).Hash) {
+        Copy-Item -LiteralPath $native -Destination $installedNative -Force
+    }
     $destination=Join-Path $root 'artifacts/mlir-native/frontend'
     foreach($fixture in @('mlir-modules','modules','default-modules','module-this','module-namespace-order','module-namespace-definition','closure-module-access','dynamic-import','dynamic-import-bindings','import-meta','top-level-await','top-level-await-cycle','top-level-await-siblings','top-level-await-errors','top-level-await-var','csharp-backend-module-await','await-class-definitions','await-class-context','decorators-modules','tagged-templates-modules','json-modules','using-modules','await-using-modules','disposable-stack-modules')) {
         if($Cases -and $fixture -notin $Cases){continue}

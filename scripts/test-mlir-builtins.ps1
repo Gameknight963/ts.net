@@ -8,7 +8,11 @@ try {
         dotnet build tsnet.sln -c Release --nologo -v quiet -m:1 -nr:false -p:UseSharedCompilation=false "-p:TsnetMlirNativeLibrary=$native"
         if($LASTEXITCODE){throw 'MLIR compiler build failed'}
     }
-    Copy-Item -LiteralPath $native -Destination compiler/bin/Release/net10.0/tsnet_mlir.dll -Force
+    $installedNative=Join-Path $root 'compiler/bin/Release/net10.0/tsnet_mlir.dll'
+    if(-not (Test-Path -LiteralPath $installedNative) -or
+        (Get-FileHash -LiteralPath $native).Hash -ne (Get-FileHash -LiteralPath $installedNative).Hash) {
+        Copy-Item -LiteralPath $native -Destination $installedNative -Force
+    }
     foreach($fixture in @('mlir-host-builtins','debugger','proxy','text-encoding','urls','url-search-params','headers','events','abort-signals','shared-buffer','iterator-from','bigint-literals','intl-number-format','function-constructors','weak-ref','finalization-registry','writable-streams','transform-streams','text-encoding-streams','compression-streams')) {
         if($Cases -and $fixture -notin $Cases){continue}
         $directory=Join-Path $root "artifacts/mlir-native/frontend/$fixture"
