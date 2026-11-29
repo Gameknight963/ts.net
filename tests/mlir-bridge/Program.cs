@@ -1,5 +1,12 @@
 using Tsnet.Mlir;
 
+if (args.SequenceEqual(new[] { "--check-number0-functions" }))
+{
+    try { Number0Functions.Check(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+
 if (args.SequenceEqual(new[] { "--check-class-storage" }))
 {
     try { GeneratedClassStorage.Check(); }
@@ -205,6 +212,7 @@ Console.WriteLine("PASS MLIR parsing, diagnostics, failure recovery, ownership a
 ScalarSlots.Check();
 SourceLocations.Check();
 NumericAdapters.Check();
+Number0Functions.Check();
 ArrayPushChecks.Check();
 GeneratedClassStorage.Check();
 ValueSlots.Check();

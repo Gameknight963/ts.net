@@ -93,6 +93,8 @@ internal static partial class MlirAssemblyEmitter
         var stringQueries = new Dictionary<string, int>();
         var functionBodies = new Dictionary<int, int>();
         int functionBodyType = 0, functionBodyConstructor = 0, createFunction = 0;
+        var number0Bodies = new Dictionary<int, int>();
+        int number0BodyType = 0, number0BodyConstructor = 0, createNumber0Function = 0;
         var number1Bodies = new Dictionary<int, int>();
         int number1BodyType = 0, number1BodyConstructor = 0, createNumber1Function = 0;
         var numberAbi = new Dictionary<string, int>();
@@ -491,6 +493,37 @@ internal static partial class MlirAssemblyEmitter
                                 Ins(0x28, callee.Method);
                             }
                             break;
+                        }
+                        case "tsnet.make_number0_function":
+                        {
+                            Arity(1, 1); Expect(op.Operands[0], new(Kind.Value)); Expect(op.Results[0].Id, new(Kind.Value));
+                            var symbol = Take("callee");
+                            if (symbol.Kind != "symbol" || !byName.TryGetValue(Text(symbol.Hex), out var target) ||
+                                target.Source.Blocks.IsEmpty || target.Inputs.Length != 2 || target.Inputs.Any(t => t.Kind != Kind.Value) ||
+                                target.Output.Kind != Kind.Number) throw Unsupported("Invalid zero-parameter numeric adapter");
+                            var name = Take("name"); var source = Take("source"); var length = Take("length"); var ordinary = Take("ordinary");
+                            if (name.Kind != "string" || source.Kind != "string" || length.Kind != "integer" || length.Width != 32 ||
+                                Bits(length) > int.MaxValue || ordinary.Kind != "integer" || ordinary.Width != 1 || Bits(ordinary) > 1)
+                                throw Unsupported("Invalid callable metadata");
+                            if (number0BodyType == 0) {
+                                number0BodyType = plan.Ref("Tsnet.Runtime", "", "MlirNumber0Body");
+                                number0BodyConstructor = plan.Method(6, number0BodyType, ".ctor", -1, [-5, -9], flags: 1);
+                                createNumber0Function = plan.Method(6, jsRuntime, "MlirFunctionNumber0", -5,
+                                    [number0BodyType, -5, -4, -6, -4, -2]);
+                            }
+                            if (!number0Bodies.TryGetValue(target.Method, out int body)) {
+                                body = plan.Field(program, number0BodyType, "__number0_body" + number0Bodies.Count);
+                                number0Bodies.Add(target.Method, body);
+                            }
+                            int ready = f.NextLabel++;
+                            Ins(0x7e, body); Ins(0x25); Ins(0x3a, ready); Ins(0x26);
+                            Ins(0x14); Ins(0xfe06, target.Method); Ins(0x73, number0BodyConstructor);
+                            Ins(0x25); Ins(0x80, body); Ins(-1, ready);
+                            Load(op.Operands[0]);
+                            plan.StringBytes(f.Method, Convert.FromHexString(name.Hex ?? throw Unsupported("Missing callable name")));
+                            Ins(0x20, (int)Bits(length));
+                            plan.StringBytes(f.Method, Convert.FromHexString(source.Hex ?? throw Unsupported("Missing callable source")));
+                            Ins(0x20, (int)Bits(ordinary)); Ins(0x28, createNumber0Function); break;
                         }
                         case "tsnet.make_function":
                         {

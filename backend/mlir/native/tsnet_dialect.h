@@ -52,6 +52,19 @@ public:
     }
     mlir::LogicalResult verify();
 };
+// The adapter takes environment/receiver only and returns a number. All actual
+// arguments are evaluated by the caller and ignored by this callable shape.
+class MakeNumber0FunctionOp : public mlir::Op<MakeNumber0FunctionOp, mlir::OpTrait::OneOperand,
+    mlir::OpTrait::OneResult, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(MakeNumber0FunctionOp)
+    static llvm::StringRef getOperationName() { return "tsnet.make_number0_function"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() {
+        static const llvm::StringRef names[] = {"callee", "length", "name", "ordinary", "source"}; return names;
+    }
+    mlir::LogicalResult verify();
+};
 class ValueType : public mlir::Type::TypeBase<ValueType, mlir::Type,
     mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
 public:

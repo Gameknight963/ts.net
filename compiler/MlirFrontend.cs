@@ -138,6 +138,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_error_constructor(%name: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_function_arguments(%target: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_function0(%target: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_function_number0(%target: !tsnet.value) -> !tsnet.number");
+        module.AppendLine("  func.func private @__tsnet_method_number0(%target: !tsnet.value, %receiver: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_function1(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct0(%target: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_argument(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
@@ -208,8 +210,11 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         new Body(this, null).Emit();
         foreach (int symbol in adapters) {
             var body = new Body(this, functions[symbol]);
-            body.EmitAdapter();
-            if (Number1Adapter(functions[symbol])) body.EmitNumber1Adapter();
+            if (Number0Adapter(functions[symbol])) body.EmitNumber0Adapter();
+            else {
+                body.EmitAdapter();
+                if (Number1Adapter(functions[symbol])) body.EmitNumber1Adapter();
+            }
         }
         module.AppendLine("}");
         return module.ToString();
@@ -244,10 +249,14 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
     string ParameterType(Node node) => StorageType(node) == "!tsnet.string" && !node.constant && node.left == 0 ? "!tsnet.string" : AbiType(node);
     int ReceiverSymbol(Node function) => function.fourth == 0 ? 0 : get_node(function.fourth, compiler).symbol;
     bool UsesArguments(Node function) => function.fourth != 0 && Text(get_node(function.fourth, compiler).name) == "arguments receiver";
+    bool ReceiverParameter(Node function, Node parameter) => ReceiverSymbol(function) != 0 && parameter.symbol == ReceiverSymbol(function);
+    IEnumerable<Node> SourceParameters(Node function) => Parameters(function).Where(p => !ReceiverParameter(function, p));
+    bool Number0Adapter(Node function) => function.right == 0 && !UsesArguments(function) &&
+        !SourceParameters(function).Any() && AbiType(function) == "!tsnet.number";
     bool Number1Adapter(Node function)
     {
         if (function.right != 0 || UsesArguments(function)) return false;
-        var parameters = Parameters(function).Where(p => p.symbol != ReceiverSymbol(function)).ToArray();
+        var parameters = SourceParameters(function).ToArray();
         return parameters.Length == 1 && parameters[0].left == 0 && parameters[0].right == 0 && parameters[0].third == 0 &&
             ParameterType(parameters[0]) == "!tsnet.number";
     }
@@ -353,6 +362,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_error_constructor"] = new("Tsnet.Runtime", "", "Js", "GetErrorConstructor"),
             ["__tsnet_function_arguments"] = new("Tsnet.Runtime", "", "Js", "CallFunctionArguments"),
             ["__tsnet_function0"] = new("Tsnet.Runtime", "", "Js", "CallFunction0"),
+            ["__tsnet_function_number0"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeNumber0"),
+            ["__tsnet_method_number0"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeMethodNumber0"),
             ["__tsnet_function1"] = new("Tsnet.Runtime", "", "Js", "CallFunctionArgument"),
             ["__tsnet_construct0"] = new("Tsnet.Runtime", "", "Js", "Construct0"),
             ["__tsnet_construct_argument"] = new("Tsnet.Runtime", "", "Js", "ConstructArgument"),
@@ -736,7 +747,14 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         Value RuntimeMethodCall(Reference reference, int arguments, Node node)
         {
             var target = ReferenceTarget(reference);
-            return ProducerResult(RuntimeInvoke(target, reference.Receiver, arguments), node);
+            return InvokeResult(target, reference.Receiver, arguments, node);
+        }
+        Value InvokeResult(Value target, Value? receiver, int arguments, Node node)
+        {
+            if (arguments == 0 && owner.StorageType(node) == "f64")
+                return Unpack(receiver is {} bound ? Call("__tsnet_method_number0", "!tsnet.number", target, bound)
+                    : Call("__tsnet_function_number0", "!tsnet.number", target));
+            return ProducerResult(RuntimeInvoke(target, receiver, arguments), node);
         }
         bool SingleArgument(int arguments) => arguments != 0 && N(arguments).next == 0 && N(arguments).kind != NodeKind.Spread;
         Value SingleArgumentValue(int argument) => Convert(Expression(argument), "!tsnet.value", N(argument));
@@ -1188,7 +1206,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             int index = 0;
             foreach (var p in owner.Parameters(fn))
             {
-                if (p.symbol == owner.ReceiverSymbol(fn))
+                if (owner.ReceiverParameter(fn, p))
                 {
                     var receiver = new Value("%receiver", "!tsnet.value");
                     if (owner.UsesArguments(fn)) receiver = Call("__tsnet_arguments_receiver", "!tsnet.value", receiver, new("%arguments", "!tsnet.value"));
@@ -1218,12 +1236,26 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             var arguments = new List<Value>();
             if (owner.captures.Enabled) arguments.Add(new("%environment", "!tsnet.value"));
             foreach (var parameter in owner.Parameters(fn))
-                arguments.Add(parameter.symbol == owner.ReceiverSymbol(fn) ? new("%receiver", "!tsnet.value") : new("%first", "!tsnet.number"));
+                arguments.Add(owner.ReceiverParameter(fn, parameter) ? new("%receiver", "!tsnet.value") : new("%first", "!tsnet.number"));
             string resultType = owner.AbiType(fn);
             var result = Instruction($"func.call @{owner.FunctionName(fn)}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> {resultType}", resultType);
             if (resultType != "!tsnet.value")
                 result = Call(resultType == "!tsnet.number" ? "__tsnet_box_nullable" : "__tsnet_box_optional_" + ScalarTag(resultType), "!tsnet.value", result);
             Line($"return {result.Name} : !tsnet.value");
+            owner.module.AppendLine("  }");
+        }
+        internal void EmitNumber0Adapter()
+        {
+            var fn = function.Value;
+            owner.module.Append("  func.func private @").Append(owner.FunctionName(fn)).AppendLine("_number0_adapter(%environment: !tsnet.value, %receiver: !tsnet.value) -> !tsnet.number {");
+            var arguments = new List<Value>();
+            if (owner.captures.Enabled) arguments.Add(new("%environment", "!tsnet.value"));
+            foreach (var parameter in owner.Parameters(fn)) {
+                if (!owner.ReceiverParameter(fn, parameter)) throw Error(fn, "Numeric zero-parameter adapter received a source parameter");
+                arguments.Add(new("%receiver", "!tsnet.value"));
+            }
+            var result = Instruction($"func.call @{owner.FunctionName(fn)}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> !tsnet.number", "!tsnet.number");
+            Line($"return {result.Name} : !tsnet.number");
             owner.module.AppendLine("  }");
         }
         Value FunctionValue(Node node)
@@ -1236,10 +1268,13 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         Value CreateFunction(Node fn, int id, Value environment)
         {
             int length = 0;
-            foreach (var p in owner.Parameters(fn)) { if (p.symbol == owner.ReceiverSymbol(fn)) continue; if (p.left != 0 || p.third != 0) break; length++; }
+            foreach (var p in owner.Parameters(fn)) { if (owner.ReceiverParameter(fn, p)) continue; if (p.left != 0 || p.third != 0) break; length++; }
             string source = C.function_sources.TryGetValue(id, out int text) ? owner.LiteralBytes(text) : "";
-            string numeric = owner.Number1Adapter(fn) ? $", number1_callee = @{owner.FunctionName(fn)}_number1_adapter" : "";
-            var callable = Instruction($"\"tsnet.make_function\"({environment.Name}) {{callee = @{owner.FunctionName(fn)}_adapter{numeric}, name = \"{owner.LiteralBytes(get_symbol(fn.symbol, C).name)}\", length = {length} : i32, source = \"{source}\", ordinary = {(fn.third != 0 ? "true" : "false")}}} : (!tsnet.value) -> !tsnet.value", "!tsnet.value");
+            bool number0 = owner.Number0Adapter(fn);
+            string numeric = !number0 && owner.Number1Adapter(fn) ? $", number1_callee = @{owner.FunctionName(fn)}_number1_adapter" : "";
+            string operation = number0 ? "tsnet.make_number0_function" : "tsnet.make_function";
+            string adapter = number0 ? "_number0_adapter" : "_adapter";
+            var callable = Instruction($"\"{operation}\"({environment.Name}) {{callee = @{owner.FunctionName(fn)}{adapter}{numeric}, name = \"{owner.LiteralBytes(get_symbol(fn.symbol, C).name)}\", length = {length} : i32, source = \"{source}\", ordinary = {(fn.third != 0 ? "true" : "false")}}} : (!tsnet.value) -> !tsnet.value", "!tsnet.value");
             if (fn.right != 0)
             {
                 var marker = N(fn.right);
@@ -1843,7 +1878,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 case NodeKind.SavedCall:
                 {
                     var target = Boxed(n.left, n); var receiver = Boxed(n.right, n);
-                    return ProducerResult(RuntimeInvoke(target, receiver, n.children), n);
+                    return InvokeResult(target, receiver, n.children, n);
                 }
                 case NodeKind.OptionalChain: return ProducerResult(OptionalChain(n).Value, n);
                 case NodeKind.Number: return Constant(number(get_token(n.token, C).text, C));
@@ -2111,16 +2146,16 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         if (target.kind is NodeKind.OptionalChain or NodeKind.Assert)
                         {
                             var selected = CallableTarget(n.left);
-                            return ProducerResult(RuntimeInvoke(selected.Value, selected.Receiver, n.children), n);
+                            return InvokeResult(selected.Value, selected.Receiver, n.children, n);
                         }
                         if (target.kind is not (NodeKind.Property or NodeKind.Index))
                         {
                             var callable = Convert(Expression(n.left), "!tsnet.value", n);
-                            return ProducerResult(RuntimeInvoke(callable, null, n.children), n);
+                            return InvokeResult(callable, null, n.children, n);
                         }
                         return RuntimeMethodCall(PropertyReference(target), n.children, n);
                     }
-                    var parameters = owner.Parameters(callee).Where(p => p.symbol != owner.ReceiverSymbol(callee)).ToArray();
+                    var parameters = owner.SourceParameters(callee).ToArray();
                     var inputIds = new List<int>();
                     for (int arg = n.children; arg != 0; arg = N(arg).next) inputIds.Add(arg);
                     bool spread = inputIds.Any(id => N(id).kind == NodeKind.Spread);

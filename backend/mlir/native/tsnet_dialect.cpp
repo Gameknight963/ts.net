@@ -14,7 +14,7 @@ namespace {
 struct Inliner : mlir::DialectInlinerInterface {
     using DialectInlinerInterface::DialectInlinerInterface;
     bool isLegalToInline(mlir::Operation *op, mlir::Region *, bool, mlir::IRMapping &) const override {
-        return mlir::isa<MakeFunctionOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
+        return mlir::isa<MakeFunctionOp, MakeNumber0FunctionOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
             NumberPackOp, NumberPayloadOp, NumberDefinedOp,
             BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>(op);
     }
@@ -25,7 +25,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     // Promotion creates ub.poison even when the input has no UB operations.
     context->getOrLoadDialect<mlir::ub::UBDialect>();
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType>();
-    addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
+    addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
         NumberPackOp, NumberPayloadOp, NumberDefinedOp,
         BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>();
     addInterfaces<Inliner>();
@@ -83,6 +83,23 @@ mlir::LogicalResult MakeFunctionOp::verify() {
             !mlir::isa<NumberType>(typed.getArgumentTypes()[2]) || !mlir::isa<ValueType>(typed.getResultTypes()[0]))
             return emitOpError("numeric adapter requires value environment/receiver, number argument and value result");
     }
+    return mlir::success();
+}
+mlir::LogicalResult MakeNumber0FunctionOp::verify() {
+    auto *op = getOperation();
+    auto callee = op->getAttrOfType<mlir::FlatSymbolRefAttr>("callee");
+    auto length = op->getAttrOfType<mlir::IntegerAttr>("length");
+    auto ordinary = op->getAttrOfType<mlir::IntegerAttr>("ordinary");
+    if (!mlir::isa<ValueType>(op->getOperand(0).getType()) || !mlir::isa<ValueType>(op->getResult(0).getType()) ||
+        op->getAttrs().size() != 5 || !callee || !length || !length.getType().isSignlessInteger(32) || length.getInt() < 0 ||
+        !ordinary || !ordinary.getType().isSignlessInteger(1) ||
+        !op->getAttrOfType<mlir::StringAttr>("name") || !op->getAttrOfType<mlir::StringAttr>("source"))
+        return emitOpError("requires a value environment/result and callee, nonnegative i32 length, i1 ordinary, name/source strings");
+    auto function = mlir::SymbolTable::lookupNearestSymbolFrom<mlir::func::FuncOp>(op, callee);
+    if (!function || function.isExternal() || function.getNumArguments() != 2 || function.getNumResults() != 1 ||
+        !mlir::isa<ValueType>(function.getArgumentTypes()[0]) || !mlir::isa<ValueType>(function.getArgumentTypes()[1]) ||
+        !mlir::isa<NumberType>(function.getResultTypes()[0]))
+        return emitOpError("requires a defined adapter with value environment/receiver and one number result");
     return mlir::success();
 }
 mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {

@@ -2,19 +2,37 @@ using System;
 
 public delegate object MlirFunctionBody(object environment, object receiver, object arguments);
 public delegate object MlirNumber1Body(object environment, object receiver, double? value);
+public delegate double? MlirNumber0Body(object environment, object receiver);
 
 public static partial class Js
 {
-    class MlirCallable(MlirFunctionBody body, object environment, string name, int length, string source)
+    abstract class MlirCallableBase(object environment, string name, int length, string source)
         : JsMethodFunction(null, null, name, length)
     {
         TsObject home;
         internal override void SetObjectHome(TsObject value) => home = value;
         protected object Environment => environment;
         protected object Receiver(object receiver) => home == null ? receiver : new JsObjectMethodReceiver(home, receiver);
-        public override object InvokeWithReceiver(object receiver, object[] arguments)
-            => body(environment, Receiver(receiver), arguments);
         public override string GetSourceText() => source;
+    }
+    class MlirCallable(MlirFunctionBody body, object environment, string name, int length, string source)
+        : MlirCallableBase(environment, name, length, source)
+    {
+        public override object InvokeWithReceiver(object receiver, object[] arguments)
+            => body(Environment, Receiver(receiver), arguments);
+    }
+    // This shape has no observable arguments. General calls still evaluate
+    // their arguments, then box the same numeric result as a typed call.
+    sealed class MlirNumber0Callable(MlirNumber0Body body, object environment, string name, int length, string source)
+        : MlirCallableBase(environment, name, length, source)
+    {
+        internal double? Number(object receiver) => body(Environment, Receiver(receiver));
+        public override object InvokeWithReceiver(object receiver, object[] arguments) => BoxNumber(Number(receiver));
+        public override object InvokeReceiver0(object receiver) => BoxNumber(Number(receiver));
+        public override object InvokeReceiverArgument1(object receiver, object value) => InvokeReceiver0(receiver);
+        public override object InvokeArgument1(object value) => InvokeReceiver0(Undefined);
+        public override object InvokeContinuation(object value) => InvokeReceiver0(Undefined);
+        public override double? InvokeMethodNumber0(object receiver) => Number(receiver);
     }
     sealed class MlirNumber1Callable(MlirFunctionBody body, MlirNumber1Body numberBody, object environment, string name, int length, string source)
         : MlirCallable(body, environment, name, length, source)
@@ -34,6 +52,15 @@ public static partial class Js
         var function = new MlirNumber1Callable(body, numberBody, environment, name, length, source);
         return ordinary ? MarkFunctionPrototype(function) : function;
     }
+    public static object MlirFunctionNumber0(MlirNumber0Body body, object environment, string name, int length, string source, bool ordinary)
+    {
+        var function = new MlirNumber0Callable(body, environment, name, length, source);
+        return ordinary ? MarkFunctionPrototype(function) : function;
+    }
+    public static double? MlirInvokeNumber0(object target) => target is MlirNumber0Callable function
+        ? function.Number(Undefined) : MlirCheckedNumber(CallFunction0(target));
+    public static double? MlirInvokeMethodNumber0(object target, object receiver) => target is MlirNumber0Callable function
+        ? function.Number(SuperReceiver(receiver)) : MlirCheckedNumber(CallMethod0(target, receiver));
     public static object MlirArgument(object arguments, int index) => FunctionArgument((object[])arguments, index);
     public static object MlirRest(object arguments, int index) => FunctionRest((object[])arguments, index, false);
     public static object MlirRawArguments(object arguments) => JsFunctionMethod.ApplyArguments(arguments);

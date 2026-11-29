@@ -20,7 +20,7 @@ public sealed class MlirSession : IDisposable
 
     public MlirSession()
     {
-        if (Native.AbiVersion() != 9)
+        if (Native.AbiVersion() != 10)
             throw new NotSupportedException("The bundled MLIR bridge has an incompatible ABI.");
         handle = Native.Create();
         if (handle.IsInvalid)
