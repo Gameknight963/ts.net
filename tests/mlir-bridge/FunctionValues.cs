@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.Loader;
 using Tsnet.Mlir;
 
@@ -32,6 +33,7 @@ static class FunctionValues
             catch (InvalidOperationException) { }
         }
         finally { context.Unload(); }
+        CachedBodies(session);
         foreach (string attributes in new[] {
             "callee = @missing, name = \"x\", length = 0 : i32, source = \"x\", ordinary = false",
             "callee = @adapter, name = \"x\", length = -1 : i32, source = \"x\", ordinary = false",
@@ -44,5 +46,47 @@ static class FunctionValues
             catch (MlirException) { }
         }
         Console.WriteLine("PASS function value identity, private adapter retention, receiver ABI and metadata verification");
+    }
+
+    static void CachedBodies(MlirSession session)
+    {
+        const string source = """
+            module {
+              func.func private @adapter(%env: !tsnet.value, %receiver: !tsnet.value, %args: !tsnet.value) -> !tsnet.value { return %env : !tsnet.value }
+              func.func @first(%env: !tsnet.value) -> !tsnet.value {
+                %value = "tsnet.make_function"(%env) {callee = @adapter, name = "first", length = 1 : i32, source = "first source", ordinary = true} : (!tsnet.value) -> !tsnet.value
+                return %value : !tsnet.value
+              }
+              func.func @second(%env: !tsnet.value) -> !tsnet.value {
+                %value = "tsnet.make_function"(%env) {callee = @adapter, name = "second", length = 2 : i32, source = "second source", ordinary = false} : (!tsnet.value) -> !tsnet.value
+                return %value : !tsnet.value
+              }
+            }
+            """;
+        var context = new AssemblyLoadContext("cached function bodies", isCollectible: true);
+        try
+        {
+            using var stream = new MemoryStream(session.CompileAssembly(source, "CachedFunctionBodies"));
+            var type = context.LoadFromStream(stream).GetType("Program", true)!;
+            var field = type.GetFields(BindingFlags.NonPublic | BindingFlags.Static).Single(f => f.FieldType == typeof(MlirFunctionBody));
+            if (field.GetValue(null) != null) throw new Exception("Function body cache was initialized eagerly");
+            var createFirst = type.GetMethod("first")!.CreateDelegate<Func<object, object>>();
+            var createSecond = type.GetMethod("second")!.CreateDelegate<Func<object, object>>();
+            var firstEnvironment = new JsDynamicObject(); var secondEnvironment = new JsDynamicObject();
+            var first = (JsFunction)createFirst(firstEnvironment);
+            var cached = (MlirFunctionBody)field.GetValue(null)!;
+            var another = (JsFunction)createFirst(secondEnvironment);
+            var second = (JsFunction)createSecond(secondEnvironment);
+            if (cached.Target != null || !cached.Method.IsStatic || cached.Method.Name != "adapter" || !ReferenceEquals(cached, field.GetValue(null)) ||
+                ReferenceEquals(first, another) || ReferenceEquals(first, second) ||
+                !ReferenceEquals(first.Invoke([]), firstEnvironment) || !ReferenceEquals(another.Invoke([]), secondEnvironment) || !ReferenceEquals(second.Invoke([]), secondEnvironment) ||
+                ReferenceEquals(first.Get("prototype"), another.Get("prototype")) || !ReferenceEquals(second.Get("prototype"), Js.Undefined) ||
+                !Js.Equal(first.Get("name"), "first") || !Js.Equal(second.Get("name"), "second") ||
+                !Js.Equal(first.Get("length"), 1.0) || !Js.Equal(second.Get("length"), 2.0) ||
+                first.GetSourceText() != "first source" || second.GetSourceText() != "second source")
+                throw new Exception("Cached body changed function identity, environment or metadata");
+        }
+        finally { context.Unload(); }
+        Console.WriteLine("PASS shared static function bodies with fresh wrappers, environments, prototypes and metadata");
     }
 }

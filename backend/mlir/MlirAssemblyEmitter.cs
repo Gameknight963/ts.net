@@ -91,6 +91,8 @@ internal static class MlirAssemblyEmitter
         int jsRuntime = plan.Ref("Tsnet.Runtime", "", "Js");
         int makeThrown = plan.Method(6, jsRuntime, "MakeThrown", exception, [-5]);
         var stringQueries = new Dictionary<string, int>();
+        var functionBodies = new Dictionary<int, int>();
+        int functionBodyType = 0, functionBodyConstructor = 0, createFunction = 0;
         var numberAbi = new Dictionary<string, int>();
         int NumberAbiMethod(string name)
         {
@@ -486,15 +488,31 @@ internal static class MlirAssemblyEmitter
                             if (name.Kind != "string" || source.Kind != "string" || length.Kind != "integer" || length.Width != 32 ||
                                 Bits(length) > int.MaxValue || ordinary.Kind != "integer" || ordinary.Width != 1 || Bits(ordinary) > 1)
                                 throw Unsupported("Invalid callable metadata");
-                            int bodyType = plan.Ref("Tsnet.Runtime", "", "MlirFunctionBody");
-                            int constructor = plan.Method(6, bodyType, ".ctor", -1, [-5, -9], flags: 1);
-                            int js = plan.Ref("Tsnet.Runtime", "", "Js");
-                            int create = plan.Method(6, js, "MlirFunction", -5, [bodyType, -5, -4, -6, -4, -2]);
-                            Ins(0x14); Ins(0xfe06, target.Method); Ins(0x73, constructor); Load(op.Operands[0]);
+                            if (functionBodyType == 0)
+                            {
+                                functionBodyType = plan.Ref("Tsnet.Runtime", "", "MlirFunctionBody");
+                                functionBodyConstructor = plan.Method(6, functionBodyType, ".ctor", -1, [-5, -9], flags: 1);
+                                int js = plan.Ref("Tsnet.Runtime", "", "Js");
+                                createFunction = plan.Method(6, js, "MlirFunction", -5, [functionBodyType, -5, -4, -6, -4, -2]);
+                            }
+                            if (!functionBodies.TryGetValue(target.Method, out int cachedBody))
+                            {
+                                cachedBody = plan.Field(program, functionBodyType, "__function_body" + functionBodies.Count);
+                                functionBodies.Add(target.Method, cachedBody);
+                            }
+                            // The static adapter has no captured state. Share
+                            // its CLR delegate, but keep every JS function and
+                            // its environment/metadata fresh. Races can create
+                            // equivalent delegates, as with Roslyn's cache.
+                            int ready = f.NextLabel++;
+                            Ins(0x7e, cachedBody); Ins(0x25); Ins(0x3a, ready); Ins(0x26);
+                            Ins(0x14); Ins(0xfe06, target.Method); Ins(0x73, functionBodyConstructor);
+                            Ins(0x25); Ins(0x80, cachedBody); Ins(-1, ready);
+                            Load(op.Operands[0]);
                             plan.StringBytes(f.Method, Convert.FromHexString(name.Hex ?? throw Unsupported("Missing callable name")));
                             Ins(0x20, (int)Bits(length));
                             plan.StringBytes(f.Method, Convert.FromHexString(source.Hex ?? throw Unsupported("Missing callable source")));
-                            Ins(0x20, (int)Bits(ordinary)); Ins(0x28, create); break;
+                            Ins(0x20, (int)Bits(ordinary)); Ins(0x28, createFunction); break;
                         }
                         case "cf.br": Arity(op.Successors[0].Arguments.Length, 0, 1); Edge(op.Successors[0]); break;
                         case "cf.cond_br":
@@ -533,6 +551,10 @@ internal static class MlirAssemblyEmitter
         int Command(int code) { int id = next++; writer.Write(code); writer.Write(id); return id; }
         public int Ref(string assembly, string ns, string name) { int id = Command(1); Text(assembly); Text(ns); Text(name); return id; }
         public int DefineType(string name, int parent) { int id = Command(2); writer.Write(0x181); Text(name); writer.Write(parent); return id; }
+        public int Field(int owner, int type, string name)
+        {
+            int id = Command(4); writer.Write(owner); writer.Write(0x11); writer.Write(type); Text(name); return id;
+        }
         public int Method(int code, int owner, string name, int result, int[] args, int flags = 0x96)
         {
             int id = Command(code); writer.Write(owner); writer.Write(code == 6 ? flags & 1 : flags); writer.Write(result);
