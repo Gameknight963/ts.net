@@ -39,12 +39,14 @@ public sealed record MlirValue
 public sealed record MlirOperation
 {
     public required string Name { get; init; }
+    public MlirSourceLocation? Source { get; init; }
     public required ImmutableArray<int> Operands { get; init; }
     public required ImmutableArray<MlirValue> Results { get; init; }
     public required ImmutableArray<MlirNamedAttribute> Attributes { get; init; }
     public required ImmutableArray<MlirSuccessor> Successors { get; init; }
     public required ImmutableArray<MlirRegion> Regions { get; init; }
 }
+public sealed record MlirSourceLocation(string FileHex, int Line, int Column);
 public sealed record MlirRegion
 {
     public required ImmutableArray<MlirBlock> Blocks { get; init; }

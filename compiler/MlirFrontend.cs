@@ -458,6 +458,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         int nextValue, nextBlock;
         bool terminated;
         string returnLabel;
+        string sourceLocation = "";
         Compiler C => owner.Source;
         Node N(int id) => get_node(id, C);
         int FunctionId => function is {} fn ? get_symbol(fn.symbol, C).function : 0;
@@ -479,13 +480,29 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             return true;
         }
         CompilationException Error(Node node, string text) => owner.Error(node, text);
+        readonly struct SourceScope(Body body, string previous) : IDisposable
+        {
+            public void Dispose() => body.sourceLocation = previous;
+        }
+        SourceScope AtSource(Node node)
+        {
+            var scope = new SourceScope(this, sourceLocation);
+            if (node.token != 0)
+            {
+                var token = get_token(node.token, C);
+                if (token.file != 0 && token.line > 0 && token.line <= 0xfeefed)
+                    sourceLocation = $" loc(\"{owner.LiteralBytes(token.file)}\":{token.line}:{Math.Clamp(token.column, 1, 65533)})";
+            }
+            return scope;
+        }
         void Line(string text) => owner.module.Append("    ").AppendLine(text);
+        void Operation(string text) => Line(text + sourceLocation);
         string Label() => "bb" + nextBlock++;
         void Mark(string label) { owner.module.Append("  ^").Append(label).AppendLine(":"); terminated = false; }
         void Jump(string target) { Line("cf.br ^" + target); terminated = true; }
         Value Instruction(string code, string type)
         {
-            string name = "%v" + nextValue++; Line(name + " = " + code); return new(name, type);
+            string name = "%v" + nextValue++; Operation(name + " = " + code); return new(name, type);
         }
         Value Constant(double value) => Instruction($"arith.constant 0x{BitConverter.DoubleToUInt64Bits(value):X16} : f64", "f64");
         Value Boolean(bool value) => Instruction("arith.constant " + (value ? "true" : "false"), "i1");
@@ -508,7 +525,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         {
             for (int i = 0; i < arguments.Length; i++)
                 if (arguments[i].Addition is {} addition) arguments[i] = Convert(arguments[i], "!tsnet.value", addition.Source);
-            Line($"func.call @{helper}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> ()");
+            Operation($"func.call @{helper}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> ()");
         }
         readonly record struct Reference(Value Receiver, Value Key, bool Numeric, bool Private = false);
         Reference PropertyReference(Node node, Value? capturedReceiver = null)
@@ -1241,6 +1258,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         }
         public void Emit()
         {
+            using var functionSource = AtSource(function ?? default);
             Value? entryRoot = null;
             if (function is {} f)
             {
@@ -1279,6 +1297,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 }
                 foreach (var p in owner.Parameters(fn))
                 {
+                    using var parameterSource = AtSource(p.left != 0 ? N(p.left) : p);
                     var argument = Unpack(new($"%a{p.symbol}", owner.ParameterType(p)));
                     if (p.left != 0)
                     {
@@ -1459,7 +1478,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             {
                 Effect("__tsnet_rethrow", completion.Payload);
                 // Rethrow never returns; keep the MLIR CFG explicitly terminated.
-                Line($"\"tsnet.throw\"({completion.Payload.Name}) : (!tsnet.value) -> ()"); terminated = true;
+                Operation($"\"tsnet.throw\"({completion.Payload.Name}) : (!tsnet.value) -> ()"); terminated = true;
             });
             if (scope.Returns) Dispatch(1, () => EmitReturn(completion.Payload, function.Value));
             foreach (var exit in scope.Exits)
@@ -2031,7 +2050,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         if (value.Type == "void") value = Undefined();
                         if (Paired(value.Type) && value.Defined != null) value = Convert(value, "!tsnet.value", n);
                         string method = value.Type switch { "f64" => "__tsnet_log", "i1" => "__tsnet_log_boolean", "!tsnet.string" => "__tsnet_log_string", "!tsnet.value" => "__tsnet_log_value", _ => throw Error(n, "Unsupported console argument") };
-                        Line($"func.call @{method}({value.Name}) : ({value.Type}) -> ()"); return new("", "void");
+                        Operation($"func.call @{method}({value.Name}) : ({value.Type}) -> ()"); return new("", "void");
                     }
                     if (target.kind == NodeKind.Name && function is {} recursive && recursive.right == 0 && recursive.symbol == target.symbol && recursive.constant && owner.UsesArguments(recursive))
                     {
@@ -2120,6 +2139,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         void Statement(int id)
         {
             if (id == 0) return;
+            using var source = AtSource(N(id));
+            StatementCore(id);
+        }
+        void StatementCore(int id)
+        {
+            if (id == 0) return;
             var n = N(id);
             if (terminated) return; // Declarations were already collected for hoisting.
             switch (n.kind)
@@ -2181,7 +2206,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 case NodeKind.Throw:
                 {
                     var thrown = Convert(Expression(n.left), "!tsnet.value", n);
-                    Line($"\"tsnet.throw\"({thrown.Name}) : (!tsnet.value) -> ()"); terminated = true; break;
+                    Operation($"\"tsnet.throw\"({thrown.Name}) : (!tsnet.value) -> ()"); terminated = true; break;
                 }
                 case NodeKind.Try:
                     TryStatement(n); break;

@@ -1,5 +1,12 @@
 using Tsnet.Mlir;
 
+if (args.SequenceEqual(new[] { "--check-source-locations" }))
+{
+    try { SourceLocations.Check(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+
 if (args.Length == 2 && args[0] == "--check-numeric-properties")
 {
     try { NumericPropertyChecks.Check(args[1]); }
@@ -168,6 +175,7 @@ for (int i = 0; i < 20; i++)
 }
 Console.WriteLine("PASS MLIR parsing, diagnostics, failure recovery, ownership and concurrent disposal");
 ScalarSlots.Check();
+SourceLocations.Check();
 ValueSlots.Check();
 NullableNumbers.Check();
 ScalarProjectionLoops.Check();

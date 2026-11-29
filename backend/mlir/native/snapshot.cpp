@@ -9,6 +9,8 @@
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/raw_ostream.h"
 #include <stdexcept>
+#include <algorithm>
+#include <optional>
 
 namespace {
 using llvm::json::Array;
@@ -16,6 +18,28 @@ using llvm::json::Object;
 using llvm::json::Value;
 
 std::string hex(llvm::StringRef bytes) { return llvm::toHex(bytes, true); }
+// A Portable PDB point describes one physical frame. Inlining retains the
+// callee's source, but cannot create additional CLR frames. Conflicting fused
+// locations have no single truthful point.
+bool sourceLocation(mlir::Location loc, std::optional<mlir::FileLineColLoc> &point,
+                    unsigned depth = 0) {
+    if (depth > 128) return false;
+    if (auto file = mlir::dyn_cast<mlir::FileLineColLoc>(loc)) {
+        auto name = file.getFilename().getValue();
+        if (file.getLine() == 0 || file.getLine() > 0xfeefed ||
+            name.empty() || name == "-" || name.contains('\0') || !llvm::json::isUTF8(name)) return true;
+        if (point && *point != file) return false;
+        point = file;
+    } else if (auto name = mlir::dyn_cast<mlir::NameLoc>(loc)) {
+        return sourceLocation(name.getChildLoc(), point, depth + 1);
+    } else if (auto call = mlir::dyn_cast<mlir::CallSiteLoc>(loc)) {
+        return sourceLocation(call.getCallee(), point, depth + 1);
+    } else if (auto fused = mlir::dyn_cast<mlir::FusedLoc>(loc)) {
+        for (auto child : fused.getLocations())
+            if (!sourceLocation(child, point, depth + 1)) return false;
+    }
+    return true;
+}
 template<class T> std::string display(T value) {
     std::string text; llvm::raw_string_ostream out(text); value.print(out); return text;
 }
@@ -117,9 +141,14 @@ struct FunctionExporter {
         }
         Array regions;
         for (auto &nested : op.getRegions()) regions.push_back(Object{{"blocks", region(nested)}});
-        return Object{{"name", op.getName().getStringRef()}, {"operands", operands(op.getOperands())},
+        Object result{{"name", op.getName().getStringRef()}, {"operands", operands(op.getOperands())},
             {"results", definitions(op.getResults())}, {"attributes", attributes(op.getAttrs())},
             {"successors", std::move(successors)}, {"regions", std::move(regions)}};
+        std::optional<mlir::FileLineColLoc> point;
+        if (sourceLocation(op.getLoc(), point) && point)
+            result["source"] = Object{{"fileHex", hex(point->getFilename().getValue())},
+                {"line", point->getLine()}, {"column", std::min(65533u, std::max(1u, point->getColumn()))}};
+        return result;
     }
     void index(mlir::Region &region, int &next) {
         for (auto &block : region) {
@@ -170,7 +199,7 @@ std::string tsnetSnapshot(mlir::ModuleOp module) {
         if (!function) throw std::runtime_error("Only func.func is supported at module scope by the IL snapshot");
         functions.push_back(FunctionExporter().run(function));
     }
-    Object snapshot{{"version", 2}, {"indexBits", 64}, {"attributes", attributes(module->getAttrs())},
+    Object snapshot{{"version", 3}, {"indexBits", 64}, {"attributes", attributes(module->getAttrs())},
         {"functions", std::move(functions)}};
     std::string text; llvm::raw_string_ostream out(text); out << Value(std::move(snapshot));
     return text;

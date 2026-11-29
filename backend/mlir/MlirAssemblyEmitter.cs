@@ -77,8 +77,8 @@ internal static class MlirAssemblyEmitter
     internal static byte[] Emit(MlirModuleSnapshot module, string assemblyName,
         IReadOnlyDictionary<string, MlirExternalBinding>? bindings, string? entryFunction, bool useRuntimeEntry)
     {
-        if (module.Version != 2 || module.IndexBits != 64 || IntPtr.Size != 8)
-            throw Unsupported("Requires snapshot version 2 and the 64-bit index target");
+        if (module.Version != 3 || module.IndexBits != 64 || IntPtr.Size != 8)
+            throw Unsupported("Requires snapshot version 3 and the 64-bit index target");
         if (!module.Attributes.IsEmpty) throw Unsupported("Module attributes/data-layout overrides are unsupported");
         var functions = module.Functions.Select(f => new Function(f)).ToArray();
         var byName = functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
@@ -236,6 +236,7 @@ internal static class MlirAssemblyEmitter
                 Ins(-1, f.Labels[block.Id]);
                 foreach (var op in block.Operations)
                 {
+                    using var sourceScope = plan.Source(f.Method, op.Source);
                     var attrs = op.Attributes.ToDictionary(a => Text(a.NameHex), a => a.Value, StringComparer.Ordinal);
                     MlirAttribute Take(string name)
                     {
@@ -546,6 +547,29 @@ internal static class MlirAssemblyEmitter
         readonly MemoryStream stream = new();
         readonly BinaryWriter writer;
         int next = 1;
+        int sourceMethod;
+        MlirSourceLocation? source;
+        readonly Dictionary<int, MlirSourceLocation> lastSources = [];
+        public readonly struct SourceScope(Plan plan, int previousMethod, MlirSourceLocation? previousSource) : IDisposable
+        {
+            public void Dispose() { plan.sourceMethod = previousMethod; plan.source = previousSource; }
+        }
+        public SourceScope Source(int method, MlirSourceLocation? location)
+        {
+            var scope = new SourceScope(this, sourceMethod, source);
+            sourceMethod = method;
+            source = location;
+            return scope;
+        }
+        void Point(int method)
+        {
+            if (sourceMethod != method || source is not {} location || location.Line <= 0 || location.Line > 0xfeefed ||
+                location.Column <= 0 || location.Column > 65533 || lastSources.GetValueOrDefault(method) == location) return;
+            string file = MlirAssemblyEmitter.Text(location.FileHex);
+            if (file.Length == 0 || file.Contains('\0')) return;
+            writer.Write(15); writer.Write(method); Text(file); writer.Write(location.Line); writer.Write(location.Column);
+            lastSources[method] = location;
+        }
         public Plan(string name) { writer = new(stream, Encoding.UTF8, true); writer.Write(0x314c4954); Text(name); }
         void Text(string text) { byte[] bytes = Utf8.GetBytes(text); writer.Write(bytes.Length); writer.Write(bytes); }
         int Command(int code) { int id = next++; writer.Write(code); writer.Write(id); return id; }
@@ -561,9 +585,9 @@ internal static class MlirAssemblyEmitter
             writer.Write(args.Length); foreach (int type in args) writer.Write(type); Text(name); return id;
         }
         public void Local(int method, int type) { writer.Write(7); writer.Write(method); writer.Write(type); }
-        public void Instruction(int method, int code, int operand = 0) { writer.Write(8); writer.Write(method); writer.Write(code); writer.Write(operand); }
-        public void Number(int method, double value) { writer.Write(9); writer.Write(method); writer.Write(value); }
-        public void Integer(int method, long value) { writer.Write(20); writer.Write(method); writer.Write(value); }
+        public void Instruction(int method, int code, int operand = 0) { if (code >= 0) Point(method); writer.Write(8); writer.Write(method); writer.Write(code); writer.Write(operand); }
+        public void Number(int method, double value) { Point(method); writer.Write(9); writer.Write(method); writer.Write(value); }
+        public void Integer(int method, long value) { Point(method); writer.Write(20); writer.Write(method); writer.Write(value); }
         public void Catch(int method, int start, int end, int handler, int handlerEnd, int type)
         {
             writer.Write(13); writer.Write(method); writer.Write(start); writer.Write(end);
@@ -571,6 +595,7 @@ internal static class MlirAssemblyEmitter
         }
         public void StringBytes(int method, byte[] bytes)
         {
+            Point(method);
             writer.Write(10); writer.Write(method); writer.Write(bytes.Length); writer.Write(bytes);
         }
         public byte[] Build(int entry)
