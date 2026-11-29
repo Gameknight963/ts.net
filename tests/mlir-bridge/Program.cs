@@ -1,5 +1,11 @@
 using Tsnet.Mlir;
 
+if (args.Length == 1 && args[0] == "--check-empty-cycle")
+{
+    try { EmptyCycles.Child(); }
+    catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
+    return;
+}
 if (args.Length == 2 && args[0] == "--check-async")
 {
     AsyncChecks.Check(args[1]); return;
@@ -158,4 +164,6 @@ FunctionValues.Check();
 CaptureChecks.RuntimeCells();
 ExceptionRegions.Check();
 try { UsingChecks.Check(); }
+catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
+try { EmptyCycles.Check(); }
 catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }

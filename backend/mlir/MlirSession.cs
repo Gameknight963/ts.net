@@ -9,7 +9,10 @@ namespace Tsnet.Mlir;
 /// <summary>Owns an in-process MLIR context and its most recently optimized module.</summary>
 public sealed class MlirSession : IDisposable
 {
-    public const string DefaultPipeline = "builtin.module(inline,sroa,mem2reg,sccp,canonicalize,cse,symbol-dce)";
+    // LLVM 19's top-down branch folding can repeatedly redirect an incoming
+    // edge around an empty cycle. Process the cycle before its incoming edges,
+    // including the canonicalizer run internally by the inliner.
+    public const string DefaultPipeline = "builtin.module(inline{default-pipeline=\"canonicalize{top-down=false}\"},sroa,mem2reg,sccp,canonicalize{top-down=false},cse,symbol-dce)";
     static readonly Encoding Utf8 = new UTF8Encoding(false, true);
     readonly object gate = new();
     readonly SessionHandle handle;
