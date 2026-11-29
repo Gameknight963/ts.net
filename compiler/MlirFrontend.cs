@@ -113,6 +113,10 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_generator_create(%start: !tsnet.value, %async: i1) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_generator_yield(%value: !tsnet.value, %next: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_generator_delegate(%source: !tsnet.value, %next: !tsnet.value, %async: i1) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_using_stack() -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_using_add(%state: !tsnet.value, %value: !tsnet.value, %async: i1) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_using_error(%state: !tsnet.value, %error: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_using_dispose(%state: !tsnet.value, %async: i1) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_define_private(%class: !tsnet.value, %name: !tsnet.string, %kind: i32, %function: !tsnet.value, %existing: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_initialize_private(%receiver: !tsnet.value, %member: !tsnet.value, %value: !tsnet.value, %mode: i32, %name: i1)");
         module.AppendLine("  func.func private @__tsnet_private_get(%receiver: !tsnet.value, %member: !tsnet.value) -> !tsnet.value");
@@ -297,6 +301,10 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_generator_create"] = new("Tsnet.Runtime", "", "Js", "MlirGeneratorCreate"),
             ["__tsnet_generator_yield"] = new("Tsnet.Runtime", "", "Js", "YieldGenerator"),
             ["__tsnet_generator_delegate"] = new("Tsnet.Runtime", "", "Js", "MlirGeneratorDelegate"),
+            ["__tsnet_using_stack"] = new("Tsnet.Runtime", "", "Js", "MlirUsingStack"),
+            ["__tsnet_using_add"] = new("Tsnet.Runtime", "", "Js", "MlirUsingAdd"),
+            ["__tsnet_using_error"] = new("Tsnet.Runtime", "", "Js", "MlirUsingError"),
+            ["__tsnet_using_dispose"] = new("Tsnet.Runtime", "", "Js", "MlirUsingDispose"),
             ["__tsnet_define_private"] = new("Tsnet.Runtime", "", "Js", "DefinePrivateMember"),
             ["__tsnet_initialize_private"] = new("Tsnet.Runtime", "", "Js", "InitializePrivateMember"),
             ["__tsnet_private_get"] = new("Tsnet.Runtime", "", "Js", "PrivateGet"),
@@ -598,11 +606,14 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         Value Builtin(Node node)
         {
             string name = owner.Op(node);
-            // Compiler-internal namespace helpers require their own lowering;
-            // accepting those here would silently skip their calling contracts.
+            // CPS saves resource helper callees before awaiting their arguments.
+            // These six runtime functions have the ordinary callable ABI; other
+            // compiler helpers still require their own lowering contracts.
+            if (name is "__usingStack" or "__usingAdd" or "__usingAddAsync" or "__usingError" or "__usingDispose" or "__usingDisposeAsync")
+                return Call("__tsnet_builtin", "!tsnet.value", Text(name));
             if (name is not ("Object" or "Array" or "Number" or "Boolean" or "String" or
                 "Math" or "JSON" or "Reflect" or "Date" or "RegExp" or "Map" or "Set" or "WeakMap" or "WeakSet" or "Symbol" or "BigInt" or
-                "Promise" or "queueMicrotask" or "setTimeout" or "setInterval" or "clearTimeout" or "clearInterval" or
+                "Promise" or "DisposableStack" or "AsyncDisposableStack" or "queueMicrotask" or "setTimeout" or "setInterval" or "clearTimeout" or "clearInterval" or
                 "ArrayBuffer" or "DataView" or "Int8Array" or "Uint8Array" or "Uint8ClampedArray" or
                 "Int16Array" or "Uint16Array" or "Int32Array" or "Uint32Array" or "Float32Array" or "Float64Array" or
                 "console" or "performance" or "parseInt" or "parseFloat" or "isNaN" or "isFinite" or
@@ -1753,6 +1764,21 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 case NodeKind.Call:
                 {
                     var target = N(n.left);
+                    if (target.kind == NodeKind.BuiltinNamespace && owner.Op(target) is "__usingStack" or "__usingAdd" or "__usingAddAsync" or "__usingError" or "__usingDispose" or "__usingDisposeAsync")
+                    {
+                        string helper = owner.Op(target); var resourceArguments = new List<Value>();
+                        for (int arg = n.children; arg != 0; arg = N(arg).next)
+                        {
+                            if (N(arg).kind == NodeKind.Spread) throw Error(n, "Internal resource helpers cannot have spread arguments");
+                            resourceArguments.Add(Boxed(arg, n));
+                        }
+                        int count = helper == "__usingStack" ? 0 : helper is "__usingDispose" or "__usingDisposeAsync" ? 1 : 2;
+                        if (resourceArguments.Count != count) throw Error(n, "Wrong internal resource helper arity");
+                        if (helper == "__usingStack") return Call("__tsnet_using_stack", "!tsnet.value");
+                        if (helper == "__usingError") { Effect("__tsnet_using_error", resourceArguments.ToArray()); return Undefined(); }
+                        resourceArguments.Add(Boolean(helper.EndsWith("Async", StringComparison.Ordinal)));
+                        return Call(count == 1 ? "__tsnet_using_dispose" : "__tsnet_using_add", "!tsnet.value", resourceArguments.ToArray());
+                    }
                     if (target.kind == NodeKind.BuiltinNamespace && owner.Op(target) == "__classPrivate")
                         throw Error(n, "Private members in suspended class definitions are not implemented");
                     if (target.kind == NodeKind.BuiltinNamespace && owner.Op(target) is "__classKey" or "__classMethod" or "__classAccessor")
