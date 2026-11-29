@@ -139,6 +139,29 @@ internal sealed class MlirCapturePlan
             declarationOwners.TryAdd(node.symbol, moduleBinding ? 0 : asyncSource ? asyncScope.Owner : Function(id));
             if (!result.Bindings.ContainsKey(node.symbol) || parameter) result.Bindings[node.symbol] = binding;
         }
+        // A loop's RHS can capture its TDZ binding even when the unused
+        // iteration assignment disappears during suspension lowering. In that
+        // case only the source-scope marker remains. It still needs a cell;
+        // there is no local declaration statement that could allocate one.
+        var referencedSymbols = new HashSet<int>();
+        for (int id = 1; id <= c.node_store.count(); id++)
+        {
+            var node = get_node(id, c);
+            if (node.kind == NodeKind.Name && node.symbol != 0) referencedSymbols.Add(node.symbol);
+        }
+        foreach (var (symbol, source) in asyncScopes)
+        {
+            if (result.Bindings.ContainsKey(symbol) || !referencedSymbols.Contains(symbol)) continue;
+            bool variable = Text(source.Marker.name) == "var";
+            int scope = variable && result.SeparateBodyVars.Contains(source.Scope) ? -source.Scope : source.Scope;
+            var storage = source.Marker;
+            storage.kind = NodeKind.Variable; storage.name = get_symbol(symbol, c).name;
+            storage.left = storage.right = storage.third = storage.fourth = storage.children = storage.next = 0;
+            storage.constant = Text(source.Marker.name) == "const";
+            var binding = new MlirLexicalBinding(source.Marker, storage, variable, false, scope);
+            declarations.Add(binding); result.Bindings.Add(symbol, binding);
+            declarationOwners.Add(symbol, source.Owner); result.Captured.Add(symbol);
+        }
         for (int id = 1; id <= c.node_store.count(); id++)
         {
             var node = get_node(id, c);
