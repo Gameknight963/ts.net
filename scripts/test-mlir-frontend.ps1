@@ -14,7 +14,7 @@ try {
     Copy-Item -LiteralPath $native -Destination compiler/bin/Release/net10.0/tsnet_mlir.dll -Force
     $destination=Join-Path $root 'artifacts/mlir-native/frontend'
     [IO.Directory]::CreateDirectory($destination) | Out-Null
-    foreach($fixture in @('mlir-numeric','mlir-numeric-edge','mlir-strings','mlir-number-operators','mlir-values','mlir-value-operators','mlir-nullable-numbers','mlir-switch','mlir-optional-primitives','mlir-arrays','mlir-string-fallback','mlir-string-proof-fallback','mlir-parameters','mlir-parameter-strings','mlir-parameter-boundaries','mlir-objects','mlir-builtins','mlir-runtime-jobs','mlir-builtin-writes','mlir-builtin-constructor-writes','mlir-generics-assertions','mlir-generic-strings','mlir-assertion-boundaries','mlir-var','mlir-var-strings','mlir-enums','mlir-function-values','mlir-function-strings','mlir-closures','mlir-globals','mlir-arrow-captures','mlir-captured-strings','mlir-closure-boundaries','mlir-namespaces')) {
+    foreach($fixture in @('mlir-numeric','mlir-numeric-edge','mlir-strings','mlir-number-operators','mlir-values','mlir-value-operators','mlir-nullable-numbers','mlir-switch','mlir-optional-primitives','mlir-arrays','mlir-string-fallback','mlir-string-proof-fallback','mlir-parameters','mlir-parameter-strings','mlir-parameter-boundaries','mlir-objects','mlir-builtins','mlir-runtime-jobs','mlir-builtin-writes','mlir-builtin-constructor-writes','mlir-generics-assertions','mlir-generic-strings','mlir-assertion-boundaries','mlir-var','mlir-var-strings','mlir-enums','mlir-function-values','mlir-function-strings','mlir-closures','mlir-globals','mlir-arrow-captures','mlir-captured-strings','mlir-closure-boundaries','mlir-namespaces','mlir-receivers','mlir-function-constructors','mlir-direct-arguments')) {
         $directory=Join-Path $destination $fixture
         [IO.Directory]::CreateDirectory($directory) | Out-Null
         tsc.cmd "tests/$fixture.ts" --strict --target ES2022 --module commonjs --outDir "$directory/node"
@@ -57,7 +57,7 @@ try {
     if($LASTEXITCODE){throw 'Capture root checks failed'}
     $rejections=[ordered]@{
         object_accessor='const value={get x(){return 1;}}; console.log(value.x);'
-        object_method_this='const value={x:1,method(){return this.x;}}; console.log(value.method());'
+        object_method_super='const value={__proto__:{x:1},method(){return super.x;}}; console.log(value.method());'
         function_write='function f(x:number):number{return x;} f=(x:number):number=>x+1; console.log(f(1));'
         captured_const="function make(){const value=1;return()=>{`n// @ts-expect-error Intentional constant assignment.`nvalue=2;};} make()();"
         function_redeclaration=([IO.File]::ReadAllText((Join-Path $root 'tests/mlir-function-redeclaration.ts')))

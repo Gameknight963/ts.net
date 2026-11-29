@@ -18,4 +18,12 @@ public static partial class Js
     }
     public static object MlirArgument(object arguments, int index) => FunctionArgument((object[])arguments, index);
     public static object MlirRest(object arguments, int index) => FunctionRest((object[])arguments, index, false);
+    public static object MlirRawArguments(object arguments) => JsFunctionMethod.ApplyArguments(arguments);
+    public static object MlirArgumentsReceiver(object receiver, object arguments)
+    {
+        var source = (object[])arguments;
+        var values = new object[source.Length + 1];
+        values[0] = receiver; Array.Copy(source, 0, values, 1, source.Length);
+        return new JsArgumentsReceiver(receiver, values);
+    }
 }

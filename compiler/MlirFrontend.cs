@@ -25,8 +25,17 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         for (int id = compiler.functions; id != 0; id = get_node(id, compiler).next)
         {
             Node f = get_node(id, compiler);
-            if (f.left == 0 || !SupportedType(f.type) || f.right != 0 || f.fourth != 0 || f.internal_continuation || f.constant && f.third == 0)
+            if (f.left == 0 || !SupportedType(f.type) || f.right != 0 || f.internal_continuation || f.constant && f.third == 0)
                 throw Error(f, "Unsupported function form or value type");
+            if (f.fourth != 0)
+            {
+                var receiver = get_node(f.fourth, compiler);
+                if (f.fourth != f.children || receiver.kind != NodeKind.Variable || receiver.left != 0 || receiver.right != 0 ||
+                    receiver.third != 0 || receiver.fourth != 0 || receiver.children != 0 || receiver.symbol == 0 ||
+                    get_type(receiver.type, compiler).kind != TypeKind.Any || Op(receiver) != "this" ||
+                    receiver.name != 0 && Text(receiver.name) != "arguments receiver")
+                    throw Error(f, "Unsupported hidden receiver form");
+            }
             if (f.third != 0 && (get_node(f.third, compiler).kind != NodeKind.Undefined || Op(get_node(f.third, compiler)) != "function prototype"))
                 throw Error(f, "Unsupported function marker");
             functions.Add(f.symbol, f);
@@ -83,6 +92,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_call_rest(%arguments: !tsnet.value, %start: i32, %numeric: i1) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_function_argument(%arguments: !tsnet.value, %index: i32) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_function_rest(%arguments: !tsnet.value, %index: i32) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_raw_arguments(%arguments: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_arguments_receiver(%receiver: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_resolve_this(%receiver: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_new_target(%receiver: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_enable_new_target(%function: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_arguments(%receiver: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_frame_create(%parent: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_frame_root(%frame: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_frame_clone(%frame: !tsnet.value) -> !tsnet.value");
@@ -141,6 +156,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
     };
     string AbiType(Node node) => Abi(StorageType(node));
     string ParameterType(Node node) => StorageType(node) == "!tsnet.string" && !node.constant && node.left == 0 ? "!tsnet.string" : AbiType(node);
+    int ReceiverSymbol(Node function) => function.fourth == 0 ? 0 : get_node(function.fourth, compiler).symbol;
+    bool UsesArguments(Node function) => function.fourth != 0 && Text(get_node(function.fourth, compiler).name) == "arguments receiver";
     string LiteralBytes(int text)
     {
         StringBuilder escaped = new();
@@ -207,6 +224,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_call_rest"] = new("Tsnet.Runtime", "", "Js", "CallRest"),
             ["__tsnet_function_argument"] = new("Tsnet.Runtime", "", "Js", "MlirArgument"),
             ["__tsnet_function_rest"] = new("Tsnet.Runtime", "", "Js", "MlirRest"),
+            ["__tsnet_raw_arguments"] = new("Tsnet.Runtime", "", "Js", "MlirRawArguments"),
+            ["__tsnet_arguments_receiver"] = new("Tsnet.Runtime", "", "Js", "MlirArgumentsReceiver"),
+            ["__tsnet_resolve_this"] = new("Tsnet.Runtime", "", "Js", "ResolveThis"),
+            ["__tsnet_new_target"] = new("Tsnet.Runtime", "", "Js", "NewTarget"),
+            ["__tsnet_enable_new_target"] = new("Tsnet.Runtime", "", "Js", "EnableNewTarget"),
+            ["__tsnet_arguments"] = new("Tsnet.Runtime", "", "Js", "Arguments"),
             ["__tsnet_frame_create"] = new("Tsnet.Runtime", "", "Js", "MlirFrameCreate"),
             ["__tsnet_frame_root"] = new("Tsnet.Runtime", "", "Js", "MlirFrameRoot"),
             ["__tsnet_frame_clone"] = new("Tsnet.Runtime", "", "Js", "MlirFrameClone"),
@@ -660,6 +683,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             int index = 0;
             foreach (var p in owner.Parameters(fn))
             {
+                if (p.symbol == owner.ReceiverSymbol(fn))
+                {
+                    var receiver = new Value("%receiver", "!tsnet.value");
+                    if (owner.UsesArguments(fn)) receiver = Call("__tsnet_arguments_receiver", "!tsnet.value", receiver, new("%arguments", "!tsnet.value"));
+                    args.Add(receiver); continue;
+                }
                 var value = Call(p.third != 0 ? "__tsnet_function_rest" : "__tsnet_function_argument", "!tsnet.value", new("%arguments", "!tsnet.value"), Integer(index++));
                 string type = owner.ParameterType(p);
                 if (type == "!tsnet.string")
@@ -687,9 +716,10 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         Value CreateFunction(Node fn, int id, Value environment)
         {
             int length = 0;
-            foreach (var p in owner.Parameters(fn)) { if (p.left != 0 || p.third != 0) break; length++; }
+            foreach (var p in owner.Parameters(fn)) { if (p.symbol == owner.ReceiverSymbol(fn)) continue; if (p.left != 0 || p.third != 0) break; length++; }
             string source = C.function_sources.TryGetValue(id, out int text) ? owner.LiteralBytes(text) : "";
-            return Instruction($"\"tsnet.make_function\"({environment.Name}) {{callee = @{owner.FunctionName(fn)}_adapter, name = \"{owner.LiteralBytes(fn.name)}\", length = {length} : i32, source = \"{source}\", ordinary = {(fn.third != 0 ? "true" : "false")}}} : (!tsnet.value) -> !tsnet.value", "!tsnet.value");
+            var callable = Instruction($"\"tsnet.make_function\"({environment.Name}) {{callee = @{owner.FunctionName(fn)}_adapter, name = \"{owner.LiteralBytes(fn.name)}\", length = {length} : i32, source = \"{source}\", ordinary = {(fn.third != 0 ? "true" : "false")}}} : (!tsnet.value) -> !tsnet.value", "!tsnet.value");
+            return fn.fourth != 0 && N(fn.fourth).constant ? Call("__tsnet_enable_new_target", "!tsnet.value", callable) : callable;
         }
         void Collect(int id)
         {
@@ -934,6 +964,10 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 case NodeKind.Boolean: return Boolean(owner.Op(n) == "true");
                 case NodeKind.Name: return Read(n);
                 case NodeKind.FunctionValue: return FunctionValue(n);
+                case NodeKind.ResolveThis:
+                    return Call(n.constant ? "__tsnet_new_target" : "__tsnet_resolve_this", "!tsnet.value", Convert(Expression(n.left), "!tsnet.value", n));
+                case NodeKind.Arguments:
+                    return Call("__tsnet_arguments", "!tsnet.value", Convert(Expression(n.left), "!tsnet.value", n));
                 case NodeKind.Assert: return Assertion(n);
                 case NodeKind.BuiltinNamespace: return Builtin(n);
                 case NodeKind.BuiltinError: return Call("__tsnet_error_constructor", "!tsnet.value", Text(owner.Op(n)));
@@ -1107,7 +1141,14 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         string method = value.Type switch { "f64" => "__tsnet_log", "i1" => "__tsnet_log_boolean", "!tsnet.string" => "__tsnet_log_string", "!tsnet.value" => "__tsnet_log_value", _ => throw Error(n, "Unsupported console argument") };
                         Line($"func.call @{method}({value.Name}) : ({value.Type}) -> ()"); return new("", "void");
                     }
-                    if (target.kind != NodeKind.Name || !owner.functions.TryGetValue(target.symbol, out var callee) ||
+                    if (target.kind == NodeKind.Name && function is {} recursive && recursive.symbol == target.symbol && recursive.constant && owner.UsesArguments(recursive))
+                    {
+                        var capturedArguments = Call("__tsnet_raw_arguments", "!tsnet.value", ArgumentArray(n.children));
+                        var parent = owner.captures.Enabled ? new Value("%parent_environment", "!tsnet.value") : Undefined();
+                        var adapterResult = Instruction($"func.call @{owner.FunctionName(recursive)}_adapter({parent.Name}, {Undefined().Name}, {capturedArguments.Name}) : (!tsnet.value, !tsnet.value, !tsnet.value) -> !tsnet.value", "!tsnet.value");
+                        return owner.StorageType(n) == "!tsnet.string" ? Convert(adapterResult, "!tsnet.string", n) : ProducerResult(adapterResult, n);
+                    }
+                    if (target.kind != NodeKind.Name || !owner.functions.TryGetValue(target.symbol, out var callee) || owner.UsesArguments(callee) ||
                         owner.captures.WrittenFunctions.Contains(target.symbol) ||
                         !owner.captures.RootFunctions.ContainsKey(target.symbol) && !(function is {} self && self.symbol == target.symbol && self.constant))
                     {
@@ -1121,7 +1162,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         }
                         return RuntimeMethodCall(PropertyReference(target), n.children, n);
                     }
-                    var parameters = owner.Parameters(callee).ToArray();
+                    var parameters = owner.Parameters(callee).Where(p => p.symbol != owner.ReceiverSymbol(callee)).ToArray();
                     var inputIds = new List<int>();
                     for (int arg = n.children; arg != 0; arg = N(arg).next) inputIds.Add(arg);
                     bool spread = inputIds.Any(id => N(id).kind == NodeKind.Spread);
@@ -1131,6 +1172,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     if (owner.captures.Enabled)
                         arguments.Add(function is {} selfCall && selfCall.symbol == callee.symbol && selfCall.constant
                             ? new("%parent_environment", "!tsnet.value") : Call("__tsnet_frame_root", "!tsnet.value", Environment()));
+                    if (callee.fourth != 0) arguments.Add(Undefined());
                     for (int i = 0; i < parameters.Length; i++)
                     {
                         var parameter = parameters[i]; Value argument;

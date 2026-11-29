@@ -92,6 +92,8 @@ internal sealed class MlirCapturePlan
         foreach (int symbol in result.RootFunctions.Keys)
         {
             var declaration = result.RootFunctions[symbol];
+            if (declaration.fourth != 0 && Text(get_node(declaration.fourth, c).name) == "arguments receiver")
+                result.Captured.Add(symbol);
             if (declarations.Any(d => d.Scope == 0 && d.Node.symbol != symbol && Text(d.Node.name) == Text(declaration.name)))
                 throw new CompilationException("Conflicting function and variable declarations have separate compiler bindings");
             if (declarations.Any(d => d.Node.symbol == symbol && d.Node.left != 0 &&
