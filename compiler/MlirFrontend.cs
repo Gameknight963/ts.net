@@ -826,14 +826,29 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     PropertyStore(reference, value, node);
                     return node.constant ? value : old;
                 }
-                if (!op.EndsWith('=') || op is "&&=" or "||=" or "??=") throw Error(node, "Unsupported property assignment " + op);
+                if (op is "&&=" or "||=" or "??=")
+                    return LogicalAssignment(op, old, () => StorePropertyResult(reference, Expression(node.right), target, node), node);
+                if (!op.EndsWith('=')) throw Error(node, "Unsupported property assignment " + op);
                 value = Arithmetic(op[..^1], old, Expression(node.right), node);
             }
+            return StorePropertyResult(reference, value, target, node);
+        }
+        Value StorePropertyResult(Reference reference, Value value, Node target, Node node)
+        {
             if (owner.StorageType(target) == "!tsnet.string" &&
                 (value.Addition != null || get_type(node.type, C).kind == TypeKind.String))
                 value = Convert(value, "!tsnet.string", node);
+            else if (value.Addition != null) value = Convert(value, "!tsnet.value", node);
             PropertyStore(reference, value, node);
             return value;
+        }
+        Value LogicalAssignment(string op, Value previous, Func<Value> assign, Node node)
+        {
+            if (previous.Addition != null) previous = Convert(previous, "!tsnet.value", node);
+            var condition = op == "??=" ? (Paired(previous.Type) ? Not(Defined(previous))
+                : Call("__tsnet_nullish", "i1", Convert(previous, "!tsnet.value", node))) : Truthy(previous, node);
+            if (op == "||=") condition = Not(condition);
+            return Merge(condition, assign, () => previous, node);
         }
         void PropertyStore(Reference reference, Value value, Node node)
         {
@@ -1764,6 +1779,11 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         return value.Addition != null && stored.Type == "!tsnet.string" ? stored : value;
                     }
                     var previous = Read(target);
+                    if (op is "&&=" or "||=" or "??=")
+                        return LogicalAssignment(op, previous, () => {
+                            var value = Expression(n.right); var stored = Store(target.symbol, value);
+                            return value.Addition != null ? stored : value;
+                        }, n);
                     if (n.kind == NodeKind.Update && previous.Type == "!tsnet.value")
                     {
                         var oldNumber = Call("__tsnet_numeric_value", "!tsnet.value", previous);
