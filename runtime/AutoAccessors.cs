@@ -49,5 +49,11 @@ public static partial class Js
         if (inferName) ((JsFunction)value).InferPropertyName(accessor.StorageName);
         accessor.Initialize(target, value);
     }
-    public static void AssignAutoAccessorBacking(object target, object slot, object value) => ((JsAutoAccessor)slot).Write(target, value);
+    public static void AssignAutoAccessorBacking(object target, object slot, object value) => AssignAutoAccessorBacking(target, slot, value, false);
+    public static void AssignAutoAccessorBacking(object target, object slot, object value, bool inferName)
+    {
+        var accessor = (JsAutoAccessor)slot;
+        if (inferName) ((JsFunction)value).InferPropertyName(accessor.StorageName);
+        accessor.Write(target, value);
+    }
 }

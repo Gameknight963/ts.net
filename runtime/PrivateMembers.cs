@@ -17,7 +17,7 @@ internal sealed class JsPrivateMember(string name, JsPrivateKind kind)
     Cell Storage(object receiver) => values.TryGetValue(Target(receiver), out var cell) ? cell : throw Error("Receiver does not declare this private member");
     internal void Configure(object function, int declarationKind)
     {
-        if (declarationKind == (int)JsPrivateKind.Method) method = (JsFunction)function;
+        if (declarationKind == (int)JsPrivateKind.Method) { method = (JsFunction)function; method.InferPropertyName(name); }
         if (declarationKind == (int)JsPrivateKind.Getter) { getter = (JsFunction)function; getter.InferPropertyName("get " + name); }
         if (declarationKind == (int)JsPrivateKind.Setter) { setter = (JsFunction)function; setter.InferPropertyName("set " + name); }
     }

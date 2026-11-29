@@ -32,4 +32,5 @@ public static partial class Js
     static readonly FunctionBody MlirClassAllocator = static _ => new JsClassInstance();
     public static object MlirCreateClass(string name, object fields, object constructor, object parent, bool derived, string source)
         => new JsClassFunction(name, MlirClassAllocator, fields, constructor, parent, derived) { DeclaredSource = source };
+    public static object MlirPrivateMember(string name, int kind) => new JsPrivateMember(name, (JsPrivateKind)kind);
 }

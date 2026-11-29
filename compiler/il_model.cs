@@ -802,7 +802,7 @@ bool il_logical_assignment(int op, Compiler c)
         b.ref_set(RuntimeMember.Check, b.plan.method2(6, js, 2, -5, -5, -4, "Check"));
         b.ref_set(RuntimeMember.ProxyMatchesType, b.plan.method1(6, js, 2, -2, -5, "ProxyMatchesType"));
         b.ref_set(RuntimeMember.JsonRecordHasFields, b.plan.method2(6, js, 0, -2, -5, -7, "JsonRecordHasFields"));
-        b.ref_set(RuntimeMember.AssignAutoAccessorBacking, b.plan.method(6, js, 0, -1, new int[] { -5, -5, -5 }, "AssignAutoAccessorBacking"));
+        b.ref_set(RuntimeMember.AssignAutoAccessorBacking, b.plan.method(6, js, 0, -1, new int[] { -5, -5, -5, -2 }, "AssignAutoAccessorBacking"));
         b.ref_set(RuntimeMember.Add, b.plan.method2(6, js, 0, -5, -5, -5, "Add"));
         b.ref_set(RuntimeMember.AddToNumber, b.plan.method2(6, js, 0, -10, -10, -5, "AddToNumber"));
         Vector<int> add_property_number = new(); add_property_number.push(-10); add_property_number.push(-5); add_property_number.push(-4);

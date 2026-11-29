@@ -280,7 +280,7 @@ func (b *irBuilder) classInitializer(n *ast.Node, static bool, phase classFieldP
 			ref := b.classReference(member, slot)
 			b.nodes[statement-1].fourth = ref
 		}
-		if anonymousPropertyFunction(member.Initializer()) && !b.assignClassFields {
+		if anonymousPropertyFunction(member.Initializer()) && !b.assignmentField(member) {
 			b.nodes[statement-1].constant = 1
 		}
 		receiver := b.classReference(member, b.thisSymbol)
