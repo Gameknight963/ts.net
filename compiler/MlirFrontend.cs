@@ -297,6 +297,21 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             string type = owner.StorageType(node);
             return Paired(type) ? Unpack(Call("__tsnet_checked_" + ScalarTag(type), Abi(type), value)) : value;
         }
+        Value Assertion(Node node)
+        {
+            var value = Expression(node.left);
+            // Assertions use the source target type, even if the surrounding
+            // module uses general string storage. An inferred generic result
+            // is different: it must retain the representation fallback below.
+            string type = get_type(node.type, C).kind switch {
+                TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => "!tsnet.string", _ => null
+            };
+            if (type == null) return Convert(value, "!tsnet.value", node);
+            if (value.Type == type && value.Addition == null) return value;
+            var check = Call("__tsnet_checked_" + ScalarTag(type), Abi(type), Convert(value, "!tsnet.value", node));
+            return type == "!tsnet.string" && owner.GeneralStrings
+                ? Call("__tsnet_box_optional_string", "!tsnet.value", check) : Unpack(check);
+        }
         Value PropertyRead(Reference reference, Node node)
             => reference.Numeric && owner.StorageType(node) == "f64"
                 ? Unpack(Call("__tsnet_index_get_number", "!tsnet.number", reference.Receiver, reference.Key))
@@ -762,6 +777,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 }
                 case NodeKind.Boolean: return Boolean(owner.Op(n) == "true");
                 case NodeKind.Name: return Read(n);
+                case NodeKind.Assert: return Assertion(n);
                 case NodeKind.BuiltinNamespace: return Builtin(n);
                 case NodeKind.BuiltinError: return Call("__tsnet_error_constructor", "!tsnet.value", Text(owner.Op(n)));
                 case NodeKind.Object: return ObjectLiteral(n);
@@ -982,7 +998,13 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         arguments.Add(argument);
                     }
                     string resultType = owner.AbiType(callee);
-                    return Unpack(Instruction($"func.call @{owner.FunctionName(callee)}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> {resultType}", resultType));
+                    var result = Unpack(Instruction($"func.call @{owner.FunctionName(callee)}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> {resultType}", resultType));
+                    if (result.Type != "!tsnet.value") return result;
+                    // Type parameters use the general ABI. Concrete numeric and
+                    // boolean instantiations use the ordinary checked boundary.
+                    // A string annotation alone does not prove a raw string:
+                    // e.g. a missing array element plus 1 can still be NaN.
+                    return owner.StorageType(n) == "!tsnet.string" ? Convert(result, "!tsnet.string", n) : ProducerResult(result, n);
                 }
                 case NodeKind.Property:
                     if (owner.Text(n.name) == "length" && n.fourth == 0 && owner.StorageType(N(n.left)) == "!tsnet.string")

@@ -1,5 +1,11 @@
 using Tsnet.Mlir;
 
+if (args.Length == 2 && args[0] == "--check-assertions")
+{
+    AssertionChecks.Check(args[1]);
+    return;
+}
+
 if (args.Length == 2 && args[0] == "--check-parameters")
 {
     ParameterChecks.Check(args[1]);
