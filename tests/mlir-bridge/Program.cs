@@ -157,3 +157,5 @@ RuntimeEntryChecks.Check();
 FunctionValues.Check();
 CaptureChecks.RuntimeCells();
 ExceptionRegions.Check();
+try { UsingChecks.Check(); }
+catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }

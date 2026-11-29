@@ -47,7 +47,17 @@ public static partial class Js
                     var resource = resources[index]; resources.RemoveAt(index);
                     object value;
                     try { value = resource.Dispose == null ? Undefined : resource.Dispose.InvokeWithReceiver(resource.Value, Array.Empty<object>()); }
-                    catch (Exception exception) { Record(CaughtValue(exception)); continue; }
+                    catch (Exception exception) {
+                        object reason = CaughtValue(exception);
+                        if (resource.Await && !resource.AsyncMethod) {
+                            // The async-from-sync disposal wrapper rejects a
+                            // promise even when its synchronous method throws.
+                            var rejected = new JsPromise(); rejected.Settle(reason, true);
+                            rejected.Then(new PromiseContinuationReaction((failure, _) => { Record(failure); Advance(); }));
+                            return;
+                        }
+                        Record(reason); continue;
+                    }
                     if (!resource.Await) continue;
                     var awaited = new JsPromise();
                     // A synchronous fallback ignores its return value.
