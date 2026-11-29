@@ -1155,6 +1155,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         }
         public void Emit()
         {
+            Value? entryRoot = null;
             if (function is {} f)
             {
                 returnLabel = Label();
@@ -1173,7 +1174,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             else
             {
                 for (int id = C.statements; id != 0; id = N(id).next) Collect(id);
-                owner.module.AppendLine("  func.func @__tsnet_body() {");
+                owner.module.AppendLine("  func.func @__tsnet_initialize() -> !tsnet.value {");
             }
             Line("%zero_index = arith.constant 0 : index");
             foreach (var slot in slots)
@@ -1228,14 +1229,26 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 if (owner.captures.Enabled)
                 {
                     EnterScope(0, parent: Undefined());
+                    entryRoot = Environment();
                     foreach (var global in owner.captures.RootFunctions.Values)
                         Store(global.symbol, CreateFunction(global, get_symbol(global.symbol, C).function, Environment()), initialize: true);
                 }
                 InitializeVars();
                 for (int id = C.statements; id != 0; id = N(id).next) Statement(id);
-                if (!terminated) { Line("return"); terminated = true; }
+                if (!terminated)
+                {
+                    var root = entryRoot ?? Undefined();
+                    Line($"return {root.Name} : !tsnet.value"); terminated = true;
+                }
             }
             owner.module.AppendLine("  }");
+            if (function == null)
+            {
+                owner.module.AppendLine("  func.func @__tsnet_body() {");
+                owner.module.AppendLine("    %environment = func.call @__tsnet_initialize() : () -> !tsnet.value");
+                owner.module.AppendLine("    return");
+                owner.module.AppendLine("  }");
+            }
         }
         void Ready(Node node)
         {

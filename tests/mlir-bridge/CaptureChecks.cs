@@ -33,13 +33,20 @@ static class CaptureChecks
         try
         {
             Js.Set(console, "log", new JsFunction((FunctionBody)(args => { functions.Add((JsFunction)args[0]); return Js.Undefined; }), null, "capture", 1));
-            var run = context.LoadFromAssemblyPath(Path.GetFullPath(path)).EntryPoint!.CreateDelegate<Func<int>>();
+            var assembly = context.LoadFromAssemblyPath(Path.GetFullPath(path));
+            var run = assembly.EntryPoint!.CreateDelegate<Func<int>>();
             if (run() != 0 || run() != 0 || functions.Count != 2 || ReferenceEquals(functions[0], functions[1]) ||
                 functions[0].InvokeNumber0() != 1 || functions[0].InvokeNumber0() != 2 || functions[1].InvokeNumber0() != 1)
                 throw new Exception("Separate entry runs shared captured root state");
+            var initialize = assembly.GetType("Program", true)!.GetMethod("__tsnet_initialize")!.CreateDelegate<Func<object>>();
+            object first = Js.Undefined, second = Js.Undefined;
+            if (Js.Run(() => first = initialize()) != 0 || Js.Run(() => second = initialize()) != 0 ||
+                ReferenceEquals(first, second) || !ReferenceEquals(Js.MlirFrameRoot(first), first) || !ReferenceEquals(Js.MlirFrameRoot(second), second) ||
+                functions.Count != 4 || functions[2].InvokeNumber0() != 1 || functions[2].InvokeNumber0() != 2 || functions[3].InvokeNumber0() != 1)
+                throw new Exception("Source initialization did not return independent entry roots");
         }
         finally { Js.Set(console, "log", previous); context.Unload(); }
-        Console.WriteLine("PASS separate entry runs retain independent captured roots");
+        Console.WriteLine("PASS entry runs and source initialization retain independent captured roots");
     }
 
     internal static void RuntimeCells()
