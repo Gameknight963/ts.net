@@ -9,12 +9,20 @@
     <TieredPGO>false</TieredPGO>
     <PublishReadyToRun Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' != ''">true</PublishReadyToRun>
     <AssemblyName>tsnetc</AssemblyName>
+    <TsnetMlirNativeFile Condition="$([MSBuild]::IsOSPlatform('Windows'))">tsnet_mlir.dll</TsnetMlirNativeFile>
+    <TsnetMlirNativeFile Condition="$([MSBuild]::IsOSPlatform('Linux'))">libtsnet_mlir.so</TsnetMlirNativeFile>
+    <TsnetMlirNativeFile Condition="$([MSBuild]::IsOSPlatform('OSX'))">libtsnet_mlir.dylib</TsnetMlirNativeFile>
+    <TsnetMlirBuildDirectory Condition="'$(RuntimeIdentifier)' == '' or '$(RuntimeIdentifier)' == '$(NETCoreSdkRuntimeIdentifier)'">$(MSBuildThisFileDirectory)../artifacts/mlir-native/build</TsnetMlirBuildDirectory>
+    <TsnetMlirNativeLibrary Condition="'$(TsnetMlirNativeLibrary)' == '' and '$(TsnetMlirBuildDirectory)' != '' and '$(TsnetMlirNativeFile)' != '' and Exists('$(TsnetMlirBuildDirectory)/Release/$(TsnetMlirNativeFile)')">$(TsnetMlirBuildDirectory)/Release/$(TsnetMlirNativeFile)</TsnetMlirNativeLibrary>
+    <TsnetMlirNativeLibrary Condition="'$(TsnetMlirNativeLibrary)' == '' and '$(TsnetMlirBuildDirectory)' != '' and '$(TsnetMlirNativeFile)' != '' and Exists('$(TsnetMlirBuildDirectory)/$(TsnetMlirNativeFile)')">$(TsnetMlirBuildDirectory)/$(TsnetMlirNativeFile)</TsnetMlirNativeLibrary>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../backend/mlir/Tsnet.Mlir.csproj" />
     <Compile Include="../backend/metadata/Writer.cs" Link="MetadataWriter.cs" />
     <None Include="$(TsnetMlirNativeLibrary)" Link="$([System.IO.Path]::GetFileName('$(TsnetMlirNativeLibrary)'))"
-          CopyToOutputDirectory="PreserveNewest" Condition="'$(TsnetMlirNativeLibrary)' != ''" />
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(TsnetMlirNativeLibrary)' != ''" />
+    <None Include="../backend/mlir/native/LLVM-LICENSE.txt" Link="LLVM-LICENSE.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(TsnetMlirNativeLibrary)' != ''" />
   </ItemGroup>
   <Import Project="Frontend.targets" />
 </Project>

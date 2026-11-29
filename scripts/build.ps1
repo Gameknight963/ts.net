@@ -6,6 +6,8 @@ param(
     [ValidateRange(0, 1024)][int]$GCHeapCount = 0,
     [switch]$ExperimentalDecorators,
     [string]$Project,
+    [ValidateSet('mlir', 'il')][string]$Backend = 'mlir',
+    [switch]$NoOptimize,
     [switch]$SkipCompilerBuild,
     [switch]$SkipRuntimeBuild,
     [switch]$LinkRuntime,
@@ -13,6 +15,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($GCHeapCount -and !$ServerGC) { throw 'GCHeapCount requires ServerGC' }
+if ($NoOptimize -and $Backend -ne 'mlir') { throw 'NoOptimize requires Backend mlir' }
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
@@ -44,7 +47,8 @@ try {
         $stalePath = Join-Path $applicationPath $staleName
         if (Test-Path -LiteralPath $stalePath) { Remove-Item -LiteralPath $stalePath }
     }
-    $compilerOptions = @()
+    $compilerOptions = @('--backend', $Backend)
+    if ($NoOptimize) { $compilerOptions += '--no-optimize' }
     if ($ExperimentalDecorators) { $compilerOptions += '--experimentalDecorators' }
     if ($Project) { $compilerOptions += '--project'; $compilerOptions += (Resolve-Path -LiteralPath $Project).Path }
     & dotnet $compilerPath @compilerOptions $inputPath "$applicationPath/App.dll"

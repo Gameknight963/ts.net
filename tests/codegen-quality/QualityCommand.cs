@@ -19,7 +19,7 @@ static class QualityCommand
         excluded. Run parity --self-test for its output and selection checks.
 
         --case NAME             Select a registered workload (repeatable)
-        --backend il|mlir       Compiler backend (default: il)
+        --backend mlir|il       Compiler backend (default: mlir)
         --skip-build            Use existing compiler/runtime Release builds
         --compiler PATH         Use a different compiler assembly
         --runtime PATH          Use a different runtime assembly
@@ -43,7 +43,7 @@ static class QualityCommand
             bool skip = false, improve = false, inspect = false;
             string? compiler = null, runtime = null, compare = null;
             int processes = 3;
-            string backend = "il";
+            string backend = "mlir";
             for (int i = 0; i < args.Length; i++) {
                 string Value() => ++i < args.Length ? args[i] : throw new ArgumentException($"Missing value for {args[i - 1]}");
                 switch (args[i]) {

@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-try { Run(); return 0; }
+try { Run(); BackendOptions.Check(); return 0; }
 catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
 
 static void Run()

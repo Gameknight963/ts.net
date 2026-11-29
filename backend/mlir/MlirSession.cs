@@ -20,8 +20,16 @@ public sealed class MlirSession : IDisposable
 
     public MlirSession()
     {
-        if (Native.AbiVersion() != 10)
-            throw new NotSupportedException("The bundled MLIR bridge has an incompatible ABI.");
+        try {
+            if (Native.AbiVersion() != 10)
+                throw new NotSupportedException("The MLIR bridge has an incompatible ABI. Rebuild the bridge and compiler together, or use --backend il.");
+        }
+        catch (DllNotFoundException error) {
+            throw new NotSupportedException("The native MLIR bridge was not found. Build backend/mlir/native and rebuild the compiler with -p:TsnetMlirNativeLibrary=PATH, or use --backend il.", error);
+        }
+        catch (Exception error) when (error is BadImageFormatException or EntryPointNotFoundException) {
+            throw new NotSupportedException("The native MLIR bridge is incompatible with this compiler or platform. Rebuild the bridge and compiler together, or use --backend il.", error);
+        }
         handle = Native.Create();
         if (handle.IsInvalid)
         {

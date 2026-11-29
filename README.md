@@ -12,7 +12,11 @@ Reqires .NET 10 SDK, Go 1.27 or newer, and Git.
 
 The first build downloads the pinned Microsoft TypeScript frontend source.
 
+For the default backend, first run `.\scripts\test-mlir-bridge.ps1` to build the native bridge. This requires CMake, a C++ compiler, and LLVM/MLIR 19.1.7 development libraries.
+
 Then run `.\scripts\build.ps1 -Run` to compile and run an example.
+
+Use `-NoOptimize` to disable MLIR optimization passes, or `-Backend il` to use the old backend without MLIR.
 
 ## Current feature completion
 
@@ -38,7 +42,7 @@ Then run `.\scripts\build.ps1 -Run` to compile and run an example.
 
 ## Current performance
 
-Runtime performance:
+Runtime performance (`--backend il`):
 
 <details>
 <summary>Click to expand large table</summary>
