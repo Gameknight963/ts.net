@@ -38,6 +38,13 @@ public static partial class Js
     }
 
     public static object AsyncIterationValue(object state) => ((AsyncIterationState)state).Current;
+    public static void CloseIterationState(object state, bool suppressError)
+    {
+        var cursor = (AsyncIterationState)state;
+        if (!cursor.NeedsClose) return;
+        cursor.NeedsClose = false;
+        CloseIterationAt(cursor.Source, unchecked((int)cursor.Position), suppressError);
+    }
     public static object CloseAsyncIteration(object state)
     {
         var cursor = (AsyncIterationState)state; cursor.NeedsClose = false;

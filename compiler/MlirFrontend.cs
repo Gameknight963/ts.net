@@ -73,6 +73,10 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_private_member(%name: !tsnet.string, %kind: i32) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_caught(%exception: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_rethrow(%exception: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_iteration_start(%source: !tsnet.value, %keys: i1) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_iteration_next(%state: !tsnet.value) -> i1");
+        module.AppendLine("  func.func private @__tsnet_iteration_value(%state: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_iteration_close(%state: !tsnet.value, %throwing: i1)");
         module.AppendLine("  func.func private @__tsnet_define_private(%class: !tsnet.value, %name: !tsnet.string, %kind: i32, %function: !tsnet.value, %existing: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_initialize_private(%receiver: !tsnet.value, %member: !tsnet.value, %value: !tsnet.value, %mode: i32, %name: i1)");
         module.AppendLine("  func.func private @__tsnet_private_get(%receiver: !tsnet.value, %member: !tsnet.value) -> !tsnet.value");
@@ -227,6 +231,10 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_private_member"] = new("Tsnet.Runtime", "", "Js", "MlirPrivateMember"),
             ["__tsnet_caught"] = new("Tsnet.Runtime", "", "Js", "MlirCaught"),
             ["__tsnet_rethrow"] = new("Tsnet.Runtime", "", "Js", "MlirRethrow"),
+            ["__tsnet_iteration_start"] = new("Tsnet.Runtime", "", "Js", "BeginAsyncIteration"),
+            ["__tsnet_iteration_next"] = new("Tsnet.Runtime", "", "Js", "NextAsyncIteration"),
+            ["__tsnet_iteration_value"] = new("Tsnet.Runtime", "", "Js", "AsyncIterationValue"),
+            ["__tsnet_iteration_close"] = new("Tsnet.Runtime", "", "Js", "CloseIterationState"),
             ["__tsnet_define_private"] = new("Tsnet.Runtime", "", "Js", "DefinePrivateMember"),
             ["__tsnet_initialize_private"] = new("Tsnet.Runtime", "", "Js", "InitializePrivateMember"),
             ["__tsnet_private_get"] = new("Tsnet.Runtime", "", "Js", "PrivateGet"),
@@ -342,7 +350,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         readonly HashSet<int> breakEdges = [];
         sealed class ProtectedScope(IEnumerable<int> targets)
         {
-            internal readonly HashSet<int> OuterTargets = [.. targets];
+            internal readonly HashSet<(int Target, bool Continue)> OutsideTargets =
+                [.. targets.SelectMany(t => new[] { (t, false), (t, true) })];
             internal readonly Dictionary<int, (int Target, bool Continue)> Exits = [];
             internal bool Returns;
         }
@@ -455,7 +464,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             // Compiler-internal namespace helpers require their own lowering;
             // accepting those here would silently skip their calling contracts.
             if (name is not ("Object" or "Array" or "Number" or "Boolean" or "String" or
-                "Math" or "JSON" or "Reflect" or "Date" or "RegExp" or "Map" or "Set" or "WeakMap" or "WeakSet" or
+                "Math" or "JSON" or "Reflect" or "Date" or "RegExp" or "Map" or "Set" or "WeakMap" or "WeakSet" or "Symbol" or
                 "Promise" or "queueMicrotask" or "setTimeout" or "setInterval" or "clearTimeout" or "clearInterval" or
                 "ArrayBuffer" or "DataView" or "Int8Array" or "Uint8Array" or "Uint8ClampedArray" or
                 "Int16Array" or "Uint16Array" or "Int32Array" or "Uint32Array" or "Float32Array" or "Float64Array" or
@@ -892,6 +901,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 case NodeKind.For:
                     if (owner.captures.Scopes.ContainsKey(id)) frameSlots.Add(id);
                     Collect(n.left); Collect(n.fourth); break;
+                case NodeKind.ForOf: case NodeKind.ForIn:
+                    if (N(n.left).kind is NodeKind.Block or NodeKind.Variable) Collect(n.left);
+                    Collect(n.fourth); break;
                 case NodeKind.While: case NodeKind.Do: Collect(n.right); break;
                 case NodeKind.Switch:
                     for (int clause = n.children; clause != 0; clause = N(clause).next)
@@ -1044,7 +1056,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             if (!loops.TryGetValue(target, out var loop)) throw Error(source, "Unsupported jump target");
             if (!continuing) breakEdges.Add(target);
             else if (loop.Continue == null) throw Error(source, "Switch is not a continue target");
-            if (protectedScope != null && protectedScope.OuterTargets.Contains(target))
+            if (protectedScope != null && protectedScope.OutsideTargets.Contains((target, continuing)))
             {
                 var key = (target, continuing);
                 if (!exitCodes.TryGetValue(key, out int code)) exitCodes.Add(key, code = exitCodes.Count + 2);
@@ -1054,6 +1066,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             else Jump(continuing ? loop.Continue : loop.Break);
         }
         Completion ProtectedRegion(int statement, ProtectedScope scope, Value? exception = null)
+            => ProtectedRegion(() => Statement(statement), scope, exception);
+        Completion ProtectedRegion(Action body, ProtectedScope scope, Value? exception = null)
         {
             string result = "%v" + nextValue++;
             var previous = (protectedScope, environment, environmentSlot, initialized, caughtValue);
@@ -1062,7 +1076,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             try
             {
                 if (exception != null) caughtValue = Call("__tsnet_caught", "!tsnet.value", exception.Value);
-                Statement(statement);
+                body();
                 if (!terminated) YieldCompletion(Integer(0), Undefined());
             }
             finally { (protectedScope, environment, environmentSlot, initialized, caughtValue) = previous; }
@@ -1094,6 +1108,10 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             }
             Statement(node.third);
             if (terminated) return; // A finalizer replaces the pending completion.
+            DispatchCompletion(completion, scope, node);
+        }
+        void DispatchCompletion(Completion completion, ProtectedScope scope, Node node)
+        {
             void Dispatch(int code, Action action)
             {
                 var matches = CompletionIs(completion, code); string yes = Label(), next = Label();
@@ -1109,6 +1127,64 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             if (scope.Returns) Dispatch(1, () => EmitReturn(completion.Payload, function.Value));
             foreach (var exit in scope.Exits)
                 Dispatch(exit.Key, () => AbruptJump(exit.Value.Target, exit.Value.Continue, node));
+        }
+        void IterationStatement(int id, Node node)
+        {
+            if (node.third != 0) throw Error(node, "Async iteration is not implemented");
+            int binding = node.left;
+            var target = N(binding);
+            if (target.kind == NodeKind.Block)
+            {
+                if (target.children == 0 || N(target.children).next != 0) throw Error(target, "Expected one iteration binding");
+                binding = target.children; target = N(binding);
+            }
+            if (target.kind is not (NodeKind.Variable or NodeKind.Name or NodeKind.Property or NodeKind.Index))
+                throw Error(target, "Iteration destructuring is not implemented");
+            bool keys = node.kind == NodeKind.ForIn;
+            var previous = (environment, environmentSlot, initialized);
+            initialized = new(initialized);
+            bool lexical = EnterScope(id);
+            var headFrame = lexical ? Environment() : default;
+            var state = Call("__tsnet_iteration_start", "!tsnet.value", Convert(Expression(node.right), "!tsnet.value", node), Boolean(keys));
+            string next = Label(), body = Label(), exhausted = Label(), done = Label();
+            loops.Add(id, (done, next));
+            void Loop()
+            {
+                Jump(next); Mark(next);
+                var more = Call("__tsnet_iteration_next", "i1", state);
+                Line($"cf.cond_br {more.Name}, ^{body}, ^{exhausted}");
+                Mark(body);
+                if (lexical) { environment = Call("__tsnet_frame_clone", "!tsnet.value", headFrame); environmentSlot = null; }
+                var value = Call("__tsnet_iteration_value", "!tsnet.value", state);
+                if (target.kind is NodeKind.Variable or NodeKind.Name)
+                {
+                    Store(target.symbol, value, initialize: target.kind == NodeKind.Variable && !IsVar(target));
+                    initialized.Add(target.symbol);
+                }
+                else PropertyStore(PropertyReference(target), Convert(value, owner.StorageType(target), target), target);
+                Statement(node.fourth);
+                if (!terminated) Jump(next);
+                Mark(exhausted);
+            }
+            try
+            {
+                if (keys) { Loop(); Jump(done); }
+                else
+                {
+                    var scope = new ProtectedScope(loops.Keys);
+                    scope.OutsideTargets.Remove((id, true));
+                    var completion = ProtectedRegion(Loop, scope);
+                    Effect("__tsnet_iteration_close", state, CompletionIs(completion, -1));
+                    DispatchCompletion(completion, scope, node);
+                    Jump(done);
+                }
+                Mark(done);
+            }
+            finally
+            {
+                loops.Remove(id); breakEdges.Remove(id);
+                (environment, environmentSlot, initialized) = previous;
+            }
         }
         Value Arithmetic(string op, Value left, Value right, Node node)
         {
@@ -1541,6 +1617,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 }
                 case NodeKind.Try:
                     TryStatement(n); break;
+                case NodeKind.ForOf: case NodeKind.ForIn:
+                    IterationStatement(id, n); break;
                 case NodeKind.Label:
                 {
                     string done = Label(); loops.Add(id, (done, null));
