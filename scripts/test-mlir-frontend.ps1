@@ -135,6 +135,7 @@ try {
         $diagnostic | Set-Content (Join-Path $destination "$($case.Key)-diagnostic.txt")
         Write-Host "PASS rejected $($case.Key), preserved output"
     }
+    & "$PSScriptRoot/test-mlir-modules.ps1" -SkipBuild
     # Expected compiler failures above must not leak a failure exit code to a
     # caller that chains this script with other checks.
     $global:LASTEXITCODE=0

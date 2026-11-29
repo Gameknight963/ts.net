@@ -7,6 +7,30 @@ internal sealed class LexicalCapturePlan
 {
     internal readonly Dictionary<int,int> Declarations = [];
     internal readonly Dictionary<int,int> Scopes = [];
+    internal static int BindingScope(int entry, Compiler c, Vector<int> parents)
+    {
+        Node n = get_node(entry, c); int owner = scalar_owner(entry, parents, c);
+        if (n.kind == NodeKind.AsyncBindingScope) return (int)number(get_token(get_node(n.left, c).token, c).text, c);
+        if ((n.kind == NodeKind.Variable && n.fourth != 0) || (n.kind == NodeKind.Binding && n.name != 0 && is_text(n.name, text_var, c))) return owner;
+        for (int current = parents.at(entry); current != 0; current = parents.at(current))
+        {
+            Node scope = get_node(current, c);
+            if (scope.kind is NodeKind.Function or NodeKind.For or NodeKind.ForOf or NodeKind.ForIn ||
+                scope.kind == NodeKind.Switch && !scope.constant || scope.kind == NodeKind.Block && scope.name != 0) return current;
+        }
+        return owner;
+    }
+    // Moving module evaluation into a callback does not move its source
+    // bindings into a private function environment.
+    internal static bool IsModuleBinding(int entry, Compiler c, Vector<int> parents)
+    {
+        int owner = scalar_owner(entry, parents, c);
+        if (owner == 0) return false;
+        int body = get_node(owner, c).left;
+        if (body == 0 || get_node(body, c).kind != NodeKind.Block || !get_node(body, c).constant) return false;
+        int scope = BindingScope(entry, c, parents);
+        return scope == owner || get_node(entry, c).kind == NodeKind.AsyncBindingScope && scope == body;
+    }
     internal static LexicalCapturePlan Create(Compiler c,IlBackend b)
     {
         var plan=new LexicalCapturePlan();

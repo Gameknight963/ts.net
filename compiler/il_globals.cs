@@ -20,14 +20,7 @@ internal static partial class CompilerFunctions
     // Module initializer functions still share their top-level bindings with
     // imports and export getters; those bindings must not become closure locals.
     internal static bool il_module_binding(int entry, Compiler c, IlBackend b)
-    {
-        int owner = scalar_owner(entry, b.node_parents, c);
-        if (owner == 0) return false;
-        int body = get_node(owner, c).left;
-        if (body == 0 || get_node(body, c).kind != NodeKind.Block || !get_node(body, c).constant) return false;
-        int scope = il_binding_scope(entry, c, b);
-        return scope == owner || get_node(entry, c).kind == NodeKind.AsyncBindingScope && scope == body;
-    }
+        => LexicalCapturePlan.IsModuleBinding(entry, c, b.node_parents);
     internal static void il_globals(int program, Compiler c, IlBackend b)
     {
         Vector<int> declarations = zero_ids(c.symbol_store.count() + 1);

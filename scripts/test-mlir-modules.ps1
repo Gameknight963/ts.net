@@ -1,0 +1,45 @@
+param([switch]$SkipBuild,[string[]]$Cases)
+$ErrorActionPreference='Stop'
+$root=Split-Path -Parent $PSScriptRoot
+Push-Location $root
+try {
+    $native=Join-Path $root 'artifacts/mlir-native/build/Release/tsnet_mlir.dll'
+    if(-not $SkipBuild) {
+        dotnet build tsnet.sln -c Release --nologo -v quiet -m:1 -nr:false -p:UseSharedCompilation=false "-p:TsnetMlirNativeLibrary=$native"
+        if($LASTEXITCODE){throw 'MLIR compiler build failed'}
+    }
+    Copy-Item -LiteralPath $native -Destination compiler/bin/Release/net10.0/tsnet_mlir.dll -Force
+    $destination=Join-Path $root 'artifacts/mlir-native/frontend'
+    foreach($fixture in @('mlir-modules','modules','default-modules','module-this','module-namespace-order','module-namespace-definition','closure-module-access','dynamic-import','dynamic-import-bindings','import-meta','top-level-await','top-level-await-cycle','top-level-await-siblings','top-level-await-errors','top-level-await-var','csharp-backend-module-await','using-modules','await-using-modules','disposable-stack-modules')) {
+        if($Cases -and $fixture -notin $Cases){continue}
+        $directory=Join-Path $destination $fixture
+        [IO.Directory]::CreateDirectory($directory) | Out-Null
+        tsc.cmd "tests/$fixture.ts" --strict --target ES2022 --module ES2022 --outDir "$directory/node"
+        if($LASTEXITCODE){throw "Node module compilation failed: $fixture"}
+        '{"type":"module"}' | Set-Content "$directory/node/package.json" -Encoding UTF8
+        $expected=(& node "$directory/node/$fixture.js") -join "`n"
+        if($LASTEXITCODE){throw "Node module failed: $fixture"}
+        foreach($optimize in @($true,$false)) {
+            $output=if($optimize){$directory}else{"$directory-unoptimized"}
+            [IO.Directory]::CreateDirectory($output) | Out-Null
+            $options=if($optimize){@()}else{@('--mlir-pipeline','builtin.module()')}
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir @options --emit-mlir "$output/input.mlir" "tests/$fixture.ts" "$output/App.dll"
+            if($LASTEXITCODE){throw "MLIR module compilation failed: $fixture (optimized=$optimize)"}
+            Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll $output -Force
+            '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}' | Set-Content "$output/App.runtimeconfig.json"
+            $actual=(& dotnet "$output/App.dll") -join "`n"
+            if($LASTEXITCODE -or $actual -cne $expected){throw "Module output mismatch: $fixture (optimized=$optimize)`nActual:`n$actual`nNode:`n$expected"}
+            $actual | Set-Content "$output/output.txt" -Encoding UTF8
+            Write-Host "PASS $fixture vs Node (optimized=$optimize)"
+        }
+    }
+    foreach($optimize in @($true,$false)) {
+        $output=Join-Path $destination $(if($optimize){'mlir-module-roots'}else{'mlir-module-roots-unoptimized'})
+        [IO.Directory]::CreateDirectory($output) | Out-Null
+        $options=if($optimize){@()}else{@('--mlir-pipeline','builtin.module()')}
+        dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir @options tests/mlir-module-roots.ts "$output/App.dll"
+        if($LASTEXITCODE){throw 'Module root fixture compilation failed'}
+        dotnet tests/mlir-bridge/bin/Release/net10.0/MlirBridge.Tests.dll --check-capture-roots "$output/App.dll"
+        if($LASTEXITCODE){throw 'Separate module entry root checks failed'}
+    }
+} finally { Pop-Location }

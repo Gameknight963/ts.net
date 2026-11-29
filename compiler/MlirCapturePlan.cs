@@ -84,9 +84,11 @@ internal sealed class MlirCapturePlan
                     scope = owner = sourceFunction; sourceScope = get_node(scope, c);
                 }
             }
-            if (sourceScope.kind != NodeKind.Function && !(sourceScope.kind == NodeKind.Block && sourceScope.name != 0) &&
+            bool moduleBinding = LexicalCapturePlan.IsModuleBinding(id, c, parents);
+            if (!moduleBinding && sourceScope.kind != NodeKind.Function && !(sourceScope.kind == NodeKind.Block && sourceScope.name != 0) &&
                 sourceScope.kind is not (NodeKind.For or NodeKind.ForOf or NodeKind.ForIn or NodeKind.Switch))
                 throw new CompilationException("Async binding source scope is not entered by MLIR");
+            if (moduleBinding) { scope = owner = 0; result.Captured.Add(marker.symbol); }
             if (asyncScopes.TryGetValue(marker.symbol, out var previous) && previous.Scope != scope)
                 throw new CompilationException("Conflicting async source scopes");
             asyncScopes[marker.symbol] = (marker, scope, owner);
@@ -121,6 +123,8 @@ internal sealed class MlirCapturePlan
                 scope = variable && result.SeparateBodyVars.Contains(asyncScope.Scope) ? -asyncScope.Scope : asyncScope.Scope;
                 if (Function(id) != asyncScope.Owner) result.Captured.Add(node.symbol);
             }
+            bool moduleBinding = !parameter && !asyncSource && LexicalCapturePlan.IsModuleBinding(id, c, parents);
+            if (moduleBinding) { scope = 0; result.Captured.Add(node.symbol); }
             var storage = node;
             if (node.kind == NodeKind.Binding)
             {
@@ -132,7 +136,7 @@ internal sealed class MlirCapturePlan
             else if (asyncSource && Text(asyncScope.Marker.name) == "const") storage.constant = true;
             var binding = new MlirLexicalBinding(node, storage, variable, parameter, scope);
             declarations.Add(binding); result.Declarations.Add(id, binding);
-            declarationOwners.TryAdd(node.symbol, asyncSource ? asyncScope.Owner : Function(id));
+            declarationOwners.TryAdd(node.symbol, moduleBinding ? 0 : asyncSource ? asyncScope.Owner : Function(id));
             if (!result.Bindings.ContainsKey(node.symbol) || parameter) result.Bindings[node.symbol] = binding;
         }
         for (int id = 1; id <= c.node_store.count(); id++)
@@ -158,7 +162,11 @@ internal sealed class MlirCapturePlan
             if (declaration.right != 0) result.Captured.Add(symbol);
             if (declaration.fourth != 0 && Text(get_node(declaration.fourth, c).name) == "arguments receiver")
                 result.Captured.Add(symbol);
-            if (declarations.Any(d => d.Scope == 0 && d.Storage.symbol != symbol && Text(get_symbol(d.Storage.symbol, c).name) == Text(declaration.name)))
+            // Imported files share the emission root, but retain independent
+            // source declaration scopes. Their matching names do not conflict.
+            if (declarations.Any(d => d.Scope == 0 && d.Storage.symbol != symbol &&
+                get_token(d.Source.token, c).file == get_token(declaration.token, c).file &&
+                Text(get_symbol(d.Storage.symbol, c).name) == Text(declaration.name)))
                 throw new CompilationException("Conflicting function and variable declarations have separate compiler bindings");
             if (declarations.Any(d => d.Storage.symbol == symbol && (d.Source.kind == NodeKind.Binding || d.Source.left != 0 &&
                 !(get_node(d.Source.left, c).kind == NodeKind.Undefined && get_node(d.Source.left, c).constant))))

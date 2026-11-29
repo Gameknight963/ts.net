@@ -17,19 +17,7 @@ internal static partial class CompilerFunctions
         return 0;
     }
     internal static int il_binding_scope(int entry, Compiler c, IlBackend b)
-    {
-        Node n = get_node(entry, c); int owner = scalar_owner(entry, b.node_parents, c);
-        if (n.kind == NodeKind.AsyncBindingScope) { return (int)number(get_token(get_node(n.left, c).token, c).text, c); }
-        if ((n.kind == NodeKind.Variable && n.fourth != 0) || (n.kind == NodeKind.Binding && n.name != 0 && is_text(n.name, text_var, c))) { return owner; }
-        int current = (int)b.node_parents.at(entry);
-        while (current != 0)
-        {
-            Node scope = get_node(current, c);
-            if (scope.kind == NodeKind.Function || scope.kind == NodeKind.For || (scope.kind == NodeKind.ForOf || scope.kind == NodeKind.ForIn) || (scope.kind == NodeKind.Switch && !scope.constant) || (scope.kind == NodeKind.Block && scope.name != 0)) { return current; }
-            current = (int)b.node_parents.at(current);
-        }
-        return owner;
-    }
+        => LexicalCapturePlan.BindingScope(entry, c, b.node_parents);
     internal static bool il_parameter_binding(int entry, Compiler c, IlBackend b)
     {
         int current = (int)b.node_parents.at(entry);

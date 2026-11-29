@@ -30,7 +30,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             if (f.right != 0)
             {
                 var marker = get_node(f.right, compiler);
-                bool supported = (Op(marker) is "async" or "async class definition") && marker.name == 0 ||
+                bool supported = (Op(marker) is "async" or "async class definition" or "async module") && marker.name == 0 ||
                     (Op(marker) is "generator" or "generator class definition") && (Text(marker.name) is "generator" or "async generator");
                 if (marker.kind != NodeKind.Undefined || !supported || marker.left != 0 || marker.right != 0 || marker.third != 0 || marker.fourth != 0 || marker.children != 0)
                     throw Error(f, "Unsupported suspending function marker");
@@ -126,6 +126,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_initialize_auto(%receiver: !tsnet.value, %slot: !tsnet.value, %value: !tsnet.value, %name: i1)");
         module.AppendLine("  func.func private @__tsnet_assign_auto(%receiver: !tsnet.value, %slot: !tsnet.value, %value: !tsnet.value, %name: i1)");
         module.AppendLine("  func.func private @__tsnet_initialize_enum(%value: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_seal_namespace(%value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_define_own(%target: !tsnet.value, %key: !tsnet.string, %value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_property_key(%key: !tsnet.value) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_object_spread(%target: !tsnet.value, %source: !tsnet.value)");
@@ -314,6 +315,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_initialize_auto"] = new("Tsnet.Runtime", "", "Js", "InitializeAutoAccessor"),
             ["__tsnet_assign_auto"] = new("Tsnet.Runtime", "", "Js", "AssignAutoAccessorBacking"),
             ["__tsnet_initialize_enum"] = new("Tsnet.Runtime", "", "Js", "InitializeEnum"),
+            ["__tsnet_seal_namespace"] = new("Tsnet.Runtime", "", "Js", "SealModuleNamespace"),
             ["__tsnet_define_own"] = new("Tsnet.Runtime", "", "Js", "MlirDefineOwn"),
             ["__tsnet_property_key"] = new("Tsnet.Runtime", "", "Js", "PropertyKey"),
             ["__tsnet_object_spread"] = new("Tsnet.Runtime", "", "Js", "ObjectSpread"),
@@ -611,6 +613,10 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             // compiler helpers still require their own lowering contracts.
             if (name is "__usingStack" or "__usingAdd" or "__usingAddAsync" or "__usingError" or "__usingDispose" or "__usingDisposeAsync")
                 return Call("__tsnet_builtin", "!tsnet.value", Text(name));
+            // Module helpers also expose the ordinary callable ABI. Their
+            // registry and record values remain opaque to generated code.
+            if (name is "__moduleRegistry" or "__moduleCreate" or "__moduleDepend" or "__moduleAlias" or "__moduleRun" or "__moduleImport" or "__importMeta")
+                return Call("__tsnet_builtin", "!tsnet.value", Text(name));
             if (name is not ("Object" or "Array" or "Number" or "Boolean" or "String" or
                 "Math" or "JSON" or "Reflect" or "Date" or "RegExp" or "Map" or "Set" or "WeakMap" or "WeakSet" or "Symbol" or "BigInt" or
                 "Promise" or "DisposableStack" or "AsyncDisposableStack" or "queueMicrotask" or "setTimeout" or "setInterval" or "clearTimeout" or "clearInterval" or
@@ -646,8 +652,17 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         }
         Value ObjectLiteral(Node node)
         {
-            if (owner.Op(node) != "{" || node.left != 0 || node.third != 0 || node.fourth != 0 ||
-                node.right != 0 && (N(node.right).kind != NodeKind.Undefined || owner.Op(N(node.right)) != "object literal type"))
+            bool moduleNamespace = owner.Op(node) == "module namespace";
+            bool NamespaceMarker(int id, string op, bool constant = false)
+            {
+                if (id == 0) return false;
+                var marker = N(id);
+                return marker.kind == NodeKind.Undefined && owner.Op(marker) == op && marker.constant == constant && marker.name == 0 && marker.symbol == 0 &&
+                    marker.left == 0 && marker.right == 0 && marker.third == 0 && marker.fourth == 0 && marker.children == 0 && marker.next == 0;
+            }
+            if (node.left != 0 || node.third != 0 || (moduleNamespace
+                ? node.constant || node.symbol != 0 || node.right != 0 || !NamespaceMarker(node.fourth, "module namespace")
+                : owner.Op(node) != "{" || node.fourth != 0 || node.right != 0 && (N(node.right).kind != NodeKind.Undefined || owner.Op(N(node.right)) != "object literal type")))
                 throw Error(node, "Unsupported object, enum or namespace form");
             if (node.constant)
             {
@@ -668,6 +683,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 var property = N(id);
                 if (property.kind == NodeKind.Spread)
                 {
+                    if (moduleNamespace && (id != node.children || property.next != 0 || property.constant || property.symbol != 0 || property.right != 0 || property.third != 0 ||
+                        property.fourth != 0 || property.children != 0 || !NamespaceMarker(property.left, "undefined")))
+                        throw Error(property, "Unsupported empty module namespace");
                     Effect("__tsnet_object_spread", result, Convert(Expression(property.left), "!tsnet.value", property));
                     continue;
                 }
@@ -677,7 +695,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 bool home = property.fourth != 0 && N(property.fourth).kind == NodeKind.Null && owner.Op(N(property.fourth)) == "object method home";
                 if (property.fourth != 0 && !prototype && !home || prototype && property.right != 0)
                     throw Error(property, "Unsupported object property marker");
-                int mode = AccessorMode(property);
+                if (moduleNamespace && (property.symbol != 0 || property.right != 0 || property.fourth != 0 || property.constant || !NamespaceMarker(property.third, "getter", true)))
+                    throw Error(property, "Unsupported module namespace getter");
+                int mode = moduleNamespace ? 1 : AccessorMode(property);
                 if (prototype && mode != 0) throw Error(property, "Prototype setter cannot be an accessor");
                 // Computed literal keys are coerced before the initializer,
                 // unlike the reference used by a plain assignment expression.
@@ -692,6 +712,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 else Effect("__tsnet_define_own", result, key, value);
             }
             if (node.constant) Effect("__tsnet_initialize_enum", result);
+            if (moduleNamespace) Effect("__tsnet_seal_namespace", result);
             return result;
         }
         int AccessorMode(Node node)
