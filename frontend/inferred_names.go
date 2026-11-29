@@ -2,6 +2,10 @@ package main
 
 import "github.com/microsoft/typescript-go/internal/ast"
 
+func (b *irBuilder) modernDecoratedField(n *ast.Node) bool {
+	return !b.legacyDecorators && n != nil && n.Kind == ast.KindPropertyDeclaration && len(n.Decorators()) != 0
+}
+
 func (b *irBuilder) inferredExpressionName(n *ast.Node) string {
 	child, parent := n, n.Parent
 	for parent != nil {
@@ -17,6 +21,11 @@ context:
 		return ""
 	}
 	if b.assignClassFields && parent.Kind == ast.KindPropertyDeclaration {
+		return ""
+	}
+	// A decorated initializer is passed as a helper argument, so it does not
+	// receive the native field's inferred name before its transformation.
+	if b.modernDecoratedField(parent) {
 		return ""
 	}
 	switch parent.Kind {

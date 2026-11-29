@@ -617,6 +617,10 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             // registry and record values remain opaque to generated code.
             if (name is "__moduleRegistry" or "__moduleCreate" or "__moduleDepend" or "__moduleAlias" or "__moduleRun" or "__moduleImport" or "__importMeta")
                 return Call("__tsnet_builtin", "!tsnet.value", Text(name));
+            if (name is "__decoratorPlan" or "__decoratorStore" or "__decoratorMember" or "__decoratorApply" or
+                "__decoratorRun" or "__decoratorInit" or "__decoratorAfter" or "__decoratorDone" or
+                "__legacyParam" or "__legacyClass" or "__legacyMember")
+                return Call("__tsnet_builtin", "!tsnet.value", Text(name));
             if (name is not ("Object" or "Array" or "Number" or "Boolean" or "String" or
                 "Math" or "JSON" or "Reflect" or "Date" or "RegExp" or "Map" or "Set" or "WeakMap" or "WeakSet" or "Symbol" or "BigInt" or
                 "Promise" or "DisposableStack" or "AsyncDisposableStack" or "queueMicrotask" or "setTimeout" or "setInterval" or "clearTimeout" or "clearInterval" or
