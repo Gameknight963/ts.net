@@ -62,6 +62,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_log_boolean(%value: i1)");
         module.AppendLine("  func.func private @__tsnet_log_string(%value: !tsnet.string)");
         module.AppendLine("  func.func private @__tsnet_log_value(%value: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_debugger()");
         module.AppendLine("  func.func private @__tsnet_box_number(%value: f64) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_box_nullable(%value: !tsnet.number) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_box_optional_boolean(%value: !tsnet.optional_boolean) -> !tsnet.value");
@@ -251,6 +252,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_log_boolean"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogBoolean"),
             ["__tsnet_log_string"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogString"),
             ["__tsnet_log_value"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogValue"),
+            ["__tsnet_debugger"] = new("Tsnet.Runtime", "", "Js", "DebugStatement"),
             ["__tsnet_box_number"] = new("Tsnet.Runtime", "", "Js", "MlirBoxNumber"),
             ["__tsnet_box_nullable"] = new("Tsnet.Runtime", "", "Js", "BoxNumber"),
             ["__tsnet_box_optional_boolean"] = new("Tsnet.Runtime", "", "Js", "BoxBoolean"),
@@ -625,7 +627,15 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 "Math" or "JSON" or "Reflect" or "Date" or "RegExp" or "Map" or "Set" or "WeakMap" or "WeakSet" or "Symbol" or "BigInt" or
                 "Promise" or "DisposableStack" or "AsyncDisposableStack" or "queueMicrotask" or "setTimeout" or "setInterval" or "clearTimeout" or "clearInterval" or
                 "ArrayBuffer" or "DataView" or "Int8Array" or "Uint8Array" or "Uint8ClampedArray" or
-                "Int16Array" or "Uint16Array" or "Int32Array" or "Uint32Array" or "Float32Array" or "Float64Array" or
+                "Int16Array" or "Uint16Array" or "Int32Array" or "Uint32Array" or "Float16Array" or "Float32Array" or "Float64Array" or "BigInt64Array" or "BigUint64Array" or
+                "Proxy" or "Function" or "globalThis" or "Iterator" or "FinalizationRegistry" or "WeakRef" or "Intl" or "escape" or "unescape" or
+                "Atomics" or "SharedArrayBuffer" or "AbortController" or "AbortSignal" or "Event" or "CustomEvent" or "EventTarget" or
+                "fetch" or "FormData" or "Request" or "Response" or "Headers" or "crypto" or "Crypto" or "CryptoKey" or "SubtleCrypto" or "DOMException" or
+                "File" or "Blob" or "URL" or "URLSearchParams" or "TextEncoder" or "TextDecoder" or
+                "ReadableStream" or "ReadableStreamDefaultReader" or "ReadableStreamDefaultController" or "ReadableStreamBYOBReader" or
+                "ReadableStreamBYOBRequest" or "ReadableByteStreamController" or "CountQueuingStrategy" or "ByteLengthQueuingStrategy" or
+                "WritableStream" or "WritableStreamDefaultWriter" or "WritableStreamDefaultController" or "TransformStream" or "TransformStreamDefaultController" or
+                "TextEncoderStream" or "TextDecoderStream" or "CompressionStream" or "DecompressionStream" or
                 "console" or "performance" or "parseInt" or "parseFloat" or "isNaN" or "isFinite" or
                 "encodeURI" or "encodeURIComponent" or "decodeURI" or "decodeURIComponent" or "atob" or "btoa" or "structuredClone"))
                 throw Error(node, "Unsupported builtin namespace " + name);
@@ -1118,7 +1128,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         for (int child = N(clause).children; child != 0; child = N(child).next) Collect(child);
                     }
                     break;
-                case NodeKind.Expression: case NodeKind.Return: case NodeKind.Throw: case NodeKind.Break: case NodeKind.Continue:
+                case NodeKind.Expression: case NodeKind.Return: case NodeKind.Throw: case NodeKind.Break: case NodeKind.Continue: case NodeKind.Debugger:
                 case NodeKind.ClassField: case NodeKind.ClassStatic: case NodeKind.SuperInitializer: break;
                 default: throw Error(n, "Unsupported statement " + n.kind);
             }
@@ -2049,6 +2059,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 case NodeKind.Try:
                     TryStatement(n); break;
                 case NodeKind.AsyncBindingScope: break;
+                case NodeKind.Debugger: Effect("__tsnet_debugger"); break;
                 case NodeKind.ForOf: case NodeKind.ForIn:
                     IterationStatement(id, n); break;
                 case NodeKind.Destructure:
