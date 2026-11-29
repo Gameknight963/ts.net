@@ -14,7 +14,7 @@ try {
     Copy-Item -LiteralPath $native -Destination compiler/bin/Release/net10.0/tsnet_mlir.dll -Force
     $destination=Join-Path $root 'artifacts/mlir-native/frontend'
     [IO.Directory]::CreateDirectory($destination) | Out-Null
-    foreach($fixture in @('mlir-numeric','mlir-numeric-edge','mlir-strings','mlir-number-operators','mlir-values','mlir-value-operators','mlir-nullable-numbers','mlir-switch','mlir-optional-primitives','mlir-arrays','mlir-string-fallback','mlir-string-proof-fallback','mlir-parameters','mlir-parameter-strings','mlir-parameter-boundaries')) {
+    foreach($fixture in @('mlir-numeric','mlir-numeric-edge','mlir-strings','mlir-number-operators','mlir-values','mlir-value-operators','mlir-nullable-numbers','mlir-switch','mlir-optional-primitives','mlir-arrays','mlir-string-fallback','mlir-string-proof-fallback','mlir-parameters','mlir-parameter-strings','mlir-parameter-boundaries','mlir-objects','mlir-builtins','mlir-runtime-jobs','mlir-builtin-writes','mlir-builtin-constructor-writes')) {
         $directory=Join-Path $destination $fixture
         [IO.Directory]::CreateDirectory($directory) | Out-Null
         tsc.cmd "tests/$fixture.ts" --strict --target ES2022 --module commonjs --outDir "$directory/node"
@@ -42,13 +42,15 @@ try {
         Write-Host "PASS $fixture vs Node"
     }
     $rejections=[ordered]@{
-        objects='const value={x:1}; console.log(value.x);'
+        object_accessor='const value={get x(){return 1;}}; console.log(value.x);'
+        object_method='const value={method(){return 1;}}; console.log(value.method());'
+        enumeration='enum Values { A, B } console.log(Values.A);'
+        namespace='namespace Values { export const x=1; } console.log(Values.x);'
         var='var value=1; console.log(value);'
         captured='let value=1; function bad():number{return value;} console.log(bad());'
         indirect='const f=(x:number):number=>x+1; console.log(f(1));'
         function_write='function f(x:number):number{return x;} f=(x:number):number=>x+1; console.log(f(1));'
         assertion='console.log((1 as any) as number);'
-        object_coercion='console.log("value"+{});'
         value_assignment='function f(x:any):number {let n=1; n=x; return n;} console.log(f("bad"));'
         value_initializer='function f(x:any):number {let n:number=x; return n;} console.log(f("bad"));'
         value_argument='function f(x:number):number{return x;} function g(x:any):number{return f(x);} console.log(g("bad"));'

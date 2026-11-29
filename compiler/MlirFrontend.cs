@@ -42,6 +42,17 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_box_optional_string(%value: !tsnet.optional_string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_require_string(%payload: !tsnet.string, %defined: i1) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_array() -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_object() -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_define_own(%target: !tsnet.value, %key: !tsnet.string, %value: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_property_key(%key: !tsnet.value) -> !tsnet.string");
+        module.AppendLine("  func.func private @__tsnet_object_spread(%target: !tsnet.value, %source: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_literal_prototype(%target: !tsnet.value, %prototype: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_builtin(%name: !tsnet.string) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_error_constructor(%name: !tsnet.string) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_function_arguments(%target: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_construct_arguments(%target: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_instanceof(%value: !tsnet.value, %target: !tsnet.value) -> i1");
+        module.AppendLine("  func.func private @__tsnet_log_arguments(%arguments: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_array_append(%array: !tsnet.value, %value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_array_hole(%array: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_array_spread(%array: !tsnet.value, %source: !tsnet.value, %extra: i32)");
@@ -96,11 +107,11 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         return Encoding.UTF8.GetString(bytes);
     }
     string Op(Node node) => Text(get_token(node.token, compiler).text);
-    bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Any or TypeKind.Unknown or TypeKind.Array;
+    bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
     string StorageType(Node node) => get_type(node.type, compiler).kind switch
     {
         TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => generalStrings ? "!tsnet.value" : "!tsnet.string",
-        TypeKind.Any or TypeKind.Unknown or TypeKind.Array => "!tsnet.value",
+        TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape => "!tsnet.value",
         _ => throw Error(node, "Unsupported value type")
     };
     static bool Paired(string type) => type is "f64" or "i1" or "!tsnet.string";
@@ -145,6 +156,17 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_box_optional_string"] = new("Tsnet.Runtime", "", "Js", "MlirBoxOptionalString"),
             ["__tsnet_require_string"] = new("Tsnet.Runtime", "", "Js", "MlirRequireString"),
             ["__tsnet_array"] = new("Tsnet.Runtime", "", "Js", "MlirArray"),
+            ["__tsnet_object"] = new("Tsnet.Runtime", "", "Js", "MlirObject"),
+            ["__tsnet_define_own"] = new("Tsnet.Runtime", "", "Js", "MlirDefineOwn"),
+            ["__tsnet_property_key"] = new("Tsnet.Runtime", "", "Js", "PropertyKey"),
+            ["__tsnet_object_spread"] = new("Tsnet.Runtime", "", "Js", "ObjectSpread"),
+            ["__tsnet_literal_prototype"] = new("Tsnet.Runtime", "", "Js", "SetLiteralPrototype"),
+            ["__tsnet_builtin"] = new("Tsnet.Runtime", "", "Js", "BuiltinNamespace"),
+            ["__tsnet_error_constructor"] = new("Tsnet.Runtime", "", "Js", "GetErrorConstructor"),
+            ["__tsnet_function_arguments"] = new("Tsnet.Runtime", "", "Js", "CallFunctionArguments"),
+            ["__tsnet_construct_arguments"] = new("Tsnet.Runtime", "", "Js", "ConstructArguments"),
+            ["__tsnet_instanceof"] = new("Tsnet.Runtime", "", "Js", "InstanceOf"),
+            ["__tsnet_log_arguments"] = new("Tsnet.Runtime", "", "Js", "LogArguments"),
             ["__tsnet_array_append"] = new("Tsnet.Runtime", "", "Js", "ArrayAppend"),
             ["__tsnet_array_hole"] = new("Tsnet.Runtime", "", "Js", "ArrayHole"),
             ["__tsnet_array_spread"] = new("Tsnet.Runtime", "", "Js", "ArraySpread"),
@@ -189,7 +211,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         try
         {
             source = new MlirFrontend(compiler).Lower();
-            assembly = session.CompileAssembly(source, Path.GetFileNameWithoutExtension(path), bindings, entryFunction: "__tsnet_body");
+            assembly = session.CompileAssembly(source, Path.GetFileNameWithoutExtension(path), bindings, entryFunction: "__tsnet_body", useRuntimeEntry: true);
         }
         catch (MlirStringRepresentationException error)
         {
@@ -199,7 +221,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             // Unrelated compiler/native errors never select this fallback.
             source = "// General string storage fallback: " + error.Message.Replace('\r', ' ').Replace('\n', ' ') + "\n" +
                 new MlirFrontend(compiler, generalStrings: true).Lower();
-            assembly = session.CompileAssembly(source, Path.GetFileNameWithoutExtension(path), bindings, entryFunction: "__tsnet_body");
+            assembly = session.CompileAssembly(source, Path.GetFileNameWithoutExtension(path), bindings, entryFunction: "__tsnet_body", useRuntimeEntry: true);
         }
         // No output is replaced until lowering, native verification, all passes
         // and metadata emission have succeeded.
@@ -279,6 +301,74 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             => reference.Numeric && owner.StorageType(node) == "f64"
                 ? Unpack(Call("__tsnet_index_get_number", "!tsnet.number", reference.Receiver, reference.Key))
                 : ProducerResult(Call("__tsnet_index_get", "!tsnet.value", reference.Receiver, KeyValue(reference)), node);
+        Value Builtin(Node node)
+        {
+            string name = owner.Op(node);
+            // Compiler-internal namespace helpers require their own lowering;
+            // accepting those here would silently skip their calling contracts.
+            if (name is not ("Object" or "Array" or "Number" or "Boolean" or "String" or
+                "Math" or "JSON" or "Reflect" or "Date" or "RegExp" or "Map" or "Set" or "WeakMap" or "WeakSet" or
+                "Promise" or "queueMicrotask" or "setTimeout" or "setInterval" or "clearTimeout" or "clearInterval" or
+                "ArrayBuffer" or "DataView" or "Int8Array" or "Uint8Array" or "Uint8ClampedArray" or
+                "Int16Array" or "Uint16Array" or "Int32Array" or "Uint32Array" or "Float32Array" or "Float64Array" or
+                "console" or "performance" or "parseInt" or "parseFloat" or "isNaN" or "isFinite" or
+                "encodeURI" or "encodeURIComponent" or "decodeURI" or "decodeURIComponent" or "atob" or "btoa" or "structuredClone"))
+                throw Error(node, "Unsupported builtin namespace " + name);
+            return Call("__tsnet_builtin", "!tsnet.value", Text(name));
+        }
+        static (string Owner, string Member)? BuiltinMember(NodeKind kind) => kind switch
+        {
+            NodeKind.ObjectKeysFunction => ("Object", "keys"),
+            NodeKind.ObjectValuesFunction => ("Object", "values"),
+            NodeKind.ObjectEntriesFunction => ("Object", "entries"),
+            NodeKind.NumberIsNaN or NodeKind.NumberIsNaNFunction => ("Number", "isNaN"),
+            NodeKind.NumberIsFinite or NodeKind.NumberIsFiniteFunction => ("Number", "isFinite"),
+            NodeKind.NumberIsInteger or NodeKind.NumberIsIntegerFunction => ("Number", "isInteger"),
+            NodeKind.NumberIsSafeInteger or NodeKind.NumberIsSafeIntegerFunction => ("Number", "isSafeInteger"),
+            _ => null
+        };
+        Reference BuiltinReference(Node node)
+        {
+            var member = BuiltinMember(node.kind) ?? throw Error(node, "Not a builtin member");
+            var receiver = Call("__tsnet_builtin", "!tsnet.value", Text(member.Owner));
+            return new(receiver, Convert(Text(member.Member), "!tsnet.value", node), false);
+        }
+        Value RuntimeMethodCall(Reference reference, int arguments, Node node)
+        {
+            var target = Call("__tsnet_index_get", "!tsnet.value", reference.Receiver, KeyValue(reference));
+            var list = ArgumentArray(arguments);
+            return ProducerResult(Call("__tsnet_call_arguments", "!tsnet.value", target, reference.Receiver, list), node);
+        }
+        Value ObjectLiteral(Node node)
+        {
+            if (owner.Op(node) != "{" || node.constant || node.left != 0 || node.third != 0 || node.fourth != 0 ||
+                node.right != 0 && (N(node.right).kind != NodeKind.Undefined || owner.Op(N(node.right)) != "object literal type"))
+                throw Error(node, "Unsupported object, enum or namespace form");
+            var result = Call("__tsnet_object", "!tsnet.value");
+            for (int id = node.children; id != 0; id = N(id).next)
+            {
+                var property = N(id);
+                if (property.kind == NodeKind.Spread)
+                {
+                    Effect("__tsnet_object_spread", result, Convert(Expression(property.left), "!tsnet.value", property));
+                    continue;
+                }
+                if (property.kind != NodeKind.Property || property.third != 0 || property.constant || property.children != 0 || property.left == 0)
+                    throw Error(property, "Object accessors and method definitions are not implemented");
+                bool prototype = property.fourth != 0;
+                if (prototype && (N(property.fourth).kind != NodeKind.Undefined || owner.Op(N(property.fourth)) != "prototype setter" || property.right != 0))
+                    throw Error(property, "Unsupported object property marker");
+                // Computed literal keys are coerced before the initializer,
+                // unlike the reference used by a plain assignment expression.
+                var key = property.right != 0
+                    ? Call("__tsnet_property_key", "!tsnet.string", Convert(Expression(property.right), "!tsnet.value", property))
+                    : Instruction($"\"tsnet.string_constant\"() {{value = \"{owner.LiteralBytes(property.name)}\"}} : () -> !tsnet.string", "!tsnet.string");
+                var value = Convert(Expression(property.left), "!tsnet.value", property);
+                if (prototype) Effect("__tsnet_literal_prototype", result, value);
+                else Effect("__tsnet_define_own", result, key, value);
+            }
+            return result;
+        }
         Value PropertyWrite(Node node)
         {
             var target = N(node.left); var reference = PropertyReference(target);
@@ -555,6 +645,11 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         }
         Value Read(Node node)
         {
+            // The checked frontend uses unbound namespace names for a few
+            // proven builtin members (log, now and hasOwn), rather than a
+            // BuiltinNamespace node. Ordinary unbound names remain errors.
+            if (node.symbol == 0 && owner.Text(node.name) is "console" or "performance" or "Object")
+                return Call("__tsnet_builtin", "!tsnet.value", Text(owner.Text(node.name)));
             Ready(node);
             string type = owner.StorageType(slots[node.symbol]);
             var value = Instruction($"memref.load %s{node.symbol}[%zero_index] : memref<1x{type}>", type);
@@ -667,6 +762,31 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 }
                 case NodeKind.Boolean: return Boolean(owner.Op(n) == "true");
                 case NodeKind.Name: return Read(n);
+                case NodeKind.BuiltinNamespace: return Builtin(n);
+                case NodeKind.BuiltinError: return Call("__tsnet_error_constructor", "!tsnet.value", Text(owner.Op(n)));
+                case NodeKind.Object: return ObjectLiteral(n);
+                case NodeKind.ObjectKeysFunction:
+                case NodeKind.ObjectValuesFunction:
+                case NodeKind.ObjectEntriesFunction:
+                case NodeKind.NumberIsNaNFunction:
+                case NodeKind.NumberIsFiniteFunction:
+                case NodeKind.NumberIsIntegerFunction:
+                case NodeKind.NumberIsSafeIntegerFunction:
+                {
+                    var reference = BuiltinReference(n);
+                    return Call("__tsnet_index_get", "!tsnet.value", reference.Receiver, reference.Key);
+                }
+                case NodeKind.NumberIsNaN:
+                case NodeKind.NumberIsFinite:
+                case NodeKind.NumberIsInteger:
+                case NodeKind.NumberIsSafeInteger:
+                    return RuntimeMethodCall(BuiltinReference(n), n.children, n);
+                case NodeKind.Construct:
+                {
+                    var target = Convert(Expression(n.left), "!tsnet.value", n);
+                    var arguments = ArgumentArray(n.children);
+                    return ProducerResult(Call("__tsnet_construct_arguments", "!tsnet.value", target, arguments), n);
+                }
                 case NodeKind.Array:
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
                 case NodeKind.Index: return PropertyRead(PropertyReference(n), n);
@@ -724,6 +844,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     // Emit each operand exactly once in source order, even when
                     // the chosen comparison could otherwise swap operands.
                     var left = Expression(n.left); var right = Expression(n.right);
+                    if (op == "instanceof") return Call("__tsnet_instanceof", "i1", Convert(left, "!tsnet.value", n), Convert(right, "!tsnet.value", n));
                     if (op is "+" or "-" or "*" or "/" or "%" or "**" or "&" or "|" or "^" or "<<" or ">>" or ">>>") return Arithmetic(op, left, right, n);
                     if (op is "==" or "===" or "!=" or "!==")
                     {
@@ -802,7 +923,10 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     if (target.kind == NodeKind.Property && owner.Text(target.name) == "log" &&
                         N(target.left).kind == NodeKind.Name && N(target.left).symbol == 0 && owner.Text(N(target.left).name) == "console")
                     {
-                        if (n.children == 0 || N(n.children).next != 0) throw Error(n, "console.log currently accepts one scalar");
+                        if (n.children == 0 || N(n.children).next != 0 || N(n.children).kind == NodeKind.Spread)
+                        {
+                            Effect("__tsnet_log_arguments", ArgumentArray(n.children)); return new("", "void");
+                        }
                         var value = Expression(n.children);
                         if (value.Addition != null) value = Convert(value, "!tsnet.value", n);
                         if (value.Type == "void") value = Undefined();
@@ -812,11 +936,15 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     }
                     if (target.kind != NodeKind.Name || !owner.functions.TryGetValue(target.symbol, out var callee))
                     {
-                        if (target.kind is not (NodeKind.Property or NodeKind.Index)) throw Error(n, "Only direct function or property calls are implemented");
-                        var reference = PropertyReference(target);
-                        var method = Call("__tsnet_index_get", "!tsnet.value", reference.Receiver, KeyValue(reference));
-                        var list = ArgumentArray(n.children);
-                        return ProducerResult(Call("__tsnet_call_arguments", "!tsnet.value", method, reference.Receiver, list), n);
+                        if (BuiltinMember(target.kind) != null)
+                            return RuntimeMethodCall(BuiltinReference(target), n.children, n);
+                        if (target.kind is not (NodeKind.Property or NodeKind.Index))
+                        {
+                            var callable = Convert(Expression(n.left), "!tsnet.value", n);
+                            var capturedArguments = ArgumentArray(n.children);
+                            return ProducerResult(Call("__tsnet_function_arguments", "!tsnet.value", callable, capturedArguments), n);
+                        }
+                        return RuntimeMethodCall(PropertyReference(target), n.children, n);
                     }
                     var parameters = owner.Parameters(callee).ToArray();
                     var inputIds = new List<int>();
