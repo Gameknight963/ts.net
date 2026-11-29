@@ -30,8 +30,10 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             if (f.right != 0)
             {
                 var marker = get_node(f.right, compiler);
-                if (marker.kind != NodeKind.Undefined || Op(marker) != "async" || marker.name != 0 || marker.left != 0 || marker.right != 0 || marker.third != 0 || marker.fourth != 0 || marker.children != 0)
-                    throw Error(f, "Generators or unsupported suspending function markers are not implemented");
+                bool supported = (Op(marker) is "async" or "async class definition") && marker.name == 0 ||
+                    (Op(marker) is "generator" or "generator class definition") && (Text(marker.name) is "generator" or "async generator");
+                if (marker.kind != NodeKind.Undefined || !supported || marker.left != 0 || marker.right != 0 || marker.third != 0 || marker.fourth != 0 || marker.children != 0)
+                    throw Error(f, "Unsupported suspending function marker");
             }
             if (f.internal_continuation && (f.right != 0 || f.third != 0 || f.fourth != 0))
                 throw Error(f, "An internal continuation must be an ordinary synchronous callback");
@@ -106,6 +108,11 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_for_await_needs_close(%arg0: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_for_await_close(%arg0: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_require_iterator_result(%arg0: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_generator_function(%function: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_async_generator_function(%function: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_generator_create(%start: !tsnet.value, %async: i1) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_generator_yield(%value: !tsnet.value, %next: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_generator_delegate(%source: !tsnet.value, %next: !tsnet.value, %async: i1) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_define_private(%class: !tsnet.value, %name: !tsnet.string, %kind: i32, %function: !tsnet.value, %existing: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_initialize_private(%receiver: !tsnet.value, %member: !tsnet.value, %value: !tsnet.value, %mode: i32, %name: i1)");
         module.AppendLine("  func.func private @__tsnet_private_get(%receiver: !tsnet.value, %member: !tsnet.value) -> !tsnet.value");
@@ -285,6 +292,11 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_for_await_needs_close"] = new("Tsnet.Runtime", "", "Js", "ForAwaitNeedsClose"),
             ["__tsnet_for_await_close"] = new("Tsnet.Runtime", "", "Js", "ForAwaitClose"),
             ["__tsnet_require_iterator_result"] = new("Tsnet.Runtime", "", "Js", "RequireIteratorResult"),
+            ["__tsnet_generator_function"] = new("Tsnet.Runtime", "", "Js", "GeneratorFunction"),
+            ["__tsnet_async_generator_function"] = new("Tsnet.Runtime", "", "Js", "AsyncGeneratorFunction"),
+            ["__tsnet_generator_create"] = new("Tsnet.Runtime", "", "Js", "MlirGeneratorCreate"),
+            ["__tsnet_generator_yield"] = new("Tsnet.Runtime", "", "Js", "YieldGenerator"),
+            ["__tsnet_generator_delegate"] = new("Tsnet.Runtime", "", "Js", "MlirGeneratorDelegate"),
             ["__tsnet_define_private"] = new("Tsnet.Runtime", "", "Js", "DefinePrivateMember"),
             ["__tsnet_initialize_private"] = new("Tsnet.Runtime", "", "Js", "InitializePrivateMember"),
             ["__tsnet_private_get"] = new("Tsnet.Runtime", "", "Js", "PrivateGet"),
@@ -1019,7 +1031,13 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             foreach (var p in owner.Parameters(fn)) { if (p.symbol == owner.ReceiverSymbol(fn)) continue; if (p.left != 0 || p.third != 0) break; length++; }
             string source = C.function_sources.TryGetValue(id, out int text) ? owner.LiteralBytes(text) : "";
             var callable = Instruction($"\"tsnet.make_function\"({environment.Name}) {{callee = @{owner.FunctionName(fn)}_adapter, name = \"{owner.LiteralBytes(get_symbol(fn.symbol, C).name)}\", length = {length} : i32, source = \"{source}\", ordinary = {(fn.third != 0 ? "true" : "false")}}} : (!tsnet.value) -> !tsnet.value", "!tsnet.value");
-            if (fn.right != 0) return Call("__tsnet_async_function", "!tsnet.value", callable);
+            if (fn.right != 0)
+            {
+                var marker = N(fn.right);
+                string helper = marker.name == 0 ? "__tsnet_async_function"
+                    : owner.Text(marker.name) == "async generator" ? "__tsnet_async_generator_function" : "__tsnet_generator_function";
+                return Call(helper, "!tsnet.value", callable);
+            }
             return fn.fourth != 0 && N(fn.fourth).constant ? Call("__tsnet_enable_new_target", "!tsnet.value", callable) : callable;
         }
         void Collect(int id)
@@ -1735,6 +1753,43 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 case NodeKind.Call:
                 {
                     var target = N(n.left);
+                    if (target.kind == NodeKind.BuiltinNamespace && owner.Op(target) == "__classPrivate")
+                        throw Error(n, "Private members in suspended class definitions are not implemented");
+                    if (target.kind == NodeKind.BuiltinNamespace && owner.Op(target) is "__classKey" or "__classMethod" or "__classAccessor")
+                    {
+                        string helper = owner.Op(target); var operands = new List<int>();
+                        for (int arg = n.children; arg != 0; arg = N(arg).next)
+                        {
+                            if (N(arg).kind == NodeKind.Spread) throw Error(n, "Internal class helpers cannot have spread arguments");
+                            operands.Add(arg);
+                        }
+                        if (operands.Count != (helper == "__classKey" ? 1 : helper == "__classMethod" ? 5 : 3))
+                            throw Error(n, "Wrong internal class helper arity");
+                        if (helper == "__classKey") return Call("__tsnet_property_key", "!tsnet.string", Boxed(operands[0], n));
+                        var classValue = Boxed(operands[0], n); var rawKey = Boxed(operands[1], n);
+                        var method = helper == "__classMethod" ? Boxed(operands[2], n) : default;
+                        // The runtime helper's arguments are evaluated before
+                        // its property-key coercion, including the method value.
+                        var keyValue = Call("__tsnet_property_key", "!tsnet.string", rawKey);
+                        var isStatic = Boolean(NumberMarker(operands[helper == "__classMethod" ? 3 : 2], 1, n) != 0);
+                        if (helper == "__classAccessor") return Call("__tsnet_define_auto", "!tsnet.value", classValue, keyValue, isStatic);
+                        Effect("__tsnet_class_method", classValue, keyValue, method, isStatic, Integer(NumberMarker(operands[4], 2, n)));
+                        return Undefined();
+                    }
+                    if (target.kind == NodeKind.BuiltinNamespace && owner.Op(target) is "__generatorCreate" or "__generatorYield" or "__generatorDelegate" or "__asyncGeneratorCreate" or "__asyncGeneratorDelegate")
+                    {
+                        string name = owner.Op(target); var generatorArguments = new List<Value>();
+                        for (int arg = n.children; arg != 0; arg = N(arg).next)
+                        {
+                            if (N(arg).kind == NodeKind.Spread) throw Error(n, "Internal generator helpers cannot have spread arguments");
+                            generatorArguments.Add(Boxed(arg, n));
+                        }
+                        bool create = name.EndsWith("Create", StringComparison.Ordinal);
+                        if (generatorArguments.Count != (create ? 1 : 2)) throw Error(n, "Wrong internal generator helper arity");
+                        if (name == "__generatorYield") return Call("__tsnet_generator_yield", "!tsnet.value", generatorArguments.ToArray());
+                        generatorArguments.Add(Boolean(name.StartsWith("__async", StringComparison.Ordinal)));
+                        return Call(create ? "__tsnet_generator_create" : "__tsnet_generator_delegate", "!tsnet.value", generatorArguments.ToArray());
+                    }
                     if (target.kind == NodeKind.BuiltinNamespace && owner.Op(target) == "__templateText")
                     {
                         if (n.children == 0 || N(n.children).next != 0) throw Error(n, "Template conversion requires one value");

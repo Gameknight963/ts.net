@@ -69,13 +69,27 @@ internal sealed class MlirCapturePlan
             double value = number(get_token(get_node(marker.left, c).token, c).text, c);
             if (value < 1 || value > c.node_store.count() || value != Math.Truncate(value))
                 throw new CompilationException("Invalid async source scope ID");
-            int scope = (int)value; var sourceScope = get_node(scope, c);
+            int scope = (int)value; int owner = Function(id); var sourceScope = get_node(scope, c);
+            if (Text(marker.name) == "var" && sourceScope.kind == NodeKind.Function && sourceScope.internal_continuation)
+            {
+                int sourceFunction = scope;
+                while (sourceFunction != 0 && get_node(sourceFunction, c).internal_continuation)
+                    sourceFunction = Function(parents.at(sourceFunction));
+                if (sourceFunction != 0 && get_node(sourceFunction, c).right != 0 &&
+                    Text(get_node(get_node(sourceFunction, c).right, c).name) is "generator" or "async generator")
+                {
+                    // The deferred start is a runtime callback, not a new
+                    // source var environment. Parameters and var aliases bind
+                    // in the generator factory before its first next().
+                    scope = owner = sourceFunction; sourceScope = get_node(scope, c);
+                }
+            }
             if (sourceScope.kind != NodeKind.Function && !(sourceScope.kind == NodeKind.Block && sourceScope.name != 0) &&
                 sourceScope.kind is not (NodeKind.For or NodeKind.ForOf or NodeKind.ForIn or NodeKind.Switch))
                 throw new CompilationException("Async binding source scope is not entered by MLIR");
             if (asyncScopes.TryGetValue(marker.symbol, out var previous) && previous.Scope != scope)
                 throw new CompilationException("Conflicting async source scopes");
-            asyncScopes[marker.symbol] = (marker, scope, Function(id));
+            asyncScopes[marker.symbol] = (marker, scope, owner);
         }
         int Scope(int id, bool parameter, bool variable)
         {
