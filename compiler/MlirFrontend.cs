@@ -82,6 +82,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_destructure_skip(%state: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_destructure_rest(%state: !tsnet.value, %target: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_destructure_close(%state: !tsnet.value, %throwing: i1)");
+        module.AppendLine("  func.func private @__tsnet_delete(%receiver: !tsnet.value, %key: !tsnet.value) -> i1");
+        module.AppendLine("  func.func private @__tsnet_delete_super(%key: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_define_private(%class: !tsnet.value, %name: !tsnet.string, %kind: i32, %function: !tsnet.value, %existing: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_initialize_private(%receiver: !tsnet.value, %member: !tsnet.value, %value: !tsnet.value, %mode: i32, %name: i1)");
         module.AppendLine("  func.func private @__tsnet_private_get(%receiver: !tsnet.value, %member: !tsnet.value) -> !tsnet.value");
@@ -245,6 +247,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_destructure_skip"] = new("Tsnet.Runtime", "", "Js", "SkipDestructuring"),
             ["__tsnet_destructure_rest"] = new("Tsnet.Runtime", "", "Js", "RestDestructuring"),
             ["__tsnet_destructure_close"] = new("Tsnet.Runtime", "", "Js", "CloseDestructuringState"),
+            ["__tsnet_delete"] = new("Tsnet.Runtime", "", "Js", "DeleteProperty"),
+            ["__tsnet_delete_super"] = new("Tsnet.Runtime", "", "Js", "DeleteSuperProperty"),
             ["__tsnet_define_private"] = new("Tsnet.Runtime", "", "Js", "DefinePrivateMember"),
             ["__tsnet_initialize_private"] = new("Tsnet.Runtime", "", "Js", "InitializePrivateMember"),
             ["__tsnet_private_get"] = new("Tsnet.Runtime", "", "Js", "PrivateGet"),
@@ -449,9 +453,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             string type = owner.StorageType(node);
             return Paired(type) ? Unpack(Call("__tsnet_checked_" + ScalarTag(type), Abi(type), value)) : value;
         }
-        Value Assertion(Node node)
+        Value Assertion(Node node) => Assertion(node, Expression(node.left));
+        Value Assertion(Node node, Value value)
         {
-            var value = Expression(node.left);
             // Assertions use the source target type, even if the surrounding
             // module uses general string storage. An inferred generic result
             // is different: it must retain the representation fallback below.
@@ -469,6 +473,80 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 ? Unpack(Call("__tsnet_index_get_number", "!tsnet.number", reference.Receiver, reference.Key))
                 : ProducerResult(ReferenceTarget(reference), node);
         Value ReferenceTarget(Reference reference) => Call(reference.Private ? "__tsnet_private_get" : "__tsnet_index_get", "!tsnet.value", reference.Receiver, KeyValue(reference));
+        (Value Value, Value Receiver) CallableTarget(int id)
+        {
+            var node = N(id);
+            if (node.kind == NodeKind.Assert)
+            {
+                var target = CallableTarget(node.left);
+                return (Convert(Assertion(node, target.Value), "!tsnet.value", node), target.Receiver);
+            }
+            if (node.kind == NodeKind.OptionalChain) return OptionalChain(node);
+            if (node.kind is NodeKind.Property or NodeKind.Index || BuiltinMember(node.kind) != null)
+            {
+                var reference = BuiltinMember(node.kind) != null ? BuiltinReference(node) : PropertyReference(node);
+                return (ReferenceTarget(reference), reference.Receiver);
+            }
+            return (Convert(Expression(id), "!tsnet.value", node), Undefined());
+        }
+        (Value Value, Value Receiver) OptionalChain(Node node, bool delete = false)
+        {
+            delete |= node.constant;
+            var current = CallableTarget(node.left);
+            string missing = Label(), done = Label();
+            bool guarded = false;
+            for (int id = node.children; id != 0; id = N(id).next)
+            {
+                var step = N(id); bool final = step.next == 0;
+                if (delete && final && step.kind == NodeKind.ChainProperty && step.left != 0) throw Error(step, "Cannot delete a private member");
+                if (step.constant)
+                {
+                    var nullish = Call("__tsnet_nullish", "i1", current.Value); string present = Label();
+                    Line($"cf.cond_br {nullish.Name}, ^{missing}, ^{present}"); Mark(present); guarded = true;
+                }
+                if (step.kind is NodeKind.ChainProperty or NodeKind.ChainIndex)
+                {
+                    var receiver = current.Value;
+                    var key = step.kind == NodeKind.ChainIndex ? Convert(Expression(step.right), "!tsnet.value", step)
+                        : step.left != 0 ? Convert(Expression(step.left), "!tsnet.value", step) : Convert(Literal(step.name), "!tsnet.value", step);
+                    var reference = new Reference(receiver, key, false, step.left != 0);
+                    current = (delete && final ? Convert(Call("__tsnet_delete", "i1", receiver, key), "!tsnet.value", node) : ReferenceTarget(reference), receiver);
+                }
+                else if (step.kind == NodeKind.ChainCall)
+                {
+                    var arguments = ArgumentArray(step.children);
+                    var value = Call("__tsnet_call_arguments", "!tsnet.value", current.Value, current.Receiver, arguments);
+                    current = (delete && final ? Convert(Boolean(true), "!tsnet.value", node) : value, Undefined());
+                }
+                else throw Error(step, "Unsupported optional chain step");
+            }
+            if (!guarded) return current;
+            Line($"cf.br ^{done}({current.Value.Name}, {current.Receiver.Name} : !tsnet.value, !tsnet.value)");
+            Mark(missing);
+            var missingValue = delete ? Convert(Boolean(true), "!tsnet.value", node) : Undefined(); var receiverValue = Undefined();
+            Line($"cf.br ^{done}({missingValue.Name}, {receiverValue.Name} : !tsnet.value, !tsnet.value)");
+            string result = "%v" + nextValue++, receiverResult = "%v" + nextValue++;
+            owner.module.AppendLine($"  ^{done}({result}: !tsnet.value, {receiverResult}: !tsnet.value):"); terminated = false;
+            return (new(result, "!tsnet.value"), new(receiverResult, "!tsnet.value"));
+        }
+        Value Delete(Node node)
+        {
+            var target = N(node.left);
+            while (target.kind == NodeKind.Assert) target = N(target.left);
+            if (target.kind == NodeKind.OptionalChain) return ProducerResult(OptionalChain(target, delete: true).Value, node);
+            if (target.kind is NodeKind.Property or NodeKind.Index)
+            {
+                if (target.fourth != 0) throw Error(node, "Cannot delete a private member");
+                if (node.constant)
+                {
+                    var key = target.kind == NodeKind.Index ? Convert(Expression(target.right), "!tsnet.value", target) : Convert(Literal(target.name), "!tsnet.value", target);
+                    return Call("__tsnet_delete_super", "i1", key);
+                }
+                var reference = PropertyReference(target);
+                return Call("__tsnet_delete", "i1", reference.Receiver, KeyValue(reference));
+            }
+            Expression(node.left); return Boolean(true);
+        }
         Value Builtin(Node node)
         {
             string name = owner.Op(node);
@@ -1374,6 +1452,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 case NodeKind.Null:
                     return Instruction("func.call @__tsnet_null() : () -> !tsnet.value", "!tsnet.value");
                 case NodeKind.CatchValue: return caughtValue ?? throw Error(n, "Caught value outside a catch binding");
+                case NodeKind.OptionalChain: return ProducerResult(OptionalChain(n).Value, n);
                 case NodeKind.Number: return Constant(number(get_token(n.token, C).text, C));
                 case NodeKind.String:
                     return Instruction($"\"tsnet.string_constant\"() {{value = \"{owner.LiteralBytes(get_token(n.token, C).text)}\"}} : () -> !tsnet.string", "!tsnet.string");
@@ -1462,6 +1541,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 case NodeKind.Unary:
                 {
                     string op = owner.Op(n);
+                    if (op == "delete") return Delete(n);
                     // General values require coercion. Keep actual scalar
                     // operands on the arithmetic path below.
                     if (op is "+" or "-" or "~")
@@ -1599,6 +1679,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     {
                         if (BuiltinMember(target.kind) != null)
                             return RuntimeMethodCall(BuiltinReference(target), n.children, n);
+                        if (target.kind is NodeKind.OptionalChain or NodeKind.Assert)
+                        {
+                            var selected = CallableTarget(n.left);
+                            var capturedArguments = ArgumentArray(n.children);
+                            return ProducerResult(Call("__tsnet_call_arguments", "!tsnet.value", selected.Value, selected.Receiver, capturedArguments), n);
+                        }
                         if (target.kind is not (NodeKind.Property or NodeKind.Index))
                         {
                             var callable = Convert(Expression(n.left), "!tsnet.value", n);

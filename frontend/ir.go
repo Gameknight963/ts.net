@@ -679,7 +679,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row.third = b.lower(expr.WhenFalse)
 	case ast.KindDeleteExpression:
 		operand := n.Expression()
-		for operand.Kind == ast.KindParenthesizedExpression {
+		for operand.Kind == ast.KindParenthesizedExpression || operand.Kind == ast.KindAsExpression || operand.Kind == ast.KindTypeAssertionExpression || operand.Kind == ast.KindSatisfiesExpression || operand.Kind == ast.KindNonNullExpression {
 			operand = operand.Expression()
 		}
 		if chainNode(operand) {
