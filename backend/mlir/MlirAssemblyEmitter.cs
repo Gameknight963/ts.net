@@ -1,0 +1,475 @@
+using System.Globalization;
+using System.Text;
+
+namespace Tsnet.Mlir;
+
+public sealed record MlirExternalBinding(string Assembly, string Namespace, string Type, string Method);
+public sealed class MlirStringRepresentationException(string message) : Exception(message);
+
+// A deliberately limited IL lowering, not an optimizer. Only verified snapshots
+// obtained by MlirSession are accepted; the emitter has no public raw-DTO entry.
+internal static class MlirAssemblyEmitter
+{
+    static readonly Encoding Utf8 = new UTF8Encoding(false, true);
+    enum Kind { Double, Boolean, Int32, Int64, Index, Array, String, Value, Number, OptionalBoolean, OptionalString, Void }
+    readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double)
+    {
+        public int IlType => Kind switch
+        {
+            Kind.Double => -3, Kind.Boolean => -2, Kind.Int32 => -6,
+            Kind.Int64 or Kind.Index => -16,
+            Kind.Array => Element switch { Kind.Boolean => -14, Kind.String => -15, Kind.Value => -7, _ => -12 },
+            Kind.String => -4, Kind.Value or Kind.OptionalString => -5, Kind.Number => -10, Kind.OptionalBoolean => -11, _ => -1
+        };
+    }
+    static InvalidDataException Unsupported(string message) => new("MLIR IL output: " + message);
+    static string Text(string? hex)
+    {
+        try { return Utf8.GetString(Convert.FromHexString(hex ?? throw Unsupported("Missing byte string"))); }
+        catch (Exception error) when (error is DecoderFallbackException or FormatException)
+        {
+            throw new InvalidDataException("MLIR IL output requires valid UTF-8 byte strings.", error);
+        }
+    }
+    static ulong Bits(MlirAttribute attr) => ulong.Parse(attr.Hex ?? throw Unsupported("Missing constant bits"), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+    static Storage Type(MlirType t) => t.Kind switch
+    {
+        "f64" => new(Kind.Double),
+        "string" => new(Kind.String),
+        "value" => new(Kind.Value),
+        "number" => new(Kind.Number),
+        "optional_boolean" => new(Kind.OptionalBoolean),
+        "optional_string" => new(Kind.OptionalString),
+        "index" => new(Kind.Index),
+        "integer" when t.Signedness == "signless" && t.Width == 1 => new(Kind.Boolean),
+        "integer" when t.Signedness == "signless" && t.Width == 32 => new(Kind.Int32),
+        "integer" when t.Signedness == "signless" && t.Width == 64 => new(Kind.Int64),
+        "memref" => ArrayType(t),
+        "opaque" when Text(t.NamespaceHex) == "poc" && Text(t.DataHex) == "string" => new(Kind.String),
+        _ => throw Unsupported($"Unsupported type or memory layout ({t.Kind})")
+    };
+    static Storage ArrayType(MlirType type)
+    {
+        if (!type.IdentityLayout || !type.DefaultMemorySpace || type.Shape.Length != 1 ||
+            type.Shape[0] < -1 || type.Shape[0] > int.MaxValue || type.Element == null)
+            throw Unsupported("Unsupported memref shape, layout or memory space");
+        var element = Type(type.Element);
+        if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value))
+            throw Unsupported("Unsupported memref element type");
+        return new(Kind.Array, type.Shape[0], element.Kind);
+    }
+
+    sealed class Function(MlirFunction source)
+    {
+        public MlirFunction Source = source;
+        public string Name = Text(source.NameHex);
+        public Storage[] Inputs = source.Inputs.Select(Type).ToArray();
+        public Storage Output = source.Outputs.Length switch
+        {
+            0 => new(Kind.Void), 1 => Type(source.Outputs[0]), _ => throw Unsupported("Multiple return values")
+        };
+        public Dictionary<int, (Storage Type, int Slot)> Values = [];
+        public Dictionary<int, MlirBlock> Blocks = source.Blocks.ToDictionary(b => b.Id);
+        public Dictionary<int, int> Labels = [];
+        public int Method, NextLocal, NextLabel;
+    }
+
+    internal static byte[] Emit(MlirModuleSnapshot module, string assemblyName,
+        IReadOnlyDictionary<string, MlirExternalBinding>? bindings, string? entryFunction)
+    {
+        if (module.Version != 1 || module.IndexBits != 64 || IntPtr.Size != 8)
+            throw Unsupported("Requires snapshot version 1 and the 64-bit index target");
+        if (!module.Attributes.IsEmpty) throw Unsupported("Module attributes/data-layout overrides are unsupported");
+        var functions = module.Functions.Select(f => new Function(f)).ToArray();
+        var byName = functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
+        using var plan = new Plan(assemblyName);
+        int obj = plan.Ref("System.Runtime", "System", "Object");
+        int number = plan.Ref("System.Runtime", "System", "Double");
+        int boolean = plan.Ref("System.Runtime", "System", "Boolean");
+        int text = plan.Ref("System.Runtime", "System", "String");
+        var stringQueries = new Dictionary<string, int>();
+        var numberAbi = new Dictionary<string, int>();
+        int NumberAbiMethod(string name)
+        {
+            if (numberAbi.TryGetValue(name, out int method)) return method;
+            int js = plan.Ref("Tsnet.Runtime", "", "Js");
+            method = name switch {
+                "tsnet.number_pack" => plan.Method(6, js, "MlirNumberPack", -10, [-3, -2]),
+                "tsnet.number_payload" => plan.Method(6, js, "MlirNumberPayload", -3, [-10]),
+                "tsnet.number_defined" => plan.Method(6, js, "MlirNumberDefined", -2, [-10]),
+                "tsnet.boolean_pack" => plan.Method(6, js, "MlirBooleanPack", -11, [-2, -2]),
+                "tsnet.boolean_payload" => plan.Method(6, js, "MlirBooleanPayload", -2, [-11]),
+                "tsnet.boolean_defined" => plan.Method(6, js, "MlirBooleanDefined", -2, [-11]),
+                "tsnet.string_pack" => plan.Method(6, js, "MlirStringPack", -5, [-4, -2]),
+                "tsnet.string_payload" => plan.Method(6, js, "MlirStringPayload", -4, [-5]),
+                "tsnet.string_defined" => plan.Method(6, js, "MlirStringDefined", -2, [-5]),
+                _ => throw Unsupported("Unknown number ABI operation")
+            };
+            numberAbi.Add(name, method); return method;
+        }
+        int StringQueryMethod(string name)
+        {
+            if (stringQueries.TryGetValue(name, out int method)) return method;
+            method = name switch
+            {
+                "tsnet.string_equal" => plan.Method(6, text, "Equals", -2, [-4, -4]),
+                "tsnet.string_compare" => plan.Method(6, text, "CompareOrdinal", -6, [-4, -4]),
+                "tsnet.string_length" => plan.Method(6, text, "get_Length", -6, [], flags: 1),
+                _ => throw Unsupported("Unknown string query")
+            };
+            stringQueries.Add(name, method); return method;
+        }
+        int program = plan.DefineType("Program", obj);
+        foreach (var f in functions)
+        {
+            if (string.IsNullOrEmpty(f.Name) || f.Name.IndexOf('\0') >= 0) throw Unsupported("Invalid function name");
+            if (!f.Source.Attributes.IsEmpty) throw Unsupported($"Function attributes on {f.Name}");
+            bool external = f.Source.Blocks.IsEmpty;
+            if (external)
+            {
+                if (bindings == null || !bindings.TryGetValue(f.Name, out var binding))
+                    throw Unsupported("Unbound external function " + f.Name);
+                int owner = plan.Ref(binding.Assembly, binding.Namespace, binding.Type);
+                f.Method = plan.Method(6, owner, binding.Method, f.Output.IlType, f.Inputs.Select(t => t.IlType).ToArray());
+            }
+            else
+            {
+                if (f.Source.Visibility is not ("public" or "private")) throw Unsupported("Nested symbol visibility");
+                f.Method = plan.Method(5, program, f.Name, f.Output.IlType, f.Inputs.Select(t => t.IlType).ToArray(),
+                    f.Source.Visibility == "private" ? 0x91 : 0x96);
+            }
+        }
+        foreach (var f in functions.Where(f => !f.Source.Blocks.IsEmpty)) EmitFunction(f);
+        // The caller chooses which generated function to run. Entry has no hidden
+        // fixture initialization or benchmark behavior.
+        string entryName = "__tsnet_entry";
+        while (byName.ContainsKey(entryName)) entryName += "_";
+        int entry = plan.Method(5, program, entryName, -6, []);
+        if (entryFunction != null)
+        {
+            if (!byName.TryGetValue(entryFunction, out var body) || body.Inputs.Length != 0 || body.Output.Kind != Kind.Void || body.Source.Blocks.IsEmpty)
+                throw Unsupported("Entry function must be a defined void function without parameters");
+            plan.Instruction(entry, 0x28, body.Method);
+        }
+        plan.Instruction(entry, 0x20, 0); plan.Instruction(entry, 0x2a);
+        return plan.Build(entry);
+
+        void EmitFunction(Function f)
+        {
+            int Local(Storage storage) { int slot = f.NextLocal++; plan.Local(f.Method, storage.IlType); return slot; }
+            void Define(MlirValue value)
+            {
+                if (value.Id < 0) throw Unsupported("Negative SSA value ID");
+                var storage = Type(value.Type);
+                f.Values.Add(value.Id, (storage, Local(storage)));
+            }
+            foreach (var block in f.Source.Blocks)
+            {
+                f.Labels.Add(block.Id, f.NextLabel++);
+                foreach (var value in block.Arguments) Define(value);
+                foreach (var op in block.Operations) foreach (var value in op.Results) Define(value);
+            }
+            var first = f.Source.Blocks[0];
+            if (first.Arguments.Length != f.Inputs.Length) throw Unsupported("Entry argument count mismatch");
+            void Ins(int code, int operand = 0) => plan.Instruction(f.Method, code, operand);
+            void Load(int id) => Ins(0xfe0c, f.Values[id].Slot);
+            void Store(int id) => Ins(0xfe0e, f.Values[id].Slot);
+            void Expect(int id, Storage expected)
+            {
+                if (f.Values[id].Type != expected) throw Unsupported("SSA type mismatch");
+            }
+            for (int i = 0; i < f.Inputs.Length; i++)
+            {
+                Expect(first.Arguments[i].Id, f.Inputs[i]); Ins(0xfe09, i); Store(first.Arguments[i].Id);
+            }
+            void Edge(MlirSuccessor edge)
+            {
+                var destination = f.Blocks[edge.Block].Arguments;
+                if (destination.Length != edge.Arguments.Length) throw Unsupported("Branch argument count mismatch");
+                int[] scratch = new int[destination.Length];
+                // Parallel copies: every source is read before a destination changes.
+                for (int i = 0; i < destination.Length; i++)
+                {
+                    var storage = f.Values[destination[i].Id].Type;
+                    Expect(edge.Arguments[i], storage); scratch[i] = Local(storage);
+                    Load(edge.Arguments[i]); Ins(0xfe0e, scratch[i]);
+                }
+                for (int i = 0; i < destination.Length; i++) { Ins(0xfe0c, scratch[i]); Store(destination[i].Id); }
+                Ins(0x38, f.Labels[edge.Block]);
+            }
+            foreach (var block in f.Source.Blocks)
+            {
+                Ins(-1, f.Labels[block.Id]);
+                foreach (var op in block.Operations)
+                {
+                    var attrs = op.Attributes.ToDictionary(a => Text(a.NameHex), a => a.Value, StringComparer.Ordinal);
+                    MlirAttribute Take(string name)
+                    {
+                        if (!attrs.Remove(name, out var value)) throw Unsupported("Missing attribute " + name + " on " + op.Name);
+                        return value;
+                    }
+                    void Flag(string name)
+                    {
+                        if (attrs.Remove(name, out var value) && (value.Kind != "flags" || Bits(value) != 0))
+                            throw Unsupported("Unsupported arithmetic flags: " + name);
+                    }
+                    void Arity(int operands, int results, int successors = 0)
+                    {
+                        if (op.Operands.Length != operands || op.Results.Length != results || op.Successors.Length != successors)
+                            throw Unsupported("Invalid operation shape: " + op.Name);
+                    }
+                    Storage Result() => f.Values[op.Results[0].Id].Type;
+                    switch (op.Name)
+                    {
+                        case "arith.constant":
+                        {
+                            Arity(0, 1); var attr = Take("value"); var storage = Result();
+                            if (attr.Type == null || Type(attr.Type) != storage) throw Unsupported("Constant type mismatch");
+                            ulong bits = Bits(attr);
+                            if (storage.Kind == Kind.Double && attr.Kind == "float")
+                                plan.Number(f.Method, BitConverter.Int64BitsToDouble(unchecked((long)bits)));
+                            else if (attr.Kind == "integer" && storage.Kind is Kind.Int64 or Kind.Index && attr.Width == 64)
+                                plan.Integer(f.Method, unchecked((long)bits));
+                            else if (attr.Kind == "integer" && storage.Kind == Kind.Int32 && attr.Width == 32 && bits <= uint.MaxValue)
+                                Ins(0x20, unchecked((int)bits));
+                            else if (attr.Kind == "integer" && storage.Kind == Kind.Boolean && attr.Width == 1 && bits <= 1)
+                                Ins(0x20, (int)bits);
+                            else throw Unsupported("Unsupported constant");
+                            break;
+                        }
+                        case "poc.string": case "tsnet.string_constant":
+                        {
+                            Arity(0, 1); Expect(op.Results[0].Id, new(Kind.String));
+                            var attr = Take("value"); if (attr.Kind != "string") throw Unsupported("Invalid string constant");
+                            plan.StringBytes(f.Method, Convert.FromHexString(attr.Hex ?? throw Unsupported("Missing string bytes"))); break;
+                        }
+                        case "tsnet.string_equal": case "tsnet.string_compare": case "tsnet.string_length":
+                            Arity(op.Name == "tsnet.string_length" ? 1 : 2, 1);
+                            foreach (int operand in op.Operands) { Expect(operand, new(Kind.String)); Load(operand); }
+                            Expect(op.Results[0].Id, new(op.Name switch { "tsnet.string_equal" => Kind.Boolean, "tsnet.string_compare" => Kind.Int32, _ => Kind.Double }));
+                            Ins(op.Name == "tsnet.string_length" ? 0x6f : 0x28, StringQueryMethod(op.Name));
+                            if (op.Name == "tsnet.string_length") Ins(0x6c);
+                            break;
+                        case "tsnet.number_pack": case "tsnet.number_payload": case "tsnet.number_defined":
+                        case "tsnet.boolean_pack": case "tsnet.boolean_payload": case "tsnet.boolean_defined":
+                        case "tsnet.string_pack": case "tsnet.string_payload": case "tsnet.string_defined":
+                        {
+                            bool pack = op.Name.EndsWith("_pack", StringComparison.Ordinal);
+                            Kind payload = op.Name.StartsWith("tsnet.number_", StringComparison.Ordinal) ? Kind.Double :
+                                op.Name.StartsWith("tsnet.boolean_", StringComparison.Ordinal) ? Kind.Boolean : Kind.String;
+                            Kind optional = payload == Kind.Double ? Kind.Number : payload == Kind.Boolean ? Kind.OptionalBoolean : Kind.OptionalString;
+                            Arity(pack ? 2 : 1, 1);
+                            Expect(op.Operands[0], new(pack ? payload : optional));
+                            if (pack) Expect(op.Operands[1], new(Kind.Boolean));
+                            Expect(op.Results[0].Id, new(pack ? optional : op.Name.EndsWith("_payload", StringComparison.Ordinal) ? payload : Kind.Boolean));
+                            foreach (int operand in op.Operands) Load(operand);
+                            Ins(0x28, NumberAbiMethod(op.Name)); break;
+                        }
+                        case "arith.addf": case "arith.subf": case "arith.mulf": case "arith.divf":
+                            Arity(2, 1); Flag("fastmath");
+                            Expect(op.Results[0].Id, new(Kind.Double));
+                            foreach (int operand in op.Operands) { Expect(operand, new(Kind.Double)); Load(operand); }
+                            Ins(op.Name switch { "arith.addf" => 0x58, "arith.subf" => 0x59, "arith.mulf" => 0x5a, _ => 0x5b }); break;
+                        case "arith.negf":
+                            Arity(1, 1); Flag("fastmath");
+                            Expect(op.Operands[0], new(Kind.Double)); Expect(op.Results[0].Id, new(Kind.Double));
+                            Load(op.Operands[0]); Ins(0x65); break;
+                        case "arith.xori": case "arith.andi": case "arith.ori":
+                            Arity(2, 1);
+                            if (Result().Kind is not (Kind.Boolean or Kind.Int32 or Kind.Int64 or Kind.Index)) throw Unsupported("Bit operation type");
+                            foreach (int operand in op.Operands) { Expect(operand, Result()); Load(operand); }
+                            Ins(op.Name switch { "arith.andi" => 0x5f, "arith.ori" => 0x60, _ => 0x61 }); break;
+                        case "arith.shli": case "arith.shrsi": case "arith.shrui":
+                            Arity(2, 1); Flag("overflowFlags"); Expect(op.Results[0].Id, new(Kind.Int32));
+                            foreach (int operand in op.Operands) { Expect(operand, new(Kind.Int32)); Load(operand); }
+                            Ins(op.Name switch { "arith.shli" => 0x62, "arith.shrsi" => 0x63, _ => 0x64 }); break;
+                        case "arith.sitofp": case "arith.uitofp":
+                            Arity(1, 1); Expect(op.Operands[0], new(Kind.Int32)); Expect(op.Results[0].Id, new(Kind.Double));
+                            Load(op.Operands[0]); if (op.Name == "arith.uitofp") Ins(0x76); Ins(0x6c); break;
+                        case "arith.select":
+                        {
+                            Arity(3, 1); Expect(op.Operands[0], new(Kind.Boolean));
+                            Expect(op.Operands[1], Result()); Expect(op.Operands[2], Result());
+                            int no = f.NextLabel++, done = f.NextLabel++;
+                            Load(op.Operands[0]); Ins(0x39, no); Load(op.Operands[1]); Ins(0x38, done);
+                            Ins(-1, no); Load(op.Operands[2]); Ins(-1, done); break;
+                        }
+                        case "arith.addi": case "arith.subi":
+                            Arity(2, 1); Flag("overflowFlags");
+                            if (Result().Kind is not (Kind.Int32 or Kind.Int64 or Kind.Index)) throw Unsupported("Integer arithmetic type");
+                            foreach (int operand in op.Operands) { Expect(operand, Result()); Load(operand); }
+                            Ins(op.Name == "arith.addi" ? 0x58 : 0x59); break;
+                        case "arith.cmpf": case "arith.cmpi":
+                        {
+                            Arity(2, 1); Expect(op.Results[0].Id, new(Kind.Boolean));
+                            var predicate = Take("predicate");
+                            if (predicate.Kind != "integer") throw Unsupported("Invalid comparison predicate");
+                            ulong comparison = Bits(predicate);
+                            bool floating = op.Name == "arith.cmpf";
+                            if (floating)
+                            {
+                                Flag("fastmath");
+                                Expect(op.Operands[0], new(Kind.Double)); Expect(op.Operands[1], new(Kind.Double));
+                                if (comparison > 15) throw Unsupported("Unsupported f64 comparison predicate");
+                            }
+                            else
+                            {
+                                var storage = f.Values[op.Operands[0]].Type;
+                                if (storage.Kind is not (Kind.Int32 or Kind.Int64 or Kind.Index or Kind.Boolean)) throw Unsupported("Integer comparison type");
+                                Expect(op.Operands[1], storage);
+                                if (comparison > 9) throw Unsupported("Unsupported integer comparison predicate");
+                            }
+                            void Pair(int opcode) { Load(op.Operands[0]); Load(op.Operands[1]); Ins(opcode); }
+                            void Not() { Ins(0x20, 0); Ins(0xfe01); }
+                            void Ordered()
+                            {
+                                Load(op.Operands[0]); Load(op.Operands[0]); Ins(0xfe01); Ins(0x5f);
+                                Load(op.Operands[1]); Load(op.Operands[1]); Ins(0xfe01); Ins(0x5f);
+                            }
+                            void IsOrdered()
+                            {
+                                Load(op.Operands[0]); Load(op.Operands[0]); Ins(0xfe01);
+                                Load(op.Operands[1]); Load(op.Operands[1]); Ins(0xfe01); Ins(0x5f);
+                            }
+                            if (!floating)
+                            {
+                                // A signed i1 true is -1 in MLIR; CLR bool uses
+                                // 1, so reverse signed ordering for that width.
+                                bool bit = f.Values[op.Operands[0]].Type.Kind == Kind.Boolean;
+                                switch (comparison)
+                                {
+                                    case 0: Pair(0xfe01); break;
+                                    case 1: Pair(0xfe01); Not(); break;
+                                    case 2: Pair(bit ? 0xfe02 : 0xfe04); break;
+                                    case 3: Pair(bit ? 0xfe04 : 0xfe02); Not(); break;
+                                    case 4: Pair(bit ? 0xfe04 : 0xfe02); break;
+                                    case 5: Pair(bit ? 0xfe02 : 0xfe04); Not(); break;
+                                    case 6: Pair(0xfe05); break;
+                                    case 7: Pair(0xfe03); Not(); break;
+                                    case 8: Pair(0xfe03); break;
+                                    case 9: Pair(0xfe05); Not(); break;
+                                }
+                            }
+                            else switch (comparison)
+                            {
+                                case 0: Ins(0x20, 0); break;
+                                case 1: Pair(0xfe01); break;
+                                case 2: Pair(0xfe02); break;
+                                case 3: Pair(0xfe05); Not(); break;
+                                case 4: Pair(0xfe04); break;
+                                case 5: Pair(0xfe03); Not(); break;
+                                case 6: Pair(0xfe01); Not(); Ordered(); break;
+                                case 7: IsOrdered(); break;
+                                case 8: Pair(0xfe01); IsOrdered(); Not(); Ins(0x60); break;
+                                case 9: Pair(0xfe03); break;
+                                case 10: Pair(0xfe04); Not(); break;
+                                case 11: Pair(0xfe05); break;
+                                case 12: Pair(0xfe02); Not(); break;
+                                case 13: Pair(0xfe01); Not(); break;
+                                case 14: IsOrdered(); Not(); break;
+                                case 15: Ins(0x20, 1); break;
+                            }
+                            break;
+                        }
+                        case "memref.alloc": case "memref.alloca": case "tsnet.local":
+                        {
+                            Arity(0, 1);
+                            if (Result().Kind != Kind.Array || Result().Length < 0) throw Unsupported("Only static rank-one allocations are implemented");
+                            if (op.Name != "tsnet.local")
+                            {
+                                var segments = Take("operandSegmentSizes");
+                                if (segments.Kind != "i32array" || !segments.Integers.SequenceEqual(new[] { 0, 0 }))
+                                    throw Unsupported("Dynamic allocation operands are unsupported");
+                            }
+                            Ins(0x20, checked((int)Result().Length));
+                            Ins(0x8d, Result().Element switch { Kind.Boolean => boolean, Kind.String => text, Kind.Value => obj, _ => number }); break;
+                        }
+                        case "memref.dim":
+                            Arity(2, 1); Expect(op.Results[0].Id, new(Kind.Index));
+                            if (f.Values[op.Operands[0]].Type.Kind != Kind.Array) throw Unsupported("memref.dim requires an array");
+                            // A rank-one memref has only dimension zero. The index
+                            // must be a constant zero; do not ignore its value.
+                            var dimension = f.Source.Blocks.SelectMany(b => b.Operations).SingleOrDefault(o => o.Results.Any(r => r.Id == op.Operands[1]));
+                            if (dimension?.Name != "arith.constant" || dimension.Attributes.Length != 1 ||
+                                dimension.Attributes[0].Value.Kind != "integer" || Bits(dimension.Attributes[0].Value) != 0)
+                                throw Unsupported("Only constant dimension zero is implemented");
+                            Load(op.Operands[0]); Ins(0x8e); Ins(0x6a); break;
+                        case "memref.load": case "memref.store":
+                        {
+                            bool store = op.Name == "memref.store"; Arity(store ? 3 : 2, store ? 0 : 1);
+                            int array = op.Operands[store ? 1 : 0], index = op.Operands[store ? 2 : 1];
+                            if (f.Values[array].Type.Kind != Kind.Array) throw Unsupported("Expected array storage");
+                            Expect(index, new(Kind.Index));
+                            var element = f.Values[array].Type.Element;
+                            if (store) Expect(op.Operands[0], new(element)); else Expect(op.Results[0].Id, new(element));
+                            Load(array); Load(index); Ins(0xb7);
+                            if (store) Load(op.Operands[0]);
+                            Ins(element switch { Kind.Boolean => store ? 0x9c : 0x91, Kind.String or Kind.Value => store ? 0xa2 : 0x9a, _ => store ? 0xa1 : 0x99 }); break;
+                        }
+                        case "func.call":
+                        {
+                            var attr = Take("callee"); if (attr.Kind != "symbol") throw Unsupported("Only flat direct calls are implemented");
+                            var callee = byName[Text(attr.Hex)];
+                            Arity(callee.Inputs.Length, callee.Output.Kind == Kind.Void ? 0 : 1);
+                            for (int i = 0; i < op.Operands.Length; i++) { Expect(op.Operands[i], callee.Inputs[i]); Load(op.Operands[i]); }
+                            if (op.Results.Length != 0) Expect(op.Results[0].Id, callee.Output);
+                            Ins(0x28, callee.Method); break;
+                        }
+                        case "cf.br": Arity(op.Successors[0].Arguments.Length, 0, 1); Edge(op.Successors[0]); break;
+                        case "cf.cond_br":
+                        {
+                            Arity(1 + op.Successors.Sum(s => s.Arguments.Length), 0, 2);
+                            Expect(op.Operands[0], new(Kind.Boolean));
+                            var segments = Take("operandSegmentSizes");
+                            if (segments.Kind != "i32array" || !segments.Integers.SequenceEqual(new[] { 1, op.Successors[0].Arguments.Length, op.Successors[1].Arguments.Length }))
+                                throw Unsupported("Conditional branch segment mismatch");
+                            int no = f.NextLabel++; Load(op.Operands[0]); Ins(0x39, no);
+                            Edge(op.Successors[0]); Ins(-1, no); Edge(op.Successors[1]); break;
+                        }
+                        case "func.return":
+                            Arity(f.Output.Kind == Kind.Void ? 0 : 1, 0);
+                            if (op.Operands.Length != 0) { Expect(op.Operands[0], f.Output); Load(op.Operands[0]); }
+                            Ins(0x2a); break;
+                        case "tsnet.proven_string":
+                            throw new MlirStringRepresentationException($"Function '{f.Name}' has an unproven required-string or string-result boundary");
+                        default: throw Unsupported("Unsupported operation " + op.Name);
+                    }
+                    if (attrs.Count != 0) throw Unsupported($"Unsupported attributes on {op.Name}: {string.Join(", ", attrs.Keys)}");
+                    if (op.Results.Length == 1) Store(op.Results[0].Id);
+                }
+            }
+        }
+    }
+
+    sealed class Plan : IDisposable
+    {
+        readonly MemoryStream stream = new();
+        readonly BinaryWriter writer;
+        int next = 1;
+        public Plan(string name) { writer = new(stream, Encoding.UTF8, true); writer.Write(0x314c4954); Text(name); }
+        void Text(string text) { byte[] bytes = Utf8.GetBytes(text); writer.Write(bytes.Length); writer.Write(bytes); }
+        int Command(int code) { int id = next++; writer.Write(code); writer.Write(id); return id; }
+        public int Ref(string assembly, string ns, string name) { int id = Command(1); Text(assembly); Text(ns); Text(name); return id; }
+        public int DefineType(string name, int parent) { int id = Command(2); writer.Write(0x181); Text(name); writer.Write(parent); return id; }
+        public int Method(int code, int owner, string name, int result, int[] args, int flags = 0x96)
+        {
+            int id = Command(code); writer.Write(owner); writer.Write(code == 6 ? flags & 1 : flags); writer.Write(result);
+            writer.Write(args.Length); foreach (int type in args) writer.Write(type); Text(name); return id;
+        }
+        public void Local(int method, int type) { writer.Write(7); writer.Write(method); writer.Write(type); }
+        public void Instruction(int method, int code, int operand = 0) { writer.Write(8); writer.Write(method); writer.Write(code); writer.Write(operand); }
+        public void Number(int method, double value) { writer.Write(9); writer.Write(method); writer.Write(value); }
+        public void Integer(int method, long value) { writer.Write(20); writer.Write(method); writer.Write(value); }
+        public void StringBytes(int method, byte[] bytes)
+        {
+            writer.Write(10); writer.Write(method); writer.Write(bytes.Length); writer.Write(bytes);
+        }
+        public byte[] Build(int entry)
+        {
+            writer.Write(11); writer.Write(entry); writer.Flush(); stream.Position = 0;
+            try { return new AssemblyPlan(new BinaryReader(stream, Encoding.UTF8, true)).Build(); }
+            catch (DecoderFallbackException error) { throw new InvalidDataException("Invalid WTF-8 string literal in MLIR.", error); }
+        }
+        public void Dispose() { writer.Dispose(); stream.Dispose(); }
+    }
+}

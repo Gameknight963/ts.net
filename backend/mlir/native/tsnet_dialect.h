@@ -1,0 +1,225 @@
+#pragma once
+#include "mlir/IR/BuiltinTypeInterfaces.h"
+#include "mlir/IR/BuiltinTypes.h"
+#include "mlir/IR/Dialect.h"
+#include "mlir/IR/OpDefinition.h"
+#include "mlir/Interfaces/SideEffectInterfaces.h"
+#include "mlir/Interfaces/MemorySlotInterfaces.h"
+
+namespace tsnet {
+class ValueType : public mlir::Type::TypeBase<ValueType, mlir::Type,
+    mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ValueType)
+    static constexpr llvm::StringLiteral name = "tsnet.value";
+};
+class NumberType : public mlir::Type::TypeBase<NumberType, mlir::Type, mlir::TypeStorage> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(NumberType)
+    static constexpr llvm::StringLiteral name = "tsnet.number";
+};
+class OptionalBooleanType : public mlir::Type::TypeBase<OptionalBooleanType, mlir::Type, mlir::TypeStorage> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(OptionalBooleanType)
+    static constexpr llvm::StringLiteral name = "tsnet.optional_boolean";
+};
+class OptionalStringType : public mlir::Type::TypeBase<OptionalStringType, mlir::Type, mlir::TypeStorage> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(OptionalStringType)
+    static constexpr llvm::StringLiteral name = "tsnet.optional_string";
+};
+// Optional scalar ABI operations. Missing payloads are deterministic:
+// zero, false, or the empty (non-null) string.
+template<typename Concrete>
+class ScalarAbiOp : public mlir::Op<Concrete, mlir::OpTrait::VariadicOperands,
+    mlir::OpTrait::OneResult, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors,
+    mlir::MemoryEffectOpInterface::Trait,
+    mlir::ConditionallySpeculatable::Trait, mlir::OpTrait::AlwaysSpeculatableImplTrait> {
+public:
+    using mlir::Op<Concrete, mlir::OpTrait::VariadicOperands,
+        mlir::OpTrait::OneResult, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors,
+        mlir::MemoryEffectOpInterface::Trait,
+        mlir::ConditionallySpeculatable::Trait, mlir::OpTrait::AlwaysSpeculatableImplTrait>::Op;
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+    void getEffects(llvm::SmallVectorImpl<mlir::MemoryEffects::EffectInstance> &) {}
+};
+class NumberPackOp : public ScalarAbiOp<NumberPackOp> {
+public:
+    using ScalarAbiOp::ScalarAbiOp;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(NumberPackOp)
+    static llvm::StringRef getOperationName() { return "tsnet.number_pack"; }
+};
+class NumberPayloadOp : public ScalarAbiOp<NumberPayloadOp> {
+public:
+    using ScalarAbiOp::ScalarAbiOp;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(NumberPayloadOp)
+    static llvm::StringRef getOperationName() { return "tsnet.number_payload"; }
+    mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute>);
+};
+class NumberDefinedOp : public ScalarAbiOp<NumberDefinedOp> {
+public:
+    using ScalarAbiOp::ScalarAbiOp;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(NumberDefinedOp)
+    static llvm::StringRef getOperationName() { return "tsnet.number_defined"; }
+    mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute>);
+};
+class BooleanPackOp : public ScalarAbiOp<BooleanPackOp> {
+public:
+    using ScalarAbiOp::ScalarAbiOp;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(BooleanPackOp)
+    static llvm::StringRef getOperationName() { return "tsnet.boolean_pack"; }
+};
+class BooleanPayloadOp : public ScalarAbiOp<BooleanPayloadOp> {
+public:
+    using ScalarAbiOp::ScalarAbiOp;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(BooleanPayloadOp)
+    static llvm::StringRef getOperationName() { return "tsnet.boolean_payload"; }
+    mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute>);
+};
+class BooleanDefinedOp : public ScalarAbiOp<BooleanDefinedOp> {
+public:
+    using ScalarAbiOp::ScalarAbiOp;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(BooleanDefinedOp)
+    static llvm::StringRef getOperationName() { return "tsnet.boolean_defined"; }
+    mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute>);
+};
+class StringPackOp : public ScalarAbiOp<StringPackOp> {
+public:
+    using ScalarAbiOp::ScalarAbiOp;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(StringPackOp)
+    static llvm::StringRef getOperationName() { return "tsnet.string_pack"; }
+};
+class StringPayloadOp : public ScalarAbiOp<StringPayloadOp> {
+public:
+    using ScalarAbiOp::ScalarAbiOp;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(StringPayloadOp)
+    static llvm::StringRef getOperationName() { return "tsnet.string_payload"; }
+    mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute>);
+};
+class StringDefinedOp : public ScalarAbiOp<StringDefinedOp> {
+public:
+    using ScalarAbiOp::ScalarAbiOp;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(StringDefinedOp)
+    static llvm::StringRef getOperationName() { return "tsnet.string_defined"; }
+    mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute>);
+};
+class StringType : public mlir::Type::TypeBase<StringType, mlir::Type,
+    mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(StringType)
+    static constexpr llvm::StringLiteral name = "tsnet.string";
+};
+
+// A compiler obligation, not a runtime assertion. It must survive DCE until
+// the defined flag is proved true; the CLR emitter rejects unresolved proofs.
+class ProvenStringOp : public mlir::Op<ProvenStringOp, mlir::OpTrait::VariadicOperands,
+    mlir::OpTrait::OneResult, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ProvenStringOp)
+    static llvm::StringRef getOperationName() { return "tsnet.proven_string"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+    mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute>);
+};
+
+class StringConstantOp : public mlir::Op<StringConstantOp,
+    mlir::OpTrait::ZeroOperands, mlir::OpTrait::OneResult,
+    mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors,
+    mlir::OpTrait::ConstantLike, mlir::MemoryEffectOpInterface::Trait,
+    mlir::ConditionallySpeculatable::Trait, mlir::OpTrait::AlwaysSpeculatableImplTrait> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(StringConstantOp)
+    static llvm::StringRef getOperationName() { return "tsnet.string_constant"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() {
+        static const llvm::StringRef names[] = {"value"}; return names;
+    }
+    static void build(mlir::OpBuilder &builder, mlir::OperationState &state, mlir::StringAttr value);
+    mlir::LogicalResult verify();
+    mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute>);
+    void getEffects(llvm::SmallVectorImpl<mlir::MemoryEffects::EffectInstance> &) {}
+};
+
+// Fresh scalar storage. Unlike memref.alloca's MLIR 19 interface, promotion
+// does not require an arithmetic zero attribute for the element type.
+class LocalOp : public mlir::Op<LocalOp, mlir::OpTrait::ZeroOperands,
+    mlir::OpTrait::OneResult, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors,
+    mlir::MemoryEffectOpInterface::Trait, mlir::PromotableAllocationOpInterface::Trait> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(LocalOp)
+    static llvm::StringRef getOperationName() { return "tsnet.local"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+    void getEffects(llvm::SmallVectorImpl<mlir::MemoryEffects::EffectInstance> &effects);
+    llvm::SmallVector<mlir::MemorySlot> getPromotableSlots();
+    mlir::Value getDefaultValue(const mlir::MemorySlot &slot, mlir::OpBuilder &builder);
+    void handleBlockArgument(const mlir::MemorySlot &, mlir::BlockArgument, mlir::OpBuilder &) {}
+    std::optional<mlir::PromotableAllocationOpInterface> handlePromotionComplete(
+        const mlir::MemorySlot &, mlir::Value defaultValue, mlir::OpBuilder &);
+};
+
+// StringType denotes a defined, non-null primitive value. Queries have no
+// observable memory effects. They are deliberately not speculatable: equality
+// and ordering can scan long strings, so keep them on their original paths.
+template<typename Concrete, unsigned Arity>
+class StringQueryOp : public mlir::Op<Concrete, mlir::OpTrait::VariadicOperands,
+    mlir::OpTrait::OneResult, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors,
+    mlir::MemoryEffectOpInterface::Trait> {
+public:
+    using mlir::Op<Concrete, mlir::OpTrait::VariadicOperands,
+        mlir::OpTrait::OneResult, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors,
+        mlir::MemoryEffectOpInterface::Trait>::Op;
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify() {
+        auto *op = this->getOperation();
+        if (op->getNumOperands() != Arity) return this->emitOpError("wrong string query operand count");
+        for (auto value : op->getOperands())
+            if (!mlir::isa<StringType>(value.getType())) return this->emitOpError("requires non-null primitive strings");
+        if (op->getResult(0).getType() != Concrete::resultType(op->getContext()))
+            return this->emitOpError("wrong string query result type");
+        if (!op->getAttrs().empty()) return this->emitOpError("does not support attributes");
+        return mlir::success();
+    }
+    void getEffects(llvm::SmallVectorImpl<mlir::MemoryEffects::EffectInstance> &) {}
+};
+class StringEqualOp : public StringQueryOp<StringEqualOp, 2> {
+public:
+    using StringQueryOp::StringQueryOp;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(StringEqualOp)
+    static llvm::StringRef getOperationName() { return "tsnet.string_equal"; }
+    static mlir::Type resultType(mlir::MLIRContext *context) { return mlir::IntegerType::get(context, 1); }
+};
+class StringCompareOp : public StringQueryOp<StringCompareOp, 2> {
+public:
+    using StringQueryOp::StringQueryOp;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(StringCompareOp)
+    static llvm::StringRef getOperationName() { return "tsnet.string_compare"; }
+    static mlir::Type resultType(mlir::MLIRContext *context) { return mlir::IntegerType::get(context, 32); }
+};
+class StringLengthOp : public StringQueryOp<StringLengthOp, 1> {
+public:
+    using StringQueryOp::StringQueryOp;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(StringLengthOp)
+    static llvm::StringRef getOperationName() { return "tsnet.string_length"; }
+    static mlir::Type resultType(mlir::MLIRContext *context) { return mlir::Float64Type::get(context); }
+};
+
+class Dialect : public mlir::Dialect {
+public:
+    explicit Dialect(mlir::MLIRContext *context);
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(Dialect)
+    static llvm::StringRef getDialectNamespace() { return "tsnet"; }
+    mlir::Type parseType(mlir::DialectAsmParser &parser) const override;
+    void printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const override;
+    mlir::Operation *materializeConstant(mlir::OpBuilder &builder, mlir::Attribute value,
+        mlir::Type type, mlir::Location location) override;
+};
+}

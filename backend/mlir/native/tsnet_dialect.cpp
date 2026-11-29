@@ -1,0 +1,176 @@
+#include "tsnet_dialect.h"
+#include "mlir/IR/Builders.h"
+#include "mlir/IR/DialectImplementation.h"
+#include "mlir/IR/MLIRContext.h"
+#include "mlir/IR/Matchers.h"
+#include "mlir/Transforms/InliningUtils.h"
+#include "mlir/Dialect/UB/IR/UBOps.h"
+#include "mlir/Dialect/Arith/IR/Arith.h"
+
+namespace tsnet {
+namespace {
+struct Inliner : mlir::DialectInlinerInterface {
+    using DialectInlinerInterface::DialectInlinerInterface;
+    bool isLegalToInline(mlir::Operation *op, mlir::Region *, bool, mlir::IRMapping &) const override {
+        return mlir::isa<StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
+            NumberPackOp, NumberPayloadOp, NumberDefinedOp,
+            BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>(op);
+    }
+};
+}
+Dialect::Dialect(mlir::MLIRContext *context)
+    : mlir::Dialect(getDialectNamespace(), context, mlir::TypeID::get<Dialect>()) {
+    // Promotion creates ub.poison even when the input has no UB operations.
+    context->getOrLoadDialect<mlir::ub::UBDialect>();
+    addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType>();
+    addOperations<StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
+        NumberPackOp, NumberPayloadOp, NumberDefinedOp,
+        BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>();
+    addInterfaces<Inliner>();
+}
+mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
+    llvm::StringRef tag;
+    if (mlir::failed(parser.parseKeyword(&tag))) return {};
+    if (tag == "string") return StringType::get(getContext());
+    if (tag == "value") return ValueType::get(getContext());
+    if (tag == "number") return NumberType::get(getContext());
+    if (tag == "optional_boolean") return OptionalBooleanType::get(getContext());
+    if (tag == "optional_string") return OptionalStringType::get(getContext());
+    parser.emitError(parser.getNameLoc(), "unknown tsnet type: ") << tag;
+    return {};
+}
+void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const {
+    if (mlir::isa<ValueType>(type)) { printer << "value"; return; }
+    if (mlir::isa<NumberType>(type)) { printer << "number"; return; }
+    if (mlir::isa<OptionalBooleanType>(type)) { printer << "optional_boolean"; return; }
+    if (mlir::isa<OptionalStringType>(type)) { printer << "optional_string"; return; }
+    assert(mlir::isa<StringType>(type)); printer << "string";
+}
+void StringConstantOp::build(mlir::OpBuilder &builder, mlir::OperationState &state, mlir::StringAttr value) {
+    state.addTypes(StringType::get(builder.getContext())); state.addAttribute("value", value);
+}
+mlir::LogicalResult StringConstantOp::verify() {
+    if (!mlir::isa<StringType>(getOperation()->getResult(0).getType())) return emitOpError("requires !tsnet.string result");
+    if (!getOperation()->getAttrOfType<mlir::StringAttr>("value")) return emitOpError("requires a raw string 'value' attribute");
+    if (getOperation()->getAttrs().size() != 1)
+        return emitOpError("only the 'value' attribute is supported");
+    // Byte validity is checked by the CLR backend using the shared WTF-8 decoder.
+    return mlir::success();
+}
+mlir::OpFoldResult StringConstantOp::fold(llvm::ArrayRef<mlir::Attribute>) {
+    return getOperation()->getAttrOfType<mlir::StringAttr>("value");
+}
+mlir::LogicalResult ProvenStringOp::verify() {
+    auto *op = getOperation();
+    if (op->getNumOperands() != 2 || !op->getAttrs().empty() ||
+        !mlir::isa<StringType>(op->getOperand(0).getType()) ||
+        !op->getOperand(1).getType().isSignlessInteger(1) ||
+        !mlir::isa<StringType>(op->getResult(0).getType()))
+        return emitOpError("requires (non-null string payload, i1 defined) -> string without attributes");
+    return mlir::success();
+}
+mlir::OpFoldResult ProvenStringOp::fold(llvm::ArrayRef<mlir::Attribute>) {
+    mlir::IntegerAttr flag;
+    if (mlir::matchPattern(getOperation()->getOperand(1), mlir::m_Constant(&flag)) && !flag.getValue().isZero())
+        return getOperation()->getOperand(0);
+    return {};
+}
+template<typename Concrete>
+mlir::LogicalResult ScalarAbiOp<Concrete>::verify() {
+    auto *op = this->getOperation();
+    bool pack = mlir::isa<NumberPackOp, BooleanPackOp, StringPackOp>(op);
+    if (op->getNumOperands() != (pack ? 2u : 1u) || !op->getAttrs().empty())
+        return this->emitOpError("invalid optional scalar operands or attributes");
+    auto flag = mlir::IntegerType::get(op->getContext(), 1);
+    bool number = mlir::isa<NumberPackOp, NumberPayloadOp, NumberDefinedOp>(op);
+    bool boolean = mlir::isa<BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp>(op);
+    mlir::Type optional = number ? mlir::Type(NumberType::get(op->getContext())) : boolean ?
+        mlir::Type(OptionalBooleanType::get(op->getContext())) : mlir::Type(OptionalStringType::get(op->getContext()));
+    mlir::Type payload = number ? mlir::Type(mlir::Float64Type::get(op->getContext())) : boolean ?
+        mlir::Type(flag) : mlir::Type(StringType::get(op->getContext()));
+    if (pack) {
+        if (op->getOperand(0).getType() != payload || op->getOperand(1).getType() != flag || op->getResult(0).getType() != optional)
+            return this->emitOpError("invalid optional scalar packing types");
+    } else if (op->getOperand(0).getType() != optional ||
+        op->getResult(0).getType() != (mlir::isa<NumberPayloadOp, BooleanPayloadOp, StringPayloadOp>(op) ? payload : mlir::Type(flag)))
+        return this->emitOpError("invalid optional scalar projection");
+    return mlir::success();
+}
+template class ScalarAbiOp<NumberPackOp>;
+template class ScalarAbiOp<NumberPayloadOp>;
+template class ScalarAbiOp<NumberDefinedOp>;
+template class ScalarAbiOp<BooleanPackOp>;
+template class ScalarAbiOp<BooleanPayloadOp>;
+template class ScalarAbiOp<BooleanDefinedOp>;
+template class ScalarAbiOp<StringPackOp>;
+template class ScalarAbiOp<StringPayloadOp>;
+template class ScalarAbiOp<StringDefinedOp>;
+static mlir::Operation *packedOperand(mlir::Operation *op) {
+    auto *source = op->getOperand(0).getDefiningOp();
+    return source && mlir::isa<NumberPackOp, BooleanPackOp, StringPackOp>(source) ? source : nullptr;
+}
+static mlir::OpFoldResult foldDefined(mlir::Operation *op) {
+    if (auto *pack = packedOperand(op)) return pack->getOperand(1);
+    return {};
+}
+static mlir::OpFoldResult foldPayload(mlir::Operation *op) {
+    if (auto *pack = packedOperand(op)) {
+        mlir::IntegerAttr flag;
+        if (mlir::matchPattern(pack->getOperand(1), mlir::m_Constant(&flag))) {
+            if (!flag.getValue().isZero()) return pack->getOperand(0);
+            auto type = op->getResult(0).getType();
+            if (type.isF64()) return mlir::FloatAttr::get(type, 0.0);
+            if (type.isSignlessInteger(1)) return mlir::IntegerAttr::get(type, 0);
+            return mlir::StringAttr::get(op->getContext(), "");
+        }
+    }
+    return {};
+}
+mlir::OpFoldResult NumberDefinedOp::fold(llvm::ArrayRef<mlir::Attribute>) { return foldDefined(getOperation()); }
+mlir::OpFoldResult BooleanDefinedOp::fold(llvm::ArrayRef<mlir::Attribute>) { return foldDefined(getOperation()); }
+mlir::OpFoldResult StringDefinedOp::fold(llvm::ArrayRef<mlir::Attribute>) { return foldDefined(getOperation()); }
+mlir::OpFoldResult NumberPayloadOp::fold(llvm::ArrayRef<mlir::Attribute>) { return foldPayload(getOperation()); }
+mlir::OpFoldResult BooleanPayloadOp::fold(llvm::ArrayRef<mlir::Attribute>) { return foldPayload(getOperation()); }
+mlir::OpFoldResult StringPayloadOp::fold(llvm::ArrayRef<mlir::Attribute>) { return foldPayload(getOperation()); }
+mlir::Operation *Dialect::materializeConstant(mlir::OpBuilder &builder, mlir::Attribute value,
+    mlir::Type type, mlir::Location location) {
+    if (type.isF64() && mlir::isa<mlir::FloatAttr>(value))
+        return builder.create<mlir::arith::ConstantOp>(location, type, mlir::cast<mlir::FloatAttr>(value));
+    if (type.isSignlessInteger(1) && mlir::isa<mlir::IntegerAttr>(value))
+        return builder.create<mlir::arith::ConstantOp>(location, type, mlir::cast<mlir::IntegerAttr>(value));
+    auto string = mlir::dyn_cast<mlir::StringAttr>(value);
+    if (!string || !mlir::isa<StringType>(type)) return nullptr;
+    return builder.create<StringConstantOp>(location, string);
+}
+
+mlir::LogicalResult LocalOp::verify() {
+    auto type = mlir::dyn_cast<mlir::MemRefType>(getOperation()->getResult(0).getType());
+    if (!type || type.getRank() != 1 || type.getDimSize(0) != 1 || !type.getLayout().isIdentity())
+        return emitOpError("requires an identity-layout memref<1xT>");
+    auto space = type.getMemorySpace();
+    auto integer = mlir::dyn_cast_or_null<mlir::IntegerAttr>(space);
+    if (space && (!integer || !integer.getValue().isZero()))
+        return emitOpError("requires the default memory space");
+    auto element = type.getElementType();
+    if (!element.isF64() && !element.isSignlessInteger(1) && !mlir::isa<StringType, ValueType>(element))
+        return emitOpError("requires a supported scalar element");
+    if (!getOperation()->getAttrs().empty()) return emitOpError("does not support attributes");
+    return mlir::success();
+}
+void LocalOp::getEffects(llvm::SmallVectorImpl<mlir::MemoryEffects::EffectInstance> &effects) {
+    effects.emplace_back(mlir::MemoryEffects::Allocate::get(), getOperation()->getResult(0));
+}
+llvm::SmallVector<mlir::MemorySlot> LocalOp::getPromotableSlots() {
+    auto result = getOperation()->getResult(0);
+    return {{result, mlir::cast<mlir::MemRefType>(result.getType()).getElementType()}};
+}
+mlir::Value LocalOp::getDefaultValue(const mlir::MemorySlot &slot, mlir::OpBuilder &builder) {
+    return builder.create<mlir::ub::PoisonOp>(getLoc(), slot.elemType);
+}
+std::optional<mlir::PromotableAllocationOpInterface> LocalOp::handlePromotionComplete(
+    const mlir::MemorySlot &, mlir::Value defaultValue, mlir::OpBuilder &) {
+    if (defaultValue.use_empty()) defaultValue.getDefiningOp()->erase();
+    getOperation()->erase();
+    return std::nullopt;
+}
+}

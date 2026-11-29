@@ -17,7 +17,7 @@ sealed class AssemblyPlan
         public List<MethodRow> Methods = [];
     }
     sealed record FieldRow(int Id, int Attributes, int Type, string Name);
-    sealed record Instruction(int Code, int Operand, double Number = 0, string? Text = null);
+    sealed record Instruction(int Code, int Operand, double Number = 0, string? Text = null, long Integer = 0);
     sealed record DebugPoint(int Instruction, string File, int Line, int Column);
     sealed record CatchRegion(int Start, int End, int Handler, int HandlerEnd, int Type);
     sealed class MethodRow(int id, int owner, int attributes, int result, int[] parameters, string name)
@@ -122,6 +122,7 @@ sealed class AssemblyPlan
                     implemented.Implementation = implementation; break;
                 case 8: methodRows[id].Instructions.Add(new(reader.ReadInt32(), reader.ReadInt32())); break;
                 case 9: methodRows[id].Instructions.Add(new(0x23, 0, reader.ReadDouble())); break;
+                case 20: methodRows[id].Instructions.Add(new(0x21, 0, Integer: reader.ReadInt64())); break;
                 case 10: methodRows[id].Instructions.Add(new(0x72, 0, Text: Text(reader))); break;
                 case 11:
                     entry = id;
@@ -158,6 +159,7 @@ sealed class AssemblyPlan
             case -13: encoder.SZArray().Byte(); break;
             case -14: encoder.SZArray().Boolean(); break;
             case -15: encoder.SZArray().String(); break;
+            case -16: encoder.Int64(); break;
             default: encoder.Type(Handle(type), isValueType: externalValueTypes.Contains(type)); break;
         }
     }
@@ -208,6 +210,7 @@ sealed class AssemblyPlan
                 case 0x14:
                 case 0x16:
                 case 0x20:
+                case 0x21:
                 case 0x23:
                 case 0x72:
                 case 0x7e:
@@ -242,6 +245,8 @@ sealed class AssemblyPlan
                 case 0x65:
                 case 0x66:
                 case 0x69:
+                case 0x6a:
+                case 0xb7: // conv.ovf.i4
                 case 0x6c:
                 case 0x74:
                 case 0x75:
@@ -305,6 +310,7 @@ sealed class AssemblyPlan
             {
                 case -1: il.MarkLabel(Label(operand)); break;
                 case 0x20: il.LoadConstantI4(operand); break;
+                case 0x21: il.LoadConstantI8(instruction.Integer); break;
                 case 0x23: il.LoadConstantR8(instruction.Number); break;
                 case 0x72: il.LoadString(metadata.GetOrAddUserString(instruction.Text!)); break;
                 case 0xfe09: il.LoadArgument(operand); break;

@@ -1,0 +1,65 @@
+using System.Runtime.Loader;
+using Tsnet.Mlir;
+
+static class NullableNumbers
+{
+    internal static void Check()
+    {
+        const string source = """
+            module {
+              func.func @roundtrip(%input: !tsnet.number) -> !tsnet.number {
+                %p = "tsnet.number_payload"(%input) : (!tsnet.number) -> f64
+                %d = "tsnet.number_defined"(%input) : (!tsnet.number) -> i1
+                %result = "tsnet.number_pack"(%p, %d) : (f64, i1) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+              func.func @pack(%input: f64, %defined: i1) -> !tsnet.number {
+                %result = "tsnet.number_pack"(%input, %defined) : (f64, i1) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+              func.func @projection(%input: f64, %defined: i1) -> f64 {
+                %number = "tsnet.number_pack"(%input, %defined) : (f64, i1) -> !tsnet.number
+                %payload = "tsnet.number_payload"(%number) : (!tsnet.number) -> f64
+                return %payload : f64
+              }
+              func.func @missing_payload(%input: f64) -> f64 {
+                %false = arith.constant false
+                %number = "tsnet.number_pack"(%input, %false) : (f64, i1) -> !tsnet.number
+                %payload = "tsnet.number_payload"(%number) : (!tsnet.number) -> f64
+                return %payload : f64
+              }
+            }
+            """;
+        using var session = new MlirSession();
+        string optimized = session.Optimize(source);
+        string missingBody = optimized[optimized.IndexOf("@missing_payload", StringComparison.Ordinal)..];
+        if (missingBody.Contains("tsnet.number_payload") || missingBody.Contains("tsnet.number_pack"))
+            throw new Exception("Known-missing payload did not fold to arithmetic zero");
+        foreach (string pipeline in new[] { "builtin.module()", MlirSession.DefaultPipeline })
+        {
+            var context = new AssemblyLoadContext("nullable number ABI", isCollectible: true);
+            try
+            {
+                using var stream = new MemoryStream(session.CompileAssembly(source, "NullableNumbers", pipeline: pipeline));
+                var type = context.LoadFromStream(stream).GetType("Program", true)!;
+                var roundtrip = type.GetMethod("roundtrip")!.CreateDelegate<Func<double?, double?>>();
+                var pack = type.GetMethod("pack")!.CreateDelegate<Func<double, bool, double?>>();
+                var projection = type.GetMethod("projection")!.CreateDelegate<Func<double, bool, double>>();
+                var missingPayload = type.GetMethod("missing_payload")!.CreateDelegate<Func<double, double>>();
+                if (roundtrip(null).HasValue) throw new Exception("Missing number became defined");
+                foreach (double value in new[] { -0.0, 0.0, 3.5, double.NaN, double.PositiveInfinity })
+                {
+                    if (BitConverter.DoubleToInt64Bits(roundtrip(value)!.Value) != BitConverter.DoubleToInt64Bits(value) ||
+                        BitConverter.DoubleToInt64Bits(pack(value, true)!.Value) != BitConverter.DoubleToInt64Bits(value) ||
+                        pack(value, false).HasValue ||
+                        BitConverter.DoubleToInt64Bits(projection(value, true)) != BitConverter.DoubleToInt64Bits(value) ||
+                        BitConverter.DoubleToInt64Bits(projection(value, false)) != 0 ||
+                        BitConverter.DoubleToInt64Bits(missingPayload(value)) != 0)
+                        throw new Exception("Nullable ABI or projection folding changed payload/presence");
+                }
+            }
+            finally { context.Unload(); }
+        }
+        Console.WriteLine("PASS nullable number ABI, signed zero, missing payload and conditional projection");
+    }
+}

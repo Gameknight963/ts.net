@@ -1,0 +1,159 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Diagnostics;
+using Microsoft.Win32.SafeHandles;
+
+namespace Tsnet.Mlir;
+
+/// <summary>Owns an in-process MLIR context and its most recently optimized module.</summary>
+public sealed class MlirSession : IDisposable
+{
+    public const string DefaultPipeline = "builtin.module(inline,sroa,mem2reg,sccp,canonicalize,cse,symbol-dce)";
+    static readonly Encoding Utf8 = new UTF8Encoding(false, true);
+    readonly object gate = new();
+    readonly SessionHandle handle;
+    bool disposed;
+
+    public MlirSession()
+    {
+        if (Native.AbiVersion() != 6)
+            throw new NotSupportedException("The bundled MLIR bridge has an incompatible ABI.");
+        handle = Native.Create();
+        if (handle.IsInvalid)
+        {
+            handle.Dispose();
+            throw new InvalidOperationException("MLIR could not create a native session.");
+        }
+    }
+
+    public string Optimize(string source, string pipeline = DefaultPipeline, bool allowUnregisteredDialects = false)
+    {
+        lock (gate)
+        {
+            Run(source, pipeline, allowUnregisteredDialects);
+            return CopyText(0);
+        }
+    }
+
+    public MlirModuleSnapshot OptimizeSnapshot(string source, string pipeline = DefaultPipeline,
+        bool allowUnregisteredDialects = false)
+        => OptimizeSnapshotMeasured(source, pipeline, allowUnregisteredDialects).Module;
+
+    public MlirSnapshotResult OptimizeSnapshotMeasured(string source, string pipeline = DefaultPipeline,
+        bool allowUnregisteredDialects = false)
+    {
+        lock (gate)
+        {
+            Run(source, pipeline, allowUnregisteredDialects, skipText: true);
+            long start = Stopwatch.GetTimestamp();
+            int status = Native.Snapshot(handle);
+            if (status != 0) throw new MlirException(status, CopyText(1));
+            long exported = Stopwatch.GetTimestamp();
+            string json = CopyText(2);
+            long copied = Stopwatch.GetTimestamp();
+            var module = JsonSerializer.Deserialize(json, SnapshotJsonContext.Default.MlirModuleSnapshot)
+                ?? throw new InvalidDataException("MLIR returned an empty snapshot.");
+            long decoded = Stopwatch.GetTimestamp();
+            return new(module, new(Utf8.GetByteCount(json),
+                Stopwatch.GetElapsedTime(start, exported).TotalMilliseconds,
+                Stopwatch.GetElapsedTime(exported, copied).TotalMilliseconds,
+                Stopwatch.GetElapsedTime(copied, decoded).TotalMilliseconds));
+        }
+    }
+
+    public byte[] CompileAssembly(string source, string assemblyName,
+        IReadOnlyDictionary<string, MlirExternalBinding>? bindings = null,
+        string pipeline = DefaultPipeline, bool allowUnregisteredDialects = false, string? entryFunction = null)
+        => MlirAssemblyEmitter.Emit(OptimizeSnapshot(source, pipeline, allowUnregisteredDialects), assemblyName, bindings, entryFunction);
+
+    void Run(string source, string pipeline, bool allowUnregisteredDialects, bool skipText = false)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(pipeline);
+        byte[] input = Utf8.GetBytes(source), passes = Utf8.GetBytes(pipeline);
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            int status = Native.Run(handle, input, (nuint)input.Length, passes, (nuint)passes.Length,
+                (allowUnregisteredDialects ? 1 : 0) | (skipText ? 2 : 0));
+            if (status != 0)
+                throw new MlirException(status, CopyText(1));
+        }
+    }
+
+    string CopyText(int field)
+    {
+        int status = Native.Copy(handle, field, null, 0, out nuint length);
+        if (status != 0 && status != 6)
+            throw new InvalidOperationException($"MLIR buffer query failed ({status}).");
+        byte[] buffer = new byte[checked((int)length)];
+        status = Native.Copy(handle, field, buffer, (nuint)buffer.Length, out nuint actual);
+        if (status != 0 || actual != length)
+            throw new InvalidOperationException($"MLIR buffer copy failed ({status}).");
+        return Utf8.GetString(buffer);
+    }
+
+    public void Dispose()
+    {
+        lock (gate)
+        {
+            if (disposed) return;
+            disposed = true;
+            handle.Dispose();
+        }
+    }
+
+    sealed class SessionHandle : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        public SessionHandle() : base(true) { }
+        protected override bool ReleaseHandle()
+        {
+            Native.Destroy(handle);
+            return true;
+        }
+    }
+
+    static class Native
+    {
+        const string Library = "tsnet_mlir";
+        // Retained for the process lifetime: finalizers may still need the DLL.
+        static readonly Lazy<nint> Loaded = new(LoadBundledLibrary);
+
+        static Native() => NativeLibrary.SetDllImportResolver(typeof(Native).Assembly,
+            (name, _, _) => name == Library ? Loaded.Value : 0);
+
+        static nint LoadBundledLibrary()
+        {
+            string file = OperatingSystem.IsWindows() ? "tsnet_mlir.dll" :
+                OperatingSystem.IsMacOS() ? "libtsnet_mlir.dylib" : "libtsnet_mlir.so";
+            string directory = Path.GetDirectoryName(typeof(Native).Assembly.Location)
+                ?? throw new InvalidOperationException("Cannot locate the bundled MLIR bridge.");
+            // No PATH/current-directory probing for a compiler plugin.
+            return NativeLibrary.Load(Path.Combine(directory, file), typeof(Native).Assembly,
+                DllImportSearchPath.SafeDirectories);
+        }
+
+        [DllImport(Library, EntryPoint = "tsnet_mlir_abi_version", CallingConvention = CallingConvention.Cdecl)]
+        internal static extern uint AbiVersion();
+        [DllImport(Library, EntryPoint = "tsnet_mlir_create", CallingConvention = CallingConvention.Cdecl)]
+        internal static extern SessionHandle Create();
+        [DllImport(Library, EntryPoint = "tsnet_mlir_destroy", CallingConvention = CallingConvention.Cdecl)]
+        internal static extern void Destroy(nint session);
+        [DllImport(Library, EntryPoint = "tsnet_mlir_run", CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int Run(SessionHandle session, [In] byte[] source, nuint sourceLength,
+            [In] byte[] pipeline, nuint pipelineLength, int allowUnregistered);
+        [DllImport(Library, EntryPoint = "tsnet_mlir_snapshot", CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int Snapshot(SessionHandle session);
+        [DllImport(Library, EntryPoint = "tsnet_mlir_copy", CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int Copy(SessionHandle session, int field, [Out] byte[]? buffer,
+            nuint capacity, out nuint required);
+    }
+}
+
+public sealed class MlirException(int status, string diagnostics)
+    : Exception($"MLIR failed ({status}): {diagnostics.Trim()}")
+{
+    public int Status { get; } = status;
+    public string Diagnostics { get; } = diagnostics;
+}

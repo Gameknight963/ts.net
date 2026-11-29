@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../backend/mlir/Tsnet.Mlir.csproj" />
+    <ProjectReference Include="../../runtime/Tsnet.Runtime.csproj" />
+    <None Include="$(TsnetMlirNativeLibrary)" Link="$([System.IO.Path]::GetFileName('$(TsnetMlirNativeLibrary)'))"
+          CopyToOutputDirectory="PreserveNewest" Condition="'$(TsnetMlirNativeLibrary)' != ''" />
+    <None Update="fixtures/**/*.mlir" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

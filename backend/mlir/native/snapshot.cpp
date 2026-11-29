@@ -1,0 +1,165 @@
+#include "snapshot.h"
+#include "tsnet_dialect.h"
+#include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Interfaces/ControlFlowInterfaces.h"
+#include "mlir/IR/BuiltinTypes.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/JSON.h"
+#include "llvm/Support/raw_ostream.h"
+#include <stdexcept>
+
+namespace {
+using llvm::json::Array;
+using llvm::json::Object;
+using llvm::json::Value;
+
+std::string hex(llvm::StringRef bytes) { return llvm::toHex(bytes, true); }
+template<class T> std::string display(T value) {
+    std::string text; llvm::raw_string_ostream out(text); value.print(out); return text;
+}
+Object type(mlir::Type t) {
+    if (mlir::isa<tsnet::StringType>(t)) return Object{{"kind", "string"}};
+    if (mlir::isa<tsnet::ValueType>(t)) return Object{{"kind", "value"}};
+    if (mlir::isa<tsnet::NumberType>(t)) return Object{{"kind", "number"}};
+    if (mlir::isa<tsnet::OptionalBooleanType>(t)) return Object{{"kind", "optional_boolean"}};
+    if (mlir::isa<tsnet::OptionalStringType>(t)) return Object{{"kind", "optional_string"}};
+    if (t.isF64()) return Object{{"kind", "f64"}};
+    if (t.isIndex()) return Object{{"kind", "index"}};
+    if (auto integer = mlir::dyn_cast<mlir::IntegerType>(t))
+        return Object{{"kind", "integer"}, {"width", integer.getWidth()},
+            {"signedness", integer.isSignless() ? "signless" : integer.isSigned() ? "signed" : "unsigned"}};
+    if (auto memref = mlir::dyn_cast<mlir::MemRefType>(t)) {
+        Array shape;
+        for (int64_t dim : memref.getShape()) shape.push_back(mlir::ShapedType::isDynamic(dim) ? -1 : dim);
+        auto space = memref.getMemorySpace();
+        auto integer = mlir::dyn_cast_or_null<mlir::IntegerAttr>(space);
+        bool defaultSpace = !space || (integer && integer.getValue().isZero());
+        return Object{{"kind", "memref"}, {"shape", std::move(shape)},
+            {"element", type(memref.getElementType())}, {"identityLayout", memref.getLayout().isIdentity()},
+            {"defaultMemorySpace", defaultSpace}};
+    }
+    if (auto opaque = mlir::dyn_cast<mlir::OpaqueType>(t))
+        return Object{{"kind", "opaque"}, {"namespaceHex", hex(opaque.getDialectNamespace())},
+            {"dataHex", hex(opaque.getTypeData())}};
+    return Object{{"kind", "unsupported"}, {"displayHex", hex(display(t))}};
+}
+Object attribute(mlir::Attribute a) {
+    if (auto str = mlir::dyn_cast<mlir::StringAttr>(a))
+        return Object{{"kind", "string"}, {"hex", hex(str.getValue())}};
+    if (auto symbol = mlir::dyn_cast<mlir::FlatSymbolRefAttr>(a))
+        return Object{{"kind", "symbol"}, {"hex", hex(symbol.getValue())}};
+    if (auto integer = mlir::dyn_cast<mlir::IntegerAttr>(a)) {
+        const auto &bits = integer.getValue();
+        if (bits.getBitWidth() <= 64)
+            return Object{{"kind", "integer"}, {"width", bits.getBitWidth()},
+                {"hex", llvm::utohexstr(bits.getZExtValue())}, {"type", type(integer.getType())}};
+    }
+    if (auto number = mlir::dyn_cast<mlir::FloatAttr>(a)) {
+        if (number.getType().isF64())
+            return Object{{"kind", "float"}, {"hex", llvm::utohexstr(number.getValue().bitcastToAPInt().getZExtValue())},
+                {"type", type(number.getType())}};
+    }
+    if (auto flags = mlir::dyn_cast<mlir::arith::FastMathFlagsAttr>(a))
+        return Object{{"kind", "flags"}, {"hex", llvm::utohexstr(static_cast<uint64_t>(flags.getValue()))}};
+    if (auto flags = mlir::dyn_cast<mlir::arith::IntegerOverflowFlagsAttr>(a))
+        return Object{{"kind", "flags"}, {"hex", llvm::utohexstr(static_cast<uint64_t>(flags.getValue()))}};
+    if (auto integers = mlir::dyn_cast<mlir::DenseI32ArrayAttr>(a)) {
+        Array values; for (auto v : integers.asArrayRef()) values.push_back(v);
+        return Object{{"kind", "i32array"}, {"integers", std::move(values)}};
+    }
+    return Object{{"kind", "unsupported"}, {"displayHex", hex(display(a))}};
+}
+Array attributes(llvm::ArrayRef<mlir::NamedAttribute> attrs) {
+    Array result;
+    for (auto a : attrs)
+        result.push_back(Object{{"nameHex", hex(a.getName().getValue())}, {"value", attribute(a.getValue())}});
+    return result;
+}
+
+struct FunctionExporter {
+    llvm::DenseMap<mlir::Value, int> values;
+    llvm::DenseMap<mlir::Block *, int> blocks;
+    Array definitions(mlir::ValueRange range) {
+        Array result;
+        for (auto v : range) result.push_back(Object{{"id", values.lookup(v)}, {"type", type(v.getType())}});
+        return result;
+    }
+    Array operands(mlir::ValueRange range) {
+        Array result;
+        for (auto v : range) {
+            auto found = values.find(v);
+            if (found == values.end()) throw std::runtime_error("Value outside flat function CFG");
+            result.push_back(found->second);
+        }
+        return result;
+    }
+    Object operation(mlir::Operation &op) {
+        if (!llvm::json::isUTF8(op.getName().getStringRef()))
+            throw std::runtime_error("Operation names must be valid UTF-8");
+        if (op.getNumRegions()) throw std::runtime_error("Nested regions are not supported by the IL snapshot yet");
+        // getAttrs includes inherent properties for registered operations, but
+        // arbitrary property storage on an unregistered operation has no schema.
+        if (!op.getRegisteredInfo() && op.getPropertiesAsAttribute())
+            throw std::runtime_error("Opaque properties on unregistered operations are unsupported");
+        Array successors;
+        if (op.getNumSuccessors()) {
+            auto branch = mlir::dyn_cast<mlir::BranchOpInterface>(&op);
+            if (!branch) throw std::runtime_error("Successors without BranchOpInterface are unsupported");
+            for (unsigned i = 0; i < op.getNumSuccessors(); i++) {
+                auto forwarded = branch.getSuccessorOperands(i);
+                if (forwarded.getProducedOperandCount()) throw std::runtime_error("Produced branch arguments are unsupported");
+                auto found = blocks.find(op.getSuccessor(i));
+                if (found == blocks.end()) throw std::runtime_error("Branch leaves function CFG");
+                successors.push_back(Object{{"block", found->second}, {"arguments", operands(forwarded.getForwardedOperands())}});
+            }
+        }
+        return Object{{"name", op.getName().getStringRef()}, {"operands", operands(op.getOperands())},
+            {"results", definitions(op.getResults())}, {"attributes", attributes(op.getAttrs())},
+            {"successors", std::move(successors)}};
+    }
+    Object run(mlir::func::FuncOp function) {
+        int next = 0;
+        for (auto &block : function.getBody()) {
+            blocks[&block] = static_cast<int>(blocks.size());
+            for (auto arg : block.getArguments()) values[arg] = next++;
+            for (auto &op : block) for (auto result : op.getResults()) values[result] = next++;
+        }
+        Array body;
+        for (auto &block : function.getBody()) {
+            Array operations;
+            for (auto &op : block) operations.push_back(operation(op));
+            body.push_back(Object{{"id", blocks.lookup(&block)}, {"arguments", definitions(block.getArguments())},
+                {"operations", std::move(operations)}});
+        }
+        Array inputs, outputs, extra;
+        for (auto t : function.getArgumentTypes()) inputs.push_back(type(t));
+        for (auto t : function.getResultTypes()) outputs.push_back(type(t));
+        for (auto a : function->getAttrs()) {
+            auto name = a.getName().getValue();
+            if (name != "sym_name" && name != "function_type" && name != "sym_visibility")
+                extra.push_back(Object{{"nameHex", hex(name)}, {"value", attribute(a.getValue())}});
+        }
+        auto visibility = function.getVisibility();
+        return Object{{"nameHex", hex(function.getSymName())},
+            {"visibility", visibility == mlir::SymbolTable::Visibility::Private ? "private" :
+                visibility == mlir::SymbolTable::Visibility::Public ? "public" : "nested"},
+            {"inputs", std::move(inputs)}, {"outputs", std::move(outputs)}, {"blocks", std::move(body)},
+            {"attributes", std::move(extra)}};
+    }
+};
+}
+
+std::string tsnetSnapshot(mlir::ModuleOp module) {
+    Array functions;
+    for (auto &op : module.getBody()->getOperations()) {
+        auto function = mlir::dyn_cast<mlir::func::FuncOp>(op);
+        if (!function) throw std::runtime_error("Only func.func is supported at module scope by the IL snapshot");
+        functions.push_back(FunctionExporter().run(function));
+    }
+    Object snapshot{{"version", 1}, {"indexBits", 64}, {"attributes", attributes(module->getAttrs())},
+        {"functions", std::move(functions)}};
+    std::string text; llvm::raw_string_ostream out(text); out << Value(std::move(snapshot));
+    return text;
+}
