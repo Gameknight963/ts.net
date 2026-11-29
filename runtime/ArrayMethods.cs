@@ -17,6 +17,8 @@ public static partial class Js
             };
         }
         public override object InvokeWithReceiver(object receiver, object[] args) => Execute(receiver, args);
+        public override object InvokeReceiverArgument1(object receiver, object value) => mode == 0
+            ? (object)ArrayPushOne(receiver, value) : base.InvokeReceiverArgument1(receiver, value);
         public override double? InvokeMethodNumber0(object receiver) => Cast<double?>(Execute(receiver, Array.Empty<object>()), "Function result violates number type");
         public override double? InvokeMethodNumber1(object receiver, double? first) => Cast<double?>(Execute(receiver, new[] { BoxNumber(first) }), "Function result violates number type");
         public override double? InvokeMethodNumber2(object receiver, double? first, double? second) => Cast<double?>(Execute(receiver, new[] { BoxNumber(first), BoxNumber(second) }), "Function result violates number type");

@@ -1,5 +1,12 @@
 using Tsnet.Mlir;
 
+if (args.SequenceEqual(new[] { "--check-array-push" }))
+{
+    try { ArrayPushChecks.Check(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+
 if (args.Length == 2 && args[0] == "--check-numeric-stores")
 {
     try { NumericStoreChecks.Check(args[1]); }
@@ -191,6 +198,7 @@ Console.WriteLine("PASS MLIR parsing, diagnostics, failure recovery, ownership a
 ScalarSlots.Check();
 SourceLocations.Check();
 NumericAdapters.Check();
+ArrayPushChecks.Check();
 ValueSlots.Check();
 NullableNumbers.Check();
 ScalarProjectionLoops.Check();
