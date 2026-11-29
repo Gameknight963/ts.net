@@ -1,5 +1,12 @@
 using Tsnet.Mlir;
 
+if (args.Length == 2 && args[0] == "--check-numeric-properties")
+{
+    try { NumericPropertyChecks.Check(args[1]); }
+    catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
+    return;
+}
+
 if (args.SequenceEqual(new[] { "--check-scalar-projection-loops" }))
 {
     try { ScalarProjectionLoops.Check(); }

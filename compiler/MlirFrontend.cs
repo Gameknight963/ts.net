@@ -148,6 +148,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_array_spread(%array: !tsnet.value, %source: !tsnet.value, %extra: i32)");
         module.AppendLine("  func.func private @__tsnet_index_get(%receiver: !tsnet.value, %key: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_index_get_number(%receiver: !tsnet.value, %key: !tsnet.number) -> !tsnet.number");
+        module.AppendLine("  func.func private @__tsnet_index_get_number_value(%receiver: !tsnet.value, %key: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_property_get_number(%receiver: !tsnet.value, %key: !tsnet.string) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_index_set(%receiver: !tsnet.value, %key: !tsnet.value, %value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_checked_number(%value: !tsnet.value) -> !tsnet.number");
@@ -347,6 +348,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_array_spread"] = new("Tsnet.Runtime", "", "Js", "ArraySpread"),
             ["__tsnet_index_get"] = new("Tsnet.Runtime", "", "Js", "IndexGet"),
             ["__tsnet_index_get_number"] = new("Tsnet.Runtime", "", "Js", "IndexGetNumber"),
+            ["__tsnet_index_get_number_value"] = new("Tsnet.Runtime", "", "Js", "IndexGetNumberValue"),
             ["__tsnet_property_get_number"] = new("Tsnet.Runtime", "", "Js", "GetNumber"),
             ["__tsnet_index_set"] = new("Tsnet.Runtime", "", "Js", "IndexSet"),
             ["__tsnet_checked_number"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedNumber"),
@@ -523,9 +525,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             // Keep the raw key value frozen, not its property-key coercion.
             // Compound get/set may coerce an object key twice, with intervening
             // source effects. Numeric keys are immutable primitive values.
-            return key.Type == "f64" ? new(receiver, Pack(key), true) : new(receiver, Convert(key, "!tsnet.value", node), false);
+            return key.Type == "f64" ? new(receiver, Pack(key), true)
+                : key.Type == "!tsnet.string" && key.Defined == null && key.Addition == null ? new(receiver, key, false)
+                : new(receiver, Convert(key, "!tsnet.value", node), false);
         }
-        Value KeyValue(Reference reference) => reference.Numeric ? Call("__tsnet_box_nullable", "!tsnet.value", reference.Key) : reference.Key;
+        Value KeyValue(Reference reference) => reference.Numeric ? Call("__tsnet_box_nullable", "!tsnet.value", reference.Key)
+            : reference.Key.Type == "!tsnet.string" ? Call("__tsnet_box_string", "!tsnet.value", reference.Key) : reference.Key;
         Value ProducerResult(Value value, Node node)
         {
             string type = owner.StorageType(node);
@@ -552,9 +557,16 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             return Unpack(check);
         }
         Value PropertyRead(Reference reference, Node node)
-            => !reference.Private && reference.Numeric && owner.StorageType(node) == "f64"
-                ? Unpack(Call("__tsnet_index_get_number", "!tsnet.number", reference.Receiver, reference.Key))
-                : ProducerResult(ReferenceTarget(reference), node);
+        {
+            if (!reference.Private && owner.StorageType(node) == "f64")
+            {
+                if (reference.Numeric) return Unpack(Call("__tsnet_index_get_number", "!tsnet.number", reference.Receiver, reference.Key));
+                if (reference.Key.Type == "!tsnet.string" && node.kind == NodeKind.Property)
+                    return Unpack(Call("__tsnet_property_get_number", "!tsnet.number", reference.Receiver, reference.Key));
+                return Unpack(Call("__tsnet_index_get_number_value", "!tsnet.number", reference.Receiver, KeyValue(reference)));
+            }
+            return ProducerResult(ReferenceTarget(reference), node);
+        }
         Value ReferenceTarget(Reference reference) => Call(reference.Private ? "__tsnet_private_get" : "__tsnet_index_get", "!tsnet.value", reference.Receiver, KeyValue(reference));
         (Value Value, Value Receiver) CallableTarget(int id)
         {
@@ -1820,7 +1832,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 case NodeKind.NumberIsSafeIntegerFunction:
                 {
                     var reference = BuiltinReference(n);
-                    return Call("__tsnet_index_get", "!tsnet.value", reference.Receiver, reference.Key);
+                    return Call("__tsnet_index_get", "!tsnet.value", reference.Receiver, KeyValue(reference));
                 }
                 case NodeKind.NumberIsNaN:
                 case NodeKind.NumberIsFinite:
