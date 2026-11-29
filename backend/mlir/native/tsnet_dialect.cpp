@@ -25,10 +25,39 @@ Dialect::Dialect(mlir::MLIRContext *context)
     // Promotion creates ub.poison even when the input has no UB operations.
     context->getOrLoadDialect<mlir::ub::UBDialect>();
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType>();
-    addOperations<MakeFunctionOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
+    addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
         NumberPackOp, NumberPayloadOp, NumberDefinedOp,
         BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>();
     addInterfaces<Inliner>();
+}
+mlir::LogicalResult TryOp::verify() {
+    auto *op = getOperation();
+    auto &body = op->getRegion(0);
+    if (!op->getAttrs().empty() || !op->getResult(0).getType().isSignlessInteger(32) ||
+        !mlir::isa<ValueType>(op->getResult(1).getType()) || body.empty() || body.front().getNumArguments())
+        return emitOpError("requires i32/value results and a nonempty region with zero entry arguments");
+    for (auto &block : body) {
+        if (block.empty() || !block.back().hasTrait<mlir::OpTrait::IsTerminator>())
+            return emitOpError("protected blocks require terminators");
+        auto *end = block.getTerminator();
+        if (mlir::isa<YieldOp, ThrowOp>(end)) continue;
+        if (end->getNumSuccessors() == 0) return emitOpError("protected exits must yield or throw");
+        for (auto *successor : end->getSuccessors())
+            if (successor->getParent() != &body) return emitOpError("branch leaves protected region");
+    }
+    return mlir::success();
+}
+mlir::LogicalResult YieldOp::verify() {
+    auto *op = getOperation();
+    if (!mlir::isa<TryOp>(op->getParentOp()) || !op->getAttrs().empty() ||
+        !op->getOperand(0).getType().isSignlessInteger(32) || !mlir::isa<ValueType>(op->getOperand(1).getType()))
+        return emitOpError("requires direct tsnet.try parent and i32/value completion operands");
+    return mlir::success();
+}
+mlir::LogicalResult ThrowOp::verify() {
+    if (!getOperation()->getAttrs().empty() || !mlir::isa<ValueType>(getOperation()->getOperand(0).getType()))
+        return emitOpError("requires one value operand and no attributes");
+    return mlir::success();
 }
 mlir::LogicalResult MakeFunctionOp::verify() {
     auto *op = getOperation();

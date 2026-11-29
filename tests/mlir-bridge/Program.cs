@@ -152,3 +152,4 @@ StringQueries.Check();
 RuntimeEntryChecks.Check();
 FunctionValues.Check();
 CaptureChecks.RuntimeCells();
+ExceptionRegions.Check();

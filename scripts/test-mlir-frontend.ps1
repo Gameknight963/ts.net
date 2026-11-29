@@ -14,7 +14,7 @@ try {
     Copy-Item -LiteralPath $native -Destination compiler/bin/Release/net10.0/tsnet_mlir.dll -Force
     $destination=Join-Path $root 'artifacts/mlir-native/frontend'
     [IO.Directory]::CreateDirectory($destination) | Out-Null
-    foreach($fixture in @('mlir-numeric','mlir-numeric-edge','mlir-strings','mlir-number-operators','mlir-values','mlir-value-operators','mlir-nullable-numbers','mlir-switch','mlir-optional-primitives','mlir-arrays','mlir-string-fallback','mlir-string-proof-fallback','mlir-parameters','mlir-parameter-strings','mlir-parameter-boundaries','mlir-objects','mlir-builtins','mlir-runtime-jobs','mlir-builtin-writes','mlir-builtin-constructor-writes','mlir-generics-assertions','mlir-generic-strings','mlir-assertion-boundaries','mlir-var','mlir-var-strings','mlir-enums','mlir-function-values','mlir-function-strings','mlir-closures','mlir-globals','mlir-arrow-captures','mlir-captured-strings','mlir-closure-boundaries','mlir-namespaces','mlir-receivers','mlir-function-constructors','mlir-direct-arguments','mlir-classes','mlir-class-order','mlir-class-descriptors','mlir-class-boundaries','mlir-any-conversions','mlir-any-boundaries','mlir-private','mlir-auto-accessors','mlir-private-boundaries')) {
+    foreach($fixture in @('mlir-numeric','mlir-numeric-edge','mlir-strings','mlir-number-operators','mlir-values','mlir-value-operators','mlir-nullable-numbers','mlir-switch','mlir-optional-primitives','mlir-arrays','mlir-string-fallback','mlir-string-proof-fallback','mlir-parameters','mlir-parameter-strings','mlir-parameter-boundaries','mlir-objects','mlir-builtins','mlir-runtime-jobs','mlir-builtin-writes','mlir-builtin-constructor-writes','mlir-generics-assertions','mlir-generic-strings','mlir-assertion-boundaries','mlir-var','mlir-var-strings','mlir-enums','mlir-function-values','mlir-function-strings','mlir-closures','mlir-globals','mlir-arrow-captures','mlir-captured-strings','mlir-closure-boundaries','mlir-namespaces','mlir-receivers','mlir-function-constructors','mlir-direct-arguments','mlir-classes','mlir-class-order','mlir-class-descriptors','mlir-class-boundaries','mlir-any-conversions','mlir-any-boundaries','mlir-private','mlir-auto-accessors','mlir-private-boundaries','mlir-exceptions','mlir-exception-scalars')) {
         $directory=Join-Path $destination $fixture
         [IO.Directory]::CreateDirectory($directory) | Out-Null
         tsc.cmd "tests/$fixture.ts" --strict --target ES2022 --module commonjs --outDir "$directory/node"
@@ -24,7 +24,7 @@ try {
         dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --emit-mlir "$directory/input.mlir" "tests/$fixture.ts" "$directory/App.dll"
         if($LASTEXITCODE){throw "MLIR compilation failed: $fixture"}
         $usedFallback=([IO.File]::ReadAllText("$directory/input.mlir")).StartsWith('// General string storage fallback:')
-        if($usedFallback -ne ($fixture -in @('mlir-string-fallback','mlir-string-proof-fallback','mlir-parameter-strings','mlir-generic-strings','mlir-assertion-boundaries','mlir-var-strings','mlir-function-strings','mlir-captured-strings','mlir-class-order','mlir-private','mlir-auto-accessors'))){throw "Unexpected string storage mode: $fixture"}
+        if($usedFallback -ne ($fixture -in @('mlir-string-fallback','mlir-string-proof-fallback','mlir-parameter-strings','mlir-generic-strings','mlir-assertion-boundaries','mlir-var-strings','mlir-function-strings','mlir-captured-strings','mlir-class-order','mlir-private','mlir-auto-accessors','mlir-exceptions'))){throw "Unexpected string storage mode: $fixture"}
         if($fixture -eq 'mlir-string-proof-fallback' -and -not ([IO.File]::ReadAllText("$directory/input.mlir")).Contains('unproven required-string')){throw 'Expected unresolved proof retry was not exercised'}
         Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll $directory -Force
         '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}' | Set-Content "$directory/App.runtimeconfig.json"
@@ -80,6 +80,19 @@ try {
         if($LASTEXITCODE -or $actual -cne $expected){throw "Assignment-mode output mismatch: $fixture`nActual:`n$actual`nNode:`n$expected"}
         $actual | Set-Content "$directory/output.txt" -Encoding UTF8
         Write-Host "PASS $fixture assignment-mode vs Node"
+    }
+    foreach($fixture in @('mlir-exceptions','mlir-exception-scalars')) {
+    $unoptimized=Join-Path $destination "$fixture-unoptimized"
+    [IO.Directory]::CreateDirectory($unoptimized) | Out-Null
+    dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --mlir-pipeline 'builtin.module()' --emit-mlir "$unoptimized/input.mlir" "tests/$fixture.ts" "$unoptimized/App.dll"
+    if($LASTEXITCODE){throw 'Unoptimized exception compilation failed'}
+    Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll $unoptimized -Force
+    Copy-Item "$destination/mlir-classes/App.runtimeconfig.json" $unoptimized -Force
+    $actual=(& dotnet "$unoptimized/App.dll") -join "`n"
+    $expected=([IO.File]::ReadAllText("$destination/$fixture/output.txt")).TrimEnd("`r","`n")
+    if($LASTEXITCODE -or $actual -cne $expected){throw 'Unoptimized exception output mismatch'}
+    $actual | Set-Content "$unoptimized/output.txt" -Encoding UTF8
+    Write-Host "PASS $fixture under empty pass pipeline"
     }
     $roots=Join-Path $destination 'mlir-closure-roots'
     [IO.Directory]::CreateDirectory($roots) | Out-Null

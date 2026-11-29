@@ -7,6 +7,37 @@
 #include "mlir/Interfaces/MemorySlotInterfaces.h"
 
 namespace tsnet {
+// A protected CFG with explicit normal/abrupt completion. Implicit exception
+// edges are deliberately opaque to promotion and code motion in this slice.
+class TryOp : public mlir::Op<TryOp, mlir::OpTrait::ZeroOperands,
+    mlir::OpTrait::NResults<2>::Impl, mlir::OpTrait::OneRegion, mlir::OpTrait::ZeroSuccessors> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(TryOp)
+    static llvm::StringRef getOperationName() { return "tsnet.try"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
+class YieldOp : public mlir::Op<YieldOp, mlir::OpTrait::NOperands<2>::Impl,
+    mlir::OpTrait::ZeroResults, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors,
+    mlir::OpTrait::IsTerminator> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(YieldOp)
+    static llvm::StringRef getOperationName() { return "tsnet.yield"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
+class ThrowOp : public mlir::Op<ThrowOp, mlir::OpTrait::OneOperand,
+    mlir::OpTrait::ZeroResults, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors,
+    mlir::OpTrait::IsTerminator> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ThrowOp)
+    static llvm::StringRef getOperationName() { return "tsnet.throw"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
 // Creating a function allocates a fresh, observable identity. Keep unknown
 // effects and do not implement folding or speculation for this operation.
 class MakeFunctionOp : public mlir::Op<MakeFunctionOp, mlir::OpTrait::OneOperand,

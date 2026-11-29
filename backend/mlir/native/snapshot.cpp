@@ -90,7 +90,7 @@ struct FunctionExporter {
         Array result;
         for (auto v : range) {
             auto found = values.find(v);
-            if (found == values.end()) throw std::runtime_error("Value outside flat function CFG");
+            if (found == values.end()) throw std::runtime_error("Value outside function CFG");
             result.push_back(found->second);
         }
         return result;
@@ -98,7 +98,6 @@ struct FunctionExporter {
     Object operation(mlir::Operation &op) {
         if (!llvm::json::isUTF8(op.getName().getStringRef()))
             throw std::runtime_error("Operation names must be valid UTF-8");
-        if (op.getNumRegions()) throw std::runtime_error("Nested regions are not supported by the IL snapshot yet");
         // getAttrs includes inherent properties for registered operations, but
         // arbitrary property storage on an unregistered operation has no schema.
         if (!op.getRegisteredInfo() && op.getPropertiesAsAttribute())
@@ -111,28 +110,41 @@ struct FunctionExporter {
                 auto forwarded = branch.getSuccessorOperands(i);
                 if (forwarded.getProducedOperandCount()) throw std::runtime_error("Produced branch arguments are unsupported");
                 auto found = blocks.find(op.getSuccessor(i));
-                if (found == blocks.end()) throw std::runtime_error("Branch leaves function CFG");
+                if (found == blocks.end() || op.getSuccessor(i)->getParent() != op.getParentRegion())
+                    throw std::runtime_error("Branch leaves region CFG");
                 successors.push_back(Object{{"block", found->second}, {"arguments", operands(forwarded.getForwardedOperands())}});
             }
         }
+        Array regions;
+        for (auto &nested : op.getRegions()) regions.push_back(Object{{"blocks", region(nested)}});
         return Object{{"name", op.getName().getStringRef()}, {"operands", operands(op.getOperands())},
             {"results", definitions(op.getResults())}, {"attributes", attributes(op.getAttrs())},
-            {"successors", std::move(successors)}};
+            {"successors", std::move(successors)}, {"regions", std::move(regions)}};
     }
-    Object run(mlir::func::FuncOp function) {
-        int next = 0;
-        for (auto &block : function.getBody()) {
+    void index(mlir::Region &region, int &next) {
+        for (auto &block : region) {
             blocks[&block] = static_cast<int>(blocks.size());
             for (auto arg : block.getArguments()) values[arg] = next++;
-            for (auto &op : block) for (auto result : op.getResults()) values[result] = next++;
+            for (auto &op : block) {
+                for (auto result : op.getResults()) values[result] = next++;
+                for (auto &nested : op.getRegions()) index(nested, next);
+            }
         }
+    }
+    Array region(mlir::Region &region) {
         Array body;
-        for (auto &block : function.getBody()) {
+        for (auto &block : region) {
             Array operations;
             for (auto &op : block) operations.push_back(operation(op));
             body.push_back(Object{{"id", blocks.lookup(&block)}, {"arguments", definitions(block.getArguments())},
                 {"operations", std::move(operations)}});
         }
+        return body;
+    }
+    Object run(mlir::func::FuncOp function) {
+        int next = 0;
+        index(function.getBody(), next);
+        auto body = region(function.getBody());
         Array inputs, outputs, extra;
         for (auto t : function.getArgumentTypes()) inputs.push_back(type(t));
         for (auto t : function.getResultTypes()) outputs.push_back(type(t));
@@ -158,7 +170,7 @@ std::string tsnetSnapshot(mlir::ModuleOp module) {
         if (!function) throw std::runtime_error("Only func.func is supported at module scope by the IL snapshot");
         functions.push_back(FunctionExporter().run(function));
     }
-    Object snapshot{{"version", 1}, {"indexBits", 64}, {"attributes", attributes(module->getAttrs())},
+    Object snapshot{{"version", 2}, {"indexBits", 64}, {"attributes", attributes(module->getAttrs())},
         {"functions", std::move(functions)}};
     std::string text; llvm::raw_string_ostream out(text); out << Value(std::move(snapshot));
     return text;

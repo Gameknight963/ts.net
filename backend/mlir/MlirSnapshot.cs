@@ -43,6 +43,11 @@ public sealed record MlirOperation
     public required ImmutableArray<MlirValue> Results { get; init; }
     public required ImmutableArray<MlirNamedAttribute> Attributes { get; init; }
     public required ImmutableArray<MlirSuccessor> Successors { get; init; }
+    public required ImmutableArray<MlirRegion> Regions { get; init; }
+}
+public sealed record MlirRegion
+{
+    public required ImmutableArray<MlirBlock> Blocks { get; init; }
 }
 public sealed record MlirSuccessor
 {

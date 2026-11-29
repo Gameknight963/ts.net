@@ -71,6 +71,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_name_function(%function: !tsnet.value, %key: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_define_accessor(%receiver: !tsnet.value, %key: !tsnet.string, %function: !tsnet.value, %mode: i32)");
         module.AppendLine("  func.func private @__tsnet_private_member(%name: !tsnet.string, %kind: i32) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_caught(%exception: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_rethrow(%exception: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_define_private(%class: !tsnet.value, %name: !tsnet.string, %kind: i32, %function: !tsnet.value, %existing: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_initialize_private(%receiver: !tsnet.value, %member: !tsnet.value, %value: !tsnet.value, %mode: i32, %name: i1)");
         module.AppendLine("  func.func private @__tsnet_private_get(%receiver: !tsnet.value, %member: !tsnet.value) -> !tsnet.value");
@@ -195,7 +197,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         Token t = get_token(node.token, compiler);
         return new CompilationException($"MLIR backend ({t.line},{t.column}): {message}");
     }
-    internal static void Compile(string path, Compiler compiler, string dump)
+    internal static void Compile(string path, Compiler compiler, string dump, string pipeline = MlirSession.DefaultPipeline)
     {
         using var session = new MlirSession();
         var bindings = new Dictionary<string, MlirExternalBinding>
@@ -223,6 +225,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_name_function"] = new("Tsnet.Runtime", "", "Js", "NamePropertyFunction"),
             ["__tsnet_define_accessor"] = new("Tsnet.Runtime", "", "Js", "DefineAccessor"),
             ["__tsnet_private_member"] = new("Tsnet.Runtime", "", "Js", "MlirPrivateMember"),
+            ["__tsnet_caught"] = new("Tsnet.Runtime", "", "Js", "MlirCaught"),
+            ["__tsnet_rethrow"] = new("Tsnet.Runtime", "", "Js", "MlirRethrow"),
             ["__tsnet_define_private"] = new("Tsnet.Runtime", "", "Js", "DefinePrivateMember"),
             ["__tsnet_initialize_private"] = new("Tsnet.Runtime", "", "Js", "InitializePrivateMember"),
             ["__tsnet_private_get"] = new("Tsnet.Runtime", "", "Js", "PrivateGet"),
@@ -300,7 +304,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         try
         {
             source = new MlirFrontend(compiler).Lower();
-            assembly = session.CompileAssembly(source, Path.GetFileNameWithoutExtension(path), bindings, entryFunction: "__tsnet_body", useRuntimeEntry: true);
+            assembly = session.CompileAssembly(source, Path.GetFileNameWithoutExtension(path), bindings, pipeline: pipeline, entryFunction: "__tsnet_body", useRuntimeEntry: true);
         }
         catch (MlirStringRepresentationException error)
         {
@@ -310,7 +314,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             // Unrelated compiler/native errors never select this fallback.
             source = "// General string storage fallback: " + error.Message.Replace('\r', ' ').Replace('\n', ' ') + "\n" +
                 new MlirFrontend(compiler, generalStrings: true).Lower();
-            assembly = session.CompileAssembly(source, Path.GetFileNameWithoutExtension(path), bindings, entryFunction: "__tsnet_body", useRuntimeEntry: true);
+            assembly = session.CompileAssembly(source, Path.GetFileNameWithoutExtension(path), bindings, pipeline: pipeline, entryFunction: "__tsnet_body", useRuntimeEntry: true);
         }
         // No output is replaced until lowering, native verification, all passes
         // and metadata emission have succeeded.
@@ -336,6 +340,16 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         HashSet<int> initialized = [];
         readonly Dictionary<int, (string Break, string Continue)> loops = [];
         readonly HashSet<int> breakEdges = [];
+        sealed class ProtectedScope(IEnumerable<int> targets)
+        {
+            internal readonly HashSet<int> OuterTargets = [.. targets];
+            internal readonly Dictionary<int, (int Target, bool Continue)> Exits = [];
+            internal bool Returns;
+        }
+        ProtectedScope protectedScope;
+        Value? caughtValue;
+        readonly Dictionary<(int Target, bool Continue), int> exitCodes = [];
+        readonly record struct Completion(Value Code, Value Payload);
         int nextValue, nextBlock;
         bool terminated;
         string returnLabel;
@@ -873,6 +887,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 case NodeKind.Block: for (int child = n.children; child != 0; child = N(child).next) Collect(child); break;
                 case NodeKind.Variable: Slot(n); break;
                 case NodeKind.If: Collect(n.right); Collect(n.third); break;
+                case NodeKind.Try: Collect(n.left); Collect(n.right); Collect(n.third); break;
+                case NodeKind.Label: Collect(n.left); break;
                 case NodeKind.For:
                     if (owner.captures.Scopes.ContainsKey(id)) frameSlots.Add(id);
                     Collect(n.left); Collect(n.fourth); break;
@@ -884,7 +900,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         for (int child = N(clause).children; child != 0; child = N(child).next) Collect(child);
                     }
                     break;
-                case NodeKind.Expression: case NodeKind.Return: case NodeKind.Break: case NodeKind.Continue:
+                case NodeKind.Expression: case NodeKind.Return: case NodeKind.Throw: case NodeKind.Break: case NodeKind.Continue:
                 case NodeKind.ClassField: case NodeKind.ClassStatic: case NodeKind.SuperInitializer: break;
                 default: throw Error(n, "Unsupported statement " + n.kind);
             }
@@ -1011,8 +1027,88 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         void EmitReturn(Value value, Node fn)
         {
             value = Convert(value, owner.StorageType(fn), fn);
+            if (protectedScope != null)
+            {
+                protectedScope.Returns = true;
+                YieldCompletion(Integer(1), Convert(value, "!tsnet.value", fn)); return;
+            }
             string arguments = Paired(value.Type) ? $"{value.Name}, {Defined(value).Name} : {value.Type}, i1" : $"{value.Name} : {value.Type}";
             Line($"cf.br ^{returnLabel}({arguments})"); terminated = true;
+        }
+        void YieldCompletion(Value code, Value payload)
+        {
+            Line($"\"tsnet.yield\"({code.Name}, {payload.Name}) : (i32, !tsnet.value) -> ()"); terminated = true;
+        }
+        void AbruptJump(int target, bool continuing, Node source)
+        {
+            if (!loops.TryGetValue(target, out var loop)) throw Error(source, "Unsupported jump target");
+            if (!continuing) breakEdges.Add(target);
+            else if (loop.Continue == null) throw Error(source, "Switch is not a continue target");
+            if (protectedScope != null && protectedScope.OuterTargets.Contains(target))
+            {
+                var key = (target, continuing);
+                if (!exitCodes.TryGetValue(key, out int code)) exitCodes.Add(key, code = exitCodes.Count + 2);
+                protectedScope.Exits[code] = key;
+                YieldCompletion(Integer(code), Undefined());
+            }
+            else Jump(continuing ? loop.Continue : loop.Break);
+        }
+        Completion ProtectedRegion(int statement, ProtectedScope scope, Value? exception = null)
+        {
+            string result = "%v" + nextValue++;
+            var previous = (protectedScope, environment, environmentSlot, initialized, caughtValue);
+            protectedScope = scope; initialized = new(initialized);
+            Line(result + ":2 = \"tsnet.try\"() ({"); terminated = false;
+            try
+            {
+                if (exception != null) caughtValue = Call("__tsnet_caught", "!tsnet.value", exception.Value);
+                Statement(statement);
+                if (!terminated) YieldCompletion(Integer(0), Undefined());
+            }
+            finally { (protectedScope, environment, environmentSlot, initialized, caughtValue) = previous; }
+            Line("}) : () -> (i32, !tsnet.value)"); terminated = false;
+            return new(new(result + "#0", "i32"), new(result + "#1", "!tsnet.value"));
+        }
+        Value CompletionIs(Completion completion, int code)
+        {
+            var tag = Integer(code);
+            return Instruction($"arith.cmpi eq, {completion.Code.Name}, {tag.Name} : i32", "i1");
+        }
+        void TryStatement(Node node)
+        {
+            var scope = new ProtectedScope(loops.Keys);
+            var completion = ProtectedRegion(node.left, scope);
+            if (node.right != 0)
+            {
+                var failed = CompletionIs(completion, -1);
+                string handle = Label(), bypass = Label(), merge = Label();
+                Line($"cf.cond_br {failed.Name}, ^{handle}, ^{bypass}");
+                Mark(handle);
+                var handled = ProtectedRegion(node.right, scope, completion.Payload);
+                Line($"cf.br ^{merge}({handled.Code.Name}, {handled.Payload.Name} : i32, !tsnet.value)");
+                Mark(bypass);
+                Line($"cf.br ^{merge}({completion.Code.Name}, {completion.Payload.Name} : i32, !tsnet.value)");
+                string code = "%v" + nextValue++, payload = "%v" + nextValue++;
+                owner.module.AppendLine($"  ^{merge}({code}: i32, {payload}: !tsnet.value):"); terminated = false;
+                completion = new(new(code, "i32"), new(payload, "!tsnet.value"));
+            }
+            Statement(node.third);
+            if (terminated) return; // A finalizer replaces the pending completion.
+            void Dispatch(int code, Action action)
+            {
+                var matches = CompletionIs(completion, code); string yes = Label(), next = Label();
+                Line($"cf.cond_br {matches.Name}, ^{yes}, ^{next}");
+                Mark(yes); action(); Mark(next);
+            }
+            Dispatch(-1, () =>
+            {
+                Effect("__tsnet_rethrow", completion.Payload);
+                // Rethrow never returns; keep the MLIR CFG explicitly terminated.
+                Line($"\"tsnet.throw\"({completion.Payload.Name}) : (!tsnet.value) -> ()"); terminated = true;
+            });
+            if (scope.Returns) Dispatch(1, () => EmitReturn(completion.Payload, function.Value));
+            foreach (var exit in scope.Exits)
+                Dispatch(exit.Key, () => AbruptJump(exit.Value.Target, exit.Value.Continue, node));
         }
         Value Arithmetic(string op, Value left, Value right, Node node)
         {
@@ -1085,6 +1181,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     return Undefined();
                 case NodeKind.Null:
                     return Instruction("func.call @__tsnet_null() : () -> !tsnet.value", "!tsnet.value");
+                case NodeKind.CatchValue: return caughtValue ?? throw Error(n, "Caught value outside a catch binding");
                 case NodeKind.Number: return Constant(number(get_token(n.token, C).text, C));
                 case NodeKind.String:
                     return Instruction($"\"tsnet.string_constant\"() {{value = \"{owner.LiteralBytes(get_token(n.token, C).text)}\"}} : () -> !tsnet.string", "!tsnet.string");
@@ -1380,7 +1477,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         {
             if (id == 0) return;
             var n = N(id);
-            if (terminated) throw Error(n, "Unreachable statements are not implemented in this backend yet");
+            if (terminated) return; // Declarations were already collected for hoisting.
             switch (n.kind)
             {
                 case NodeKind.Block:
@@ -1437,6 +1534,22 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 case NodeKind.Return:
                     if (function == null) throw Error(n, "Return outside a function");
                     EmitReturn(n.left == 0 ? Undefined() : Expression(n.left), function.Value); break;
+                case NodeKind.Throw:
+                {
+                    var thrown = Convert(Expression(n.left), "!tsnet.value", n);
+                    Line($"\"tsnet.throw\"({thrown.Name}) : (!tsnet.value) -> ()"); terminated = true; break;
+                }
+                case NodeKind.Try:
+                    TryStatement(n); break;
+                case NodeKind.Label:
+                {
+                    string done = Label(); loops.Add(id, (done, null));
+                    Statement(n.left); bool reachesDone = !terminated || breakEdges.Contains(id);
+                    if (!terminated) Jump(done);
+                    loops.Remove(id); breakEdges.Remove(id);
+                    if (reachesDone) Mark(done); else terminated = true;
+                    break;
+                }
                 case NodeKind.If:
                 {
                     var condition = Condition(n.left); var before = new HashSet<int>(initialized);
@@ -1533,10 +1646,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     break;
                 }
                 case NodeKind.Break: case NodeKind.Continue:
-                    if (!loops.TryGetValue(n.left, out var loop)) throw Error(n, "Unsupported jump target");
-                    if (n.kind == NodeKind.Break) breakEdges.Add(n.left);
-                    else if (loop.Continue == null) throw Error(n, "Switch is not a continue target");
-                    Jump(n.kind == NodeKind.Break ? loop.Break : loop.Continue); break;
+                    AbruptJump(n.left, n.kind == NodeKind.Continue, n); break;
                 default: throw Error(n, "Unsupported statement " + n.kind);
             }
         }

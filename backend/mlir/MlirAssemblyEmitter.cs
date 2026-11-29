@@ -69,7 +69,7 @@ internal static class MlirAssemblyEmitter
             0 => new(Kind.Void), 1 => Type(source.Outputs[0]), _ => throw Unsupported("Multiple return values")
         };
         public Dictionary<int, (Storage Type, int Slot)> Values = [];
-        public Dictionary<int, MlirBlock> Blocks = source.Blocks.ToDictionary(b => b.Id);
+        public Dictionary<int, MlirBlock> Blocks = [];
         public Dictionary<int, int> Labels = [];
         public int Method, NextLocal, NextLabel;
     }
@@ -77,8 +77,8 @@ internal static class MlirAssemblyEmitter
     internal static byte[] Emit(MlirModuleSnapshot module, string assemblyName,
         IReadOnlyDictionary<string, MlirExternalBinding>? bindings, string? entryFunction, bool useRuntimeEntry)
     {
-        if (module.Version != 1 || module.IndexBits != 64 || IntPtr.Size != 8)
-            throw Unsupported("Requires snapshot version 1 and the 64-bit index target");
+        if (module.Version != 2 || module.IndexBits != 64 || IntPtr.Size != 8)
+            throw Unsupported("Requires snapshot version 2 and the 64-bit index target");
         if (!module.Attributes.IsEmpty) throw Unsupported("Module attributes/data-layout overrides are unsupported");
         var functions = module.Functions.Select(f => new Function(f)).ToArray();
         var byName = functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
@@ -87,6 +87,9 @@ internal static class MlirAssemblyEmitter
         int number = plan.Ref("System.Runtime", "System", "Double");
         int boolean = plan.Ref("System.Runtime", "System", "Boolean");
         int text = plan.Ref("System.Runtime", "System", "String");
+        int exception = plan.Ref("System.Runtime", "System", "Exception");
+        int jsRuntime = plan.Ref("Tsnet.Runtime", "", "Js");
+        int makeThrown = plan.Method(6, jsRuntime, "MakeThrown", exception, [-5]);
         var stringQueries = new Dictionary<string, int>();
         var numberAbi = new Dictionary<string, int>();
         int NumberAbiMethod(string name)
@@ -178,12 +181,21 @@ internal static class MlirAssemblyEmitter
                 var storage = Type(value.Type);
                 f.Values.Add(value.Id, (storage, Local(storage)));
             }
-            foreach (var block in f.Source.Blocks)
+            void Allocate(IEnumerable<MlirBlock> blocks)
             {
-                f.Labels.Add(block.Id, f.NextLabel++);
-                foreach (var value in block.Arguments) Define(value);
-                foreach (var op in block.Operations) foreach (var value in op.Results) Define(value);
+                foreach (var block in blocks)
+                {
+                    f.Blocks.Add(block.Id, block);
+                    f.Labels.Add(block.Id, f.NextLabel++);
+                    foreach (var value in block.Arguments) Define(value);
+                    foreach (var op in block.Operations)
+                    {
+                        foreach (var value in op.Results) Define(value);
+                        foreach (var region in op.Regions) Allocate(region.Blocks);
+                    }
+                }
             }
+            Allocate(f.Source.Blocks);
             var first = f.Source.Blocks[0];
             if (first.Arguments.Length != f.Inputs.Length) throw Unsupported("Entry argument count mismatch");
             void Ins(int code, int operand = 0) => plan.Instruction(f.Method, code, operand);
@@ -212,7 +224,12 @@ internal static class MlirAssemblyEmitter
                 for (int i = 0; i < destination.Length; i++) { Ins(0xfe0c, scratch[i]); Store(destination[i].Id); }
                 Ins(0x38, f.Labels[edge.Block]);
             }
-            foreach (var block in f.Source.Blocks)
+            EmitBlocks(f.Source.Blocks, null, -1);
+            void EmitBlocks(IEnumerable<MlirBlock> blocks, MlirOperation? protectedOp, int continuation)
+            {
+                foreach (var block in blocks) EmitBlock(block, protectedOp, continuation);
+            }
+            void EmitBlock(MlirBlock block, MlirOperation? protectedOp, int continuation)
             {
                 Ins(-1, f.Labels[block.Id]);
                 foreach (var op in block.Operations)
@@ -234,8 +251,35 @@ internal static class MlirAssemblyEmitter
                             throw Unsupported("Invalid operation shape: " + op.Name);
                     }
                     Storage Result() => f.Values[op.Results[0].Id].Type;
+                    if (!op.Regions.IsEmpty && op.Name != "tsnet.try") throw Unsupported("Unexpected nested regions on " + op.Name);
                     switch (op.Name)
                     {
+                        case "tsnet.try":
+                        {
+                            Arity(0, 2);
+                            Expect(op.Results[0].Id, new(Kind.Int32)); Expect(op.Results[1].Id, new(Kind.Value));
+                            if (op.Regions.Length != 1 || op.Regions[0].Blocks.IsEmpty || !op.Regions[0].Blocks[0].Arguments.IsEmpty)
+                                throw Unsupported("Protected region requires a body with zero entry arguments");
+                            int start = f.NextLabel++, end = f.NextLabel++, handler = f.NextLabel++, handlerEnd = f.NextLabel++, done = f.NextLabel++;
+                            Ins(-1, start);
+                            EmitBlocks(op.Regions[0].Blocks, op, done);
+                            Ins(-1, end); Ins(-1, handler);
+                            // CLR provides the original exception on the catch stack.
+                            Store(op.Results[1].Id); Ins(0x20, -1); Store(op.Results[0].Id);
+                            Ins(0xdd, done); Ins(-1, handlerEnd); Ins(-1, done);
+                            plan.Catch(f.Method, start, end, handler, handlerEnd, exception);
+                            break;
+                        }
+                        case "tsnet.yield":
+                            Arity(2, 0);
+                            if (protectedOp == null) throw Unsupported("Yield outside protected region");
+                            Expect(op.Operands[0], new(Kind.Int32)); Expect(op.Operands[1], new(Kind.Value));
+                            Load(op.Operands[0]); Store(protectedOp.Results[0].Id);
+                            Load(op.Operands[1]); Store(protectedOp.Results[1].Id);
+                            Ins(0xdd, continuation); break;
+                        case "tsnet.throw":
+                            Arity(1, 0); Expect(op.Operands[0], new(Kind.Value));
+                            Load(op.Operands[0]); Ins(0x28, makeThrown); Ins(0x7a); break;
                         case "arith.constant":
                         {
                             Arity(0, 1); var attr = Take("value"); var storage = Result();
@@ -464,6 +508,7 @@ internal static class MlirAssemblyEmitter
                             Edge(op.Successors[0]); Ins(-1, no); Edge(op.Successors[1]); break;
                         }
                         case "func.return":
+                            if (protectedOp != null) throw Unsupported("Function return inside protected region");
                             Arity(f.Output.Kind == Kind.Void ? 0 : 1, 0);
                             if (op.Operands.Length != 0) { Expect(op.Operands[0], f.Output); Load(op.Operands[0]); }
                             Ins(0x2a); break;
@@ -497,6 +542,11 @@ internal static class MlirAssemblyEmitter
         public void Instruction(int method, int code, int operand = 0) { writer.Write(8); writer.Write(method); writer.Write(code); writer.Write(operand); }
         public void Number(int method, double value) { writer.Write(9); writer.Write(method); writer.Write(value); }
         public void Integer(int method, long value) { writer.Write(20); writer.Write(method); writer.Write(value); }
+        public void Catch(int method, int start, int end, int handler, int handlerEnd, int type)
+        {
+            writer.Write(13); writer.Write(method); writer.Write(start); writer.Write(end);
+            writer.Write(handler); writer.Write(handlerEnd); writer.Write(type);
+        }
         public void StringBytes(int method, byte[] bytes)
         {
             writer.Write(10); writer.Write(method); writer.Write(bytes.Length); writer.Write(bytes);
