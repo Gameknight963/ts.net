@@ -14,7 +14,7 @@ try {
     Copy-Item -LiteralPath $native -Destination compiler/bin/Release/net10.0/tsnet_mlir.dll -Force
     $destination=Join-Path $root 'artifacts/mlir-native/frontend'
     [IO.Directory]::CreateDirectory($destination) | Out-Null
-    foreach($fixture in @('mlir-numeric','mlir-numeric-edge','mlir-strings','mlir-number-operators','mlir-values','mlir-value-operators','mlir-nullable-numbers','mlir-switch','mlir-optional-primitives','mlir-arrays','mlir-string-fallback','mlir-string-proof-fallback')) {
+    foreach($fixture in @('mlir-numeric','mlir-numeric-edge','mlir-strings','mlir-number-operators','mlir-values','mlir-value-operators','mlir-nullable-numbers','mlir-switch','mlir-optional-primitives','mlir-arrays','mlir-string-fallback','mlir-string-proof-fallback','mlir-parameters','mlir-parameter-strings','mlir-parameter-boundaries')) {
         $directory=Join-Path $destination $fixture
         [IO.Directory]::CreateDirectory($directory) | Out-Null
         tsc.cmd "tests/$fixture.ts" --strict --target ES2022 --module commonjs --outDir "$directory/node"
@@ -24,7 +24,7 @@ try {
         dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --emit-mlir "$directory/input.mlir" "tests/$fixture.ts" "$directory/App.dll"
         if($LASTEXITCODE){throw "MLIR compilation failed: $fixture"}
         $usedFallback=([IO.File]::ReadAllText("$directory/input.mlir")).StartsWith('// General string storage fallback:')
-        if($usedFallback -ne ($fixture -in @('mlir-string-fallback','mlir-string-proof-fallback'))){throw "Unexpected string storage mode: $fixture"}
+        if($usedFallback -ne ($fixture -in @('mlir-string-fallback','mlir-string-proof-fallback','mlir-parameter-strings'))){throw "Unexpected string storage mode: $fixture"}
         if($fixture -eq 'mlir-string-proof-fallback' -and -not ([IO.File]::ReadAllText("$directory/input.mlir")).Contains('unproven required-string')){throw 'Expected unresolved proof retry was not exercised'}
         Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll $directory -Force
         '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}' | Set-Content "$directory/App.runtimeconfig.json"
@@ -35,13 +35,14 @@ try {
             dotnet tests/mlir-bridge/bin/Release/net10.0/MlirBridge.Tests.dll --check-defined-loop "$directory/input.mlir" typedLoop
             if($LASTEXITCODE){throw 'Defined scalar loop retained optional wrappers'}
         }
+        if($fixture -eq 'mlir-parameter-boundaries') {
+            dotnet tests/mlir-bridge/bin/Release/net10.0/MlirBridge.Tests.dll --check-parameters "$directory/App.dll"
+            if($LASTEXITCODE){throw 'Parameter boundary checks failed'}
+        }
         Write-Host "PASS $fixture vs Node"
     }
     $rejections=[ordered]@{
         objects='const value={x:1}; console.log(value.x);'
-        optional='function bad(x?:number):number{return 1;} console.log(bad());'
-        default='function bad(x:number=1):number{return x;} console.log(bad());'
-        rest='function bad(...x:number[]):number{return 1;} console.log(bad());'
         var='var value=1; console.log(value);'
         captured='let value=1; function bad():number{return value;} console.log(bad());'
         indirect='const f=(x:number):number=>x+1; console.log(f(1));'
@@ -57,6 +58,8 @@ try {
         ambient='declare function f(x:number):number; console.log(f(1));'
         ambient_value='declare function f():unknown; console.log(f());'
         async='async function f():Promise<number>{return 1;} f();'
+        self_default='function f(value:any=value):any{return value;} console.log(f());'
+        later_default='function f(a=b,b=1):number{return a+b;} console.log(f());'
     }
     foreach($case in $rejections.GetEnumerator()) {
         $source=Join-Path $destination "$($case.Key).ts"

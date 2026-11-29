@@ -24,8 +24,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 throw Error(f, "Unsupported function marker");
             functions.Add(f.symbol, f);
             foreach (var p in Parameters(f))
-                if (!SupportedType(p.type) || p.constant || p.left != 0 || p.right != 0 || p.third != 0 || p.fourth != 0 || p.children != 0)
-                    throw Error(p, "Parameters must be required values without defaults or binding patterns");
+            {
+                if (!SupportedType(p.type) || p.right != 0 || p.fourth != 0 || p.children != 0)
+                    throw Error(p, "Unsupported parameter type or binding pattern");
+                if (p.third != 0 && (get_node(p.third, compiler).kind != NodeKind.Array || Op(get_node(p.third, compiler)) != "rest" || p.next != 0 || p.left != 0))
+                    throw Error(p, "Unsupported rest parameter form");
+            }
         }
         module.AppendLine("module {");
         module.AppendLine("  func.func private @__tsnet_log(%value: f64)");
@@ -56,6 +60,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_typeof(%value: !tsnet.value) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_truthy(%value: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_nullish(%value: !tsnet.value) -> i1");
+        module.AppendLine("  func.func private @__tsnet_is_undefined(%value: !tsnet.value) -> i1");
+        module.AppendLine("  func.func private @__tsnet_call_rest(%arguments: !tsnet.value, %start: i32, %numeric: i1) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_add(%left: !tsnet.value, %right: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_numeric_binary(%left: !tsnet.value, %right: !tsnet.value, %op: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_equal(%left: !tsnet.value, %right: !tsnet.value) -> i1");
@@ -106,7 +112,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         "!tsnet.string" or "!tsnet.optional_string" => "string", _ => throw new InvalidOperationException("Not a scalar representation")
     };
     string AbiType(Node node) => Abi(StorageType(node));
-    string ParameterType(Node node) => StorageType(node) == "!tsnet.string" ? "!tsnet.string" : AbiType(node);
+    string ParameterType(Node node) => StorageType(node) == "!tsnet.string" && !node.constant && node.left == 0 ? "!tsnet.string" : AbiType(node);
     string LiteralBytes(int text)
     {
         StringBuilder escaped = new();
@@ -157,6 +163,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_typeof"] = new("Tsnet.Runtime", "", "Js", "TypeOf"),
             ["__tsnet_truthy"] = new("Tsnet.Runtime", "", "Js", "Truthy"),
             ["__tsnet_nullish"] = new("Tsnet.Runtime", "", "Js", "IsNullish"),
+            ["__tsnet_is_undefined"] = new("Tsnet.Runtime", "", "Js", "IsUndefined"),
+            ["__tsnet_call_rest"] = new("Tsnet.Runtime", "", "Js", "CallRest"),
             ["__tsnet_add"] = new("Tsnet.Runtime", "", "Js", "Add"),
             ["__tsnet_numeric_binary"] = new("Tsnet.Runtime", "", "Js", "NumericBinary"),
             ["__tsnet_equal"] = new("Tsnet.Runtime", "", "Js", "Equal"),
@@ -480,7 +488,11 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             if (function is {} f)
             {
                 returnLabel = Label();
-                foreach (var p in owner.Parameters(f)) { Slot(p); initialized.Add(p.symbol); }
+                foreach (var p in owner.Parameters(f))
+                {
+                    var slot = p; slot.constant = false; slot.third = 0;
+                    Slot(slot);
+                }
                 Collect(f.left);
                 owner.module.Append("  func.func @").Append(owner.FunctionName(f)).Append('(')
                     .Append(string.Join(", ", owner.Parameters(f).Select(p => $"%a{p.symbol}: {owner.ParameterType(p)}")))
@@ -499,7 +511,20 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             }
             if (function is {} fn)
             {
-                foreach (var p in owner.Parameters(fn)) Store(p.symbol, Unpack(new($"%a{p.symbol}", owner.ParameterType(p))));
+                foreach (var p in owner.Parameters(fn))
+                {
+                    var argument = Unpack(new($"%a{p.symbol}", owner.ParameterType(p)));
+                    if (p.left != 0)
+                    {
+                        var missing = Paired(argument.Type) ? Not(Defined(argument))
+                            : Call("__tsnet_is_undefined", "i1", argument);
+                        // The present arm is known defined by the default's
+                        // undefined-only test, even when the argument flag is
+                        // unknown at compile time.
+                        argument = Merge(missing, () => Expression(p.left), () => argument with { Defined = null }, p);
+                    }
+                    Store(p.symbol, argument); initialized.Add(p.symbol);
+                }
                 Statement(fn.left);
                 if (!terminated)
                 {
@@ -793,16 +818,40 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         var list = ArgumentArray(n.children);
                         return ProducerResult(Call("__tsnet_call_arguments", "!tsnet.value", method, reference.Receiver, list), n);
                     }
-                    var arguments = new List<Value>();
-                    for (int arg = n.children; arg != 0; arg = N(arg).next) arguments.Add(Expression(arg));
                     var parameters = owner.Parameters(callee).ToArray();
-                    if (arguments.Count != parameters.Length) throw Error(n, "Direct call requires every argument with exact arity");
-                    for (int i = 0; i < arguments.Count; i++)
+                    var inputIds = new List<int>();
+                    for (int arg = n.children; arg != 0; arg = N(arg).next) inputIds.Add(arg);
+                    bool spread = inputIds.Any(id => N(id).kind == NodeKind.Spread);
+                    var captured = spread ? ArgumentArray(n.children) : default;
+                    var inputs = spread ? [] : inputIds.Select(Expression).ToArray();
+                    var arguments = new List<Value>();
+                    for (int i = 0; i < parameters.Length; i++)
                     {
-                        arguments[i] = Convert(arguments[i], owner.StorageType(parameters[i]), n);
-                        if (owner.ParameterType(parameters[i]) == "!tsnet.string")
-                            arguments[i] = ProveString(arguments[i], Defined(arguments[i]));
-                        else if (Paired(arguments[i].Type)) arguments[i] = Pack(arguments[i]);
+                        var parameter = parameters[i]; Value argument;
+                        if (parameter.third != 0)
+                        {
+                            if (spread) argument = Call("__tsnet_call_rest", "!tsnet.value", captured, Integer(i), Boolean(false));
+                            else
+                            {
+                                argument = Call("__tsnet_array", "!tsnet.value");
+                                int element = get_type(parameter.type, C).element;
+                                for (int rest = i; rest < inputs.Length; rest++)
+                                {
+                                    var item = inputs[rest];
+                                    if (!owner.GeneralStrings && element != 0 && get_type(element, C).kind == TypeKind.String && get_type(N(inputIds[rest]).type, C).kind == TypeKind.String)
+                                        item = Convert(item, "!tsnet.string", n);
+                                    Effect("__tsnet_array_append", argument, Convert(item, "!tsnet.value", n));
+                                }
+                            }
+                        }
+                        else if (spread) argument = PropertyRead(new(captured, Pack(Constant(i)), true), parameter);
+                        else if (i < inputs.Length) argument = inputs[i];
+                        else if (parameter.constant || parameter.left != 0) argument = Undefined();
+                        else throw Error(n, "Missing required argument");
+                        argument = Convert(argument, owner.StorageType(parameter), n);
+                        if (owner.ParameterType(parameter) == "!tsnet.string") argument = ProveString(argument, Defined(argument));
+                        else if (Paired(argument.Type)) argument = Pack(argument);
+                        arguments.Add(argument);
                     }
                     string resultType = owner.AbiType(callee);
                     return Unpack(Instruction($"func.call @{owner.FunctionName(callee)}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> {resultType}", resultType));
