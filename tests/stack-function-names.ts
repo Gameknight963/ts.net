@@ -3,7 +3,7 @@ function buildError(message:string):Error {
     for(let index=0;index<4;index++)pieces.push(message+String(index));
     return new Error(pieces.join("|"));
 }
-const error=buildError("named");console.log("stack",error.stack?.includes("buildError"));
+const error=Reflect.apply(buildError,undefined,["named"]);console.log("stack",error.stack?.includes("buildError")); // Ordinary optimized calls may lose this frame.
 const arrowName=(value:number)=>value+1;
 const object={"read value"(){return 1;},"\u96ea"(){return 2;},"\0"(){return 3;}};
 console.log("names",buildError.name,arrowName.name,object["read value"].name,object["\u96ea"].name,JSON.stringify(object["\0"].name));

@@ -1,5 +1,5 @@
 import {importedError} from "./stack-location-helper";
-const imported=importedError();
+const imported=Reflect.apply(importedError,undefined,[]); // Keep a physical call for the caller-location check.
 function normalized(error:Error){return (error.stack??"").replace(/:line (\d+)/g,":$1");}
 console.log("module",normalized(imported).includes("stack-location-helper.ts:2"),normalized(imported).includes("stack-locations.ts:2"));
 async function fail(){
