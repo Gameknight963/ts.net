@@ -1,5 +1,19 @@
 using Tsnet.Mlir;
 
+if (args.Length == 2 && args[0] == "--check-numeric-stores")
+{
+    try { NumericStoreChecks.Check(args[1]); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args.SequenceEqual(new[] { "--check-numeric-adapters" }))
+{
+    try { NumericAdapters.Check(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+
 if (args.SequenceEqual(new[] { "--check-source-locations" }))
 {
     try { SourceLocations.Check(); }
@@ -176,6 +190,7 @@ for (int i = 0; i < 20; i++)
 Console.WriteLine("PASS MLIR parsing, diagnostics, failure recovery, ownership and concurrent disposal");
 ScalarSlots.Check();
 SourceLocations.Check();
+NumericAdapters.Check();
 ValueSlots.Check();
 NullableNumbers.Check();
 ScalarProjectionLoops.Check();

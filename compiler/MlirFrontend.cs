@@ -74,6 +74,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_create_class_fields(%name: !tsnet.string, %fields: !tsnet.value, %constructor: !tsnet.value, %parent: !tsnet.value, %derived: i1, %source: !tsnet.string, %count: i32, %references: i32, %key0: !tsnet.string, %key1: !tsnet.string, %key2: !tsnet.string, %key3: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_class_method(%class: !tsnet.value, %key: !tsnet.string, %method: !tsnet.value, %static: i1, %mode: i32)");
         module.AppendLine("  func.func private @__tsnet_class_field(%receiver: !tsnet.value, %key: !tsnet.string, %value: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_class_number_field(%receiver: !tsnet.value, %key: !tsnet.string, %value: !tsnet.number)");
         module.AppendLine("  func.func private @__tsnet_initialize_class(%receiver: !tsnet.value, %fields: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_super_base(%home: !tsnet.value, %receiver: !tsnet.value, %static: i1) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_super_constructor(%receiver: !tsnet.value) -> !tsnet.value");
@@ -140,6 +141,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_function1(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct0(%target: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_argument(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_construct_number1(%target: !tsnet.value, %argument: !tsnet.number) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_arguments(%target: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_instanceof(%value: !tsnet.value, %target: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_log_arguments(%arguments: !tsnet.value)");
@@ -152,6 +154,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_index_get_number_value(%receiver: !tsnet.value, %key: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_property_get_number(%receiver: !tsnet.value, %key: !tsnet.string) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_index_set(%receiver: !tsnet.value, %key: !tsnet.value, %value: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_index_set_number(%receiver: !tsnet.value, %key: !tsnet.value, %value: !tsnet.number)");
         module.AppendLine("  func.func private @__tsnet_checked_number(%value: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_checked_boolean(%value: !tsnet.value) -> !tsnet.optional_boolean");
         module.AppendLine("  func.func private @__tsnet_checked_string(%value: !tsnet.value) -> !tsnet.optional_string");
@@ -203,7 +206,11 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_boolean_text(%value: i1) -> !tsnet.string");
         foreach (var f in functions.Values) new Body(this, f).Emit();
         new Body(this, null).Emit();
-        foreach (int symbol in adapters) new Body(this, functions[symbol]).EmitAdapter();
+        foreach (int symbol in adapters) {
+            var body = new Body(this, functions[symbol]);
+            body.EmitAdapter();
+            if (Number1Adapter(functions[symbol])) body.EmitNumber1Adapter();
+        }
         module.AppendLine("}");
         return module.ToString();
     }
@@ -237,6 +244,13 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
     string ParameterType(Node node) => StorageType(node) == "!tsnet.string" && !node.constant && node.left == 0 ? "!tsnet.string" : AbiType(node);
     int ReceiverSymbol(Node function) => function.fourth == 0 ? 0 : get_node(function.fourth, compiler).symbol;
     bool UsesArguments(Node function) => function.fourth != 0 && Text(get_node(function.fourth, compiler).name) == "arguments receiver";
+    bool Number1Adapter(Node function)
+    {
+        if (function.right != 0 || UsesArguments(function)) return false;
+        var parameters = Parameters(function).Where(p => p.symbol != ReceiverSymbol(function)).ToArray();
+        return parameters.Length == 1 && parameters[0].left == 0 && parameters[0].right == 0 && parameters[0].third == 0 &&
+            ParameterType(parameters[0]) == "!tsnet.number";
+    }
     string LiteralBytes(int text)
     {
         StringBuilder escaped = new();
@@ -275,6 +289,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_create_class_fields"] = new("Tsnet.Runtime", "", "Js", "MlirCreateClassFields"),
             ["__tsnet_class_method"] = new("Tsnet.Runtime", "", "Js", "DefineClassMethod"),
             ["__tsnet_class_field"] = new("Tsnet.Runtime", "", "Js", "DefineClassField"),
+            ["__tsnet_class_number_field"] = new("Tsnet.Runtime", "", "Js", "DefineClassNumberField"),
             ["__tsnet_initialize_class"] = new("Tsnet.Runtime", "", "Js", "InitializeClass"),
             ["__tsnet_super_base"] = new("Tsnet.Runtime", "", "Js", "SuperBase"),
             ["__tsnet_super_constructor"] = new("Tsnet.Runtime", "", "Js", "GetSuperConstructor"),
@@ -341,6 +356,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_function1"] = new("Tsnet.Runtime", "", "Js", "CallFunctionArgument"),
             ["__tsnet_construct0"] = new("Tsnet.Runtime", "", "Js", "Construct0"),
             ["__tsnet_construct_argument"] = new("Tsnet.Runtime", "", "Js", "ConstructArgument"),
+            ["__tsnet_construct_number1"] = new("Tsnet.Runtime", "", "Js", "ConstructNumberArgument"),
             ["__tsnet_construct_arguments"] = new("Tsnet.Runtime", "", "Js", "ConstructArguments"),
             ["__tsnet_instanceof"] = new("Tsnet.Runtime", "", "Js", "InstanceOf"),
             ["__tsnet_log_arguments"] = new("Tsnet.Runtime", "", "Js", "LogArguments"),
@@ -353,6 +369,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_index_get_number_value"] = new("Tsnet.Runtime", "", "Js", "IndexGetNumberValue"),
             ["__tsnet_property_get_number"] = new("Tsnet.Runtime", "", "Js", "GetNumber"),
             ["__tsnet_index_set"] = new("Tsnet.Runtime", "", "Js", "IndexSet"),
+            ["__tsnet_index_set_number"] = new("Tsnet.Runtime", "", "Js", "IndexSetNumberValue"),
             ["__tsnet_checked_number"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedNumber"),
             ["__tsnet_checked_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedBoolean"),
             ["__tsnet_checked_string"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedString"),
@@ -739,9 +756,15 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 : Call("__tsnet_function_arguments", "!tsnet.value", target, list);
         }
         Value RuntimeConstruct(Value target, int arguments)
-            => arguments == 0 ? Call("__tsnet_construct0", "!tsnet.value", target)
-                : SingleArgument(arguments) ? Call("__tsnet_construct_argument", "!tsnet.value", target, SingleArgumentValue(arguments))
-                : Call("__tsnet_construct_arguments", "!tsnet.value", target, ArgumentArray(arguments));
+        {
+            if (arguments == 0) return Call("__tsnet_construct0", "!tsnet.value", target);
+            if (SingleArgument(arguments)) {
+                var value = Expression(arguments);
+                return value.Type == "f64" ? Call("__tsnet_construct_number1", "!tsnet.value", target, Pack(value))
+                    : Call("__tsnet_construct_argument", "!tsnet.value", target, Convert(value, "!tsnet.value", N(arguments)));
+            }
+            return Call("__tsnet_construct_arguments", "!tsnet.value", target, ArgumentArray(arguments));
+        }
         Value ObjectLiteral(Node node)
         {
             bool moduleNamespace = owner.Op(node) == "module namespace";
@@ -971,6 +994,10 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         }
         void PropertyStore(Reference reference, Value value, Node node)
         {
+            if (!reference.Private && value.Type == "f64" && value.Addition == null) {
+                Effect("__tsnet_index_set_number", reference.Receiver, KeyValue(reference), Pack(value));
+                return;
+            }
             var stored = Convert(value, "!tsnet.value", node);
             if (reference.Private) Call("__tsnet_private_set", "!tsnet.value", reference.Receiver, reference.Key, stored);
             else Effect("__tsnet_index_set", reference.Receiver, KeyValue(reference), stored);
@@ -1184,6 +1211,21 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             Line($"return {result.Name} : !tsnet.value");
             owner.module.AppendLine("  }");
         }
+        internal void EmitNumber1Adapter()
+        {
+            var fn = function.Value;
+            owner.module.Append("  func.func private @").Append(owner.FunctionName(fn)).AppendLine("_number1_adapter(%environment: !tsnet.value, %receiver: !tsnet.value, %first: !tsnet.number) -> !tsnet.value {");
+            var arguments = new List<Value>();
+            if (owner.captures.Enabled) arguments.Add(new("%environment", "!tsnet.value"));
+            foreach (var parameter in owner.Parameters(fn))
+                arguments.Add(parameter.symbol == owner.ReceiverSymbol(fn) ? new("%receiver", "!tsnet.value") : new("%first", "!tsnet.number"));
+            string resultType = owner.AbiType(fn);
+            var result = Instruction($"func.call @{owner.FunctionName(fn)}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> {resultType}", resultType);
+            if (resultType != "!tsnet.value")
+                result = Call(resultType == "!tsnet.number" ? "__tsnet_box_nullable" : "__tsnet_box_optional_" + ScalarTag(resultType), "!tsnet.value", result);
+            Line($"return {result.Name} : !tsnet.value");
+            owner.module.AppendLine("  }");
+        }
         Value FunctionValue(Node node)
         {
             if (!owner.functions.TryGetValue(node.symbol, out var fn) || node.left != get_symbol(node.symbol, C).function ||
@@ -1196,7 +1238,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             int length = 0;
             foreach (var p in owner.Parameters(fn)) { if (p.symbol == owner.ReceiverSymbol(fn)) continue; if (p.left != 0 || p.third != 0) break; length++; }
             string source = C.function_sources.TryGetValue(id, out int text) ? owner.LiteralBytes(text) : "";
-            var callable = Instruction($"\"tsnet.make_function\"({environment.Name}) {{callee = @{owner.FunctionName(fn)}_adapter, name = \"{owner.LiteralBytes(get_symbol(fn.symbol, C).name)}\", length = {length} : i32, source = \"{source}\", ordinary = {(fn.third != 0 ? "true" : "false")}}} : (!tsnet.value) -> !tsnet.value", "!tsnet.value");
+            string numeric = owner.Number1Adapter(fn) ? $", number1_callee = @{owner.FunctionName(fn)}_number1_adapter" : "";
+            var callable = Instruction($"\"tsnet.make_function\"({environment.Name}) {{callee = @{owner.FunctionName(fn)}_adapter{numeric}, name = \"{owner.LiteralBytes(get_symbol(fn.symbol, C).name)}\", length = {length} : i32, source = \"{source}\", ordinary = {(fn.third != 0 ? "true" : "false")}}} : (!tsnet.value) -> !tsnet.value", "!tsnet.value");
             if (fn.right != 0)
             {
                 var marker = N(fn.right);
@@ -2196,7 +2239,11 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     }
                     if (n.children != 0) throw Error(n, "Unsupported class field marker");
                     var key = n.third == 0 ? Literal(n.name) : Call("__tsnet_property_key", "!tsnet.string", Convert(Expression(n.third), "!tsnet.value", n));
-                    var fieldValue = Convert(Expression(n.right), "!tsnet.value", n);
+                    var fieldValue = Expression(n.right);
+                    if (!n.constant && fieldValue.Type == "f64" && fieldValue.Addition == null) {
+                        Effect("__tsnet_class_number_field", receiver, key, Pack(fieldValue)); break;
+                    }
+                    fieldValue = Convert(fieldValue, "!tsnet.value", n);
                     if (n.constant) fieldValue = Call("__tsnet_name_function", "!tsnet.value", fieldValue, key);
                     Effect("__tsnet_class_field", receiver, key, fieldValue); break;
                 }

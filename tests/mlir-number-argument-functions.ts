@@ -1,0 +1,50 @@
+export {};
+const events: string[] = [];
+class Box {
+    value: number;
+    constructor(value: number) { events.push("box"); this.value = value; }
+    add(value: number): number { return this.value + value; }
+}
+function argument(): number { events.push("argument"); return 7; }
+const first = new Box(argument());
+console.log(first.value, first.add(3), events.join(","));
+console.log(new Box(undefined as any).value, Object.is(new Box(-0).value, -0), Number.isNaN(new Box(NaN).value));
+console.log(new Box(...[4] as [number]).value, Reflect.construct(Box, [5]).value);
+const Bound = Box.bind(null, 9);
+console.log(new Bound().value, new Proxy(Box, {}).prototype === Box.prototype, new (new Proxy(Box, {}))(11).value);
+class Child extends Box { constructor(value: number) { super(value); } }
+console.log(new Child(13).value);
+class Target {
+    name: string;
+    constructor(value: number) { this.name = new.target.name + value; }
+}
+class Other extends Target {}
+console.log(new Target(2).name, Reflect.construct(Target, [3], Other).name);
+const Plain: any = function(this: any, value: number) { this.value = value; };
+console.log(new Plain(17).value);
+function numeric(value: number): number { return value + 1; }
+const dynamic: any = numeric;
+console.log(dynamic(), dynamic(2), dynamic(3, 99), dynamic(...[4]));
+console.log(numeric.name, numeric.length, numeric === dynamic);
+function make(base: number): (value: number) => number { return value => base + value; }
+console.log(make(10)(2), make(20)(3));
+function defaults(value = 5): number { return value; }
+function rest(value: number, ...extra: number[]): number { return value + extra.length; }
+function raw(value: number): string { return arguments.length + ":" + value; }
+console.log(defaults(), defaults(undefined), rest(1, 2, 3), raw(4), (raw as any)(5, 6));
+const parent = { value: 4, add(value: number): number { return this.value + value; } };
+const object = { __proto__: parent, value: 8, add(value: number): number { return super.add(value) + this.value; } };
+console.log(object.add(2), object.add.call({ value: 10 }, 3), object.add.bind({ value: 12 })(4));
+console.log(new Proxy(numeric, { apply(target, receiver, args) { return Reflect.apply(target, receiver, args) + 10; } })(6));
+console.log((value => String(value))(7), (value => value > 3)(8));
+function optional(value?: number): number | undefined { return value; }
+const optionalCall: any = optional;
+console.log(optionalCall(), optionalCall(undefined), optionalCall(6), optionalCall(7, 8));
+function pattern({ value }: { value: number }): number { return value; }
+console.log(pattern({ value: 9 }));
+class Replacement {
+    value = 0;
+    constructor(value: number) { return { value: value + 1 }; }
+}
+const replaced = new Replacement(19);
+console.log(replaced.value, replaced instanceof Replacement);

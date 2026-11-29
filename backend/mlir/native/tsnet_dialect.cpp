@@ -64,8 +64,9 @@ mlir::LogicalResult MakeFunctionOp::verify() {
     auto callee = op->getAttrOfType<mlir::FlatSymbolRefAttr>("callee");
     auto length = op->getAttrOfType<mlir::IntegerAttr>("length");
     auto ordinary = op->getAttrOfType<mlir::IntegerAttr>("ordinary");
+    auto number1 = op->getAttrOfType<mlir::FlatSymbolRefAttr>("number1_callee");
     if (!mlir::isa<ValueType>(op->getOperand(0).getType()) || !mlir::isa<ValueType>(op->getResult(0).getType()) ||
-        op->getAttrs().size() != 5 || !callee || !length || !length.getType().isSignlessInteger(32) || length.getInt() < 0 ||
+        op->getAttrs().size() != (number1 ? 6 : 5) || !callee || !length || !length.getType().isSignlessInteger(32) || length.getInt() < 0 ||
         !ordinary || !ordinary.getType().isSignlessInteger(1) ||
         !op->getAttrOfType<mlir::StringAttr>("name") || !op->getAttrOfType<mlir::StringAttr>("source"))
         return emitOpError("requires a value environment/result and callee, nonnegative i32 length, i1 ordinary, name/source strings");
@@ -75,6 +76,13 @@ mlir::LogicalResult MakeFunctionOp::verify() {
     for (auto type : function.getArgumentTypes())
         if (!mlir::isa<ValueType>(type)) return emitOpError("callable adapter arguments must be values");
     if (!mlir::isa<ValueType>(function.getResultTypes()[0])) return emitOpError("callable adapter result must be a value");
+    if (number1) {
+        auto typed = mlir::SymbolTable::lookupNearestSymbolFrom<mlir::func::FuncOp>(op, number1);
+        if (!typed || typed.isExternal() || typed.getNumArguments() != 3 || typed.getNumResults() != 1 ||
+            !mlir::isa<ValueType>(typed.getArgumentTypes()[0]) || !mlir::isa<ValueType>(typed.getArgumentTypes()[1]) ||
+            !mlir::isa<NumberType>(typed.getArgumentTypes()[2]) || !mlir::isa<ValueType>(typed.getResultTypes()[0]))
+            return emitOpError("numeric adapter requires value environment/receiver, number argument and value result");
+    }
     return mlir::success();
 }
 mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
