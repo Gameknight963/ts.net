@@ -136,6 +136,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_error_constructor(%name: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_function_arguments(%target: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_function0(%target: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_function1(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_construct0(%target: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_construct_argument(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_arguments(%target: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_instanceof(%value: !tsnet.value, %target: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_log_arguments(%arguments: !tsnet.value)");
@@ -150,6 +153,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_checked_string(%value: !tsnet.value) -> !tsnet.optional_string");
         module.AppendLine("  func.func private @__tsnet_call_arguments(%method: !tsnet.value, %receiver: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_call0(%method: !tsnet.value, %receiver: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_call_argument(%method: !tsnet.value, %receiver: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_in(%key: !tsnet.value, %target: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_box_boolean(%value: i1) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_box_string(%value: !tsnet.string) -> !tsnet.value");
@@ -328,6 +332,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_error_constructor"] = new("Tsnet.Runtime", "", "Js", "GetErrorConstructor"),
             ["__tsnet_function_arguments"] = new("Tsnet.Runtime", "", "Js", "CallFunctionArguments"),
             ["__tsnet_function0"] = new("Tsnet.Runtime", "", "Js", "CallFunction0"),
+            ["__tsnet_function1"] = new("Tsnet.Runtime", "", "Js", "CallFunctionArgument"),
+            ["__tsnet_construct0"] = new("Tsnet.Runtime", "", "Js", "Construct0"),
+            ["__tsnet_construct_argument"] = new("Tsnet.Runtime", "", "Js", "ConstructArgument"),
             ["__tsnet_construct_arguments"] = new("Tsnet.Runtime", "", "Js", "ConstructArguments"),
             ["__tsnet_instanceof"] = new("Tsnet.Runtime", "", "Js", "InstanceOf"),
             ["__tsnet_log_arguments"] = new("Tsnet.Runtime", "", "Js", "LogArguments"),
@@ -342,6 +349,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_checked_string"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedString"),
             ["__tsnet_call_arguments"] = new("Tsnet.Runtime", "", "Js", "CallMethodArguments"),
             ["__tsnet_call0"] = new("Tsnet.Runtime", "", "Js", "CallMethod0"),
+            ["__tsnet_call_argument"] = new("Tsnet.Runtime", "", "Js", "CallMethodArgument"),
             ["__tsnet_in"] = new("Tsnet.Runtime", "", "Js", "In"),
             ["__tsnet_box_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirBoxBoolean"),
             ["__tsnet_box_string"] = new("Tsnet.Runtime", "", "Js", "MlirBoxString"),
@@ -668,15 +676,27 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             var target = ReferenceTarget(reference);
             return ProducerResult(RuntimeInvoke(target, reference.Receiver, arguments), node);
         }
+        bool SingleArgument(int arguments) => arguments != 0 && N(arguments).next == 0 && N(arguments).kind != NodeKind.Spread;
+        Value SingleArgumentValue(int argument) => Convert(Expression(argument), "!tsnet.value", N(argument));
         Value RuntimeInvoke(Value target, Value? receiver, int arguments)
         {
             if (arguments == 0)
                 return receiver is {} methodReceiver ? Call("__tsnet_call0", "!tsnet.value", target, methodReceiver)
                     : Call("__tsnet_function0", "!tsnet.value", target);
+            if (SingleArgument(arguments))
+            {
+                var value = SingleArgumentValue(arguments);
+                return receiver is {} singleReceiver ? Call("__tsnet_call_argument", "!tsnet.value", target, singleReceiver, value)
+                    : Call("__tsnet_function1", "!tsnet.value", target, value);
+            }
             var list = ArgumentArray(arguments);
             return receiver is {} boundReceiver ? Call("__tsnet_call_arguments", "!tsnet.value", target, boundReceiver, list)
                 : Call("__tsnet_function_arguments", "!tsnet.value", target, list);
         }
+        Value RuntimeConstruct(Value target, int arguments)
+            => arguments == 0 ? Call("__tsnet_construct0", "!tsnet.value", target)
+                : SingleArgument(arguments) ? Call("__tsnet_construct_argument", "!tsnet.value", target, SingleArgumentValue(arguments))
+                : Call("__tsnet_construct_arguments", "!tsnet.value", target, ArgumentArray(arguments));
         Value ObjectLiteral(Node node)
         {
             bool moduleNamespace = owner.Op(node) == "module namespace";
@@ -1783,8 +1803,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 case NodeKind.Construct:
                 {
                     var target = Convert(Expression(n.left), "!tsnet.value", n);
-                    var arguments = ArgumentArray(n.children);
-                    return ProducerResult(Call("__tsnet_construct_arguments", "!tsnet.value", target, arguments), n);
+                    return ProducerResult(RuntimeConstruct(target, n.children), n);
                 }
                 case NodeKind.Array:
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
