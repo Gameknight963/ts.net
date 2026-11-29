@@ -177,6 +177,24 @@ internal sealed class MlirCapturePlan
             else if (result.Bindings.ContainsKey(node.symbol))
             {
                 if (declarationOwners[node.symbol] != Function(id)) result.Captured.Add(node.symbol);
+                else
+                {
+                    // Reads or writes in a binding's own initializer need a
+                    // runtime TDZ check, including inside a catchable path.
+                    // Match the actual declaration, not a symbol's parameter
+                    // or body-var alias. Ordinary initialized locals keep slots.
+                    for (int current = id; parents.at(current) != 0; current = parents.at(current))
+                    {
+                        int ancestorId = parents.at(current);
+                        if (get_node(ancestorId, c).kind == NodeKind.Function) break;
+                        if (result.Declarations.TryGetValue(ancestorId, out var declaration) &&
+                            !declaration.IsVar && !declaration.IsParameter && declaration.Source.left == current &&
+                            declaration.Storage.symbol == node.symbol)
+                        {
+                            result.Captured.Add(node.symbol); break;
+                        }
+                    }
+                }
             }
         }
         foreach (int symbol in result.RootFunctions.Keys)
