@@ -59,6 +59,17 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_require_string(%payload: !tsnet.string, %defined: i1) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_array() -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_object() -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_create_class(%name: !tsnet.string, %fields: !tsnet.value, %constructor: !tsnet.value, %parent: !tsnet.value, %derived: i1, %source: !tsnet.string) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_class_method(%class: !tsnet.value, %key: !tsnet.string, %method: !tsnet.value, %static: i1, %mode: i32)");
+        module.AppendLine("  func.func private @__tsnet_class_field(%receiver: !tsnet.value, %key: !tsnet.string, %value: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_initialize_class(%receiver: !tsnet.value, %fields: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_super_base(%home: !tsnet.value, %receiver: !tsnet.value, %static: i1) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_super_constructor(%receiver: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_super_call(%receiver: !tsnet.value, %constructor: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_super_initializer(%receiver: !tsnet.value, %callback: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_object_home(%function: !tsnet.value, %home: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_name_function(%function: !tsnet.value, %key: !tsnet.string) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_define_accessor(%receiver: !tsnet.value, %key: !tsnet.string, %function: !tsnet.value, %mode: i32)");
         module.AppendLine("  func.func private @__tsnet_initialize_enum(%value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_define_own(%target: !tsnet.value, %key: !tsnet.string, %value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_property_key(%key: !tsnet.value) -> !tsnet.string");
@@ -191,6 +202,17 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_require_string"] = new("Tsnet.Runtime", "", "Js", "MlirRequireString"),
             ["__tsnet_array"] = new("Tsnet.Runtime", "", "Js", "MlirArray"),
             ["__tsnet_object"] = new("Tsnet.Runtime", "", "Js", "MlirObject"),
+            ["__tsnet_create_class"] = new("Tsnet.Runtime", "", "Js", "MlirCreateClass"),
+            ["__tsnet_class_method"] = new("Tsnet.Runtime", "", "Js", "DefineClassMethod"),
+            ["__tsnet_class_field"] = new("Tsnet.Runtime", "", "Js", "DefineClassField"),
+            ["__tsnet_initialize_class"] = new("Tsnet.Runtime", "", "Js", "InitializeClass"),
+            ["__tsnet_super_base"] = new("Tsnet.Runtime", "", "Js", "SuperBase"),
+            ["__tsnet_super_constructor"] = new("Tsnet.Runtime", "", "Js", "GetSuperConstructor"),
+            ["__tsnet_super_call"] = new("Tsnet.Runtime", "", "Js", "SuperCall"),
+            ["__tsnet_super_initializer"] = new("Tsnet.Runtime", "", "Js", "SuperInitializer"),
+            ["__tsnet_object_home"] = new("Tsnet.Runtime", "", "Js", "MarkObjectHome"),
+            ["__tsnet_name_function"] = new("Tsnet.Runtime", "", "Js", "NamePropertyFunction"),
+            ["__tsnet_define_accessor"] = new("Tsnet.Runtime", "", "Js", "DefineAccessor"),
             ["__tsnet_initialize_enum"] = new("Tsnet.Runtime", "", "Js", "InitializeEnum"),
             ["__tsnet_define_own"] = new("Tsnet.Runtime", "", "Js", "MlirDefineOwn"),
             ["__tsnet_property_key"] = new("Tsnet.Runtime", "", "Js", "PropertyKey"),
@@ -452,21 +474,66 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     Effect("__tsnet_object_spread", result, Convert(Expression(property.left), "!tsnet.value", property));
                     continue;
                 }
-                if (property.kind != NodeKind.Property || property.third != 0 || property.constant || property.children != 0 || property.left == 0)
-                    throw Error(property, "Object accessors and method definitions are not implemented");
-                bool prototype = property.fourth != 0;
-                if (prototype && (N(property.fourth).kind != NodeKind.Undefined || owner.Op(N(property.fourth)) != "prototype setter" || property.right != 0))
+                if (property.kind != NodeKind.Property || property.children != 0 || property.left == 0)
+                    throw Error(property, "Unsupported object property form");
+                bool prototype = property.fourth != 0 && N(property.fourth).kind == NodeKind.Undefined && owner.Op(N(property.fourth)) == "prototype setter";
+                bool home = property.fourth != 0 && N(property.fourth).kind == NodeKind.Null && owner.Op(N(property.fourth)) == "object method home";
+                if (property.fourth != 0 && !prototype && !home || prototype && property.right != 0)
                     throw Error(property, "Unsupported object property marker");
+                int mode = AccessorMode(property);
+                if (prototype && mode != 0) throw Error(property, "Prototype setter cannot be an accessor");
                 // Computed literal keys are coerced before the initializer,
                 // unlike the reference used by a plain assignment expression.
                 var key = property.right != 0
                     ? Call("__tsnet_property_key", "!tsnet.string", Convert(Expression(property.right), "!tsnet.value", property))
                     : Instruction($"\"tsnet.string_constant\"() {{value = \"{owner.LiteralBytes(property.name)}\"}} : () -> !tsnet.string", "!tsnet.string");
                 var value = Convert(Expression(property.left), "!tsnet.value", property);
+                if (home) value = Call("__tsnet_object_home", "!tsnet.value", value, result);
+                if (property.constant) value = Call("__tsnet_name_function", "!tsnet.value", value, key);
                 if (prototype) Effect("__tsnet_literal_prototype", result, value);
+                else if (mode != 0) Effect("__tsnet_define_accessor", result, key, value, Integer(mode));
                 else Effect("__tsnet_define_own", result, key, value);
             }
             if (node.constant) Effect("__tsnet_initialize_enum", result);
+            return result;
+        }
+        int AccessorMode(Node node)
+        {
+            if (node.third == 0) return 0;
+            var marker = N(node.third);
+            if (marker.kind != NodeKind.Undefined || owner.Op(marker) != "accessor") throw Error(node, "Unsupported accessor marker");
+            return marker.constant ? 1 : 2;
+        }
+        Value Literal(int text) => Instruction($"\"tsnet.string_constant\"() {{value = \"{owner.LiteralBytes(text)}\"}} : () -> !tsnet.string", "!tsnet.string");
+        Value ClassValue(Node node)
+        {
+            if (node.fourth == 0 || node.left == 0 || node.constant || node.symbol != 0) throw Error(node, "Unsupported class form");
+            var marker = N(node.fourth);
+            if (marker.kind != NodeKind.Undefined || owner.Op(marker) != "instance" || marker.right != 0 || marker.third != 0 || marker.fourth != 0 || marker.children != 0)
+                throw Error(node, "Unsupported class instance marker");
+            var name = marker.left == 0 ? Literal(node.name) : Call("__tsnet_property_key", "!tsnet.string", Convert(Expression(marker.left), "!tsnet.value", node));
+            var fields = Convert(Expression(node.left), "!tsnet.value", node);
+            var constructor = node.right == 0 ? Undefined() : Convert(Expression(node.right), "!tsnet.value", node);
+            var parent = node.third == 0 ? Undefined() : Convert(Expression(node.third), "!tsnet.value", node);
+            var source = C.class_sources.TryGetValue(marker.type, out int sourceText) ? Literal(sourceText) : Text("");
+            var result = Call("__tsnet_create_class", "!tsnet.value", name, fields, constructor, parent, Boolean(node.third != 0), source);
+            for (int id = node.children; id != 0; id = N(id).next)
+            {
+                var member = N(id);
+                if (member.kind == NodeKind.Expression) { Statement(id); continue; }
+                if (member.kind == NodeKind.Variable)
+                {
+                    if (member.symbol == 0 || member.left == 0 || member.right != 0 || member.third != 0 || member.fourth != 0 || member.children != 0 || member.constant)
+                        throw Error(member, "Unsupported computed class key");
+                    Store(member.symbol, Call("__tsnet_property_key", "!tsnet.string", Convert(Expression(member.left), "!tsnet.value", member)));
+                    continue;
+                }
+                if (member.kind != NodeKind.Property || member.symbol != 0 || member.fourth != 0 || member.children != 0 || member.left == 0)
+                    throw Error(member, "Private members and auto-accessors are not implemented");
+                var key = member.right == 0 ? Literal(member.name) : Call("__tsnet_property_key", "!tsnet.string", Convert(Expression(member.right), "!tsnet.value", member));
+                var method = Convert(Expression(member.left), "!tsnet.value", member);
+                Effect("__tsnet_class_method", result, key, method, Boolean(member.constant), Integer(AccessorMode(member)));
+            }
             return result;
         }
         Value PropertyWrite(Node node)
@@ -583,6 +650,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             }
             if (type == "!tsnet.string" && value.Type == "!tsnet.value")
                 throw new MlirStringRepresentationException("String storage needs to retain a general TypeScript value");
+            if (value.Type == "!tsnet.value" && type is "f64" or "i1")
+                return Unpack(Call("__tsnet_checked_" + ScalarTag(type), Abi(type), value));
             if (type != "!tsnet.value") return Expect(value, type, node);
             if (value.Type == "void") return Undefined();
             if (Paired(value.Type) && value.Defined != null)
@@ -741,7 +810,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         for (int child = N(clause).children; child != 0; child = N(child).next) Collect(child);
                     }
                     break;
-                case NodeKind.Expression: case NodeKind.Return: case NodeKind.Break: case NodeKind.Continue: break;
+                case NodeKind.Expression: case NodeKind.Return: case NodeKind.Break: case NodeKind.Continue:
+                case NodeKind.ClassField: case NodeKind.ClassStatic: case NodeKind.SuperInitializer: break;
                 default: throw Error(n, "Unsupported statement " + n.kind);
             }
         }
@@ -968,6 +1038,19 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     return Call(n.constant ? "__tsnet_new_target" : "__tsnet_resolve_this", "!tsnet.value", Convert(Expression(n.left), "!tsnet.value", n));
                 case NodeKind.Arguments:
                     return Call("__tsnet_arguments", "!tsnet.value", Convert(Expression(n.left), "!tsnet.value", n));
+                case NodeKind.ClassValue: return ClassValue(n);
+                case NodeKind.SuperBase:
+                {
+                    var home = Convert(Expression(n.left), "!tsnet.value", n);
+                    var receiver = Convert(Expression(n.right), "!tsnet.value", n);
+                    return Call("__tsnet_super_base", "!tsnet.value", home, receiver, Boolean(n.constant));
+                }
+                case NodeKind.SuperCall:
+                {
+                    var receiver = Convert(Expression(n.left), "!tsnet.value", n);
+                    var constructor = Call("__tsnet_super_constructor", "!tsnet.value", receiver);
+                    return Call("__tsnet_super_call", "!tsnet.value", receiver, constructor, ArgumentArray(n.children));
+                }
                 case NodeKind.Assert: return Assertion(n);
                 case NodeKind.BuiltinNamespace: return Builtin(n);
                 case NodeKind.BuiltinError: return Call("__tsnet_error_constructor", "!tsnet.value", Text(owner.Op(n)));
@@ -1236,9 +1319,29 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     break;
                 }
                 case NodeKind.Variable:
+                {
                     if (IsVar(n) && MissingInitializer(n)) break;
                     var value = Expression(n.left); Store(n.symbol, value, initialize: true); initialized.Add(n.symbol); break;
+                }
                 case NodeKind.Expression: Expression(n.left); break;
+                case NodeKind.ClassStatic:
+                case NodeKind.SuperInitializer:
+                {
+                    var receiver = Convert(Expression(n.left), "!tsnet.value", n);
+                    var callback = Convert(Expression(n.right), "!tsnet.value", n);
+                    Effect(n.kind == NodeKind.ClassStatic ? "__tsnet_initialize_class" : "__tsnet_super_initializer", receiver, callback);
+                    break;
+                }
+                case NodeKind.ClassField:
+                {
+                    if (n.symbol != 0 || n.fourth != 0 || n.children != 0 || n.left == 0 || n.right == 0)
+                        throw Error(n, "Private fields and auto-accessors are not implemented");
+                    var receiver = Convert(Expression(n.left), "!tsnet.value", n);
+                    var key = n.third == 0 ? Literal(n.name) : Call("__tsnet_property_key", "!tsnet.string", Convert(Expression(n.third), "!tsnet.value", n));
+                    var value = Convert(Expression(n.right), "!tsnet.value", n);
+                    if (n.constant) value = Call("__tsnet_name_function", "!tsnet.value", value, key);
+                    Effect("__tsnet_class_field", receiver, key, value); break;
+                }
                 case NodeKind.Return:
                     if (function == null) throw Error(n, "Return outside a function");
                     EmitReturn(n.left == 0 ? Undefined() : Expression(n.left), function.Value); break;

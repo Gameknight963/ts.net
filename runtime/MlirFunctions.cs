@@ -7,7 +7,10 @@ public static partial class Js
     sealed class MlirCallable(MlirFunctionBody body, object environment, string name, int length, string source)
         : JsMethodFunction(null, null, name, length)
     {
-        public override object InvokeWithReceiver(object receiver, object[] arguments) => body(environment, receiver, arguments);
+        TsObject home;
+        internal override void SetObjectHome(TsObject value) => home = value;
+        public override object InvokeWithReceiver(object receiver, object[] arguments)
+            => body(environment, home == null ? receiver : new JsObjectMethodReceiver(home, receiver), arguments);
         public override string GetSourceText() => source;
     }
 
@@ -26,4 +29,7 @@ public static partial class Js
         values[0] = receiver; Array.Copy(source, 0, values, 1, source.Length);
         return new JsArgumentsReceiver(receiver, values);
     }
+    static readonly FunctionBody MlirClassAllocator = static _ => new JsClassInstance();
+    public static object MlirCreateClass(string name, object fields, object constructor, object parent, bool derived, string source)
+        => new JsClassFunction(name, MlirClassAllocator, fields, constructor, parent, derived) { DeclaredSource = source };
 }

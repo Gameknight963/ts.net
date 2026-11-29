@@ -1,5 +1,13 @@
 using Tsnet.Mlir;
 
+if (args.Length == 2 && args[0] == "--check-classes")
+{
+    ClassChecks.Check(args[1]); return;
+}
+if (args.Length == 2 && args[0] == "--check-any")
+{
+    AnyChecks.Check(args[1]); return;
+}
 if (args.Length == 2 && args[0] == "--check-capture-boundaries")
 {
     CaptureChecks.Boundaries(args[1]); return;

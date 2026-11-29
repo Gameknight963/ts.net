@@ -51,7 +51,8 @@ public sealed partial class JsClassFunction : JsFunction
     }
 
     readonly FunctionBody factory;
-    internal override string SourceText => Js.SourceOf(factory);
+    internal string DeclaredSource;
+    internal override string SourceText => DeclaredSource ?? Js.SourceOf(factory);
     readonly JsFunction fields;
     readonly JsFunction constructor;
     readonly HashSet<string> hidden = new();
