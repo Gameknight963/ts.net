@@ -153,6 +153,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_checked_number(%value: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_checked_boolean(%value: !tsnet.value) -> !tsnet.optional_boolean");
         module.AppendLine("  func.func private @__tsnet_checked_string(%value: !tsnet.value) -> !tsnet.optional_string");
+        module.AppendLine("  func.func private @__tsnet_assert_string(%value: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_call_arguments(%method: !tsnet.value, %receiver: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_call0(%method: !tsnet.value, %receiver: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_call_argument(%method: !tsnet.value, %receiver: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
@@ -351,6 +352,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_checked_number"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedNumber"),
             ["__tsnet_checked_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedBoolean"),
             ["__tsnet_checked_string"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedString"),
+            ["__tsnet_assert_string"] = new("Tsnet.Runtime", "", "Js", "MlirAssertString"),
             ["__tsnet_call_arguments"] = new("Tsnet.Runtime", "", "Js", "CallMethodArguments"),
             ["__tsnet_call0"] = new("Tsnet.Runtime", "", "Js", "CallMethod0"),
             ["__tsnet_call_argument"] = new("Tsnet.Runtime", "", "Js", "CallMethodArgument"),
@@ -544,9 +546,10 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             };
             if (type == null) return Convert(value, "!tsnet.value", node);
             if (value.Type == type && value.Addition == null) return value;
+            if (type == "!tsnet.string")
+                return Call("__tsnet_assert_string", "!tsnet.value", Convert(value, "!tsnet.value", node));
             var check = Call("__tsnet_checked_" + ScalarTag(type), Abi(type), Convert(value, "!tsnet.value", node));
-            return type == "!tsnet.string" && owner.GeneralStrings
-                ? Call("__tsnet_box_optional_string", "!tsnet.value", check) : Unpack(check);
+            return Unpack(check);
         }
         Value PropertyRead(Reference reference, Node node)
             => !reference.Private && reference.Numeric && owner.StorageType(node) == "f64"

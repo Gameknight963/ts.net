@@ -13,4 +13,8 @@ public static partial class Js
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static object MlirCheckedString(object value) => value is string || IsUndefined(value) ? value :
         throw new InvalidCastException("Expected string or undefined");
+    // Reference assertions accept null, like Check<string>. The paired string
+    // ABI above remains narrower; asserted null needs general value storage.
+    public static object MlirAssertString(object value) => value is null or string || IsUndefined(value) ? value :
+        throw new InvalidCastException("Expected string, null or undefined");
 }

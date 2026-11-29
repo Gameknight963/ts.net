@@ -19,7 +19,7 @@ static class AssertionChecks
             Reject(() => Bind<Func<double?>>("badNumber")());
             Reject(() => Bind<Func<bool?>>("badBoolean")());
             Reject(() => Bind<Func<object>>("badString")());
-            Reject(() => Bind<Func<object>>("badNullString")());
+            if (Bind<Func<object>>("nullString")() != null) throw new Exception("Reference assertion lost null");
             Reject(() => Bind<Func<object>>("badDeferredString")());
         }
         finally { context.Unload(); }
