@@ -1800,8 +1800,23 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         resourceArguments.Add(Boolean(helper.EndsWith("Async", StringComparison.Ordinal)));
                         return Call(count == 1 ? "__tsnet_using_dispose" : "__tsnet_using_add", "!tsnet.value", resourceArguments.ToArray());
                     }
-                    if (target.kind == NodeKind.BuiltinNamespace && owner.Op(target) == "__classPrivate")
-                        throw Error(n, "Private members in suspended class definitions are not implemented");
+                    if (target.kind == NodeKind.BuiltinNamespace && owner.Op(target) is "__classPrivateToken" or "__classPrivate")
+                    {
+                        bool token = owner.Op(target) == "__classPrivateToken"; var operands = new List<int>();
+                        for (int arg = n.children; arg != 0; arg = N(arg).next)
+                        {
+                            if (N(arg).kind == NodeKind.Spread) throw Error(n, "Internal private member helpers cannot have spread arguments");
+                            operands.Add(arg);
+                        }
+                        if (operands.Count != (token ? 2 : 5)) throw Error(n, "Wrong internal private member helper arity");
+                        if (N(operands[token ? 0 : 1]).kind != NodeKind.String) throw Error(n, "Internal private member name must be a string literal");
+                        var home = token ? default : Boxed(operands[0], n);
+                        var name = StringValue(Expression(operands[token ? 0 : 1]), n);
+                        var kind = Integer(NumberMarker(operands[token ? 1 : 2], 4, n));
+                        if (token) return Call("__tsnet_private_member", "!tsnet.value", name, kind);
+                        var method = Boxed(operands[3], n); var existing = Boxed(operands[4], n);
+                        return Call("__tsnet_define_private", "!tsnet.value", home, name, kind, method, existing);
+                    }
                     if (target.kind == NodeKind.BuiltinNamespace && owner.Op(target) is "__classKey" or "__classMethod" or "__classAccessor")
                     {
                         string helper = owner.Op(target); var operands = new List<int>();

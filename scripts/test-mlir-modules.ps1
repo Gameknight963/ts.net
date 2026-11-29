@@ -10,7 +10,7 @@ try {
     }
     Copy-Item -LiteralPath $native -Destination compiler/bin/Release/net10.0/tsnet_mlir.dll -Force
     $destination=Join-Path $root 'artifacts/mlir-native/frontend'
-    foreach($fixture in @('mlir-modules','modules','default-modules','module-this','module-namespace-order','module-namespace-definition','closure-module-access','dynamic-import','dynamic-import-bindings','import-meta','top-level-await','top-level-await-cycle','top-level-await-siblings','top-level-await-errors','top-level-await-var','csharp-backend-module-await','using-modules','await-using-modules','disposable-stack-modules')) {
+    foreach($fixture in @('mlir-modules','modules','default-modules','module-this','module-namespace-order','module-namespace-definition','closure-module-access','dynamic-import','dynamic-import-bindings','import-meta','top-level-await','top-level-await-cycle','top-level-await-siblings','top-level-await-errors','top-level-await-var','csharp-backend-module-await','await-class-definitions','await-class-context','using-modules','await-using-modules','disposable-stack-modules')) {
         if($Cases -and $fixture -notin $Cases){continue}
         $directory=Join-Path $destination $fixture
         [IO.Directory]::CreateDirectory($directory) | Out-Null

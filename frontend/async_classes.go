@@ -19,11 +19,39 @@ func (a *asyncExpressionLowering) classText(value int) int {
 func (a *asyncExpressionLowering) classExpression(n irNode, next asyncExpressionContinuation) int {
 	// Create the class before adding its members, keeping keys in source order.
 	members := a.list(n.children)
+	// Keep the descriptors before classMembers consumes them. Private lexical
+	// names must already have fresh tokens when the first computed key runs.
+	var brands []irNode
+	seen := map[int]bool{}
+	for _, id := range members {
+		member := a.b.nodes[id-1]
+		if member.fourth != 0 && !seen[member.symbol] {
+			seen[member.symbol] = true
+			brands = append(brands, member)
+		}
+	}
 	n.children = 0
 	return a.expression(n.third, func(parent int) int {
 		n.third = parent
 		return a.bind(a.operation(n), func(class int) int {
-			return a.classMembers(members, class, func() int { return next(a.reference(class)) })
+			body := a.classMembers(members, class, func() int { return next(a.reference(class)) })
+			for index := len(brands) - 1; index >= 0; index-- {
+				member := brands[index]
+				marker := a.b.nodes[member.fourth-1]
+				kind, err := strconv.Atoi(a.b.texts[a.b.tokens[marker.token-1].text-1])
+				if err != nil {
+					a.b.unsupported(a.source)
+				}
+				// Update the existing brand cell; do not introduce another
+				// declaration or change its source scope across suspension.
+				assignment := a.node(10, "=")
+				a.b.nodes[assignment-1].left = a.reference(member.symbol)
+				a.b.nodes[assignment-1].right = a.b.builtinCall(a.source, "__classPrivateToken", a.classText(member.name), a.classNumber(kind))
+				statement := a.node(18, "private token")
+				a.b.nodes[statement-1].left = assignment
+				body = a.sequence(statement, body)
+			}
+			return body
 		})
 	})
 }
@@ -36,6 +64,14 @@ func (a *asyncExpressionLowering) classMembers(members []int, class int, next fu
 	a.discard(id)
 	rest := func() int { return a.classMembers(members[1:], class, next) }
 	store := func(value int) int {
+		if n.fourth != 0 {
+			assignment := a.node(10, "=")
+			a.b.nodes[assignment-1].left = a.reference(n.symbol)
+			a.b.nodes[assignment-1].right = value
+			statement := a.node(18, "private descriptor")
+			a.b.nodes[statement-1].left = assignment
+			return a.sequence(statement, rest())
+		}
 		n.kind = 13
 		n.typ = a.b.symbols[n.symbol-1].typ
 		n.constant = 0
