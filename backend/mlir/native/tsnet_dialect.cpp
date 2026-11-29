@@ -158,29 +158,45 @@ static mlir::Operation *packedOperand(mlir::Operation *op) {
     auto *source = op->getOperand(0).getDefiningOp();
     return source && mlir::isa<NumberPackOp, BooleanPackOp, StringPackOp>(source) ? source : nullptr;
 }
-static mlir::OpFoldResult foldDefined(mlir::Operation *op) {
-    if (auto *pack = packedOperand(op)) return pack->getOperand(1);
-    return {};
-}
-static mlir::OpFoldResult foldPayload(mlir::Operation *op) {
-    if (auto *pack = packedOperand(op)) {
-        mlir::IntegerAttr flag;
-        if (mlir::matchPattern(pack->getOperand(1), mlir::m_Constant(&flag))) {
-            if (!flag.getValue().isZero()) return pack->getOperand(0);
-            auto type = op->getResult(0).getType();
-            if (type.isF64()) return mlir::FloatAttr::get(type, 0.0);
-            if (type.isSignlessInteger(1)) return mlir::IntegerAttr::get(type, 0);
-            return mlir::StringAttr::get(op->getContext(), "");
-        }
+// LLVM 19 SCCP does not subscribe to changes in a folded value that is not
+// an operation operand. Projection folds returning a pack's operand can thus
+// freeze a loop value at its first iteration. Rewrite actual SSA uses instead.
+template<typename Projection>
+struct DefinedProjection : mlir::OpRewritePattern<Projection> {
+    using mlir::OpRewritePattern<Projection>::OpRewritePattern;
+    mlir::LogicalResult matchAndRewrite(Projection projection, mlir::PatternRewriter &rewriter) const override {
+        auto *pack = packedOperand(projection.getOperation());
+        if (!pack) return mlir::failure();
+        rewriter.replaceOp(projection, pack->getOperand(1));
+        return mlir::success();
     }
-    return {};
-}
-mlir::OpFoldResult NumberDefinedOp::fold(llvm::ArrayRef<mlir::Attribute>) { return foldDefined(getOperation()); }
-mlir::OpFoldResult BooleanDefinedOp::fold(llvm::ArrayRef<mlir::Attribute>) { return foldDefined(getOperation()); }
-mlir::OpFoldResult StringDefinedOp::fold(llvm::ArrayRef<mlir::Attribute>) { return foldDefined(getOperation()); }
-mlir::OpFoldResult NumberPayloadOp::fold(llvm::ArrayRef<mlir::Attribute>) { return foldPayload(getOperation()); }
-mlir::OpFoldResult BooleanPayloadOp::fold(llvm::ArrayRef<mlir::Attribute>) { return foldPayload(getOperation()); }
-mlir::OpFoldResult StringPayloadOp::fold(llvm::ArrayRef<mlir::Attribute>) { return foldPayload(getOperation()); }
+};
+template<typename Projection>
+struct PayloadProjection : mlir::OpRewritePattern<Projection> {
+    using mlir::OpRewritePattern<Projection>::OpRewritePattern;
+    mlir::LogicalResult matchAndRewrite(Projection projection, mlir::PatternRewriter &rewriter) const override {
+        auto *op = projection.getOperation();
+        auto *pack = packedOperand(op);
+        mlir::IntegerAttr flag;
+        if (!pack || !mlir::matchPattern(pack->getOperand(1), mlir::m_Constant(&flag))) return mlir::failure();
+        if (!flag.getValue().isZero()) rewriter.replaceOp(projection, pack->getOperand(0));
+        else {
+            auto type = op->getResult(0).getType();
+            mlir::Attribute zero = type.isF64() ? mlir::Attribute(mlir::FloatAttr::get(type, 0.0)) :
+                type.isSignlessInteger(1) ? mlir::Attribute(mlir::IntegerAttr::get(type, 0)) :
+                mlir::Attribute(mlir::StringAttr::get(op->getContext(), ""));
+            auto *constant = op->getDialect()->materializeConstant(rewriter, zero, type, op->getLoc());
+            rewriter.replaceOp(projection, constant->getResult(0));
+        }
+        return mlir::success();
+    }
+};
+void NumberDefinedOp::getCanonicalizationPatterns(mlir::RewritePatternSet &patterns, mlir::MLIRContext *context) { patterns.add<DefinedProjection<NumberDefinedOp>>(context); }
+void BooleanDefinedOp::getCanonicalizationPatterns(mlir::RewritePatternSet &patterns, mlir::MLIRContext *context) { patterns.add<DefinedProjection<BooleanDefinedOp>>(context); }
+void StringDefinedOp::getCanonicalizationPatterns(mlir::RewritePatternSet &patterns, mlir::MLIRContext *context) { patterns.add<DefinedProjection<StringDefinedOp>>(context); }
+void NumberPayloadOp::getCanonicalizationPatterns(mlir::RewritePatternSet &patterns, mlir::MLIRContext *context) { patterns.add<PayloadProjection<NumberPayloadOp>>(context); }
+void BooleanPayloadOp::getCanonicalizationPatterns(mlir::RewritePatternSet &patterns, mlir::MLIRContext *context) { patterns.add<PayloadProjection<BooleanPayloadOp>>(context); }
+void StringPayloadOp::getCanonicalizationPatterns(mlir::RewritePatternSet &patterns, mlir::MLIRContext *context) { patterns.add<PayloadProjection<StringPayloadOp>>(context); }
 mlir::Operation *Dialect::materializeConstant(mlir::OpBuilder &builder, mlir::Attribute value,
     mlir::Type type, mlir::Location location) {
     if (type.isF64() && mlir::isa<mlir::FloatAttr>(value))

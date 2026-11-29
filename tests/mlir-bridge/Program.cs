@@ -1,5 +1,12 @@
 using Tsnet.Mlir;
 
+if (args.SequenceEqual(new[] { "--check-scalar-projection-loops" }))
+{
+    try { ScalarProjectionLoops.Check(); }
+    catch (Exception error) { Console.Error.WriteLine(error.Message); Environment.ExitCode = 1; }
+    return;
+}
+
 if (args.Length == 1 && args[0] == "--check-empty-cycle")
 {
     try { EmptyCycles.Child(); }
@@ -156,6 +163,7 @@ Console.WriteLine("PASS MLIR parsing, diagnostics, failure recovery, ownership a
 ScalarSlots.Check();
 ValueSlots.Check();
 NullableNumbers.Check();
+ScalarProjectionLoops.Check();
 OptionalPrimitives.Check();
 IntegerComparisons.Check();
 StringQueries.Check();

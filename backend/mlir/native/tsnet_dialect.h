@@ -3,6 +3,7 @@
 #include "mlir/IR/BuiltinTypes.h"
 #include "mlir/IR/Dialect.h"
 #include "mlir/IR/OpDefinition.h"
+#include "mlir/IR/PatternMatch.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "mlir/Interfaces/MemorySlotInterfaces.h"
 
@@ -103,14 +104,14 @@ public:
     using ScalarAbiOp::ScalarAbiOp;
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(NumberPayloadOp)
     static llvm::StringRef getOperationName() { return "tsnet.number_payload"; }
-    mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute>);
+    static void getCanonicalizationPatterns(mlir::RewritePatternSet &, mlir::MLIRContext *);
 };
 class NumberDefinedOp : public ScalarAbiOp<NumberDefinedOp> {
 public:
     using ScalarAbiOp::ScalarAbiOp;
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(NumberDefinedOp)
     static llvm::StringRef getOperationName() { return "tsnet.number_defined"; }
-    mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute>);
+    static void getCanonicalizationPatterns(mlir::RewritePatternSet &, mlir::MLIRContext *);
 };
 class BooleanPackOp : public ScalarAbiOp<BooleanPackOp> {
 public:
@@ -123,14 +124,14 @@ public:
     using ScalarAbiOp::ScalarAbiOp;
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(BooleanPayloadOp)
     static llvm::StringRef getOperationName() { return "tsnet.boolean_payload"; }
-    mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute>);
+    static void getCanonicalizationPatterns(mlir::RewritePatternSet &, mlir::MLIRContext *);
 };
 class BooleanDefinedOp : public ScalarAbiOp<BooleanDefinedOp> {
 public:
     using ScalarAbiOp::ScalarAbiOp;
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(BooleanDefinedOp)
     static llvm::StringRef getOperationName() { return "tsnet.boolean_defined"; }
-    mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute>);
+    static void getCanonicalizationPatterns(mlir::RewritePatternSet &, mlir::MLIRContext *);
 };
 class StringPackOp : public ScalarAbiOp<StringPackOp> {
 public:
@@ -143,14 +144,14 @@ public:
     using ScalarAbiOp::ScalarAbiOp;
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(StringPayloadOp)
     static llvm::StringRef getOperationName() { return "tsnet.string_payload"; }
-    mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute>);
+    static void getCanonicalizationPatterns(mlir::RewritePatternSet &, mlir::MLIRContext *);
 };
 class StringDefinedOp : public ScalarAbiOp<StringDefinedOp> {
 public:
     using ScalarAbiOp::ScalarAbiOp;
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(StringDefinedOp)
     static llvm::StringRef getOperationName() { return "tsnet.string_defined"; }
-    mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute>);
+    static void getCanonicalizationPatterns(mlir::RewritePatternSet &, mlir::MLIRContext *);
 };
 class StringType : public mlir::Type::TypeBase<StringType, mlir::Type,
     mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
