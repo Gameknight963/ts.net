@@ -23,6 +23,7 @@ static class Program
             int batch = verify ? 1 : int.Parse(args[4], CultureInfo.InvariantCulture);
             if (batch < 1) throw new ArgumentException("Batch must be positive");
             Func<double> work = args[1] == "reference" ? args[2] switch {
+                "copywithin" => References.CopyWithin,
                 "objects" => References.Objects,
                 "escapingobjects" => References.EscapingObjects,
                 "classstringwrites" => References.ClassStringWrites,

@@ -5,6 +5,19 @@ using System.Runtime.CompilerServices;
 // Promise continuations are explicitly queued and drained on one thread.
 static class References
 {
+    static readonly double[] copyValues = Enumerable.Range(0, 10000).Select(i => (double)i).ToArray();
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double CopyWithin()
+    {
+        copyValues[0] = 0;
+        double total = 0;
+        for (int pass = 0; pass < 1000; pass++) {
+            copyValues[0]++;
+            Array.Copy(copyValues, 0, copyValues, 5000, 5000);
+            total += copyValues[5000];
+        }
+        return total;
+    }
     static readonly double[] joinValues = Enumerable.Range(0, 10000).Select(i => (double)(i % 100)).ToArray();
     static readonly string expectedJoin = string.Join(',', joinValues);
     [MethodImpl(MethodImplOptions.NoInlining)]
