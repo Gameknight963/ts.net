@@ -28,6 +28,7 @@ public static partial class Js
                 double[] packed = numbers.TryWritablePacked(length);
                 if (packed != null) { Array.Copy(packed, (int)start, packed, (int)target, (int)count); return source; }
             }
+            if (source is JsArray array && array.TryCopyWithin(start, target, count)) return source;
             long direction = 1;
             if (start < target && target < start + count) { direction = -1; start += count - 1; target += count - 1; }
             for (; count > 0; count--, start += direction, target += direction)
@@ -38,5 +39,23 @@ public static partial class Js
             }
             return source;
         }
+    }
+}
+
+public partial class JsArray
+{
+    internal bool TryCopyWithin(long start, long target, long count)
+    {
+        if (GetType() != typeof(JsArray) || !IsExtensible || ElementsSealed || ElementsFrozen ||
+            !CanUseElementStorage || start < 0 || target < 0 || count <= 0) return false;
+        // Conversions may have changed length, descriptors or prototypes. Check
+        // current storage, while retaining the positions from captured length.
+        long length = values.Length, capacity = values.Dense.Length;
+        if (start > length || target > length || count > length - start || count > length - target ||
+            start > capacity || target > capacity || count > capacity - start || count > capacity - target) return false;
+        // A hole copies as absence: no indexed prototypes/descriptors can make
+        // reading it or deleting its destination observable on this path.
+        Array.Copy(values.Dense, (int)start, values.Dense, (int)target, (int)count);
+        return true;
     }
 }

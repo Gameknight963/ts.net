@@ -1,3 +1,4 @@
+CopyWithinChecks.Run();
 var array = new NumberArray(4);
 object[] lengthSources = {new JsArray(4), new NumberArray(4), new TaggedArray(4), new ReversibleArray(4), "text"};
 // Let initialization and tiered compilation settle before counting allocations.

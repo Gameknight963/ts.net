@@ -1,4 +1,44 @@
 const values=[1,2,3,4,5];console.log('overlap right',values.copyWithin(1,0,4)===values,values.join(','));
+{
+    const object = {value: 7};
+    const mixed: any[] = [object, undefined, null, , -0, NaN, 'text'];
+    mixed.copyWithin(1, 0, 6);
+    console.log('dense identity', mixed[1] === object, Object.hasOwn(mixed, '2'), mixed[2] === undefined,
+        mixed[3] === null, Object.hasOwn(mixed, '4'), Object.is(mixed[5], -0), Number.isNaN(mixed[6]));
+    for (const mode of ['freeze', 'seal', 'preventExtensions']) {
+        const a: any[] = [1, , 3, 4];
+        (Object as any)[mode](a);
+        let threw = false;
+        try { a.copyWithin(1, 0, 3); } catch { threw = true; }
+        console.log('copy integrity', mode, threw, a.join(','), Object.keys(a).join(','));
+    }
+    const fixed = [1, 2, 3];
+    Object.defineProperty(fixed, 'length', {writable: false});
+    console.log('readonly length', fixed.copyWithin(1, 0, 2).join(','));
+    const a = [1, 2, 3, 4];
+    const end = {valueOf() { a.length = 1; a.length = 4; a[2] = 9; return 3; }};
+    a.copyWithin(1, 0, end as any);
+    console.log('coerced holes', a.join(','), Object.keys(a).join(','));
+    const b = [1, 2, 3];
+    let threw = false;
+    try { b.copyWithin(1, 0, {valueOf() { Object.defineProperty(b, '2', {writable: false}); return 2; }} as any); }
+    catch { threw = true; }
+    console.log('coerced descriptor', threw, b.join(','));
+    const inherited: any[] = [1, , 3];
+    const prototype = Object.create(Array.prototype);
+    Object.defineProperty(prototype, '1', {get() { console.log('copy prototype getter'); return 8; }});
+    inherited.copyWithin(0, 1, {valueOf() { Object.setPrototypeOf(inherited, prototype); return 2; }} as any);
+    console.log('coerced prototype', inherited[0]);
+    const events: string[] = [];
+    const proxy = new Proxy([1, , 3], {
+        get(target, key, receiver) { events.push('get:' + String(key)); return Reflect.get(target, key, receiver); },
+        has(target, key) { events.push('has:' + String(key)); return Reflect.has(target, key); },
+        set(target, key, value) { events.push('set:' + String(key)); return Reflect.set(target, key, value); },
+        deleteProperty(target, key) { events.push('delete:' + String(key)); return Reflect.deleteProperty(target, key); }
+    });
+    Array.prototype.copyWithin.call(proxy, 0, 1, 3);
+    console.log('copy proxy', events.join(','));
+}
 console.log('overlap left',[1,2,3,4,5].copyWithin(0,1).join(','));
 console.log('negative',[1,2,3,4,5].copyWithin(-2,-4,-1).join(','));
 console.log('empty',[1,2,3].copyWithin(0,2,1).join(','));
