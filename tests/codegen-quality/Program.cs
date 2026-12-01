@@ -25,6 +25,7 @@ static class Program
             Func<double> work = args[1] == "reference" ? args[2] switch {
                 "copywithin" => References.CopyWithin,
                 "argumentcalls" => References.ArgumentCalls,
+                "tokencallbacks" => References.TokenCallbacks,
                 "objects" => References.Objects,
                 "escapingobjects" => References.EscapingObjects,
                 "classstringwrites" => References.ClassStringWrites,

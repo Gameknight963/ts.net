@@ -15,6 +15,26 @@ static class References
         for (int i = 0; i < 100000; i++) sum += argumentCallback(argumentItem, i);
         return sum;
     }
+    sealed class Token(string kind, string raw)
+    {
+        internal readonly string Kind = kind, Raw = raw;
+    }
+    static readonly Token[] tokens = [new("space", " "), new("text", "word"), new("strong", "**x**"), new("text", "hello")];
+    static readonly Func<Token, Token?> selectToken = static token => token.Kind == "space" ? null : token;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double TokenCallbacks()
+    {
+        double total = 0;
+        for (int i = 0; i < 100000; i++) {
+            var token = tokens[i & 3];
+            var selected = selectToken(token);
+            if (selected is not null) {
+                if (!ReferenceEquals(selected, token)) throw new Exception("Callback changed token identity");
+                total += selected.Raw.Length;
+            }
+        }
+        return total;
+    }
     static readonly double[] copyValues = Enumerable.Range(0, 10000).Select(i => (double)i).ToArray();
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static double CopyWithin()
