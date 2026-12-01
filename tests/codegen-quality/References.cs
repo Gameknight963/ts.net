@@ -5,6 +5,23 @@ using System.Runtime.CompilerServices;
 // Promise continuations are explicitly queued and drained on one thread.
 static class References
 {
+    sealed class LiteralToken(string type, string raw, string text)
+    {
+        internal string Type = type, Raw = raw, Text = text;
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double LiteralRecords()
+    {
+        var tokens = new List<LiteralToken>(100000);
+        for (int i = 0; i < 100000; i++)
+            tokens.Add(new((i & 1) != 0 ? "text" : "strong", "source", "body"));
+        double total = 0;
+        for (int i = 0; i < tokens.Count; i++) {
+            var token = tokens[i];
+            total += token.Type.Length + token.Raw.Length + token.Text.Length;
+        }
+        return total;
+    }
     sealed class ArgumentItem { internal double Value = 7; }
     static readonly ArgumentItem argumentItem = new();
     static readonly Func<ArgumentItem, double, double> argumentCallback = static (item, value) => item.Value + value;

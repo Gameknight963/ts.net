@@ -26,6 +26,7 @@ static class Program
                 "copywithin" => References.CopyWithin,
                 "argumentcalls" => References.ArgumentCalls,
                 "tokencallbacks" => References.TokenCallbacks,
+                "literalrecords" => References.LiteralRecords,
                 "objects" => References.Objects,
                 "escapingobjects" => References.EscapingObjects,
                 "classstringwrites" => References.ClassStringWrites,
