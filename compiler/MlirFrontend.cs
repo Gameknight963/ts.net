@@ -2058,12 +2058,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 {
                     string op = owner.Op(n);
                     if (op == "delete") return Delete(n);
-                    // General values require coercion. Keep actual scalar
-                    // operands on the arithmetic path below.
+                    // Non-numeric operands require coercion. Keep numbers on
+                    // the arithmetic path below.
                     if (op is "+" or "-" or "~")
                     {
                         var value = Expression(n.left);
-                        if (value.Type is "!tsnet.value" or "void")
+                        if (value.Type != "f64")
                         {
                             value = Convert(value, "!tsnet.value", n);
                             return Call(op == "+" ? "__tsnet_number" : op == "-" ? "__tsnet_negate" : "__tsnet_bitnot",

@@ -925,6 +925,10 @@ internal static partial class CompilerFunctions
                 b.call(RuntimeMember.WrapBoolean);
             }
             else if (is_text(op, text_not, c)) { il_condition(n.left, c, b); il_invert(b); b.call(RuntimeMember.WrapBoolean); }
+            else if (is_text(op, text_plus, c) && get_type(get_node(n.left, c).type, c).kind != TypeKind.Number)
+            {
+                il_boxed(n.left, c, b); b.call(RuntimeMember.Number); b.call(RuntimeMember.WrapNumber);
+            }
             else if (is_text(op, text_minus, c) && get_type(get_node(n.left, c).type, c).kind != TypeKind.Number)
             {
                 il_boxed(n.left, c, b); b.call(RuntimeMember.NumericNegate); b.from_object(n.type, c);
