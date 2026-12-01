@@ -170,6 +170,10 @@ public static partial class Js
     static void WriteBinary(Span<byte> bytes, string type, bool little, double value, BigInteger integer)
     {
         ulong bits = type.StartsWith("Big", StringComparison.Ordinal) ? (ulong)(integer & ulong.MaxValue) : type == "Float16" ? BitConverter.HalfToUInt16Bits((Half)value) : type == "Float64" ? unchecked((ulong)BitConverter.DoubleToInt64Bits(value)) : type == "Float32" ? BitConverter.SingleToUInt32Bits((float)value) : unchecked((uint)ToInt32(value));
+        WriteBinaryBits(bytes, little, bits);
+    }
+    static void WriteBinaryBits(Span<byte> bytes, bool little, ulong bits)
+    {
         if (bytes.Length == 1) bytes[0] = (byte)bits;
         else if (bytes.Length == 2) { if (little) BinaryPrimitives.WriteUInt16LittleEndian(bytes, (ushort)bits); else BinaryPrimitives.WriteUInt16BigEndian(bytes, (ushort)bits); }
         else if (bytes.Length == 4) { if (little) BinaryPrimitives.WriteUInt32LittleEndian(bytes, (uint)bits); else BinaryPrimitives.WriteUInt32BigEndian(bytes, (uint)bits); }

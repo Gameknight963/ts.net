@@ -43,11 +43,22 @@ public static partial class Js
             ReadTypedArrayNumber(Buffer.Bytes.AsSpan(Offset + index * Size, Size), numberKind);
         internal void Write(int index, object value)
         {
-            bool bigint = Kind.StartsWith("Big", StringComparison.Ordinal);
-            BigInteger integer = bigint ? BigIntValue(value, false) : default;
-            double number = bigint ? 0 : Number(value);
+            if (numberKind == TypedArrayNumberKind.None) {
+                BigInteger integer = BigIntValue(value, false);
+                if ((uint)index < (uint)Count) WriteBinary(Buffer.Bytes.AsSpan(Offset + index * Size, Size), Kind, BitConverter.IsLittleEndian, 0, integer);
+            } else WriteNumber(index, Number(value));
+        }
+        void WriteNumber(int index, double number)
+        {
             if (Name == "Uint8ClampedArray") number = double.IsNaN(number) ? 0 : Math.Round(Math.Clamp(number, 0, 255), MidpointRounding.ToEven);
-            if ((uint)index < (uint)Count) WriteBinary(Buffer.Bytes.AsSpan(Offset + index * Size, Size), Kind, BitConverter.IsLittleEndian, number, integer);
+            if ((uint)index < (uint)Count) WriteTypedArrayNumber(Buffer.Bytes.AsSpan(Offset + index * Size, Size), numberKind, number);
+        }
+        internal void WriteNumberIndex(double index, double? value)
+        {
+            // BigInt conversion throws even for an invalid or detached index.
+            if (numberKind == TypedArrayNumberKind.None) { WriteIndex(index, BoxNumber(value)); return; }
+            int position = index >= 0 && index <= int.MaxValue && index == Math.Truncate(index) ? (int)index : -1;
+            WriteNumber(position, value.GetValueOrDefault(double.NaN));
         }
         internal static bool NumericKey(string key, out double index)
         {

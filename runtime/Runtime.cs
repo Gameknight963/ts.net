@@ -363,8 +363,13 @@ public static partial class Js
     public static void IndexSetNumberValue(object receiver, object key, double? value)
     {
         if (IsNullish(receiver)) throw new InvalidOperationException("Cannot write property of null or undefined");
-        if (receiver is TypedArrayValue typed && key is double number) typed.WriteIndex(number, BoxNumber(value));
+        if (receiver is TypedArrayValue typed && key is double number) typed.WriteNumberIndex(number, value);
         else SetNumber(receiver, PropertyKey(key), value);
+    }
+    public static void IndexSetNumberKeyValue(object receiver, double? index, double? value)
+    {
+        if (index.HasValue && receiver is TypedArrayValue typed) typed.WriteNumberIndex(index.GetValueOrDefault(), value);
+        else IndexSetNumberValue(receiver, BoxNumber(index), value);
     }
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double ArrayPushOne(object receiver, object value)

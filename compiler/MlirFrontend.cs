@@ -165,6 +165,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_property_get_number(%receiver: !tsnet.value, %key: !tsnet.string) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_index_set(%receiver: !tsnet.value, %key: !tsnet.value, %value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_index_set_number(%receiver: !tsnet.value, %key: !tsnet.value, %value: !tsnet.number)");
+        module.AppendLine("  func.func private @__tsnet_index_set_number_key(%receiver: !tsnet.value, %key: !tsnet.number, %value: !tsnet.number)");
         module.AppendLine("  func.func private @__tsnet_checked_number(%value: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_checked_boolean(%value: !tsnet.value) -> !tsnet.optional_boolean");
         module.AppendLine("  func.func private @__tsnet_checked_string(%value: !tsnet.value) -> !tsnet.optional_string");
@@ -408,6 +409,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_property_get_number"] = new("Tsnet.Runtime", "", "Js", "GetNumber"),
             ["__tsnet_index_set"] = new("Tsnet.Runtime", "", "Js", "IndexSet"),
             ["__tsnet_index_set_number"] = new("Tsnet.Runtime", "", "Js", "IndexSetNumberValue"),
+            ["__tsnet_index_set_number_key"] = new("Tsnet.Runtime", "", "Js", "IndexSetNumberKeyValue"),
             ["__tsnet_checked_number"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedNumber"),
             ["__tsnet_checked_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedBoolean"),
             ["__tsnet_checked_string"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedString"),
@@ -1081,7 +1083,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         void PropertyStore(Reference reference, Value value, Node node)
         {
             if (!reference.Private && value.Type == "f64" && value.Addition == null) {
-                Effect("__tsnet_index_set_number", reference.Receiver, KeyValue(reference), Pack(value));
+                if (reference.Numeric) Effect("__tsnet_index_set_number_key", reference.Receiver, reference.Key, Pack(value));
+                else Effect("__tsnet_index_set_number", reference.Receiver, KeyValue(reference), Pack(value));
                 return;
             }
             var stored = Convert(value, "!tsnet.value", node);

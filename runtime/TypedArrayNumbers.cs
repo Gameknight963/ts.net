@@ -4,6 +4,18 @@ using System.Runtime.CompilerServices;
 public static partial class Js
 {
     enum TypedArrayNumberKind : byte { None, Float64, Float32, Float16, Int8, Uint8, Int16, Uint16, Int32, Uint32 }
+    static void WriteTypedArrayNumber(Span<byte> bytes, TypedArrayNumberKind kind, double value)
+    {
+        ulong bits = kind switch {
+            TypedArrayNumberKind.Float16 => BitConverter.HalfToUInt16Bits((Half)value),
+            TypedArrayNumberKind.Float32 => BitConverter.SingleToUInt32Bits((float)value),
+            TypedArrayNumberKind.Float64 => unchecked((ulong)BitConverter.DoubleToInt64Bits(value)),
+            TypedArrayNumberKind.Int8 or TypedArrayNumberKind.Uint8 or TypedArrayNumberKind.Int16 or
+                TypedArrayNumberKind.Uint16 or TypedArrayNumberKind.Int32 or TypedArrayNumberKind.Uint32 => unchecked((uint)ToInt32(value)),
+            _ => throw new InvalidOperationException("Typed array element is not a number")
+        };
+        WriteBinaryBits(bytes, BitConverter.IsLittleEndian, bits);
+    }
     static TypedArrayNumberKind TypedArrayNumberKindFrom(string kind) => kind switch
     {
         "Float64" => TypedArrayNumberKind.Float64,
