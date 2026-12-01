@@ -137,6 +137,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_builtin(%name: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_error_constructor(%name: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_function_arguments(%target: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_call_arguments_new(%length: i32) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_call_arguments_store(%arguments: !tsnet.value, %index: i32, %value: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_function_packed_arguments(%target: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_method_packed_arguments(%target: !tsnet.value, %receiver: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_construct_packed_arguments(%target: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_log_packed_arguments(%arguments: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_function0(%target: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_function_number0(%target: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_method_number0(%target: !tsnet.value, %receiver: !tsnet.value) -> !tsnet.number");
@@ -361,6 +367,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_builtin"] = new("Tsnet.Runtime", "", "Js", "BuiltinNamespace"),
             ["__tsnet_error_constructor"] = new("Tsnet.Runtime", "", "Js", "GetErrorConstructor"),
             ["__tsnet_function_arguments"] = new("Tsnet.Runtime", "", "Js", "CallFunctionArguments"),
+            ["__tsnet_call_arguments_new"] = new("Tsnet.Runtime", "", "Js", "MlirCallArguments"),
+            ["__tsnet_call_arguments_store"] = new("Tsnet.Runtime", "", "Js", "MlirStoreCallArgument"),
+            ["__tsnet_function_packed_arguments"] = new("Tsnet.Runtime", "", "Js", "MlirCallFunctionArguments"),
+            ["__tsnet_method_packed_arguments"] = new("Tsnet.Runtime", "", "Js", "MlirCallMethodArguments"),
+            ["__tsnet_construct_packed_arguments"] = new("Tsnet.Runtime", "", "Js", "MlirConstructArguments"),
+            ["__tsnet_log_packed_arguments"] = new("Tsnet.Runtime", "", "Js", "MlirLogArguments"),
             ["__tsnet_function0"] = new("Tsnet.Runtime", "", "Js", "CallFunction0"),
             ["__tsnet_function_number0"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeNumber0"),
             ["__tsnet_method_number0"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeMethodNumber0"),
@@ -769,9 +781,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 return receiver is {} singleReceiver ? Call("__tsnet_call_argument", "!tsnet.value", target, singleReceiver, value)
                     : Call("__tsnet_function1", "!tsnet.value", target, value);
             }
-            var list = ArgumentArray(arguments);
-            return receiver is {} boundReceiver ? Call("__tsnet_call_arguments", "!tsnet.value", target, boundReceiver, list)
-                : Call("__tsnet_function_arguments", "!tsnet.value", target, list);
+            var list = CallArguments(arguments);
+            return receiver is {} boundReceiver ? Call(list.Packed ? "__tsnet_method_packed_arguments" : "__tsnet_call_arguments", "!tsnet.value", target, boundReceiver, list.Value)
+                : Call(list.Packed ? "__tsnet_function_packed_arguments" : "__tsnet_function_arguments", "!tsnet.value", target, list.Value);
         }
         Value RuntimeConstruct(Value target, int arguments)
         {
@@ -781,7 +793,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 return value.Type == "f64" ? Call("__tsnet_construct_number1", "!tsnet.value", target, Pack(value))
                     : Call("__tsnet_construct_argument", "!tsnet.value", target, Convert(value, "!tsnet.value", N(arguments)));
             }
-            return Call("__tsnet_construct_arguments", "!tsnet.value", target, ArgumentArray(arguments));
+            var list = CallArguments(arguments);
+            return Call(list.Packed ? "__tsnet_construct_packed_arguments" : "__tsnet_construct_arguments", "!tsnet.value", target, list.Value);
         }
         Value ObjectLiteral(Node node)
         {
@@ -1019,6 +1032,22 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             var stored = Convert(value, "!tsnet.value", node);
             if (reference.Private) Call("__tsnet_private_set", "!tsnet.value", reference.Receiver, reference.Key, stored);
             else Effect("__tsnet_index_set", reference.Receiver, KeyValue(reference), stored);
+        }
+        (Value Value, bool Packed) CallArguments(int first)
+        {
+            int count = 0;
+            for (int id = first; id != 0; id = N(id).next) {
+                if (N(id).kind == NodeKind.Spread) return (ArgumentArray(first), false);
+                count++;
+            }
+            var arguments = Call("__tsnet_call_arguments_new", "!tsnet.value", Integer(count));
+            int index = 0;
+            for (int id = first; id != 0; id = N(id).next) {
+                var child = N(id);
+                var value = child.kind == NodeKind.Undefined && child.constant ? Undefined() : Convert(Expression(id), "!tsnet.value", child);
+                Effect("__tsnet_call_arguments_store", arguments, Integer(index++), value);
+            }
+            return (arguments, true);
         }
         Value ArgumentArray(int first, int elementType = 0)
         {
@@ -2121,7 +2150,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     {
                         if (n.children == 0 || N(n.children).next != 0 || N(n.children).kind == NodeKind.Spread)
                         {
-                            Effect("__tsnet_log_arguments", ArgumentArray(n.children)); return new("", "void");
+                            var logArguments = CallArguments(n.children);
+                            Effect(logArguments.Packed ? "__tsnet_log_packed_arguments" : "__tsnet_log_arguments", logArguments.Value); return new("", "void");
                         }
                         var value = Expression(n.children);
                         if (value.Addition != null) value = Convert(value, "!tsnet.value", n);
