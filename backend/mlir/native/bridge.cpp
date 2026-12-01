@@ -37,7 +37,7 @@ struct tsnet_mlir_session {
     }
 };
 
-uint32_t tsnet_mlir_abi_version(void) { return 11; }
+uint32_t tsnet_mlir_abi_version(void) { return 12; }
 
 tsnet_mlir_session *tsnet_mlir_create(void) {
     try {

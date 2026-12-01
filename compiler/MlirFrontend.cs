@@ -261,19 +261,20 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
     IEnumerable<Node> SourceParameters(Node function) => Parameters(function).Where(p => !ReceiverParameter(function, p));
     bool Number0Adapter(Node function) => function.right == 0 && !UsesArguments(function) &&
         !SourceParameters(function).Any() && AbiType(function) == "!tsnet.number";
-    enum ArgumentAbi { None, Number1, ValueNumber2 }
+    enum ArgumentAbi { None, Number1, Value1, ValueNumber2 }
     ArgumentAbi ArgumentAdapter(Node function)
     {
         if (function.right != 0 || UsesArguments(function)) return ArgumentAbi.None;
         var parameters = SourceParameters(function).ToArray();
         if (parameters.Any(p => p.left != 0 || p.right != 0 || p.third != 0)) return ArgumentAbi.None;
         if (parameters.Length == 1 && ParameterType(parameters[0]) == "!tsnet.number") return ArgumentAbi.Number1;
+        if (parameters.Length == 1 && ParameterType(parameters[0]) == "!tsnet.value") return ArgumentAbi.Value1;
         if (parameters.Length == 2 && ParameterType(parameters[0]) == "!tsnet.value" &&
             ParameterType(parameters[1]) == "!tsnet.number" && AbiType(function) == "!tsnet.number") return ArgumentAbi.ValueNumber2;
         return ArgumentAbi.None;
     }
     static string ArgumentAdapterName(ArgumentAbi abi) => abi switch {
-        ArgumentAbi.Number1 => "number1", ArgumentAbi.ValueNumber2 => "value_number2",
+        ArgumentAbi.Number1 => "number1", ArgumentAbi.Value1 => "value1", ArgumentAbi.ValueNumber2 => "value_number2",
         _ => throw new InvalidOperationException("No argument adapter selected")
     };
     string LiteralBytes(int text)
@@ -1291,7 +1292,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         {
             var fn = function.Value;
             bool pair = abi == ArgumentAbi.ValueNumber2;
-            string firstType = pair ? "!tsnet.value" : "!tsnet.number";
+            string firstType = abi == ArgumentAbi.Number1 ? "!tsnet.number" : "!tsnet.value";
             owner.module.Append("  func.func private @").Append(owner.FunctionName(fn)).Append('_').Append(ArgumentAdapterName(abi))
                 .Append("_adapter(%environment: !tsnet.value, %receiver: !tsnet.value, %first: ").Append(firstType)
                 .AppendLine(pair ? ", %second: !tsnet.number) -> !tsnet.number {" : ") -> !tsnet.value {");

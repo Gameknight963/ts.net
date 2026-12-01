@@ -21,6 +21,13 @@ public static partial class Js
     {
         public override object InvokeWithReceiver(object receiver, object[] arguments)
             => body(Environment, Receiver(receiver), arguments);
+        public override object InvokeArgument1(object value) => InvokeReceiverArgument1(Undefined, value);
+        public override object InvokeContinuation(object value) => InvokeReceiverArgument1(Undefined, value);
+    }
+    sealed class MlirValue1Callable(MlirFunctionBody body, MlirFunctionBody valueBody, object environment, string name, int length, string source)
+        : MlirCallable(body, environment, name, length, source)
+    {
+        public override object InvokeReceiverArgument1(object receiver, object value) => valueBody(Environment, Receiver(receiver), value);
     }
     // This shape has no observable arguments. General calls still evaluate
     // their arguments, then box the same numeric result as a typed call.
@@ -40,7 +47,6 @@ public static partial class Js
     {
         public override object InvokeReceiverNumber1(object receiver, double? value) => numberBody(Environment, Receiver(receiver), value);
         public override object InvokeReceiverArgument1(object receiver, object value) => InvokeReceiverNumber1(receiver, MlirCheckedNumber(value));
-        public override object InvokeArgument1(object value) => InvokeReceiverArgument1(Undefined, value);
     }
     sealed class MlirValueNumber2Callable(MlirFunctionBody body, MlirValueNumber2Body numberBody, object environment, string name, int length, string source)
         : MlirCallable(body, environment, name, length, source)
@@ -61,6 +67,11 @@ public static partial class Js
     public static object MlirFunctionNumber1(MlirFunctionBody body, MlirNumber1Body numberBody, object environment, string name, int length, string source, bool ordinary)
     {
         var function = new MlirNumber1Callable(body, numberBody, environment, name, length, source);
+        return ordinary ? MarkFunctionPrototype(function) : function;
+    }
+    public static object MlirFunctionValue1(MlirFunctionBody body, MlirFunctionBody valueBody, object environment, string name, int length, string source, bool ordinary)
+    {
+        var function = new MlirValue1Callable(body, valueBody, environment, name, length, source);
         return ordinary ? MarkFunctionPrototype(function) : function;
     }
     public static object MlirFunctionNumber0(MlirNumber0Body body, object environment, string name, int length, string source, bool ordinary)

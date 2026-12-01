@@ -539,14 +539,14 @@ internal static partial class MlirAssemblyEmitter
                                 throw Unsupported("Invalid callable metadata");
                             Function? argumentTarget = null;
                             string? argumentKind = null;
-                            foreach (string kind in new[] { "number1", "value_number2" }) {
+                            foreach (string kind in new[] { "number1", "value1", "value_number2" }) {
                                 if (!attrs.Remove(kind + "_callee", out var argumentSymbol)) continue;
                                 if (argumentTarget != null) throw Unsupported("Conflicting callable adapters");
                                 bool pair = kind == "value_number2";
                                 if (argumentSymbol.Kind != "symbol" || !byName.TryGetValue(Text(argumentSymbol.Hex), out argumentTarget) ||
                                     argumentTarget.Source.Blocks.IsEmpty || argumentTarget.Inputs.Length != (pair ? 4 : 3) ||
                                     argumentTarget.Inputs[0] != new Storage(Kind.Value) || argumentTarget.Inputs[1] != new Storage(Kind.Value) ||
-                                    argumentTarget.Inputs[2] != new Storage(pair ? Kind.Value : Kind.Number) ||
+                                    argumentTarget.Inputs[2] != new Storage(kind == "number1" ? Kind.Number : Kind.Value) ||
                                     pair && argumentTarget.Inputs[3] != new Storage(Kind.Number) ||
                                     argumentTarget.Output != new Storage(pair ? Kind.Number : Kind.Value))
                                     throw Unsupported("Invalid typed callable adapter");
@@ -575,9 +575,11 @@ internal static partial class MlirAssemblyEmitter
                             if (argumentTarget != null) {
                                 if (!argumentFactories.TryGetValue(argumentKind!, out var factory)) {
                                     bool pair = argumentKind == "value_number2";
-                                    int bodyType = plan.Ref("Tsnet.Runtime", "", pair ? "MlirValueNumber2Body" : "MlirNumber1Body");
+                                    int bodyType = argumentKind == "value1" ? functionBodyType
+                                        : plan.Ref("Tsnet.Runtime", "", pair ? "MlirValueNumber2Body" : "MlirNumber1Body");
                                     int bodyConstructor = plan.Method(6, bodyType, ".ctor", -1, [-5, -9], flags: 1);
-                                    int create = plan.Method(6, jsRuntime, pair ? "MlirFunctionValueNumber2" : "MlirFunctionNumber1", -5,
+                                    string factoryName = argumentKind == "value1" ? "MlirFunctionValue1" : pair ? "MlirFunctionValueNumber2" : "MlirFunctionNumber1";
+                                    int create = plan.Method(6, jsRuntime, factoryName, -5,
                                         [functionBodyType, bodyType, -5, -4, -6, -4, -2]);
                                     factory = (bodyType, bodyConstructor, create);
                                     argumentFactories.Add(argumentKind!, factory);
