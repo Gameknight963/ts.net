@@ -91,8 +91,14 @@ func (b *irBuilder) reflectionDefinitionValue(n *ast.Node, seen map[*ast.Node]bo
 			}
 			owner := declaration.Parent.Parent
 			if (name.Kind == ast.KindIdentifier || name.Kind == ast.KindStringLiteral) && (name.Text() == "defineProperty" || name.Text() == "defineProperties" || name.Text() == "preventExtensions" || name.Text() == "seal" || name.Text() == "freeze") && owner != nil &&
-				(owner.Kind == ast.KindVariableDeclaration || owner.Kind == ast.KindParameter) && b.reflectionBindingValue(owner, seen, b.reflectionDefinitionValue) == 1 {
-				return 2
+				(owner.Kind == ast.KindVariableDeclaration || owner.Kind == ast.KindParameter) {
+				kind := b.reflectionBindingValue(owner, seen, b.reflectionDefinitionValue)
+				if kind >= 3 {
+					return 3
+				}
+				if kind == 1 {
+					return 2
+				}
 			}
 		}
 		if declaration.Kind == ast.KindBindingElement {
@@ -119,19 +125,13 @@ func (b *irBuilder) reflectionDefinitionValue(n *ast.Node, seen map[*ast.Node]bo
 			ast.KindAmpersandAmpersandEqualsToken, ast.KindBarBarEqualsToken, ast.KindQuestionQuestionEqualsToken:
 			left := b.reflectionDefinitionValue(expression.Left, seen)
 			right := b.reflectionDefinitionValue(expression.Right, seen)
-			if right > left {
-				return right
-			}
-			return left
+			return left | right
 		}
 	case ast.KindConditionalExpression:
 		expression := n.AsConditionalExpression()
 		left := b.reflectionDefinitionValue(expression.WhenTrue, seen)
 		right := b.reflectionDefinitionValue(expression.WhenFalse, seen)
-		if right > left {
-			return right
-		}
-		return left
+		return left | right
 	case ast.KindPropertyAccessExpression:
 		if !reflectionFunctionMember(n) && b.reflectionDefinitionValue(n.Expression(), maps.Clone(seen)) >= 3 {
 			return 3

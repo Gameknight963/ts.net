@@ -32,6 +32,7 @@ type irLabel struct {
 	statement *ast.Node
 }
 type irBuilder struct {
+	calleeSummaries       *calleeSummaries
 	mutableNumberMethods  bool
 	mutableObjectMethods  bool
 	mutableConsoleLog     bool

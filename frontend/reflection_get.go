@@ -58,7 +58,7 @@ func (b *irBuilder) reflectionGetFunction(n *ast.Node, seen map[*ast.Node]bool) 
 		}
 	case ast.KindPropertyAccessExpression, ast.KindElementAccessExpression:
 		owner, name := deletionAccess(n)
-		if owner != nil && name == "get" && b.reflectionDeletionValue(owner, maps.Clone(seen)) == 1 {
+		if owner != nil && (name == "get" || name == "") && b.reflectionDeletionValue(owner, maps.Clone(seen))&1 != 0 {
 			return 1
 		}
 		return b.reflectionPropertyValueLimit(n, seen, b.reflectionGetFunction, 1)
@@ -85,7 +85,11 @@ func (b *irBuilder) reflectionGetValue(n *ast.Node, seen map[*ast.Node]bool, cla
 	}
 	owner := arguments[0]
 	names, known := b.constantDeletionKeys(arguments[1])
-	if classify(owner, maps.Clone(seen)) == 1 {
+	ownerKind := classify(owner, maps.Clone(seen))
+	if ownerKind >= 3 {
+		return 3, true
+	}
+	if ownerKind == 1 {
 		if !known {
 			return 3, true
 		}

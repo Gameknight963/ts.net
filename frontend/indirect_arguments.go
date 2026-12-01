@@ -50,6 +50,7 @@ func (b *irBuilder) prepareIndirectReflectionSources(files []*ast.SourceFile) {
 			parameter.AsParameterDeclaration().DotDotDotToken == nil && !known[edge{parameter, value}] {
 			known[edge{parameter, value}] = true
 			b.reflectionSources[parameter] = append(b.reflectionSources[parameter], value)
+			b.invalidateCalleeSummaries()
 			changed = true
 		}
 	}
@@ -88,11 +89,7 @@ func (b *irBuilder) prepareIndirectReflectionSources(files []*ast.SourceFile) {
 	}
 }
 
-func (b *irBuilder) indirectSourceSignatures(source *ast.Node, found func(*checker.Signature)) {
-	b.indirectSourceSignaturesSeen(source, map[*ast.Node]bool{}, found)
-}
-
-func (b *irBuilder) indirectSourceSignaturesSeen(source *ast.Node, active map[*ast.Node]bool, found func(*checker.Signature)) {
+func (b *irBuilder) walkIndirectSourceSignatures(source *ast.Node, active map[*ast.Node]bool, found func(*checker.Signature)) {
 	var visit func(*ast.Node, map[*ast.Node]bool) int
 	visit = func(n *ast.Node, seen map[*ast.Node]bool) int {
 		if n == nil || seen[n] {

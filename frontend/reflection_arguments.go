@@ -12,6 +12,7 @@ import (
 // Retain expressions rather than their current classification: aliases can
 // be reassigned or pass through several functions before reaching an operation.
 func (b *irBuilder) prepareReflectionSources(files []*ast.SourceFile) {
+	b.invalidateCalleeSummaries()
 	b.reflectionSources = map[*ast.Node][]*ast.Node{}
 	b.reflectionIterations = map[*ast.Node][]*ast.Node{}
 	b.reflectionMapValues = nil
@@ -130,13 +131,15 @@ func (b *irBuilder) reflectionIterationValue(source *ast.Node, seen map[*ast.Nod
 		value := classify(element, active)
 		if result == 1 && value >= 2 || value == 1 && result >= 2 {
 			result = 3
-		} else if value > result {
-			result = value
+		} else {
+			result |= value
 		}
 		return result
 	})
 }
 
+// Namespace (1) and method (2) are independent possibilities. Their union is
+// mixed (3), so aggregations use bitwise OR rather than numeric maximum.
 func (b *irBuilder) reflectionBindingValue(parameter *ast.Node, seen map[*ast.Node]bool, classify func(*ast.Node, map[*ast.Node]bool) int) int {
 	if seen[parameter] {
 		return 0
@@ -174,21 +177,15 @@ func (b *irBuilder) reflectionBindingValue(parameter *ast.Node, seen map[*ast.No
 			}
 			owner := pattern.Parent
 			if owner != nil && (owner.Kind == ast.KindVariableDeclaration || owner.Kind == ast.KindParameter) {
-				if value := b.reflectionContainerValue(owner.Initializer(), names, seen, classify); value > result {
-					result = value
-				}
+				result |= b.reflectionContainerValue(owner.Initializer(), names, seen, classify)
 				for _, source := range b.reflectionSources[owner] {
-					if value := b.reflectionContainerValue(source, names, seen, classify); value > result {
-						result = value
-					}
+					result |= b.reflectionContainerValue(source, names, seen, classify)
 				}
 				for _, source := range b.reflectionIterations[owner] {
 					value := b.reflectionIterationValue(source, seen, func(element *ast.Node, active map[*ast.Node]bool) int {
 						return b.reflectionContainerValue(element, names, active, classify)
 					})
-					if value > result {
-						result = value
-					}
+					result |= value
 				}
 			}
 		}
@@ -200,14 +197,10 @@ func (b *irBuilder) reflectionBindingValue(parameter *ast.Node, seen map[*ast.No
 		}
 	}
 	for _, argument := range b.reflectionSources[parameter] {
-		if value := classify(argument, seen); value > result {
-			result = value
-		}
+		result |= classify(argument, seen)
 	}
 	for _, source := range b.reflectionIterations[parameter] {
-		if value := b.reflectionIterationValue(source, seen, classify); value > result {
-			result = value
-		}
+		result |= b.reflectionIterationValue(source, seen, classify)
 	}
 	return result
 }
@@ -241,18 +234,14 @@ func (b *irBuilder) reflectionReadProperties(owner *ast.Node, names []string, un
 		if property == nil || property.ValueDeclaration == nil {
 			continue
 		}
-		if value := b.reflectionBindingValue(property.ValueDeclaration, seen, classify); value > result {
-			result = value
-		}
+		result |= b.reflectionBindingValue(property.ValueDeclaration, seen, classify)
 	}
 	if result < maximum {
 		selected := names
 		if unknown {
 			selected = nil
 		}
-		if value := b.reflectionContainerValue(owner, selected, seen, classify); value > result {
-			result = value
-		}
+		result |= b.reflectionContainerValue(owner, selected, seen, classify)
 	}
 	return result
 }
@@ -263,9 +252,7 @@ func (b *irBuilder) reflectionContainerValue(owner *ast.Node, names []string, se
 	visited := map[*ast.Node]bool{}
 	result := 0
 	add := func(value int) {
-		if value > result {
-			result = value
-		}
+		result |= value
 	}
 	matches := func(name string) bool {
 		if names == nil {
@@ -373,10 +360,10 @@ func (b *irBuilder) reflectionReturnedValue(n *ast.Node, seen map[*ast.Node]bool
 			return b.reflectionBodyValue(declaration.Body(), seen, classify)
 		}
 	}
-	// An any call can still invoke a known source function. Share the active
-	// set with callee resolution so recursive factories cannot restart the walk.
+	// An any call can still invoke a known source function. Callee summaries
+	// converge independently; this local guard still prevents body recursion.
 	result := 0
-	b.indirectSourceSignaturesSeen(n.Expression(), maps.Clone(seen), func(actual *checker.Signature) {
+	b.indirectSourceSignatures(n.Expression(), func(actual *checker.Signature) {
 		declaration := actual.Declaration()
 		if declaration == nil || declaration.Body() == nil || seen[declaration] {
 			return
@@ -386,8 +373,8 @@ func (b *irBuilder) reflectionReturnedValue(n *ast.Node, seen map[*ast.Node]bool
 		value := b.reflectionBodyValue(declaration.Body(), active, classify)
 		if result == 1 && value >= 2 || value == 1 && result >= 2 {
 			result = 3
-		} else if value > result {
-			result = value
+		} else {
+			result |= value
 		}
 	})
 	return result
@@ -407,9 +394,7 @@ func (b *irBuilder) reflectionBodyValue(body *ast.Node, seen map[*ast.Node]bool,
 			return false
 		}
 		if node.Kind == ast.KindReturnStatement {
-			if value := classify(node.Expression(), seen); value > result {
-				result = value
-			}
+			result |= classify(node.Expression(), seen)
 			return false
 		}
 		node.ForEachChild(visit)
@@ -478,8 +463,8 @@ func (b *irBuilder) reflectionMapValue(n *ast.Node, seen map[*ast.Node]bool, cla
 		// A namespace and a callable cannot be represented by either alone.
 		if result == 1 && value >= 2 || value == 1 && result >= 2 {
 			result = 3
-		} else if value > result {
-			result = value
+		} else {
+			result |= value
 		}
 	}
 	// Any key can be selected, and aliases can hide the particular map. Union

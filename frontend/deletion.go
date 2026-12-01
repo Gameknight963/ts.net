@@ -156,8 +156,14 @@ func (b *irBuilder) reflectionDeletionValue(n *ast.Node, seen map[*ast.Node]bool
 			}
 			owner := declaration.Parent.Parent
 			if (name.Kind == ast.KindIdentifier || name.Kind == ast.KindStringLiteral) && name.Text() == "deleteProperty" && owner != nil &&
-				(owner.Kind == ast.KindVariableDeclaration || owner.Kind == ast.KindParameter) && b.reflectionBindingValue(owner, seen, b.reflectionDeletionValue) == 1 {
-				return 2
+				(owner.Kind == ast.KindVariableDeclaration || owner.Kind == ast.KindParameter) {
+				kind := b.reflectionBindingValue(owner, seen, b.reflectionDeletionValue)
+				if kind >= 3 {
+					return 3
+				}
+				if kind == 1 {
+					return 2
+				}
 			}
 		}
 		if declaration.Kind == ast.KindBindingElement {
@@ -184,19 +190,13 @@ func (b *irBuilder) reflectionDeletionValue(n *ast.Node, seen map[*ast.Node]bool
 			ast.KindAmpersandAmpersandEqualsToken, ast.KindBarBarEqualsToken, ast.KindQuestionQuestionEqualsToken:
 			left := b.reflectionDeletionValue(expression.Left, seen)
 			right := b.reflectionDeletionValue(expression.Right, seen)
-			if right > left {
-				return right
-			}
-			return left
+			return left | right
 		}
 	case ast.KindConditionalExpression:
 		expression := n.AsConditionalExpression()
 		left := b.reflectionDeletionValue(expression.WhenTrue, seen)
 		right := b.reflectionDeletionValue(expression.WhenFalse, seen)
-		if right > left {
-			return right
-		}
-		return left
+		return left | right
 	case ast.KindPropertyAccessExpression:
 		if !reflectionFunctionMember(n) && b.reflectionDeletionValue(n.Expression(), maps.Clone(seen)) >= 3 {
 			return 3
