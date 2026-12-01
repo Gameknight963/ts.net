@@ -5,6 +5,16 @@ using System.Runtime.CompilerServices;
 // Promise continuations are explicitly queued and drained on one thread.
 static class References
 {
+    sealed class ArgumentItem { internal double Value = 7; }
+    static readonly ArgumentItem argumentItem = new();
+    static readonly Func<ArgumentItem, double, double> argumentCallback = static (item, value) => item.Value + value;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double ArgumentCalls()
+    {
+        double sum = 0;
+        for (int i = 0; i < 100000; i++) sum += argumentCallback(argumentItem, i);
+        return sum;
+    }
     static readonly double[] copyValues = Enumerable.Range(0, 10000).Select(i => (double)i).ToArray();
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static double CopyWithin()
