@@ -69,6 +69,10 @@ public static partial class Js
         var function = new MlirNumber1Callable(body, numberBody, environment, name, length, source);
         return ordinary ? MarkFunctionPrototype(function) : function;
     }
+    public static object MlirCallFunctionNumber1(object target, double? value) => target is MlirNumber1Callable function
+        ? function.InvokeReceiverNumber1(Undefined, value) : CallFunctionArgument(target, BoxNumber(value));
+    public static object MlirCallMethodNumber1(object target, object receiver, double? value) => target is MlirNumber1Callable function
+        ? function.InvokeReceiverNumber1(SuperReceiver(receiver), value) : CallMethodArgument(target, receiver, BoxNumber(value));
     public static object MlirFunctionValue1(MlirFunctionBody body, MlirFunctionBody valueBody, object environment, string name, int length, string source, bool ordinary)
     {
         var function = new MlirValue1Callable(body, valueBody, environment, name, length, source);

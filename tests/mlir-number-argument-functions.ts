@@ -48,3 +48,30 @@ class Replacement {
 }
 const replaced = new Replacement(19);
 console.log(replaced.value, replaced instanceof Replacement);
+const order: string[] = [];
+const receiver = {
+    bias: 30,
+    get callback() {
+        order.push('target');
+        return function(this: { bias: number }, value: number): number { return this.bias + value; };
+    }
+};
+function next(): number { order.push('argument'); return 2; }
+console.log(receiver.callback(next()), order.join(','));
+function lexical(this: { bias: number }): (value: number) => number {
+    return value => this.bias + value;
+}
+const lexicalCallback = lexical.call({ bias: 40 });
+console.log(lexicalCallback(3), lexicalCallback.call({ bias: 100 }, 4));
+function input(value: number): string {
+    return String(value) + ':' + Object.is(value, -0) + ':' + Number.isNaN(value);
+}
+const inputCallback = input;
+console.log(inputCallback(-0), inputCallback(NaN), inputCallback(Infinity));
+let missing: number | undefined;
+console.log(inputCallback(missing as number));
+const genericCallbacks: ((value: number) => any)[] = [defaults, rest, raw, value => value > 3];
+for (const callback of genericCallbacks) console.log(callback(4));
+function free(this: any, value: number): string { return String(this === undefined) + ':' + value; }
+const freeCallback = free;
+console.log(freeCallback(5));

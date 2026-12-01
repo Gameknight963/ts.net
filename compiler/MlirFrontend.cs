@@ -149,6 +149,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_function_number0(%target: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_method_number0(%target: !tsnet.value, %receiver: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_function1(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_function_number1(%target: !tsnet.value, %argument: !tsnet.number) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_method_number1(%target: !tsnet.value, %receiver: !tsnet.value, %argument: !tsnet.number) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct0(%target: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_argument(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_number1(%target: !tsnet.value, %argument: !tsnet.number) -> !tsnet.value");
@@ -393,6 +395,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_function_number0"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeNumber0"),
             ["__tsnet_method_number0"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeMethodNumber0"),
             ["__tsnet_function1"] = new("Tsnet.Runtime", "", "Js", "CallFunctionArgument"),
+            ["__tsnet_function_number1"] = new("Tsnet.Runtime", "", "Js", "MlirCallFunctionNumber1"),
+            ["__tsnet_method_number1"] = new("Tsnet.Runtime", "", "Js", "MlirCallMethodNumber1"),
             ["__tsnet_construct0"] = new("Tsnet.Runtime", "", "Js", "Construct0"),
             ["__tsnet_construct_argument"] = new("Tsnet.Runtime", "", "Js", "ConstructArgument"),
             ["__tsnet_construct_number1"] = new("Tsnet.Runtime", "", "Js", "ConstructNumberArgument"),
@@ -815,7 +819,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     : Call("__tsnet_function0", "!tsnet.value", target);
             if (SingleArgument(arguments))
             {
-                var value = SingleArgumentValue(arguments);
+                var argument = Expression(arguments);
+                if (argument.Type == "f64" && argument.Addition == null)
+                    return receiver is {} numericReceiver
+                        ? Call("__tsnet_method_number1", "!tsnet.value", target, numericReceiver, Pack(argument))
+                        : Call("__tsnet_function_number1", "!tsnet.value", target, Pack(argument));
+                var value = Convert(argument, "!tsnet.value", N(arguments));
                 return receiver is {} singleReceiver ? Call("__tsnet_call_argument", "!tsnet.value", target, singleReceiver, value)
                     : Call("__tsnet_function1", "!tsnet.value", target, value);
             }

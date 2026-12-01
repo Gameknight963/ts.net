@@ -14,6 +14,15 @@ public static class NumericAdapters
     {
         generalCalls++; lastEnvironment = environment; lastReceiver = receiver; lastArguments = arguments; return environment;
     }
+    sealed class DifferentNumericEntry() : JsFunction(null, null, "host", 1), INumberArgumentFunction
+    {
+        internal object Receiver = null!;
+        internal readonly List<object[]> Arguments = [];
+        public override object Invoke(object[] arguments) { Receiver = Js.Undefined; Arguments.Add(arguments); return arguments[0]; }
+        public override object InvokeWithReceiver(object receiver, object[] arguments) { Receiver = receiver; Arguments.Add(arguments); return arguments[0]; }
+        public object InvokeNumberArgument(double? value) => throw new Exception("Receiverless numeric entry used");
+        public override object InvokeReceiverNumber1(object receiver, double? value) => throw new Exception("Custom numeric entry used");
+    }
     internal static void Check()
     {
         const string source = """
@@ -68,8 +77,24 @@ public static class NumericAdapters
                     catch (InvalidCastException) { }
                 }
                 if (numericCalls != 3 || function.GetSourceText() != "source text") throw new Exception("Checked entry or source metadata changed");
+                Js.MlirCallFunctionNumber1(function, -0.0);
+                if (numericCalls != 4 || generalCalls != 2 || !ReferenceEquals(lastReceiver, Js.Undefined) ||
+                    BitConverter.DoubleToInt64Bits(lastNumber!.Value) != long.MinValue)
+                    throw new Exception("Typed free call lost signed zero or receiver");
+                Js.MlirCallMethodNumber1(function, receiver, null);
+                if (numericCalls != 5 || lastNumber.HasValue || !ReferenceEquals(lastReceiver, receiver))
+                    throw new Exception("Typed method call lost undefined or receiver");
             } finally { context.Unload(); }
         }
+        var host = new DifferentNumericEntry();
+        object hostReceiver = new();
+        Js.MlirCallFunctionNumber1(host, null);
+        if (!ReferenceEquals(host.Receiver, Js.Undefined) || !ReferenceEquals(host.Arguments[0][0], Js.Undefined))
+            throw new Exception("General free-call fallback changed");
+        Js.MlirCallMethodNumber1(host, hostReceiver, -0.0);
+        if (!ReferenceEquals(host.Receiver, hostReceiver) || host.Arguments[1].Length != 1 ||
+            BitConverter.DoubleToInt64Bits((double)host.Arguments[1][0]) != long.MinValue || ReferenceEquals(host.Arguments[0], host.Arguments[1]))
+            throw new Exception("General method fallback lost receiver, signed zero or fresh arguments");
         foreach (string target in new[] { "@missing", "@general", "7 : i32" }) {
             try { session.OptimizeSnapshot(source.Replace("number1_callee = @numeric", "number1_callee = " + target)); throw new Exception("Malformed numeric adapter accepted"); }
             catch (MlirException) { }
