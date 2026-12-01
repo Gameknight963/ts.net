@@ -1,0 +1,57 @@
+export {};
+const identity = {};
+function record(value: any): any { return { type: 'text', raw: value, text: 'body' }; }
+for (const value of [undefined, null, 3, -0, NaN, identity, 'hello', true, Symbol('value'), 42n, () => 7]) {
+    const item = record(value);
+    console.log(item.type, Object.is(item.raw, value), Object.hasOwn(item, 'raw'),
+        Object.getPrototypeOf(item) === Object.prototype, 'toString' in item,
+        item instanceof Object, item.constructor === Object);
+    item.raw = undefined;
+    console.log(item.raw === undefined, Object.hasOwn(item, 'raw'));
+    item.raw = null;
+    console.log(item.raw === null);
+    item.raw = 7;
+    item.raw++;
+    console.log(item.raw, JSON.stringify(item));
+}
+const first = record('first'), second = record('second');
+first.raw = undefined;
+console.log(first.raw === undefined, second.raw, Object.keys(first).join(','));
+delete first.type;
+first.type = 'again';
+console.log(Object.keys(first).join(','), first.type, second.type);
+const described = record('old');
+Object.defineProperty(described, 'raw', { get() { return 'getter'; }, configurable: true });
+console.log(described.raw, Object.keys(described).join(','));
+delete described.raw;
+described.raw = 'new';
+console.log(described.raw, Object.keys(described).join(','));
+const inherited = record('own');
+Object.setPrototypeOf(inherited, { inherited: 9 });
+console.log(inherited.inherited, 'inherited' in inherited, inherited.raw, Object.hasOwn(inherited, 'inherited'));
+const frozen = Object.freeze(record('frozen'));
+try { frozen.raw = 'changed'; } catch { console.log('frozen'); }
+console.log(frozen.raw, Object.isFrozen(frozen));
+const sealed = Object.seal(record('sealed'));
+sealed.raw = 'written';
+try { sealed.extra = 1; } catch { console.log('sealed'); }
+console.log(sealed.raw, Object.keys(sealed).join(','));
+const copied = { ...record('copy') };
+console.log(copied.raw, copied.type, Object.keys(copied).join(','));
+let effects = '';
+function step(name: string): string { effects += name; return name; }
+const ordered = { first: step('a'), nested: { value: step('b') }, last: step('c') };
+console.log(effects, ordered.nested.value);
+const named = { fn: function () {}, arrow: () => 1, ctor: class {} };
+console.log(named.fn.name, named.arrow.name, named.ctor.name);
+const unusual = { '': undefined, '\0': null, '\uD800': identity, '\u{10000}': 3 };
+console.log(unusual[''] === undefined, unusual['\0'] === null,
+    unusual['\uD800'] === identity, unusual['\u{10000}'], Object.keys(unusual).length);
+console.log(({ a: 1 }).a, ({ a: 1, b: 2 }).b, ({ a: 1, b: 2, c: 3, d: 4 }).d);
+const wide = { a: 1, b: 2, c: 3, d: 4, e: 5 };
+const key = 'computed';
+const fallback = { [key]: 8, ...wide, get value(): number { return this.e; }, method(): number { return this.a; } };
+console.log(fallback.computed, fallback.value, fallback.method(), Object.keys(fallback).join(','));
+const proto = { inherited: 'prototype' };
+const explicit = { __proto__: proto, raw: 'own' } as any;
+console.log(explicit.inherited, explicit.raw, Object.getPrototypeOf(explicit) === proto);

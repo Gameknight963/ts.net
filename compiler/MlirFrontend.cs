@@ -70,6 +70,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_require_string(%payload: !tsnet.string, %defined: i1) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_array() -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_object() -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_object_fields(%count: i32, %first: !tsnet.string, %second: !tsnet.string, %third: !tsnet.string, %fourth: !tsnet.string) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_initialize_object_field(%target: !tsnet.value, %index: i32, %key: !tsnet.string, %value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_create_class(%name: !tsnet.string, %fields: !tsnet.value, %constructor: !tsnet.value, %parent: !tsnet.value, %derived: i1, %source: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_create_class_fields(%name: !tsnet.string, %fields: !tsnet.value, %constructor: !tsnet.value, %parent: !tsnet.value, %derived: i1, %source: !tsnet.string, %count: i32, %references: i32, %key0: !tsnet.string, %key1: !tsnet.string, %key2: !tsnet.string, %key3: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_class_method(%class: !tsnet.value, %key: !tsnet.string, %method: !tsnet.value, %static: i1, %mode: i32)");
@@ -311,6 +313,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_require_string"] = new("Tsnet.Runtime", "", "Js", "MlirRequireString"),
             ["__tsnet_array"] = new("Tsnet.Runtime", "", "Js", "MlirArray"),
             ["__tsnet_object"] = new("Tsnet.Runtime", "", "Js", "MlirObject"),
+            ["__tsnet_object_fields"] = new("Tsnet.Runtime", "", "Js", "MlirObjectFields"),
+            ["__tsnet_initialize_object_field"] = new("Tsnet.Runtime", "", "Js", "MlirInitializeObjectField"),
             ["__tsnet_create_class"] = new("Tsnet.Runtime", "", "Js", "MlirCreateClass"),
             ["__tsnet_create_class_fields"] = new("Tsnet.Runtime", "", "Js", "MlirCreateClassFields"),
             ["__tsnet_class_method"] = new("Tsnet.Runtime", "", "Js", "DefineClassMethod"),
@@ -864,7 +868,25 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     missing.left != 0 || missing.right != 0 || missing.third != 0 || missing.fourth != 0 || missing.children != 0)
                     throw Error(node, "Unsupported enum initializer marker");
             }
-            var result = Call("__tsnet_object", "!tsnet.value");
+            var literalFields = new List<int>();
+            bool fixedFields = !moduleNamespace && !spreadSnapshot && !node.constant;
+            var fieldNames = new HashSet<string>(StringComparer.Ordinal);
+            for (int id = node.children; fixedFields && id != 0; id = N(id).next) {
+                var property = N(id);
+                fixedFields = property.kind == NodeKind.Property && property.left != 0 && property.children == 0 &&
+                    property.right == 0 && property.third == 0 && property.fourth == 0 &&
+                    owner.Text(property.name) != "__proto__" && fieldNames.Add(owner.LiteralBytes(property.name));
+                literalFields.Add(property.name);
+                if (literalFields.Count > 4) fixedFields = false;
+            }
+            fixedFields &= literalFields.Count != 0;
+            Value result;
+            if (fixedFields) {
+                var keys = new Value[4];
+                for (int i = 0; i < keys.Length; i++) keys[i] = i < literalFields.Count ? Literal(literalFields[i]) : Text("");
+                result = Call("__tsnet_object_fields", "!tsnet.value", Integer(literalFields.Count), keys[0], keys[1], keys[2], keys[3]);
+            } else result = Call("__tsnet_object", "!tsnet.value");
+            int fieldIndex = 0;
             for (int id = node.children; id != 0; id = N(id).next)
             {
                 var property = N(id);
@@ -896,6 +918,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 if (property.constant) value = Call("__tsnet_name_function", "!tsnet.value", value, key);
                 if (prototype) Effect("__tsnet_literal_prototype", result, value);
                 else if (mode != 0) Effect("__tsnet_define_accessor", result, key, value, Integer(mode));
+                else if (fixedFields) Effect("__tsnet_initialize_object_field", result, Integer(fieldIndex++), key, value);
                 else Effect("__tsnet_define_own", result, key, value);
             }
             if (node.constant) Effect("__tsnet_initialize_enum", result);

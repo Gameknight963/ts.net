@@ -130,6 +130,7 @@ internal static partial class MlirAssemblyEmitter
         }
         int program = plan.DefineType("Program", obj);
         var classStorage = new ClassStorageEmitter(plan, program, jsRuntime, text);
+        var objectStorage = new ObjectStorageEmitter(plan, program, jsRuntime);
         foreach (var f in functions)
         {
             if (string.IsNullOrEmpty(f.Name) || f.Name.IndexOf('\0') >= 0) throw Unsupported("Invalid function name");
@@ -488,6 +489,9 @@ internal static partial class MlirAssemblyEmitter
                                 for (int i = 0; i < 6; i++) Load(op.Operands[i]);
                                 classStorage.LoadAllocator(f.Method, allocator, f.NextLabel++);
                                 Ins(0x28, classStorage.CreateMethod);
+                            } else if (objectStorage.TryLayout(callee, op, definitions, bindings, out int layoutGetter)) {
+                                Ins(0x28, layoutGetter);
+                                Ins(0x28, objectStorage.CreateMethod);
                             } else {
                                 foreach (int operand in op.Operands) Load(operand);
                                 Ins(0x28, callee.Method);

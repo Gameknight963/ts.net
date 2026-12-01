@@ -1,5 +1,12 @@
 using Tsnet.Mlir;
 
+if (args.SequenceEqual(new[] { "--check-object-records" }))
+{
+    try { ObjectRecords.Check(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+
 if (args.SequenceEqual(new[] { "--check-value1-functions" }))
 {
     try { Value1Functions.Check(); }
@@ -231,6 +238,7 @@ ValueNumber2Functions.Check();
 Value1Functions.Check();
 ArrayPushChecks.Check();
 GeneratedClassStorage.Check();
+ObjectRecords.Check();
 ValueSlots.Check();
 NullableNumbers.Check();
 ScalarProjectionLoops.Check();
