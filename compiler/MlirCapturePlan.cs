@@ -16,7 +16,37 @@ internal sealed class MlirCapturePlan
     internal readonly Dictionary<int, Node> RootFunctions = [];
     internal readonly HashSet<int> WrittenFunctions = [];
     internal readonly HashSet<int> SeparateBodyVars = [];
+    internal readonly Dictionary<int, int> CellSlots = [];
+    internal readonly Dictionary<int, int> ScopeCellCounts = [];
     internal bool Enabled => Captured.Count != 0;
+
+    void LayoutCells()
+    {
+        // Parameter and separate body-var scopes may declare the same symbol.
+        // Join their layouts so a slot miss can safely continue to the parent.
+        var groups = Scopes.Keys.ToDictionary(scope => scope, scope => scope);
+        int Group(int scope)
+        {
+            if (groups[scope] != scope) groups[scope] = Group(groups[scope]);
+            return groups[scope];
+        }
+        var owners = new Dictionary<int, int>();
+        foreach (var (scope, bindings) in Scopes)
+            foreach (int symbol in bindings.Keys)
+                if (owners.TryGetValue(symbol, out int previous)) groups[Group(scope)] = Group(previous);
+                else owners.Add(symbol, scope);
+        var layouts = new Dictionary<int, Dictionary<int, int>>();
+        foreach (var (scope, bindings) in Scopes)
+        {
+            int group = Group(scope);
+            if (!layouts.TryGetValue(group, out var layout)) layouts.Add(group, layout = []);
+            foreach (int symbol in bindings.Keys)
+                if (!layout.ContainsKey(symbol)) layout.Add(symbol, layout.Count);
+        }
+        foreach (int scope in Scopes.Keys) ScopeCellCounts.Add(scope, layouts[Group(scope)].Count);
+        foreach (var layout in layouts.Values)
+            foreach (var (symbol, slot) in layout) CellSlots.Add(symbol, slot);
+    }
 
     internal static MlirCapturePlan Create(Compiler c)
     {
@@ -241,6 +271,7 @@ internal sealed class MlirCapturePlan
             if (!result.Scopes.TryGetValue(0, out var root)) result.Scopes[0] = root = [];
             root[symbol] = descriptor;
         }
+        result.LayoutCells();
         return result;
     }
 }

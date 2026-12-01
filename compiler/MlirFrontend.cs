@@ -194,12 +194,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_new_target(%receiver: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_enable_new_target(%function: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_arguments(%receiver: !tsnet.value) -> !tsnet.value");
-        module.AppendLine("  func.func private @__tsnet_frame_create(%parent: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_frame_create_slots(%parent: !tsnet.value, %count: i32) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_frame_root(%frame: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_frame_clone(%frame: !tsnet.value) -> !tsnet.value");
-        module.AppendLine("  func.func private @__tsnet_frame_declare(%frame: !tsnet.value, %symbol: i32, %value: !tsnet.value, %initialized: i1, %constant: i1)");
-        module.AppendLine("  func.func private @__tsnet_frame_read(%frame: !tsnet.value, %symbol: i32) -> !tsnet.value");
-        module.AppendLine("  func.func private @__tsnet_frame_write(%frame: !tsnet.value, %symbol: i32, %value: !tsnet.value, %initialize: i1)");
+        module.AppendLine("  func.func private @__tsnet_frame_declare_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32, %value: !tsnet.value, %initialized: i1, %constant: i1)");
+        module.AppendLine("  func.func private @__tsnet_frame_read_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_frame_write_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32, %value: !tsnet.value, %initialize: i1)");
         module.AppendLine("  func.func private @__tsnet_add(%left: !tsnet.value, %right: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_numeric_binary(%left: !tsnet.value, %right: !tsnet.value, %op: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_equal(%left: !tsnet.value, %right: !tsnet.value) -> i1");
@@ -440,12 +440,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_new_target"] = new("Tsnet.Runtime", "", "Js", "NewTarget"),
             ["__tsnet_enable_new_target"] = new("Tsnet.Runtime", "", "Js", "EnableNewTarget"),
             ["__tsnet_arguments"] = new("Tsnet.Runtime", "", "Js", "Arguments"),
-            ["__tsnet_frame_create"] = new("Tsnet.Runtime", "", "Js", "MlirFrameCreate"),
+            ["__tsnet_frame_create_slots"] = new("Tsnet.Runtime", "", "Js", "MlirFrameCreateSlots"),
             ["__tsnet_frame_root"] = new("Tsnet.Runtime", "", "Js", "MlirFrameRoot"),
             ["__tsnet_frame_clone"] = new("Tsnet.Runtime", "", "Js", "MlirFrameClone"),
-            ["__tsnet_frame_declare"] = new("Tsnet.Runtime", "", "Js", "MlirFrameDeclare"),
-            ["__tsnet_frame_read"] = new("Tsnet.Runtime", "", "Js", "MlirFrameRead"),
-            ["__tsnet_frame_write"] = new("Tsnet.Runtime", "", "Js", "MlirFrameWrite"),
+            ["__tsnet_frame_declare_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameDeclareSlot"),
+            ["__tsnet_frame_read_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameReadSlot"),
+            ["__tsnet_frame_write_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameWriteSlot"),
             ["__tsnet_add"] = new("Tsnet.Runtime", "", "Js", "Add"),
             ["__tsnet_numeric_binary"] = new("Tsnet.Runtime", "", "Js", "NumericBinary"),
             ["__tsnet_equal"] = new("Tsnet.Runtime", "", "Js", "Equal"),
@@ -530,14 +530,14 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         bool EnterScope(int scope, Value? parent = null, Value? parameterFrame = null)
         {
             if (!owner.captures.Enabled || !owner.captures.Scopes.TryGetValue(scope, out var bindings)) return false;
-            environment = Call("__tsnet_frame_create", "!tsnet.value", parent ?? Environment()); environmentSlot = null;
+            environment = Call("__tsnet_frame_create_slots", "!tsnet.value", parent ?? Environment(), Integer(owner.captures.ScopeCellCounts[scope])); environmentSlot = null;
             foreach (var descriptor in bindings.Values)
             {
                 var binding = descriptor.Storage;
                 bool initialized = descriptor.IsVar;
                 var value = initialized && parameterFrame != null && parameterSymbols.Contains(binding.symbol)
-                    ? Call("__tsnet_frame_read", "!tsnet.value", parameterFrame.Value, Integer(binding.symbol)) : Undefined();
-                Effect("__tsnet_frame_declare", environment, Integer(binding.symbol), value, Boolean(initialized), Boolean(binding.constant));
+                    ? Call("__tsnet_frame_read_slot", "!tsnet.value", parameterFrame.Value, Integer(binding.symbol), Integer(owner.captures.CellSlots[binding.symbol])) : Undefined();
+                Effect("__tsnet_frame_declare_slot", environment, Integer(binding.symbol), Integer(owner.captures.CellSlots[binding.symbol]), value, Boolean(initialized), Boolean(binding.constant));
             }
             return true;
         }
@@ -1551,7 +1551,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 return Call("__tsnet_builtin", "!tsnet.value", Text(owner.Text(node.name)));
             if (Captured(node.symbol))
             {
-                var capturedValue = Call("__tsnet_frame_read", "!tsnet.value", Environment(), Integer(node.symbol));
+                var capturedValue = Call("__tsnet_frame_read_slot", "!tsnet.value", Environment(), Integer(node.symbol), Integer(owner.captures.CellSlots[node.symbol]));
                 return ProducerResult(capturedValue, Binding(node.symbol));
             }
             Ready(node);
@@ -1566,7 +1566,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             string type = owner.StorageType(binding); value = Convert(value, type, binding);
             if (Captured(symbol))
             {
-                Effect("__tsnet_frame_write", Environment(), Integer(symbol), Convert(value, "!tsnet.value", binding), Boolean(initialize));
+                Effect("__tsnet_frame_write_slot", Environment(), Integer(symbol), Integer(owner.captures.CellSlots[symbol]), Convert(value, "!tsnet.value", binding), Boolean(initialize));
                 return value;
             }
             Line($"memref.store {value.Name}, %s{symbol}[%zero_index] : memref<1x{type}>");

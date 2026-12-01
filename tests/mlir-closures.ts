@@ -41,3 +41,16 @@ console.log(factorial(5));
 let readShadow: () => number = () => 0;
 { const value = 8; readShadow = () => value; }
 console.log(readShadow());
+function sparseAliases(a = 1, b = 2, previous = () => b) {
+    var before = 7;
+    var b: number = 9;
+    return () => [a, b, previous(), before];
+}
+console.log(sparseAliases()().join(','));
+function reorderedAliases(a = 1, b = 2, first = () => a, second = () => b) {
+    var before = 10;
+    var b: number = 20;
+    var a: number = 30;
+    return () => [first(), second(), a, b, before];
+}
+console.log(reorderedAliases()().join(','));

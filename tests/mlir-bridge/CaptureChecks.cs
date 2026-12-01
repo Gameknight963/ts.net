@@ -116,6 +116,33 @@ static class CaptureChecks
             if (Js.MlirFrameRead(scope, 0) is not double shadow || shadow != 1.0)
                 throw new Exception("Small or spilled scope lost a shadowed binding");
         }
+        object indexed = Js.MlirFrameCreateSlots(child, 5);
+        Js.MlirFrameDeclareSlot(indexed, 0, 2, value, true, false);
+        Js.MlirFrameDeclareSlot(indexed, 7, 4, Js.Undefined, false, true);
+        object indexedChild = Js.MlirFrameCreateSlots(indexed, 5);
+        Js.MlirFrameDeclareSlot(indexedChild, 0, 2, 17.0, true, false);
+        Js.MlirFrameDeclareSlot(indexedChild, int.MinValue, 4, 18.0, true, false);
+        if (!Js.Equal(Js.MlirFrameReadSlot(indexedChild, 0, 2), 17.0)) throw new Exception("Indexed shadowing lost nearest cell");
+        Fails<InvalidOperationException>(() => Js.MlirFrameReadSlot(indexedChild, 7, 4));
+        Js.MlirFrameWriteSlot(indexedChild, 7, 4, 19.0, true);
+        Fails<InvalidOperationException>(() => Js.MlirFrameWriteSlot(indexedChild, 7, 4, 20.0, false));
+        if (!Js.Equal(Js.MlirFrameRead(indexed, 7), 19.0)) throw new Exception("Indexed lookup skipped the parent cell");
+        object indexedClone = Js.MlirFrameClone(indexed);
+        if (!ReferenceEquals(Js.MlirFrameReadSlot(indexedClone, 0, 2), value)) throw new Exception("Indexed clone changed referenced value");
+        Js.MlirFrameWriteSlot(indexedClone, 0, 2, 21.0, false);
+        if (!ReferenceEquals(Js.MlirFrameReadSlot(indexed, 0, 2), value)) throw new Exception("Indexed clone shared a cell");
+        Fails<InvalidOperationException>(() => Js.MlirFrameWriteSlot(indexedClone, 7, 4, 22.0, false));
+        Fails<InvalidOperationException>(() => Js.MlirFrameDeclare(indexed, 9, 1.0, true, false));
+        Fails<ArgumentException>(() => Js.MlirFrameDeclareSlot(indexed, 0, 1, 99.0, true, false));
+        Fails<ArgumentException>(() => Js.MlirFrameDeclareSlot(indexed, 99, 2, 99.0, true, false));
+        Fails<ArgumentOutOfRangeException>(() => Js.MlirFrameDeclareSlot(indexed, 99, -1, 99.0, true, false));
+        Fails<ArgumentOutOfRangeException>(() => Js.MlirFrameDeclareSlot(indexed, 99, 5, 99.0, true, false));
+        object legacyChild = Js.MlirFrameCreate(indexed);
+        Js.MlirFrameDeclare(legacyChild, 0, 23.0, true, false);
+        if (!Js.Equal(Js.MlirFrameReadSlot(legacyChild, 0, 2), 23.0) || !Js.Equal(Js.MlirFrameReadSlot(indexedChild, 1, 1), 3.0))
+            throw new Exception("Indexed and legacy parent lookup changed");
+        var emptyIndexed = Js.MlirFrameCreateSlots(Js.Undefined, 0);
+        if (!ReferenceEquals(Js.MlirFrameRoot(emptyIndexed), emptyIndexed)) throw new Exception("Empty indexed root changed");
         Console.WriteLine("PASS lexical cell initialization, const and shallow-value/deep-cell cloning");
     }
 }
