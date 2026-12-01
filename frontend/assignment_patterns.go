@@ -60,6 +60,13 @@ func (b *irBuilder) assignmentPattern(n *ast.Node) int {
 			if target.Kind == ast.KindArrayLiteralExpression || target.Kind == ast.KindObjectLiteralExpression {
 				b.nodes[child-1].right = b.assignmentPattern(target)
 			} else {
+				ambientTarget := target
+				for ambientTarget.Kind == ast.KindParenthesizedExpression || ambientTarget.Kind == ast.KindAsExpression || ambientTarget.Kind == ast.KindTypeAssertionExpression || ambientTarget.Kind == ast.KindSatisfiesExpression || ambientTarget.Kind == ast.KindNonNullExpression {
+					ambientTarget = ambientTarget.Expression()
+				}
+				if ambientTarget.Kind == ast.KindIdentifier && b.ambientGlobal(ambientTarget) {
+					b.unsupported(ambientTarget)
+				}
 				assignment := b.node(10, target, "=")
 				b.nodes[assignment-1].left = b.lower(target)
 				lowered := b.nodes[b.nodes[assignment-1].left-1]

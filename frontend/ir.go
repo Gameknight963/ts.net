@@ -665,6 +665,9 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			id = b.node(20, n, "undefined")
 			break
 		}
+		if b.ambientGlobal(n) {
+			return b.ambientGlobalReference(n)
+		}
 		id = b.node(3, n, n.Text())
 		row = b.nodes[id-1]
 		row.name = b.text(n.Text())

@@ -722,6 +722,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         Value Builtin(Node node)
         {
             string name = owner.Op(node);
+            if (name == "__globalReference")
+                return Call("__tsnet_builtin", "!tsnet.value", Text(name));
             // CPS saves resource helper callees before awaiting their arguments.
             // These six runtime functions have the ordinary callable ABI; other
             // compiler helpers still require their own lowering contracts.

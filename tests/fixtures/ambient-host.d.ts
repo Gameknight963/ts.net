@@ -1,0 +1,13 @@
+declare let __tsnetHostValue: any;
+declare let __tsnetHostFn: any;
+declare function __tsnetHostCall(...args: any[]): any;
+declare let __tsnetHostTag: any;
+declare let __tsnetHostMissing: any;
+declare let __tsnetHostLate: any;
+declare let __tsnetHostRemoved: any;
+declare let __tsnetHostAccessor: any;
+declare let __tsnetHostInherited: any;
+declare let __tsnetHostOptional: any;
+declare let __tsnetHostReadonly: any;
+declare let __tsnetHostGetter: any;
+declare let __tsnetHostSetter: any;
