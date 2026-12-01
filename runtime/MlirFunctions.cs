@@ -3,6 +3,7 @@ using System;
 public delegate object MlirFunctionBody(object environment, object receiver, object arguments);
 public delegate object MlirNumber1Body(object environment, object receiver, double? value);
 public delegate double? MlirNumber0Body(object environment, object receiver);
+public delegate double? MlirValueNumber2Body(object environment, object receiver, object first, double? second);
 
 public static partial class Js
 {
@@ -41,6 +42,16 @@ public static partial class Js
         public override object InvokeReceiverArgument1(object receiver, object value) => InvokeReceiverNumber1(receiver, MlirCheckedNumber(value));
         public override object InvokeArgument1(object value) => InvokeReceiverArgument1(Undefined, value);
     }
+    sealed class MlirValueNumber2Callable(MlirFunctionBody body, MlirValueNumber2Body numberBody, object environment, string name, int length, string source)
+        : MlirCallable(body, environment, name, length, source)
+    {
+        internal double? Number(object receiver, object first, double? second, bool isMethod) =>
+            numberBody(Environment, Receiver(isMethod ? SuperReceiver(receiver) : Undefined), first, second);
+        public override double? InvokeValueNumber(object receiver, object first, double? second, bool isMethod) =>
+            Number(receiver, first, second, isMethod);
+        public override double? InvokeValuePairNumber(object receiver, object first, object second, bool isMethod) =>
+            Number(receiver, first, MlirCheckedNumber(second), isMethod);
+    }
 
     public static object MlirFunction(MlirFunctionBody body, object environment, string name, int length, string source, bool ordinary)
     {
@@ -56,6 +67,17 @@ public static partial class Js
     {
         var function = new MlirNumber0Callable(body, environment, name, length, source);
         return ordinary ? MarkFunctionPrototype(function) : function;
+    }
+    public static object MlirFunctionValueNumber2(MlirFunctionBody body, MlirValueNumber2Body numberBody, object environment, string name, int length, string source, bool ordinary)
+    {
+        var function = new MlirValueNumber2Callable(body, numberBody, environment, name, length, source);
+        return ordinary ? MarkFunctionPrototype(function) : function;
+    }
+    public static double? MlirInvokeValueNumber(object target, object receiver, object first, double? second, bool isMethod)
+    {
+        if (target is MlirValueNumber2Callable function) return function.Number(receiver, first, second, isMethod);
+        var arguments = new[] { first, BoxNumber(second) };
+        return MlirCheckedNumber(isMethod ? CallMethod(target, receiver, arguments) : CallFunction(target, arguments));
     }
     public static double? MlirInvokeNumber0(object target) => target is MlirNumber0Callable function
         ? function.Number(Undefined) : MlirCheckedNumber(CallFunction0(target));

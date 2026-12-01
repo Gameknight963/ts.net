@@ -170,6 +170,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_call_arguments(%method: !tsnet.value, %receiver: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_call0(%method: !tsnet.value, %receiver: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_call_argument(%method: !tsnet.value, %receiver: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_call_value_number(%method: !tsnet.value, %receiver: !tsnet.value, %first: !tsnet.value, %second: !tsnet.number, %isMethod: i1) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_in(%key: !tsnet.value, %target: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_box_boolean(%value: i1) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_box_string(%value: !tsnet.string) -> !tsnet.value");
@@ -219,7 +220,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             if (Number0Adapter(functions[symbol])) body.EmitNumber0Adapter();
             else {
                 body.EmitAdapter();
-                if (Number1Adapter(functions[symbol])) body.EmitNumber1Adapter();
+                var abi = ArgumentAdapter(functions[symbol]);
+                if (abi != ArgumentAbi.None) body.EmitArgumentAdapter(abi);
             }
         }
         module.AppendLine("}");
@@ -259,13 +261,21 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
     IEnumerable<Node> SourceParameters(Node function) => Parameters(function).Where(p => !ReceiverParameter(function, p));
     bool Number0Adapter(Node function) => function.right == 0 && !UsesArguments(function) &&
         !SourceParameters(function).Any() && AbiType(function) == "!tsnet.number";
-    bool Number1Adapter(Node function)
+    enum ArgumentAbi { None, Number1, ValueNumber2 }
+    ArgumentAbi ArgumentAdapter(Node function)
     {
-        if (function.right != 0 || UsesArguments(function)) return false;
+        if (function.right != 0 || UsesArguments(function)) return ArgumentAbi.None;
         var parameters = SourceParameters(function).ToArray();
-        return parameters.Length == 1 && parameters[0].left == 0 && parameters[0].right == 0 && parameters[0].third == 0 &&
-            ParameterType(parameters[0]) == "!tsnet.number";
+        if (parameters.Any(p => p.left != 0 || p.right != 0 || p.third != 0)) return ArgumentAbi.None;
+        if (parameters.Length == 1 && ParameterType(parameters[0]) == "!tsnet.number") return ArgumentAbi.Number1;
+        if (parameters.Length == 2 && ParameterType(parameters[0]) == "!tsnet.value" &&
+            ParameterType(parameters[1]) == "!tsnet.number" && AbiType(function) == "!tsnet.number") return ArgumentAbi.ValueNumber2;
+        return ArgumentAbi.None;
     }
+    static string ArgumentAdapterName(ArgumentAbi abi) => abi switch {
+        ArgumentAbi.Number1 => "number1", ArgumentAbi.ValueNumber2 => "value_number2",
+        _ => throw new InvalidOperationException("No argument adapter selected")
+    };
     string LiteralBytes(int text)
     {
         StringBuilder escaped = new();
@@ -400,6 +410,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_call_arguments"] = new("Tsnet.Runtime", "", "Js", "CallMethodArguments"),
             ["__tsnet_call0"] = new("Tsnet.Runtime", "", "Js", "CallMethod0"),
             ["__tsnet_call_argument"] = new("Tsnet.Runtime", "", "Js", "CallMethodArgument"),
+            ["__tsnet_call_value_number"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeValueNumber"),
             ["__tsnet_in"] = new("Tsnet.Runtime", "", "Js", "In"),
             ["__tsnet_box_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirBoxBoolean"),
             ["__tsnet_box_string"] = new("Tsnet.Runtime", "", "Js", "MlirBoxString"),
@@ -766,6 +777,24 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             if (arguments == 0 && owner.StorageType(node) == "f64")
                 return Unpack(receiver is {} bound ? Call("__tsnet_method_number0", "!tsnet.number", target, bound)
                     : Call("__tsnet_function_number0", "!tsnet.number", target));
+            if (owner.StorageType(node) == "f64" && arguments != 0 && N(arguments).kind != NodeKind.Spread) {
+                int second = N(arguments).next;
+                if (second != 0 && N(second).next == 0 && N(second).kind != NodeKind.Spread && owner.StorageType(N(second)) == "f64") {
+                    var firstValue = SingleArgumentValue(arguments);
+                    var secondValue = Expression(second);
+                    if (secondValue.Type == "f64" && secondValue.Addition == null)
+                        return Unpack(Call("__tsnet_call_value_number", "!tsnet.number", target, receiver ?? Undefined(), firstValue, Pack(secondValue), Boolean(receiver != null)));
+                    // Preserve the original value and call protocol if lowering
+                    // did not establish the numeric ABI. Never reevaluate args.
+                    var boxedSecond = Convert(secondValue, "!tsnet.value", N(second));
+                    var packed = Call("__tsnet_call_arguments_new", "!tsnet.value", Integer(2));
+                    Effect("__tsnet_call_arguments_store", packed, Integer(0), firstValue);
+                    Effect("__tsnet_call_arguments_store", packed, Integer(1), boxedSecond);
+                    return ProducerResult(receiver is {} pairReceiver
+                        ? Call("__tsnet_method_packed_arguments", "!tsnet.value", target, pairReceiver, packed)
+                        : Call("__tsnet_function_packed_arguments", "!tsnet.value", target, packed), node);
+                }
+            }
             return ProducerResult(RuntimeInvoke(target, receiver, arguments), node);
         }
         bool SingleArgument(int arguments) => arguments != 0 && N(arguments).next == 0 && N(arguments).kind != NodeKind.Spread;
@@ -1258,19 +1287,25 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             Line($"return {result.Name} : !tsnet.value");
             owner.module.AppendLine("  }");
         }
-        internal void EmitNumber1Adapter()
+        internal void EmitArgumentAdapter(ArgumentAbi abi)
         {
             var fn = function.Value;
-            owner.module.Append("  func.func private @").Append(owner.FunctionName(fn)).AppendLine("_number1_adapter(%environment: !tsnet.value, %receiver: !tsnet.value, %first: !tsnet.number) -> !tsnet.value {");
+            bool pair = abi == ArgumentAbi.ValueNumber2;
+            string firstType = pair ? "!tsnet.value" : "!tsnet.number";
+            owner.module.Append("  func.func private @").Append(owner.FunctionName(fn)).Append('_').Append(ArgumentAdapterName(abi))
+                .Append("_adapter(%environment: !tsnet.value, %receiver: !tsnet.value, %first: ").Append(firstType)
+                .AppendLine(pair ? ", %second: !tsnet.number) -> !tsnet.number {" : ") -> !tsnet.value {");
             var arguments = new List<Value>();
             if (owner.captures.Enabled) arguments.Add(new("%environment", "!tsnet.value"));
+            int index = 0;
             foreach (var parameter in owner.Parameters(fn))
-                arguments.Add(owner.ReceiverParameter(fn, parameter) ? new("%receiver", "!tsnet.value") : new("%first", "!tsnet.number"));
+                arguments.Add(owner.ReceiverParameter(fn, parameter) ? new("%receiver", "!tsnet.value")
+                    : index++ == 0 ? new("%first", firstType) : new("%second", "!tsnet.number"));
             string resultType = owner.AbiType(fn);
             var result = Instruction($"func.call @{owner.FunctionName(fn)}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> {resultType}", resultType);
-            if (resultType != "!tsnet.value")
+            if (!pair && resultType != "!tsnet.value")
                 result = Call(resultType == "!tsnet.number" ? "__tsnet_box_nullable" : "__tsnet_box_optional_" + ScalarTag(resultType), "!tsnet.value", result);
-            Line($"return {result.Name} : !tsnet.value");
+            Line($"return {result.Name} : {result.Type}");
             owner.module.AppendLine("  }");
         }
         internal void EmitNumber0Adapter()
@@ -1300,7 +1335,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             foreach (var p in owner.Parameters(fn)) { if (owner.ReceiverParameter(fn, p)) continue; if (p.left != 0 || p.third != 0) break; length++; }
             string source = C.function_sources.TryGetValue(id, out int text) ? owner.LiteralBytes(text) : "";
             bool number0 = owner.Number0Adapter(fn);
-            string numeric = !number0 && owner.Number1Adapter(fn) ? $", number1_callee = @{owner.FunctionName(fn)}_number1_adapter" : "";
+            var abi = owner.ArgumentAdapter(fn);
+            string numeric = abi == ArgumentAbi.None ? "" : $", {ArgumentAdapterName(abi)}_callee = @{owner.FunctionName(fn)}_{ArgumentAdapterName(abi)}_adapter";
             string operation = number0 ? "tsnet.make_number0_function" : "tsnet.make_function";
             string adapter = number0 ? "_number0_adapter" : "_adapter";
             var callable = Instruction($"\"{operation}\"({environment.Name}) {{callee = @{owner.FunctionName(fn)}{adapter}{numeric}, name = \"{owner.LiteralBytes(get_symbol(fn.symbol, C).name)}\", length = {length} : i32, source = \"{source}\", ordinary = {(fn.third != 0 ? "true" : "false")}}} : (!tsnet.value) -> !tsnet.value", "!tsnet.value");

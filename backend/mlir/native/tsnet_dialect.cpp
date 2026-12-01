@@ -65,8 +65,9 @@ mlir::LogicalResult MakeFunctionOp::verify() {
     auto length = op->getAttrOfType<mlir::IntegerAttr>("length");
     auto ordinary = op->getAttrOfType<mlir::IntegerAttr>("ordinary");
     auto number1 = op->getAttrOfType<mlir::FlatSymbolRefAttr>("number1_callee");
+    auto number2 = op->getAttrOfType<mlir::FlatSymbolRefAttr>("value_number2_callee");
     if (!mlir::isa<ValueType>(op->getOperand(0).getType()) || !mlir::isa<ValueType>(op->getResult(0).getType()) ||
-        op->getAttrs().size() != (number1 ? 6 : 5) || !callee || !length || !length.getType().isSignlessInteger(32) || length.getInt() < 0 ||
+        (number1 && number2) || op->getAttrs().size() != (number1 || number2 ? 6 : 5) || !callee || !length || !length.getType().isSignlessInteger(32) || length.getInt() < 0 ||
         !ordinary || !ordinary.getType().isSignlessInteger(1) ||
         !op->getAttrOfType<mlir::StringAttr>("name") || !op->getAttrOfType<mlir::StringAttr>("source"))
         return emitOpError("requires a value environment/result and callee, nonnegative i32 length, i1 ordinary, name/source strings");
@@ -82,6 +83,14 @@ mlir::LogicalResult MakeFunctionOp::verify() {
             !mlir::isa<ValueType>(typed.getArgumentTypes()[0]) || !mlir::isa<ValueType>(typed.getArgumentTypes()[1]) ||
             !mlir::isa<NumberType>(typed.getArgumentTypes()[2]) || !mlir::isa<ValueType>(typed.getResultTypes()[0]))
             return emitOpError("numeric adapter requires value environment/receiver, number argument and value result");
+    }
+    if (number2) {
+        auto typed = mlir::SymbolTable::lookupNearestSymbolFrom<mlir::func::FuncOp>(op, number2);
+        if (!typed || typed.isExternal() || typed.getNumArguments() != 4 || typed.getNumResults() != 1 ||
+            !mlir::isa<ValueType>(typed.getArgumentTypes()[0]) || !mlir::isa<ValueType>(typed.getArgumentTypes()[1]) ||
+            !mlir::isa<ValueType>(typed.getArgumentTypes()[2]) || !mlir::isa<NumberType>(typed.getArgumentTypes()[3]) ||
+            !mlir::isa<NumberType>(typed.getResultTypes()[0]))
+            return emitOpError("two-argument adapter requires value environment/receiver/first, number second and number result");
     }
     return mlir::success();
 }

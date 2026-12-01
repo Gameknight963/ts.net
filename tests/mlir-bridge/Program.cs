@@ -1,5 +1,12 @@
 using Tsnet.Mlir;
 
+if (args.SequenceEqual(new[] { "--check-value-number2-functions" }))
+{
+    try { ValueNumber2Functions.Check(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+
 if (args.SequenceEqual(new[] { "--check-number0-functions" }))
 {
     try { Number0Functions.Check(); }
@@ -213,6 +220,7 @@ ScalarSlots.Check();
 SourceLocations.Check();
 NumericAdapters.Check();
 Number0Functions.Check();
+ValueNumber2Functions.Check();
 ArrayPushChecks.Check();
 GeneratedClassStorage.Check();
 ValueSlots.Check();
