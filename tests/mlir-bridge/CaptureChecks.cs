@@ -93,6 +93,29 @@ static class CaptureChecks
         if (!Js.Equal(Js.MlirFrameRead(child, 0), 6.0) || !ReferenceEquals(Js.MlirFrameRoot(manyClone), root))
             throw new Exception("Cloning changed shadowed bindings or the parent/root relationship");
         Fails<InvalidOperationException>(() => Js.MlirFrameRead(manyClone, 999));
+        // Exercise the small-scope boundary and the dictionary spill, including
+        // symbol IDs that cannot serve as occupancy sentinels.
+        foreach (int size in new[] { 3, 4, 5, 9 }) {
+            object scope = Js.MlirFrameCreate(root);
+            var symbols = new[] { int.MinValue, 0, int.MaxValue, -1, 7, 8, 9, 10, 11 };
+            for (int i = 0; i < size; i++) Js.MlirFrameDeclare(scope, symbols[i], (double)i, i != 2, i == 2);
+            var copied = Js.MlirFrameClone(scope);
+            for (int i = 0; i < size; i++) {
+                int symbol = symbols[i];
+                Fails<ArgumentException>(() => Js.MlirFrameDeclare(scope, symbol, 99.0, true, false));
+                if (i == 2) {
+                    Fails<InvalidOperationException>(() => Js.MlirFrameRead(copied, symbol));
+                    Js.MlirFrameWrite(copied, symbol, 12.0, true);
+                    Fails<InvalidOperationException>(() => Js.MlirFrameWrite(copied, symbol, 13.0, false));
+                    Fails<InvalidOperationException>(() => Js.MlirFrameRead(scope, symbol));
+                } else {
+                    Js.MlirFrameWrite(copied, symbol, 20.0 + i, false);
+                    if (!Js.Equal(Js.MlirFrameRead(scope, symbol), (double)i)) throw new Exception("Scope clone shared a cell");
+                }
+            }
+            if (Js.MlirFrameRead(scope, 0) is not double shadow || shadow != 1.0)
+                throw new Exception("Small or spilled scope lost a shadowed binding");
+        }
         Console.WriteLine("PASS lexical cell initialization, const and shallow-value/deep-cell cloning");
     }
 }
