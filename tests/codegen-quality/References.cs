@@ -5,6 +5,32 @@ using System.Runtime.CompilerServices;
 // Promise continuations are explicitly queued and drained on one thread.
 static class References
 {
+    static readonly uint[] typedStoreValues = new uint[16384];
+    static readonly double[] arrayStoreValues = new double[16384];
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double TypedStores()
+    {
+        var data = typedStoreValues;
+        int length = data.Length;
+        double total = 0;
+        for (int pass = 0; pass < 20; pass++) {
+            for (int i = 0; i < length; i++) data[i] = (uint)(i * 17 + pass);
+            total += data[0] + data[length >> 1] + data[length - 1];
+        }
+        return total;
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double ArrayStores()
+    {
+        var data = arrayStoreValues;
+        int length = data.Length;
+        double total = 0;
+        for (int pass = 0; pass < 20; pass++) {
+            for (int i = 0; i < length; i++) data[i] = i * 17 + pass;
+            total += data[0] + data[length >> 1] + data[length - 1];
+        }
+        return total;
+    }
     sealed class LiteralToken(string type, string raw, string text)
     {
         internal string Type = type, Raw = raw, Text = text;
