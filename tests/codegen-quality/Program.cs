@@ -29,6 +29,7 @@ static class Program
                 "literalrecords" => References.LiteralRecords,
                 "typedstores" => References.TypedStores,
                 "numbercalls" => References.NumberCalls,
+                "capturefields" => References.CaptureFields,
                 "arraystores" => References.ArrayStores,
                 "objects" => References.Objects,
                 "escapingobjects" => References.EscapingObjects,

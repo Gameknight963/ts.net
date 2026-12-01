@@ -2,6 +2,7 @@
   "version": 1,
   "description": "Runtime code-generation acceptance targets, not baselines calibrated to today's compiler. Do not relax these limits to make a change pass.",
   "cases": [
+    { "name": "capturefields", "result": 2100000, "batch": 5, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "numbercalls", "result": 5000650000, "batch": 10, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "typedstores", "result": 8356070, "batch": 5, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "arraystores", "result": 8356070, "batch": 5, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },

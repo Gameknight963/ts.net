@@ -5,6 +5,19 @@ using System.Runtime.CompilerServices;
 // Promise continuations are explicitly queued and drained on one thread.
 static class References
 {
+    static Func<double, double> MakeCaptureFields(byte[] data)
+    {
+        int shift1 = 1, shift2 = 2, mask = 31;
+        return index => (data[(int)index] ^ (data[(int)index + 1] << shift1) ^ (data[(int)index + 2] << shift2)) & mask;
+    }
+    static readonly Func<double, double> captureFields = MakeCaptureFields([5, 9, 13, 17, 21, 25, 29, 33]);
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double CaptureFields()
+    {
+        double sum = 0;
+        for (int i = 0; i < 100000; i++) sum += captureFields(i & 3);
+        return sum;
+    }
     static Func<double, double> MakeNumberCallback(double basis) => value => value + basis;
     static readonly Func<double, double> numberCallback = MakeNumberCallback(7);
     [MethodImpl(MethodImplOptions.NoInlining)]
