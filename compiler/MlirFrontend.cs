@@ -14,9 +14,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
     readonly Dictionary<int, Node> functions = [];
     readonly HashSet<int> adapters = [];
     readonly MlirCapturePlan captures = MlirCapturePlan.Create(compiler);
+    readonly HashSet<int> numericCells = [];
     readonly StringBuilder module = new();
     internal string Lower()
     {
+        numericCells.UnionWith(captures.Scopes.Values.SelectMany(s => s.Values)
+            .GroupBy(b => b.Storage.symbol).Where(g => g.All(b => StorageType(b.Storage) == "f64")).Select(g => g.Key));
         if (!generalStrings && captures.Scopes.Values.SelectMany(s => s.Values).Any(n => get_type(n.Storage.type, compiler).kind == TypeKind.String))
             throw new MlirStringRepresentationException("Captured string bindings need general value storage");
         if (captures.Enabled) adapters.UnionWith(captures.RootFunctions.Keys);
@@ -200,6 +203,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_frame_declare_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32, %value: !tsnet.value, %initialized: i1, %constant: i1)");
         module.AppendLine("  func.func private @__tsnet_frame_read_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_frame_write_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32, %value: !tsnet.value, %initialize: i1)");
+        module.AppendLine("  func.func private @__tsnet_frame_declare_number_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32, %value: !tsnet.number, %initialized: i1, %constant: i1)");
+        module.AppendLine("  func.func private @__tsnet_frame_read_number_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32) -> !tsnet.number");
+        module.AppendLine("  func.func private @__tsnet_frame_write_number_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32, %value: !tsnet.number, %initialize: i1)");
         module.AppendLine("  func.func private @__tsnet_add(%left: !tsnet.value, %right: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_numeric_binary(%left: !tsnet.value, %right: !tsnet.value, %op: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_equal(%left: !tsnet.value, %right: !tsnet.value) -> i1");
@@ -444,8 +450,11 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_frame_root"] = new("Tsnet.Runtime", "", "Js", "MlirFrameRoot"),
             ["__tsnet_frame_clone"] = new("Tsnet.Runtime", "", "Js", "MlirFrameClone"),
             ["__tsnet_frame_declare_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameDeclareSlot"),
-            ["__tsnet_frame_read_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameReadSlot"),
-            ["__tsnet_frame_write_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameWriteSlot"),
+            ["__tsnet_frame_read_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameReadValueSlot"),
+            ["__tsnet_frame_write_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameWriteValueSlot"),
+            ["__tsnet_frame_declare_number_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameDeclareNumberSlot"),
+            ["__tsnet_frame_read_number_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameReadTypedNumberSlot"),
+            ["__tsnet_frame_write_number_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameWriteTypedNumberSlot"),
             ["__tsnet_add"] = new("Tsnet.Runtime", "", "Js", "Add"),
             ["__tsnet_numeric_binary"] = new("Tsnet.Runtime", "", "Js", "NumericBinary"),
             ["__tsnet_equal"] = new("Tsnet.Runtime", "", "Js", "Equal"),
@@ -535,6 +544,13 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             {
                 var binding = descriptor.Storage;
                 bool initialized = descriptor.IsVar;
+                if (owner.numericCells.Contains(binding.symbol)) {
+                    var number = initialized && parameterFrame != null && parameterSymbols.Contains(binding.symbol)
+                        ? Call("__tsnet_frame_read_number_slot", "!tsnet.number", parameterFrame.Value, Integer(binding.symbol), Integer(owner.captures.CellSlots[binding.symbol]))
+                        : Pack(Convert(Undefined(), "f64", binding));
+                    Effect("__tsnet_frame_declare_number_slot", environment, Integer(binding.symbol), Integer(owner.captures.CellSlots[binding.symbol]), number, Boolean(initialized), Boolean(binding.constant));
+                    continue;
+                }
                 var value = initialized && parameterFrame != null && parameterSymbols.Contains(binding.symbol)
                     ? Call("__tsnet_frame_read_slot", "!tsnet.value", parameterFrame.Value, Integer(binding.symbol), Integer(owner.captures.CellSlots[binding.symbol])) : Undefined();
                 Effect("__tsnet_frame_declare_slot", environment, Integer(binding.symbol), Integer(owner.captures.CellSlots[binding.symbol]), value, Boolean(initialized), Boolean(binding.constant));
@@ -1551,6 +1567,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 return Call("__tsnet_builtin", "!tsnet.value", Text(owner.Text(node.name)));
             if (Captured(node.symbol))
             {
+                if (owner.numericCells.Contains(node.symbol))
+                    return Unpack(Call("__tsnet_frame_read_number_slot", "!tsnet.number", Environment(), Integer(node.symbol), Integer(owner.captures.CellSlots[node.symbol])));
                 var capturedValue = Call("__tsnet_frame_read_slot", "!tsnet.value", Environment(), Integer(node.symbol), Integer(owner.captures.CellSlots[node.symbol]));
                 return ProducerResult(capturedValue, Binding(node.symbol));
             }
@@ -1566,6 +1584,10 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             string type = owner.StorageType(binding); value = Convert(value, type, binding);
             if (Captured(symbol))
             {
+                if (owner.numericCells.Contains(symbol)) {
+                    Effect("__tsnet_frame_write_number_slot", Environment(), Integer(symbol), Integer(owner.captures.CellSlots[symbol]), Pack(value), Boolean(initialize));
+                    return value;
+                }
                 Effect("__tsnet_frame_write_slot", Environment(), Integer(symbol), Integer(owner.captures.CellSlots[symbol]), Convert(value, "!tsnet.value", binding), Boolean(initialize));
                 return value;
             }

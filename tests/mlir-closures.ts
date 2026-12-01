@@ -54,3 +54,19 @@ function reorderedAliases(a = 1, b = 2, first = () => a, second = () => b) {
     return () => [first(), second(), a, b, before];
 }
 console.log(reorderedAliases()().join(','));
+function captureOptional() {
+    let value: number | undefined;
+    return { read: () => value, write: (next: number | undefined) => { value = next; } };
+}
+const optionalCapture = captureOptional();
+console.log(optionalCapture.read());
+optionalCapture.write(-0);
+console.log(Object.is(optionalCapture.read(), -0));
+optionalCapture.write(NaN);
+console.log(Number.isNaN(optionalCapture.read()));
+optionalCapture.write(undefined);
+console.log(optionalCapture.read());
+let dynamicCapture: any = 1;
+const readDynamicCapture = () => dynamicCapture;
+dynamicCapture = 'text';
+console.log(readDynamicCapture());

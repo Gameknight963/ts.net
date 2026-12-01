@@ -3,99 +3,87 @@ using System.Collections.Generic;
 
 public static partial class Js
 {
-    sealed class MlirCell(object value, bool initialized, bool constant)
+    struct MlirSlot
     {
-        internal object Value = value;
-        internal bool Initialized = initialized;
-        internal readonly bool Constant = constant;
+        internal object Value;
+        internal double? Number;
+        internal int Symbol;
+        internal bool Occupied, Initialized, Constant, Numeric;
+        internal static MlirSlot General(int symbol, object value, bool initialized, bool constant)
+            => new() { Symbol = symbol, Value = value, Occupied = true, Initialized = initialized, Constant = constant };
+        internal static MlirSlot NumericValue(int symbol, double? value, bool initialized, bool constant)
+            => new() { Symbol = symbol, Number = value, Numeric = true,
+                Occupied = true, Initialized = initialized, Constant = constant };
     }
+    sealed class MlirLegacyCell(MlirSlot data) { internal MlirSlot Data = data; }
     sealed class MlirFrame(MlirFrame parent)
     {
         internal readonly MlirFrame Parent = parent;
         internal readonly MlirFrame Root = parent == null ? null : parent.Root ?? parent;
-        int firstSymbol;
-        MlirCell first;
+        MlirSlot first;
         object more;
-        readonly struct Slot(int symbol, MlirCell cell)
-        {
-            internal readonly int Symbol = symbol;
-            internal readonly MlirCell Cell = cell;
-        }
         internal MlirFrame(MlirFrame parent, int count) : this(parent)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(count);
-            if (count != 0) more = count == 1 ? Array.Empty<Slot>() : new Slot[count - 1];
+            if (count != 0) more = count == 1 ? Array.Empty<MlirSlot>() : new MlirSlot[count - 1];
         }
-        internal void Declare(int symbol, MlirCell cell)
+        internal void Declare(MlirSlot value)
         {
-            if (more is Slot[]) throw new InvalidOperationException("Indexed lexical layout cannot be changed");
-            if (first == null) { firstSymbol = symbol; first = cell; return; }
-            if (firstSymbol == symbol) throw new ArgumentException("A lexical binding with the same symbol already exists", nameof(symbol));
-            if (more == null) more = new Dictionary<int, MlirCell>();
-            ((Dictionary<int, MlirCell>)more).Add(symbol, cell);
+            if (more is MlirSlot[]) throw new InvalidOperationException("Indexed lexical layout cannot be changed");
+            if (!first.Occupied) { first = value; return; }
+            if (first.Symbol == value.Symbol) throw new ArgumentException("A lexical binding with the same symbol already exists", "symbol");
+            if (more == null) more = new Dictionary<int, MlirLegacyCell>();
+            ((Dictionary<int, MlirLegacyCell>)more).Add(value.Symbol, new(value));
         }
-        internal void DeclareSlot(int symbol, int slot, MlirCell cell)
+        internal void DeclareSlot(int slot, MlirSlot value)
         {
-            if (more is not Slot[] slots || slot < 0 || slot > slots.Length) throw new ArgumentOutOfRangeException(nameof(slot));
-            if (first != null && firstSymbol == symbol)
-                throw new ArgumentException("A lexical binding with the same symbol already exists", nameof(symbol));
-            foreach (var entry in slots)
-                if (entry.Cell != null && entry.Symbol == symbol)
-                    throw new ArgumentException("A lexical binding with the same symbol already exists", nameof(symbol));
+            if (more is not MlirSlot[] slots || slot < 0 || slot > slots.Length) throw new ArgumentOutOfRangeException(nameof(slot));
+            if (first.Occupied && first.Symbol == value.Symbol)
+                throw new ArgumentException("A lexical binding with the same symbol already exists", "symbol");
+            for (int i = 0; i < slots.Length; i++)
+                if (slots[i].Occupied && slots[i].Symbol == value.Symbol)
+                    throw new ArgumentException("A lexical binding with the same symbol already exists", "symbol");
             if (slot == 0) {
-                if (first != null) throw new ArgumentException("Lexical slot is occupied", nameof(slot));
-                firstSymbol = symbol; first = cell;
+                if (first.Occupied) throw new ArgumentException("Lexical slot is occupied", nameof(slot));
+                first = value;
             } else {
-                if (slots[slot - 1].Cell != null) throw new ArgumentException("Lexical slot is occupied", nameof(slot));
-                slots[slot - 1] = new(symbol, cell);
+                if (slots[slot - 1].Occupied) throw new ArgumentException("Lexical slot is occupied", nameof(slot));
+                slots[slot - 1] = value;
             }
         }
-        internal MlirCell FindSlot(int symbol, int slot)
+        internal ref MlirSlot FindSlot(int symbol, int slot)
         {
-            // Capture analysis assigns each symbol the same ordinal in every
-            // scope declaring it, including parameter/body-var aliases.
-            // Indexed reads require that compiler ordinal; legacy frames use
-            // only the symbol. Find remains the arbitrary-symbol lookup API.
+            // Indexed reads require the compiler's globally aligned symbol
+            // ordinal. Legacy frames search by symbol regardless of ordinal.
             for (var frame = this; frame != null; frame = frame.Parent) {
-                if (frame.first != null && frame.firstSymbol == symbol) return frame.first;
-                if (frame.more is Slot[] slots) {
-                    if (slot > 0 && (uint)(slot - 1) < (uint)slots.Length) {
-                        var entry = slots[slot - 1];
-                        if (entry.Cell != null && entry.Symbol == symbol) return entry.Cell;
-                    }
-                } else if (frame.more is Dictionary<int, MlirCell> dictionary && dictionary.TryGetValue(symbol, out var cell)) return cell;
+                if (frame.first.Occupied && frame.first.Symbol == symbol) return ref frame.first;
+                if (frame.more is MlirSlot[] slots) {
+                    if (slot > 0 && (uint)(slot - 1) < (uint)slots.Length && slots[slot - 1].Occupied && slots[slot - 1].Symbol == symbol)
+                        return ref slots[slot - 1];
+                } else if (frame.more is Dictionary<int, MlirLegacyCell> dictionary && dictionary.TryGetValue(symbol, out var cell)) return ref cell.Data;
             }
             throw new InvalidOperationException("Lexical binding has no environment");
         }
-        internal MlirCell Find(int symbol)
+        internal ref MlirSlot Find(int symbol)
         {
-            for (var frame = this; frame != null; frame = frame.Parent)
-            {
-                if (frame.first != null && frame.firstSymbol == symbol) return frame.first;
-                if (frame.more is Dictionary<int, MlirCell> dictionary && dictionary.TryGetValue(symbol, out var cell)) return cell;
-                if (frame.more is Slot[] slots)
-                    foreach (var entry in slots)
-                        if (entry.Cell != null && entry.Symbol == symbol) return entry.Cell;
+            for (var frame = this; frame != null; frame = frame.Parent) {
+                if (frame.first.Occupied && frame.first.Symbol == symbol) return ref frame.first;
+                if (frame.more is Dictionary<int, MlirLegacyCell> dictionary && dictionary.TryGetValue(symbol, out var cell)) return ref cell.Data;
+                if (frame.more is MlirSlot[] slots)
+                    for (int i = 0; i < slots.Length; i++)
+                        if (slots[i].Occupied && slots[i].Symbol == symbol) return ref slots[i];
             }
             throw new InvalidOperationException("Lexical binding has no environment");
         }
         internal MlirFrame Clone()
         {
-            if (more is Slot[] slots) {
-                var indexedCopy = new MlirFrame(Parent, slots.Length + 1);
-                if (first != null) { indexedCopy.firstSymbol = firstSymbol; indexedCopy.first = new(first.Value, first.Initialized, first.Constant); }
-                var copiedSlots = (Slot[])indexedCopy.more;
-                for (int i = 0; i < slots.Length; i++) {
-                    var entry = slots[i];
-                    if (entry.Cell != null) copiedSlots[i] = new(entry.Symbol, new(entry.Cell.Value, entry.Cell.Initialized, entry.Cell.Constant));
-                }
-                return indexedCopy;
+            var copy = new MlirFrame(Parent) { first = first };
+            if (more is MlirSlot[] slots) copy.more = slots.Length == 0 ? Array.Empty<MlirSlot>() : (MlirSlot[])slots.Clone();
+            else if (more is Dictionary<int, MlirLegacyCell> dictionary) {
+                var copied = new Dictionary<int, MlirLegacyCell>(dictionary.Count);
+                foreach (var (symbol, cell) in dictionary) copied.Add(symbol, new(cell.Data));
+                copy.more = copied;
             }
-            var copy = new MlirFrame(Parent);
-            if (first != null) copy.Declare(firstSymbol, new MlirCell(first.Value, first.Initialized, first.Constant));
-            if (more is Dictionary<int, MlirCell> dictionary)
-                foreach (var (symbol, cell) in dictionary)
-                    copy.Declare(symbol, new MlirCell(cell.Value, cell.Initialized, cell.Constant));
             return copy;
         }
     }
@@ -106,25 +94,72 @@ public static partial class Js
         var frame = (MlirFrame)environment; return frame.Root ?? frame;
     }
     public static void MlirFrameDeclare(object environment, int symbol, object value, bool initialized, bool constant)
-        => ((MlirFrame)environment).Declare(symbol, new MlirCell(value, initialized, constant));
+        => ((MlirFrame)environment).Declare(MlirSlot.General(symbol, value, initialized, constant));
     public static void MlirFrameDeclareSlot(object environment, int symbol, int slot, object value, bool initialized, bool constant)
-        => ((MlirFrame)environment).DeclareSlot(symbol, slot, new MlirCell(value, initialized, constant));
-    public static object MlirFrameReadSlot(object environment, int symbol, int slot) => ReadMlirCell(((MlirFrame)environment).FindSlot(symbol, slot));
-    public static void MlirFrameWriteSlot(object environment, int symbol, int slot, object value, bool initialize)
-        => WriteMlirCell(((MlirFrame)environment).FindSlot(symbol, slot), value, initialize);
-    public static object MlirFrameRead(object environment, int symbol)
-        => ReadMlirCell(((MlirFrame)environment).Find(symbol));
-    static object ReadMlirCell(MlirCell cell)
+        => ((MlirFrame)environment).DeclareSlot(slot, MlirSlot.General(symbol, value, initialized, constant));
+    public static void MlirFrameDeclareNumberSlot(object environment, int symbol, int slot, double? value, bool initialized, bool constant)
+        => ((MlirFrame)environment).DeclareSlot(slot, MlirSlot.NumericValue(symbol, value, initialized, constant));
+    public static object MlirFrameRead(object environment, int symbol) => ReadMlirSlot(ref ((MlirFrame)environment).Find(symbol));
+    public static object MlirFrameReadSlot(object environment, int symbol, int slot) => ReadMlirSlot(ref ((MlirFrame)environment).FindSlot(symbol, slot));
+    static object ReadMlirSlot(ref MlirSlot value)
     {
-        CheckInitialized(cell.Initialized); return cell.Value;
+        CheckInitialized(value.Initialized);
+        return value.Numeric ? BoxNumber(NumberInSlot(ref value)) : value.Value;
+    }
+    static double? NumberInSlot(ref MlirSlot value) => value.Number;
+    static void CheckMlirSlotWrite(ref MlirSlot value, bool initialize)
+    {
+        if (!initialize) CheckInitialized(value.Initialized);
+        if (value.Constant && value.Initialized) throw new InvalidOperationException("Cannot assign to a constant binding");
+    }
+    static void SetNumberInSlot(ref MlirSlot target, double? value)
+    {
+        target.Number = value; target.Initialized = true;
+    }
+    static void WriteMlirSlot(ref MlirSlot target, object value, bool initialize)
+    {
+        CheckMlirSlotWrite(ref target, initialize);
+        if (target.Numeric) SetNumberInSlot(ref target, MlirCheckedNumber(value));
+        else { target.Value = value; target.Initialized = true; }
     }
     public static void MlirFrameWrite(object environment, int symbol, object value, bool initialize)
-        => WriteMlirCell(((MlirFrame)environment).Find(symbol), value, initialize);
-    static void WriteMlirCell(MlirCell cell, object value, bool initialize)
+        => WriteMlirSlot(ref ((MlirFrame)environment).Find(symbol), value, initialize);
+    public static void MlirFrameWriteSlot(object environment, int symbol, int slot, object value, bool initialize)
+        => WriteMlirSlot(ref ((MlirFrame)environment).FindSlot(symbol, slot), value, initialize);
+    // These source-only paths trust the compiler's all-alias storage decision.
+    // Generic frame APIs retain numeric/value interoperability for legacy code.
+    public static object MlirFrameReadValueSlot(object environment, int symbol, int slot)
     {
-        if (!initialize) CheckInitialized(cell.Initialized);
-        if (cell.Constant && cell.Initialized) throw new InvalidOperationException("Cannot assign to a constant binding");
-        cell.Value = value; cell.Initialized = true;
+        ref var value = ref ((MlirFrame)environment).FindSlot(symbol, slot);
+        CheckInitialized(value.Initialized); return value.Value;
+    }
+    public static void MlirFrameWriteValueSlot(object environment, int symbol, int slot, object value, bool initialize)
+    {
+        ref var target = ref ((MlirFrame)environment).FindSlot(symbol, slot);
+        CheckMlirSlotWrite(ref target, initialize); target.Value = value; target.Initialized = true;
+    }
+    public static double? MlirFrameReadNumberSlot(object environment, int symbol, int slot)
+    {
+        ref var value = ref ((MlirFrame)environment).FindSlot(symbol, slot);
+        CheckInitialized(value.Initialized);
+        return value.Numeric ? NumberInSlot(ref value) : MlirCheckedNumber(value.Value);
+    }
+    public static void MlirFrameWriteNumberSlot(object environment, int symbol, int slot, double? value, bool initialize)
+    {
+        ref var target = ref ((MlirFrame)environment).FindSlot(symbol, slot);
+        CheckMlirSlotWrite(ref target, initialize);
+        if (target.Numeric) SetNumberInSlot(ref target, value);
+        else { target.Value = BoxNumber(value); target.Initialized = true; }
+    }
+    public static double? MlirFrameReadTypedNumberSlot(object environment, int symbol, int slot)
+    {
+        ref var value = ref ((MlirFrame)environment).FindSlot(symbol, slot);
+        CheckInitialized(value.Initialized); return NumberInSlot(ref value);
+    }
+    public static void MlirFrameWriteTypedNumberSlot(object environment, int symbol, int slot, double? value, bool initialize)
+    {
+        ref var target = ref ((MlirFrame)environment).FindSlot(symbol, slot);
+        CheckMlirSlotWrite(ref target, initialize); SetNumberInSlot(ref target, value);
     }
     public static object MlirFrameClone(object environment) => ((MlirFrame)environment).Clone();
 }

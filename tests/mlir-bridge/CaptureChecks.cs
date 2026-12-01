@@ -144,5 +144,42 @@ static class CaptureChecks
         var emptyIndexed = Js.MlirFrameCreateSlots(Js.Undefined, 0);
         if (!ReferenceEquals(Js.MlirFrameRoot(emptyIndexed), emptyIndexed)) throw new Exception("Empty indexed root changed");
         Console.WriteLine("PASS lexical cell initialization, const and shallow-value/deep-cell cloning");
+        var numeric = Js.MlirFrameCreateSlots(root, 2);
+        Js.MlirFrameDeclareNumberSlot(numeric, 17, 0, null, false, true);
+        Fails<InvalidOperationException>(() => Js.MlirFrameReadNumberSlot(numeric, 17, 0));
+        Fails<InvalidOperationException>(() => Js.MlirFrameRead(numeric, 17));
+        Js.MlirFrameWriteNumberSlot(numeric, 17, 0, -0.0, true);
+        Fails<InvalidOperationException>(() => Js.MlirFrameWrite(numeric, 17, 2.0, false));
+        var numericClone = Js.MlirFrameClone(numeric);
+        if (BitConverter.DoubleToInt64Bits(Js.MlirFrameReadNumberSlot(numericClone, 17, 0)!.Value) != long.MinValue)
+            throw new Exception("Numeric clone lost signed zero");
+        Js.MlirFrameDeclareNumberSlot(numeric, 18, 1, null, true, false);
+        if (!ReferenceEquals(Js.MlirFrameRead(numeric, 18), Js.Undefined)) throw new Exception("Missing numeric value was not undefined");
+        Fails<InvalidCastException>(() => Js.MlirFrameWrite(numeric, 18, null!, false));
+        Fails<InvalidCastException>(() => Js.MlirFrameWrite(numeric, 18, "wrong", false));
+        Js.MlirFrameWrite(numeric, 18, double.NaN, false);
+        if (!double.IsNaN(Js.MlirFrameReadNumberSlot(numeric, 18, 1)!.Value)) throw new Exception("Generic numeric write lost NaN");
+        var copiedNumeric = Js.MlirFrameClone(numeric);
+        Js.MlirFrameWriteNumberSlot(copiedNumeric, 18, 1, 7, false);
+        if (!double.IsNaN(Js.MlirFrameReadNumberSlot(numeric, 18, 1)!.Value)) throw new Exception("Numeric clones share cells");
+        Js.MlirFrameWriteNumberSlot(child, 2, 99, null, false);
+        if (!ReferenceEquals(Js.MlirFrameRead(child, 2), Js.Undefined) || Js.MlirFrameReadNumberSlot(child, 2, 99).HasValue)
+            throw new Exception("Numeric helper changed legacy cell behavior");
+        Console.WriteLine("PASS typed numeric cells, generic interoperability and cloned values");
+        Js.MlirFrameWriteValueSlot(child, 2, 99, value, false);
+        if (!ReferenceEquals(Js.MlirFrameReadValueSlot(child, 2, 99), value)) throw new Exception("Value-cell path lost identity");
+        var growingLegacy = Js.MlirFrameCreate(root);
+        Js.MlirFrameDeclare(growingLegacy, -100, 0.0, true, false);
+        for (int i = 0; i < 2048; i++) {
+            Js.MlirFrameDeclare(growingLegacy, i + 1000, (double)i, true, false);
+            Js.MlirFrameWriteNumberSlot(growingLegacy, 1000, 0, i, false);
+            if ((i & 511) == 0) GC.Collect();
+        }
+        var grownClone = Js.MlirFrameClone(growingLegacy);
+        Js.MlirFrameWriteNumberSlot(grownClone, 1000, 0, -1, false);
+        if (Js.MlirFrameReadNumberSlot(growingLegacy, 1000, 0) != 2047 ||
+            Js.MlirFrameReadNumberSlot(grownClone, 1000, 0) != -1 ||
+            Js.MlirFrameReadNumberSlot(grownClone, 3047, 0) != 2047)
+            throw new Exception("Dictionary growth or collection changed captured slots");
     }
 }
