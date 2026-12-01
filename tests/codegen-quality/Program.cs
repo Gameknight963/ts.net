@@ -28,6 +28,7 @@ static class Program
                 "tokencallbacks" => References.TokenCallbacks,
                 "literalrecords" => References.LiteralRecords,
                 "typedstores" => References.TypedStores,
+                "numbercalls" => References.NumberCalls,
                 "arraystores" => References.ArrayStores,
                 "objects" => References.Objects,
                 "escapingobjects" => References.EscapingObjects,

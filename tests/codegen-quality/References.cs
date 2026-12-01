@@ -5,6 +5,15 @@ using System.Runtime.CompilerServices;
 // Promise continuations are explicitly queued and drained on one thread.
 static class References
 {
+    static Func<double, double> MakeNumberCallback(double basis) => value => value + basis;
+    static readonly Func<double, double> numberCallback = MakeNumberCallback(7);
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double NumberCalls()
+    {
+        double sum = 0;
+        for (int i = 0; i < 100000; i++) sum += numberCallback(i);
+        return sum;
+    }
     static readonly uint[] typedStoreValues = new uint[16384];
     static readonly double[] arrayStoreValues = new double[16384];
     [MethodImpl(MethodImplOptions.NoInlining)]
