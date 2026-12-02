@@ -23,6 +23,31 @@ static class QualitySelfTests
                 Equal(CheckStatus.Fail, Entry([1, 1, 1], allocation: 300).Quality!.Status)),
             ("Borderline timing is inconclusive", () =>
                 Equal(CheckStatus.Inconclusive, Entry([1, 1.1, 1.3]).Quality!.Status)),
+            ("Backend parity requires no slower execution", () => {
+                var entry = Entry([0.8, 0.9, 1]);
+                var rounds = entry.Rounds.Select(r => r with {OtherBackend = new(1, [], 100)}).ToArray();
+                var check = QualityChecks.CompareBackends(rounds);
+                Equal(CheckStatus.Pass, check.Status);
+                Equal(1.0, check.Limit);
+                Equal(CheckStatus.Fail, QualityChecks.CompareBackends(rounds.Select(r => r with {
+                    Generated = r.Generated with {MedianMs = 1.01}}).ToArray()).Status);
+                Equal(CheckStatus.Inconclusive, QualityChecks.CompareBackends(rounds.Select((r, i) => r with {
+                    Generated = r.Generated with {MedianMs = i == 0 ? 1.01 : 0.99}}).ToArray()).Status);
+            }),
+            ("Missing backend measurements cannot pass", () => {
+                var rounds = Entry([1, 1, 1]).Rounds;
+                Throws<InvalidDataException>(() => QualityChecks.CompareBackends(rounds), "backend measurements");
+                Throws<InvalidDataException>(() => QualityChecks.CompareBackends([]), "backend measurements");
+                foreach (double value in new[] {0, -1, double.NaN, double.PositiveInfinity})
+                    Throws<InvalidDataException>(() => QualityChecks.CompareBackends(rounds.Select(r => r with {
+                        OtherBackend = new(value, [], 100)}).ToArray()), "backend measurements");
+            }),
+            ("Improvement cannot hide a backend regression", () => {
+                Equal(CheckStatus.Fail, QualityChecks.AcceptanceStatus(CheckStatus.Pass, CheckStatus.Pass, true, CheckStatus.Fail));
+                Equal(CheckStatus.Inconclusive, QualityChecks.AcceptanceStatus(CheckStatus.Pass, CheckStatus.Pass, true, CheckStatus.Inconclusive));
+                Equal(CheckStatus.Fail, QualityChecks.AcceptanceStatus(CheckStatus.Fail, null, false, CheckStatus.Pass));
+                Equal(CheckStatus.Pass, QualityChecks.AcceptanceStatus(CheckStatus.Fail, CheckStatus.Pass, true, CheckStatus.Pass));
+            }),
             ("Slower reference cannot fabricate a win", () => {
                 var before = Entry([4, 4.1, 4.2]);
                 var after = Entry([4, 4.1, 4.2], [2, 2, 2]);
@@ -76,6 +101,14 @@ static class QualitySelfTests
                 var baseline = QualityJson.Read<QualityReport>(QualityJson.Write(current));
                 baseline.CompilerBackend = "mlir";
                 Throws<InvalidDataException>(() => QualityChecks.ValidateBaseline(current, baseline), "controls, protocol or machine differ");
+            }),
+            ("Changed backend comparison protocol is rejected", () => {
+                var current = Report();
+                var baseline = QualityJson.Read<QualityReport>(QualityJson.Write(current));
+                current.OtherCompilerBackend = "mlir";
+                Throws<InvalidDataException>(() => QualityChecks.ValidateBaseline(current, baseline), "controls, protocol or machine differ");
+                var roundTrip = QualityJson.Read<QualityReport>(QualityJson.Write(current));
+                Equal("mlir", roundTrip.OtherCompilerBackend);
             }),
             ("Invalid worker data is rejected", () => {
                 var valid = new WorkerResult([1, 1, 1, 1, 1, 1, 1], [100, 100, 100, 100, 100], Contract.Result);

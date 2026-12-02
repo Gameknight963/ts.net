@@ -20,6 +20,7 @@ static class QualityCommand
 
         --case NAME             Select a registered workload (repeatable)
         --backend mlir|il       Compiler backend (default: mlir)
+        --compare-backend NAME  Require execution time no worse than the other backend
         --skip-build            Use existing compiler/runtime Release builds
         --compiler PATH         Use a different compiler assembly
         --runtime PATH          Use a different runtime assembly
@@ -31,11 +32,13 @@ static class QualityCommand
         Reports and generated assemblies go under artifacts/codegen-quality.
         Exit 0: pass; 1: failed/inconclusive check; 2: build, result or protocol error.
         With --require-improvement the exit code reflects progress; overall targets
-        are reported separately and may still fail.
+        are reported separately and may still fail. When --compare-backend is set,
+        losing to that backend or an inconclusive comparison still blocks a pass.
         """);
 
     sealed record Options(HashSet<string> Cases, bool SkipBuild, string? Compiler, string? Runtime,
-        int Processes, string? Compare, bool RequireImprovement, bool Inspect, string Backend)
+        int Processes, string? Compare, bool RequireImprovement, bool Inspect, string Backend,
+        string? OtherBackend)
     {
         internal static Options Parse(string[] args)
         {
@@ -44,6 +47,7 @@ static class QualityCommand
             string? compiler = null, runtime = null, compare = null;
             int processes = 3;
             string backend = "mlir";
+            string? otherBackend = null;
             for (int i = 0; i < args.Length; i++) {
                 string Value() => ++i < args.Length ? args[i] : throw new ArgumentException($"Missing value for {args[i - 1]}");
                 switch (args[i]) {
@@ -52,6 +56,7 @@ static class QualityCommand
                     case "--compiler": compiler = Path.GetFullPath(Value()); break;
                     case "--runtime": runtime = Path.GetFullPath(Value()); break;
                     case "--backend": backend = Value(); if (backend is not ("il" or "mlir")) throw new ArgumentException("Backend must be il or mlir"); break;
+                    case "--compare-backend": otherBackend = Value(); break;
                     case "--compare": compare = Path.GetFullPath(Value()); break;
                     case "--processes":
                         if (!int.TryParse(Value(), out processes)) throw new ArgumentException("Invalid process count");
@@ -63,7 +68,9 @@ static class QualityCommand
             }
             if (processes < 3) throw new ArgumentException("At least three fresh processes are required");
             if (improve && compare is null) throw new ArgumentException("--require-improvement requires --compare");
-            return new(cases, skip, compiler, runtime, processes, compare, improve, inspect, backend);
+            if (otherBackend is not null && (otherBackend is not ("il" or "mlir") || otherBackend == backend))
+                throw new ArgumentException("--compare-backend must select a different backend: il or mlir");
+            return new(cases, skip, compiler, runtime, processes, compare, improve, inspect, backend, otherBackend);
         }
     }
 
@@ -76,6 +83,7 @@ static class QualityCommand
         try {
             var options = Options.Parse(args);
             report.CompilerBackend = options.Backend;
+            report.OtherCompilerBackend = options.OtherBackend;
             string root = FindRoot(), fixtures = Path.Combine(root, "tests/codegen-quality");
             string runner = typeof(Program).Assembly.Location;
             if (typeof(Program).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration != "Release")
@@ -107,6 +115,10 @@ static class QualityCommand
             string runtime = options.Runtime ?? Path.Combine(root, "runtime/bin/Release/net10.0/Tsnet.Runtime.dll");
             report.CompilerSha256 = Digest(compiler);
             report.RuntimeSha256 = Digest(runtime);
+            void CheckBinaries() {
+                if (Digest(compiler) != report.CompilerSha256 || Digest(runtime) != report.RuntimeSha256)
+                    throw new InvalidOperationException("Compiler/runtime changed during acceptance checks; take a fresh run");
+            }
             string[] tsc = OperatingSystem.IsWindows() ? ["cmd.exe", "/c", "tsc.cmd"] : ["tsc"];
             var sources = Directory.EnumerateFiles(fixtures).Where(p => p.EndsWith(".cs", StringComparison.Ordinal)
                 || p.EndsWith(".csproj", StringComparison.Ordinal) || Path.GetFileName(p) == "contracts.json")
@@ -131,6 +143,7 @@ static class QualityCommand
             Save();
 
             foreach (var contract in cases) {
+                CheckBinaries();
                 var entry = report.Cases[contract.Name];
                 string target = Path.Combine(output, contract.Name), nodeDirectory = Path.Combine(target, "node");
                 Directory.CreateDirectory(nodeDirectory);
@@ -150,6 +163,23 @@ static class QualityCommand
                     nodeResult.Stdout.Trim() != contract.Result.ToString("R", CultureInfo.InvariantCulture))
                     throw new InvalidDataException($"{contract.Name}: standalone result differs from Node or contract");
                 entry.Correctness = new(generatedResult, nodeResult);
+                string? otherApp = null;
+                if (options.OtherBackend is not null) {
+                    string otherDirectory = Path.Combine(target, options.OtherBackend);
+                    Directory.CreateDirectory(otherDirectory);
+                    otherApp = Path.Combine(otherDirectory, "App.dll");
+                    report.Commands.Add(QualityProcess.Checked(root,
+                        ["dotnet", compiler, "--backend", options.OtherBackend, source, otherApp]));
+                    File.Copy(runtime, Path.Combine(otherDirectory, "Tsnet.Runtime.dll"), overwrite: true);
+                    File.Copy(Path.Combine(target, "App.runtimeconfig.json"),
+                        Path.Combine(otherDirectory, "App.runtimeconfig.json"), overwrite: true);
+                    var otherResult = QualityProcess.Checked(root, ["dotnet", otherApp]);
+                    entry.OtherBackendCorrectness = otherResult;
+                    if (otherResult.Stdout.Trim() != nodeResult.Stdout.Trim())
+                        throw new InvalidDataException($"{contract.Name}: comparison backend result differs from Node");
+                    var otherIl = QualityProcess.Checked(root, ["dotnet", runner, "inspect", otherApp]);
+                    File.WriteAllText(Path.Combine(otherDirectory, "il.json"), otherIl.Stdout);
+                }
                 string benchmark = Path.Combine(target, "benchmark.cjs");
                 File.WriteAllText(benchmark, NodeHarness(File.ReadAllText(node), contract));
                 var inspected = QualityProcess.Checked(root, ["dotnet", runner, "inspect", app]);
@@ -163,9 +193,11 @@ static class QualityCommand
                     ["csharp"] = WorkerCommand(runner, "reference", contract),
                     ["node"] = ["node", benchmark]
                 };
+                if (otherApp is not null) commands.Add("otherBackend", WorkerCommand(runner, otherApp, contract));
+                CheckBinaries();
                 var random = new Random(7321);
                 for (int round = 0; round < options.Processes; round++) {
-                    string[] order = ["generated", "csharp", "node"];
+                    string[] order = commands.Keys.ToArray();
                     random.Shuffle(order);
                     var row = new Dictionary<string, ProcessMeasurement>();
                     foreach (string variant in order) {
@@ -174,40 +206,55 @@ static class QualityCommand
                         ValidateMeasurement(measured, contract, variant == "node");
                         row.Add(variant, new(QualityChecks.Median(measured.SamplesMs), measured.SamplesMs,
                             measured.AllocationBytes is null ? null : QualityChecks.Median(measured.AllocationBytes.Select(x => (double)x)), process));
-                        Console.WriteLine(FormattableString.Invariant($"{contract.Name} {round + 1}/{options.Processes} {variant}: {row[variant].MedianMs:F3} ms"));
+                        string label = variant == "otherBackend" ? options.OtherBackend! : variant;
+                        Console.WriteLine(FormattableString.Invariant($"{contract.Name} {round + 1}/{options.Processes} {label}: {row[variant].MedianMs:F3} ms"));
                     }
-                    entry.Rounds.Add(new(row["generated"], row["csharp"], row["node"]));
+                    entry.Rounds.Add(new(row["generated"], row["csharp"], row["node"], row.GetValueOrDefault("otherBackend")));
                     Save();
                 }
                 entry.Quality = QualityChecks.Evaluate(contract, entry.Rounds);
+                if (otherApp is not null) entry.BackendComparison = QualityChecks.CompareBackends(entry.Rounds);
                 if (baseline is not null) entry.Comparison = QualityChecks.Compare(entry, baseline.Cases[contract.Name]);
+                CheckBinaries();
                 Save();
             }
             // Profiles cannot overlap accepted timing processes.
             if (options.Inspect) {
                 foreach (var contract in cases) {
-                    string target = Path.Combine(output, contract.Name), disassembly = Path.Combine(target, "jit.txt");
-                    QualityProcess.Checked(root, WorkerCommand(runner, Path.Combine(target, "App.dll"), contract),
-                        new Dictionary<string, string> { ["DOTNET_JitDisasm"] = "*work_f* *transition_f* *Sum_class_array_* *Write_class_array_*", ["DOTNET_JitStdOutFile"] = disassembly });
-                    if (!File.Exists(disassembly) || new FileInfo(disassembly).Length == 0)
-                        throw new InvalidDataException("JIT disassembly was not captured");
+                    string target = Path.Combine(output, contract.Name);
+                    string[] directories = options.OtherBackend is null ? [target] : [target, Path.Combine(target, options.OtherBackend)];
+                    foreach (string directory in directories) {
+                        string disassembly = Path.Combine(directory, "jit.txt");
+                        QualityProcess.Checked(root, WorkerCommand(runner, Path.Combine(directory, "App.dll"), contract),
+                            new Dictionary<string, string> { ["DOTNET_JitDisasm"] = "*work_f* *transition_f* *Sum_class_array_* *Write_class_array_*", ["DOTNET_JitStdOutFile"] = disassembly });
+                        if (!File.Exists(disassembly) || new FileInfo(disassembly).Length == 0)
+                            throw new InvalidDataException("JIT disassembly was not captured");
+                    }
                 }
             }
             report.TargetStatus = QualityChecks.Combine(report.Cases.Values.Select(c => c.Quality!.Status));
-            report.Status = report.TargetStatus.Value;
+            CheckBinaries();
+            if (options.OtherBackend is not null)
+                report.BackendStatus = QualityChecks.Combine(report.Cases.Values.Select(c => c.BackendComparison!.Status));
             if (baseline is not null) {
                 report.Baseline = options.Compare;
                 report.ChangeStatus = QualityChecks.ChangeStatus(report.Cases.Values.Select(c => c.Comparison!));
             }
-            if (options.RequireImprovement) report.Status = report.ChangeStatus!.Value;
+            report.Status = QualityChecks.AcceptanceStatus(report.TargetStatus.Value, report.ChangeStatus,
+                options.RequireImprovement, report.BackendStatus);
             Save();
             Console.WriteLine("\nCase             Status          ts.net ms    C# ms   Node ms   Alloc / C#");
             foreach (var entry in report.Cases.Values.OrderByDescending(c => c.Quality!.Priority)) {
                 var q = entry.Quality!;
                 Console.WriteLine(FormattableString.Invariant($"{entry.Contract.Name,-16} {Label(q.Status),-14} {q.TimesMs.Generated,10:F3} {q.TimesMs.CSharp,8:F3} {q.TimesMs.Node,9:F3}   {q.Allocations.Generated:F0} / {q.Allocations.CSharp:F0}"));
+                if (entry.BackendComparison is {} comparison) {
+                    double otherTime = QualityChecks.Median(entry.Rounds.Select(r => r.OtherBackend!.MedianMs));
+                    Console.WriteLine(FormattableString.Invariant($"  vs {options.OtherBackend}: {otherTime:F3} ms; {Label(comparison.Status)} (required ratio <= 1; measured {QualityChecks.Median(comparison.Ratios):F3})"));
+                }
             }
             Console.WriteLine($"\n{Label(report.Status)}: {reportPath}\nOverall targets: {Label(report.TargetStatus.Value)}");
             if (report.ChangeStatus is { } change) Console.WriteLine($"Runtime improvement without measured regressions: {Label(change)}");
+            if (report.BackendStatus is {} backendStatus) Console.WriteLine($"No slower than {options.OtherBackend}: {Label(backendStatus)}");
             return report.Status == CheckStatus.Pass ? 0 : 1;
         } catch (Exception error) {
             report.Status = CheckStatus.Error;

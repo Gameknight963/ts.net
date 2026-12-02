@@ -26,7 +26,8 @@ sealed record WorkerResult(double[] SamplesMs, long[]? AllocationBytes, double R
 sealed record ProcessMeasurement(double MedianMs, double[] SamplesMs, double? AllocationBytes = null,
     ProcessResult? Process = null);
 sealed record MeasurementRound(ProcessMeasurement Generated,
-    [property: JsonPropertyName("csharp")] ProcessMeasurement CSharp, ProcessMeasurement Node);
+    [property: JsonPropertyName("csharp")] ProcessMeasurement CSharp, ProcessMeasurement Node,
+    ProcessMeasurement? OtherBackend = null);
 sealed record VariantTimes(double Generated, [property: JsonPropertyName("csharp")] double CSharp, double Node);
 sealed record ManagedAllocations(double Generated, [property: JsonPropertyName("csharp")] double CSharp);
 sealed record TimeCheck(CheckStatus Status, double[] Ratios, double Limit);
@@ -50,21 +51,25 @@ sealed class CaseResult(CaseContract contract, string sourceSha256)
     public ProcessResult? Compilation { get; set; }
     public ProcessResult? Transpilation { get; set; }
     public CorrectnessResults? Correctness { get; set; }
+    public ProcessResult? OtherBackendCorrectness { get; set; }
     public QualityResult? Quality { get; set; }
     public ComparisonResult? Comparison { get; set; }
+    public TimeCheck? BackendComparison { get; set; }
 }
 
 sealed class QualityReport
 {
-    public int Schema { get; init; } = 3;
+    public int Schema { get; init; } = 4;
     public CheckStatus Status { get; set; } = CheckStatus.Running;
     public CheckStatus? TargetStatus { get; set; }
     public CheckStatus? ChangeStatus { get; set; }
+    public CheckStatus? BackendStatus { get; set; }
     public string? Baseline { get; set; }
     public string? Error { get; set; }
     public ControlIdentity? Controls { get; set; }
     public string? CompilerSha256 { get; set; }
     public string CompilerBackend { get; set; } = "il";
+    public string? OtherCompilerBackend { get; set; }
     public string? RuntimeSha256 { get; set; }
     public Dictionary<string, CaseResult> Cases { get; init; } = new(StringComparer.Ordinal);
     public List<ProcessResult> Commands { get; init; } = [];
@@ -79,6 +84,22 @@ sealed class QualityReport
 
 static class QualityChecks
 {
+    internal static TimeCheck CompareBackends(IReadOnlyList<MeasurementRound> rounds)
+    {
+        if (rounds.Count < 3 || rounds.Any(r => r.OtherBackend is null ||
+            !double.IsFinite(r.Generated.MedianMs) || r.Generated.MedianMs <= 0 ||
+            !double.IsFinite(r.OtherBackend.MedianMs) || r.OtherBackend.MedianMs <= 0))
+            throw new InvalidDataException("Missing or invalid paired backend measurements");
+        double[] ratios = rounds.Select(r => r.Generated.MedianMs / r.OtherBackend!.MedianMs).ToArray();
+        return new(Classify(ratios, 1), ratios, 1);
+    }
+
+    // A win over a previous build cannot override losing to the other backend.
+    internal static CheckStatus AcceptanceStatus(CheckStatus targets, CheckStatus? change,
+        bool requireImprovement, CheckStatus? backend) =>
+        Combine([requireImprovement ? change ?? throw new InvalidDataException("Missing improvement check") : targets,
+            backend ?? CheckStatus.Pass]);
+
     internal static double Median(IEnumerable<double> values)
     {
         double[] sorted = values.Order().ToArray();
@@ -154,7 +175,8 @@ static class QualityChecks
     {
         var a = current.Controls;
         var b = baseline.Controls;
-        if (current.Schema != baseline.Schema || current.CompilerBackend != baseline.CompilerBackend || a is null || b is null ||
+        if (current.Schema != baseline.Schema || current.CompilerBackend != baseline.CompilerBackend ||
+            current.OtherCompilerBackend != baseline.OtherCompilerBackend || a is null || b is null ||
             a.RunnerAssemblySha256 != b.RunnerAssemblySha256 || a.ProcessCount != b.ProcessCount ||
             a.Machine != b.Machine || !Same(a.Sources, b.Sources) || !Same(a.ToolVersions, b.ToolVersions))
             throw new InvalidDataException("Baseline controls, protocol or machine differ; take a fresh baseline");
