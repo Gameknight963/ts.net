@@ -233,6 +233,7 @@ Console.WriteLine("PASS MLIR parsing, diagnostics, failure recovery, ownership a
 ScalarSlots.Check();
 SourceLocations.Check();
 NumericAdapters.Check();
+NumberResultFunctions.Check();
 Number0Functions.Check();
 ValueNumber2Functions.Check();
 Value1Functions.Check();

@@ -75,3 +75,26 @@ for (const callback of genericCallbacks) console.log(callback(4));
 function free(this: any, value: number): string { return String(this === undefined) + ':' + value; }
 const freeCallback = free;
 console.log(freeCallback(5));
+function same(value: number | undefined): number | undefined { return value; }
+const typedResults: ((value: number) => number | undefined)[] = [
+    same, defaults, rest,
+    function(value: number): number { return value + arguments.length; },
+    numeric.bind(null),
+    new Proxy(numeric, { apply(target, receiver, args) { return Reflect.apply(target, receiver, args) + 20; } })
+];
+for (const callback of typedResults) console.log(callback(4));
+const sameCallback = same;
+console.log(Object.is(sameCallback(-0), -0), Number.isNaN(sameCallback(NaN)), sameCallback(undefined));
+const typedOrder: string[] = [];
+const typedHolder = {
+    bias: 40,
+    get method(): (this: { bias: number }, value: number) => number {
+        typedOrder.push('target');
+        return function(this: { bias: number }, value: number): number { return this.bias + value; };
+    }
+};
+function typedArgument(): number { typedOrder.push('argument'); return 3; }
+console.log(typedHolder.method(typedArgument()), typedOrder.join(','));
+function numericTarget(value: number): number { return new.target ? value + 100 : value; }
+const numericTargetCallback = numericTarget;
+console.log(numericTargetCallback(9), new (numericTarget as any)(10) instanceof numericTarget);

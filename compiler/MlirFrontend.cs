@@ -154,6 +154,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_function1(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_function_number1(%target: !tsnet.value, %argument: !tsnet.number) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_method_number1(%target: !tsnet.value, %receiver: !tsnet.value, %argument: !tsnet.number) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_function_number_result1(%target: !tsnet.value, %argument: !tsnet.number) -> !tsnet.number");
+        module.AppendLine("  func.func private @__tsnet_method_number_result1(%target: !tsnet.value, %receiver: !tsnet.value, %argument: !tsnet.number) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_construct0(%target: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_argument(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_number1(%target: !tsnet.value, %argument: !tsnet.number) -> !tsnet.value");
@@ -403,6 +405,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_function1"] = new("Tsnet.Runtime", "", "Js", "CallFunctionArgument"),
             ["__tsnet_function_number1"] = new("Tsnet.Runtime", "", "Js", "MlirCallFunctionNumber1"),
             ["__tsnet_method_number1"] = new("Tsnet.Runtime", "", "Js", "MlirCallMethodNumber1"),
+            ["__tsnet_function_number_result1"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeNumber1"),
+            ["__tsnet_method_number_result1"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeMethodNumber1"),
             ["__tsnet_construct0"] = new("Tsnet.Runtime", "", "Js", "Construct0"),
             ["__tsnet_construct_argument"] = new("Tsnet.Runtime", "", "Js", "ConstructArgument"),
             ["__tsnet_construct_number1"] = new("Tsnet.Runtime", "", "Js", "ConstructNumberArgument"),
@@ -824,11 +828,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                         : Call("__tsnet_function_packed_arguments", "!tsnet.value", target, packed), node);
                 }
             }
-            return ProducerResult(RuntimeInvoke(target, receiver, arguments), node);
+            var result = RuntimeInvoke(target, receiver, arguments, owner.StorageType(node) == "f64");
+            return result.Type == "f64" ? result : ProducerResult(result, node);
         }
         bool SingleArgument(int arguments) => arguments != 0 && N(arguments).next == 0 && N(arguments).kind != NodeKind.Spread;
         Value SingleArgumentValue(int argument) => Convert(Expression(argument), "!tsnet.value", N(argument));
-        Value RuntimeInvoke(Value target, Value? receiver, int arguments)
+        Value RuntimeInvoke(Value target, Value? receiver, int arguments, bool numberResult = false)
         {
             if (arguments == 0)
                 return receiver is {} methodReceiver ? Call("__tsnet_call0", "!tsnet.value", target, methodReceiver)
@@ -837,9 +842,15 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             {
                 var argument = Expression(arguments);
                 if (argument.Type == "f64" && argument.Addition == null)
+                {
+                    if (numberResult)
+                        return Unpack(receiver is {} bound
+                            ? Call("__tsnet_method_number_result1", "!tsnet.number", target, bound, Pack(argument))
+                            : Call("__tsnet_function_number_result1", "!tsnet.number", target, Pack(argument)));
                     return receiver is {} numericReceiver
                         ? Call("__tsnet_method_number1", "!tsnet.value", target, numericReceiver, Pack(argument))
                         : Call("__tsnet_function_number1", "!tsnet.value", target, Pack(argument));
+                }
                 var value = Convert(argument, "!tsnet.value", N(arguments));
                 return receiver is {} singleReceiver ? Call("__tsnet_call_argument", "!tsnet.value", target, singleReceiver, value)
                     : Call("__tsnet_function1", "!tsnet.value", target, value);
@@ -1345,10 +1356,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         {
             var fn = function.Value;
             bool pair = abi == ArgumentAbi.ValueNumber2;
+            bool numberResult = pair || abi == ArgumentAbi.Number1 && owner.AbiType(fn) == "!tsnet.number";
             string firstType = abi == ArgumentAbi.Number1 ? "!tsnet.number" : "!tsnet.value";
             owner.module.Append("  func.func private @").Append(owner.FunctionName(fn)).Append('_').Append(ArgumentAdapterName(abi))
                 .Append("_adapter(%environment: !tsnet.value, %receiver: !tsnet.value, %first: ").Append(firstType)
-                .AppendLine(pair ? ", %second: !tsnet.number) -> !tsnet.number {" : ") -> !tsnet.value {");
+                .Append(pair ? ", %second: !tsnet.number" : "")
+                .AppendLine(numberResult ? ") -> !tsnet.number {" : ") -> !tsnet.value {");
             var arguments = new List<Value>();
             if (owner.captures.Enabled) arguments.Add(new("%environment", "!tsnet.value"));
             int index = 0;
@@ -1357,7 +1370,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                     : index++ == 0 ? new("%first", firstType) : new("%second", "!tsnet.number"));
             string resultType = owner.AbiType(fn);
             var result = Instruction($"func.call @{owner.FunctionName(fn)}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> {resultType}", resultType);
-            if (!pair && resultType != "!tsnet.value")
+            if (!numberResult && resultType != "!tsnet.value")
                 result = Call(resultType == "!tsnet.number" ? "__tsnet_box_nullable" : "__tsnet_box_optional_" + ScalarTag(resultType), "!tsnet.value", result);
             Line($"return {result.Name} : {result.Type}");
             owner.module.AppendLine("  }");
