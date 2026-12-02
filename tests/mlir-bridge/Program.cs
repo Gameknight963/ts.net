@@ -235,6 +235,7 @@ SourceLocations.Check();
 NumericAdapters.Check();
 NumberResultFunctions.Check();
 NumericArrayWrites.Check();
+NumericArrayConstructors.Check();
 Number0Functions.Check();
 ValueNumber2Functions.Check();
 Value1Functions.Check();

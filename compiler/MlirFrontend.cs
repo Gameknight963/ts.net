@@ -159,6 +159,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_construct0(%target: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_argument(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_number1(%target: !tsnet.value, %argument: !tsnet.number) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_construct_numeric_array0(%target: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_construct_numeric_array1(%target: !tsnet.value, %argument: !tsnet.number) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_arguments(%target: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_instanceof(%value: !tsnet.value, %target: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_log_arguments(%arguments: !tsnet.value)");
@@ -410,6 +412,8 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_construct0"] = new("Tsnet.Runtime", "", "Js", "Construct0"),
             ["__tsnet_construct_argument"] = new("Tsnet.Runtime", "", "Js", "ConstructArgument"),
             ["__tsnet_construct_number1"] = new("Tsnet.Runtime", "", "Js", "ConstructNumberArgument"),
+            ["__tsnet_construct_numeric_array0"] = new("Tsnet.Runtime", "", "Js", "MlirConstructNumericArray0"),
+            ["__tsnet_construct_numeric_array1"] = new("Tsnet.Runtime", "", "Js", "MlirConstructNumericArray1"),
             ["__tsnet_construct_arguments"] = new("Tsnet.Runtime", "", "Js", "ConstructArguments"),
             ["__tsnet_instanceof"] = new("Tsnet.Runtime", "", "Js", "InstanceOf"),
             ["__tsnet_log_arguments"] = new("Tsnet.Runtime", "", "Js", "LogArguments"),
@@ -859,11 +863,13 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             return receiver is {} boundReceiver ? Call(list.Packed ? "__tsnet_method_packed_arguments" : "__tsnet_call_arguments", "!tsnet.value", target, boundReceiver, list.Value)
                 : Call(list.Packed ? "__tsnet_function_packed_arguments" : "__tsnet_function_arguments", "!tsnet.value", target, list.Value);
         }
-        Value RuntimeConstruct(Value target, int arguments)
+        Value RuntimeConstruct(Value target, int arguments, bool numericArray)
         {
-            if (arguments == 0) return Call("__tsnet_construct0", "!tsnet.value", target);
+            if (arguments == 0) return Call(numericArray ? "__tsnet_construct_numeric_array0" : "__tsnet_construct0", "!tsnet.value", target);
             if (SingleArgument(arguments)) {
                 var value = Expression(arguments);
+                if (numericArray && value.Type == "f64" && value.Addition == null)
+                    return Call("__tsnet_construct_numeric_array1", "!tsnet.value", target, Pack(value));
                 return value.Type == "f64" ? Call("__tsnet_construct_number1", "!tsnet.value", target, Pack(value))
                     : Call("__tsnet_construct_argument", "!tsnet.value", target, Convert(value, "!tsnet.value", N(arguments)));
             }
@@ -2082,7 +2088,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 case NodeKind.Construct:
                 {
                     var target = Convert(Expression(n.left), "!tsnet.value", n);
-                    return ProducerResult(RuntimeConstruct(target, n.children), n);
+                    var type = get_type(n.type, C);
+                    bool numericArray = type.kind == TypeKind.Array && type.element != 0 && get_type(type.element, C).kind == TypeKind.Number;
+                    return ProducerResult(RuntimeConstruct(target, n.children, numericArray), n);
                 }
                 case NodeKind.Array:
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);

@@ -4,6 +4,16 @@ using System.Runtime.CompilerServices;
 public static partial class Js
 {
     public static object MlirArray() => new JsArray(0);
+    public static object MlirConstructNumericArray0(object target) => ReferenceEquals(target, RuntimeNamespaces.Array)
+        ? new TaggedArray(0) : Construct0(target);
+    public static object MlirConstructNumericArray1(object target, double? value)
+    {
+        if (!ReferenceEquals(target, RuntimeNamespaces.Array)) return ConstructNumberArgument(target, value);
+        var array = new TaggedArray(0);
+        if (value.HasValue) array.SetLength(value.Value);
+        else array.Append(Undefined);
+        return array;
+    }
     public static object MlirObject() => new JsDynamicObject();
     public static void MlirDefineOwn(object target, string key, object value) => ((TsObject)target).DefineOwn(key, value);
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

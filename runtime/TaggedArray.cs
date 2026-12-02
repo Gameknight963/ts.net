@@ -11,6 +11,7 @@ public sealed partial class TaggedArray : JsArray
     // Numeric maps need this only for reference values or cached number boxes.
     object[] references = Array.Empty<object>();
     uint length;
+    // Property and prototype behavior belongs to this wrapper, not its backing array.
     JsArray materialized;
     public TaggedArray(int count) { length = (uint)count; }
     public TaggedArray(object[] items)
@@ -192,7 +193,7 @@ public sealed partial class TaggedArray : JsArray
     protected override void Write(uint index, object value)
     {
         if (TryWriteDefinedElement(index, value)) return;
-        if (!Prepare(index)) { materialized.Set(index.ToString(System.Globalization.CultureInfo.InvariantCulture), value);return; }
+        if (!Prepare(index)) { materialized.SetOwnElement(index, value);return; }
         if (value is double number) { tags[index] = 1;numbers[index] = number;if (index < (uint)references.Length) references[index] = null; }
         else { EnsureReferences();tags[index] = 2;references[index] = value;numbers[index] = 0; }
         if (index >= length) length = index + 1;
@@ -222,7 +223,7 @@ public sealed partial class TaggedArray : JsArray
         if (NeedsPrototypeSet((uint)index) && SetThroughPrototype((uint)index, Js.BoxNumber(value))) return;
         if (TryWriteDefinedNumber((uint)index, value)) return;
         if (!value.HasValue) { Write((uint)index, Js.Undefined);return; }
-        if (!Prepare((uint)index)) { materialized.SetAt(index, value.Value);return; }
+        if (!Prepare((uint)index)) { materialized.SetOwnElement((uint)index, Js.BoxNumber(value));return; }
         tags[index] = 1;numbers[index] = value.Value;if ((uint)index < (uint)references.Length) references[index] = null;
         if ((uint)index >= length) length = (uint)index + 1;
     }
@@ -237,7 +238,7 @@ public sealed partial class TaggedArray : JsArray
         }
         if (SetThroughPrototype((uint)index, value)) return;
         if (TryWriteDefinedElement((uint)index, value)) return;
-        if (!Prepare((uint)index)) { materialized.SetAt(index, value);return; }
+        if (!Prepare((uint)index)) { materialized.SetOwnElement((uint)index, value);return; }
         EnsureReferences();tags[index] = 2;references[index] = value;
         if ((uint)index >= length) length = (uint)index + 1;
     }

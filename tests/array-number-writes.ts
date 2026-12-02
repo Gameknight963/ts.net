@@ -64,3 +64,46 @@ const subclassArray = new NumericArray(1);
 reportArrayWrite('subclass', subclassArray, 0, 25);
 console.log(subclassArray instanceof NumericArray, Array.isArray(subclassArray));
 console.log(events.join(','));
+const constructed = new Array<number>(3);
+const constructedAlias: any[] = constructed;
+console.log('constructor holes', constructed.length, 0 in constructed, Array.isArray(constructed), constructed.constructor === Array, Object.getPrototypeOf(constructed) === Array.prototype);
+constructedAlias[0] = 'mixed';
+constructed[1] = 26;
+constructedAlias[2] = undefined;
+console.log('mixed aliases', constructedAlias[0], constructed[1], 2 in constructed, constructed[2]);
+const noArguments = new Array<number>();
+noArguments.push(27);
+console.log('empty constructor', noArguments.length, noArguments[0]);
+const missingArgument = new Array<number>(undefined as unknown as number);
+console.log('undefined argument', missingArgument.length, 0 in missingArgument, missingArgument[0]);
+for (const size of [-1, .5, NaN, Infinity, 4294967296]) {
+    try { new Array<number>(size); console.log('bad length accepted'); }
+    catch { console.log('bad length rejected'); }
+}
+let setterCalls = 0;
+const materialized = new Array<number>(64);
+materialized[32] = 1;
+Object.setPrototypeOf(materialized, null);
+Object.defineProperty(Array.prototype, '43', { set(value: number) { setterCalls++; }, configurable: true });
+try {
+    materialized[43] = 2;
+    console.log('materialized own write', materialized[43], 43 in materialized, setterCalls);
+    const inheritedMaterialized = new Array<number>(64);
+    inheritedMaterialized[32] = 1;
+    inheritedMaterialized[43] = 2;
+    console.log('materialized inherited setter', Object.hasOwn(inheritedMaterialized, '43'), setterCalls);
+} finally { delete (Array.prototype as any)[43]; }
+const BoundArray: any = Array.bind(null, 2);
+console.log('bound constructor', new BoundArray(3).join(','));
+const ProxyArray = new Proxy(Array, { construct() { return [28]; } });
+console.log('proxy constructor', new ProxyArray<number>(2).join(','));
+function AlternateArray() {}
+const alternate = Reflect.construct(Array, [2], AlternateArray);
+console.log('alternate target', alternate.length, Object.getPrototypeOf(alternate) === AlternateArray.prototype);
+const originalArray = Array;
+let SelectedArray: ArrayConstructor = Array;
+const replacementArray = function(this: any, length: number) { this.marker = length; };
+const selectedBeforeArgument = new SelectedArray<number>((SelectedArray = replacementArray as unknown as ArrayConstructor, 2));
+console.log('constructor selected first', selectedBeforeArgument.length, originalArray.isArray(selectedBeforeArgument));
+const replacedConstructor = new SelectedArray<number>(3);
+console.log('replacement constructor', (replacedConstructor as any).marker, originalArray.isArray(replacedConstructor));
