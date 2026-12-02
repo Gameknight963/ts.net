@@ -368,8 +368,21 @@ public static partial class Js
     }
     public static void IndexSetNumberKeyValue(object receiver, double? index, double? value)
     {
-        if (index.HasValue && receiver is TypedArrayValue typed) typed.WriteNumberIndex(index.GetValueOrDefault(), value);
-        else IndexSetNumberValue(receiver, BoxNumber(index), value);
+        if (index.HasValue) {
+            double number = index.GetValueOrDefault();
+            if (receiver is TypedArrayValue typed) { typed.WriteNumberIndex(number, value); return; }
+            // Array indices need not make a round trip through property strings.
+            // The existing checked writers retain descriptors and prototype sets.
+            if (number >= 0 && number <= int.MaxValue && number == (int)number) {
+                int position = (int)number;
+                if (receiver is JsArray array && array.GetType() == typeof(JsArray)) {
+                    array.SetAt(position, BoxNumber(value)); return;
+                }
+                if (receiver is NumberArray numbers) { numbers.SetNumberAt(position, value); return; }
+                if (receiver is TaggedArray tagged) { tagged.SetNumberAt(position, value); return; }
+            }
+        }
+        IndexSetNumberValue(receiver, BoxNumber(index), value);
     }
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double ArrayPushOne(object receiver, object value)
