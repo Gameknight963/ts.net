@@ -1491,7 +1491,27 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             value = NumericValue(value, node); var zero = Constant(0);
             return Instruction($"arith.cmpf one, {value.Name}, {zero.Name} : f64", "i1");
         }
-        Value Condition(int id) => Truthy(Expression(id), N(id));
+        Value Condition(int id)
+        {
+            var node = N(id);
+            if (node.kind != NodeKind.Binary || owner.Op(node) is not ("&&" or "||") ||
+                owner.StorageType(N(node.left)) == "i1" && owner.StorageType(N(node.right)) == "i1")
+                return Truthy(Expression(id), node);
+
+            using var scope = AtSource(node);
+            var left = Condition(node.left);
+            var beforeRight = initialized;
+            Value Right()
+            {
+                initialized = new(beforeRight);
+                try { return Condition(node.right); }
+                finally { initialized = beforeRight; }
+            }
+
+            return owner.Op(node) == "&&"
+                ? Merge(left, Right, () => Boolean(false), node)
+                : Merge(left, () => Boolean(true), Right, node);
+        }
         static string Join(Value first, Value second)
         {
             if (Paired(first.Type) && second.Missing) return first.Type;
