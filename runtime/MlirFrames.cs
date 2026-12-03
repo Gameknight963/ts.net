@@ -60,6 +60,10 @@ public static partial class Js
             if (more is MlirSlot[] slots && slot > 0 && (uint)(slot - 1) < (uint)slots.Length &&
                 slots[slot - 1].Occupied && slots[slot - 1].Symbol == symbol)
                 return ref slots[slot - 1];
+            // The common parameter capture is the first slot in the parent.
+            // A dictionary in this frame could shadow it at any ordinal.
+            if (slot == 0 && more is not Dictionary<int, MlirLegacyCell> && Parent is { } parent &&
+                parent.first.Occupied && parent.first.Symbol == symbol) return ref parent.first;
             return ref FindSlotSlow(symbol, slot);
         }
 

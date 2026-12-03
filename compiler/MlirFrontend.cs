@@ -546,6 +546,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         readonly HashSet<int> frameSlots = [];
         readonly Dictionary<int, Value> packedValues = [];
         readonly Dictionary<int, Value> cachedConsts = [];
+        readonly Dictionary<int, Value> stableCaptureValues = [];
         readonly Dictionary<int, (Value Environment, Value Missing)> knownClosures = [];
         readonly Dictionary<int, (Value Column, Value Index, string Element)> packedReads = [];
         Value environment;
@@ -1575,6 +1576,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 if (owner.captures.Enabled) EnterScope(-FunctionId, parameterFrame: Environment());
                 InitializeVars();
+                if (owner.stableFactoryCaptures.TryGetValue(fn.symbol, out var stableCaptures))
+                    foreach (int symbol in stableCaptures)
+                        stableCaptureValues.Add(symbol, Call("__tsnet_frame_read_slot", "!tsnet.value", Environment(),
+                            Integer(symbol), Integer(owner.captures.CellSlots[symbol])));
                 if (owner.loopConstReads.TryGetValue(fn.symbol, out var reads))
                     foreach (int symbol in reads) {
                         var cached = Call("__tsnet_frame_cache_const", "!tsnet.value", Environment(),
@@ -1638,6 +1643,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value Read(Node node)
         {
             if (packedValues.TryGetValue(node.symbol, out var packed)) return packed;
+            if (stableCaptureValues.TryGetValue(node.symbol, out var stable)) return ProducerResult(stable, Binding(node.symbol));
             if (function is { } fn && owner.constantCaptures.TryGetValue(fn.symbol, out var constants) &&
                 constants.TryGetValue(node.symbol, out int literal)) return Expression(literal);
             // The checked frontend uses unbound namespace names for a few

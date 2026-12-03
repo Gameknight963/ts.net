@@ -22,7 +22,7 @@ internal sealed partial class MlirFrontend
             .ToDictionary(pair => pair.Value.Storage.symbol, pair => pair.Key);
         if (constants.Count == 0) return;
 
-        var parents = il_node_parents(compiler);
+        var parents = captures.Parents;
         var declaringFunctions = constants.ToDictionary(pair => pair.Key, pair => scalar_owner(pair.Value, parents, compiler));
         for (int id = 1; id <= compiler.node_store.count(); id++) {
             var read = get_node(id, compiler);

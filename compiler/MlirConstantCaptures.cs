@@ -6,6 +6,7 @@ internal sealed partial class MlirFrontend
 {
     readonly Dictionary<int, Dictionary<int, int>> constantCaptures = [];
     readonly Dictionary<int, Node> factoryClosures = [];
+    readonly Dictionary<int, int[]> stableFactoryCaptures = [];
 
     void PlanConstantCaptures()
     {
@@ -13,6 +14,11 @@ internal sealed partial class MlirFrontend
         var creationSites = new Dictionary<int, List<int>>();
         var namedFunctions = new HashSet<int>();
         var declarations = new Dictionary<int, int>();
+        var scopeCounts = captures.Scopes.Values.SelectMany(scope => scope.Keys)
+            .GroupBy(symbol => symbol).ToDictionary(group => group.Key, group => group.Count());
+        var writes = new HashSet<int>();
+        var reads = new Dictionary<(int Function, int Symbol), int>();
+        var parents = captures.Parents;
         var uses = new int[compiler.node_store.count() + 1];
         Node N(int id) => get_node(id, compiler);
         for (int id = 1; id <= compiler.node_store.count(); id++) {
@@ -27,6 +33,23 @@ internal sealed partial class MlirFrontend
                 if (is_text(node.name, "eval", compiler)) return;
                 if (node.symbol != 0 && get_symbol(node.symbol, compiler).function != 0)
                     namedFunctions.Add(node.symbol);
+                if (node.symbol != 0 && captures.Captured.Contains(node.symbol)) {
+                    bool written = false;
+                    for (int child = id, parent = parents.at(id); parent != 0; child = parent, parent = parents.at(parent)) {
+                        var context = N(parent);
+                        if (context.kind == NodeKind.Function) {
+                            var key = (context.symbol, node.symbol);
+                            reads[key] = reads.GetValueOrDefault(key) + 1;
+                            break;
+                        }
+                        if (context.kind == NodeKind.Destructure ||
+                            ((context.kind is NodeKind.Assign or NodeKind.Update or NodeKind.ForOf or NodeKind.ForIn) && context.left == child)) {
+                            written = true;
+                            break;
+                        }
+                    }
+                    if (written) writes.Add(node.symbol);
+                }
             }
             if (node.kind == NodeKind.FunctionValue && node.symbol != 0) {
                 if (!creationSites.TryGetValue(node.symbol, out var sites)) creationSites[node.symbol] = sites = [];
@@ -36,7 +59,6 @@ internal sealed partial class MlirFrontend
                 declarations[node.symbol] = declarations.GetValueOrDefault(node.symbol) + 1;
         }
 
-        var parents = il_node_parents(compiler);
         foreach (var (symbol, sites) in creationSites) {
             if (sites.Count != 1 || namedFunctions.Contains(symbol)) continue;
             int creation = sites[0], returned = parents.at(creation);
@@ -68,6 +90,15 @@ internal sealed partial class MlirFrontend
                     if (constants.Count != 0) constantCaptures.Add(symbol, constants);
                     if (N(statement).next == 0 && captures.RootFunctions.ContainsKey(N(factory).symbol))
                         factoryClosures.TryAdd(N(factory).symbol, N(closure));
+                    var enclosing = N(factory);
+                    var parameters = SourceParameters(enclosing).ToArray();
+                    if (!UsesArguments(enclosing) && parameters.All(p => p.left == 0 && p.right == 0 && p.third == 0)) {
+                        var stable = parameters.Where(p => p.symbol != 0 && declarations.GetValueOrDefault(p.symbol) == 1 &&
+                            !writes.Contains(p.symbol) && reads.GetValueOrDefault((symbol, p.symbol)) >= 2 &&
+                            scopeCounts.GetValueOrDefault(p.symbol) == 1 && captures.CellSlots.ContainsKey(p.symbol) &&
+                            StorageType(p) == "!tsnet.value").Select(p => p.symbol).ToArray();
+                        if (stable.Length != 0) stableFactoryCaptures.Add(symbol, stable);
+                    }
                     break;
                 }
                 var node = N(statement);

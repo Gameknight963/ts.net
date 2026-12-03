@@ -18,6 +18,7 @@ internal sealed class MlirCapturePlan
     internal readonly HashSet<int> SeparateBodyVars = [];
     internal readonly Dictionary<int, int> CellSlots = [];
     internal readonly Dictionary<int, int> ScopeCellCounts = [];
+    internal Vector<int> Parents { get; private init; }
     internal bool Enabled => Captured.Count != 0;
 
     void LayoutCells()
@@ -50,8 +51,8 @@ internal sealed class MlirCapturePlan
 
     internal static MlirCapturePlan Create(Compiler c)
     {
-        var result = new MlirCapturePlan();
         var parents = il_node_parents(c);
+        var result = new MlirCapturePlan { Parents = parents };
         var declarations = new List<MlirLexicalBinding>();
         var declarationOwners = new Dictionary<int, int>();
         string Text(int id)

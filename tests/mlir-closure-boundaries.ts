@@ -74,3 +74,16 @@ console.log(sumDelayedOffset(0));
 try { sumDelayedOffset(1); } catch { console.log("delayed target", delayedCalls); }
 const delayedOffset = makeDelayedOffset();
 console.log(sumDelayedOffset(3), delayedCalls);
+
+function readAroundMutation(source: { value: number }, mutate: (item: { value: number }) => void) {
+    return () => { const before = source.value; mutate(source); return before + source.value; };
+}
+const readMutated = readAroundMutation({ value: 4 }, item => { item.value += 3; });
+console.log(readMutated(), readMutated());
+
+function readAroundRebinding(source: { value: number }) {
+    const replace = () => { [source] = [{ value: source.value + 2 }]; };
+    return () => { const before = source.value; replace(); return before + source.value; };
+}
+const readRebound = readAroundRebinding({ value: 3 });
+console.log(readRebound(), readRebound());

@@ -4,8 +4,6 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirFrontend
 {
-    Vector<int> scalarFunctionParents;
-
     sealed partial class Body
     {
         bool scalarFunctionFallback;
@@ -22,7 +20,7 @@ internal sealed partial class MlirFrontend
                 N(assertion.left).kind != NodeKind.Construct) return false;
 
             bool Local(int symbol) => slots.ContainsKey(symbol) && !Captured(symbol);
-            var parents = owner.scalarFunctionParents ??= il_node_parents(C);
+            var parents = owner.captures.Parents;
             var test = N(loop.right);
             if (test.kind != NodeKind.Binary || test.right == 0) return false;
             var upper = N(test.right);
