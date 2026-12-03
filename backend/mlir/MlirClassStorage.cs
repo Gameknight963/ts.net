@@ -100,6 +100,8 @@ internal static partial class MlirAssemblyEmitter
                 I(method, 0x39, i); I(method, 0x20, i); I(method, 0x2a); I(method, -1, i);
             }
             I(method, 0x20, -1); I(method, 0x2a);
+            method = plan.Method(5, type, "SupportsDirectStringFieldWrite", -2, [], 0xc4);
+            I(method, 0x20, 1); I(method, 0x2a);
             method = plan.Method(5, type, "IsReferenceField", -2, [-6], 0xc4);
             I(method, 0x20, references); I(method, 0xfe09, 1); I(method, 0x64); I(method, 0x20, 1); I(method, 0x5f); I(method, 0x2a);
 

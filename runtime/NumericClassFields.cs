@@ -1,7 +1,7 @@
 using System;
 using System.Runtime.CompilerServices;
 
-public abstract class JsNumericClassInstance : JsClassInstance
+public abstract partial class JsNumericClassInstance : JsClassInstance
 {
     // Used by guarded array loops. A shared header excludes own overrides;
     // an ordinary base-class prototype can then be checked once per owner.

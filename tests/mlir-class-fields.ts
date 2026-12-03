@@ -57,3 +57,49 @@ class Throws { value = 1; constructor() { throw new Error("constructor"); } }
 try { new Throws(); } catch (error) { console.log((error as Error).message); }
 const cloned = structuredClone(new Small());
 console.log(cloned.value, cloned.label, cloned.enabled, cloned.missing, cloned instanceof Small);
+
+class Labeled {label = 'before';}
+class OtherLabel {label = 'different';}
+function setLabels(input: Labeled[]): void {
+    const rows = input;
+    for (let i = 0; i < rows.length; i++) rows[i].label = 'updated';
+}
+function labelLengths(input: Labeled[], initial: number): number {
+    const rows = input;
+    let total = initial;
+    for (let i = 0; i < rows.length; i++) total += rows[i].label.length;
+    return total;
+}
+const repeated = new Labeled();
+const dense = [repeated, repeated, new Labeled()];
+setLabels(dense);
+console.log('string slots', dense[0] === dense[1], repeated.label, labelLengths(dense, 4),
+    Object.is(labelLengths([], -0), -0));
+const first = new Labeled(), fixed = Object.freeze(new Labeled()), last = new Labeled();
+try {setLabels([first, fixed, last]);} catch (error) {console.log('ordered write', error instanceof TypeError);}
+console.log('frozen order', first.label, fixed.label, last.label);
+const accessor = new Labeled();
+let labelGets = 0, labelSets = 0;
+Object.defineProperty(accessor, 'label', {
+    get() {labelGets++; return 'get';},
+    set(value: string) {labelSets++; console.log('accessor received', value, first.label);}
+});
+setLabels([first, accessor]);
+console.log('accessor counts', labelLengths([first, accessor], 0), labelGets, labelSets);
+const inheritedLabel = new Labeled();
+delete (inheritedLabel as any).label;
+Object.setPrototypeOf(inheritedLabel, {
+    set label(value: string) {console.log('inherited write', value);},
+    get label() {return 'inherited';}
+});
+setLabels([first, inheritedLabel]);
+console.log('inherited length', labelLengths([first, inheritedLabel], 0), Object.hasOwn(inheritedLabel, 'label'));
+const different = new OtherLabel();
+setLabels([first, different]);
+console.log('mixed owners', labelLengths([first, different], 0));
+const indexed = [first, last];
+Object.defineProperty(indexed, '1', {get() {console.log('index getter'); return last;}});
+console.log('index accessor', labelLengths(indexed, 0));
+const missing = new Labeled();
+(missing as any).label = null;
+try {labelLengths([first, missing, last], 0);} catch (error) {console.log('null label', error instanceof TypeError);}
