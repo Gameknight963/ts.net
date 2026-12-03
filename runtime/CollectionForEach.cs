@@ -61,6 +61,10 @@ public static partial class Js
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static CollectionNumberView GetCollectionNumberView(object receiver) => new((JsKeyedCollection)receiver);
 
+    public static CollectionNumberBlock MlirCollectionBlock(object receiver, int start) => GetCollectionNumberView(receiver).GetBlock(start);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MlirCollectionBlockLength(CollectionNumberBlock block) => block.Length;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryReadCollectionNumbers(object receiver, int index, out double value, out double key) =>
         GetCollectionNumberView(receiver).TryRead(index, out value, out key);

@@ -1,5 +1,7 @@
 namespace Tsnet.Compiler;
 
+internal sealed record CollectionAccumulator(int Target, List<int> Parameters, int Opcode, int Right, bool Update, bool Plain);
+
 internal sealed partial class IlBackend
 {
     internal HashSet<int> collection_accumulator_sites;
@@ -11,7 +13,7 @@ internal sealed partial class IlBackend
 
 internal static partial class CompilerFunctions
 {
-    static bool il_collection_accumulator_site(int entry, Compiler c, out int callback)
+    internal static bool il_collection_accumulator_site(int entry, Compiler c, out int callback)
     {
         callback = 0;
         Node call = get_node(entry, c);
@@ -62,6 +64,49 @@ internal static partial class CompilerFunctions
         }
     }
 
+    internal static CollectionAccumulator AnalyzeCollectionAccumulator(Node function, Compiler c)
+    {
+        if (function.left == 0 || function.right != 0 || function.fourth != 0 || function.internal_continuation) return null;
+        var parameters = new List<int>();
+        for (int parameter = function.children; parameter != 0; parameter = get_node(parameter, c).next) {
+            Node p = get_node(parameter, c);
+            if (p.kind != NodeKind.Variable || p.symbol == 0 || p.constant || p.left != 0 || p.right != 0 ||
+                p.third != 0 || p.fourth != 0 || p.children != 0 || get_type(p.type, c).kind != TypeKind.Number || parameters.Count == 2) return null;
+            parameters.Add(p.symbol);
+        }
+        Node body = get_node(function.left, c);
+        int statement = body.kind == NodeKind.Block ? body.children : function.left;
+        if (statement == 0) return null;
+        Node expression = get_node(statement, c);
+        if (expression.kind is not (NodeKind.Expression or NodeKind.Return) || expression.next != 0 || expression.left == 0) return null;
+        if (expression.kind == NodeKind.Return && get_type(function.type, c).kind is not (TypeKind.Number or TypeKind.Any or TypeKind.Unknown or TypeKind.Void)) return null;
+        Node assignment = get_node(expression.left, c);
+        if (assignment.kind is not (NodeKind.Assign or NodeKind.Update) || assignment.left == 0 ||
+            assignment.third != 0 || assignment.fourth != 0 || assignment.children != 0) return null;
+        Node target = get_node(assignment.left, c);
+        if (target.kind != NodeKind.Name || target.symbol == 0 || get_symbol(target.symbol, c).constant ||
+            parameters.Contains(target.symbol) || get_type(target.type, c).kind != TypeKind.Number) return null;
+        int operation = get_token(assignment.token, c).text;
+        bool update = assignment.kind == NodeKind.Update;
+        if (update && assignment.right != 0) return null;
+        int opcode = is_text(operation, update ? text_increment : text_add_assign, c) ? 0x58
+            : is_text(operation, update ? text_decrement : "-=", c) ? 0x59
+            : !update && is_text(operation, "*=", c) ? 0x5a
+            : !update && is_text(operation, "/=", c) ? 0x5b : 0;
+        bool plain = !update && is_text(operation, text_assign, c);
+        if (opcode == 0 && !plain) return null;
+        if (!update) {
+            if (assignment.right == 0) return null;
+            Node rhs = get_node(assignment.right, c);
+            if (plain && rhs.kind == NodeKind.Name && rhs.symbol == target.symbol) return null; // Preserve undefined in sum = sum.
+            int budget = 64;
+            if (!scalar_numeric_expression(assignment.right,
+                value => get_node(value, c).kind == NodeKind.Name &&
+                    (get_node(value, c).symbol == target.symbol || parameters.Contains(get_node(value, c).symbol)), c, ref budget)) return null;
+        }
+        return new(target.symbol, parameters, opcode, assignment.right, update, plain);
+    }
+
     static void il_collection_accumulator(int symbol, Compiler c, IlBackend b)
     {
         if (b.collection_accumulator_sites == null) {
@@ -70,50 +115,14 @@ internal static partial class CompilerFunctions
                 if (il_collection_accumulator_site(i, c, out int value)) b.collection_accumulator_sites.Add(get_node(value, c).symbol);
         }
         if (!b.collection_accumulator_sites.Contains(symbol) || b.collection_accumulators.ContainsKey(symbol)) return;
-        Node function = get_node(get_symbol(symbol, c).function, c);
         int context = b.function_contexts.at(symbol);
-        if (context == 0 || function.left == 0 || function.right != 0 || function.fourth != 0 || function.internal_continuation) return;
-        var parameters = new List<int>();
-        for (int parameter = function.children; parameter != 0; parameter = get_node(parameter, c).next) {
-            Node p = get_node(parameter, c);
-            if (p.kind != NodeKind.Variable || p.symbol == 0 || p.constant || p.left != 0 || p.right != 0 ||
-                p.third != 0 || p.fourth != 0 || p.children != 0 || get_type(p.type, c).kind != TypeKind.Number || parameters.Count == 2) return;
-            parameters.Add(p.symbol);
-        }
-        Node body = get_node(function.left, c);
-        int statement = body.kind == NodeKind.Block ? body.children : function.left;
-        if (statement == 0) return;
-        Node expression = get_node(statement, c);
-        if (expression.kind is not (NodeKind.Expression or NodeKind.Return) || expression.next != 0 || expression.left == 0) return;
-        if (expression.kind == NodeKind.Return && get_type(function.type, c).kind is not (TypeKind.Number or TypeKind.Any or TypeKind.Unknown or TypeKind.Void)) return;
-        Node assignment = get_node(expression.left, c);
-        if (assignment.kind is not (NodeKind.Assign or NodeKind.Update) || assignment.left == 0 ||
-            assignment.third != 0 || assignment.fourth != 0 || assignment.children != 0) return;
-        Node target = get_node(assignment.left, c);
-        if (target.kind != NodeKind.Name || target.symbol == 0 || get_symbol(target.symbol, c).constant ||
-            b.capture_fields.at(target.symbol) == 0 || b.global_fields.at(target.symbol) != 0 || get_type(target.type, c).kind != TypeKind.Number) return;
-        int storage = b.capture_types.at(target.symbol), scope = b.capture_scopes.at(target.symbol);
+        if (context == 0 || AnalyzeCollectionAccumulator(get_node(get_symbol(symbol, c).function, c), c) is not { } proof) return;
+        var (target, parameters, opcode, right, update, plain) = proof;
+        if (b.capture_fields.at(target) == 0 || b.global_fields.at(target) != 0) return;
+        int storage = b.capture_types.at(target), scope = b.capture_scopes.at(target);
         if (storage is not (-3 or -10) || scope == 0) return;
         for (int owner = context; owner != scope; owner = b.context_parents.at(owner))
             if (owner == 0 || b.context_parent_fields.at(owner) == 0) return;
-        int operation = get_token(assignment.token, c).text;
-        bool update = assignment.kind == NodeKind.Update;
-        if (update && assignment.right != 0) return;
-        int opcode = is_text(operation, update ? text_increment : text_add_assign, c) ? 0x58
-            : is_text(operation, update ? text_decrement : "-=", c) ? 0x59
-            : !update && is_text(operation, "*=", c) ? 0x5a
-            : !update && is_text(operation, "/=", c) ? 0x5b : 0;
-        bool plain = !update && is_text(operation, text_assign, c);
-        if (opcode == 0 && !plain) return;
-        if (!update) {
-            if (assignment.right == 0) return;
-            Node rhs = get_node(assignment.right, c);
-            if (plain && rhs.kind == NodeKind.Name && rhs.symbol == target.symbol) return; // Preserve undefined in sum = sum.
-            int budget = 64;
-            if (!scalar_numeric_expression(assignment.right,
-                value => get_node(value, c).kind == NodeKind.Name &&
-                    (get_node(value, c).symbol == target.symbol || parameters.Contains(get_node(value, c).symbol)), c, ref budget)) return;
-        }
 
         il_collection_number_references(b);
         int Generate(bool set)
@@ -132,9 +141,9 @@ internal static partial class CompilerFunctions
             Emit(0xfe09, 1); Emit(0x28, b.collection_number_view_create); Emit(0xfe0e, 5);
             Emit(0xfe0d, 5); Emit(0x28, b.collection_number_view_length); Emit(0xfe0e, 2);
             Emit(0xfe0c, 2); Emit(0x39, done);
-            int flag = b.capture_flags.at(target.symbol);
+            int flag = b.capture_flags.at(target);
             if (flag != 0) {Owner(); Emit(0x7b, flag); Emit(0x39, done);}
-            Owner(); Emit(0x7b, b.capture_fields.at(target.symbol));
+            Owner(); Emit(0x7b, b.capture_fields.at(target));
             if (storage == -10) Emit(0x28, b.RuntimeToken(RuntimeMember.NumberValue));
             Emit(0xfe0e, 0); Emit(0x38, outerCheck);
             Emit(-1, block);
@@ -147,9 +156,9 @@ internal static partial class CompilerFunctions
             if (!plain) Emit(0xfe0c, 0);
             if (update) b.plan.number(method, 1);
             else {
-                var slots = new Dictionary<int, int> {{target.symbol, 0}};
+                var slots = new Dictionary<int, int> {{target, 0}};
                 for (int i = 0; i < parameters.Count; i++) slots.Add(parameters[i], set ? 3 : 3 + i);
-                il_collection_number_expression(assignment.right, slots, method, c, b.plan);
+                il_collection_number_expression(right, slots, method, c, b.plan);
             }
             if (!plain) Emit(opcode);
             Emit(0xfe0e, 0); Emit(0xfe0c, 7); Emit(0x20, 1); Emit(0x58); Emit(0xfe0e, 7);
@@ -163,7 +172,7 @@ internal static partial class CompilerFunctions
             Emit(-1, commit); Emit(0xfe0c, 1); Emit(0x39, done);
             Owner(); Emit(0xfe0c, 0);
             if (storage == -10) Emit(0x28, b.RuntimeToken(RuntimeMember.WrapNumber));
-            Emit(0x7d, b.capture_fields.at(target.symbol));
+            Emit(0x7d, b.capture_fields.at(target));
             Emit(-1, done); Emit(0xfe0c, 1); Emit(0x2a);
             return method;
         }

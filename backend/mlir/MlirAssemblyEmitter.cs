@@ -12,7 +12,7 @@ internal static partial class MlirAssemblyEmitter
 {
     static readonly Encoding Utf8 = new UTF8Encoding(false, true);
     static readonly MlirExternalBinding ToInt32Binding = new("Tsnet.Runtime", "", "Js", "ToInt32");
-    enum Kind { Double, Boolean, Int32, Int64, Index, Array, String, Value, Number, OptionalBoolean, OptionalString, Void }
+    enum Kind { Double, Boolean, Int32, Int64, Index, Array, String, Value, Number, OptionalBoolean, OptionalString, CollectionBlock, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double)
     {
         public int IlType => Kind switch
@@ -41,6 +41,7 @@ internal static partial class MlirAssemblyEmitter
         "number" => new(Kind.Number),
         "optional_boolean" => new(Kind.OptionalBoolean),
         "optional_string" => new(Kind.OptionalString),
+        "collection_block" => new(Kind.CollectionBlock),
         "index" => new(Kind.Index),
         "integer" when t.Signedness == "signless" && t.Width == 1 => new(Kind.Boolean),
         "integer" when t.Signedness == "signless" && t.Width == 32 => new(Kind.Int32),
@@ -90,6 +91,10 @@ internal static partial class MlirAssemblyEmitter
         int text = plan.Ref("System.Runtime", "System", "String");
         int exception = plan.Ref("System.Runtime", "System", "Exception");
         int jsRuntime = plan.Ref("Tsnet.Runtime", "", "Js");
+        int collectionBlock = 0, numberReference = 0, collectionRead = 0, collectionReadKey = 0;
+        int IlType(Storage storage) => storage.Kind == Kind.CollectionBlock
+            ? collectionBlock != 0 ? collectionBlock : collectionBlock = plan.Ref("Tsnet.Runtime", "", "CollectionNumberBlock", valueType: true)
+            : storage.IlType;
         int makeThrown = plan.Method(6, jsRuntime, "MakeThrown", exception, [-5]);
         var stringQueries = new Dictionary<string, int>();
         var functionBodies = new Dictionary<int, int>();
@@ -142,12 +147,12 @@ internal static partial class MlirAssemblyEmitter
                 if (bindings == null || !bindings.TryGetValue(f.Name, out var binding))
                     throw Unsupported("Unbound external function " + f.Name);
                 int owner = plan.Ref(binding.Assembly, binding.Namespace, binding.Type);
-                f.Method = plan.Method(6, owner, binding.Method, f.Output.IlType, f.Inputs.Select(t => t.IlType).ToArray());
+                f.Method = plan.Method(6, owner, binding.Method, IlType(f.Output), f.Inputs.Select(IlType).ToArray());
             }
             else
             {
                 if (f.Source.Visibility is not ("public" or "private")) throw Unsupported("Nested symbol visibility");
-                f.Method = plan.Method(5, program, f.Name, f.Output.IlType, f.Inputs.Select(t => t.IlType).ToArray(),
+                f.Method = plan.Method(5, program, f.Name, IlType(f.Output), f.Inputs.Select(IlType).ToArray(),
                     f.Source.Visibility == "private" ? 0x91 : 0x96);
             }
         }
@@ -220,7 +225,7 @@ internal static partial class MlirAssemblyEmitter
                 I(0x14); I(0xfe06, method); I(0x73, factory.Constructor);
                 I(0x25); I(0x80, body); I(-1, ready);
             }
-            int Local(Storage storage) { int slot = f.NextLocal++; plan.Local(f.Method, storage.IlType); return slot; }
+            int Local(Storage storage) { int slot = f.NextLocal++; plan.Local(f.Method, IlType(storage)); return slot; }
             void Define(MlirValue value)
             {
                 if (value.Id < 0) throw Unsupported("Negative SSA value ID");
@@ -305,6 +310,26 @@ internal static partial class MlirAssemblyEmitter
                     if (!op.Regions.IsEmpty && op.Name != "tsnet.try") throw Unsupported("Unexpected nested regions on " + op.Name);
                     switch (op.Name)
                     {
+                        case "tsnet.collection_read":
+                        {
+                            Arity(2, 3);
+                            Expect(op.Operands[0], new(Kind.CollectionBlock)); Expect(op.Operands[1], new(Kind.Int32));
+                            Expect(op.Results[0].Id, new(Kind.Boolean)); Expect(op.Results[1].Id, new(Kind.Double));
+                            Expect(op.Results[2].Id, new(Kind.Double));
+                            var flag = Take("set");
+                            if (flag.Kind != "integer" || flag.Width != 1) throw Unsupported("Invalid collection kind");
+                            bool set = Bits(flag) != 0;
+                            if (numberReference == 0) numberReference = plan.ByReference(-3);
+                            ref int method = ref (set ? ref collectionReadKey : ref collectionRead);
+                            if (method == 0) method = plan.Method(6, collectionBlock, set ? "TryReadKey" : "TryRead", -2,
+                                set ? [-6, numberReference] : [-6, numberReference, numberReference], flags: 1);
+                            Ins(0xfe0d, f.Values[op.Operands[0]].Slot); Load(op.Operands[1]);
+                            Ins(0xfe0d, f.Values[op.Results[1].Id].Slot);
+                            if (!set) Ins(0xfe0d, f.Values[op.Results[2].Id].Slot);
+                            Ins(0x28, method); Store(op.Results[0].Id);
+                            if (set) { Load(op.Results[1].Id); Store(op.Results[2].Id); }
+                            break;
+                        }
                         case "tsnet.try":
                         {
                             Arity(0, 2);
@@ -709,7 +734,8 @@ internal static partial class MlirAssemblyEmitter
         public Plan(string name) { writer = new(stream, Encoding.UTF8, true); writer.Write(0x314c4954); Text(name); }
         void Text(string text) { byte[] bytes = Utf8.GetBytes(text); writer.Write(bytes.Length); writer.Write(bytes); }
         int Command(int code) { int id = next++; writer.Write(code); writer.Write(id); return id; }
-        public int Ref(string assembly, string ns, string name) { int id = Command(1); Text(assembly); Text(ns); Text(name); return id; }
+        public int Ref(string assembly, string ns, string name, bool valueType = false) { int id = Command(valueType ? 16 : 1); Text(assembly); Text(ns); Text(name); return id; }
+        public int ByReference(int type) { int id = Command(17); writer.Write(type); return id; }
         public int DefineType(string name, int parent, int flags = 0x181) { int id = Command(2); writer.Write(flags); Text(name); writer.Write(parent); return id; }
         public int Field(int owner, int type, string name, int flags = 0x11)
         {

@@ -186,3 +186,20 @@ try {(Set.prototype.forEach as any).call(map, () => {});} catch {console.log('wr
 const wrongBrand: any = new Map<number, number>([[1, 2]]);
 wrongBrand.forEach = Set.prototype.forEach;
 try {total(wrongBrand);} catch {console.log('wrong-brand-property');}
+
+let writeOrder = '';
+const customWrite = new Map<number, number>();
+Object.defineProperty(customWrite, 'set', {get() {
+    writeOrder += 'get;';
+    return function (this: Map<number, number>, key: number, value: number) {
+        writeOrder += `${this === customWrite}:${key}:${value};`;
+        return this;
+    };
+}});
+function writeArgument(label: string, value: number): number { writeOrder += label; return value; }
+console.log(customWrite.set(writeArgument('key;', 2), writeArgument('value;', 3)) === customWrite, writeOrder);
+const missingNumber = new Map<number, number>();
+function writeNumbers(map: Map<number, number>, key: number, value: number): void { map.set(key, value); }
+writeNumbers(missingNumber, 1, undefined as any);
+writeNumbers(missingNumber, undefined as any, 3);
+console.log(missingNumber.has(1), missingNumber.get(1), missingNumber.get(undefined as any));

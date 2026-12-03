@@ -24,11 +24,19 @@ Dialect::Dialect(mlir::MLIRContext *context)
     : mlir::Dialect(getDialectNamespace(), context, mlir::TypeID::get<Dialect>()) {
     // Promotion creates ub.poison even when the input has no UB operations.
     context->getOrLoadDialect<mlir::ub::UBDialect>();
-    addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType>();
-    addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, KnownNumberClosureEnvironmentOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
+    addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType>();
+    addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, KnownNumberClosureEnvironmentOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
         NumberPackOp, NumberPayloadOp, NumberDefinedOp,
         BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>();
     addInterfaces<Inliner>();
+}
+mlir::LogicalResult CollectionReadOp::verify() {
+    auto *op = getOperation();
+    if (!mlir::isa<CollectionBlockType>(op->getOperand(0).getType()) ||
+        !op->getOperand(1).getType().isSignlessInteger(32) || !op->getResult(0).getType().isSignlessInteger(1) ||
+        !op->getResult(1).getType().isF64() || !op->getResult(2).getType().isF64() ||
+        !op->getAttrOfType<mlir::BoolAttr>("set")) return emitOpError("requires block, index, set flag and i1/f64/f64 results");
+    return mlir::success();
 }
 mlir::LogicalResult TryOp::verify() {
     auto *op = getOperation();
@@ -142,6 +150,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     if (tag == "number") return NumberType::get(getContext());
     if (tag == "optional_boolean") return OptionalBooleanType::get(getContext());
     if (tag == "optional_string") return OptionalStringType::get(getContext());
+    if (tag == "collection_block") return CollectionBlockType::get(getContext());
     parser.emitError(parser.getNameLoc(), "unknown tsnet type: ") << tag;
     return {};
 }
@@ -150,6 +159,7 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
     if (mlir::isa<NumberType>(type)) { printer << "number"; return; }
     if (mlir::isa<OptionalBooleanType>(type)) { printer << "optional_boolean"; return; }
     if (mlir::isa<OptionalStringType>(type)) { printer << "optional_string"; return; }
+    if (mlir::isa<CollectionBlockType>(type)) { printer << "collection_block"; return; }
     assert(mlir::isa<StringType>(type)); printer << "string";
 }
 void StringConstantOp::build(mlir::OpBuilder &builder, mlir::OperationState &state, mlir::StringAttr value) {

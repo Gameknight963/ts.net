@@ -232,6 +232,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_frame_declare_number_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32, %value: !tsnet.number, %initialized: i1, %constant: i1)");
         module.AppendLine("  func.func private @__tsnet_frame_read_number_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_frame_write_number_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32, %value: !tsnet.number, %initialize: i1)");
+        DeclareCollectionVisitors();
         module.AppendLine("  func.func private @__tsnet_add(%left: !tsnet.value, %right: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_numeric_binary(%left: !tsnet.value, %right: !tsnet.value, %op: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_equal(%left: !tsnet.value, %right: !tsnet.value) -> i1");
@@ -252,6 +253,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_boolean_text(%value: i1) -> !tsnet.string");
         foreach (var f in functions.Values) new Body(this, f).Emit();
         new Body(this, null).Emit();
+        foreach (var (symbol, visitor) in collectionVisitors) {
+            new Body(this, null).EmitCollectionVisitor(symbol, visitor, false);
+            new Body(this, null).EmitCollectionVisitor(symbol, visitor, true);
+        }
         foreach (int symbol in adapters) {
             var body = new Body(this, functions[symbol]);
             if (Number0Adapter(functions[symbol])) body.EmitNumber0Adapter();
@@ -491,6 +496,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_frame_declare_number_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameDeclareNumberSlot"),
             ["__tsnet_frame_read_number_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameReadTypedNumberSlot"),
             ["__tsnet_frame_write_number_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameWriteTypedNumberSlot"),
+            ["__tsnet_frame_probe_number"] = new("Tsnet.Runtime", "", "Js", "MlirFrameProbeNumber"),
+            ["__tsnet_collection_guard"] = new("Tsnet.Runtime", "", "Js", "IsCollectionForEach"),
+            ["__tsnet_collection_is_set"] = new("Tsnet.Runtime", "", "Js", "IsSetCollection"),
+            ["__tsnet_collection_length"] = new("Tsnet.Runtime", "", "Js", "NumberCollectionLength"),
+            ["__tsnet_collection_block"] = new("Tsnet.Runtime", "", "Js", "MlirCollectionBlock"),
+            ["__tsnet_collection_block_length"] = new("Tsnet.Runtime", "", "Js", "MlirCollectionBlockLength"),
+            ["__tsnet_collection_foreach_from"] = new("Tsnet.Runtime", "", "Js", "CollectionForEachFrom"),
+            ["__tsnet_collection_number_pair"] = new("Tsnet.Runtime", "", "Js", "CallCollectionNumberPair"),
             ["__tsnet_add"] = new("Tsnet.Runtime", "", "Js", "Add"),
             ["__tsnet_numeric_binary"] = new("Tsnet.Runtime", "", "Js", "NumericBinary"),
             ["__tsnet_equal"] = new("Tsnet.Runtime", "", "Js", "Equal"),
@@ -2377,6 +2390,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             var callable = Convert(Expression(n.left), "!tsnet.value", n);
                             return InvokeResult(callable, null, n.children, n);
                         }
+                        if (TryCollectionForEach(id, target, n, out var collected)) return collected;
+                        if (il_collection_set_call(id, C)) return CollectionNumberPair(PropertyReference(target), n);
                         return RuntimeMethodCall(PropertyReference(target), n.children, n);
                     }
                     var parameters = owner.SourceParameters(callee).ToArray();

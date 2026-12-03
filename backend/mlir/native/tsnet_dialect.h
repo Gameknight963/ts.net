@@ -8,6 +8,23 @@
 #include "mlir/Interfaces/MemorySlotInterfaces.h"
 
 namespace tsnet {
+class CollectionBlockType : public mlir::Type::TypeBase<CollectionBlockType, mlir::Type, mlir::TypeStorage> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(CollectionBlockType)
+    static constexpr llvm::StringLiteral name = "tsnet.collection_block";
+};
+class CollectionReadOp : public mlir::Op<CollectionReadOp, mlir::OpTrait::NOperands<2>::Impl,
+    mlir::OpTrait::NResults<3>::Impl, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(CollectionReadOp)
+    static llvm::StringRef getOperationName() { return "tsnet.collection_read"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() {
+        static const llvm::StringRef names[] = {"set"}; return names;
+    }
+    mlir::LogicalResult verify();
+};
 // A protected CFG with explicit normal/abrupt completion. Implicit exception
 // edges are deliberately opaque to promotion and code motion in this slice.
 class TryOp : public mlir::Op<TryOp, mlir::OpTrait::ZeroOperands,
