@@ -32,7 +32,9 @@ internal sealed partial class MlirFrontend
             if (counter == 0) counter = CountedLoopCounter(entry, C, owner.captures.Parents, LocalNumber, _ => false, false);
             if (counter == 0 || !LocalNumber(counter)) return false;
             bool stringArguments = TryStringArguments(call.children, out int projectedIndex, out var stringInput);
-            if (!stringArguments && (!initialized.Contains(source.symbol) || !receiver.Storage.constant || !PureArgument(call.children)))
+            bool subscription = TryPromiseSubscription(call.children, out int promiseReceiver, out int handler);
+            if (!stringArguments && (!initialized.Contains(source.symbol) || !receiver.Storage.constant ||
+                !subscription && !PureArgument(call.children)))
                 return false;
             var binding = N(il_loop_binding(entry, C));
             if (binding.constant || IsVar(binding) || BitConverter.DoubleToInt64Bits(number(get_token(N(binding.left).token, C).text, C)) != 0)
@@ -57,6 +59,12 @@ internal sealed partial class MlirFrontend
             var buffer = stringArguments ? Call("__tsnet_guard_push_string_args", storage, array, stringInput, limit) : default;
             var guarded = stringArguments ? Call("__tsnet_has_class_array_storage", "i1", buffer) :
                 Call("__tsnet_guard_array_append", "i1", array, limit);
+            Value promise = default;
+            if (subscription) {
+                promise = Convert(Expression(promiseReceiver), "!tsnet.value", N(promiseReceiver));
+                var intrinsic = Call("__tsnet_guard_promise_then", "i1", promise);
+                guarded = Instruction($"arith.andi {guarded.Name}, {intrinsic.Name} : i1", "i1");
+            }
             Line($"cf.cond_br {guarded.Name}, ^{fast}, ^{fallback}");
             var before = new HashSet<int>(initialized);
             Mark(fast);
@@ -64,7 +72,10 @@ internal sealed partial class MlirFrontend
             PositiveCountLoop(counter, count, index => {
                 if (stringArguments)
                     packedReads.Add(projectedIndex, (buffer, index, "!tsnet.value"));
-                var value = Convert(Expression(call.children), "!tsnet.value", N(call.children));
+                var value = subscription
+                    ? Call("__tsnet_promise_then_guarded", "!tsnet.value", promise,
+                        Convert(Expression(handler), "!tsnet.value", N(handler)))
+                    : Convert(Expression(call.children), "!tsnet.value", N(call.children));
                 if (stringArguments) packedReads.Remove(projectedIndex);
                 Call("__tsnet_array_append_guarded", "f64", array, value);
             });
@@ -96,14 +107,36 @@ internal sealed partial class MlirFrontend
                     index.kind == NodeKind.Name && index.symbol == counter && cachedConsts.TryGetValue(from.symbol, out input);
             }
 
+            bool TryPromiseSubscription(int id, out int pending, out int callback)
+            {
+                pending = callback = 0;
+                var candidate = N(id);
+                if (candidate.kind != NodeKind.Call || candidate.left == 0 || candidate.right != 0 || candidate.third != 0 ||
+                    candidate.fourth != 0 || !SingleArgument(candidate.children) ||
+                    !il_promise_then_call(id, C) || !PureClosure(N(candidate.children))) return false;
+                var method = N(candidate.left);
+                if (method.kind != NodeKind.Property || method.left == 0 || method.right != 0 || method.third != 0 ||
+                    method.fourth != 0 || method.children != 0) return false;
+                var promiseBinding = N(method.left);
+                if (promiseBinding.kind != NodeKind.Name || !slots.TryGetValue(promiseBinding.symbol, out var slot) ||
+                    !slot.constant || Captured(promiseBinding.symbol) || !initialized.Contains(promiseBinding.symbol)) return false;
+                pending = method.left;
+                callback = candidate.children;
+                return true;
+            }
+
+            bool PureClosure(Node value)
+            {
+                if (value.kind != NodeKind.FunctionValue || value.left == 0) return false;
+                var fn = N(value.left);
+                return fn.right == 0 && fn.third == 0 && fn.fourth == 0 && !fn.internal_continuation;
+            }
+
             bool PureArgument(int id)
             {
                 var value = N(id);
                 if (value.kind is NodeKind.String or NodeKind.Boolean or NodeKind.Null) return true;
-                if (value.kind == NodeKind.FunctionValue && value.left != 0) {
-                    var fn = N(value.left);
-                    return fn.right == 0 && fn.third == 0 && fn.fourth == 0 && !fn.internal_continuation;
-                }
+                if (value.kind == NodeKind.FunctionValue) return PureClosure(value);
                 // The shared constructor proof excludes effects in both the
                 // positional initializer and the ordinary constructor fallback.
                 if (owner.directClassFields.TryGetValue(id, out var construction))

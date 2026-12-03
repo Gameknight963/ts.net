@@ -120,6 +120,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_const_cache_miss(!tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_frame_read_cached_const(%cached: !tsnet.value, %frame: !tsnet.value, %symbol: i32, %slot: i32) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_can_pack_push(%array: !tsnet.value, %count: f64) -> i1");
+        module.AppendLine("  func.func private @__tsnet_guard_promise_then(!tsnet.value) -> i1");
+        module.AppendLine("  func.func private @__tsnet_promise_then_guarded(!tsnet.value, !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_can_pack_class(%class: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_packed_loop_limit(%limit: f64) -> i32");
         module.AppendLine("  func.func private @__tsnet_fresh_function_field(%name: !tsnet.string) -> i1");
@@ -414,6 +416,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_initialize_object_field"] = new("Tsnet.Runtime", "", "Js", "MlirInitializeObjectField"),
             ["__tsnet_create_class"] = new("Tsnet.Runtime", "", "Js", "MlirCreateClass"),
             ["__tsnet_can_pack_push"] = new("Tsnet.Runtime", "", "Js", "CanGuardPrivateArrayPush"),
+            ["__tsnet_guard_promise_then"] = new("Tsnet.Runtime", "", "Js", "GuardPromiseThen"),
+            ["__tsnet_promise_then_guarded"] = new("Tsnet.Runtime", "", "Js", "PromiseThenGuarded"),
             ["__tsnet_frame_cache_const"] = new("Tsnet.Runtime", "", "Js", "MlirFrameCacheConst"),
             ["__tsnet_const_cache_miss"] = new("Tsnet.Runtime", "", "Js", "MlirConstCacheMiss"),
             ["__tsnet_frame_read_cached_const"] = new("Tsnet.Runtime", "", "Js", "MlirFrameReadCachedConst"),
