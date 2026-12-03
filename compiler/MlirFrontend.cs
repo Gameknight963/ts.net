@@ -127,6 +127,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_initialize_object_field(%target: !tsnet.value, %index: i32, %key: !tsnet.string, %value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_create_class(%name: !tsnet.string, %fields: !tsnet.value, %constructor: !tsnet.value, %parent: !tsnet.value, %derived: i1, %source: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_create_class_fields(%name: !tsnet.string, %fields: !tsnet.value, %constructor: !tsnet.value, %parent: !tsnet.value, %derived: i1, %source: !tsnet.string, %count: i32, %references: i32, %key0: !tsnet.string, %key1: !tsnet.string, %key2: !tsnet.string, %key3: !tsnet.string) -> !tsnet.value");
+        const string classLayoutArgs = "i32, i32, !tsnet.string, !tsnet.string, !tsnet.string, !tsnet.string, i32, !tsnet.string, !tsnet.string, !tsnet.string, !tsnet.string";
+        module.AppendLine($"  func.func private @__tsnet_create_class_with_defaults(!tsnet.string, !tsnet.value, !tsnet.value, !tsnet.value, i1, !tsnet.string, {classLayoutArgs}) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_class_method(%class: !tsnet.value, %key: !tsnet.string, %method: !tsnet.value, %static: i1, %mode: i32)");
         module.AppendLine("  func.func private @__tsnet_class_field(%receiver: !tsnet.value, %key: !tsnet.string, %value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_class_number_field(%receiver: !tsnet.value, %key: !tsnet.string, %value: !tsnet.number)");
@@ -206,10 +208,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_class_array_storage(!tsnet.value) -> memref<?x!tsnet.value>");
         module.AppendLine("  func.func private @__tsnet_has_class_array_storage(memref<?x!tsnet.value>) -> i1");
         module.AppendLine("  func.func private @__tsnet_class_array_length(!tsnet.value) -> i32");
-        module.AppendLine("  func.func private @__tsnet_check_class_row(!tsnet.value, i32, i32, i32, i32, i32, !tsnet.string, !tsnet.string, !tsnet.string, !tsnet.string) -> i1");
+        module.AppendLine($"  func.func private @__tsnet_check_class_row(!tsnet.value, i32, i32, i32, {classLayoutArgs}) -> i1");
         module.AppendLine("  func.func private @__tsnet_class_projection_method(!tsnet.value, !tsnet.value, !tsnet.string, !tsnet.string) -> !tsnet.value");
-        module.AppendLine("  func.func private @__tsnet_check_numeric_class_method(!tsnet.value, !tsnet.value, !tsnet.string, !tsnet.string, i32, i32, i32, !tsnet.string, !tsnet.string, !tsnet.string, !tsnet.string) -> !tsnet.value");
-        const string projectionArgs = "(!tsnet.value, i32, i32, i32, !tsnet.string, !tsnet.string, !tsnet.string, !tsnet.string)";
+        module.AppendLine($"  func.func private @__tsnet_check_numeric_class_method(!tsnet.value, !tsnet.value, !tsnet.string, !tsnet.string, i32, {classLayoutArgs}) -> !tsnet.value");
+        const string projectionArgs = "(!tsnet.value, i32, " + classLayoutArgs + ")";
         module.AppendLine($"  func.func private @__tsnet_project_class_number{projectionArgs} -> f64");
         module.AppendLine($"  func.func private @__tsnet_project_class_string{projectionArgs} -> !tsnet.string");
         module.AppendLine($"  func.func private @__tsnet_project_class_boolean{projectionArgs} -> i1");
@@ -226,6 +228,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_construct_argument(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_class_string_argument(!tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_construct_scalar_fields(!tsnet.value, i32, i32, f64, f64, f64, f64, !tsnet.value, !tsnet.value, !tsnet.value, !tsnet.value) -> !tsnet.value");
+        module.AppendLine($"  func.func private @__tsnet_construct_with_defaults(!tsnet.value, f64, f64, f64, f64, !tsnet.value, !tsnet.value, !tsnet.value, !tsnet.value, {classLayoutArgs}) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_number1(%target: !tsnet.value, %argument: !tsnet.number) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_numeric_array0(%target: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_numeric_array1(%target: !tsnet.value, %argument: !tsnet.number) -> !tsnet.value");
@@ -417,6 +420,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_packed_loop_limit"] = new("Tsnet.Runtime", "", "Js", "LoopLimit"),
             ["__tsnet_fresh_function_field"] = new("Tsnet.Runtime", "", "Js", "CanInitializeFreshFunctionField"),
             ["__tsnet_create_class_fields"] = new("Tsnet.Runtime", "", "Js", "MlirCreateClassFields"),
+            ["__tsnet_create_class_with_defaults"] = new("Tsnet.Runtime", "", "Js", "MlirCreateClassWithDefaults"),
             ["__tsnet_class_method"] = new("Tsnet.Runtime", "", "Js", "DefineClassMethod"),
             ["__tsnet_class_field"] = new("Tsnet.Runtime", "", "Js", "DefineClassField"),
             ["__tsnet_class_number_field"] = new("Tsnet.Runtime", "", "Js", "DefineClassNumberField"),
@@ -515,6 +519,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_construct_argument"] = new("Tsnet.Runtime", "", "Js", "ConstructArgument"),
             ["__tsnet_class_string_argument"] = new("Tsnet.Runtime", "", "Js", "MlirClassStringArgument"),
             ["__tsnet_construct_scalar_fields"] = new("Tsnet.Runtime", "", "Js", "MlirConstructScalarFields"),
+            ["__tsnet_construct_with_defaults"] = new("Tsnet.Runtime", "", "Js", "MlirConstructClassWithDefaults"),
             ["__tsnet_construct_number1"] = new("Tsnet.Runtime", "", "Js", "ConstructNumberArgument"),
             ["__tsnet_construct_numeric_array0"] = new("Tsnet.Runtime", "", "Js", "MlirConstructNumericArray0"),
             ["__tsnet_construct_numeric_array1"] = new("Tsnet.Runtime", "", "Js", "MlirConstructNumericArray1"),
@@ -1168,14 +1173,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             Value result;
             if (scalarFields)
             {
-                var keys = new Value[4]; int references = 0;
-                for (int i = 0; i < keys.Length; i++)
-                {
-                    keys[i] = i < members.Count ? Literal(get_field(members[i], C).name) : Text("");
-                    if (i < members.Count && get_type(get_field(members[i], C).type, C).kind != TypeKind.Number) references |= 1 << i;
-                }
-                result = Call("__tsnet_create_class_fields", "!tsnet.value", name, fields, constructor, parent,
-                    Boolean(false), source, Integer(members.Count), Integer(references), keys[0], keys[1], keys[2], keys[3]);
+                var layout = ClassLayoutOperands(marker.type, includeDefaults: false, out bool hasDefaults);
+                result = Call(hasDefaults ? "__tsnet_create_class_with_defaults" : "__tsnet_create_class_fields", "!tsnet.value",
+                    [name, fields, constructor, parent, Boolean(false), source, .. layout]);
             }
             else result = Call("__tsnet_create_class", "!tsnet.value", name, fields, constructor, parent, Boolean(node.third != 0), source);
             // Private lexical names exist before computed keys execute. Allocate

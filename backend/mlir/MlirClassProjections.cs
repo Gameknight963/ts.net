@@ -30,10 +30,11 @@ internal static partial class MlirAssemblyEmitter
             Storage[] prefix = numericMethod
                 ? [new(Kind.Value), new(Kind.Value), new(Kind.String), new(Kind.String)]
                 : [new(Kind.Value)];
-            if (target.Output != new Storage(result) || target.Inputs.Length != metadataStart + 6 ||
+            if (target.Output != new Storage(result) || target.Inputs.Length != metadataStart + 11 ||
                 !target.Inputs.Take(prefix.Length).SequenceEqual(prefix) ||
                 target.Inputs.Skip(prefix.Length).Take(metadataStart + 2 - prefix.Length).Any(s => s != new Storage(Kind.Int32)) ||
-                target.Inputs.Skip(metadataStart + 2).Any(s => s != new Storage(Kind.String)) ||
+                target.Inputs.Skip(metadataStart + 2).Take(4).Any(s => s != new Storage(Kind.String)) ||
+                !HasDefaultSignature(target.Inputs, metadataStart + 6) ||
                 FindLayout(call, definitions, metadataStart) is not { } layout)
                 throw Unsupported("Invalid class projection layout");
 
@@ -59,11 +60,17 @@ internal static partial class MlirAssemblyEmitter
                 if (states <= 0 || states >= 1 << (layout.Fields.Length * 2) ||
                     ((strings | booleans) & ~layout.References) != 0 || (strings & booleans) != 0)
                     throw Unsupported("Invalid class projection masks");
+                for (int i = 0; i < layout.Fields.Length; i++)
+                    if (layout.Defaults[i] is { } literal &&
+                        ((strings & (1 << i)) != 0 && literal.Kind != 3 ||
+                         (booleans & (1 << i)) != 0 && literal.Kind == 3))
+                        throw Unsupported("Class projection differs from its default type");
                 operation = RowGuard(layout, states, strings, booleans);
             } else {
                 int slot = Constant(1);
                 if ((uint)slot >= layout.Fields.Length ||
-                    ((layout.References & (1 << slot)) != 0) != (result != Kind.Double))
+                    ((layout.References & (1 << slot)) != 0) != (result != Kind.Double) ||
+                    layout.Defaults[slot] is { } literal && (literal.Kind == 3) != (result == Kind.String))
                     throw Unsupported("Invalid class projection slot");
                 operation = Project(layout, slot, result);
             }
@@ -118,7 +125,7 @@ internal static partial class MlirAssemblyEmitter
             Emit(0xfe0c, 0); Emit(0x20, states); Emit(0x20, 0); Emit(0x28, stateCheck); Emit(0x39, 1);
             for (int i = 0; i < layout.Fields.Length; i++) {
                 int bit = 1 << i;
-                if (((strings | booleans) & bit) == 0) continue;
+                if (((strings | booleans) & bit) == 0 || layout.Defaults[i] != null) continue;
                 Emit(0xfe0c, 0); Emit(0x7b, layout.Fields[i]);
                 Emit(0x75, (strings & bit) != 0 ? text : BoxedBoolean()); Emit(0x39, 1);
             }
@@ -134,11 +141,14 @@ internal static partial class MlirAssemblyEmitter
             method = plan.Method(5, layout.Type, "__project_array_field" + projections.Count, new Storage(kind).IlType, [-5], 0x93);
             plan.Inline(method);
             projections.Add(key, method);
-            plan.Instruction(method, 0xfe09, 0);
-            plan.Instruction(method, 0x74, layout.Type);
-            plan.Instruction(method, 0x7b, layout.Fields[slot]);
-            if (kind == Kind.String) plan.Instruction(method, 0x74, text);
-            if (kind == Kind.Boolean) plan.Instruction(method, 0xa5, BoxedBoolean());
+            if (layout.Defaults[slot] is { } literal) LoadDeferredField(method, literal, boxed: false);
+            else {
+                plan.Instruction(method, 0xfe09, 0);
+                plan.Instruction(method, 0x74, layout.Type);
+                plan.Instruction(method, 0x7b, layout.Fields[slot]);
+                if (kind == Kind.String) plan.Instruction(method, 0x74, text);
+                if (kind == Kind.Boolean) plan.Instruction(method, 0xa5, BoxedBoolean());
+            }
             plan.Instruction(method, 0x2a);
             return method;
         }

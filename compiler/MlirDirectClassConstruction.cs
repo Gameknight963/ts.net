@@ -97,12 +97,17 @@ internal sealed partial class MlirFrontend
                 default:
                     return Fallback();
             }
+            var defaults = ClassFieldPlan.For(C).DeferredInitializers(node.type, C, owner.captures.Parents);
+            bool hasDefaults = defaults.Any(field => field != 0);
+            if (hasDefaults && !defaults.Zip(construction.Values).All(pair => pair.First == 0 || pair.First == pair.Second))
+                return Fallback();
 
             return Merge(present, () => {
                 var scalars = new Value[4];
                 var references = new Value[4];
                 int referenceMask = 0;
                 for (int i = 0; i < construction.Members.Count; i++) {
+                    if (defaults[i] != 0) continue;
                     int field = construction.Members[i];
                     int entry = construction.Values[i];
                     var source = N(entry);
@@ -119,8 +124,11 @@ internal sealed partial class MlirFrontend
                     if (scalars[i].Type == null) scalars[i] = zero;
                     if (references[i].Type == null) references[i] = unused;
                 }
-                var result = Call("__tsnet_construct_scalar_fields", "!tsnet.value",
-                    [target, Integer(construction.Members.Count), Integer(referenceMask), .. scalars, .. references]);
+                var result = hasDefaults
+                    ? Call("__tsnet_construct_with_defaults", "!tsnet.value",
+                        [target, .. scalars, .. references, .. ClassLayoutOperands(node.type, includeDefaults: true, out _)])
+                    : Call("__tsnet_construct_scalar_fields", "!tsnet.value",
+                        [target, Integer(construction.Members.Count), Integer(referenceMask), .. scalars, .. references]);
                 var success = Not(Call("__tsnet_is_undefined", "i1", result));
                 return Merge(success, () => result, Fallback, node);
             }, Fallback, node);

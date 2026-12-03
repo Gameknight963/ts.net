@@ -25,11 +25,11 @@ public abstract partial class JsNumericClassInstance
         if (source is not JsArray array || array.ClassElementStorage() is not { } buffer) return false;
         int count = (int)array.Length();
         if (count == 0) return true;
-        if (buffer[0] is not JsNumericClassInstance first || first.ClassLayoutToken() is not { } layout ||
-            first.DirectScalarLayout() == 0) return false;
+        if (buffer[0] is not JsNumericClassInstance first || first.ClassLayoutToken() is not { } layout) return false;
         Type type = first.GetType();
         int field = first.NumericFieldIndex(key);
-        if ((uint)field >= 32 || !first.IsReferenceField(field) || first.NumericFieldState(field) != 3) return false;
+        if ((uint)field >= 32 || (first.DirectStringSlots() & (1 << field)) == 0 ||
+            first.NumericFieldState(field) != 3) return false;
         // Validate every slot before writing. The source loop can then safely
         // resume from zero if any lookup needs observable property behavior.
         for (int i = 0; i < count; i++) {

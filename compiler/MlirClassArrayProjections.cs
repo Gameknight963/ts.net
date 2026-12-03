@@ -9,6 +9,33 @@ internal sealed partial class MlirFrontend
         readonly Dictionary<int, Value> classArrayProjections = [];
         bool classArrayProjectionFallback;
 
+        Value[] ClassLayoutOperands(int type, bool includeDefaults, out bool hasDefaults)
+        {
+            var plan = ClassFieldPlan.For(C);
+            var members = plan.Members[type];
+            var defaults = plan.DeferredInitializers(type, C, owner.captures.Parents);
+            hasDefaults = defaults.Any(value => value != 0);
+            var layout = new Value[includeDefaults || hasDefaults ? 11 : 6];
+            layout[0] = Integer(members.Count);
+            // Two bits per slot: physical field, false, true, or a string literal.
+            int references = 0, defaultKinds = 0;
+            for (int i = 0; i < 4; i++) {
+                layout[i + 2] = i < members.Count ? Literal(get_field(members[i], C).name) : Text("");
+                if (i < members.Count && get_type(get_field(members[i], C).type, C).kind != TypeKind.Number)
+                    references |= 1 << i;
+                if (layout.Length == 6) continue;
+                int entry = i < members.Count ? defaults[i] : 0;
+                Node literal = entry == 0 ? default : N(entry);
+                int kind = literal.kind == NodeKind.String ? 3 :
+                    literal.kind == NodeKind.Boolean ? (owner.Op(literal) == "true" ? 2 : 1) : 0;
+                defaultKinds |= kind << (2 * i);
+                layout[i + 7] = kind == 3 ? Literal(get_token(literal.token, C).text) : Text("");
+            }
+            layout[1] = Integer(references);
+            if (layout.Length != 6) layout[6] = Integer(defaultKinds);
+            return layout;
+        }
+
         bool TryClassArrayProjectionLoop(int entry, Node loop)
         {
             if (classArrayProjectionFallback || protectedScope != null || loop.right == 0 || loop.fourth == 0 ||
@@ -40,15 +67,8 @@ internal sealed partial class MlirFrontend
             if (members.Count > 4 || members.Any(id => get_type(get_field(id, C).type, C).kind is not
                 (TypeKind.Number or TypeKind.String or TypeKind.Boolean))) return false;
 
-            var layout = new Value[6];
-            layout[0] = Integer(members.Count);
-            int references = 0, states = 0, strings = 0, booleans = 0;
-            for (int i = 0; i < 4; i++) {
-                layout[i + 2] = i < members.Count ? Literal(get_field(members[i], C).name) : Text("");
-                if (i < members.Count && get_type(get_field(members[i], C).type, C).kind != TypeKind.Number)
-                    references |= 1 << i;
-            }
-            layout[1] = Integer(references);
+            var layout = ClassLayoutOperands(proof.Owner, includeDefaults: true, out _);
+            int states = 0, strings = 0, booleans = 0;
             foreach (var (_, member) in proof.Reads) {
                 int slot = members.IndexOf(member);
                 states |= 3 << (slot * 2);

@@ -40,6 +40,9 @@ public static partial class Js
 {
     public static bool MlirClassStringArgument(object value) => value is string;
 
+    public static object MlirDirectClassPrototype(object target) =>
+        target is JsClassFunction klass && klass.CanPackKnownArray() ? klass.Prototype : null;
+
     public static object MlirConstructScalarFields(object target, int count, int references,
         double n0, double n1, double n2, double n3, object r0, object r1, object r2, object r3)
         => target is JsClassFunction klass

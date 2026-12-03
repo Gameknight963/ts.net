@@ -61,3 +61,44 @@ console.log('string scalar', new ScalarText('typed').text, new ScalarText(null a
 class ScalarDerived extends ScalarEntry {}
 const redirected = Reflect.construct(ScalarEntry, [4], ScalarDerived);
 console.log('redirected constructor', redirected.value, redirected instanceof ScalarDerived);
+
+class DeferredRow {
+    quantity = 0;
+    constantText = 'constant';
+    constantSwitch = true;
+    constructor(quantity: number) {this.quantity = quantity;}
+}
+class DifferentDefaults {
+    quantity = 0;
+    constantText = 'other';
+    constantSwitch = false;
+    constructor(quantity: number) {this.quantity = quantity;}
+}
+function sumDeferredRows(input: DeferredRow[]): number {
+    const rows = input;
+    let total = 0;
+    for (let i = 0; i < rows.length; i++)
+        total += rows[i].quantity + rows[i].constantText.length + (rows[i].constantSwitch ? 1 : 0);
+    return total;
+}
+const deferred = new DeferredRow(7), differentDefaults = new DifferentDefaults(8);
+console.log('deferred layout', deferred.constantText, differentDefaults.constantText,
+    deferred.constantSwitch, differentDefaults.constantSwitch, sumDeferredRows([deferred, differentDefaults]),
+    Object.keys(deferred).join(','));
+const changedDefaults = new DeferredRow(9);
+Reflect.set(changedDefaults, 'constantText', undefined);
+console.log('deferred undefined', Object.hasOwn(changedDefaults, 'constantText'), changedDefaults.constantText === undefined);
+Reflect.set(changedDefaults, 'constantText', 'constant');
+Reflect.set(changedDefaults, 'constantSwitch', false);
+console.log('deferred materialized', sumDeferredRows([deferred, changedDefaults]), deferred.constantSwitch);
+Reflect.set(changedDefaults, 'constantText', null);
+console.log('deferred null', changedDefaults.constantText === null);
+let deferredReads = 0;
+Object.defineProperty(changedDefaults, 'constantText', {get() {deferredReads++; return 'getter';}});
+console.log('deferred accessor', sumDeferredRows([deferred, changedDefaults]), deferredReads);
+class EmptyDefault {emptyText = ''; offSwitch = false;}
+class SurrogateDefault {unpairedText = '\uD800';}
+const emptyDefault = new EmptyDefault(), surrogateDefault = new SurrogateDefault();
+console.log('deferred literal edges', emptyDefault.emptyText === '', emptyDefault.offSwitch === false,
+    surrogateDefault.unpairedText.length, surrogateDefault.unpairedText.charCodeAt(0),
+    Object.hasOwn(surrogateDefault, 'unpairedText'));

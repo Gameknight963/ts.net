@@ -26,6 +26,7 @@ public static partial class Js
         object r0, r1, r2, r3;
         protected override int NumericFieldIndex(string key) => layout.Index(key);
         protected override int DirectScalarLayout() => (layout.Names.Length << 4) | layout.References;
+        protected override int DirectStringSlots() => layout.References;
         protected override bool IsReferenceField(int index) => (layout.References & (1 << index)) != 0;
         protected override double ReadNumericField(int index) => index switch {
             0 => n0, 1 => n1, 2 => n2, 3 => n3, _ => throw new IndexOutOfRangeException()
