@@ -27,6 +27,13 @@ export function visitNumericSetChecked(input: Set<number>): number {
     return total;
 }
 console.log('numeric helpers', visitNumericMap(createNumericMap(4)));
+const sparseNumericMap = createNumericMap(2050);
+sparseNumericMap.delete(1024);
+console.log('numeric hole at block boundary', visitNumericMap(sparseNumericMap));
+sparseNumericMap.clear();
+sparseNumericMap.set(9, 10);
+sparseNumericMap.set(2, 3);
+console.log('numeric after clear', visitNumericMap(sparseNumericMap));
 const map = new Map<number, number>();
 for (let i = 0; i < 100; i++) map.set(i, i + 1);
 const seen: string[] = [];

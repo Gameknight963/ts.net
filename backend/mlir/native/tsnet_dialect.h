@@ -25,6 +25,12 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(CollectionBlockType)
     static constexpr llvm::StringLiteral name = "tsnet.collection_block";
 };
+class CollectionViewType : public mlir::Type::TypeBase<CollectionViewType, mlir::Type, mlir::TypeStorage> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(CollectionViewType)
+    static constexpr llvm::StringLiteral name = "tsnet.collection_view";
+};
 class CollectionReadOp : public mlir::Op<CollectionReadOp, mlir::OpTrait::NOperands<2>::Impl,
     mlir::OpTrait::NResults<3>::Impl, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors> {
 public:

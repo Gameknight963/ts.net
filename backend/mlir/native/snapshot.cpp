@@ -50,6 +50,7 @@ Object type(mlir::Type t) {
     if (mlir::isa<tsnet::OptionalBooleanType>(t)) return Object{{"kind", "optional_boolean"}};
     if (mlir::isa<tsnet::OptionalStringType>(t)) return Object{{"kind", "optional_string"}};
     if (mlir::isa<tsnet::CollectionBlockType>(t)) return Object{{"kind", "collection_block"}};
+    if (mlir::isa<tsnet::CollectionViewType>(t)) return Object{{"kind", "collection_view"}};
     if (t.isF64()) return Object{{"kind", "f64"}};
     if (t.isIndex()) return Object{{"kind", "index"}};
     if (auto integer = mlir::dyn_cast<mlir::IntegerType>(t))

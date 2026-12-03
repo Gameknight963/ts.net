@@ -67,11 +67,11 @@ static class StructuralChecks
                 }
         }
     }
-    static void Reject(MlirSession session, string source, bool allowUnknown = false)
+    static void Reject(MlirSession session, string source, bool allowUnknown = false, bool allowParseFailure = false)
     {
         try { session.CompileAssembly(source, "Rejected", pipeline: "builtin.module()", allowUnregisteredDialects: allowUnknown); }
         catch (InvalidDataException) { return; }
-        catch (MlirException error) when (error.Status == 7) { return; }
+        catch (MlirException error) when (error.Status == 7 || (allowParseFailure && error.Status == 2)) { return; }
         throw new Exception("Unsupported emission was accepted");
     }
     public static void Run(string fixtures, string? output)
@@ -194,6 +194,7 @@ static class StructuralChecks
         Reject(session, "module { func.func @bad(%x: i64) -> i64 { %r = arith.addi %x, %x overflow<nsw> : i64 return %r : i64 } }");
         Reject(session, "module { func.func @bad(%x: f64) -> f64 { %r = arith.addf %x, %x {tsnet.unhandled = true} : f64 return %r : f64 } }");
         Reject(session, "module { func.func @bad(%x: memref<4xf64, strided<[2], offset: 0>>) { return } }");
+        Reject(session, "module { func.func @bad(%x: memref<4x!tsnet.collection_view>) { return } }", allowParseFailure: true);
         Reject(session, "module attributes {tsnet.index_bits = 32 : i32} { func.func @bad() { return } }");
         Reject(session, "module { func.func @bad() { \"poc.region\"() ({ \"poc.yield\"() : () -> () }) : () -> () return } }", allowUnknown: true);
         Reject(session, "module { func.func @bad() -> !poc.string { %s = \"poc.string\"() {value = \"\\FF\"} : () -> !poc.string return %s : !poc.string } }", allowUnknown: true);

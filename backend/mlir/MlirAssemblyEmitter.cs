@@ -17,7 +17,8 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding EqualBinding = new("Tsnet.Runtime", "", "Js", "Equal");
     static readonly MlirExternalBinding UndefinedBinding = new("Tsnet.Runtime", "", "Js", "GetUndefined");
     static readonly MlirExternalBinding BoxStringBinding = new("Tsnet.Runtime", "", "Js", "MlirBoxString");
-    enum Kind { Double, Boolean, Int32, Int64, Index, Array, ByteReadBuffer, String, Value, Number, OptionalBoolean, OptionalString, CollectionBlock, Void }
+    static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
+    enum Kind { Double, Boolean, Int32, Int64, Index, Array, ByteReadBuffer, String, Value, Number, OptionalBoolean, OptionalString, CollectionBlock, CollectionView, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double)
     {
         public int IlType => Kind switch
@@ -48,6 +49,7 @@ internal static partial class MlirAssemblyEmitter
         "optional_boolean" => new(Kind.OptionalBoolean),
         "optional_string" => new(Kind.OptionalString),
         "collection_block" => new(Kind.CollectionBlock),
+        "collection_view" => new(Kind.CollectionView),
         "index" => new(Kind.Index),
         "integer" when t.Signedness == "signless" && t.Width == 1 => new(Kind.Boolean),
         "integer" when t.Signedness == "signless" && t.Width == 32 => new(Kind.Int32),
@@ -99,10 +101,13 @@ internal static partial class MlirAssemblyEmitter
         int text = plan.Ref("System.Runtime", "System", "String");
         int exception = plan.Ref("System.Runtime", "System", "Exception");
         int jsRuntime = plan.Ref("Tsnet.Runtime", "", "Js");
-        int collectionBlock = 0, numberReference = 0, collectionRead = 0, collectionReadKey = 0;
-        int IlType(Storage storage) => storage.Kind == Kind.CollectionBlock
-            ? collectionBlock != 0 ? collectionBlock : collectionBlock = plan.Ref("Tsnet.Runtime", "", "CollectionNumberBlock", valueType: true)
-            : storage.IlType;
+        int collectionBlock = 0, collectionView = 0, numberReference = 0, collectionRead = 0, collectionReadKey = 0, collectionGetBlock = 0;
+        int IlType(Storage storage) => storage.Kind switch
+        {
+            Kind.CollectionBlock => collectionBlock != 0 ? collectionBlock : collectionBlock = plan.Ref("Tsnet.Runtime", "", "CollectionNumberBlock", valueType: true),
+            Kind.CollectionView => collectionView != 0 ? collectionView : collectionView = plan.Ref("Tsnet.Runtime", "", "CollectionNumberView", valueType: true),
+            _ => storage.IlType
+        };
         int makeThrown = plan.Method(6, jsRuntime, "MakeThrown", exception, [-5]);
         var stringQueries = new Dictionary<string, int>();
         var functionBodies = new Dictionary<int, int>();
@@ -337,6 +342,10 @@ internal static partial class MlirAssemblyEmitter
                 }
             }
             Allocate(f.Source.Blocks);
+            // Keep the stack view out of the caller before a slow callback
+            // resumes and may replace the collection's backing blocks.
+            if (f.Values.Values.Any(value => value.Type.Kind == Kind.CollectionView))
+                plan.MethodImplementation(f.Method, System.Reflection.MethodImplAttributes.NoInlining);
             var first = f.Source.Blocks[0];
             if (first.Arguments.Length != f.Inputs.Length) throw Unsupported("Entry argument count mismatch");
             void Ins(int code, int operand = 0) => plan.Instruction(f.Method, code, operand);
@@ -699,6 +708,16 @@ internal static partial class MlirAssemblyEmitter
                             }
                             if (TryEmitKnownEquality(callee, op)) break;
                             if (TryEmitInt32Conversion(callee, op)) break;
+                            if (callee.Inputs.Length == 2 && callee.Inputs[0].Kind == Kind.CollectionView &&
+                                callee.Inputs[1].Kind == Kind.Int32 && callee.Output.Kind == Kind.CollectionBlock &&
+                                Binds(callee, CollectionViewBlockBinding))
+                            {
+                                if (collectionGetBlock == 0)
+                                    collectionGetBlock = plan.Method(6, collectionView, "GetBlock", collectionBlock, [-6], flags: 1);
+                                Ins(0xfe0d, f.Values[op.Operands[0]].Slot);
+                                Load(op.Operands[1]); Ins(0x28, collectionGetBlock);
+                                break;
+                            }
                             if (TrySignedIndex(callee, op, out int integerIndex, out bool storeIndex)) {
                                 Load(op.Operands[0]);
                                 Load(integerIndex);

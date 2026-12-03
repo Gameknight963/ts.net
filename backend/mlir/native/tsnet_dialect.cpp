@@ -24,7 +24,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     : mlir::Dialect(getDialectNamespace(), context, mlir::TypeID::get<Dialect>()) {
     // Promotion creates ub.poison even when the input has no UB operations.
     context->getOrLoadDialect<mlir::ub::UBDialect>();
-    addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType>();
+    addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType, CollectionViewType>();
     addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
         NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
         BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>();
@@ -204,6 +204,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     if (tag == "optional_boolean") return OptionalBooleanType::get(getContext());
     if (tag == "optional_string") return OptionalStringType::get(getContext());
     if (tag == "collection_block") return CollectionBlockType::get(getContext());
+    if (tag == "collection_view") return CollectionViewType::get(getContext());
     parser.emitError(parser.getNameLoc(), "unknown tsnet type: ") << tag;
     return {};
 }
@@ -213,6 +214,7 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
     if (mlir::isa<OptionalBooleanType>(type)) { printer << "optional_boolean"; return; }
     if (mlir::isa<OptionalStringType>(type)) { printer << "optional_string"; return; }
     if (mlir::isa<CollectionBlockType>(type)) { printer << "collection_block"; return; }
+    if (mlir::isa<CollectionViewType>(type)) { printer << "collection_view"; return; }
     assert(mlir::isa<StringType>(type)); printer << "string";
 }
 void StringConstantOp::build(mlir::OpBuilder &builder, mlir::OperationState &state, mlir::StringAttr value) {

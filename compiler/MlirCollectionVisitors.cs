@@ -13,7 +13,8 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_collection_guard(!tsnet.value, !tsnet.value) -> i1
           func.func private @__tsnet_collection_is_set(!tsnet.value) -> i1
           func.func private @__tsnet_collection_length(!tsnet.value) -> i32
-          func.func private @__tsnet_collection_block(!tsnet.value, i32) -> !tsnet.collection_block
+          func.func private @__tsnet_collection_view(!tsnet.value) -> !tsnet.collection_view
+          func.func private @__tsnet_collection_view_block(!tsnet.collection_view, i32) -> !tsnet.collection_block
           func.func private @__tsnet_collection_block_length(!tsnet.collection_block) -> i32
           func.func private @__tsnet_collection_foreach_from(!tsnet.value, !tsnet.value, i32) -> !tsnet.value
           func.func private @__tsnet_collection_number_pair(!tsnet.value, !tsnet.value, !tsnet.number, !tsnet.number) -> !tsnet.value
@@ -88,16 +89,19 @@ internal sealed partial class MlirFrontend
             var one = Integer(1);
             var binding = Integer(proof.Target);
             var slot = Integer(owner.captures.CellSlots[proof.Target]);
-            string probe = Label(), block = Label(), entry = Label(), step = Label(), after = Label(), failed = Label(),
+            string probe = Label(), prepare = Label(), block = Label(), entry = Label(), step = Label(), after = Label(), failed = Label(),
                 finish = Label(), commit = Label(), done = Label(), none = Label();
             var empty = Instruction($"arith.cmpi eq, %length, {zero.Name} : i32", "i1");
             Line($"cf.cond_br {empty.Name}, ^{none}, ^{probe}");
             Mark(probe);
             var initial = Unpack(Call("__tsnet_frame_probe_number", "!tsnet.number", frame, binding, slot));
-            Line($"cf.cond_br {Defined(initial).Name}, ^{block}({zero.Name}, {initial.Name} : i32, f64), ^{none}");
+            Line($"cf.cond_br {Defined(initial).Name}, ^{prepare}, ^{none}");
+            Mark(prepare);
+            var view = Call("__tsnet_collection_view", "!tsnet.collection_view", receiver);
+            Jump($"{block}({zero.Name}, {initial.Name} : i32, f64)");
 
             Mark($"{block}(%start: i32, %previous: f64)");
-            var entries = Call("__tsnet_collection_block", "!tsnet.collection_block", receiver, new("%start", "i32"));
+            var entries = Call("__tsnet_collection_view_block", "!tsnet.collection_block", view, new("%start", "i32"));
             var count = Call("__tsnet_collection_block_length", "i32", entries);
             Jump($"{entry}({zero.Name}, %previous : i32, f64)");
             Mark($"{entry}(%offset: i32, %sum: f64)");
