@@ -23,3 +23,24 @@ Number.isFinite = Number.isNaN;
 console.log(Number.isFinite(NaN), Number.isFinite(1));
 Number.isFinite = savedFinite;
 console.log(Number.isFinite(NaN), Number.isFinite(1));
+
+const mathAlias = Math;
+const maxDescriptor = Object.getOwnPropertyDescriptor(Math, "max")!;
+Object.defineProperty(Math, "max", {
+    configurable: true,
+    get() {
+        console.log(this === mathAlias);
+        return function (this: Math, x: number, y: number) {
+            return this === mathAlias ? x - y : 0;
+        };
+    }
+});
+console.log(Math.max(7, 3), mathAlias === Math);
+Object.defineProperty(Math, "max", maxDescriptor);
+console.log(Math.max(7, 3));
+
+function shadowBuiltins(Math: { max(a: number, b: number): number }, Object: { keys(): number }) {
+    return Math.max(2, 5) + Object.keys();
+}
+console.log(shadowBuiltins({max: (a, b) => a + b}, {keys: () => 12}));
+console.log(performance === globalThis.performance, new Date(0).getTime());

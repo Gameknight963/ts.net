@@ -8,6 +8,11 @@ internal static partial class CompilerFunctions
         "Promise", "Map", "Set", "Array", "Object", "Number", "String",
         "Boolean", "Math", "Reflect", "JSON", "console", "performance"
     };
+    static readonly string[] builtin_namespace_strings =
+        Array.ConvertAll(builtin_namespace_names, static name => name.Decode());
+
+    internal static int BuiltinNamespaceId(string name) => Array.IndexOf(builtin_namespace_strings, name);
+
     internal static bool il_number_call(int entry, Compiler c, IlBackend b)
     {
         Node call = get_node(entry, c), target = get_node(call.left, c);

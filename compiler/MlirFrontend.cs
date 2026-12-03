@@ -195,6 +195,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_object_spread(%target: !tsnet.value, %source: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_literal_prototype(%target: !tsnet.value, %prototype: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_builtin(%name: !tsnet.string) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_builtin_by_id(%id: i32) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_error_constructor(%name: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_function_arguments(%target: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_call_arguments_new(%length: i32) -> !tsnet.value");
@@ -512,6 +513,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_object_spread"] = new("Tsnet.Runtime", "", "Js", "ObjectSpread"),
             ["__tsnet_literal_prototype"] = new("Tsnet.Runtime", "", "Js", "SetLiteralPrototype"),
             ["__tsnet_builtin"] = new("Tsnet.Runtime", "", "Js", "BuiltinNamespace"),
+            ["__tsnet_builtin_by_id"] = new("Tsnet.Runtime", "", "Js", "BuiltinNamespaceById"),
             ["__tsnet_error_constructor"] = new("Tsnet.Runtime", "", "Js", "GetErrorConstructor"),
             ["__tsnet_function_arguments"] = new("Tsnet.Runtime", "", "Js", "CallFunctionArguments"),
             ["__tsnet_call_arguments_new"] = new("Tsnet.Runtime", "", "Js", "MlirCallArguments"),
@@ -938,6 +940,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             Expression(node.left); return Boolean(true);
         }
+        Value BuiltinNamespace(string name)
+        {
+            int id = CompilerFunctions.BuiltinNamespaceId(name);
+            return id >= 0
+                ? Call("__tsnet_builtin_by_id", "!tsnet.value", Integer(id))
+                : Call("__tsnet_builtin", "!tsnet.value", Text(name));
+        }
         Value Builtin(Node node)
         {
             string name = owner.Op(node);
@@ -974,7 +983,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 "console" or "performance" or "parseInt" or "parseFloat" or "isNaN" or "isFinite" or
                 "encodeURI" or "encodeURIComponent" or "decodeURI" or "decodeURIComponent" or "atob" or "btoa" or "structuredClone"))
                 throw Error(node, "Unsupported builtin namespace " + name);
-            return Call("__tsnet_builtin", "!tsnet.value", Text(name));
+            return BuiltinNamespace(name);
         }
         static (string Owner, string Member)? BuiltinMember(NodeKind kind) => kind switch
         {
@@ -990,7 +999,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Reference BuiltinReference(Node node)
         {
             var member = BuiltinMember(node.kind) ?? throw Error(node, "Not a builtin member");
-            var receiver = Call("__tsnet_builtin", "!tsnet.value", Text(member.Owner));
+            var receiver = BuiltinNamespace(member.Owner);
             return new(receiver, Convert(Text(member.Member), "!tsnet.value", node), false);
         }
         Value RuntimeMethodCall(Reference reference, int arguments, Node node)
@@ -1837,7 +1846,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             // proven builtin members (log, now and hasOwn), rather than a
             // BuiltinNamespace node. Ordinary unbound names remain errors.
             if (node.symbol == 0 && owner.Text(node.name) is "console" or "performance" or "Object")
-                return Call("__tsnet_builtin", "!tsnet.value", Text(owner.Text(node.name)));
+                return BuiltinNamespace(owner.Text(node.name));
             if (Captured(node.symbol))
             {
                 if (owner.numericCells.Contains(node.symbol))
