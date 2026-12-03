@@ -544,6 +544,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         readonly HashSet<int> frameSlots = [];
         readonly Dictionary<int, Value> packedValues = [];
         readonly Dictionary<int, Value> cachedConsts = [];
+        readonly Dictionary<int, (Value Environment, Value Missing)> knownClosures = [];
         readonly Dictionary<int, (Value Column, Value Index, string Element)> packedReads = [];
         Value environment;
         string environmentSlot;
@@ -838,6 +839,19 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value InvokeResult(Value target, Value? receiver, int arguments, Node node)
         {
+            if (receiver == null && node.kind == NodeKind.Call && node.left != 0 && N(node.left).kind == NodeKind.Name &&
+                owner.StorageType(node) == "f64" && SingleArgument(arguments) &&
+                knownClosures.TryGetValue(N(node.left).symbol, out var known)) {
+                var argument = Expression(arguments);
+                if (argument.Type != "f64" || argument.Addition != null)
+                    return ProducerResult(Call("__tsnet_function1", "!tsnet.value", target,
+                        Convert(argument, "!tsnet.value", N(arguments))), node);
+                var packed = Pack(argument);
+                var closure = owner.numericClosureTargets[N(node.left).symbol];
+                return Merge(known.Missing,
+                    () => Unpack(Call("__tsnet_function_number_result1", "!tsnet.number", target, packed)),
+                    () => Unpack(Call(owner.FunctionName(closure), "!tsnet.number", known.Environment, packed)), node);
+            }
             if (arguments == 0 && owner.StorageType(node) == "f64")
                 return Unpack(receiver is {} bound ? Call("__tsnet_method_number0", "!tsnet.number", target, bound)
                     : Call("__tsnet_function_number0", "!tsnet.number", target));
@@ -1557,9 +1571,17 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 if (owner.captures.Enabled) EnterScope(-FunctionId, parameterFrame: Environment());
                 InitializeVars();
                 if (owner.loopConstReads.TryGetValue(fn.symbol, out var reads))
-                    foreach (int symbol in reads)
-                        cachedConsts.Add(symbol, Call("__tsnet_frame_cache_const", "!tsnet.value", Environment(),
-                            Integer(symbol), Integer(owner.captures.CellSlots[symbol])));
+                    foreach (int symbol in reads) {
+                        var cached = Call("__tsnet_frame_cache_const", "!tsnet.value", Environment(),
+                            Integer(symbol), Integer(owner.captures.CellSlots[symbol]));
+                        cachedConsts.Add(symbol, cached);
+                        if (owner.numericClosureTargets.TryGetValue(symbol, out var closure)) {
+                            string adapter = owner.FunctionName(closure) + "_number1_adapter";
+                            var captured = Instruction($"\"tsnet.known_number_closure_environment\"({cached.Name}) " +
+                                $"{{adapter = @{adapter}}} : (!tsnet.value) -> !tsnet.value", "!tsnet.value");
+                            knownClosures.Add(symbol, (captured, Call("__tsnet_nullish", "i1", captured)));
+                        }
+                    }
                 Statement(fn.left);
                 if (!terminated)
                 {

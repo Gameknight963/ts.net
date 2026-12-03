@@ -5,6 +5,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirFrontend
 {
     readonly Dictionary<int, HashSet<int>> loopConstReads = [];
+    readonly Dictionary<int, Node> numericClosureTargets = [];
 
     void PlanLoopConstReads()
     {
@@ -43,6 +44,17 @@ internal sealed partial class MlirFrontend
                 }
                 break;
             }
+        }
+        foreach (int symbol in loopConstReads.Values.SelectMany(reads => reads).Distinct()) {
+            var binding = get_node(constants[symbol], compiler);
+            if (binding.left == 0) continue;
+            var call = get_node(binding.left, compiler);
+            if (call.kind != NodeKind.Call || call.left == 0) continue;
+            var target = get_node(call.left, compiler);
+            if (target.kind != NodeKind.Name || !factoryClosures.TryGetValue(target.symbol, out var closure) ||
+                closure.fourth != 0 || closure.third != 0 || ArgumentAdapter(closure) != ArgumentAbi.Number1 ||
+                StorageType(closure) != "f64") continue;
+            numericClosureTargets.Add(symbol, closure);
         }
     }
 }

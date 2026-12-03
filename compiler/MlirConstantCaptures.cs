@@ -5,6 +5,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirFrontend
 {
     readonly Dictionary<int, Dictionary<int, int>> constantCaptures = [];
+    readonly Dictionary<int, Node> factoryClosures = [];
 
     void PlanConstantCaptures()
     {
@@ -65,6 +66,8 @@ internal sealed partial class MlirFrontend
             for (int statement = N(block).children; statement != 0; statement = N(statement).next) {
                 if (statement == returned) {
                     if (constants.Count != 0) constantCaptures.Add(symbol, constants);
+                    if (N(statement).next == 0 && captures.RootFunctions.ContainsKey(N(factory).symbol))
+                        factoryClosures.TryAdd(N(factory).symbol, N(closure));
                     break;
                 }
                 var node = N(statement);

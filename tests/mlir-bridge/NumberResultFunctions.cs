@@ -56,6 +56,10 @@ public static class NumberResultFunctions
                 %f = "tsnet.make_function"(%e) {callee = @general, number1_callee = @typed, name = "numeric", length = 1 : i32, source = "number source", ordinary = true} : (!tsnet.value) -> !tsnet.value
                 return %f : !tsnet.value
               }
+              func.func @probe(%f: !tsnet.value) -> !tsnet.value {
+                %e = "tsnet.known_number_closure_environment"(%f) {adapter = @typed} : (!tsnet.value) -> !tsnet.value
+                return %e : !tsnet.value
+              }
             }
             """;
         using var session = new MlirSession();
@@ -68,9 +72,15 @@ public static class NumberResultFunctions
             try {
                 var type = context.LoadFromStream(new MemoryStream(session.CompileAssembly(source, "NumberResults", bindings, pipeline))).GetType("Program", true)!;
                 var create = type.GetMethod("create")!.CreateDelegate<Func<object, object>>();
+                var probe = type.GetMethod("probe")!.CreateDelegate<Func<object, object>>();
                 object environment = new(), receiver = new();
                 var function = (JsFunction)create(environment);
-                var other = (JsFunction)create(new object());
+                object otherEnvironment = new();
+                var other = (JsFunction)create(otherEnvironment);
+                Require(ReferenceEquals(probe(function), environment) && ReferenceEquals(probe(other), otherEnvironment),
+                    "Adapter guard reused the environment of another closure");
+                Require(probe(Js.MlirFunctionNumberToNumber(General, Record, environment, "different", 1, "", false)) == null,
+                    "Adapter guard accepted a different delegate with the same signature");
                 Require(!ReferenceEquals(function, other) && !ReferenceEquals(function.Get("prototype"), other.Get("prototype")), "Function/prototype identity shared");
                 var delegates = new List<FieldInfo>();
                 for (var t = function.GetType(); t != null; t = t.BaseType)
@@ -102,6 +112,7 @@ public static class NumberResultFunctions
                 var handler = new JsDynamicObject();
                 handler.Set("apply", new JsFunction((FunctionBody)(static _ => 12d), null, "apply", 3));
                 object proxy = ((JsFunction)Js.BuiltinNamespace("Proxy")).Construct([function, handler]);
+                Require(probe(proxy) == null && probe(bound) == null, "Adapter guard bypassed proxy or bound semantics");
                 Require(Js.MlirInvokeMethodNumber1(proxy, receiver, 2) == 12, "Proxy trap bypassed");
                 Require(function.GetSourceText() == "number source" && Equals(function.Get("name"), "numeric") && Equals(function.Get("length"), 1d), "Function metadata changed");
             } finally { context.Unload(); }
@@ -119,6 +130,8 @@ public static class NumberResultFunctions
         Invalid(() => Js.MlirInvokeMethodNumber1(badOldShape, hostReceiver, 1));
         foreach (string callee in new[] { "@missing", "@record", "@general", "@wrong", "7 : i32" }) {
             try { session.OptimizeSnapshot(source.Replace("number1_callee = @typed", "number1_callee = " + callee)); throw new Exception("Invalid numeric result adapter accepted"); }
+            catch (MlirException) { }
+            try { session.OptimizeSnapshot(source.Replace("adapter = @typed", "adapter = " + callee)); throw new Exception("Invalid known closure adapter accepted"); }
             catch (MlirException) { }
         }
         Console.WriteLine("PASS typed numeric callback results, cached adapters, nullable values and exact general fallbacks");

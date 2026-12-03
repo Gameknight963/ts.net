@@ -40,3 +40,25 @@ function sumUpdatedContents() {
     return sum;
 }
 console.log(sumUpdatedContents(), sumUpdatedContents());
+
+function makeOffset(base: number): (value: number) => number { return value => value + base; }
+const addFour = makeOffset(4);
+const addTen = makeOffset(10);
+function sumOffsets() {
+    let result = 0;
+    for (let i = 0; i < 4; i++) result += addFour(i) + addTen(i);
+    return result;
+}
+
+function replaceableOffset(base: number): (value: number) => number { return value => value + base; }
+// @ts-expect-error Exercise the mismatch between the nominated adapter and the actual callback.
+replaceableOffset = base => value => value - base;
+const replacedOffset = replaceableOffset(10);
+let argumentCalls = 0;
+function offsetArgument(value: number) { argumentCalls++; return value; }
+function sumReplacedOffset() {
+    let result = 0;
+    for (let i = 0; i < 4; i++) result += replacedOffset(offsetArgument(i));
+    return result;
+}
+console.log(sumOffsets(), sumReplacedOffset(), argumentCalls);

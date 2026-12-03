@@ -53,6 +53,8 @@ public static partial class Js
         : MlirCallable(body, environment, name, length, source)
     {
         internal double? Number(object receiver, double? value) => numberBody(Environment, Receiver(receiver), value);
+        internal object EnvironmentIfAdapterMatches(MlirNumberToNumberBody expected) =>
+            ReferenceEquals(numberBody, expected) ? Environment : null;
         public override object InvokeReceiverNumber1(object receiver, double? value) => BoxNumber(Number(receiver, value));
         public override object InvokeReceiverArgument1(object receiver, object value) => InvokeReceiverNumber1(receiver, MlirCheckedNumber(value));
     }
@@ -94,6 +96,8 @@ public static partial class Js
     };
     public static double? MlirInvokeNumber1(object target, double? value) => target is MlirNumberToNumberCallable function
         ? function.Number(Undefined, value) : MlirCheckedNumber(MlirCallFunctionNumber1(target, value));
+    public static object MlirKnownNumberClosureEnvironment(object target, MlirNumberToNumberBody expected) =>
+        target is MlirNumberToNumberCallable actual ? actual.EnvironmentIfAdapterMatches(expected) : null;
     public static double? MlirInvokeMethodNumber1(object target, object receiver, double? value) => target is MlirNumberToNumberCallable function
         ? function.Number(SuperReceiver(receiver), value) : MlirCheckedNumber(MlirCallMethodNumber1(target, receiver, value));
     public static object MlirFunctionValue1(MlirFunctionBody body, MlirFunctionBody valueBody, object environment, string name, int length, string source, bool ordinary)

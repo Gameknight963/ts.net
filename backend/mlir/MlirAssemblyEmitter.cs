@@ -184,6 +184,42 @@ internal static partial class MlirAssemblyEmitter
         void EmitFunction(Function f)
         {
             var definitions = new Dictionary<int, MlirOperation>();
+            void EnsureFunctionFactory()
+            {
+                if (functionBodyType != 0) return;
+                functionBodyType = plan.Ref("Tsnet.Runtime", "", "MlirFunctionBody");
+                functionBodyConstructor = plan.Method(6, functionBodyType, ".ctor", -1, [-5, -9], flags: 1);
+                createFunction = plan.Method(6, jsRuntime, "MlirFunction", -5, [functionBodyType, -5, -4, -6, -4, -2]);
+            }
+            (int Type, int Constructor, int Factory) ArgumentFactory(string kind)
+            {
+                if (argumentFactories.TryGetValue(kind, out var factory)) return factory;
+                EnsureFunctionFactory();
+                bool pair = kind == "value_number2";
+                int bodyType = kind == "value1" ? functionBodyType :
+                    plan.Ref("Tsnet.Runtime", "", kind == "number_to_number" ? "MlirNumberToNumberBody" : pair ? "MlirValueNumber2Body" : "MlirNumber1Body");
+                int bodyConstructor = plan.Method(6, bodyType, ".ctor", -1, [-5, -9], flags: 1);
+                string factoryName = kind == "value1" ? "MlirFunctionValue1" :
+                    kind == "number_to_number" ? "MlirFunctionNumberToNumber" : pair ? "MlirFunctionValueNumber2" : "MlirFunctionNumber1";
+                int create = plan.Method(6, jsRuntime, factoryName, -5, [functionBodyType, bodyType, -5, -4, -6, -4, -2]);
+                factory = (bodyType, bodyConstructor, create);
+                argumentFactories.Add(kind, factory);
+                return factory;
+            }
+            void LoadArgumentAdapter(string kind, int method)
+            {
+                var factory = ArgumentFactory(kind);
+                var key = (kind, method);
+                if (!argumentBodies.TryGetValue(key, out int body)) {
+                    body = plan.Field(program, factory.Type, "__" + kind + "_body" + argumentBodies.Count);
+                    argumentBodies.Add(key, body);
+                }
+                int ready = f.NextLabel++;
+                void I(int opcode, int operand = 0) => plan.Instruction(f.Method, opcode, operand);
+                I(0x7e, body); I(0x25); I(0x3a, ready); I(0x26);
+                I(0x14); I(0xfe06, method); I(0x73, factory.Constructor);
+                I(0x25); I(0x80, body); I(-1, ready);
+            }
             int Local(Storage storage) { int slot = f.NextLocal++; plan.Local(f.Method, storage.IlType); return slot; }
             void Define(MlirValue value)
             {
@@ -552,6 +588,19 @@ internal static partial class MlirAssemblyEmitter
                             plan.StringBytes(f.Method, Convert.FromHexString(source.Hex ?? throw Unsupported("Missing callable source")));
                             Ins(0x20, (int)Bits(ordinary)); Ins(0x28, createNumber0Function); break;
                         }
+                        case "tsnet.known_number_closure_environment":
+                        {
+                            Arity(1, 1); Expect(op.Operands[0], new(Kind.Value)); Expect(op.Results[0].Id, new(Kind.Value));
+                            var symbol = Take("adapter");
+                            if (symbol.Kind != "symbol" || !byName.TryGetValue(Text(symbol.Hex), out var adapter) ||
+                                adapter.Source.Blocks.IsEmpty || !adapter.Inputs.SequenceEqual(new[] { new Storage(Kind.Value), new Storage(Kind.Value), new Storage(Kind.Number) }) ||
+                                adapter.Output != new Storage(Kind.Number)) throw Unsupported("Invalid known numeric closure adapter");
+                            Load(op.Operands[0]);
+                            LoadArgumentAdapter("number_to_number", adapter.Method);
+                            Ins(0x28, plan.Method(6, jsRuntime, "MlirKnownNumberClosureEnvironment", -5,
+                                [-5, ArgumentFactory("number_to_number").Type]));
+                            break;
+                        }
                         case "tsnet.make_function":
                         {
                             Arity(1, 1); Expect(op.Operands[0], new(Kind.Value)); Expect(op.Results[0].Id, new(Kind.Value));
@@ -581,13 +630,7 @@ internal static partial class MlirAssemblyEmitter
                                     throw Unsupported("Invalid typed callable adapter");
                                 argumentKind = kind == "number1" && argumentTarget.Output.Kind == Kind.Number ? "number_to_number" : kind;
                             }
-                            if (functionBodyType == 0)
-                            {
-                                functionBodyType = plan.Ref("Tsnet.Runtime", "", "MlirFunctionBody");
-                                functionBodyConstructor = plan.Method(6, functionBodyType, ".ctor", -1, [-5, -9], flags: 1);
-                                int js = plan.Ref("Tsnet.Runtime", "", "Js");
-                                createFunction = plan.Method(6, js, "MlirFunction", -5, [functionBodyType, -5, -4, -6, -4, -2]);
-                            }
+                            EnsureFunctionFactory();
                             if (!functionBodies.TryGetValue(target.Method, out int cachedBody))
                             {
                                 cachedBody = plan.Field(program, functionBodyType, "__function_body" + functionBodies.Count);
@@ -601,31 +644,7 @@ internal static partial class MlirAssemblyEmitter
                             Ins(0x7e, cachedBody); Ins(0x25); Ins(0x3a, ready); Ins(0x26);
                             Ins(0x14); Ins(0xfe06, target.Method); Ins(0x73, functionBodyConstructor);
                             Ins(0x25); Ins(0x80, cachedBody); Ins(-1, ready);
-                            if (argumentTarget != null) {
-                                if (!argumentFactories.TryGetValue(argumentKind!, out var factory)) {
-                                    bool pair = argumentKind == "value_number2";
-                                    int bodyType = argumentKind == "value1" ? functionBodyType
-                                        : plan.Ref("Tsnet.Runtime", "", argumentKind == "number_to_number" ? "MlirNumberToNumberBody"
-                                            : pair ? "MlirValueNumber2Body" : "MlirNumber1Body");
-                                    int bodyConstructor = plan.Method(6, bodyType, ".ctor", -1, [-5, -9], flags: 1);
-                                    string factoryName = argumentKind == "value1" ? "MlirFunctionValue1"
-                                        : argumentKind == "number_to_number" ? "MlirFunctionNumberToNumber"
-                                        : pair ? "MlirFunctionValueNumber2" : "MlirFunctionNumber1";
-                                    int create = plan.Method(6, jsRuntime, factoryName, -5,
-                                        [functionBodyType, bodyType, -5, -4, -6, -4, -2]);
-                                    factory = (bodyType, bodyConstructor, create);
-                                    argumentFactories.Add(argumentKind!, factory);
-                                }
-                                var key = (argumentKind!, argumentTarget.Method);
-                                if (!argumentBodies.TryGetValue(key, out int argumentBody)) {
-                                    argumentBody = plan.Field(program, factory.Type, "__" + argumentKind + "_body" + argumentBodies.Count);
-                                    argumentBodies.Add(key, argumentBody);
-                                }
-                                int argumentReady = f.NextLabel++;
-                                Ins(0x7e, argumentBody); Ins(0x25); Ins(0x3a, argumentReady); Ins(0x26);
-                                Ins(0x14); Ins(0xfe06, argumentTarget.Method); Ins(0x73, factory.Constructor);
-                                Ins(0x25); Ins(0x80, argumentBody); Ins(-1, argumentReady);
-                            }
+                            if (argumentTarget != null) LoadArgumentAdapter(argumentKind!, argumentTarget.Method);
                             Load(op.Operands[0]);
                             plan.StringBytes(f.Method, Convert.FromHexString(name.Hex ?? throw Unsupported("Missing callable name")));
                             Ins(0x20, (int)Bits(length));
