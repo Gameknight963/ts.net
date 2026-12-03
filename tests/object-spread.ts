@@ -92,3 +92,34 @@ console.log(keys({...numericKeys}));
 const optionalView: {x?: unknown} = missing;
 optionalView.x = 10;
 console.log(missing.x, Object.hasOwn(missing, "x"));
+
+const spreadData: any = {};
+spreadData.alpha = undefined;
+spreadData.beta = null;
+spreadData.gamma = -0;
+spreadData.delta = NaN;
+spreadData.epsilon = "five";
+spreadData.zeta = nestedSource;
+spreadData.eta = "seven";
+delete spreadData.epsilon;
+spreadData.epsilon = "last";
+const spreadClone = {...spreadData};
+const spreadInto = {eta: "first", prior: true, ...spreadData};
+spreadData.eta = "source only";
+spreadClone.epsilon = "clone only";
+console.log("plain data", keys(spreadClone), keys(spreadInto), spreadClone.eta,
+    spreadData.epsilon, Object.hasOwn(spreadClone, "alpha"), spreadClone.beta === null,
+    Object.is(spreadClone.gamma, -0), Number.isNaN(spreadClone.delta), spreadClone.zeta === nestedSource);
+
+const nullPrototypeSource: any = {};
+Object.setPrototypeOf(nullPrototypeSource, null);
+nullPrototypeSource["__proto__"] = nestedSource;
+const nullPrototypeCopy = {...nullPrototypeSource};
+console.log("own prototype name", Object.hasOwn(nullPrototypeCopy, "__proto__"),
+    nullPrototypeCopy["__proto__"] === nestedSource, Object.getPrototypeOf(nullPrototypeCopy) === Object.prototype);
+
+let spreadGets = 0;
+Object.defineProperty(spreadData, "beta", {enumerable: true, get() { spreadGets++; return spreadData.eta; }});
+Object.defineProperty(spreadData, "zeta", {enumerable: false});
+const fromDescriptor = {...spreadData};
+console.log("spread descriptor", spreadGets, fromDescriptor.beta, Object.hasOwn(fromDescriptor, "zeta"));

@@ -17,6 +17,27 @@ public abstract partial class TsObject
         accessors?.Remove(key); (extra ??= new OwnProperties())[key] = value;
     }
     public virtual void MarkPresent(string key) { }
+    internal bool TrySpreadOrdinaryDataTo(TsObject destination)
+    {
+        if (ReferenceEquals(this, destination) ||
+            GetType() != typeof(JsDynamicObject) || destination.GetType() != typeof(JsDynamicObject) ||
+            ((JsDynamicObject)this).HasPropertyDescriptors || ((JsDynamicObject)destination).HasPropertyDescriptors ||
+            accessors != null || destination.accessors != null) return false;
+
+        OwnProperties properties = extra;
+        if (properties == null || properties.Count == 0) return true;
+        if (properties.MayHaveIndexKeys || properties.HasSymbolKeys) return false;
+        // No accessors or exotic keys means the store is already in spread order.
+        // Copying it also detaches mutable numeric cells from the source.
+        if (destination.extra == null)
+        {
+            destination.extra = new OwnProperties(properties);
+            return true;
+        }
+        foreach (string key in properties.Keys)
+            if (properties.TryGetValue(key, out object stored)) destination.DefineOwn(key, stored);
+        return true;
+    }
     public void CopySpreadExtras(object destination)
     {
         if (this is JsNumericClassInstance sourceNumeric) sourceNumeric.MaterializeProperties();
@@ -48,6 +69,7 @@ public static partial class Js
         var target = (TsObject)destination;
         if (source == null || ReferenceEquals(source, Undefined)) return;
         if (source is TsObject value) {
+            if (value.TrySpreadOrdinaryDataTo(target)) return;
             var keys = (JsArray)value.OwnPropertyNames();
             for (int i = 0; i < keys.Length(); i++) {
                 string key = (string)keys.Get(i.ToString(CultureInfo.InvariantCulture));

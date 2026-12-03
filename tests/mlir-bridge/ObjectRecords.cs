@@ -24,6 +24,17 @@ public static class ObjectRecords
         """;
     internal static void Check()
     {
+        var numericSource = new JsDynamicObject();
+        numericSource.DefineOwn("number", 0d);
+        Require(numericSource.TrySetNumberProperty("number", 1) &&
+            numericSource.TrySetNumberProperty("number", 2), "Could not create a mutable numeric property");
+        var numericCopy = new JsDynamicObject();
+        Js.ObjectSpread(numericCopy, numericSource);
+        numericSource.TrySetNumberProperty("number", 3);
+        Require(numericCopy.GetNumberProperty("number") == 2, "Spread shared a mutable numeric property");
+        numericCopy.TrySetNumberProperty("number", 4);
+        Require(numericSource.GetNumberProperty("number") == 3, "Copied property changed its source");
+
         using var session = new MlirSession();
         foreach (string pipeline in new[] { "builtin.module()", MlirSession.DefaultPipeline }) {
             void CheckModule(string function, bool specialized, Action<Func<int, string, object>> check, bool fake = false)
