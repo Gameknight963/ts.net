@@ -142,6 +142,23 @@ public static partial class Js
         if (value is not TypedArrayValue array || array.Kind is not ("Uint8" or "Uint8Clamped") || array.Offset != 0 || array.Buffer.Detached || array.Buffer.Resizable || array.FixedCount != array.Buffer.Bytes.Length || array.HasOwn("length")) return null;
         return TryTypedArrayGetter(array.PropertyPrototype, "length", out var getter) && getter.IsLength ? array.Buffer.Bytes : null;
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static byte[] MlirProbeByteReadBuffer(object value)
+    {
+        // Numeric index reads do not consult the view's length property.
+        if (value is not TypedArrayValue array || array.Kind != "Uint8" || array.Offset != 0) return null;
+        var buffer = array.Buffer;
+        if (buffer is SharedBuffer || buffer.Detached || buffer.Resizable) return null;
+        var bytes = buffer.Bytes;
+        return array.FixedCount == bytes.Length ? bytes : null;
+    }
+    public static bool MlirHasByteReadBuffer(byte[] bytes) => bytes != null;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double? MlirReadByteNumber(byte[] bytes, double index)
+    {
+        int position = unchecked((int)index);
+        return index == position && (uint)position < (uint)bytes.Length ? bytes[position] : null;
+    }
     public static int Float64BufferLength(byte[] bytes) => bytes.Length / 8;
     public static byte[] TryFloat64Buffer(object value)
     {

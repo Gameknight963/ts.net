@@ -245,6 +245,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_index_get(%receiver: !tsnet.value, %key: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_index_get_number_key(%receiver: !tsnet.value, %key: !tsnet.number) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_index_get_number(%receiver: !tsnet.value, %key: !tsnet.number) -> !tsnet.number");
+        module.AppendLine("  func.func private @__tsnet_probe_byte_read_buffer(!tsnet.value) -> memref<?xi8>");
+        module.AppendLine("  func.func private @__tsnet_has_byte_read_buffer(memref<?xi8>) -> i1");
+        module.AppendLine("  func.func private @__tsnet_read_byte_number(memref<?xi8>, f64) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_index_get_number_value(%receiver: !tsnet.value, %key: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_property_get_number(%receiver: !tsnet.value, %key: !tsnet.string) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_index_set(%receiver: !tsnet.value, %key: !tsnet.value, %value: !tsnet.value)");
@@ -538,6 +541,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_index_get"] = new("Tsnet.Runtime", "", "Js", "IndexGet"),
             ["__tsnet_index_get_number_key"] = new("Tsnet.Runtime", "", "Js", "IndexGetNumberKey"),
             ["__tsnet_index_get_number"] = new("Tsnet.Runtime", "", "Js", "IndexGetNumber"),
+            ["__tsnet_probe_byte_read_buffer"] = new("Tsnet.Runtime", "", "Js", "MlirProbeByteReadBuffer"),
+            ["__tsnet_has_byte_read_buffer"] = new("Tsnet.Runtime", "", "Js", "MlirHasByteReadBuffer"),
+            ["__tsnet_read_byte_number"] = new("Tsnet.Runtime", "", "Js", "MlirReadByteNumber"),
             ["__tsnet_index_get_number_value"] = new("Tsnet.Runtime", "", "Js", "IndexGetNumberValue"),
             ["__tsnet_property_get_number"] = new("Tsnet.Runtime", "", "Js", "GetNumber"),
             ["__tsnet_index_set"] = new("Tsnet.Runtime", "", "Js", "IndexSet"),

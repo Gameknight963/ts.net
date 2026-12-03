@@ -14,13 +14,14 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding ToInt32Binding = new("Tsnet.Runtime", "", "Js", "ToInt32");
     static readonly MlirExternalBinding NumericIndexBinding = new("Tsnet.Runtime", "", "Js", "IndexGetNumberKey");
     static readonly MlirExternalBinding NumericIndexStoreBinding = new("Tsnet.Runtime", "", "Js", "IndexSetNumberKeyValue");
-    enum Kind { Double, Boolean, Int32, Int64, Index, Array, String, Value, Number, OptionalBoolean, OptionalString, CollectionBlock, Void }
+    enum Kind { Double, Boolean, Int32, Int64, Index, Array, ByteReadBuffer, String, Value, Number, OptionalBoolean, OptionalString, CollectionBlock, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double)
     {
         public int IlType => Kind switch
         {
             Kind.Double => -3, Kind.Boolean => -2, Kind.Int32 => -6,
             Kind.Int64 or Kind.Index => -16,
+            Kind.ByteReadBuffer => -13,
             Kind.Array => Element switch { Kind.Boolean => -14, Kind.String => -15, Kind.Value => -7, _ => -12 },
             Kind.String => -4, Kind.Value or Kind.OptionalString => -5, Kind.Number => -10, Kind.OptionalBoolean => -11, _ => -1
         };
@@ -57,6 +58,8 @@ internal static partial class MlirAssemblyEmitter
         if (!type.IdentityLayout || !type.DefaultMemorySpace || type.Shape.Length != 1 ||
             type.Shape[0] < -1 || type.Shape[0] > int.MaxValue || type.Element == null)
             throw Unsupported("Unsupported memref shape, layout or memory space");
+        if (type.Shape[0] == -1 && type.Element is { Kind: "integer", Width: 8, Signedness: "signless" })
+            return new(Kind.ByteReadBuffer);
         var element = Type(type.Element);
         if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value))
             throw Unsupported("Unsupported memref element type");

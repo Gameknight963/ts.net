@@ -24,6 +24,7 @@ static_assert(LLVM_VERSION_MAJOR == 19 && LLVM_VERSION_MINOR == 1 &&
               LLVM_VERSION_PATCH == 7, "The bridge requires LLVM/MLIR 19.1.7");
 
 void registerGuardedLoopReads();
+void registerGuardedByteReads();
 
 struct tsnet_mlir_session {
     mlir::MLIRContext context{mlir::MLIRContext::Threading::DISABLED};
@@ -39,7 +40,7 @@ struct tsnet_mlir_session {
     }
 };
 
-uint32_t tsnet_mlir_abi_version(void) { return 22; }
+uint32_t tsnet_mlir_abi_version(void) { return 23; }
 
 tsnet_mlir_session *tsnet_mlir_create(void) {
     try {
@@ -49,6 +50,7 @@ tsnet_mlir_session *tsnet_mlir_create(void) {
             mlir::registerCanonicalizer(); mlir::registerCSE(); mlir::registerSymbolDCE();
             mlir::registerSCCP();
             registerGuardedLoopReads();
+            registerGuardedByteReads();
         });
         return new tsnet_mlir_session();
     } catch (...) { return nullptr; }
