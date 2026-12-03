@@ -281,6 +281,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_regexp_capture_length(!tsnet.value, i32) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_regexp_match_index(!tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_call_value_number(%method: !tsnet.value, %receiver: !tsnet.value, %first: !tsnet.value, %second: !tsnet.number, %isMethod: i1) -> !tsnet.number");
+        module.AppendLine("  func.func private @__tsnet_call_number_pair(%method: !tsnet.value, %receiver: !tsnet.value, %first: !tsnet.number, %second: !tsnet.number, %isMethod: i1) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_in(%key: !tsnet.value, %target: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_box_boolean(%value: i1) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_box_string(%value: !tsnet.string) -> !tsnet.value");
@@ -598,6 +599,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_regexp_capture_length"] = new("Tsnet.Runtime", "", "Js", "MlirRegExpCaptureLength"),
             ["__tsnet_regexp_match_index"] = new("Tsnet.Runtime", "", "Js", "MlirRegExpMatchIndex"),
             ["__tsnet_call_value_number"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeValueNumber"),
+            ["__tsnet_call_number_pair"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeNumberPair"),
             ["__tsnet_in"] = new("Tsnet.Runtime", "", "Js", "In"),
             ["__tsnet_box_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirBoxBoolean"),
             ["__tsnet_box_string"] = new("Tsnet.Runtime", "", "Js", "MlirBoxString"),
@@ -1031,15 +1033,19 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (owner.StorageType(node) == "f64" && arguments != 0 && N(arguments).kind != NodeKind.Spread) {
                 int second = N(arguments).next;
                 if (second != 0 && N(second).next == 0 && N(second).kind != NodeKind.Spread && owner.StorageType(N(second)) == "f64") {
-                    var firstValue = SingleArgumentValue(arguments);
+                    var first = Expression(arguments);
+                    bool firstIsNumber = first.Type == "f64" && first.Addition == null;
+                    var firstValue = firstIsNumber ? Pack(first) : Convert(first, "!tsnet.value", N(arguments));
                     var secondValue = Expression(second);
                     if (secondValue.Type == "f64" && secondValue.Addition == null)
-                        return Unpack(Call("__tsnet_call_value_number", "!tsnet.number", target, receiver ?? Undefined(), firstValue, Pack(secondValue), Boolean(receiver != null)));
+                        return Unpack(Call(firstIsNumber ? "__tsnet_call_number_pair" : "__tsnet_call_value_number",
+                            "!tsnet.number", target, receiver ?? Undefined(), firstValue, Pack(secondValue), Boolean(receiver != null)));
                     // Preserve the original value and call protocol if lowering
                     // did not establish the numeric ABI. Never reevaluate args.
+                    var boxedFirst = firstIsNumber ? Call("__tsnet_box_nullable", "!tsnet.value", firstValue) : firstValue;
                     var boxedSecond = Convert(secondValue, "!tsnet.value", N(second));
                     var packed = Call("__tsnet_call_arguments_new", "!tsnet.value", Integer(2));
-                    Effect("__tsnet_call_arguments_store", packed, Integer(0), firstValue);
+                    Effect("__tsnet_call_arguments_store", packed, Integer(0), boxedFirst);
                     Effect("__tsnet_call_arguments_store", packed, Integer(1), boxedSecond);
                     return ProducerResult(receiver is {} pairReceiver
                         ? Call("__tsnet_method_packed_arguments", "!tsnet.value", target, pairReceiver, packed)

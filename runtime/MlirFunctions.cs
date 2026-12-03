@@ -197,8 +197,14 @@ public static partial class Js
     public static double? MlirInvokeValueNumber(object target, object receiver, object first, double? second, bool isMethod)
     {
         if (target is MlirValueNumber2Callable function) return function.Number(receiver, first, second, isMethod);
+        if (target is MathExtremeFunction extreme) return extreme.Apply(Number(first), NumberValue(second));
         var arguments = new[] { first, BoxNumber(second) };
         return MlirCheckedNumber(isMethod ? CallMethod(target, receiver, arguments) : CallFunction(target, arguments));
+    }
+    public static double? MlirInvokeNumberPair(object target, object receiver, double? first, double? second, bool isMethod)
+    {
+        if (target is MathExtremeFunction extreme) return extreme.Apply(NumberValue(first), NumberValue(second));
+        return MlirInvokeValueNumber(target, receiver, BoxNumber(first), second, isMethod);
     }
     public static double? MlirInvokeNumber0(object target) => target switch {
         MlirNumber0Callable function => function.Number(Undefined),

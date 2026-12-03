@@ -64,6 +64,16 @@ public static partial class Js
         }
         return scale * Math.Sqrt(sum);
     }
+    sealed class MathExtremeFunction(bool maximum)
+        : JsFunction((FunctionBody)(arguments => MathExtreme(arguments, maximum)), null, maximum ? "max" : "min", 2)
+    {
+        internal double Apply(double left, double right)
+        {
+            if (double.IsNaN(left) || double.IsNaN(right)) return double.NaN;
+            return maximum ? Math.Max(left, right) : Math.Min(left, right);
+        }
+    }
+
     sealed class MathNamespace : JsDescriptorObject
     {
         void Member(string name, object value, bool constant = false) => Define(new(name, value, null, null, false, !constant, false, !constant));
@@ -89,8 +99,8 @@ public static partial class Js
             Unary("clz32", static value => BitOperations.LeadingZeroCount(unchecked((uint)ToInt32(value))));
             Binary("pow", Power); Binary("atan2", Math.Atan2);
             Binary("imul", static (first, second) => unchecked(ToInt32(first) * ToInt32(second)));
-            Member("min", new JsFunction((FunctionBody)(static args => MathExtreme(args, false)), null, "min", 2));
-            Member("max", new JsFunction((FunctionBody)(static args => MathExtreme(args, true)), null, "max", 2));
+            Member("min", new MathExtremeFunction(false));
+            Member("max", new MathExtremeFunction(true));
             Member("hypot", new JsFunction((FunctionBody)MathHypotBody, null, "hypot", 2));
             Member("sumPrecise", new JsFunction((FunctionBody)MathSumPrecise, null, "sumPrecise", 1));
             Member("random", new JsFunction((FunctionBody)(static _ => Random.Shared.NextDouble()), (RawNumberFunction0)(static () => Random.Shared.NextDouble()), "random", 0));
