@@ -55,3 +55,33 @@ console.log(fallback.computed, fallback.value, fallback.method(), Object.keys(fa
 const proto = { inherited: 'prototype' };
 const explicit = { __proto__: proto, raw: 'own' } as any;
 console.log(explicit.inherited, explicit.raw, Object.getPrototypeOf(explicit) === proto);
+
+interface PackedToken { kind: string; width: number; raw: string }
+let retainedToken: PackedToken | undefined;
+function exposedTokens(): number {
+    const tokens: PackedToken[] = [];
+    for (let i = 0; i < 4; i++) tokens.push({ kind: "retained", width: i, raw: "original" });
+    let total = 0;
+    for (let i = 0; i < tokens.length; i++) {
+        const token = tokens[i];
+        retainedToken = token;
+        total += token.width;
+    }
+    return total;
+}
+function currentToken(): PackedToken | undefined { return retainedToken; }
+console.log(exposedTokens(), currentToken()?.raw, currentToken()?.width);
+
+function possiblyMissingToken(input: string): number {
+    const tokens: PackedToken[] = [];
+    for (let i = 0; i < 4; i++) tokens.push({ kind: input, width: i, raw: "source" });
+    let total = 0;
+    for (let i = 0; i < tokens.length; i++) {
+        const token = tokens[i];
+        total += token.kind.length;
+    }
+    return total;
+}
+console.log(possiblyMissingToken("word"));
+try { possiblyMissingToken(undefined as any); }
+catch (error) { console.log(error instanceof TypeError); }
