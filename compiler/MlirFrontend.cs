@@ -46,6 +46,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         PlanLoopConstReads();
         PlanNumberFieldMethods();
         PlanDirectClassConstruction();
+        PlanIntegerLoops();
         bool Local(int symbol) => !captures.Captured.Contains(symbol) && captures.Bindings.TryGetValue(symbol, out var binding) &&
             !binding.IsVar && !binding.IsParameter && !binding.Storage.constant;
         // The array binding itself may be const. Counter and accumulator
@@ -2723,27 +2724,40 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var before = new HashSet<int>(initialized);
                     string check = Label(), body = Label(), increment = Label(), done = Label();
                     loops.Add(id, (done, n.kind == NodeKind.While ? check : n.kind == NodeKind.Do ? check : increment));
-                    Jump(n.kind == NodeKind.Do ? body : check);
-                    Mark(body); Statement(n.kind == NodeKind.For ? n.fourth : n.right);
-                    if (!terminated) Jump(n.kind == NodeKind.For ? increment : check);
-                    // A continue may reach these blocks even if the body's last
-                    // statement returns/breaks. Conservative initialization is
-                    // therefore the state from before entering the loop.
-                    initialized = new(before);
-                    if (n.kind == NodeKind.For)
-                    {
-                        Mark(increment);
-                        if (capturedLoop)
-                        {
-                            var nextIteration = Call("__tsnet_frame_clone", "!tsnet.value", Environment());
-                            Line($"memref.store {nextIteration.Name}, {environmentSlot}[%zero_index] : memref<1x!tsnet.value>");
+                    bool emitted = false;
+                    if (protectedScope == null && function is not { right: not 0 } and not { internal_continuation: true } &&
+                        owner.integerLoops.TryGetValue(id, out var induction)) {
+                        var limit = N(induction.Limit);
+                        if (limit.kind == NodeKind.Number) {
+                            var bound = Integer((int)number(get_token(limit.token, C).text, C));
+                            EmitIntegerLoop(n, induction.Symbol, bound, check, body, increment, done, before);
+                            emitted = true;
+                        } else if (initialized.Contains(limit.symbol)) {
+                            EmitGuardedIntegerLoop(id, n, induction.Symbol, induction.Limit, done, increment, before);
                         }
-                        if (n.third != 0) Expression(n.third); Jump(check);
                     }
-                    Mark(check);
-                    int test = n.kind == NodeKind.For ? n.right : n.left;
-                    if (test == 0) Jump(body);
-                    else { var condition = Condition(test); Line($"cf.cond_br {condition.Name}, ^{body}, ^{done}"); terminated = true; }
+                    if (!emitted) {
+                        Jump(n.kind == NodeKind.Do ? body : check);
+                        Mark(body); Statement(n.kind == NodeKind.For ? n.fourth : n.right);
+                        if (!terminated) Jump(n.kind == NodeKind.For ? increment : check);
+                        // Continue may reach a block even if the body's last
+                        // statement exits, so use the pre-loop initialization state.
+                        initialized = new(before);
+                        if (n.kind == NodeKind.For)
+                        {
+                            Mark(increment);
+                            if (capturedLoop)
+                            {
+                                var nextIteration = Call("__tsnet_frame_clone", "!tsnet.value", Environment());
+                                Line($"memref.store {nextIteration.Name}, {environmentSlot}[%zero_index] : memref<1x!tsnet.value>");
+                            }
+                            if (n.third != 0) Expression(n.third); Jump(check);
+                        }
+                        Mark(check);
+                        int test = n.kind == NodeKind.For ? n.right : n.left;
+                        if (test == 0) Jump(body);
+                        else { var condition = Condition(test); Line($"cf.cond_br {condition.Name}, ^{body}, ^{done}"); terminated = true; }
+                    }
                     Mark(done); initialized = before; loops.Remove(id); breakEdges.Remove(id);
                     (environment, environmentSlot) = outerEnvironment; break;
                 }

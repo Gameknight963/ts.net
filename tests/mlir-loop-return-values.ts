@@ -68,6 +68,74 @@ function constants() {
 }
 console.log(constants());
 
+function integerLoopControl(): number {
+    let sum = 0;
+    outer: for (let i = 0; i < 9; i++) {
+        for (let j = 0; j < 3; j++) {
+            if (i === 2) continue outer;
+            if (i === 5) break outer;
+            if (j === 1) continue;
+            sum += i * 10 + j;
+        }
+    }
+    return sum;
+}
+function integerLoopExit(): number {
+    for (let i = 0; i < 2147483647; i++) {
+        if (i === 3) return i;
+    }
+    return -1;
+}
+function integerLoopFirst(): number {
+    for (let i = 0; i < 5; i++) return i;
+    return -1;
+}
+function integerLoopWrites(): number {
+    let sum = 0;
+    for (let i = 0; i < 7; i++) {
+        if (i === 0) [i] = [4];
+        sum += i;
+    }
+    for (let i = 0; i < 5; i++) {
+        if (i === 0) for (i of [3]) sum += i;
+        sum += i;
+    }
+    return sum;
+}
+function integerLoopFinally(): number {
+    for (let i = 0; i < 6; i++) {
+        try {if (i >= 0) continue;}
+        finally {if (i === 2) return i;}
+    }
+    return -1;
+}
+const integerSlots = [0, 0, 0];
+for (let i = 0; i < 3; i++) integerSlots[i] = (i & 1) + i;
+for (let i = 0; i < 0; i++) throw new Error('empty loop ran');
+console.log('integer loops', integerLoopControl(), integerLoopExit(), integerLoopFirst(),
+    integerLoopWrites(), integerLoopFinally(), integerSlots.join(','));
+function guardedIntegerLoop(input: number): number {
+    const limit = input;
+    let sum = 0;
+    for (let i = 0; i < limit; i++) sum += i + 1;
+    return sum;
+}
+const checkedIndices: number[] = [];
+function stopAtFour(index: number): void {
+    checkedIndices.push(index);
+    if (index === 4) throw new Error('limit');
+}
+function guardedOversizedLoop(input: number): void {
+    const limit = input;
+    for (let i = 0; i < limit; i++) stopAtFour(i);
+}
+console.log('guarded integer limits', guardedIntegerLoop(4.5), guardedIntegerLoop(NaN),
+    guardedIntegerLoop(-Infinity), guardedIntegerLoop(undefined as unknown as number));
+for (const input of [2147483648, Infinity]) {
+    try { guardedOversizedLoop(input); }
+    catch { console.log('oversized integer limit', checkedIndices.splice(0).join(',')); }
+}
+
 class MixedPoint {
     row = 0;
     adjusted = 0;

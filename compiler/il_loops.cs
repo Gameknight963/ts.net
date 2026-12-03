@@ -25,9 +25,33 @@ internal static partial class CompilerFunctions
     internal static int CountedLoopCounter(int entry, Compiler c, Vector<int> parents,
         Func<int, bool> hasNumericStorage, Func<int, bool> isWritten, bool allowLength, Func<int, bool> knownClosureRead = null)
     {
+        int counter = CountedLoopHeader(entry, c, hasNumericStorage, isWritten, allowLength, out int declaration);
+        if (counter == 0) return 0;
+        Node loop = get_node(entry, c);
+        for (int i = 1; i <= c.node_store.count(); i++)
+        {
+            Node n = get_node(i, c);
+            if (n.kind == NodeKind.Variable && n.symbol == counter && i != declaration) { return 0; }
+            if ((n.kind == NodeKind.Assign || n.kind == NodeKind.Update) && get_node(n.left, c).kind == NodeKind.Name &&
+                get_node(n.left, c).symbol == counter && i != loop.third) { return 0; }
+            if (n.kind == NodeKind.Name && n.symbol == counter)
+            {
+                int parent = i;
+                while (parent != 0 && parent != entry) { parent = parents.at(parent); }
+                if (parent == 0 || (scalar_owner(i, parents, c) != scalar_owner(declaration, parents, c) &&
+                    knownClosureRead?.Invoke(i) != true)) { return 0; }
+            }
+        }
+        return counter;
+    }
+
+    internal static int CountedLoopHeader(int entry, Compiler c, Func<int, bool> hasNumericStorage,
+        Func<int, bool> isWritten, bool allowLength, out int declaration)
+    {
+        declaration = 0;
         Node loop = get_node(entry, c);
         if (loop.kind != NodeKind.For || loop.left == 0 || loop.right == 0 || loop.third == 0) { return 0; }
-        int declaration = il_loop_binding(entry, c);
+        declaration = il_loop_binding(entry, c);
         if (declaration == 0) { return 0; }
         Node binding = get_node(declaration, c);
         if (binding.kind != NodeKind.Variable || binding.left == 0) { return 0; }
@@ -41,20 +65,6 @@ internal static partial class CompilerFunctions
         bool lengthBound = allowLength && bound.kind == NodeKind.Property && bound.fourth == 0 && is_text(bound.name, text_length, c) && get_node(bound.left, c).kind == NodeKind.Name;
         if (!lengthBound && bound.kind != NodeKind.Number && (bound.kind != NodeKind.Name || bound.symbol == binding.symbol ||
             get_type(bound.type, c).kind != TypeKind.Number || isWritten(bound.symbol))) { return 0; }
-        for (int i = 1; i <= c.node_store.count(); i++)
-        {
-            Node n = get_node(i, c);
-            if (n.kind == NodeKind.Variable && n.symbol == binding.symbol && i != declaration) { return 0; }
-            if ((n.kind == NodeKind.Assign || n.kind == NodeKind.Update) && get_node(n.left, c).kind == NodeKind.Name &&
-                get_node(n.left, c).symbol == binding.symbol && i != loop.third) { return 0; }
-            if (n.kind == NodeKind.Name && n.symbol == binding.symbol)
-            {
-                int parent = i;
-                while (parent != 0 && parent != entry) { parent = parents.at(parent); }
-                if (parent == 0 || (scalar_owner(i, parents, c) != scalar_owner(declaration, parents, c) &&
-                    knownClosureRead?.Invoke(i) != true)) { return 0; }
-            }
-        }
         return binding.symbol;
     }
     internal static void il_loop_code(int entry, int result, int counter, int bound, Compiler c, IlBackend b, bool initialize = true, int dynamicCounter = 0, int overflow = 0)
