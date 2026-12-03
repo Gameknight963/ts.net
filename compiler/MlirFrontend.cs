@@ -28,8 +28,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         foreach (var plan in FindPrivateClassArrays(compiler, null, symbol => Local(symbol) ||
             !captures.Captured.Contains(symbol) && captures.Bindings.TryGetValue(symbol, out var binding) &&
             binding.Storage.constant && get_type(binding.Storage.type, compiler).kind == TypeKind.Array)) {
-            int symbol = get_node(get_node(plan.Construction, compiler).left, compiler).symbol;
-            if (captures.Bindings.TryGetValue(symbol, out var target) && !target.IsVar && !target.IsParameter)
+            var construction = get_node(plan.Construction, compiler);
+            int symbol = construction.left == 0 ? 0 : get_node(construction.left, compiler).symbol;
+            if (construction.kind == NodeKind.Object ||
+                (captures.Bindings.TryGetValue(symbol, out var target) && !target.IsVar && !target.IsParameter))
                 packedArrays.Add(plan.Creation, plan);
         }
         numericCells.UnionWith(captures.Scopes.Values.SelectMany(s => s.Values)

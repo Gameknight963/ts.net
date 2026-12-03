@@ -30,6 +30,7 @@ internal sealed partial class MlirFrontend
             following = 0;
             if (!owner.packedArrays.TryGetValue(first, out var plan) || protectedScope != null) return false;
             Node construction = N(plan.Construction);
+            bool literalRecord = construction.kind == NodeKind.Object;
             Node condition = N(N(first).right);
             if (condition.right == 0) return false;
             var upper = N(condition.right);
@@ -46,7 +47,7 @@ internal sealed partial class MlirFrontend
                 segment.Add(id);
             }
             foreach (int loop in plan.Traversals.Keys.Append(first)) {
-                if (owner.captures.Scopes.ContainsKey(loop)) return false;
+                if (owner.captures.Scopes.ContainsKey(loop) || owner.captures.Scopes.ContainsKey(N(loop).fourth)) return false;
                 int initializer = N(il_loop_binding(loop, C)).left;
                 if (BitConverter.DoubleToInt64Bits(number(get_token(N(initializer).token, C).text, C)) != 0) return false;
             }
@@ -55,11 +56,13 @@ internal sealed partial class MlirFrontend
             var array = Read(N(plan.Declaration));
             var limit = NumericValue(Expression(condition.right), upper);
             var allowed = Call("__tsnet_can_pack_push", "i1", array, limit);
-            Line($"cf.cond_br {allowed.Name}, ^{classCheck}, ^{fallback}");
-            Mark(classCheck);
-            var target = Convert(Expression(construction.left), "!tsnet.value", construction);
-            var classAllowed = Call("__tsnet_can_pack_class", "i1", target);
-            Line($"cf.cond_br {classAllowed.Name}, ^{fast}, ^{fallback}");
+            Line($"cf.cond_br {allowed.Name}, ^{(literalRecord ? fast : classCheck)}, ^{fallback}");
+            if (!literalRecord) {
+                Mark(classCheck);
+                var target = Convert(Expression(construction.left), "!tsnet.value", construction);
+                var classAllowed = Call("__tsnet_can_pack_class", "i1", target);
+                Line($"cf.cond_br {classAllowed.Name}, ^{fast}, ^{fallback}");
+            }
             var before = new HashSet<int>(initialized);
             Mark(fast);
             var bound = count is int length ? Integer(length) : Call("__tsnet_packed_loop_limit", "i32", limit);
@@ -112,7 +115,8 @@ internal sealed partial class MlirFrontend
                         var (column, element) = columns[member];
                         packedReads.Add(entry, (column, index, element));
                     }
-                    Statement(N(id).fourth);
+                    int body = N(id).fourth;
+                    Statement(traversal.AliasValue == 0 ? body : N(N(body).children).next);
                     packedReads.Clear();
                 });
             }

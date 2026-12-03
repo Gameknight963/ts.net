@@ -157,3 +157,51 @@ function possiblyMissingField(count: number, input: number): number {
     return total;
 }
 console.log(possiblyMissingField(3, 2), possiblyMissingField(2, undefined as any), possiblyMissingField(NaN, 2));
+
+interface PackedToken { kind: string; width: number; raw: string }
+function packedTokens(count: number): number {
+    const tokens: PackedToken[] = [];
+    for (let i = 0; i < count; i++) tokens.push({ kind: i & 1 ? "even" : "odd", width: i, raw: "source" });
+    let total = 0;
+    for (let i = 0; i < tokens.length; i++) {
+        const token = tokens[i];
+        total += token.kind.length + token.width + token.raw.length;
+    }
+    return total;
+}
+console.log(packedTokens(4), packedTokens(2.5), packedTokens(0));
+let recordReads = 0;
+try {
+    Object.defineProperty(Array.prototype, "push", { configurable: true, get() { recordReads++; return push; } });
+    console.log(packedTokens(4), recordReads);
+} finally {
+    Object.defineProperty(Array.prototype, "push", { configurable: true, writable: true, value: push });
+}
+let retainedToken: PackedToken | undefined;
+function exposedTokens(): number {
+    const tokens: PackedToken[] = [];
+    for (let i = 0; i < 4; i++) tokens.push({ kind: "retained", width: i, raw: "original" });
+    let total = 0;
+    for (let i = 0; i < tokens.length; i++) {
+        const token = tokens[i];
+        retainedToken = token;
+        total += token.width;
+    }
+    return total;
+}
+function currentToken(): PackedToken | undefined { return retainedToken; }
+console.log(exposedTokens(), currentToken()?.raw, currentToken()?.width);
+
+function possiblyMissingToken(input: string): number {
+    const tokens: PackedToken[] = [];
+    for (let i = 0; i < 4; i++) tokens.push({ kind: input, width: i, raw: "source" });
+    let total = 0;
+    for (let i = 0; i < tokens.length; i++) {
+        const token = tokens[i];
+        total += token.kind.length;
+    }
+    return total;
+}
+console.log(possiblyMissingToken("word"));
+try { possiblyMissingToken(undefined as any); }
+catch (error) { console.log(error instanceof TypeError); }

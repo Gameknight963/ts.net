@@ -126,26 +126,38 @@ internal static partial class CompilerFunctions
             if (call.kind != NodeKind.Call || call.children == 0 || method.kind != NodeKind.Property ||
                 method.fourth != 0 || !is_text(method.name, text_push, c)) continue;
             Node receiver = get_node(method.left, c), construction = get_node(call.children, c);
-            if (receiver.kind != NodeKind.Name || receiver.symbol != variable.symbol ||
-                construction.kind != NodeKind.Construct || construction.next != 0 ||
-                construction.type != get_type(variable.type, c).element ||
-                !(b != null ? il_numeric_class_eligible(construction.type, c, b) : ClassFieldPlan.For(c).Eligible.Contains(construction.type))) continue;
-            int definition = KnownClassDefinition(call.children, definitions, declarations, parameters, c, IsWritten, false);
-            if (definition == 0) continue;
-            var initializers = ScalarClassInitializers(call.children, definition, c, true, out int count);
-            if (initializers == null) continue;
-            List<(int Argument, int Type, int Symbol)> arguments;
-            List<(int Name, int Value)> assignments;
-            var owned = initializers.Select(value => value.Name).ToList();
-            int constructor = get_node(definition, c).right;
-            if (b != null) {
-                if (!scalar_constructor(call.children, constructor, owned, count, c, b, allowEmptyConstructor: true)) continue;
-                b.scalar_constructor_arguments.TryGetValue(call.children, out arguments);
-                b.scalar_constructor_assignments.TryGetValue(call.children, out assignments);
+            if (receiver.kind != NodeKind.Name || receiver.symbol != variable.symbol || construction.next != 0) continue;
+            bool literalRecord = b == null && construction.kind == NodeKind.Object;
+            int elementType = get_type(variable.type, c).element;
+            List<(int Argument, int Type, int Symbol)> arguments = null;
+            List<(int Name, int Value)> initializers = null;
+            Dictionary<int, int> finalValues = [];
+            List<int> members;
+            if (literalRecord) {
+                if (!TryLiteralRecord(construction, elementType, c, out members, finalValues)) continue;
             } else {
-                if (!TryPlanScalarConstructor(call.children, constructor, owned, count, c, null, true, 0, out var proof)) continue;
-                arguments = proof?.Arguments;
-                assignments = proof?.Assignments;
+                if (construction.kind != NodeKind.Construct || construction.type != elementType ||
+                    !(b != null ? il_numeric_class_eligible(elementType, c, b) : ClassFieldPlan.For(c).Eligible.Contains(elementType))) continue;
+                int definition = KnownClassDefinition(call.children, definitions, declarations, parameters, c, IsWritten, false);
+                if (definition == 0) continue;
+                initializers = ScalarClassInitializers(call.children, definition, c, true, out int count);
+                if (initializers == null) continue;
+                List<(int Name, int Value)> assignments;
+                var owned = initializers.Select(value => value.Name).ToList();
+                int constructor = get_node(definition, c).right;
+                if (b != null) {
+                    if (!scalar_constructor(call.children, constructor, owned, count, c, b, allowEmptyConstructor: true)) continue;
+                    b.scalar_constructor_arguments.TryGetValue(call.children, out arguments);
+                    b.scalar_constructor_assignments.TryGetValue(call.children, out assignments);
+                } else {
+                    if (!TryPlanScalarConstructor(call.children, constructor, owned, count, c, null, true, 0, out var proof)) continue;
+                    arguments = proof?.Arguments;
+                    assignments = proof?.Assignments;
+                }
+                foreach (var (name, value) in initializers) finalValues.Add(field(elementType, name, c), value);
+                if (assignments != null)
+                    foreach (var (name, value) in assignments) finalValues[field(elementType, name, c)] = value;
+                members = ClassFieldPlan.For(c).Members[elementType];
             }
             // Definedness follows actual values, never just a TypeScript annotation.
             bool Defined(int entry, HashSet<int> names, ref int remaining) {
@@ -154,13 +166,26 @@ internal static partial class CompilerFunctions
                 TypeKind kind = get_type(n.type, c).kind;
                 if (scalar_class_literal(entry, kind, c)) return true;
                 if (n.kind == NodeKind.Name) return names.Contains(n.symbol);
+                if (literalRecord && n.kind == NodeKind.Conditional && n.left != 0 && n.right != 0 && n.third != 0 &&
+                    kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String && n.fourth == 0 && n.children == 0) {
+                    TypeKind testKind = get_type(get_node(n.left, c).type, c).kind;
+                    return testKind is TypeKind.Number or TypeKind.Boolean &&
+                        get_type(get_node(n.right, c).type, c).kind == kind && get_type(get_node(n.third, c).type, c).kind == kind &&
+                        Defined(n.left, names, ref remaining) && Defined(n.right, names, ref remaining) && Defined(n.third, names, ref remaining);
+                }
                 if (kind != TypeKind.Number || n.kind is not (NodeKind.Binary or NodeKind.Unary)) return false;
+                if (literalRecord && (n.left == 0 || n.third != 0 || n.fourth != 0 || n.children != 0 ||
+                    get_type(get_node(n.left, c).type, c).kind != TypeKind.Number || (n.kind == NodeKind.Unary ? n.right != 0 :
+                    n.right == 0 || get_type(get_node(n.right, c).type, c).kind != TypeKind.Number))) return false;
                 int op = get_token(n.token, c).text;
                 bool sign = is_text(op, text_plus, c) || is_text(op, text_minus, c);
+                bool bitwise = literalRecord && n.kind == NodeKind.Binary &&
+                    (is_text(op, "&", c) || is_text(op, "|", c) || is_text(op, "^", c) ||
+                     is_text(op, "<<", c) || is_text(op, ">>", c) || is_text(op, ">>>", c));
                 return Defined(n.left, names, ref remaining) && (n.kind == NodeKind.Unary ? sign :
-                    (sign || is_text(op, text_star, c) || is_text(op, text_slash, c)) && Defined(n.right, names, ref remaining));
+                    (sign || bitwise || is_text(op, text_star, c) || is_text(op, text_slash, c)) && Defined(n.right, names, ref remaining));
             }
-            var parameterNames = new HashSet<int>();
+            var parameterNames = literalRecord ? new HashSet<int> { counter } : new HashSet<int>();
             if (arguments != null) {
                 foreach (var argument in arguments) {
                     int remaining = 32;
@@ -169,10 +194,6 @@ internal static partial class CompilerFunctions
                 }
             }
             if (!valid) continue;
-            var finalValues = initializers.ToDictionary(value => field(construction.type, value.Name, c), value => value.Value);
-            if (assignments != null)
-                foreach (var assignment in assignments) finalValues[field(construction.type, assignment.Name, c)] = assignment.Value;
-            var members = ClassFieldPlan.For(c).Members[construction.type];
             foreach (int member in members) {
                 int remaining = 32;
                 if (!finalValues.TryGetValue(member, out int value) || !Defined(value, parameterNames, ref remaining)) {valid = false; break;}
@@ -182,19 +203,35 @@ internal static partial class CompilerFunctions
             var allowedNames = new HashSet<int> { method.left };
             foreach (int readLoop in uses.Where(use => use != creation)) {
                 bool planned = b != null ? il_analyze_record_array_loop(readLoop, c, b, out var read) :
-                    AnalyzeRecordArrayLoop(readLoop, c, Counter(readLoop, true), Local, null, out read);
+                    AnalyzeRecordArrayLoop(readLoop, c, Counter(readLoop, true), Local, null, out read, literalRecord);
                 if (!planned || read.Source != variable.symbol ||
-                    read.Owner != construction.type || read.AliasValue != 0 || read.MethodGuard != null ||
+                    read.Owner != elementType || !literalRecord && read.AliasValue != 0 || read.MethodGuard != null ||
                     read.WriteReceiver != 0) {valid = false; break;}
                 traversals.Add(readLoop, read);
                 Node condition = get_node(get_node(readLoop, c).right, c);
                 allowedNames.Add(get_node(condition.right, c).left);
+                int alias = 0;
+                var aliasReads = new HashSet<int>();
+                if (read.AliasValue != 0) {
+                    var index = get_node(read.AliasValue, c);
+                    if (index.kind != NodeKind.Index) { valid = false; break; }
+                    var traversalBody = get_node(get_node(readLoop, c).fourth, c);
+                    if (traversalBody.kind != NodeKind.Block || traversalBody.children == 0) { valid = false; break; }
+                    var declarationNode = get_node(traversalBody.children, c);
+                    alias = declarationNode.symbol;
+                    if (!declarationNode.constant || alias == 0 || declarations.at(alias) != 1 || IsWritten(alias)) { valid = false; break; }
+                    allowedNames.Add(index.left);
+                }
                 foreach (var item in read.Reads) {
                     Node property = get_node(item.Entry, c), index = get_node(property.left, c);
-                    // Assertions and aliases retain the original representation initially.
+                    if (alias != 0 && index.kind == NodeKind.Name && index.symbol == alias) {
+                        aliasReads.Add(property.left);
+                        continue;
+                    }
                     if (index.kind != NodeKind.Index) {valid = false; break;}
                     allowedNames.Add(index.left);
                 }
+                if (alias != 0 && (!references.TryGetValue(alias, out var aliasUses) || !aliasReads.SetEquals(aliasUses))) valid = false;
             }
             if (!valid) continue;
             if (!allowedNames.SetEquals(names)) continue;
@@ -203,6 +240,29 @@ internal static partial class CompilerFunctions
                 FinalValues = finalValues, Arguments = arguments ?? []
             };
         }
+    }
+
+    static bool TryLiteralRecord(Node literal, int type, Compiler c, out List<int> members, Dictionary<int, int> values)
+    {
+        members = [];
+        if (literal.constant || literal.left != 0 || literal.third != 0 || literal.fourth != 0 ||
+            !is_text(get_token(literal.token, c).text, "{", c)) return false;
+        for (int id = literal.children; id != 0; id = get_node(id, c).next) {
+            var property = get_node(id, c);
+            if (property.kind != NodeKind.Property || property.constant || property.name == 0 || property.left == 0 ||
+                property.right != 0 || property.third != 0 || property.fourth != 0 || property.children != 0 ||
+                is_text(property.name, "__proto__", c) || members.Count == 8) return false;
+            int member = field(type, property.name, c);
+            if (member == 0) return false;
+            var shape = get_field(member, c);
+            TypeKind kind = get_type(shape.type, c).kind;
+            if (shape.optional || kind is not (TypeKind.Number or TypeKind.Boolean or TypeKind.String) ||
+                get_type(get_node(property.left, c).type, c).kind != kind || !values.TryAdd(member, property.left)) return false;
+            members.Add(member);
+        }
+        for (int member = get_type(type, c).fields; member != 0; member = get_field(member, c).next)
+            if (!values.ContainsKey(member)) return false;
+        return members.Count != 0;
     }
 
     internal static void il_private_class_array_initialize(int entry, Compiler c, IlBackend b)

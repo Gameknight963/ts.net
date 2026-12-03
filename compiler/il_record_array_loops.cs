@@ -160,7 +160,7 @@ internal static partial class CompilerFunctions
     // Packed reads only need source layout facts. The direct backend can also
     // supply its emitted layout to recognize method calls and field writes.
     internal static bool AnalyzeRecordArrayLoop(int entry, Compiler c, int counter,
-        Func<int, bool> isLocal, IlBackend b, out RecordArrayLoopPlan plan)
+        Func<int, bool> isLocal, IlBackend b, out RecordArrayLoopPlan plan, bool literalRecord = false)
     {
         plan = null;
         Node loop = get_node(entry, c);
@@ -178,10 +178,10 @@ internal static partial class CompilerFunctions
         int alias = 0, aliasValue = 0;
         Node expression = get_node(statement, c);
         if (expression.kind == NodeKind.Variable) {
-            if (b == null) return false;
+            if (b == null && !literalRecord) return false;
             if (expression.symbol == 0 || expression.left == 0 || expression.right != 0 || expression.third != 0 ||
                 expression.children != 0 || expression.next == 0 || expression.symbol == source.symbol ||
-                expression.symbol == counter || !isLocal(expression.symbol) ||
+                expression.symbol == counter || (!literalRecord && !isLocal(expression.symbol)) ||
                 expression.type != get_node(expression.left, c).type) return false;
             alias = expression.symbol; aliasValue = expression.left;
             expression = get_node(expression.next, c);
@@ -260,9 +260,11 @@ internal static partial class CompilerFunctions
                 if (get_type(shape, c).kind != TypeKind.Shape || b != null && b.classes.at(shape) == 0 || member == 0 ||
                     get_field(member, c).optional || (owner != 0 && owner != shape)) return false;
                 if (b == null) {
-                    var fields = ClassFieldPlan.For(c);
-                    if (!fields.Eligible.Contains(shape) || !fields.Members[shape].Contains(member) ||
-                        get_type(get_field(member, c).type, c).kind != kind) return false;
+                    if (get_type(get_field(member, c).type, c).kind != kind) return false;
+                    if (!literalRecord) {
+                        var fields = ClassFieldPlan.For(c);
+                        if (!fields.Eligible.Contains(shape) || !fields.Members[shape].Contains(member)) return false;
+                    }
                 } else if (il_numeric_class_eligible(shape, c, b)) {
                     if (!b.numeric_class_members[shape].Contains(member) || get_type(get_field(member, c).type, c).kind != kind) return false;
                 }
