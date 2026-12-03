@@ -68,8 +68,11 @@ public static partial class Js
         internal double? ReadNumberIndex(double index)
         {
             if (!Valid(index)) return null;
-            if (numberKind == TypedArrayNumberKind.None) return Cast<double?>(Read((int)index), "checked conversion failed");
-            return ReadTypedArrayNumber(Buffer.Bytes.AsSpan(Offset + (int)index * Size, Size), numberKind);
+            int position = (int)index;
+            if (numberKind == TypedArrayNumberKind.Uint8) return Buffer.Bytes[Offset + position];
+            if (numberKind == TypedArrayNumberKind.Int8) return unchecked((sbyte)Buffer.Bytes[Offset + position]);
+            if (numberKind == TypedArrayNumberKind.None) return Cast<double?>(Read(position), "checked conversion failed");
+            return ReadTypedArrayNumber(Buffer.Bytes.AsSpan(Offset + position * Size, Size), numberKind);
         }
         internal object ReadIndex(double index) => Valid(index) ? Read((int)index) : Undefined;
         // Conversion can resize the buffer. Preserve the integer index and let

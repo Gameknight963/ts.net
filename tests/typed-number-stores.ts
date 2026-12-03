@@ -1,4 +1,18 @@
 export {};
+function readByte(target: ArrayLike<number>, key: number): number { return target[key]; }
+const byteBuffer = new ArrayBuffer(4, { maxByteLength: 8 });
+const bytes = new Uint8Array(byteBuffer, 1);
+const signedBytes = new Int8Array(byteBuffer, 1);
+bytes[0] = 255;
+for (const key of [-0, 0.5, -1, NaN, Infinity, 4294967296])
+    console.log(readByte(bytes, key), readByte(signedBytes, key));
+byteBuffer.resize(1);
+console.log(readByte(bytes, 0));
+byteBuffer.resize(4);
+bytes[1] = 200;
+console.log(readByte(bytes, 1), readByte(signedBytes, 1));
+byteBuffer.transfer();
+console.log(readByte(bytes, 1));
 function write(view: any, index: number, value: number): void { view[index] = value; }
 function writeKey(view: any, key: any, value: number): void { view[key] = value; }
 const constructors: any[] = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array];
