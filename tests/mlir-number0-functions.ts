@@ -68,3 +68,23 @@ console.log("bound construction", new boundConstructor() instanceof Constructor,
 const spreadValues: any = { *[Symbol.iterator]() { events.push("spread"); yield "ignored"; } };
 console.log("spread", flexible(...spreadValues), events.join(","));
 Promise.resolve(20).then((): number => 21).then(value => console.log("promise", value));
+
+const sumCallbacks: (() => number)[] = [];
+function fixedNumber(value: number) { return () => value; }
+function sumFixedCallbacks(): number {
+    let sum = -0;
+    for (let index = 0; index < sumCallbacks.length; index++) sum += sumCallbacks[index]();
+    return sum;
+}
+console.log("empty sum", Object.is(sumFixedCallbacks(), -0));
+sumCallbacks.push(fixedNumber(-0), fixedNumber(-0));
+console.log("negative zero sum", Object.is(sumFixedCallbacks(), -0));
+sumCallbacks.push(fixedNumber(Infinity), fixedNumber(-Infinity));
+console.log("invalid sum", Number.isNaN(sumFixedCallbacks()));
+let mixedCalls = 0;
+sumCallbacks.splice(2, 2, fixedNumber(2), () => {
+    mixedCalls++;
+    sumCallbacks.push(fixedNumber(7));
+    return 3;
+});
+console.log("mixed callback sum", sumFixedCallbacks(), mixedCalls);

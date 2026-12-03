@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 
 public sealed partial class TaggedArray
 {
@@ -40,16 +41,22 @@ public static partial class Js
             }
         }
         if (array.ClassElementStorage() is not { } storage) return null;
-        if (invoke) {
-            foreach (object value in storage.AsSpan(0, count)) {
-                if (value is not MlirFixedNumberCallable callable) return null;
-                sum += callable.Number;
-            }
-        } else {
-            foreach (object value in storage.AsSpan(0, count)) {
-                if (value is not double number) return null;
-                sum += number;
-            }
+        if (invoke) return SumFixedNumberCallbacks(storage.AsSpan(0, count), initial);
+        foreach (object value in storage.AsSpan(0, count)) {
+            if (value is not double number) return null;
+            sum += number;
+        }
+        return sum;
+    }
+
+    // Keep the callable accumulator in its own loop, separate from the
+    // packed and boxed numeric scans.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static double? SumFixedNumberCallbacks(ReadOnlySpan<object> storage, double sum)
+    {
+        foreach (object value in storage) {
+            if (value is not MlirFixedNumberCallable callable) return null;
+            sum += callable.Number;
         }
         return sum;
     }
