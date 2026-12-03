@@ -95,6 +95,13 @@ try {
             if(-not $numericIr.Contains('number1_callee = @') -or -not $numericIr.Contains('func.call @__tsnet_construct_number1(')) {
                 throw 'Expected numeric function and constructor entries'
             }
+            dotnet tests/mlir-bridge/bin/Release/net10.0/MlirBridge.Tests.dll --optimize "$directory/input.mlir" "$directory/optimized.mlir"
+            if($LASTEXITCODE){throw 'Failed to inspect numeric calls'}
+            $optimized=[IO.File]::ReadAllText("$directory/optimized.mlir")
+            $local=[regex]::Match($optimized,'(?ms)^  func.func @callLocalNumeric_f\d+\(.*?^  \}').Value
+            if($local -notmatch 'call @increment_f\d+_number1_adapter' -or $local -notmatch '"tsnet.invoke_number1"'){
+                throw 'Expected direct calls only for receiver-independent numeric functions'
+            }
         }
         if($fixture -eq 'mlir-number0-functions') {
             $numericIr=[IO.File]::ReadAllText("$directory/input.mlir")

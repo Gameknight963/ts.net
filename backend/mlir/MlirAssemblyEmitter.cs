@@ -140,7 +140,7 @@ internal static partial class MlirAssemblyEmitter
         var classStorage = new ClassStorageEmitter(plan, program, jsRuntime, text);
         var objectStorage = new ObjectStorageEmitter(plan, program, jsRuntime);
         int indexGetInt32 = 0, indexSetInt32 = 0;
-        int recordNumberRead = 0, recordNumberProbe = 0;
+        int recordNumberRead = 0, recordNumberProbe = 0, invokeNumber1 = 0;
         foreach (var f in functions)
         {
             if (string.IsNullOrEmpty(f.Name) || f.Name.IndexOf('\0') >= 0) throw Unsupported("Invalid function name");
@@ -453,6 +453,17 @@ internal static partial class MlirAssemblyEmitter
                             Expect(op.Results[0].Id, new(op.Name switch { "tsnet.string_equal" => Kind.Boolean, "tsnet.string_compare" => Kind.Int32, _ => Kind.Double }));
                             Ins(op.Name == "tsnet.string_length" ? 0x6f : 0x28, StringQueryMethod(op.Name));
                             if (op.Name == "tsnet.string_length") Ins(0x6c);
+                            break;
+                        case "tsnet.invoke_number1":
+                            Arity(2, 1);
+                            Expect(op.Operands[0], new(Kind.Value));
+                            Expect(op.Operands[1], new(Kind.Number));
+                            Expect(op.Results[0].Id, new(Kind.Number));
+                            if (invokeNumber1 == 0)
+                                invokeNumber1 = plan.Method(6, jsRuntime, "MlirInvokeNumber1", -10, [-5, -10]);
+                            Load(op.Operands[0]);
+                            Load(op.Operands[1]);
+                            Ins(0x28, invokeNumber1);
                             break;
                         case "tsnet.record_number_read": case "tsnet.record_number_probe":
                             Arity(2, 1);

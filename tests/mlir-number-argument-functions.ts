@@ -98,3 +98,15 @@ console.log(typedHolder.method(typedArgument()), typedOrder.join(','));
 function numericTarget(value: number): number { return new.target ? value + 100 : value; }
 const numericTargetCallback = numericTarget;
 console.log(numericTargetCallback(9), new (numericTarget as any)(10) instanceof numericTarget);
+
+function callLocalNumeric(base: number): number {
+    const increment = (value: number): number => base + value;
+    const alias = increment;
+    const defaulted = (value: number = 4): number => base + value;
+    const receiverAware = function(this: any, value: number): number {
+        return this === undefined ? value + 10 : value;
+    };
+    console.log(alias === increment, alias(3), receiverAware(2), receiverAware.call({}, 2));
+    return defaulted(undefined as any);
+}
+console.log(callLocalNumeric(7));

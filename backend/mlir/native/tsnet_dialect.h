@@ -106,6 +106,16 @@ public:
     }
     mlir::LogicalResult verify();
 };
+class InvokeNumber1Op : public mlir::Op<InvokeNumber1Op, mlir::OpTrait::NOperands<2>::Impl,
+    mlir::OpTrait::OneResult, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(InvokeNumber1Op)
+    static llvm::StringRef getOperationName() { return "tsnet.invoke_number1"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    static void getCanonicalizationPatterns(mlir::RewritePatternSet &, mlir::MLIRContext *);
+    mlir::LogicalResult verify();
+};
 class ValueType : public mlir::Type::TypeBase<ValueType, mlir::Type,
     mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
 public:

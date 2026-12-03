@@ -227,7 +227,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_function1(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_function_number1(%target: !tsnet.value, %argument: !tsnet.number) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_method_number1(%target: !tsnet.value, %receiver: !tsnet.value, %argument: !tsnet.number) -> !tsnet.value");
-        module.AppendLine("  func.func private @__tsnet_function_number_result1(%target: !tsnet.value, %argument: !tsnet.number) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_method_number_result1(%target: !tsnet.value, %receiver: !tsnet.value, %argument: !tsnet.number) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_construct0(%target: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_argument(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
@@ -521,7 +520,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_function1"] = new("Tsnet.Runtime", "", "Js", "CallFunctionArgument"),
             ["__tsnet_function_number1"] = new("Tsnet.Runtime", "", "Js", "MlirCallFunctionNumber1"),
             ["__tsnet_method_number1"] = new("Tsnet.Runtime", "", "Js", "MlirCallMethodNumber1"),
-            ["__tsnet_function_number_result1"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeNumber1"),
             ["__tsnet_method_number_result1"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeMethodNumber1"),
             ["__tsnet_construct0"] = new("Tsnet.Runtime", "", "Js", "Construct0"),
             ["__tsnet_construct_argument"] = new("Tsnet.Runtime", "", "Js", "ConstructArgument"),
@@ -1007,10 +1005,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 var argument = Expression(arguments);
                 if (argument.Type == "f64" && argument.Addition == null)
                 {
-                    if (numberResult)
+                    if (numberResult) {
+                        var packedNumber = Pack(argument);
                         return Unpack(receiver is {} bound
-                            ? Call("__tsnet_method_number_result1", "!tsnet.number", target, bound, Pack(argument))
-                            : Call("__tsnet_function_number_result1", "!tsnet.number", target, Pack(argument)));
+                            ? Call("__tsnet_method_number_result1", "!tsnet.number", target, bound, packedNumber)
+                            : Instruction($"\"tsnet.invoke_number1\"({target.Name}, {packedNumber.Name}) : " +
+                                "(!tsnet.value, !tsnet.number) -> !tsnet.number", "!tsnet.number"));
+                    }
                     return receiver is {} numericReceiver
                         ? Call("__tsnet_method_number1", "!tsnet.value", target, numericReceiver, Pack(argument))
                         : Call("__tsnet_function_number1", "!tsnet.value", target, Pack(argument));

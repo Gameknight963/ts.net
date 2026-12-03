@@ -14,7 +14,7 @@ namespace {
 struct Inliner : mlir::DialectInlinerInterface {
     using DialectInlinerInterface::DialectInlinerInterface;
     bool isLegalToInline(mlir::Operation *op, mlir::Region *, bool, mlir::IRMapping &) const override {
-        return mlir::isa<MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
+        return mlir::isa<MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
             NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
             BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>(op);
     }
@@ -25,7 +25,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     // Promotion creates ub.poison even when the input has no UB operations.
     context->getOrLoadDialect<mlir::ub::UBDialect>();
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType>();
-    addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
+    addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
         NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
         BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>();
     addInterfaces<Inliner>();
@@ -162,6 +162,39 @@ mlir::LogicalResult KnownClosureEnvironmentOp::verify() {
         return mlir::success();
     return emitOpError("requires a supported closure adapter signature");
 }
+mlir::LogicalResult InvokeNumber1Op::verify() {
+    auto *op = getOperation();
+    if (!op->getAttrs().empty() || !mlir::isa<ValueType>(op->getOperand(0).getType()) ||
+        !mlir::isa<NumberType>(op->getOperand(1).getType()) || !mlir::isa<NumberType>(op->getResult(0).getType()))
+        return emitOpError("requires a callable value and numeric argument and result");
+    return mlir::success();
+}
+
+struct DirectNumericInvoke : mlir::OpRewritePattern<InvokeNumber1Op> {
+    using OpRewritePattern::OpRewritePattern;
+    mlir::LogicalResult matchAndRewrite(InvokeNumber1Op invoke, mlir::PatternRewriter &rewriter) const override {
+        auto wrapper = invoke->getOperand(0).getDefiningOp<MakeFunctionOp>();
+        if (!wrapper) return mlir::failure();
+        auto symbol = wrapper->getAttrOfType<mlir::FlatSymbolRefAttr>("number1_callee");
+        if (!symbol) return mlir::failure();
+        auto adapter = mlir::SymbolTable::lookupNearestSymbolFrom<mlir::func::FuncOp>(wrapper, symbol);
+        if (!adapter || adapter.isExternal() || adapter.getNumArguments() != 3 || adapter.getNumResults() != 1 ||
+            adapter.getResultTypes()[0] != invoke->getResult(0).getType() || !adapter.getArgument(1).use_empty() ||
+            adapter != mlir::SymbolTable::lookupNearestSymbolFrom<mlir::func::FuncOp>(invoke, symbol))
+            return mlir::failure();
+        mlir::Value environment = wrapper->getOperand(0);
+        // The adapter ignores its receiver, even if the source function object
+        // later acquires a method home. Keep its original captured environment.
+        rewriter.replaceOpWithNewOp<mlir::func::CallOp>(invoke, adapter,
+            mlir::ValueRange{environment, environment, invoke->getOperand(1)});
+        return mlir::success();
+    }
+};
+
+void InvokeNumber1Op::getCanonicalizationPatterns(mlir::RewritePatternSet &patterns, mlir::MLIRContext *context) {
+    patterns.add<DirectNumericInvoke>(context);
+}
+
 mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     llvm::StringRef tag;
     if (mlir::failed(parser.parseKeyword(&tag))) return {};
