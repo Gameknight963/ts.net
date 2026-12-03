@@ -161,6 +161,12 @@ sealed partial class OwnProperties : ObjectPropertyState
         key1 = "done"; value1 = iteratorDone;
         inlineCount = version = 2;
     }
+    internal static OwnProperties RegExpResult(object index, string input, object groups) => new() {
+        key0 = "index", value0 = index,
+        key1 = "input", value1 = input,
+        key2 = "groups", value2 = groups,
+        inlineCount = 3, version = 3
+    };
     public OwnProperties(OwnProperties source)
     {
         key0=source.key0;key1=source.key1;key2=source.key2;key3=source.key3;

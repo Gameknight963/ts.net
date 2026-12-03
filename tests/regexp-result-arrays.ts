@@ -5,6 +5,8 @@ const first = regex.exec('xa')!;
 console.log('capture', first.length, first[0], first[1], first[2] === undefined,
     Object.hasOwn(first, '2'), first.index, first.input, first.groups!.first, regex.lastIndex);
 console.log('keys', Object.keys(first).join(','));
+console.log('index descriptor', JSON.stringify(Object.getOwnPropertyDescriptor(first, 'index')),
+    Object.getPrototypeOf(first.groups!) === null);
 console.log('descriptor', JSON.stringify(Object.getOwnPropertyDescriptor(first, '2')));
 console.log('indices', JSON.stringify(first.indices), first.indices!.groups!.first === first.indices![1],
     Object.hasOwn(first.indices!, '2'), first.indices![2] === undefined);
@@ -30,7 +32,18 @@ sticky.lastIndex = 3;
 console.log('sticky fail', sticky.exec('xa') === null, sticky.lastIndex);
 let writes = 0;
 let inheritedResult: RegExpExecArray | null = null;
-Object.defineProperty(Array.prototype, '0', {set(_value: unknown) {writes++;}, configurable: true});
+const inherited = {set(_value: unknown) {writes++;}, configurable: true};
+Object.defineProperty(Array.prototype, '0', inherited);
+Object.defineProperty(Array.prototype, 'index', inherited);
+Object.defineProperty(Array.prototype, 'input', inherited);
+Object.defineProperty(Array.prototype, 'groups', inherited);
 try { inheritedResult = /a/.exec('a'); }
-finally { delete (Array.prototype as any)[0]; }
+finally {
+    delete (Array.prototype as any)[0];
+    delete (Array.prototype as any).index;
+    delete (Array.prototype as any).input;
+    delete (Array.prototype as any).groups;
+}
 console.log('own creation', writes, inheritedResult![0], Object.hasOwn(inheritedResult!, '0'));
+const unicode = /(?<letter>𐐀)/dui.exec('x𐐨')!;
+console.log('unicode', unicode.groups!.letter, JSON.stringify(unicode.indices![1]));

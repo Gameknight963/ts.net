@@ -3,6 +3,12 @@ using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
 
+public abstract partial class TsObject
+{
+    internal static JsArray CreateRegExpResult(object[] captures, object index, string input, object groups) =>
+        new JsArray(captures) { extra = OwnProperties.RegExpResult(index, input, groups) };
+}
+
 internal sealed class JsRegExp(string pattern, string flags, Regex engine, string[] namedGroups) : JsDescriptorObject
 {
     internal string Pattern = pattern, Flags = flags;
@@ -274,6 +280,11 @@ public static partial class Js
     internal static object RegExpMatch(JsRegExp regex, object input, bool test)
     {
         string text = StringValue(input);
+        var result = RunRegExpMatch(regex, text, test);
+        return test || result == null ? result : MaterializeRegExpMatch(regex, text, (Match)result);
+    }
+    static object RunRegExpMatch(JsRegExp regex, string text, bool test)
+    {
         string matchingText = RegExpInput(regex, text);
         bool global = regex.Flags.Contains('g'), sticky = regex.Flags.Contains('y');
         double position = Number(regex.LastIndex);
@@ -290,29 +301,56 @@ public static partial class Js
             regex.LastIndex = (double)(matches.Current.Index + matches.Current.Length); return BoxBoolean(true);
         }
         Match match = regex.Engine.Match(matchingText, (int)position);
-        if (!match.Success || sticky && match.Index != position) { if (global || sticky) regex.LastIndex = 0d; return test ? BoxBoolean(false) : null; }
+        if (!match.Success || sticky && match.Index != position) { if (global || sticky) regex.LastIndex = 0d; return null; }
         if (global || sticky) regex.LastIndex = (double)(match.Index + match.Length);
-        if (test) return BoxBoolean(true);
-        var captures = new object[match.Groups.Count];
-        int captureIndex = 0;
-        foreach (Group group in match.Groups)
-            captures[captureIndex++] = group.Success ? RegExpCaptureText(text, group) : Undefined;
-        var result = new JsArray(captures);
-        result.DefineOwn("index", (double)match.Index); result.DefineOwn("input", text); result.DefineOwn("groups", RegExpNamedGroups(regex, match, text: text));
-        if (regex.Flags.Contains('d'))
-        {
-            var captureIndices = new object[captures.Length];
-            captureIndex = 0;
-            foreach (Group group in match.Groups)
-                captureIndices[captureIndex++] = group.Success
-                    ? new JsArray(new object[] { (double)group.Index, (double)(group.Index + group.Length) })
+        return match;
+    }
+    static JsArray MaterializeRegExpMatch(JsRegExp regex, string text, Match match)
+    {
+        var groups = match.Groups;
+        var captures = new object[groups.Count];
+        var captureIndices = regex.Flags.Contains('d') ? new object[captures.Length] : null;
+        for (int i = 0; i < captures.Length; i++) {
+            var group = groups[i];
+            captures[i] = group.Success ? RegExpCaptureText(text, group) : Undefined;
+            if (captureIndices != null)
+                captureIndices[i] = group.Success
+                    ? new JsArray(new object[] { BoxInteger(group.Index), BoxInteger(group.Index + group.Length) })
                     : Undefined;
+        }
+        var result = TsObject.CreateRegExpResult(captures, BoxInteger(match.Index), text, RegExpNamedGroups(regex, match, text: text));
+        if (captureIndices != null) {
             var indices = new JsArray(captureIndices);
             indices.DefineOwn("groups", RegExpNamedGroups(regex, match, indices));
             result.DefineOwn("indices", indices);
         }
         return result;
     }
+    public static object MlirRegExpMatchView(object target, object receiver, object input, int highestCapture)
+    {
+        if (!ReferenceEquals(target, RegExpMethods.Exec) || receiver is not JsRegExp regex ||
+            input is not string text || regex.LastIndex is not double || regex.FoldInput)
+            return CallMethodArgument(target, receiver, input);
+        var match = (Match)RunRegExpMatch(regex, text, test: false);
+        // Missing own indices can invoke prototype getters. Materialize the
+        // original result once rather than asking the engine to match again.
+        return match == null || highestCapture == 0 || highestCapture < match.Groups.Count
+            ? match : MaterializeRegExpMatch(regex, text, match);
+    }
+    public static object MlirRegExpCapture(object result, int index)
+    {
+        if (result is not Match match) return IndexGetInt32Key(result, index);
+        var group = index == 0 ? match : match.Groups[index];
+        return group.Success ? group.Value : Undefined;
+    }
+    public static double? MlirRegExpCaptureLength(object result, int index)
+    {
+        if (result is not Match match) return GetNumber(IndexGetInt32Key(result, index), "length");
+        var group = index == 0 ? match : match.Groups[index];
+        return group.Success ? group.Length : GetNumber(Undefined, "length");
+    }
+    public static double? MlirRegExpMatchIndex(object result) =>
+        result is Match match ? match.Index : GetNumber(result, "index");
     static object RegExpNamedGroups(JsRegExp regex, Match match, JsArray indices = null, string text = null)
     {
         if (regex.NamedGroups.Length == 0) return Undefined;

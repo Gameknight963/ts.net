@@ -260,6 +260,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_call_arguments(%method: !tsnet.value, %receiver: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_call0(%method: !tsnet.value, %receiver: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_call_argument(%method: !tsnet.value, %receiver: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_regexp_match_view(!tsnet.value, !tsnet.value, !tsnet.value, i32) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_regexp_capture(!tsnet.value, i32) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_regexp_capture_length(!tsnet.value, i32) -> !tsnet.number");
+        module.AppendLine("  func.func private @__tsnet_regexp_match_index(!tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_call_value_number(%method: !tsnet.value, %receiver: !tsnet.value, %first: !tsnet.value, %second: !tsnet.number, %isMethod: i1) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_in(%key: !tsnet.value, %target: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_box_boolean(%value: i1) -> !tsnet.value");
@@ -556,6 +560,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_call_arguments"] = new("Tsnet.Runtime", "", "Js", "CallMethodArguments"),
             ["__tsnet_call0"] = new("Tsnet.Runtime", "", "Js", "CallMethod0"),
             ["__tsnet_call_argument"] = new("Tsnet.Runtime", "", "Js", "CallMethodArgument"),
+            ["__tsnet_regexp_match_view"] = new("Tsnet.Runtime", "", "Js", "MlirRegExpMatchView"),
+            ["__tsnet_regexp_capture"] = new("Tsnet.Runtime", "", "Js", "MlirRegExpCapture"),
+            ["__tsnet_regexp_capture_length"] = new("Tsnet.Runtime", "", "Js", "MlirRegExpCaptureLength"),
+            ["__tsnet_regexp_match_index"] = new("Tsnet.Runtime", "", "Js", "MlirRegExpMatchIndex"),
             ["__tsnet_call_value_number"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeValueNumber"),
             ["__tsnet_in"] = new("Tsnet.Runtime", "", "Js", "In"),
             ["__tsnet_box_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirBoxBoolean"),
