@@ -6,23 +6,22 @@ internal sealed partial class MlirFrontend
 {
     sealed partial class Body
     {
-        void PackedLoop(int symbol, Value limit, Action<Value> body)
+        // Each caller guards 0 < limit before entering this loop.
+        void PositiveCountLoop(int symbol, Value limit, Action<Value> body)
         {
             var zero = Integer(0);
             var one = Integer(1);
-            string check = Label(), run = Label(), done = Label();
+            string run = Label(), done = Label();
             string index = "%v" + nextValue++;
-            Jump($"{check}({zero.Name} : i32)");
-            Mark($"{check}({index}: i32)");
-            var test = Instruction($"arith.cmpi slt, {index}, {limit.Name} : i32", "i1");
-            Line($"cf.cond_br {test.Name}, ^{run}, ^{done}");
-            Mark(run);
+            Jump($"{run}({zero.Name} : i32)");
+            Mark($"{run}({index}: i32)");
             var offset = Instruction($"arith.index_cast {index} : i32 to index", "index");
             packedValues.Add(symbol, FromInt32(new(index, "i32"), false));
             body(offset);
             packedValues.Remove(symbol);
             var next = Instruction($"arith.addi {index}, {one.Name} : i32", "i32");
-            Jump($"{check}({next.Name} : i32)");
+            var test = Instruction($"arith.cmpi slt, {next.Name}, {limit.Name} : i32", "i1");
+            Line($"cf.cond_br {test.Name}, ^{run}({next.Name} : i32), ^{done}");
             Mark(done);
         }
 
@@ -91,7 +90,7 @@ internal sealed partial class MlirFrontend
             // No constructor or argument expression can have effects in this
             // plan. With no materialized columns, the rows exist only as values
             // in the traversal loops.
-            if (columns.Values.Any(column => column.Array.Type != column.Element)) PackedLoop(plan.Counter, bound, index => {
+            if (columns.Values.Any(column => column.Array.Type != column.Element)) PositiveCountLoop(plan.Counter, bound, index => {
                 var arguments = plan.Arguments.Select(argument => (argument.Symbol, Value: Expression(argument.Argument))).ToArray();
                 foreach (var (symbol, value) in arguments) packedValues.Add(symbol, value);
                 foreach (var (member, (column, element)) in columns) {
@@ -104,7 +103,7 @@ internal sealed partial class MlirFrontend
             });
             foreach (int id in segment.Skip(1)) {
                 if (!plan.Traversals.TryGetValue(id, out var traversal)) { Statement(id); continue; }
-                PackedLoop(traversal.Counter, bound, index => {
+                PositiveCountLoop(traversal.Counter, bound, index => {
                     foreach (var (entry, member) in traversal.Reads) {
                         if (rowNumbers.Contains(member)) {
                             packedReads.Add(entry, (packedValues[traversal.Counter], index, "f64"));

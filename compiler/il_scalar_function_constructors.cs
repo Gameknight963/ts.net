@@ -1,5 +1,8 @@
 namespace Tsnet.Compiler;
 
+internal sealed record ScalarFunctionLoopPlan(int Binding, int Construction, int Tail, int Accumulator,
+    List<int> Members, Dictionary<int, int> Reads, CompilerFunctions.ScalarConstructorPlan Constructor);
+
 internal static partial class CompilerFunctions
 {
     // Both constructor expressions and consumers must stay in primitive numeric
@@ -22,6 +25,32 @@ internal static partial class CompilerFunctions
     internal static bool il_scalar_function_constructor_loop(int entry, int result, int counter, int bound, Compiler c, IlBackend b)
     {
         if (counter == 0 || bound < 0 || b.scalar_binding_constructions.Count != 0) return false;
+        bool Local(int symbol) => b.capture_fields.at(symbol) == 0 && b.global_fields.at(symbol) == 0;
+        if (!AnalyzeScalarFunctionLoop(entry, counter, c, b.node_parents, Local, b, out var plan)) return false;
+        int first = plan.Binding, constructionEntry = plan.Construction, symbol = get_node(first, c).symbol;
+        int fallback = b.label(), done = b.label();
+        b.emit(0xfe0c, bound); b.plan.number(b.method, 0); b.op(0xfe02); b.emit(0x39, fallback);
+        foreach (int member in plan.Members) {
+            il_text(get_field(member, c).name, c, b); b.call(RuntimeMember.CanInitializeFreshFunctionField); b.emit(0x39, fallback);
+        }
+        b.scalar_roots.at_mut(symbol) = symbol;
+        b.scalar_binding_constructions[first] = constructionEntry;
+        bool hadInitializers = b.scalar_class_initializers.TryGetValue(constructionEntry, out var previousInitializers);
+        b.scalar_class_initializers[constructionEntry] = [];
+        il_loop_code(entry, result, counter, bound, c, b);
+        if (hadInitializers) b.scalar_class_initializers[constructionEntry] = previousInitializers;
+        else b.scalar_class_initializers.Remove(constructionEntry);
+        b.scalar_binding_constructions.Remove(first);
+        b.scalar_roots.at_mut(symbol) = 0;
+        b.emit(0x38, done); b.mark(fallback);
+        il_loop_code(entry, result, counter, bound, c, b); b.mark(done);
+        return true;
+    }
+
+    internal static bool AnalyzeScalarFunctionLoop(int entry, int counter, Compiler c, Vector<int> parents,
+        Func<int, bool> isLocal, IlBackend b, out ScalarFunctionLoopPlan plan)
+    {
+        plan = null;
         Node loop = get_node(entry, c);
         if (loop.kind != NodeKind.For || loop.fourth == 0) return false;
         Node body = get_node(loop.fourth, c);
@@ -30,8 +59,8 @@ internal static partial class CompilerFunctions
         Node binding = get_node(first, c);
         if (binding.kind != NodeKind.Variable || binding.left == 0 || binding.next == 0 || binding.symbol == 0 ||
             binding.right != 0 || binding.third != 0 || binding.fourth != 0 || binding.children != 0 ||
-            b.capture_fields.at(binding.symbol) != 0 || b.global_fields.at(binding.symbol) != 0 ||
-            b.written_symbols.at(binding.symbol) != 0 || b.scalar_roots.at(binding.symbol) != 0) return false;
+            !isLocal(binding.symbol) || b != null &&
+            (b.written_symbols.at(binding.symbol) != 0 || b.scalar_roots.at(binding.symbol) != 0)) return false;
         Node assertion = get_node(binding.left, c);
         if (assertion.kind != NodeKind.Assert || assertion.left == 0 || assertion.type != binding.type ||
             assertion.right != 0 || assertion.third != 0 || assertion.fourth != 0 || assertion.children != 0) return false;
@@ -40,7 +69,8 @@ internal static partial class CompilerFunctions
         if (construction.kind != NodeKind.Construct || construction.left == 0 || construction.type == 0 ||
             get_type(construction.type, c).kind != TypeKind.Any) return false;
         var shape = get_type(binding.type, c);
-        if (shape.kind != TypeKind.Shape || shape.name != 0 || shape.element != 0 || shape.fields == 0 || b.spread_types.at(binding.type) != 0) return false;
+        if (shape.kind != TypeKind.Shape || shape.name != 0 || shape.element != 0 || shape.fields == 0 ||
+            b != null && b.spread_types.at(binding.type) != 0) return false;
         var members = new List<int>();
         for (int member = shape.fields; member != 0; member = get_field(member, c).next) {
             Field f = get_field(member, c);
@@ -48,10 +78,9 @@ internal static partial class CompilerFunctions
             members.Add(member);
         }
         Node reference = get_node(construction.left, c);
-        if (reference.kind != NodeKind.Name || reference.symbol == 0 ||
-            b.written_symbols.at(reference.symbol) != 0 || b.capture_fields.at(reference.symbol) != 0 ||
-            b.global_fields.at(reference.symbol) != 0) return false;
-        int owner = scalar_owner(entry, b.node_parents, c), block = b.node_parents.at(entry);
+        if (reference.kind != NodeKind.Name || reference.symbol == 0 || !isLocal(reference.symbol) ||
+            b != null && b.written_symbols.at(reference.symbol) != 0) return false;
+        int owner = scalar_owner(entry, parents, c), block = parents.at(entry);
         if (owner == 0 || get_node(owner, c).left != block || get_node(block, c).kind != NodeKind.Block) return false;
         int definition = 0;
         for (int statement = get_node(block, c).children; statement != 0 && statement != entry; statement = get_node(statement, c).next) {
@@ -75,6 +104,7 @@ internal static partial class CompilerFunctions
         // A typed receiver can require a separate checked conversion. Ordinary
         // this:any constructors have no such assertion to erase with the object.
         if (get_type(get_node(function.fourth, c).type, c).kind != TypeKind.Any) return false;
+        if (b == null && (get_node(function.fourth, c).constant || get_node(function.fourth, c).name != 0)) return false;
         var parameterNames = new HashSet<int>();
         for (int parameter = get_node(function.fourth, c).next; parameter != 0; parameter = get_node(parameter, c).next) {
             Node p = get_node(parameter, c);
@@ -100,7 +130,7 @@ internal static partial class CompilerFunctions
         bool NumericInput(int item) {
             Node n = get_node(item, c);
             return n.kind == NodeKind.Name && n.symbol != 0 && n.symbol != binding.symbol && n.symbol != reference.symbol &&
-                b.capture_fields.at(n.symbol) == 0 && b.global_fields.at(n.symbol) == 0 && scalar_owner(item, b.node_parents, c) == owner;
+                isLocal(n.symbol) && scalar_owner(item, parents, c) == owner;
         }
         for (int argument = construction.children; argument != 0; argument = get_node(argument, c).next) {
             int remaining = 32;
@@ -112,14 +142,17 @@ internal static partial class CompilerFunctions
         if (addition.kind != NodeKind.Assign || addition.left == 0 || !is_text(get_token(addition.token, c).text, text_add_assign, c)) return false;
         Node total = get_node(addition.left, c);
         if (total.kind != NodeKind.Name || total.symbol == 0 || total.symbol == binding.symbol || total.symbol == counter ||
-            get_type(total.type, c).kind != TypeKind.Number || b.capture_fields.at(total.symbol) != 0 || b.global_fields.at(total.symbol) != 0) return false;
+            get_type(total.type, c).kind != TypeKind.Number || !isLocal(total.symbol)) return false;
         var reads = new HashSet<int>();
+        var readMembers = new Dictionary<int, int>();
         bool FieldRead(int item) {
             Node n = get_node(item, c);
             if (n.kind == NodeKind.Name) return n.symbol == counter;
             if (n.kind != NodeKind.Property || n.right != 0 || n.third != 0 || n.fourth != 0 || n.children != 0 || n.left == 0) return false;
             Node receiver = get_node(n.left, c);
-            if (receiver.kind != NodeKind.Name || receiver.symbol != binding.symbol || field(binding.type, n.name, c) == 0) return false;
+            int member = field(binding.type, n.name, c);
+            if (receiver.kind != NodeKind.Name || receiver.symbol != binding.symbol || member == 0) return false;
+            readMembers[item] = member;
             reads.Add(n.left); return true;
         }
         int budget = 64;
@@ -135,23 +168,12 @@ internal static partial class CompilerFunctions
         // Actual assignments/parameters prove the projection; the assertion alone
         // supplies no evidence. Reuse their conversion and ordering rules.
         var names = members.Select(member => get_field(member, c).name).ToList();
-        if (!scalar_constructor(constructionEntry, declaration.left, [.. names], members.Count, c, b, targetShape: binding.type)) return false;
-        int fallback = b.label(), done = b.label();
-        b.emit(0xfe0c, bound); b.plan.number(b.method, 0); b.op(0xfe02); b.emit(0x39, fallback);
-        foreach (int name in names) {
-            il_text(name, c, b); b.call(RuntimeMember.CanInitializeFreshFunctionField); b.emit(0x39, fallback);
-        }
-        b.scalar_roots.at_mut(binding.symbol) = binding.symbol;
-        b.scalar_binding_constructions[first] = constructionEntry;
-        bool hadInitializers = b.scalar_class_initializers.TryGetValue(constructionEntry, out var previousInitializers);
-        b.scalar_class_initializers[constructionEntry] = [];
-        il_loop_code(entry, result, counter, bound, c, b);
-        if (hadInitializers) b.scalar_class_initializers[constructionEntry] = previousInitializers;
-        else b.scalar_class_initializers.Remove(constructionEntry);
-        b.scalar_binding_constructions.Remove(first);
-        b.scalar_roots.at_mut(binding.symbol) = 0;
-        b.emit(0x38, done); b.mark(fallback);
-        il_loop_code(entry, result, counter, bound, c, b); b.mark(done);
+        ScalarConstructorPlan constructor = null;
+        if (b != null) {
+            if (!scalar_constructor(constructionEntry, declaration.left, names, members.Count, c, b, targetShape: binding.type)) return false;
+        } else if (!TryPlanScalarConstructor(constructionEntry, declaration.left, names, members.Count, c, null,
+            false, binding.type, out constructor) || constructor == null) return false;
+        plan = new(first, constructionEntry, binding.next, total.symbol, members, readMembers, constructor);
         return true;
     }
 }

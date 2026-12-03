@@ -104,3 +104,56 @@ function classBeforeInitialization() {
 }
 console.log(classBeforeInitialization());
 class LaterPoint { value = 1; }
+
+function freshInstances(count: number, offset: number): number {
+    const Build: any = function (this: any, value: number): void { this.freshNumericValue = value; };
+    let sum = offset;
+    for (let i = 0; i < count; i++) {
+        const item = new Build(i) as { freshNumericValue: number };
+        sum += item.freshNumericValue;
+    }
+    return sum;
+}
+console.log(freshInstances(4, 1), freshInstances(2.5, -0), Object.is(freshInstances(0, -0), -0));
+let fieldWrites = 0;
+try {
+    Object.defineProperty(Object.prototype, "freshNumericValue", {
+        configurable: true,
+        get() { return 10; },
+        set() { fieldWrites++; }
+    });
+    console.log(freshInstances(3, 1), fieldWrites);
+} finally {
+    delete (Object.prototype as any).freshNumericValue;
+}
+
+function changingBound(): number {
+    const Build: any = function (this: any, value: number) { this.value = value; };
+    let limit = 4;
+    for (let i = 0; i < limit; i++) {
+        const item = new Build(i) as { value: number };
+        limit += item.value / 8;
+    }
+    return limit;
+}
+function replacementResult(): number {
+    const Build: any = function (this: any, value: number) { this.value = value; return { value: 7 }; };
+    let total = 0;
+    for (let i = 0; i < 4; i++) {
+        const item = new Build(i) as { value: number };
+        total += item.value;
+    }
+    return total;
+}
+console.log(changingBound(), replacementResult());
+
+function possiblyMissingField(count: number, input: number): number {
+    const Build: any = function (this: any, value: number, unused: number) { this.value = value; };
+    let total = 0;
+    for (let i = 0; i < count; i++) {
+        const item = new Build(input, i) as { value: number };
+        total += item.value;
+    }
+    return total;
+}
+console.log(possiblyMissingField(3, 2), possiblyMissingField(2, undefined as any), possiblyMissingField(NaN, 2));

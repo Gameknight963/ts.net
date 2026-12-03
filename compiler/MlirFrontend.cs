@@ -91,6 +91,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_can_pack_push(%array: !tsnet.value, %count: f64) -> i1");
         module.AppendLine("  func.func private @__tsnet_can_pack_class(%class: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_packed_loop_limit(%limit: f64) -> i32");
+        module.AppendLine("  func.func private @__tsnet_fresh_function_field(%name: !tsnet.string) -> i1");
         module.AppendLine("  func.func private @__tsnet_object() -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_object_fields(%count: i32, %first: !tsnet.string, %second: !tsnet.string, %third: !tsnet.string, %fourth: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_initialize_object_field(%target: !tsnet.value, %index: i32, %key: !tsnet.string, %value: !tsnet.value)");
@@ -353,6 +354,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_frame_read_cached_const"] = new("Tsnet.Runtime", "", "Js", "MlirFrameReadCachedConst"),
             ["__tsnet_can_pack_class"] = new("Tsnet.Runtime", "", "Js", "CanPackKnownClassArray"),
             ["__tsnet_packed_loop_limit"] = new("Tsnet.Runtime", "", "Js", "LoopLimit"),
+            ["__tsnet_fresh_function_field"] = new("Tsnet.Runtime", "", "Js", "CanInitializeFreshFunctionField"),
             ["__tsnet_create_class_fields"] = new("Tsnet.Runtime", "", "Js", "MlirCreateClassFields"),
             ["__tsnet_class_method"] = new("Tsnet.Runtime", "", "Js", "DefineClassMethod"),
             ["__tsnet_class_field"] = new("Tsnet.Runtime", "", "Js", "DefineClassField"),
@@ -2542,6 +2544,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.For: case NodeKind.While: case NodeKind.Do:
                 {
+                    if (TryScalarFunctionLoop(id, n)) break;
                     var outerEnvironment = (environment, environmentSlot);
                     bool capturedLoop = n.kind == NodeKind.For && EnterScope(id);
                     if (n.kind == NodeKind.For) Statement(n.left);
