@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 
 public static partial class Js
 {
+    static readonly object UncachedMlirConst = new();
     struct MlirSlot
     {
         internal object Value;
@@ -76,6 +77,20 @@ public static partial class Js
             }
             throw new InvalidOperationException("Lexical binding has no environment");
         }
+        internal object CacheConst(int symbol, int slot)
+        {
+            static object Snapshot(ref MlirSlot value) => value.Initialized && value.Constant && !value.Numeric
+                ? value.Value : UncachedMlirConst;
+            for (var frame = this; frame != null; frame = frame.Parent) {
+                if (frame.first.Occupied && frame.first.Symbol == symbol) return Snapshot(ref frame.first);
+                if (frame.more is MlirSlot[] slots) {
+                    if (slot > 0 && (uint)(slot - 1) < (uint)slots.Length && slots[slot - 1].Occupied && slots[slot - 1].Symbol == symbol)
+                        return Snapshot(ref slots[slot - 1]);
+                } else if (frame.more is Dictionary<int, MlirLegacyCell> dictionary && dictionary.TryGetValue(symbol, out var cell))
+                    return Snapshot(ref cell.Data);
+            }
+            return UncachedMlirConst;
+        }
         internal ref MlirSlot Find(int symbol)
         {
             for (var frame = this; frame != null; frame = frame.Parent) {
@@ -146,6 +161,11 @@ public static partial class Js
         ref var value = ref ((MlirFrame)environment).FindSlot(symbol, slot);
         CheckInitialized(value.Initialized); return value.Value;
     }
+    public static object MlirFrameCacheConst(object environment, int symbol, int slot) => environment is MlirFrame frame
+        ? frame.CacheConst(symbol, slot) : UncachedMlirConst;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static object MlirFrameReadCachedConst(object cached, object environment, int symbol, int slot) =>
+        ReferenceEquals(cached, UncachedMlirConst) ? MlirFrameReadValueSlot(environment, symbol, slot) : cached;
     public static void MlirFrameWriteValueSlot(object environment, int symbol, int slot, object value, bool initialize)
     {
         ref var target = ref ((MlirFrame)environment).FindSlot(symbol, slot);

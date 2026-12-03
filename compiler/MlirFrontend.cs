@@ -19,6 +19,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     readonly StringBuilder module = new();
     internal string Lower()
     {
+        PlanConstantCaptures();
+        PlanLoopConstReads();
         bool Local(int symbol) => !captures.Captured.Contains(symbol) && captures.Bindings.TryGetValue(symbol, out var binding) &&
             !binding.IsVar && !binding.IsParameter && !binding.Storage.constant;
         // The array binding itself may be const. Counter and accumulator
@@ -84,6 +86,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_box_optional_string(%value: !tsnet.optional_string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_require_string(%payload: !tsnet.string, %defined: i1) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_array() -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_frame_cache_const(%frame: !tsnet.value, %symbol: i32, %slot: i32) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_frame_read_cached_const(%cached: !tsnet.value, %frame: !tsnet.value, %symbol: i32, %slot: i32) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_can_pack_push(%array: !tsnet.value, %count: f64) -> i1");
         module.AppendLine("  func.func private @__tsnet_can_pack_class(%class: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_packed_loop_limit(%limit: f64) -> i32");
@@ -345,6 +349,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_initialize_object_field"] = new("Tsnet.Runtime", "", "Js", "MlirInitializeObjectField"),
             ["__tsnet_create_class"] = new("Tsnet.Runtime", "", "Js", "MlirCreateClass"),
             ["__tsnet_can_pack_push"] = new("Tsnet.Runtime", "", "Js", "CanGuardPrivateArrayPush"),
+            ["__tsnet_frame_cache_const"] = new("Tsnet.Runtime", "", "Js", "MlirFrameCacheConst"),
+            ["__tsnet_frame_read_cached_const"] = new("Tsnet.Runtime", "", "Js", "MlirFrameReadCachedConst"),
             ["__tsnet_can_pack_class"] = new("Tsnet.Runtime", "", "Js", "CanPackKnownClassArray"),
             ["__tsnet_packed_loop_limit"] = new("Tsnet.Runtime", "", "Js", "LoopLimit"),
             ["__tsnet_create_class_fields"] = new("Tsnet.Runtime", "", "Js", "MlirCreateClassFields"),
@@ -537,6 +543,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         readonly HashSet<int> hoistedVars = [];
         readonly HashSet<int> frameSlots = [];
         readonly Dictionary<int, Value> packedValues = [];
+        readonly Dictionary<int, Value> cachedConsts = [];
         readonly Dictionary<int, (Value Column, Value Index, string Element)> packedReads = [];
         Value environment;
         string environmentSlot;
@@ -1549,6 +1556,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 if (owner.captures.Enabled) EnterScope(-FunctionId, parameterFrame: Environment());
                 InitializeVars();
+                if (owner.loopConstReads.TryGetValue(fn.symbol, out var reads))
+                    foreach (int symbol in reads)
+                        cachedConsts.Add(symbol, Call("__tsnet_frame_cache_const", "!tsnet.value", Environment(),
+                            Integer(symbol), Integer(owner.captures.CellSlots[symbol])));
                 Statement(fn.left);
                 if (!terminated)
                 {
@@ -1600,6 +1611,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value Read(Node node)
         {
             if (packedValues.TryGetValue(node.symbol, out var packed)) return packed;
+            if (function is { } fn && owner.constantCaptures.TryGetValue(fn.symbol, out var constants) &&
+                constants.TryGetValue(node.symbol, out int literal)) return Expression(literal);
             // The checked frontend uses unbound namespace names for a few
             // proven builtin members (log, now and hasOwn), rather than a
             // BuiltinNamespace node. Ordinary unbound names remain errors.
@@ -1609,7 +1622,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 if (owner.numericCells.Contains(node.symbol))
                     return Unpack(Call("__tsnet_frame_read_number_slot", "!tsnet.number", Environment(), Integer(node.symbol), Integer(owner.captures.CellSlots[node.symbol])));
-                var capturedValue = Call("__tsnet_frame_read_slot", "!tsnet.value", Environment(), Integer(node.symbol), Integer(owner.captures.CellSlots[node.symbol]));
+                var capturedValue = cachedConsts.TryGetValue(node.symbol, out var cached)
+                    ? Call("__tsnet_frame_read_cached_const", "!tsnet.value", cached, Environment(), Integer(node.symbol), Integer(owner.captures.CellSlots[node.symbol]))
+                    : Call("__tsnet_frame_read_slot", "!tsnet.value", Environment(), Integer(node.symbol), Integer(owner.captures.CellSlots[node.symbol]));
                 return ProducerResult(capturedValue, Binding(node.symbol));
             }
             Ready(node);

@@ -69,6 +69,23 @@ static class CaptureChecks
             throw new Exception("Expected lexical operation to throw " + typeof(T).Name);
         }
         Fails<InvalidOperationException>(() => Js.MlirFrameRead(root, 0));
+        var constantParent = Js.MlirFrameCreateSlots(Js.Undefined, 2);
+        Js.MlirFrameDeclareSlot(constantParent, 30, 0, null!, true, true);
+        Js.MlirFrameDeclareSlot(constantParent, 31, 1, Js.Undefined, true, true);
+        if (Js.MlirFrameReadCachedConst(Js.MlirFrameCacheConst(constantParent, 30, 0), null!, 30, 0) != null ||
+            !ReferenceEquals(Js.MlirFrameReadCachedConst(Js.MlirFrameCacheConst(constantParent, 31, 1), null!, 31, 1), Js.Undefined))
+            throw new Exception("Cached null or undefined was confused with a cache miss");
+        var shadowFrame = Js.MlirFrameCreate(constantParent);
+        Js.MlirFrameDeclare(shadowFrame, 31, 1.0, true, false);
+        Js.MlirFrameDeclare(shadowFrame, 30, Js.Undefined, false, true);
+        var mutableMiss = Js.MlirFrameCacheConst(shadowFrame, 31, 1);
+        var uninitializedMiss = Js.MlirFrameCacheConst(shadowFrame, 30, 0);
+        Js.MlirFrameWrite(shadowFrame, 31, 2.0, false);
+        Fails<InvalidOperationException>(() => Js.MlirFrameReadCachedConst(uninitializedMiss, shadowFrame, 30, 0));
+        Js.MlirFrameWrite(shadowFrame, 30, 3.0, true);
+        if (!Js.Equal(Js.MlirFrameReadCachedConst(mutableMiss, shadowFrame, 31, 1), 2.0) ||
+            !Js.Equal(Js.MlirFrameReadCachedConst(uninitializedMiss, shadowFrame, 30, 0), 3.0))
+            throw new Exception("The cache probe skipped a nearer mutable or uninitialized binding");
         var emptyClone = Js.MlirFrameClone(root);
         if (ReferenceEquals(emptyClone, root) || !ReferenceEquals(Js.MlirFrameRoot(emptyClone), emptyClone))
             throw new Exception("Cloning an empty root changed its identity or parent");
