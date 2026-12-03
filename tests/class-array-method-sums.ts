@@ -123,3 +123,28 @@ export function zeroOnThrow(values: Item[]): boolean {
 const firstFailure = items(64);
 Object.defineProperty(firstFailure[0], 'value', {get() {throw new Error('first');}, configurable: true});
 console.log('first failure negative zero', zeroOnThrow(firstFailure));
+
+const guardedRows = items(64);
+function guardedSum(): number {
+    let total = -0;
+    for (let i = 0; i < guardedRows.length; i++) total += guardedRows[i].read();
+    return total;
+}
+console.log('guarded sum', guardedSum());
+guardedRows[63] = new Two();
+console.log('guarded late second owner', guardedSum());
+for (let i = 0; i < guardedRows.length; i++) guardedRows[i] = i % 2 ? new One() : new Two();
+console.log('guarded alternating owners', guardedSum());
+One.prototype.read = function() {return this.value + 10;};
+console.log('guarded changed method', guardedSum());
+One.prototype.read = original;
+let guardedGetterCalls = 0;
+Object.defineProperty(guardedRows[31], 'value', {get() {
+    guardedGetterCalls++;
+    guardedRows[0].value = 100;
+    guardedRows.length = 32;
+    return 9;
+}});
+console.log('guarded materialized row', guardedSum(), guardedGetterCalls, guardedRows.length, guardedRows[0].value);
+guardedRows.length = 0;
+console.log('guarded empty negative zero', Object.is(guardedSum(), -0));

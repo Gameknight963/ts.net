@@ -93,6 +93,21 @@ internal sealed partial class MlirFrontend
             var before = new HashSet<int>(initialized);
             Mark(setup);
             var limit = Call("__tsnet_class_array_length", "i32", array);
+            if (proof.MethodGuard is { } sumMethod && proof.Reads.Count == 1 &&
+                proof.Reads[0].Entry == update.right && (strings | booleans) == 0)
+            {
+                var field = owner.numberFieldMethods[sumMethod.Function];
+                int slot = members.IndexOf(proof.Reads[0].Member);
+                var sumResult = Unpack(Call("__tsnet_sum_numeric_class_method", "!tsnet.number",
+                    [buffer, limit, initial, Literal(sumMethod.Name), Literal(field), Integer(slot), .. layout]));
+                string fast = Label();
+                Line($"cf.cond_br {Defined(sumResult).Name}, ^{fast}, ^{fallback}");
+                Mark(fast);
+                Store(accumulator.symbol, sumResult with { Defined = null });
+                Jump(done);
+                EmitFallback();
+                return true;
+            }
             var zero = Integer(0);
             var one = Integer(1);
             var noLayout = checkMethod ? Undefined() : default;
@@ -155,14 +170,19 @@ internal sealed partial class MlirFrontend
             Mark(finish);
             Store(accumulator.symbol, new(current, "f64"));
             Jump(done);
-            Mark(fallback);
-            initialized = before;
-            classArrayProjectionFallback = true;
-            try { Statement(entry); }
-            finally { classArrayProjectionFallback = false; }
-            Jump(done);
-            Mark(done);
+            EmitFallback();
             return true;
+
+            void EmitFallback()
+            {
+                Mark(fallback);
+                initialized = before;
+                classArrayProjectionFallback = true;
+                try { Statement(entry); }
+                finally { classArrayProjectionFallback = false; }
+                Jump(done);
+                Mark(done);
+            }
         }
     }
 }
