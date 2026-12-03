@@ -358,6 +358,10 @@ internal static partial class MlirAssemblyEmitter
                         case "arith.sitofp": case "arith.uitofp":
                             Arity(1, 1); Expect(op.Operands[0], new(Kind.Int32)); Expect(op.Results[0].Id, new(Kind.Double));
                             Load(op.Operands[0]); if (op.Name == "arith.uitofp") Ins(0x76); Ins(0x6c); break;
+                        case "arith.index_cast":
+                            Arity(1, 1);
+                            Expect(op.Operands[0], new(Kind.Int32)); Expect(op.Results[0].Id, new(Kind.Index));
+                            Load(op.Operands[0]); Ins(0x6a); break;
                         case "arith.select":
                         {
                             Arity(3, 1); Expect(op.Operands[0], new(Kind.Boolean));
@@ -445,15 +449,23 @@ internal static partial class MlirAssemblyEmitter
                         }
                         case "memref.alloc": case "memref.alloca": case "tsnet.local":
                         {
-                            Arity(0, 1);
-                            if (Result().Kind != Kind.Array || Result().Length < 0) throw Unsupported("Only static rank-one allocations are implemented");
+                            if (op.Results.Length != 1 || Result().Kind != Kind.Array)
+                                throw Unsupported("Expected a rank-one array allocation");
+                            bool dynamic = Result().Length < 0;
+                            if (dynamic && op.Name != "memref.alloc")
+                                throw Unsupported("Dynamic array sizes require memref.alloc");
+                            Arity(dynamic ? 1 : 0, 1);
                             if (op.Name != "tsnet.local")
                             {
                                 var segments = Take("operandSegmentSizes");
-                                if (segments.Kind != "i32array" || !segments.Integers.SequenceEqual(new[] { 0, 0 }))
-                                    throw Unsupported("Dynamic allocation operands are unsupported");
+                                if (segments.Kind != "i32array" || !segments.Integers.SequenceEqual(new[] { dynamic ? 1 : 0, 0 }))
+                                    throw Unsupported("Unsupported allocation operand segments");
                             }
-                            Ins(0x20, checked((int)Result().Length));
+                            if (dynamic) {
+                                Expect(op.Operands[0], new(Kind.Index));
+                                Load(op.Operands[0]);
+                                Ins(0xb7); // conv.ovf.i4
+                            } else Ins(0x20, checked((int)Result().Length));
                             Ins(0x8d, Result().Element switch { Kind.Boolean => boolean, Kind.String => text, Kind.Value => obj, _ => number }); break;
                         }
                         case "memref.dim":

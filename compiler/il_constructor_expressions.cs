@@ -19,6 +19,7 @@ internal static partial class CompilerFunctions
         if (kind != TypeKind.Number) return false;
         if (scalar_class_literal(entry, kind, c)) return true;
         if (value.kind == NodeKind.Call) {
+            if (b == null) return false;
             int target = pure_constructor_helper(entry, c, b);
             if (target == 0) return false;
             Node function = get_node(get_symbol(target, c).function, c);

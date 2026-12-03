@@ -1,0 +1,132 @@
+using static Tsnet.Compiler.CompilerFunctions;
+
+namespace Tsnet.Compiler;
+
+internal sealed partial class MlirFrontend
+{
+    sealed partial class Body
+    {
+        void PackedLoop(int symbol, Value limit, Action<Value> body)
+        {
+            var zero = Integer(0);
+            var one = Integer(1);
+            string check = Label(), run = Label(), done = Label();
+            string index = "%v" + nextValue++;
+            Jump($"{check}({zero.Name} : i32)");
+            Mark($"{check}({index}: i32)");
+            var test = Instruction($"arith.cmpi slt, {index}, {limit.Name} : i32", "i1");
+            Line($"cf.cond_br {test.Name}, ^{run}, ^{done}");
+            Mark(run);
+            var offset = Instruction($"arith.index_cast {index} : i32 to index", "index");
+            packedValues.Add(symbol, FromInt32(new(index, "i32"), false));
+            body(offset);
+            packedValues.Remove(symbol);
+            var next = Instruction($"arith.addi {index}, {one.Name} : i32", "i32");
+            Jump($"{check}({next.Name} : i32)");
+            Mark(done);
+        }
+
+        bool TryPackedSegment(int first, out int following)
+        {
+            following = 0;
+            if (!owner.packedArrays.TryGetValue(first, out var plan) || protectedScope != null) return false;
+            Node construction = N(plan.Construction);
+            Node condition = N(N(first).right);
+            if (condition.right == 0) return false;
+            var upper = N(condition.right);
+            int? count = null;
+            if (upper.kind == NodeKind.Number) {
+                double value = number(get_token(upper.token, C).text, C);
+                if (!(value > 0 && value <= 1048576)) return false;
+                count = (int)Math.Ceiling(value);
+            } else if (upper.kind != NodeKind.Name) return false;
+            var traversals = new HashSet<int>(plan.Traversals.Keys);
+            var segment = new List<int> { first };
+            for (int id = N(first).next; traversals.Count != 0; id = N(id).next) {
+                if (id == 0 || (!traversals.Remove(id) && N(id).kind != NodeKind.Variable)) return false;
+                segment.Add(id);
+            }
+            foreach (int loop in plan.Traversals.Keys.Append(first)) {
+                if (owner.captures.Scopes.ContainsKey(loop)) return false;
+                int initializer = N(il_loop_binding(loop, C)).left;
+                if (BitConverter.DoubleToInt64Bits(number(get_token(N(initializer).token, C).text, C)) != 0) return false;
+            }
+
+            string fallback = Label(), classCheck = Label(), fast = Label(), done = Label();
+            var array = Read(N(plan.Declaration));
+            var limit = NumericValue(Expression(condition.right), upper);
+            var allowed = Call("__tsnet_can_pack_push", "i1", array, limit);
+            Line($"cf.cond_br {allowed.Name}, ^{classCheck}, ^{fallback}");
+            Mark(classCheck);
+            var target = Convert(Expression(construction.left), "!tsnet.value", construction);
+            var classAllowed = Call("__tsnet_can_pack_class", "i1", target);
+            Line($"cf.cond_br {classAllowed.Name}, ^{fast}, ^{fallback}");
+            var before = new HashSet<int>(initialized);
+            Mark(fast);
+            var bound = count is int length ? Integer(length) : Call("__tsnet_packed_loop_limit", "i32", limit);
+            var columns = new Dictionary<int, (Value Array, string Element)>();
+            var rowNumbers = new HashSet<int>();
+            var rowParameters = plan.Arguments.Where(argument => {
+                var value = N(argument.Argument);
+                return value.kind == NodeKind.Name && value.symbol == plan.Counter;
+            }).Select(argument => argument.Symbol).ToHashSet();
+            foreach (int member in plan.Members) {
+                string element = get_type(get_field(member, C).type, C).kind switch {
+                    TypeKind.Number => "f64", TypeKind.Boolean => "i1", _ => "!tsnet.string"
+                };
+                int valueId = plan.FinalValues[member];
+                var fieldValue = N(valueId);
+                if (element == "f64" && fieldValue.kind == NodeKind.Name && rowParameters.Contains(fieldValue.symbol)) {
+                    rowNumbers.Add(member);
+                    continue;
+                }
+                if (scalar_class_literal(valueId, get_type(get_field(member, C).type, C).kind, C)) {
+                    columns.Add(member, (Convert(Expression(valueId), element, N(valueId)), element));
+                    continue;
+                }
+                string type = $"memref<{(count?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "?")}x{element}>";
+                string size = count != null ? "" : Instruction($"arith.index_cast {bound.Name} : i32 to index", "index").Name;
+                columns.Add(member, (Instruction($"memref.alloc({size}) : {type}", type), element));
+            }
+            // No constructor or argument expression can have effects in this
+            // plan. With no materialized columns, the rows exist only as values
+            // in the traversal loops.
+            if (columns.Values.Any(column => column.Array.Type != column.Element)) PackedLoop(plan.Counter, bound, index => {
+                var arguments = plan.Arguments.Select(argument => (argument.Symbol, Value: Expression(argument.Argument))).ToArray();
+                foreach (var (symbol, value) in arguments) packedValues.Add(symbol, value);
+                foreach (var (member, (column, element)) in columns) {
+                    if (column.Type == element) continue;
+                    int valueId = plan.FinalValues[member];
+                    var value = Convert(Expression(valueId), element, N(valueId));
+                    Operation($"memref.store {value.Name}, {column.Name}[{index.Name}] : {column.Type}");
+                }
+                foreach (var (symbol, _) in arguments) packedValues.Remove(symbol);
+            });
+            foreach (int id in segment.Skip(1)) {
+                if (!plan.Traversals.TryGetValue(id, out var traversal)) { Statement(id); continue; }
+                PackedLoop(traversal.Counter, bound, index => {
+                    foreach (var (entry, member) in traversal.Reads) {
+                        if (rowNumbers.Contains(member)) {
+                            packedReads.Add(entry, (packedValues[traversal.Counter], index, "f64"));
+                            continue;
+                        }
+                        var (column, element) = columns[member];
+                        packedReads.Add(entry, (column, index, element));
+                    }
+                    Statement(N(id).fourth);
+                    packedReads.Clear();
+                });
+            }
+            Jump(done);
+            var fastInitialized = initialized;
+            initialized = before;
+            Mark(fallback);
+            foreach (int id in segment) Statement(id);
+            Jump(done);
+            initialized.IntersectWith(fastInitialized);
+            Mark(done);
+            following = N(segment[^1]).next;
+            return true;
+        }
+    }
+}

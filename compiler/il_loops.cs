@@ -19,6 +19,11 @@ internal static partial class CompilerFunctions
         return loop.left;
     }
     internal static int il_counted_loop(int entry, Compiler c, IlBackend b, bool allowLength = false)
+        => CountedLoopCounter(entry, c, b.node_parents, symbol => b.raw_slot(symbol) == -3,
+            symbol => b.written_symbols.at(symbol) != 0, allowLength);
+
+    internal static int CountedLoopCounter(int entry, Compiler c, Vector<int> parents,
+        Func<int, bool> hasNumericStorage, Func<int, bool> isWritten, bool allowLength)
     {
         Node loop = get_node(entry, c);
         if (loop.kind != NodeKind.For || loop.left == 0 || loop.right == 0 || loop.third == 0) { return 0; }
@@ -28,14 +33,14 @@ internal static partial class CompilerFunctions
         if (binding.kind != NodeKind.Variable || binding.left == 0) { return 0; }
         Node initial = get_node(binding.left, c); Node condition = get_node(loop.right, c); Node increment = get_node(loop.third, c);
         if (binding.kind != NodeKind.Variable || initial.kind != NodeKind.Number || !il_int_result(binding.left, c) || number(get_token(initial.token, c).text, c) < 0 ||
-            b.raw_slot(binding.symbol) != -3 || condition.kind != NodeKind.Binary || !is_text(get_token(condition.token, c).text, text_less, c) ||
+            !hasNumericStorage(binding.symbol) || condition.kind != NodeKind.Binary || !is_text(get_token(condition.token, c).text, text_less, c) ||
             get_node(condition.left, c).kind != NodeKind.Name || get_node(condition.left, c).symbol != binding.symbol ||
             increment.kind != NodeKind.Update || !is_text(get_token(increment.token, c).text, text_increment, c) ||
             get_node(increment.left, c).kind != NodeKind.Name || get_node(increment.left, c).symbol != binding.symbol) { return 0; }
         Node bound = get_node(condition.right, c);
         bool lengthBound = allowLength && bound.kind == NodeKind.Property && bound.fourth == 0 && is_text(bound.name, text_length, c) && get_node(bound.left, c).kind == NodeKind.Name;
         if (!lengthBound && bound.kind != NodeKind.Number && (bound.kind != NodeKind.Name || bound.symbol == binding.symbol ||
-            get_type(bound.type, c).kind != TypeKind.Number || b.written_symbols.at(bound.symbol) != 0)) { return 0; }
+            get_type(bound.type, c).kind != TypeKind.Number || isWritten(bound.symbol))) { return 0; }
         for (int i = 1; i <= c.node_store.count(); i++)
         {
             Node n = get_node(i, c);
@@ -45,8 +50,8 @@ internal static partial class CompilerFunctions
             if (n.kind == NodeKind.Name && n.symbol == binding.symbol)
             {
                 int parent = i;
-                while (parent != 0 && parent != entry) { parent = (int)b.node_parents.at(parent); }
-                if (parent == 0 || scalar_owner(i, b.node_parents, c) != scalar_owner(declaration, b.node_parents, c)) { return 0; }
+                while (parent != 0 && parent != entry) { parent = parents.at(parent); }
+                if (parent == 0 || scalar_owner(i, parents, c) != scalar_owner(declaration, parents, c)) { return 0; }
             }
         }
         return binding.symbol;

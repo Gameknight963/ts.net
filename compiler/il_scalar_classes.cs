@@ -40,13 +40,18 @@ internal static partial class CompilerFunctions
 
     internal static int known_class_definition(int entry, Vector<int> definitions, Vector<int> declarations,
         Vector<int> parameters, Compiler c, IlBackend b, bool allowMembers = false)
+        => KnownClassDefinition(entry, definitions, declarations, parameters, c,
+            symbol => b.written_symbols.at(symbol) != 0, allowMembers);
+
+    internal static int KnownClassDefinition(int entry, Vector<int> definitions, Vector<int> declarations,
+        Vector<int> parameters, Compiler c, Func<int, bool> isWritten, bool allowMembers)
     {
         Node construction = get_node(entry, c);
         if (construction.kind != NodeKind.Construct || construction.left == 0 || construction.type == 0 ||
             get_type(construction.type, c).kind != TypeKind.Shape) return 0;
         Node reference = get_node(construction.left, c);
         if (reference.kind != NodeKind.Name || reference.symbol == 0 || parameters.at(reference.symbol) != 0 ||
-            declarations.at(reference.symbol) != 1 || b.written_symbols.at(reference.symbol) != 0) return 0;
+            declarations.at(reference.symbol) != 1 || isWritten(reference.symbol)) return 0;
         int declaration = (int)definitions.at(reference.symbol);
         if (declaration == 0) return 0;
         Node definition = get_node(declaration, c);
@@ -62,7 +67,7 @@ internal static partial class CompilerFunctions
         Node initialize = get_node(binding.next, c);
         if (initialize.kind != NodeKind.ClassStatic || initialize.left == 0 || initialize.right == 0 || initialize.next == 0) return 0;
         Node result = get_node(initialize.next, c);
-        if (binding.kind != NodeKind.Variable || binding.symbol == 0 || b.written_symbols.at(binding.symbol) != 0 ||
+        if (binding.kind != NodeKind.Variable || binding.symbol == 0 || isWritten(binding.symbol) ||
             result.kind != NodeKind.Return || result.left == 0 || result.next != 0 ||
             get_node(initialize.left, c).kind != NodeKind.Name || get_node(initialize.left, c).symbol != binding.symbol ||
             get_node(result.left, c).kind != NodeKind.Name || get_node(result.left, c).symbol != binding.symbol) return 0;
@@ -82,6 +87,16 @@ internal static partial class CompilerFunctions
     {
         int definition = known_class_definition(entry, definitions, declarations, parameters, c, b);
         if (definition == 0) return null;
+        var values = ScalarClassInitializers(entry, definition, c, heapConstruction, out int count);
+        if (values == null || !scalar_constructor(entry, get_node(definition, c).right,
+            values.Select(value => value.Name).ToList(), count, c, b, recordPlan, heapConstruction)) return null;
+        return values;
+    }
+
+    internal static List<(int Name, int Value)> ScalarClassInitializers(int entry, int definition,
+        Compiler c, bool heapConstruction, out int count)
+    {
+        count = 0;
         Node construction = get_node(entry, c);
         Node klass = get_node(definition, c);
         int fields = scalar_field_function(klass.left, c);
@@ -91,7 +106,6 @@ internal static partial class CompilerFunctions
         Node body = get_node(function.left, c);
         Node receiver = get_node(function.fourth, c);
         if (body.kind != NodeKind.Block || function.fourth == 0 || function.children != function.fourth || receiver.next != 0) return null;
-        int count = 0;
         for (int member = get_type(construction.type, c).fields; member != 0; member = get_field(member, c).next)
         {
             Field field = get_field(member, c);
@@ -117,12 +131,28 @@ internal static partial class CompilerFunctions
             if (!literal && !emptyUndefined) return null;
             values.Add((field.name, field.right));
         }
-        if (!scalar_constructor(entry, klass.right, values.Select(value => value.Name).ToList(), count, c, b, recordPlan, heapConstruction)) return null;
         return values;
     }
 
+    internal sealed record ScalarConstructorPlan(List<(int Argument, int Type, int Symbol)> Arguments,
+        Dictionary<int, int> Defaults, List<(int Name, int Value)> Assignments);
+
     internal static bool scalar_constructor(int entry, int constructor, List<int> owned, int count, Compiler c, IlBackend b, bool recordPlan = true, bool allowEmptyConstructor = false, int targetShape = 0)
     {
+        if (!TryPlanScalarConstructor(entry, constructor, owned, count, c, b, allowEmptyConstructor, targetShape, out var proof))
+            return false;
+        if (recordPlan && proof != null) {
+            b.scalar_constructor_arguments[entry] = proof.Arguments;
+            if (proof.Defaults != null) b.scalar_constructor_defaults[entry] = proof.Defaults;
+            b.scalar_constructor_assignments[entry] = proof.Assignments;
+        }
+        return true;
+    }
+
+    internal static bool TryPlanScalarConstructor(int entry, int constructor, List<int> owned, int count,
+        Compiler c, IlBackend b, bool allowEmptyConstructor, int targetShape, out ScalarConstructorPlan proof)
+    {
+        proof = null;
         Node construction = get_node(entry, c);
         int shape = targetShape != 0 ? targetShape : construction.type;
         if (constructor == 0) return construction.children == 0 && owned.Count == count;
@@ -211,11 +241,7 @@ internal static partial class CompilerFunctions
             assignments.Add((name, expressionValue));
         }
         if (owned.Count != count) return false;
-        if (recordPlan) {
-            b.scalar_constructor_arguments[entry] = arguments;
-            if (defaults != null) b.scalar_constructor_defaults[entry] = defaults;
-            b.scalar_constructor_assignments[entry] = assignments;
-        }
+        proof = new(arguments, defaults, assignments);
         return true;
     }
 

@@ -7,7 +7,7 @@ using static CompilerFunctions;
 
 // Straight lowering only. Mutable bindings are entry-block allocas; MLIR's
 // existing promotion passes construct SSA and optimize them.
-internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = false)
+internal sealed partial class MlirFrontend(Compiler compiler, bool generalStrings = false)
 {
     Compiler Source => compiler;
     bool GeneralStrings => generalStrings;
@@ -15,9 +15,21 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
     readonly HashSet<int> adapters = [];
     readonly MlirCapturePlan captures = MlirCapturePlan.Create(compiler);
     readonly HashSet<int> numericCells = [];
+    readonly Dictionary<int, PrivateClassArrayPlan> packedArrays = [];
     readonly StringBuilder module = new();
     internal string Lower()
     {
+        bool Local(int symbol) => !captures.Captured.Contains(symbol) && captures.Bindings.TryGetValue(symbol, out var binding) &&
+            !binding.IsVar && !binding.IsParameter && !binding.Storage.constant;
+        // The array binding itself may be const. Counter and accumulator
+        // writability are checked by the source operations in the plan.
+        foreach (var plan in FindPrivateClassArrays(compiler, null, symbol => Local(symbol) ||
+            !captures.Captured.Contains(symbol) && captures.Bindings.TryGetValue(symbol, out var binding) &&
+            binding.Storage.constant && get_type(binding.Storage.type, compiler).kind == TypeKind.Array)) {
+            int symbol = get_node(get_node(plan.Construction, compiler).left, compiler).symbol;
+            if (captures.Bindings.TryGetValue(symbol, out var target) && !target.IsVar && !target.IsParameter)
+                packedArrays.Add(plan.Creation, plan);
+        }
         numericCells.UnionWith(captures.Scopes.Values.SelectMany(s => s.Values)
             .GroupBy(b => b.Storage.symbol).Where(g => g.All(b => StorageType(b.Storage) == "f64")).Select(g => g.Key));
         if (!generalStrings && captures.Scopes.Values.SelectMany(s => s.Values).Any(n => get_type(n.Storage.type, compiler).kind == TypeKind.String))
@@ -72,6 +84,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         module.AppendLine("  func.func private @__tsnet_box_optional_string(%value: !tsnet.optional_string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_require_string(%payload: !tsnet.string, %defined: i1) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_array() -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_can_pack_push(%array: !tsnet.value, %count: f64) -> i1");
+        module.AppendLine("  func.func private @__tsnet_can_pack_class(%class: !tsnet.value) -> i1");
+        module.AppendLine("  func.func private @__tsnet_packed_loop_limit(%limit: f64) -> i32");
         module.AppendLine("  func.func private @__tsnet_object() -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_object_fields(%count: i32, %first: !tsnet.string, %second: !tsnet.string, %third: !tsnet.string, %fourth: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_initialize_object_field(%target: !tsnet.value, %index: i32, %key: !tsnet.string, %value: !tsnet.value)");
@@ -329,6 +344,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             ["__tsnet_object_fields"] = new("Tsnet.Runtime", "", "Js", "MlirObjectFields"),
             ["__tsnet_initialize_object_field"] = new("Tsnet.Runtime", "", "Js", "MlirInitializeObjectField"),
             ["__tsnet_create_class"] = new("Tsnet.Runtime", "", "Js", "MlirCreateClass"),
+            ["__tsnet_can_pack_push"] = new("Tsnet.Runtime", "", "Js", "CanGuardPrivateArrayPush"),
+            ["__tsnet_can_pack_class"] = new("Tsnet.Runtime", "", "Js", "CanPackKnownClassArray"),
+            ["__tsnet_packed_loop_limit"] = new("Tsnet.Runtime", "", "Js", "LoopLimit"),
             ["__tsnet_create_class_fields"] = new("Tsnet.Runtime", "", "Js", "MlirCreateClassFields"),
             ["__tsnet_class_method"] = new("Tsnet.Runtime", "", "Js", "DefineClassMethod"),
             ["__tsnet_class_field"] = new("Tsnet.Runtime", "", "Js", "DefineClassField"),
@@ -512,12 +530,14 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
     // concatenation when a string operand is present, otherwise numeric NaN.
     // Capture operand SSA values once; each consumer chooses a projection.
     sealed record StringOrNaN(Value Left, Value Right, Value IsString, Node Source);
-    sealed class Body(MlirFrontend owner, Node? function)
+    sealed partial class Body(MlirFrontend owner, Node? function)
     {
         readonly Dictionary<int, Node> slots = [];
         readonly HashSet<int> parameterSymbols = [];
         readonly HashSet<int> hoistedVars = [];
         readonly HashSet<int> frameSlots = [];
+        readonly Dictionary<int, Value> packedValues = [];
+        readonly Dictionary<int, (Value Column, Value Index, string Element)> packedReads = [];
         Value environment;
         string environmentSlot;
         HashSet<int> initialized = [];
@@ -1579,6 +1599,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         }
         Value Read(Node node)
         {
+            if (packedValues.TryGetValue(node.symbol, out var packed)) return packed;
             // The checked frontend uses unbound namespace names for a few
             // proven builtin members (log, now and hasOwn), rather than a
             // BuiltinNamespace node. Ordinary unbound names remain errors.
@@ -1974,6 +1995,9 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
         }
         Value ExpressionCore(int id)
         {
+            if (packedReads.TryGetValue(id, out var read))
+                return read.Column.Type == read.Element ? read.Column :
+                    Instruction($"memref.load {read.Column.Name}[{read.Index.Name}] : {read.Column.Type}", read.Element);
             var n = N(id);
             switch (n.kind)
             {
@@ -2367,6 +2391,7 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
             using var source = AtSource(N(id));
             StatementCore(id);
         }
+
         void StatementCore(int id)
         {
             if (id == 0) return;
@@ -2378,7 +2403,12 @@ internal sealed class MlirFrontend(Compiler compiler, bool generalStrings = fals
                 {
                     var previous = (environment, environmentSlot);
                     EnterScope(id);
-                    try { for (int child = n.children; child != 0; child = N(child).next) Statement(child); }
+                    try {
+                        for (int child = n.children; child != 0 && !terminated;) {
+                            if (TryPackedSegment(child, out int following)) child = following;
+                            else { Statement(child); child = N(child).next; }
+                        }
+                    }
                     finally { (environment, environmentSlot) = previous; }
                     break;
                 }

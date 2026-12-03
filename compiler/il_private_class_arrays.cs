@@ -1,28 +1,59 @@
 namespace Tsnet.Compiler;
 using static Tsnet.Compiler.CompilerFunctions;
 
-internal sealed class PrivateClassArrayPlan(int declaration, int creation, int push, int construction, int counter,
+internal class PrivateClassArrayPlan(int declaration, int creation, int push, int construction, int counter,
     List<int> members, Dictionary<int, RecordArrayLoopPlan> traversals)
 {
     internal readonly int Declaration = declaration, Creation = creation, Push = push, Construction = construction, Counter = counter;
     internal readonly List<int> Members = members;
     internal readonly Dictionary<int, RecordArrayLoopPlan> Traversals = traversals;
+    internal Dictionary<int, int> FinalValues;
+    internal List<(int Argument, int Type, int Symbol)> Arguments;
+}
+
+internal sealed class IlPrivateClassArray(PrivateClassArrayPlan proof)
+    : PrivateClassArrayPlan(proof.Declaration, proof.Creation, proof.Push, proof.Construction,
+        proof.Counter, proof.Members, proof.Traversals)
+{
     internal int[] Columns = [];
     internal int Method, Owner;
 }
 
 internal sealed partial class IlBackend
 {
-    internal readonly Dictionary<int, PrivateClassArrayPlan> private_class_arrays = [];
-    internal readonly Dictionary<int, PrivateClassArrayPlan> private_class_creation = [], private_class_traversals = [];
+    internal readonly Dictionary<int, IlPrivateClassArray> private_class_arrays = [];
+    internal readonly Dictionary<int, IlPrivateClassArray> private_class_creation = [], private_class_traversals = [];
     internal readonly Dictionary<int, (int Column, int Counter, TypeKind Kind)> private_class_reads = [];
-    internal PrivateClassArrayPlan private_class_push;
+    internal IlPrivateClassArray private_class_push;
 }
 
 internal static partial class CompilerFunctions
 {
     internal static void il_prove_private_class_arrays(Compiler c, IlBackend b)
     {
+        foreach (var proof in FindPrivateClassArrays(c, b)) {
+            var plan = new IlPrivateClassArray(proof);
+            int symbol = get_node(plan.Declaration, c).symbol;
+            b.private_class_arrays[symbol] = plan;
+            b.private_class_creation[plan.Creation] = plan;
+            foreach (int read in plan.Traversals.Keys) b.private_class_traversals[read] = plan;
+        }
+    }
+
+    internal static IEnumerable<PrivateClassArrayPlan> FindPrivateClassArrays(Compiler c, IlBackend b,
+        Func<int, bool> isMlirLocal = null)
+    {
+        bool Candidate(Node variable) => variable.kind == NodeKind.Variable && variable.symbol != 0 && variable.left != 0 &&
+            get_type(variable.type, c).kind == TypeKind.Array &&
+            get_type(get_type(variable.type, c).element, c).kind == TypeKind.Shape &&
+            get_node(variable.left, c) is { kind: NodeKind.Array, children: 0 };
+        if (b == null && !Enumerable.Range(1, c.node_store.count()).Any(id => Candidate(get_node(id, c)))) yield break;
+        var parents = b?.node_parents ?? il_node_parents(c);
+        var written = new HashSet<int>();
+        bool IsWritten(int symbol) => b != null ? b.written_symbols.at(symbol) != 0 : written.Contains(symbol);
+        bool Local(int symbol) => b != null ? b.global_fields.at(symbol) == 0 && b.capture_fields.at(symbol) == 0 : isMlirLocal(symbol);
+        int Counter(int loop, bool length) => b != null ? il_counted_loop(loop, c, b, length) :
+            CountedLoopCounter(loop, c, parents, Local, IsWritten, length);
         var definitions = zero_ids(c.symbol_store.count() + 1);
         var declarations = zero_ids(c.symbol_store.count() + 1);
         var parameters = zero_ids(c.symbol_store.count() + 1);
@@ -31,7 +62,7 @@ internal static partial class CompilerFunctions
         for (int i = 1; i <= c.node_store.count(); i++) {
             Node n = get_node(i, c);
             // Direct eval can refer to bindings absent from the checked IR.
-            if (n.kind == NodeKind.Name && is_text(n.name, "eval", c)) return;
+            if (n.kind == NodeKind.Name && is_text(n.name, "eval", c)) yield break;
             if (n.kind == NodeKind.Name && n.symbol != 0) {
                 if (!references.TryGetValue(n.symbol, out var names)) references[n.symbol] = names = [];
                 names.Add(i);
@@ -39,6 +70,16 @@ internal static partial class CompilerFunctions
             if (n.kind is NodeKind.Variable or NodeKind.Binding && n.symbol != 0) {
                 definitions.at_mut(n.symbol) = i; declarations.at_mut(n.symbol)++;
             }
+            if (b == null && n.kind == NodeKind.Name && n.symbol != 0)
+                for (int child = i, parent = parents.at(i); parent != 0; child = parent, parent = parents.at(parent)) {
+                    var context = get_node(parent, c);
+                    if (context.kind == NodeKind.Function) break;
+                    if (context.kind == NodeKind.Destructure ||
+                        ((context.kind is NodeKind.Assign or NodeKind.Update or NodeKind.ForIn or NodeKind.ForOf) && child == context.left)) {
+                        written.Add(n.symbol);
+                        break;
+                    }
+                }
             if (n.kind == NodeKind.Function)
                 for (int p = n.children; p != 0; p = get_node(p, c).next)
                     if (get_node(p, c).symbol != 0) parameters.at_mut(get_node(p, c).symbol) = 1;
@@ -50,15 +91,12 @@ internal static partial class CompilerFunctions
         }
         for (int declaration = 1; declaration <= c.node_store.count(); declaration++) {
             Node variable = get_node(declaration, c);
-            if (variable.kind != NodeKind.Variable || variable.symbol == 0 || variable.left == 0 ||
+            if (!Candidate(variable) ||
                 declarations.at(variable.symbol) != 1 || parameters.at(variable.symbol) != 0 ||
-                b.written_symbols.at(variable.symbol) != 0 || b.global_fields.at(variable.symbol) != 0 ||
-                b.capture_fields.at(variable.symbol) != 0 || get_type(variable.type, c).kind != TypeKind.Array ||
-                get_type(get_type(variable.type, c).element, c).kind != TypeKind.Shape ||
+                IsWritten(variable.symbol) || !Local(variable.symbol) ||
                 !references.TryGetValue(variable.symbol, out var names)) continue;
-            Node literal = get_node(variable.left, c);
-            int function = scalar_owner(declaration, b.node_parents, c);
-            if (literal.kind != NodeKind.Array || literal.children != 0 || function == 0 ||
+            int function = scalar_owner(declaration, parents, c);
+            if (function == 0 ||
                 get_node(function, c).right != 0 || get_node(function, c).internal_continuation ||
                 !statements.TryGetValue(declaration, out var location) || get_node(function, c).left != location.Block) continue;
             // Every reference must belong to one recognized construction or read loop.
@@ -66,16 +104,16 @@ internal static partial class CompilerFunctions
             bool valid = true;
             foreach (int i in names) {
                 int root = i;
-                while (root != 0 && b.node_parents.at(root) != location.Block) root = b.node_parents.at(root);
-                if (root == 0 || scalar_owner(i, b.node_parents, c) != function ||
+                while (root != 0 && parents.at(root) != location.Block) root = parents.at(root);
+                if (root == 0 || scalar_owner(i, parents, c) != function ||
                     !statements.TryGetValue(root, out var use) || use.Position <= location.Position ||
                     get_node(root, c).kind != NodeKind.For) { valid = false; break; }
                 uses.Add(root);
             }
             if (!valid || uses.Count < 2) continue;
             int creation = uses.MinBy(loop => statements[loop].Position);
-            int counter = il_counted_loop(creation, c, b);
-            if (counter == 0 || b.capture_fields.at(counter) != 0 || b.global_fields.at(counter) != 0) continue;
+            int counter = Counter(creation, false);
+            if (counter == 0 || !Local(counter)) continue;
             Node initial = get_node(get_node(il_loop_binding(creation, c), c).left, c);
             if (number(get_token(initial.token, c).text, c) != 0) continue;
             Node loop = get_node(creation, c), body = get_node(loop.fourth, c);
@@ -90,9 +128,25 @@ internal static partial class CompilerFunctions
             Node receiver = get_node(method.left, c), construction = get_node(call.children, c);
             if (receiver.kind != NodeKind.Name || receiver.symbol != variable.symbol ||
                 construction.kind != NodeKind.Construct || construction.next != 0 ||
-                construction.type != get_type(variable.type, c).element || !il_numeric_class_eligible(construction.type, c, b)) continue;
-            var initializers = scalar_class_fields(call.children, definitions, declarations, parameters, c, b, heapConstruction: true);
+                construction.type != get_type(variable.type, c).element ||
+                !(b != null ? il_numeric_class_eligible(construction.type, c, b) : ClassFieldPlan.For(c).Eligible.Contains(construction.type))) continue;
+            int definition = KnownClassDefinition(call.children, definitions, declarations, parameters, c, IsWritten, false);
+            if (definition == 0) continue;
+            var initializers = ScalarClassInitializers(call.children, definition, c, true, out int count);
             if (initializers == null) continue;
+            List<(int Argument, int Type, int Symbol)> arguments;
+            List<(int Name, int Value)> assignments;
+            var owned = initializers.Select(value => value.Name).ToList();
+            int constructor = get_node(definition, c).right;
+            if (b != null) {
+                if (!scalar_constructor(call.children, constructor, owned, count, c, b, allowEmptyConstructor: true)) continue;
+                b.scalar_constructor_arguments.TryGetValue(call.children, out arguments);
+                b.scalar_constructor_assignments.TryGetValue(call.children, out assignments);
+            } else {
+                if (!TryPlanScalarConstructor(call.children, constructor, owned, count, c, null, true, 0, out var proof)) continue;
+                arguments = proof?.Arguments;
+                assignments = proof?.Assignments;
+            }
             // Definedness follows actual values, never just a TypeScript annotation.
             bool Defined(int entry, HashSet<int> names, ref int remaining) {
                 if (entry == 0 || --remaining < 0) return false;
@@ -107,7 +161,7 @@ internal static partial class CompilerFunctions
                     (sign || is_text(op, text_star, c) || is_text(op, text_slash, c)) && Defined(n.right, names, ref remaining));
             }
             var parameterNames = new HashSet<int>();
-            if (b.scalar_constructor_arguments.TryGetValue(call.children, out var arguments)) {
+            if (arguments != null) {
                 foreach (var argument in arguments) {
                     int remaining = 32;
                     if (!Defined(argument.Argument, [counter], ref remaining)) { valid = false; break; }
@@ -116,9 +170,9 @@ internal static partial class CompilerFunctions
             }
             if (!valid) continue;
             var finalValues = initializers.ToDictionary(value => field(construction.type, value.Name, c), value => value.Value);
-            if (b.scalar_constructor_assignments.TryGetValue(call.children, out var assignments))
+            if (assignments != null)
                 foreach (var assignment in assignments) finalValues[field(construction.type, assignment.Name, c)] = assignment.Value;
-            var members = b.numeric_class_members[construction.type];
+            var members = ClassFieldPlan.For(c).Members[construction.type];
             foreach (int member in members) {
                 int remaining = 32;
                 if (!finalValues.TryGetValue(member, out int value) || !Defined(value, parameterNames, ref remaining)) {valid = false; break;}
@@ -127,7 +181,9 @@ internal static partial class CompilerFunctions
             var traversals = new Dictionary<int, RecordArrayLoopPlan>();
             var allowedNames = new HashSet<int> { method.left };
             foreach (int readLoop in uses.Where(use => use != creation)) {
-                if (!il_analyze_record_array_loop(readLoop, c, b, out var read) || read.Source != variable.symbol ||
+                bool planned = b != null ? il_analyze_record_array_loop(readLoop, c, b, out var read) :
+                    AnalyzeRecordArrayLoop(readLoop, c, Counter(readLoop, true), Local, null, out read);
+                if (!planned || read.Source != variable.symbol ||
                     read.Owner != construction.type || read.AliasValue != 0 || read.MethodGuard != null ||
                     read.WriteReceiver != 0) {valid = false; break;}
                 traversals.Add(readLoop, read);
@@ -142,11 +198,10 @@ internal static partial class CompilerFunctions
             }
             if (!valid) continue;
             if (!allowedNames.SetEquals(names)) continue;
-            b.scalar_class_initializers[call.children] = initializers;
-            var plan = new PrivateClassArrayPlan(declaration, creation, push, call.children, counter, [.. members], traversals);
-            b.private_class_arrays[variable.symbol] = plan;
-            b.private_class_creation[creation] = plan;
-            foreach (int read in traversals.Keys) b.private_class_traversals[read] = plan;
+            if (b != null) b.scalar_class_initializers[call.children] = initializers;
+            yield return new PrivateClassArrayPlan(declaration, creation, push, call.children, counter, [.. members], traversals) {
+                FinalValues = finalValues, Arguments = arguments ?? []
+            };
         }
     }
 

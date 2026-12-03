@@ -153,6 +153,16 @@ internal static partial class CompilerFunctions
     {
         plan = null;
         if (b.loop_versions != 0 || b.record_array_fields.Count != 0) return false;
+        bool Local(int symbol) => b.global_fields.at(symbol) == 0 && b.capture_fields.at(symbol) == 0;
+        return AnalyzeRecordArrayLoop(entry, c, il_counted_loop(entry, c, b, true), Local, b, out plan);
+    }
+
+    // Packed reads only need source layout facts. The direct backend can also
+    // supply its emitted layout to recognize method calls and field writes.
+    internal static bool AnalyzeRecordArrayLoop(int entry, Compiler c, int counter,
+        Func<int, bool> isLocal, IlBackend b, out RecordArrayLoopPlan plan)
+    {
+        plan = null;
         Node loop = get_node(entry, c);
         if (loop.kind != NodeKind.For || loop.right == 0 || loop.fourth == 0) return false;
         Node condition = get_node(loop.right, c);
@@ -160,19 +170,19 @@ internal static partial class CompilerFunctions
         Node length = get_node(condition.right, c);
         if (length.kind != NodeKind.Property || length.fourth != 0 || !is_text(length.name, text_length, c)) return false;
         Node source = get_node(length.left, c);
-        int counter = il_counted_loop(entry, c, b, true);
         if (source.kind != NodeKind.Name || source.symbol == 0 || counter == 0 || source.symbol == counter ||
-            b.global_fields.at(counter) != 0 || b.capture_fields.at(counter) != 0) return false;
+            !isLocal(counter)) return false;
         Node body = get_node(loop.fourth, c);
         int statement = body.kind == NodeKind.Block ? body.children : loop.fourth;
         if (statement == 0) return false;
         int alias = 0, aliasValue = 0;
         Node expression = get_node(statement, c);
         if (expression.kind == NodeKind.Variable) {
+            if (b == null) return false;
             if (expression.symbol == 0 || expression.left == 0 || expression.right != 0 || expression.third != 0 ||
                 expression.children != 0 || expression.next == 0 || expression.symbol == source.symbol ||
-                expression.symbol == counter || b.global_fields.at(expression.symbol) != 0 ||
-                b.capture_fields.at(expression.symbol) != 0 || expression.type != get_node(expression.left, c).type) return false;
+                expression.symbol == counter || !isLocal(expression.symbol) ||
+                expression.type != get_node(expression.left, c).type) return false;
             alias = expression.symbol; aliasValue = expression.left;
             expression = get_node(expression.next, c);
         }
@@ -180,11 +190,11 @@ internal static partial class CompilerFunctions
         Node assignment = get_node(expression.left, c);
         if (assignment.kind != NodeKind.Assign) return false;
         bool write = is_text(get_token(assignment.token, c).text, text_assign, c);
+        if (write && b == null) return false;
         if (!write && !is_text(get_token(assignment.token, c).text, text_add_assign, c)) return false;
         Node total = get_node(assignment.left, c);
         if (!write && (total.kind != NodeKind.Name || total.symbol == counter || total.symbol == source.symbol || total.symbol == alias ||
-            get_type(total.type, c).kind != TypeKind.Number || b.global_fields.at(total.symbol) != 0 ||
-            b.capture_fields.at(total.symbol) != 0)) return false;
+            get_type(total.type, c).kind != TypeKind.Number || !isLocal(total.symbol))) return false;
         if (write && (total.kind != NodeKind.Property || total.fourth != 0 ||
             get_type(total.type, c).kind is not (TypeKind.Number or TypeKind.String or TypeKind.Boolean) ||
             get_type(total.type, c).kind != get_type(get_node(assignment.right, c).type, c).kind)) return false;
@@ -212,6 +222,7 @@ internal static partial class CompilerFunctions
             if (node.kind is NodeKind.Number or NodeKind.String or NodeKind.Boolean) return true;
             if (node.kind == NodeKind.Name) return kind == TypeKind.Number && node.symbol == counter;
             if (node.kind == NodeKind.Call && node.children == 0 && node.left != 0 && kind == TypeKind.Number) {
+                if (b == null) return false;
                 Node method = get_node(node.left, c);
                 if (method.kind != NodeKind.Property || method.fourth != 0 || method.left == 0 || method.right != 0) return false;
                 int shape = get_node(method.left, c).type;
@@ -246,9 +257,13 @@ internal static partial class CompilerFunctions
                 Node array = get_node(index.left, c), key = get_node(index.right, c);
                 if (array.kind != NodeKind.Name || array.symbol != source.symbol || key.kind != NodeKind.Name || key.symbol != counter) return false;
                 int member = field(shape, node.name, c);
-                if (get_type(shape, c).kind != TypeKind.Shape || b.classes.at(shape) == 0 || member == 0 ||
+                if (get_type(shape, c).kind != TypeKind.Shape || b != null && b.classes.at(shape) == 0 || member == 0 ||
                     get_field(member, c).optional || (owner != 0 && owner != shape)) return false;
-                if (il_numeric_class_eligible(shape, c, b)) {
+                if (b == null) {
+                    var fields = ClassFieldPlan.For(c);
+                    if (!fields.Eligible.Contains(shape) || !fields.Members[shape].Contains(member) ||
+                        get_type(get_field(member, c).type, c).kind != kind) return false;
+                } else if (il_numeric_class_eligible(shape, c, b)) {
                     if (!b.numeric_class_members[shape].Contains(member) || get_type(get_field(member, c).type, c).kind != kind) return false;
                 }
                 else if (get_type(shape, c).name != 0 || b.spread_types.at(shape) != 0 || b.field_token(member) == 0 ||

@@ -75,6 +75,32 @@ static class ScalarSlots
             if (escape("saved")[0] != "saved") throw new Exception("Escaping slot fallback failed");
         }
         finally { escapeContext.Unload(); }
+        const string dynamicArray = """
+            module {
+              func.func @allocate(%count: index, %value: f64) -> memref<?xf64> {
+                %array = memref.alloc(%count) : memref<?xf64>
+                %zero = arith.constant 0 : index
+                memref.store %value, %array[%zero] : memref<?xf64>
+                return %array : memref<?xf64>
+              }
+            }
+            """;
+        var arrayContext = new AssemblyLoadContext("dynamic array", isCollectible: true);
+        try
+        {
+            using var stream = new MemoryStream(session.CompileAssembly(dynamicArray, "DynamicArray"));
+            var allocate = arrayContext.LoadFromStream(stream).GetType("Program")!.GetMethod("allocate")!
+                .CreateDelegate<Func<long, double, double[]>>();
+            if (!allocate(3, 7).SequenceEqual(new double[] { 7, 0, 0 }) ||
+                !allocate(1, -5).SequenceEqual(new double[] { -5 }))
+                throw new Exception("Dynamic allocation did not preserve size and contents");
+            try {
+                allocate(1L + int.MaxValue, 0);
+                throw new Exception("Dynamic allocation silently narrowed its size");
+            }
+            catch (OverflowException) { }
+        }
+        finally { arrayContext.Unload(); }
         foreach (string invalid in new[]
         {
             "module { func.func @bad()->!tsnet.string { %s=\"tsnet.string_constant\"() : ()->!tsnet.string return %s:!tsnet.string } }",
