@@ -87,3 +87,40 @@ function readAroundRebinding(source: { value: number }) {
 }
 const readRebound = readAroundRebinding({ value: 3 });
 console.log(readRebound(), readRebound());
+
+function snapshotCallbacks(): (() => number)[] {
+    const callbacks: (() => number)[] = [];
+    for (let i = 0; i < 5; i++) {
+        if (i & 1) callbacks.push(() => i * 2 + 1);
+        else callbacks.push(() => -i);
+    }
+    return callbacks;
+}
+const snapshots = snapshotCallbacks();
+let snapshotEffects = 0;
+function snapshotArgument(): number { return ++snapshotEffects; }
+console.log(snapshots.map(callback => callback()).join(','), Object.is(snapshots[0](), -0),
+    snapshots[0] !== snapshots[2], (snapshots[1] as any)(snapshotArgument()), snapshotEffects, snapshots[3].bind({})());
+console.log(snapshots[0].length, snapshots[1].toString().includes('i * 2 + 1'));
+try { new (snapshots[1] as any)(); } catch { console.log('snapshot is not constructible'); }
+
+function mutableCallbacks(): (() => number)[] {
+    const callbacks: (() => number)[] = [];
+    for (let i = 0; i < 5; i++) {
+        callbacks.push(() => i);
+        const change = () => { [i] = [i + 1]; };
+        change();
+    }
+    return callbacks;
+}
+console.log(mutableCallbacks().map(callback => callback()).join(','));
+
+function shadowedCallbacks(): (() => number)[] {
+    const callbacks: (() => number)[] = [];
+    for (let i = 0; i < 2; i++) {
+        for (let i = 10; i < 12; i++) callbacks.push(() => i);
+        callbacks.push(() => i);
+    }
+    return callbacks;
+}
+console.log(shadowedCallbacks().map(callback => callback()).join(','));

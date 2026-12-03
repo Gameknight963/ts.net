@@ -23,7 +23,7 @@ internal static partial class CompilerFunctions
             symbol => b.written_symbols.at(symbol) != 0, allowLength);
 
     internal static int CountedLoopCounter(int entry, Compiler c, Vector<int> parents,
-        Func<int, bool> hasNumericStorage, Func<int, bool> isWritten, bool allowLength)
+        Func<int, bool> hasNumericStorage, Func<int, bool> isWritten, bool allowLength, Func<int, bool> knownClosureRead = null)
     {
         Node loop = get_node(entry, c);
         if (loop.kind != NodeKind.For || loop.left == 0 || loop.right == 0 || loop.third == 0) { return 0; }
@@ -51,7 +51,8 @@ internal static partial class CompilerFunctions
             {
                 int parent = i;
                 while (parent != 0 && parent != entry) { parent = parents.at(parent); }
-                if (parent == 0 || scalar_owner(i, parents, c) != scalar_owner(declaration, parents, c)) { return 0; }
+                if (parent == 0 || (scalar_owner(i, parents, c) != scalar_owner(declaration, parents, c) &&
+                    knownClosureRead?.Invoke(i) != true)) { return 0; }
             }
         }
         return binding.symbol;

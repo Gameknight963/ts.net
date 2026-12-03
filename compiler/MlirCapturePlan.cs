@@ -5,9 +5,9 @@ namespace Tsnet.Compiler;
 
 internal sealed record MlirLexicalBinding(Node Source, Node Storage, bool IsVar, bool IsParameter, int Scope);
 
-// Lexical binding decisions only. Storage and control-flow emission remain in
-// the MLIR frontend; this analysis performs no source-level optimization.
-internal sealed class MlirCapturePlan
+// Analyze lexical bindings and choose which references require a frame.
+// Storage and control-flow emission remain in the MLIR frontend.
+internal sealed partial class MlirCapturePlan
 {
     internal readonly HashSet<int> Captured = [];
     internal readonly Dictionary<int, MlirLexicalBinding> Bindings = [];
@@ -193,10 +193,11 @@ internal sealed class MlirCapturePlan
             declarations.Add(binding); result.Bindings.Add(symbol, binding);
             declarationOwners.Add(symbol, source.Owner); result.Captured.Add(symbol);
         }
+        var snapshotReads = result.PlanLoopClosureSnapshots(c);
         for (int id = 1; id <= c.node_store.count(); id++)
         {
             var node = get_node(id, c);
-            if (node.kind != NodeKind.Name || node.symbol == 0) continue;
+            if (node.kind != NodeKind.Name || node.symbol == 0 || snapshotReads.Contains(id)) continue;
             int parentId = parents.at(id); var parent = parentId == 0 ? default : get_node(parentId, c);
             bool direct = parent.kind == NodeKind.Call && parent.left == id;
             bool written = parent.kind is NodeKind.Assign or NodeKind.Update && parent.left == id;

@@ -7,7 +7,7 @@ internal static partial class CompilerFunctions
 {
     // Both constructor expressions and consumers must stay in primitive numeric
     // evaluation. The caller establishes what each name/property can denote.
-    static bool scalar_numeric_expression(int entry, Func<int, bool> leaf, Compiler c, ref int remaining)
+    internal static bool scalar_numeric_expression(int entry, Func<int, bool> leaf, Compiler c, ref int remaining)
     {
         if (entry == 0 || --remaining < 0) return false;
         Node n = get_node(entry, c);

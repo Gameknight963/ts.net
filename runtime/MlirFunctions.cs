@@ -57,6 +57,17 @@ public static partial class Js
         public override object InvokeContinuation(object value) => InvokeReceiver0(Undefined);
         public override double? InvokeMethodNumber0(object receiver) => Number(receiver);
     }
+    sealed class MlirFixedNumberCallable(double? value, string name, string source) : JsMethodFunction(null, null, name, 0)
+    {
+        internal double? Number => value;
+        public override string GetSourceText() => source;
+        public override object InvokeWithReceiver(object receiver, object[] arguments) => BoxNumber(value);
+        public override object InvokeReceiver0(object receiver) => BoxNumber(value);
+        public override object InvokeReceiverArgument1(object receiver, object argument) => BoxNumber(value);
+        public override object InvokeArgument1(object argument) => BoxNumber(value);
+        public override object InvokeContinuation(object argument) => BoxNumber(value);
+        public override double? InvokeMethodNumber0(object receiver) => value;
+    }
     sealed class MlirNumber1Callable(MlirFunctionBody body, MlirNumber1Body numberBody, object environment, string name, int length, string source)
         : MlirCallable(body, environment, name, length, source)
     {
@@ -130,6 +141,7 @@ public static partial class Js
     }
     public static object MlirFunctionNumberField(MlirNumber0Body body, object environment, string name, int length, string source, string field) =>
         new MlirNumberFieldCallable(body, environment, name, length, source, field);
+    public static object MlirFixedNumberFunction(double? value, string name, string source) => new MlirFixedNumberCallable(value, name, source);
     public static object MlirFunctionValueNumber2(MlirFunctionBody body, MlirValueNumber2Body numberBody, object environment, string name, int length, string source, bool ordinary)
     {
         var function = new MlirValueNumber2Callable(body, numberBody, environment, name, length, source);
@@ -144,11 +156,13 @@ public static partial class Js
     public static double? MlirInvokeNumber0(object target) => target switch {
         MlirNumber0Callable function => function.Number(Undefined),
         MlirNumberFieldCallable field => field.Number(Undefined),
+        MlirFixedNumberCallable fixedNumber => fixedNumber.Number,
         _ => MlirCheckedNumber(CallFunction0(target))
     };
     public static double? MlirInvokeMethodNumber0(object target, object receiver) => target switch {
         MlirNumberFieldCallable field => field.Number(SuperReceiver(receiver)),
         MlirNumber0Callable function => function.Number(SuperReceiver(receiver)),
+        MlirFixedNumberCallable fixedNumber => fixedNumber.Number,
         _ => MlirCheckedNumber(CallMethod0(target, receiver))
     };
     public static object MlirArgument(object arguments, int index) => FunctionArgument((object[])arguments, index);

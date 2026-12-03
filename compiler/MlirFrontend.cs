@@ -193,6 +193,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_construct_packed_arguments(%target: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_log_packed_arguments(%arguments: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_function0(%target: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_fixed_number_function(!tsnet.number, !tsnet.string, !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_function_number0(%target: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_method_number0(%target: !tsnet.value, %receiver: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_function1(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
@@ -275,13 +276,15 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_power(%left: f64, %right: f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_number_text(%value: f64) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_boolean_text(%value: i1) -> !tsnet.string");
-        foreach (var f in functions.Values) new Body(this, f).Emit();
+        foreach (var f in functions.Values)
+            if (!captures.LoopClosureSnapshots.ContainsKey(f.symbol)) new Body(this, f).Emit();
         new Body(this, null).Emit();
         foreach (var (symbol, visitor) in collectionVisitors) {
             new Body(this, null).EmitCollectionVisitor(symbol, visitor, false);
             new Body(this, null).EmitCollectionVisitor(symbol, visitor, true);
         }
         foreach (int symbol in adapters) {
+            if (captures.LoopClosureSnapshots.ContainsKey(symbol)) continue;
             var body = new Body(this, functions[symbol]);
             if (Number0Adapter(functions[symbol])) body.EmitNumber0Adapter();
             else {
@@ -460,6 +463,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_construct_packed_arguments"] = new("Tsnet.Runtime", "", "Js", "MlirConstructArguments"),
             ["__tsnet_log_packed_arguments"] = new("Tsnet.Runtime", "", "Js", "MlirLogArguments"),
             ["__tsnet_function0"] = new("Tsnet.Runtime", "", "Js", "CallFunction0"),
+            ["__tsnet_fixed_number_function"] = new("Tsnet.Runtime", "", "Js", "MlirFixedNumberFunction"),
             ["__tsnet_function_number0"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeNumber0"),
             ["__tsnet_method_number0"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeMethodNumber0"),
             ["__tsnet_function1"] = new("Tsnet.Runtime", "", "Js", "CallFunctionArgument"),
@@ -1501,6 +1505,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (!owner.functions.TryGetValue(node.symbol, out var fn) || node.left != get_symbol(node.symbol, C).function ||
                 node.right != 0 || node.third != 0 || node.fourth != 0 || node.children != 0 || node.constant)
                 throw Error(node, "Unsupported function value form");
+            if (owner.captures.LoopClosureSnapshots.TryGetValue(fn.symbol, out int expression)) {
+                string source = C.function_sources.TryGetValue(node.left, out int text) ? owner.LiteralBytes(text) : "";
+                return Call("__tsnet_fixed_number_function", "!tsnet.value", Pack(Expression(expression)),
+                    Literal(get_symbol(fn.symbol, C).name), Text(source));
+            }
             return CreateFunction(fn, node.left, owner.captures.Enabled ? Environment() : Undefined());
         }
         Value CreateFunction(Node fn, int id, Value environment)
