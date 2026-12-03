@@ -46,3 +46,9 @@ class Mutation {
     constructor(public value:{required:number}){}
 }
 console.log('field mutation',new Mutation(pending).value.required);
+
+function copyUnknownTypedArray(values: Record<string, unknown>, key: string): Uint8Array {
+    // @ts-ignore Exercise an unchecked lookup on an unknown receiver.
+    return new (values[key].constructor as typeof Uint8Array)(values[key] as Uint8Array);
+}
+console.log('unknown constructor', copyUnknownTypedArray({data: new Uint8Array([3, 7])}, 'data')[1]);

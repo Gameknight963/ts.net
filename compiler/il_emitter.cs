@@ -872,7 +872,7 @@ internal static partial class CompilerFunctions
             {
                 b.call(RuntimeMember.ArrayLength); b.call(RuntimeMember.WrapNumber);
             }
-            else if (get_type(owner, c).kind == TypeKind.Any || get_type(owner, c).name != 0)
+            else if (get_type(owner, c).kind is TypeKind.Any or TypeKind.Unknown || get_type(owner, c).name != 0)
             {
                 if (get_type(n.type, c).kind == TypeKind.Number && b.simple_getter_readers.TryGetValue((owner, n.name), out int simpleReader)) b.emit(0x28, simpleReader);
                 else {
