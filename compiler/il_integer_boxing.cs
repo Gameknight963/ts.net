@@ -15,8 +15,13 @@ internal static partial class CompilerFunctions
             for (int parent = entry; parent != 0; parent = b.node_parents.at(parent))
             {
                 Node loop = get_node(parent, c);
-                if (loop.kind != NodeKind.For || get_node(il_loop_binding(parent, c), c).symbol != node.symbol) continue;
-                Node bound = get_node(get_node(loop.right, c).right, c);
+                if (loop.kind != NodeKind.For) continue;
+                int binding = il_loop_binding(parent, c);
+                if (binding == 0 || get_node(binding, c).symbol != node.symbol) continue;
+                if (loop.right == 0) break;
+                Node condition = get_node(loop.right, c);
+                if (condition.kind != NodeKind.Binary || condition.right == 0) break;
+                Node bound = get_node(condition.right, c);
                 double limit = bound.kind == NodeKind.Number ? number(get_token(bound.token, c).text, c) : double.NaN;
                 integer = limit > 0 && limit <= 256;
                 break;

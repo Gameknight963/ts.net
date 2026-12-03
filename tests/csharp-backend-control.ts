@@ -29,3 +29,12 @@ log='';outerOverride:for(let i=0;i<3;i++){try{try{}finally{continue outerOverrid
 function jumpReturn():number{exit:for(let i=0;i<2;i++){try{}finally{try{break exit;}finally{return 8;}}}return 9;}
 console.log('jump return',jumpReturn());
 log='';try{exitThrow:{try{}finally{try{break exitThrow;}finally{throw 'override';}}}}catch(error){console.log('jump throw',error);}
+
+function storeBoxedIndices() {
+    const result: any = {};
+    for (let i = 0; i < 3; i++) {
+        for (let start = 0, end = 1; start < end; start++) result[i] = i;
+    }
+    return result;
+}
+console.log('nested boxed index', storeBoxedIndices()[2]);
