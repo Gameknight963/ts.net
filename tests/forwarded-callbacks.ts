@@ -45,3 +45,18 @@ try { supplied(failure, 3); } catch (error) { console.log('throw', (error as Err
 const proxied = new Proxy({ count: 13 }, { get(target, key, receiver) { log.push(String(key)); return Reflect.get(target, key, receiver); } });
 log.length = 0;
 console.log('proxy', forward(add, proxied, 2), log.join(','));
+
+function callKnownPair(callback: Callback, index: number, value: Item, extra: number): number {
+    return callback(value, index);
+}
+function visitKnownPair(index: number): number {
+    let total = 0;
+    for (let i = 0; i < 2; i++) total += callKnownPair(knownPair, index, first(), last());
+    return total;
+}
+log.length = 0;
+try { visitKnownPair(2); } catch (error) { console.log('pair tdz', (error as Error).name, log.length); }
+const knownPair: Callback = (value, index) => value.count + (index === undefined ? -1 : index);
+console.log('pair order', visitKnownPair(2), log.join(','));
+log.length = 0;
+console.log('pair undefined', visitKnownPair(undefined as any), log.join(','));

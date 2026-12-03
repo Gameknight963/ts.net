@@ -1611,8 +1611,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         var cached = Call("__tsnet_frame_cache_const", "!tsnet.value", Environment(),
                             Integer(symbol), Integer(owner.captures.CellSlots[symbol]));
                         cachedConsts.Add(symbol, cached);
-                        if (owner.numericClosureTargets.TryGetValue(symbol, out var closure)) {
-                            string adapter = owner.FunctionName(closure) + "_number1_adapter";
+                        bool numberOnly = owner.numericClosureTargets.TryGetValue(symbol, out var closure);
+                        if (numberOnly || owner.valueNumberClosureTargets.TryGetValue(symbol, out closure)) {
+                            string adapter = owner.FunctionName(closure) + (numberOnly ? "_number1_adapter" : "_value_number2_adapter");
                             var captured = Instruction($"\"tsnet.known_number_closure_environment\"({cached.Name}) " +
                                 $"{{adapter = @{adapter}}} : (!tsnet.value) -> !tsnet.value", "!tsnet.value");
                             knownClosures.Add(symbol, (captured, Call("__tsnet_nullish", "i1", captured)));
@@ -2384,7 +2385,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         var adapterResult = Instruction($"func.call @{owner.FunctionName(recursive)}_adapter({parent.Name}, {Undefined().Name}, {capturedArguments.Name}) : (!tsnet.value, !tsnet.value, !tsnet.value) -> !tsnet.value", "!tsnet.value");
                         return owner.StorageType(n) == "!tsnet.string" ? Convert(adapterResult, "!tsnet.string", n) : ProducerResult(adapterResult, n);
                     }
-                    if (target.kind == NodeKind.Name && knownClosures.TryGetValue(target.symbol, out var known) &&
+                    if (target.kind == NodeKind.Name && owner.numericClosureTargets.ContainsKey(target.symbol) && knownClosures.TryGetValue(target.symbol, out var known) &&
                         SingleArgument(n.children) && owner.StorageType(n) == "f64")
                         return InvokeKnownClosure(n, target.symbol, known);
                     if (target.kind != NodeKind.Name || !owner.functions.TryGetValue(target.symbol, out var callee) || callee.right != 0 || owner.UsesArguments(callee) ||
@@ -2447,7 +2448,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         arguments.Add(argument);
                     }
                     string resultType = owner.AbiType(callee);
-                    var result = Unpack(Instruction($"func.call @{owner.FunctionName(callee)}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> {resultType}", resultType));
+                    Value Invoke() => Unpack(Call(owner.FunctionName(callee), resultType, arguments.ToArray()));
+                    var result = TryForwardedCall(n, callee, arguments, Invoke, out var forwarded) ? forwarded : Invoke();
                     if (result.Type != "!tsnet.value") return result;
                     // Type parameters use the general ABI. Concrete numeric and
                     // boolean instantiations use the ordinary checked boundary.

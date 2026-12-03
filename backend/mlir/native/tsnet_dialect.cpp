@@ -136,10 +136,11 @@ mlir::LogicalResult KnownNumberClosureEnvironmentOp::verify() {
         !mlir::isa<ValueType>(op->getResult(0).getType()))
         return emitOpError("requires a value target/result and one adapter symbol");
     auto function = mlir::SymbolTable::lookupNearestSymbolFrom<mlir::func::FuncOp>(op, adapter);
-    if (!function || function.isExternal() || function.getNumArguments() != 3 || function.getNumResults() != 1 ||
+    if (!function || function.isExternal() || (function.getNumArguments() != 3 && function.getNumArguments() != 4) || function.getNumResults() != 1 ||
         !mlir::isa<ValueType>(function.getArgumentTypes()[0]) || !mlir::isa<ValueType>(function.getArgumentTypes()[1]) ||
-        !mlir::isa<NumberType>(function.getArgumentTypes()[2]) || !mlir::isa<NumberType>(function.getResultTypes()[0]))
-        return emitOpError("requires a defined number-to-number adapter");
+        (function.getNumArguments() == 4 && !mlir::isa<ValueType>(function.getArgumentTypes()[2])) ||
+        !mlir::isa<NumberType>(function.getArgumentTypes().back()) || !mlir::isa<NumberType>(function.getResultTypes()[0]))
+        return emitOpError("requires a defined numeric adapter with an optional leading value argument");
     return mlir::success();
 }
 mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
