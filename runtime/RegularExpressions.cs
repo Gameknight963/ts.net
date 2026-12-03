@@ -293,14 +293,21 @@ public static partial class Js
         if (!match.Success || sticky && match.Index != position) { if (global || sticky) regex.LastIndex = 0d; return test ? BoxBoolean(false) : null; }
         if (global || sticky) regex.LastIndex = (double)(match.Index + match.Length);
         if (test) return BoxBoolean(true);
-        var result = new JsArray(0);
-        foreach (Group group in match.Groups) result.Append(group.Success ? RegExpCaptureText(text, group) : Undefined);
+        var captures = new object[match.Groups.Count];
+        int captureIndex = 0;
+        foreach (Group group in match.Groups)
+            captures[captureIndex++] = group.Success ? RegExpCaptureText(text, group) : Undefined;
+        var result = new JsArray(captures);
         result.DefineOwn("index", (double)match.Index); result.DefineOwn("input", text); result.DefineOwn("groups", RegExpNamedGroups(regex, match, text: text));
         if (regex.Flags.Contains('d'))
         {
-            var indices = new JsArray(0);
+            var captureIndices = new object[captures.Length];
+            captureIndex = 0;
             foreach (Group group in match.Groups)
-                indices.Append(group.Success ? new JsArray(new object[] { (double)group.Index, (double)(group.Index + group.Length) }) : Undefined);
+                captureIndices[captureIndex++] = group.Success
+                    ? new JsArray(new object[] { (double)group.Index, (double)(group.Index + group.Length) })
+                    : Undefined;
+            var indices = new JsArray(captureIndices);
             indices.DefineOwn("groups", RegExpNamedGroups(regex, match, indices));
             result.DefineOwn("indices", indices);
         }
