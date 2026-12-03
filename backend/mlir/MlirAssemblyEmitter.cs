@@ -199,6 +199,13 @@ internal static partial class MlirAssemblyEmitter
             (int Type, int Constructor, int Factory) ArgumentFactory(string kind)
             {
                 if (argumentFactories.TryGetValue(kind, out var factory)) return factory;
+                if (kind == "number_capture") {
+                    int type = plan.Ref("Tsnet.Runtime", "", "MlirNumberCaptureBody");
+                    factory = (type, plan.Method(6, type, ".ctor", -1, [-5, -9], flags: 1),
+                        plan.Method(6, jsRuntime, "MlirNumericCaptureFunction", -5, [type, -3, -4, -4]));
+                    argumentFactories.Add(kind, factory);
+                    return factory;
+                }
                 EnsureFunctionFactory();
                 bool pair = kind == "value_number2";
                 int bodyType = kind == "value1" ? functionBodyType :
@@ -310,6 +317,20 @@ internal static partial class MlirAssemblyEmitter
                     if (!op.Regions.IsEmpty && op.Name != "tsnet.try") throw Unsupported("Unexpected nested regions on " + op.Name);
                     switch (op.Name)
                     {
+                        case "tsnet.make_numeric_capture":
+                        {
+                            Arity(1, 1); Expect(op.Operands[0], new(Kind.Double)); Expect(op.Results[0].Id, new(Kind.Value));
+                            var symbol = Take("callee"); var name = Take("name"); var source = Take("source");
+                            if (symbol.Kind != "symbol" || !byName.TryGetValue(Text(symbol.Hex), out var target) ||
+                                target.Source.Blocks.IsEmpty || !target.Inputs.SequenceEqual(new[] { new Storage(Kind.Double), new Storage(Kind.Number) }) ||
+                                target.Output.Kind != Kind.Number || name.Kind != "string" || source.Kind != "string")
+                                throw Unsupported("Invalid numeric capture body or metadata");
+                            LoadArgumentAdapter("number_capture", target.Method); Load(op.Operands[0]);
+                            plan.StringBytes(f.Method, Convert.FromHexString(name.Hex ?? throw Unsupported("Missing callable name")));
+                            plan.StringBytes(f.Method, Convert.FromHexString(source.Hex ?? throw Unsupported("Missing callable source")));
+                            Ins(0x28, ArgumentFactory("number_capture").Factory);
+                            break;
+                        }
                         case "tsnet.collection_read":
                         {
                             Arity(2, 3);

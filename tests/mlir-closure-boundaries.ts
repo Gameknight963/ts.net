@@ -137,3 +137,21 @@ const mixedCallbacks = snapshotCallbacks();
 mixedCallbacks[2] = () => { ordinaryCalls++; return 17; };
 console.log('mixed callback sum', sumCallbacks(mixedCallbacks, NaN), ordinaryCalls);
 console.log('empty callback sum', Object.is(sumCallbacks([], -0), -0), sumCallbacks([], undefined as any) === undefined);
+
+function numericCallbacks(): ((value: number) => number)[] {
+    const callbacks: ((value: number) => number)[] = [];
+    for (let i = 0; i < 3; i++) callbacks.push(value => value + i);
+    return callbacks;
+}
+const numericSnapshots = numericCallbacks();
+console.log('snapshot parameters', numericSnapshots[0].length, numericSnapshots[1](4),
+    Number.isNaN((numericSnapshots[1] as any)()), (numericSnapshots[2] as any)(5, snapshotArgument()), snapshotEffects);
+function delayedSnapshotJobs(): Promise<number[]> {
+    let release!: (value: number) => void;
+    const pending = new Promise<number>(resolve => { release = resolve; });
+    const jobs: Promise<number>[] = [];
+    for (let i = 0; i < 3; i++) jobs.push(pending.then(value => value + i));
+    release(7);
+    return Promise.all(jobs);
+}
+delayedSnapshotJobs().then(values => console.log('delayed snapshots', values.join(',')));

@@ -14,7 +14,7 @@ namespace {
 struct Inliner : mlir::DialectInlinerInterface {
     using DialectInlinerInterface::DialectInlinerInterface;
     bool isLegalToInline(mlir::Operation *op, mlir::Region *, bool, mlir::IRMapping &) const override {
-        return mlir::isa<MakeFunctionOp, MakeNumber0FunctionOp, KnownNumberClosureEnvironmentOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
+        return mlir::isa<MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownNumberClosureEnvironmentOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
             NumberPackOp, NumberPayloadOp, NumberDefinedOp,
             BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>(op);
     }
@@ -25,10 +25,22 @@ Dialect::Dialect(mlir::MLIRContext *context)
     // Promotion creates ub.poison even when the input has no UB operations.
     context->getOrLoadDialect<mlir::ub::UBDialect>();
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType>();
-    addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, KnownNumberClosureEnvironmentOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
+    addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownNumberClosureEnvironmentOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
         NumberPackOp, NumberPayloadOp, NumberDefinedOp,
         BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>();
     addInterfaces<Inliner>();
+}
+mlir::LogicalResult MakeNumericCaptureOp::verify() {
+    auto *op = getOperation();
+    auto callee = op->getAttrOfType<mlir::FlatSymbolRefAttr>("callee");
+    if (!op->getOperand(0).getType().isF64() || !mlir::isa<ValueType>(op->getResult(0).getType()) ||
+        op->getAttrs().size() != 3 || !callee || !op->getAttrOfType<mlir::StringAttr>("name") || !op->getAttrOfType<mlir::StringAttr>("source"))
+        return emitOpError("requires a numeric capture, value result, callee and source metadata");
+    auto function = mlir::SymbolTable::lookupNearestSymbolFrom<mlir::func::FuncOp>(op, callee);
+    if (!function || function.isExternal() || function.getNumArguments() != 2 || function.getNumResults() != 1 ||
+        !function.getArgumentTypes()[0].isF64() || !mlir::isa<NumberType>(function.getArgumentTypes()[1]) ||
+        !mlir::isa<NumberType>(function.getResultTypes()[0])) return emitOpError("requires a defined numeric capture body");
+    return mlir::success();
 }
 mlir::LogicalResult CollectionReadOp::verify() {
     auto *op = getOperation();

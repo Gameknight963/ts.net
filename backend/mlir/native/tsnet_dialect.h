@@ -8,6 +8,17 @@
 #include "mlir/Interfaces/MemorySlotInterfaces.h"
 
 namespace tsnet {
+class MakeNumericCaptureOp : public mlir::Op<MakeNumericCaptureOp, mlir::OpTrait::OneOperand,
+    mlir::OpTrait::OneResult, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(MakeNumericCaptureOp)
+    static llvm::StringRef getOperationName() { return "tsnet.make_numeric_capture"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() {
+        static const llvm::StringRef names[] = {"callee", "name", "source"}; return names;
+    }
+    mlir::LogicalResult verify();
+};
 class CollectionBlockType : public mlir::Type::TypeBase<CollectionBlockType, mlir::Type, mlir::TypeStorage> {
 public:
     using Base::Base;

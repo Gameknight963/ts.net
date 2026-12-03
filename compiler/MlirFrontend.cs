@@ -282,7 +282,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_number_text(%value: f64) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_boolean_text(%value: i1) -> !tsnet.string");
         foreach (var f in functions.Values)
-            if (!captures.LoopClosureSnapshots.ContainsKey(f.symbol)) new Body(this, f).Emit();
+            if (!captures.LoopClosureSnapshots.TryGetValue(f.symbol, out var snapshot)) new Body(this, f).Emit();
+            else if (snapshot.Parameter != 0) new Body(this, f).EmitNumericCapture(snapshot);
         new Body(this, null).Emit();
         foreach (var (symbol, visitor) in collectionVisitors) {
             new Body(this, null).EmitCollectionVisitor(symbol, visitor, false);
@@ -1518,12 +1519,25 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (!owner.functions.TryGetValue(node.symbol, out var fn) || node.left != get_symbol(node.symbol, C).function ||
                 node.right != 0 || node.third != 0 || node.fourth != 0 || node.children != 0 || node.constant)
                 throw Error(node, "Unsupported function value form");
-            if (owner.captures.LoopClosureSnapshots.TryGetValue(fn.symbol, out int expression)) {
+            if (owner.captures.LoopClosureSnapshots.TryGetValue(fn.symbol, out var snapshot)) {
                 string source = C.function_sources.TryGetValue(node.left, out int text) ? owner.LiteralBytes(text) : "";
-                return Call("__tsnet_fixed_number_function", "!tsnet.value", NumericValue(Expression(expression), N(expression)),
-                    Literal(get_symbol(fn.symbol, C).name), Text(source));
+                int name = get_symbol(fn.symbol, C).name;
+                if (snapshot.Parameter == 0) return Call("__tsnet_fixed_number_function", "!tsnet.value",
+                    NumericValue(Expression(snapshot.Expression), N(snapshot.Expression)), Literal(name), Text(source));
+                var captured = NumericValue(Expression(snapshot.CounterRead), N(snapshot.CounterRead));
+                return Instruction($"\"tsnet.make_numeric_capture\"({captured.Name}) {{callee = @{owner.FunctionName(fn)}_capture, " +
+                    $"name = \"{owner.LiteralBytes(name)}\", source = \"{source}\"}} : (f64) -> !tsnet.value", "!tsnet.value");
             }
             return CreateFunction(fn, node.left, owner.captures.Enabled ? Environment() : Undefined());
+        }
+        internal void EmitNumericCapture(LoopClosureSnapshot snapshot)
+        {
+            owner.module.AppendLine($"  func.func private @{owner.FunctionName(function.Value)}_capture(%captured: f64, %argument: !tsnet.number) -> !tsnet.number {{");
+            packedValues.Add(N(snapshot.CounterRead).symbol, new("%captured", "f64"));
+            packedValues.Add(snapshot.Parameter, Unpack(new("%argument", "!tsnet.number")));
+            var result = Pack(Expression(snapshot.Expression));
+            Line($"func.return {result.Name} : !tsnet.number");
+            owner.module.AppendLine("  }");
         }
         Value CreateFunction(Node fn, int id, Value environment)
         {

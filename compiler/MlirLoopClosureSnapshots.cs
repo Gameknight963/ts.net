@@ -2,9 +2,11 @@ using static Tsnet.Compiler.CompilerFunctions;
 
 namespace Tsnet.Compiler;
 
+internal sealed record LoopClosureSnapshot(int Expression, int CounterRead, int Parameter);
+
 internal sealed partial class MlirCapturePlan
 {
-    internal readonly Dictionary<int, int> LoopClosureSnapshots = [];
+    internal readonly Dictionary<int, LoopClosureSnapshot> LoopClosureSnapshots = [];
     internal readonly Dictionary<int, int> SnapshotLoopCounters = [];
 
     HashSet<int> PlanLoopClosureSnapshots(Compiler compiler)
@@ -48,7 +50,7 @@ internal sealed partial class MlirCapturePlan
             }
         }
 
-        var loops = new Dictionary<int, List<(int Function, int Expression, HashSet<int> Reads)>>();
+        var loops = new Dictionary<int, List<(int Function, int Expression, int Parameter, HashSet<int> Reads)>>();
         foreach (var (symbol, (site, count)) in functions) {
             if (count != 1 || RootFunctions.ContainsKey(symbol)) continue;
             var value = N(site);
@@ -56,7 +58,13 @@ internal sealed partial class MlirCapturePlan
                 value.right != 0 || value.third != 0 || value.fourth != 0 || value.children != 0) continue;
             var fn = N(value.left);
             if (fn.kind != NodeKind.Function || fn.symbol != symbol || fn.left == 0 || fn.right != 0 || fn.third != 0 || fn.fourth != 0 ||
-                fn.children != 0 || fn.internal_continuation || get_type(fn.type, compiler).kind != TypeKind.Number) continue;
+                fn.internal_continuation || get_type(fn.type, compiler).kind != TypeKind.Number) continue;
+            int parameter = 0;
+            if (fn.children != 0) {
+                var p = N(fn.children);
+                if (p.kind != NodeKind.Variable || p.next != 0 || !OrdinaryForwardingParameter(p) || get_type(p.type, compiler).kind != TypeKind.Number) continue;
+                parameter = p.symbol;
+            }
             var body = N(fn.left);
             if (body.kind == NodeKind.Block && body.children == 0) continue;
             var returned = body.kind == NodeKind.Block ? N(body.children) : body;
@@ -79,11 +87,12 @@ internal sealed partial class MlirCapturePlan
             int owner = scalar_owner(loop, Parents, compiler);
             if (owner != 0 && (N(owner).internal_continuation || N(owner).right != 0)) continue;
             if (!loops.TryGetValue(loop, out var closures)) loops.Add(loop, closures = []);
-            closures.Add((symbol, returned.left, reads));
+            closures.Add((symbol, returned.left, parameter, reads));
 
             bool Leaf(int id)
             {
                 var node = N(id);
+                if (node.kind == NodeKind.Name && parameter != 0 && node.symbol == parameter) return true;
                 if (node.kind != NodeKind.Name || node.symbol == 0 || counter != 0 && node.symbol != counter) return false;
                 counter = node.symbol;
                 reads.Add(id);
@@ -99,7 +108,7 @@ internal sealed partial class MlirCapturePlan
             SnapshotLoopCounters.Add(loop, counter);
             foreach (var closure in closures) {
                 if (closure.Reads.Any(id => N(id).symbol != counter)) continue;
-                LoopClosureSnapshots.Add(closure.Function, closure.Expression);
+                LoopClosureSnapshots.Add(closure.Function, new(closure.Expression, closure.Reads.First(), closure.Parameter));
                 snapshotReads.UnionWith(closure.Reads);
             }
         }
