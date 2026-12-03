@@ -3,9 +3,17 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 public static partial class Js
 {
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void IncrementNumberIndex(object receiver, double? index)
+    {
+        if (index.HasValue && receiver is TypedArrayValue typed && typed.TryIncrementUint16(index.GetValueOrDefault())) return;
+        IndexSetNumberKeyValue(receiver, index, NumberValue(IndexGetNumber(receiver, index)) + 1);
+    }
+
     static readonly string[] TypedArrayNames = { "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float16Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array" };
     static readonly Dictionary<string, JsFunction> TypedArrayConstructors = new();
     static JsFunction GetTypedArrayConstructor(string name)
@@ -81,6 +89,18 @@ public static partial class Js
             if (numberKind == TypedArrayNumberKind.Int8) return unchecked((sbyte)Buffer.Bytes[Offset + position]);
             if (numberKind == TypedArrayNumberKind.None) return Cast<double?>(Read(position), "checked conversion failed");
             return ReadTypedArrayNumber(Buffer.Bytes.AsSpan(Offset + position * Size, Size), numberKind);
+        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool TryIncrementUint16(double index)
+        {
+            int position = (int)index;
+            if (numberKind != TypedArrayNumberKind.Uint16 || Buffer.Resizable || Buffer.Detached ||
+                Buffer is SharedBuffer || position != index || (uint)position >= (uint)FixedCount) return false;
+            var bytes = Buffer.Bytes.AsSpan(Offset + position * sizeof(ushort), sizeof(ushort));
+            ushort previous = MemoryMarshal.Read<ushort>(bytes);
+            ushort next = unchecked((ushort)(previous + 1));
+            MemoryMarshal.Write(bytes, in next);
+            return true;
         }
         internal object ReadIndex(double index) => Valid(index) ? Read((int)index) : Undefined;
         // Conversion can resize the buffer. Preserve the integer index and let

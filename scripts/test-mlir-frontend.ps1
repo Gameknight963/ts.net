@@ -68,6 +68,14 @@ try {
                 !$optimized.Contains('call @__tsnet_read_byte_at(')){
                 throw 'Expected direct reads from a checked byte window'
             }
+            $unusedIncrement=[regex]::Match($optimized,'(?ms)^  func.func @incrementWord_f\d+\(.*?^  \}').Value
+            $usedIncrement=[regex]::Match($optimized,'(?ms)^  func.func @incrementWordAndRead_f\d+\(.*?^  \}').Value
+            $effectfulIncrement=[regex]::Match($optimized,'(?ms)^  func.func @incrementWordAfterCall_f\d+\(.*?^  \}').Value
+            $combined='call @__tsnet_increment_number_index('
+            if(!$unusedIncrement.Contains($combined) -or !$usedIncrement -or $usedIncrement.Contains($combined) -or
+                !$effectfulIncrement -or $effectfulIncrement.Contains($combined)){
+                throw 'Expected to combine only the unused increment without an intervening call'
+            }
         }
         if($fixture -eq 'array-number-writes') {
             dotnet tests/mlir-bridge/bin/Release/net10.0/MlirBridge.Tests.dll --optimize "$directory/input.mlir" "$directory/optimized.mlir"

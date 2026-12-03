@@ -258,3 +258,47 @@ function mixBeforeShiftInitialization(view: Uint8Array): void {
     console.log('initialized shift', mix(1));
 }
 mixBeforeShiftInitialization(nearbyBytes);
+
+function incrementWord(words: Uint16Array, index: number): void { ++words[index]; }
+function incrementWordAndRead(words: Uint16Array, index: number): number { return ++words[index]; }
+const words = new Uint16Array([65535, 5, 123]);
+incrementWord(words.subarray(0, 2), -0);
+incrementWord(words.subarray(1), 0);
+console.log(words.join(","));
+words[0] = 65535;
+console.log(incrementWordAndRead(words, 0), words[0]);
+for (const index of [-1, 1.5, NaN, Infinity, 3]) incrementWord(words, index);
+console.log(words.join(","));
+Object.defineProperty(words, "undefined", {value: 7, writable: true});
+incrementWord(words, undefined as unknown as number);
+console.log((words as any).undefined);
+
+const incrementEvents: string[] = [];
+const wordProxy = new Proxy({0: 7}, {
+    get(target, key, receiver) { incrementEvents.push("get " + String(key)); return Reflect.get(target, key, receiver); },
+    set(target, key, value, receiver) { incrementEvents.push("set " + String(key) + " " + value); return Reflect.set(target, key, value, receiver); }
+});
+incrementWord(wordProxy as unknown as Uint16Array, 0);
+function incrementWordAfterCall(words: Uint16Array, index: number, effect: () => void): void {
+    const value = words[index];
+    effect();
+    words[index] = value + 1;
+}
+incrementWordAfterCall(wordProxy as unknown as Uint16Array, 0, () => incrementEvents.push("effect"));
+console.log(incrementEvents.join(","));
+
+const sharedWord = new Uint16Array(new SharedArrayBuffer(2));
+sharedWord[0] = 99;
+incrementWord(sharedWord, 0);
+console.log(sharedWord[0]);
+const wordBuffer = new ArrayBuffer(4, { maxByteLength: 8 });
+const growingWords = new Uint16Array(wordBuffer);
+incrementWord(growingWords, 1);
+wordBuffer.resize(2);
+incrementWord(growingWords, 1);
+wordBuffer.resize(4);
+incrementWord(growingWords, 1);
+console.log(growingWords[1]);
+wordBuffer.transfer();
+incrementWord(growingWords, 1);
+console.log(growingWords[1]);
