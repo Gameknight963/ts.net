@@ -45,7 +45,7 @@ public static partial class Js
     static bool ArrayMapStorageBound(TsObject source, long length) => source switch
     {
         NumberArray numbers => numbers.HasDenseMapStorage(length),
-        TaggedArray tagged => tagged.TryTags(length) != null,
+        TaggedArray tagged => tagged.HasTagStorage(length),
         JsArray array when array.GetType() == typeof(JsArray) => array.DenseRange(length) != null,
         _ => false
     };

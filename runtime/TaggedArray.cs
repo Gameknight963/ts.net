@@ -11,6 +11,9 @@ public sealed partial class TaggedArray : JsArray
     // Numeric maps need this only for reference values or cached number boxes.
     object[] references = Array.Empty<object>();
     uint length;
+    // While there is no reference buffer, these tags are known to be 1.
+    // A negative value disables caching after exporting the mutable tags.
+    int verifiedNumericPrefix;
     // Property and prototype behavior belongs to this wrapper, not its backing array.
     JsArray materialized;
     public TaggedArray(int count) { length = (uint)count; }
@@ -73,9 +76,20 @@ public sealed partial class TaggedArray : JsArray
     }
     internal double[] TryPackedNumbers(double limit)
     {
-        if (TryTags(limit) == null) return null;
-        if (tags.AsSpan(0, (int)limit).IndexOfAnyExcept((byte)1) >= 0) return null;
-        return numbers;
+        if (!HasTagStorage(limit)) return null;
+        int end = (int)limit;
+        bool packed = CanCacheNumericPrefix
+            ? VerifyNumericPrefix(end)
+            : tags.AsSpan(0, end).IndexOfAnyExcept((byte)1) < 0;
+        return packed ? numbers : null;
+    }
+    bool CanCacheNumericPrefix => references.Length == 0 && verifiedNumericPrefix >= 0;
+    bool VerifyNumericPrefix(int end)
+    {
+        if (end <= verifiedNumericPrefix) return true;
+        int firstOther = tags.AsSpan(verifiedNumericPrefix, end - verifiedNumericPrefix).IndexOfAnyExcept((byte)1);
+        verifiedNumericPrefix = firstOther < 0 ? end : verifiedNumericPrefix + firstOther;
+        return firstOther < 0;
     }
     internal double[] TryWritablePackedNumbers(double limit)
     {
@@ -131,6 +145,7 @@ public sealed partial class TaggedArray : JsArray
     {
         if(materialized!=null){materialized.DeleteOwn(index.ToString(System.Globalization.CultureInfo.InvariantCulture));return;}
         if(index>=length || index>=(uint)tags.Length)return;
+        verifiedNumericPrefix = Math.Min(verifiedNumericPrefix, (int)index);
         tags[index]=0;numbers[index]=0;if (index < (uint)references.Length) references[index]=null;
     }
     object BoxAt(uint index)
@@ -254,12 +269,20 @@ public sealed partial class TaggedArray : JsArray
         if (count < length && count < (uint)tags.Length)
         {
             int end = (int)Math.Min(length, (uint)tags.Length), start = (int)count;
+            verifiedNumericPrefix = Math.Min(verifiedNumericPrefix, start);
             Array.Clear(tags, start, end - start);Array.Clear(numbers, start, end - start);if (references.Length != 0) Array.Clear(references, start, end - start);
         }
         length = count;
     }
     internal object[] MaterializedDenseRange(double limit) => materialized != null ? materialized.DenseRange(limit) : limit >= 0 && limit <= length && limit <= tags.Length ? Materialize().DenseRange(limit) : null;
-    public byte[] TryTags(double limit) => CanUseElementStorage && materialized == null && limit >= 0 && limit <= length && limit <= tags.Length ? tags : null;
+    internal bool HasTagStorage(double limit) =>
+        CanUseElementStorage && materialized == null && limit >= 0 && limit <= length && limit <= tags.Length;
+    public byte[] TryTags(double limit)
+    {
+        if (!HasTagStorage(limit)) return null;
+        verifiedNumericPrefix = -1;
+        return tags;
+    }
     internal override bool TryCopyWithin(long start, long target, long count)
     {
         if (!CanBulkCopyWithin(start, target, count)) return false;
@@ -269,7 +292,14 @@ public sealed partial class TaggedArray : JsArray
         if (!CopyWithinFits(start, target, count, extent)) return false;
 
         int first = (int)start, destination = (int)target, size = (int)count;
-        Array.Copy(tags, first, tags, destination, size);
+        // Copying numeric tags onto other numeric tags has no effect. A copy
+        // from outside the verified prefix can introduce holes into it.
+        if (!CanCacheNumericPrefix || !VerifyNumericPrefix(Math.Max(first, destination) + size))
+        {
+            if (first + size > verifiedNumericPrefix)
+                verifiedNumericPrefix = Math.Min(verifiedNumericPrefix, destination);
+            Array.Copy(tags, first, tags, destination, size);
+        }
         Array.Copy(numbers, first, numbers, destination, size);
         if (references.Length != 0) Array.Copy(references, first, references, destination, size);
         return true;

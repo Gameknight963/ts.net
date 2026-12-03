@@ -5,7 +5,7 @@ public sealed partial class TaggedArray
 {
     internal double? TrySumNumbers(double? initial)
     {
-        if (TryTags(length) == null || length > numbers.Length) return null;
+        if (!HasTagStorage(length) || length > numbers.Length) return null;
         double sum = Js.NumberValue(initial);
         bool found = false;
         for (int i = 0; i < (int)length; i++)

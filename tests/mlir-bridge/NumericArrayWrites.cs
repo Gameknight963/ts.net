@@ -37,6 +37,16 @@ public static class NumericArrayWrites
         var other = new CustomObject();
         Js.IndexSetNumberKeyValue(other, 1, 4);
         if (other.Key != "1" || other.Value != 4) throw new Exception("Arbitrary receiver fallback changed");
+
+        var tagged = new TaggedArray(new object[] { 1d, 2d, 3d });
+        object copy = tagged.Get("copyWithin");
+        Js.CallMethod(copy, tagged, new object[] { 0d, 0d, 3d });
+        byte[] tags = tagged.TryTags(3);
+        tags[1] = 0;
+        Js.CallMethod(copy, tagged, new object[] { 0d, 1d, 2d });
+        if (tagged.HasElement(0))
+            throw new Exception("Numeric copy reused a prefix verified before the tags were exported");
+
         Console.WriteLine("PASS numeric array index writes, storage layouts, sparse values and exact subclass fallbacks");
     }
 }

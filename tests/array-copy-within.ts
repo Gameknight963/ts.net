@@ -90,3 +90,28 @@ console.log('tagged overlap', !(2 in copyAlias), Object.is(copyAlias[3], -0), co
 copyAlias[40] = sharedItem;
 numericCopy.copyWithin(1, 40, 41);
 console.log('materialized numeric copy', copyAlias[1] === sharedItem, copyAlias.length);
+
+const packedCopy: number[] = [1, 2, 3, 4, 5, 6];
+const packedAlias: any[] = packedCopy;
+packedCopy.copyWithin(1, 0, 5);
+delete packedAlias[2];
+packedCopy.copyWithin(0, 2, 3);
+packedCopy.copyWithin(3, 0, 1);
+console.log('copy deleted numeric slot twice', Object.hasOwn(packedCopy, '0'), Object.hasOwn(packedCopy, '3'));
+packedCopy[0] = -0;
+packedCopy[2] = NaN;
+packedCopy[3] = 4;
+packedCopy.copyWithin(0, 0, 6);
+packedCopy.length = 3;
+packedCopy.length = 6;
+packedCopy.copyWithin(0, 2, 6);
+console.log('copy after numeric shrink and growth', Number.isNaN(packedCopy[0]), Object.keys(packedCopy).join(','));
+
+const formerlyPacked: number[] = [1, 2, 3, 4];
+const formerlyPackedAlias: any[] = formerlyPacked;
+formerlyPacked.copyWithin(0, 0, 4);
+formerlyPackedAlias[1] = sharedItem;
+formerlyPackedAlias[2] = undefined;
+formerlyPacked.copyWithin(0, 1, 3);
+console.log('copy reference and undefined after numeric copy', formerlyPackedAlias[0] === sharedItem,
+    Object.hasOwn(formerlyPackedAlias, '1'), formerlyPackedAlias[1] === undefined);
