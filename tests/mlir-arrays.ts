@@ -106,3 +106,14 @@ try {
     literalFirst = localNumeric[0];
 } finally { delete (Array.prototype as any)[0]; }
 console.log('typed literal own write', literalFirst, literalSetterCalls);
+
+function sumNumeric(input: number[], initial: number): number {
+    const values = input;
+    let sum = initial;
+    for (let i = 0; i < values.length; i++) sum += values[i];
+    return sum;
+}
+console.log('ordered number sum', sumNumeric([-1e16, 1], 1e16));
+const numericHole: number[] = [2, 3];
+delete numericHole[1];
+console.log('number sum hole', Number.isNaN(sumNumeric(numericHole, 0)));

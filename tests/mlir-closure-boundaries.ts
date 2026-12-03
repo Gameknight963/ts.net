@@ -124,3 +124,16 @@ function shadowedCallbacks(): (() => number)[] {
     return callbacks;
 }
 console.log(shadowedCallbacks().map(callback => callback()).join(','));
+
+function sumCallbacks(input: (() => number)[], initial: number): number {
+    const values = input;
+    let total = initial;
+    for (let i = 0; i < values.length; i++) total += values[i]();
+    return total;
+}
+console.log('fixed callback sum', sumCallbacks(snapshots, 3));
+let ordinaryCalls = 0;
+const mixedCallbacks = snapshotCallbacks();
+mixedCallbacks[2] = () => { ordinaryCalls++; return 17; };
+console.log('mixed callback sum', sumCallbacks(mixedCallbacks, NaN), ordinaryCalls);
+console.log('empty callback sum', Object.is(sumCallbacks([], -0), -0), sumCallbacks([], undefined as any) === undefined);
