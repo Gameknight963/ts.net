@@ -89,6 +89,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_require_string(%payload: !tsnet.string, %defined: i1) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_array() -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_frame_cache_const(%frame: !tsnet.value, %symbol: i32, %slot: i32) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_const_cache_miss(!tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_frame_read_cached_const(%cached: !tsnet.value, %frame: !tsnet.value, %symbol: i32, %slot: i32) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_can_pack_push(%array: !tsnet.value, %count: f64) -> i1");
         module.AppendLine("  func.func private @__tsnet_can_pack_class(%class: !tsnet.value) -> i1");
@@ -360,6 +361,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_create_class"] = new("Tsnet.Runtime", "", "Js", "MlirCreateClass"),
             ["__tsnet_can_pack_push"] = new("Tsnet.Runtime", "", "Js", "CanGuardPrivateArrayPush"),
             ["__tsnet_frame_cache_const"] = new("Tsnet.Runtime", "", "Js", "MlirFrameCacheConst"),
+            ["__tsnet_const_cache_miss"] = new("Tsnet.Runtime", "", "Js", "MlirConstCacheMiss"),
             ["__tsnet_frame_read_cached_const"] = new("Tsnet.Runtime", "", "Js", "MlirFrameReadCachedConst"),
             ["__tsnet_can_pack_class"] = new("Tsnet.Runtime", "", "Js", "CanPackKnownClassArray"),
             ["__tsnet_packed_loop_limit"] = new("Tsnet.Runtime", "", "Js", "LoopLimit"),
@@ -1611,11 +1613,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     foreach (int symbol in stableCaptures)
                         stableCaptureValues.Add(symbol, Call("__tsnet_frame_read_slot", "!tsnet.value", Environment(),
                             Integer(symbol), Integer(owner.captures.CellSlots[symbol])));
-                if (owner.loopConstReads.TryGetValue(fn.symbol, out var reads))
+                if (owner.loopConstReads.TryGetValue(fn.symbol, out var reads)) {
+                    bool probeForwarded = reads.Any(owner.valueNumberClosureTargets.ContainsKey);
                     foreach (int symbol in reads) {
                         var cached = Call("__tsnet_frame_cache_const", "!tsnet.value", Environment(),
                             Integer(symbol), Integer(owner.captures.CellSlots[symbol]));
                         cachedConsts.Add(symbol, cached);
+                        if (probeForwarded && !owner.valueNumberClosureTargets.ContainsKey(symbol))
+                            forwardedConstMisses.Add(symbol, Call("__tsnet_const_cache_miss", "i1", cached));
                         bool numberOnly = owner.numericClosureTargets.TryGetValue(symbol, out var closure);
                         if (numberOnly || owner.valueNumberClosureTargets.TryGetValue(symbol, out closure)) {
                             string adapter = owner.FunctionName(closure) + (numberOnly ? "_number1_adapter" : "_value_number2_adapter");
@@ -1624,6 +1629,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             knownClosures.Add(symbol, (captured, Call("__tsnet_nullish", "i1", captured)));
                         }
                     }
+                }
                 Statement(fn.left);
                 if (!terminated)
                 {
@@ -2413,54 +2419,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         if (il_collection_set_call(id, C)) return CollectionNumberPair(PropertyReference(target), n);
                         return RuntimeMethodCall(PropertyReference(target), n.children, n);
                     }
-                    var parameters = owner.SourceParameters(callee).ToArray();
-                    var inputIds = new List<int>();
-                    for (int arg = n.children; arg != 0; arg = N(arg).next) inputIds.Add(arg);
-                    bool spread = inputIds.Any(id => N(id).kind == NodeKind.Spread);
-                    var captured = spread ? ArgumentArray(n.children) : default;
-                    var inputs = spread ? [] : inputIds.Select(Expression).ToArray();
-                    var arguments = new List<Value>();
-                    if (owner.captures.Enabled)
-                        arguments.Add(function is {} selfCall && selfCall.symbol == callee.symbol && selfCall.constant
-                            ? new("%parent_environment", "!tsnet.value") : Call("__tsnet_frame_root", "!tsnet.value", Environment()));
-                    if (callee.fourth != 0) arguments.Add(Undefined());
-                    for (int i = 0; i < parameters.Length; i++)
-                    {
-                        var parameter = parameters[i]; Value argument;
-                        if (parameter.third != 0)
-                        {
-                            if (spread) argument = Call("__tsnet_call_rest", "!tsnet.value", captured, Integer(i), Boolean(false));
-                            else
-                            {
-                                argument = Call("__tsnet_array", "!tsnet.value");
-                                int element = get_type(parameter.type, C).element;
-                                for (int rest = i; rest < inputs.Length; rest++)
-                                {
-                                    var item = inputs[rest];
-                                    if (!owner.GeneralStrings && element != 0 && get_type(element, C).kind == TypeKind.String && get_type(N(inputIds[rest]).type, C).kind == TypeKind.String)
-                                        item = Convert(item, "!tsnet.string", n);
-                                    Effect("__tsnet_array_append", argument, Convert(item, "!tsnet.value", n));
-                                }
-                            }
-                        }
-                        else if (spread) argument = PropertyRead(new(captured, Pack(Constant(i)), true), parameter);
-                        else if (i < inputs.Length) argument = inputs[i];
-                        else if (parameter.constant || parameter.left != 0) argument = Undefined();
-                        else throw Error(n, "Missing required argument");
-                        argument = Convert(argument, owner.StorageType(parameter), n);
-                        if (owner.ParameterType(parameter) == "!tsnet.string") argument = ProveString(argument, Defined(argument));
-                        else if (Paired(argument.Type)) argument = Pack(argument);
-                        arguments.Add(argument);
-                    }
-                    string resultType = owner.AbiType(callee);
-                    Value Invoke() => Unpack(Call(owner.FunctionName(callee), resultType, arguments.ToArray()));
-                    var result = TryForwardedCall(n, callee, arguments, Invoke, out var forwarded) ? forwarded : Invoke();
-                    if (result.Type != "!tsnet.value") return result;
-                    // Type parameters use the general ABI. Concrete numeric and
-                    // boolean instantiations use the ordinary checked boundary.
-                    // A string annotation alone does not prove a raw string:
-                    // e.g. a missing array element plus 1 can still be NaN.
-                    return owner.StorageType(n) == "!tsnet.string" ? Convert(result, "!tsnet.string", n) : ProducerResult(result, n);
+                    return TryForwardedCall(n, callee, () => EmitDirectCall(n, callee), out var forwarded)
+                        ? forwarded : EmitDirectCall(n, callee);
                 }
                 case NodeKind.Property:
                     if (owner.Text(n.name) == "length" && n.fourth == 0 && get_type(N(n.left).type, C).kind == TypeKind.String)
@@ -2472,6 +2432,59 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return PropertyRead(PropertyReference(n), n);
                 default: throw Error(n, "Unsupported expression " + n.kind);
             }
+        }
+        Value EmitDirectCall(Node n, Node callee)
+        {
+            var parameters = owner.SourceParameters(callee).ToArray();
+            var inputIds = new List<int>();
+            for (int arg = n.children; arg != 0; arg = N(arg).next) inputIds.Add(arg);
+            bool spread = inputIds.Any(id => N(id).kind == NodeKind.Spread);
+            var captured = spread ? ArgumentArray(n.children) : default;
+            var inputs = spread ? [] : inputIds.Select(Expression).ToArray();
+            var arguments = new List<Value>();
+            if (owner.captures.Enabled)
+                arguments.Add(function is {} selfCall && selfCall.symbol == callee.symbol && selfCall.constant
+                    ? new("%parent_environment", "!tsnet.value") : Call("__tsnet_frame_root", "!tsnet.value", Environment()));
+            if (callee.fourth != 0) arguments.Add(Undefined());
+            for (int i = 0; i < parameters.Length; i++)
+            {
+                var parameter = parameters[i]; Value argument;
+                if (parameter.third != 0)
+                {
+                    if (spread) argument = Call("__tsnet_call_rest", "!tsnet.value", captured, Integer(i), Boolean(false));
+                    else
+                    {
+                        argument = Call("__tsnet_array", "!tsnet.value");
+                        int element = get_type(parameter.type, C).element;
+                        for (int rest = i; rest < inputs.Length; rest++)
+                        {
+                            var item = inputs[rest];
+                            if (!owner.GeneralStrings && element != 0 && get_type(element, C).kind == TypeKind.String && get_type(N(inputIds[rest]).type, C).kind == TypeKind.String)
+                                item = Convert(item, "!tsnet.string", n);
+                            Effect("__tsnet_array_append", argument, Convert(item, "!tsnet.value", n));
+                        }
+                    }
+                }
+                else if (spread) argument = PropertyRead(new(captured, Pack(Constant(i)), true), parameter);
+                else if (i < inputs.Length) argument = inputs[i];
+                else if (parameter.constant || parameter.left != 0) argument = Undefined();
+                else throw Error(n, "Missing required argument");
+                arguments.Add(DirectArgument(argument, parameter, n));
+            }
+            string resultType = owner.AbiType(callee);
+            var result = Unpack(Call(owner.FunctionName(callee), resultType, arguments.ToArray()));
+            if (result.Type != "!tsnet.value") return result;
+            // Type parameters use the general ABI. Concrete numeric and
+            // boolean instantiations use the ordinary checked boundary.
+            // A string annotation alone does not prove a raw string:
+            // e.g. a missing array element plus 1 can still be NaN.
+            return owner.StorageType(n) == "!tsnet.string" ? Convert(result, "!tsnet.string", n) : ProducerResult(result, n);
+        }
+        Value DirectArgument(Value argument, Node parameter, Node call)
+        {
+            argument = Convert(argument, owner.StorageType(parameter), call);
+            if (owner.ParameterType(parameter) == "!tsnet.string") return ProveString(argument, Defined(argument));
+            return Paired(argument.Type) ? Pack(argument) : argument;
         }
         void Statement(int id)
         {

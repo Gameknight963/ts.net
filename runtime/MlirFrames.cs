@@ -180,6 +180,8 @@ public static partial class Js
     }
     public static object MlirFrameCacheConst(object environment, int symbol, int slot) => environment is MlirFrame frame
         ? frame.CacheConst(symbol, slot) : UncachedMlirConst;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool MlirConstCacheMiss(object cached) => ReferenceEquals(cached, UncachedMlirConst);
     public static double? MlirFrameProbeNumber(object environment, int symbol, int slot) =>
         environment is MlirFrame frame ? frame.ProbeNumber(symbol, slot) : null;
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

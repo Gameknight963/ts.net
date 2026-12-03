@@ -6,7 +6,9 @@ internal sealed partial class MlirFrontend
 {
     sealed partial class Body
     {
-        bool TryForwardedCall(Node call, Node helper, List<Value> inputs, Func<Value> invoke, out Value result)
+        readonly Dictionary<int, Value> forwardedConstMisses = [];
+
+        bool TryForwardedCall(Node call, Node helper, Func<Value> invoke, out Value result)
         {
             result = default;
             if (knownClosures.Count == 0 || !owner.captures.RootFunctions.ContainsKey(helper.symbol) ||
@@ -17,14 +19,30 @@ internal sealed partial class MlirFrontend
             if (actual.kind != NodeKind.Name || !knownClosures.TryGetValue(actual.symbol, out var known) ||
                 !owner.valueNumberClosureTargets.TryGetValue(actual.symbol, out var closure)) return false;
 
-            // Ordinary helper argument conversion happens before the forwarded
-            // call. Reuse those already-evaluated values, even when reordered.
-            var first = inputs[proof.Forwarded[0] + 1];
-            var second = inputs[proof.Forwarded[1] + 1];
-            if (first.Type != "!tsnet.value" || second.Type != "!tsnet.number") return false;
-            result = Merge(known.Missing, invoke, () => Unpack(Call(owner.FunctionName(closure), "!tsnet.number",
-                known.Environment, first, second)), call);
+            if (owner.ParameterType(N(proof.Parameters[proof.Forwarded[0]])) != "!tsnet.value" ||
+                owner.ParameterType(N(proof.Parameters[proof.Forwarded[1]])) != "!tsnet.number") return false;
+            var miss = known.Missing;
+            var saved = new Dictionary<int, Value> { [proof.CallbackIndex] = cachedConsts[actual.symbol] };
+            for (int i = 0; i < proof.Arguments.Count; i++) {
+                var argument = N(proof.Arguments[i]);
+                if (argument.kind != NodeKind.Name || !forwardedConstMisses.TryGetValue(argument.symbol, out var missing)) continue;
+                miss = Instruction($"arith.ori {miss.Name}, {missing.Name} : i1", "i1");
+                saved[i] = cachedConsts[argument.symbol];
+            }
+            result = Merge(miss, invoke, InvokeKnown, call);
             return true;
+
+            Value InvokeKnown()
+            {
+                // Initialized immutable reads may use their cache. Evaluate
+                // the other outer arguments before any parameter conversion.
+                var inputs = new Value[proof.Arguments.Count];
+                for (int i = 0; i < inputs.Length; i++)
+                    inputs[i] = saved.TryGetValue(i, out var value) ? value : Expression(proof.Arguments[i]);
+                for (int i = 0; i < inputs.Length; i++) inputs[i] = DirectArgument(inputs[i], N(proof.Parameters[i]), call);
+                return Unpack(Call(owner.FunctionName(closure), "!tsnet.number", known.Environment,
+                    inputs[proof.Forwarded[0]], inputs[proof.Forwarded[1]]));
+            }
         }
     }
 }

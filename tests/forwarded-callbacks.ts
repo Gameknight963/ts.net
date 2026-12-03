@@ -60,3 +60,14 @@ const knownPair: Callback = (value, index) => value.count + (index === undefined
 console.log('pair order', visitKnownPair(2), log.join(','));
 log.length = 0;
 console.log('pair undefined', visitKnownPair(undefined as any), log.join(','));
+
+function visitKnownItem(): number {
+    let total = 0;
+    for (let i = 0; i < 2; i++) total += callKnownPair(knownPair, second(), pendingItem, last());
+    return total;
+}
+log.length = 0;
+try { visitKnownItem(); } catch (error) { console.log('item tdz', (error as Error).name, log.join(',')); }
+const pendingItem = { count: 6 };
+log.length = 0;
+console.log('cached item', visitKnownItem(), log.join(','));
