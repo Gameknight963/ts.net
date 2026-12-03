@@ -153,6 +153,30 @@ public static partial class Js
         return array.FixedCount == bytes.Length ? bytes : null;
     }
     public static bool MlirHasByteReadBuffer(byte[] bytes) => bytes != null;
+    public static bool MlirTryFrameForwardByteCopy(object receiver, int symbol, int slot,
+        double start, bool present, double end, double distance) =>
+        receiver is MlirFrame frame && MlirTryForwardByteCopy(frame.ProbeOwnValue(symbol, slot), start, present, end, distance);
+
+    public static bool MlirTryForwardByteCopy(object receiver, double start, bool present, double end, double distance)
+    {
+        if (!present || start < 0 || !(start < end) || !(distance > 0 && distance <= start)) return false;
+        byte[] bytes = MlirProbeByteReadBuffer(receiver);
+        if (bytes == null || end > bytes.Length) return false;
+        int first = (int)start, last = (int)end, previous = (int)distance;
+        if (start != first || end != last || distance != previous) return false;
+
+        // Copy only from bytes that already exist when each range is read.
+        int count = last - first;
+        int filled = Math.Min(previous, count);
+        bytes.AsSpan(first - previous, filled).CopyTo(bytes.AsSpan(first, filled));
+        while (filled < count) {
+            int next = Math.Min(filled, count - filled);
+            bytes.AsSpan(first, next).CopyTo(bytes.AsSpan(first + filled, next));
+            filled += next;
+        }
+        return true;
+    }
+
     public static byte[] MlirProbeInt32WriteBuffer(object value, int limit)
     {
         if (value is not TypedArrayValue array || array.Kind is not ("Int32" or "Uint32") ||

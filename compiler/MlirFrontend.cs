@@ -256,6 +256,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_probe_packed_number_write(!tsnet.value, i32) -> memref<?xf64>");
         module.AppendLine("  func.func private @__tsnet_has_packed_number_buffer(memref<?xf64>) -> i1");
         module.AppendLine("  func.func private @__tsnet_canonical_number(f64) -> f64");
+        module.AppendLine("  func.func private @__tsnet_try_forward_byte_copy(!tsnet.value, f64, i1, f64, f64) -> i1");
+        module.AppendLine("  func.func private @__tsnet_try_frame_forward_byte_copy(!tsnet.value, i32, i32, f64, i1, f64, f64) -> i1");
         module.AppendLine("  func.func private @__tsnet_index_get_number_value(%receiver: !tsnet.value, %key: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_property_get_number(%receiver: !tsnet.value, %key: !tsnet.string) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_index_set(%receiver: !tsnet.value, %key: !tsnet.value, %value: !tsnet.value)");
@@ -564,6 +566,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_probe_packed_number_write"] = new("Tsnet.Runtime", "", "Js", "MlirProbePackedNumberWrite"),
             ["__tsnet_has_packed_number_buffer"] = new("Tsnet.Runtime", "", "Js", "MlirHasPackedNumberBuffer"),
             ["__tsnet_canonical_number"] = new("Tsnet.Runtime", "", "Js", "CanonicalNumber"),
+            ["__tsnet_try_forward_byte_copy"] = new("Tsnet.Runtime", "", "Js", "MlirTryForwardByteCopy"),
+            ["__tsnet_try_frame_forward_byte_copy"] = new("Tsnet.Runtime", "", "Js", "MlirTryFrameForwardByteCopy"),
             ["__tsnet_index_get_number_value"] = new("Tsnet.Runtime", "", "Js", "IndexGetNumberValue"),
             ["__tsnet_property_get_number"] = new("Tsnet.Runtime", "", "Js", "GetNumber"),
             ["__tsnet_index_set"] = new("Tsnet.Runtime", "", "Js", "IndexSet"),

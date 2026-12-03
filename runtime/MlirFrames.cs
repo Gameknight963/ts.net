@@ -39,6 +39,13 @@ public static partial class Js
         }
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal ref MlirSlot OwnSlot(int slot) => ref (slot == 0 ? ref first : ref ((MlirSlot[])more)[slot - 1]);
+        internal object ProbeOwnValue(int symbol, int slot)
+        {
+            if (slot != 0 && (more is not MlirSlot[] slots || (uint)(slot - 1) >= (uint)slots.Length)) return null;
+            ref var value = ref OwnSlot(slot);
+            return value.Occupied && value.Initialized && !value.Numeric && value.Symbol == symbol ? value.Value : null;
+        }
+
         internal void DeclareSlot(int slot, MlirSlot value)
         {
             if (more is not MlirSlot[] slots || slot < 0 || slot > slots.Length) throw new ArgumentOutOfRangeException(nameof(slot));

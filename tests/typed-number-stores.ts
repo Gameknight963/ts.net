@@ -161,3 +161,62 @@ writeUntilDetached(unsignedSequence, () => {
     if (detachSeen++ === 0) (sequenceBuffer as any).transfer();
 });
 console.log('detach from body', detachSeen, unsignedSequence.length);
+
+function copyByteRange(view: Uint8Array, start: number, end: number, distance: number): number {
+    let i = start;
+    for (; i < end; ++i) view[i] = view[i - distance];
+    return i;
+}
+
+const copyBytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+console.log('overlapping copy', copyByteRange(copyBytes, 2, 8, 2), copyBytes.join(','));
+const disjointBytes = new Uint8Array([41, 42, 43, 44, 45, 46, 47, 48]);
+console.log('disjoint copy', copyByteRange(disjointBytes, 4, 6, 4), disjointBytes.join(','));
+console.log('empty copy', copyByteRange(copyBytes, 3, 3, 1), copyBytes.join(','));
+console.log('absent index', copyByteRange(copyBytes, undefined as unknown as number, 4, 1));
+console.log('negative source', copyByteRange(copyBytes, 0, 2, 1), copyBytes.join(','));
+console.log('fractional copy', copyByteRange(copyBytes, 1.5, 4, 1), copyBytes.join(','));
+console.log('self copy', copyByteRange(copyBytes, 5, 7, 0), copyBytes.join(','));
+console.log('out of bounds copy', copyByteRange(copyBytes, 6, 10, 2), copyBytes.join(','));
+const widerView = new Uint8Array([10, 20, 30, 40, 50, 60]);
+const narrowerView = widerView.subarray(1, 5);
+console.log('subview copy', copyByteRange(narrowerView, 2, 4, 2), widerView.join(','));
+const sharedCopy = new Uint8Array(new SharedArrayBuffer(4));
+sharedCopy[0] = 5;
+console.log('shared copy', copyByteRange(sharedCopy, 1, 4, 1), sharedCopy.join(','));
+const ordered: string[] = [];
+const proxyCopy = new Proxy({0: 3}, {
+    get(target, key) { ordered.push('get ' + String(key)); return Reflect.get(target, key); },
+    set(target, key, value) { ordered.push('set ' + String(key)); return Reflect.set(target, key, value); }
+});
+console.log('proxy copy', copyByteRange(proxyCopy as unknown as Uint8Array, 1, 4, 1), ordered.join(','));
+
+function copyFromCapturedView(): void {
+    const changes: string[] = [];
+    const replacement = new Uint8Array([20, 21, 22, 23]);
+    let current = new Proxy({}, {
+        get(target, key) { changes.push('get ' + String(key)); current = replacement; return 19; },
+        set(target, key, value) { changes.push('set ' + String(key) + ':' + value); return true; }
+    }) as unknown as Uint8Array;
+    const copy = (start: number, stop: number, distance: number) => {
+        let i = start;
+        for (; i < stop; ++i) current[i] = current[i - distance];
+        return i;
+    };
+    console.log('captured copy', copy(1, 4, 1), changes.join(','), replacement.join(','));
+}
+
+function copyBeforeInitialization(end: number): void {
+    const copy = (start: number, stop: number, distance: number) => {
+        let i = start;
+        for (; i < stop; ++i) current[i] = current[i - distance];
+        return i;
+    };
+    try { console.log('uninitialized empty copy', copy(0, end, 1)); }
+    catch (error) { console.log('uninitialized copy', error instanceof ReferenceError); }
+    const current = new Uint8Array(4);
+}
+
+copyFromCapturedView();
+copyBeforeInitialization(0);
+copyBeforeInitialization(2);
