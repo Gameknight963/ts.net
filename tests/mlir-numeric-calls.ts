@@ -39,3 +39,33 @@ const callbacks: (() => number)[] = [a, b, proxy, bound];
 console.log(callbacks.map(read => read()).join("|"));
 async function later(): Promise<number> { const read = method.read; await 0; return read.call({ value: 30 }); }
 later().then(value => console.log(value));
+
+function frameAdd(base: number) { return (index: number) => base + index; }
+const frameRead = frameAdd(2);
+const anotherFrameRead = frameAdd(20);
+const missingFrameRead = frameAdd(undefined as unknown as number);
+function sumFrame(count: number): number {
+    let total = 0;
+    for (let i = 0; i < count; i++) total += frameRead(i);
+    return total;
+}
+function sumAnotherFrame(count: number): number {
+    let total = 0;
+    for (let i = 0; i < count; i++) total += anotherFrameRead(i);
+    return total;
+}
+function sumMissingFrame(count: number): number {
+    let total = 0;
+    for (let i = 0; i < count; i++) total += missingFrameRead(i);
+    return total;
+}
+console.log(sumFrame(0), sumFrame(4), sumAnotherFrame(4), sumMissingFrame(0), sumMissingFrame(2));
+
+function frameCounter(base: number) { return (index: number) => ++base + index; }
+const changingFrame = frameCounter(10);
+function sumChangingFrame(count: number): number {
+    let total = 0;
+    for (let i = 0; i < count; i++) total += changingFrame(i);
+    return total;
+}
+console.log(sumChangingFrame(0), sumChangingFrame(3), sumChangingFrame(3));

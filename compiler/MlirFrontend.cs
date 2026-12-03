@@ -305,6 +305,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_frame_write_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32, %value: !tsnet.value, %initialize: i1)");
         module.AppendLine("  func.func private @__tsnet_frame_declare_number_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32, %value: !tsnet.number, %initialized: i1, %constant: i1)");
         module.AppendLine("  func.func private @__tsnet_frame_read_number_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32) -> !tsnet.number");
+        module.AppendLine("  func.func private @__tsnet_frame_probe_read_number(!tsnet.value, i32, i32) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_frame_write_number_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32, %value: !tsnet.number, %initialize: i1)");
         DeclareCollectionVisitors();
         DeclareCollectionMethods();
@@ -619,6 +620,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_frame_write_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameWriteValueSlot"),
             ["__tsnet_frame_declare_number_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameDeclareNumberSlot"),
             ["__tsnet_frame_read_number_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameReadTypedNumberSlot"),
+            ["__tsnet_frame_probe_read_number"] = new("Tsnet.Runtime", "", "Js", "MlirFrameProbeReadNumber"),
             ["__tsnet_frame_write_number_slot"] = new("Tsnet.Runtime", "", "Js", "MlirFrameWriteTypedNumberSlot"),
             ["__tsnet_frame_probe_number"] = new("Tsnet.Runtime", "", "Js", "MlirFrameProbeNumber"),
             ["__tsnet_collection_guard"] = new("Tsnet.Runtime", "", "Js", "IsCollectionForEach"),

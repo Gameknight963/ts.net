@@ -120,16 +120,17 @@ public static partial class Js
             return null;
         }
 
-        internal double? ProbeNumber(int symbol, int slot)
+        internal double? ProbeNumber(int symbol, int slot, bool requireWritable)
         {
-            static double? Snapshot(ref MlirSlot value) => value.Initialized && value.Numeric && !value.Constant ? value.Number : null;
+            static double? Snapshot(ref MlirSlot value, bool requireWritable) =>
+                value.Initialized && value.Numeric && (!requireWritable || !value.Constant) ? value.Number : null;
             for (var frame = this; frame != null; frame = frame.Parent) {
-                if (frame.first.Occupied && frame.first.Symbol == symbol) return Snapshot(ref frame.first);
+                if (frame.first.Occupied && frame.first.Symbol == symbol) return Snapshot(ref frame.first, requireWritable);
                 if (frame.more is MlirSlot[] slots) {
                     if (slot > 0 && (uint)(slot - 1) < (uint)slots.Length && slots[slot - 1].Occupied && slots[slot - 1].Symbol == symbol)
-                        return Snapshot(ref slots[slot - 1]);
+                        return Snapshot(ref slots[slot - 1], requireWritable);
                 } else if (frame.more is Dictionary<int, MlirLegacyCell> dictionary && dictionary.TryGetValue(symbol, out var cell))
-                    return Snapshot(ref cell.Data);
+                    return Snapshot(ref cell.Data, requireWritable);
             }
             return null;
         }
@@ -208,7 +209,9 @@ public static partial class Js
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool MlirConstCacheMiss(object cached) => ReferenceEquals(cached, UncachedMlirConst);
     public static double? MlirFrameProbeNumber(object environment, int symbol, int slot) =>
-        environment is MlirFrame frame ? frame.ProbeNumber(symbol, slot) : null;
+        environment is MlirFrame frame ? frame.ProbeNumber(symbol, slot, requireWritable: true) : null;
+    public static double? MlirFrameProbeReadNumber(object environment, int symbol, int slot) =>
+        environment is MlirFrame frame ? frame.ProbeNumber(symbol, slot, requireWritable: false) : null;
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static object MlirFrameReadCachedConst(object cached, object environment, int symbol, int slot) =>
         ReferenceEquals(cached, UncachedMlirConst) ? MlirFrameReadValueSlot(environment, symbol, slot) : cached;

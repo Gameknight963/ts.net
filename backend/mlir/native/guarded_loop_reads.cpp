@@ -12,9 +12,21 @@
 namespace {
 using namespace mlir;
 
+struct LoopRead {
+    func::FuncOp frameRead, frameProbe;
+
+    bool matches(Operation &op) const {
+        if (!frameRead) return isa<tsnet::RecordNumberReadOp>(op);
+        auto call = dyn_cast<func::CallOp>(op);
+        return call && call.getCallee() == "__tsnet_frame_read_number_slot" &&
+            call.getOperand(1).getDefiningOp<arith::ConstantIntOp>() &&
+            call.getOperand(2).getDefiningOp<arith::ConstantIntOp>();
+    }
+};
+
 struct LoopPaths {
     llvm::SetVector<Block *> blocks;
-    tsnet::RecordNumberReadOp read;
+    Operation *read = nullptr;
     cf::CondBranchOp gate;
     bool takeTrue = false;
 };
@@ -37,7 +49,8 @@ Value moveCondition(Value condition, Operation *entry, DominanceInfo &dominance,
     return builder.clone(*definition, inputs)->getResult(0);
 }
 
-bool findPurePath(CFGLoop &loop, Block *exit, Operation *entry, DominanceInfo &dominance, LoopPaths &path) {
+bool findPurePath(CFGLoop &loop, Block *exit, Operation *entry, DominanceInfo &dominance,
+                  const LoopRead &kind, LoopPaths &path) {
     path.blocks.insert(loop.getHeader());
     bool reachesExit = false;
     unsigned operations = 0;
@@ -45,11 +58,11 @@ bool findPurePath(CFGLoop &loop, Block *exit, Operation *entry, DominanceInfo &d
         Block *block = path.blocks[i];
         for (Operation &op : *block) {
             if (++operations > 64) return false;
-            if (auto read = dyn_cast<tsnet::RecordNumberReadOp>(op)) {
+            if (kind.matches(op)) {
                 if (path.read ||
                     !llvm::all_of(op.getOperands(), [&](Value operand) { return dominance.dominates(operand, entry); }))
                     return false;
-                path.read = read;
+                path.read = &op;
             } else if (!isa<cf::BranchOp, cf::CondBranchOp, tsnet::NumberPackOp, tsnet::NumberPayloadOp,
                             tsnet::NumberDefinedOp, arith::ConstantOp, arith::AddIOp, arith::SubIOp,
                             arith::MulIOp, arith::AddFOp, arith::SubFOp, arith::MulFOp, arith::DivFOp,
@@ -70,7 +83,7 @@ bool findPurePath(CFGLoop &loop, Block *exit, Operation *entry, DominanceInfo &d
     return reachesExit && path.read && (!path.gate || path.blocks.contains(path.gate->getBlock()));
 }
 
-bool tryVersionLoop(CFGLoop &loop, DominanceInfo &dominance) {
+bool tryVersionLoop(CFGLoop &loop, DominanceInfo &dominance, const LoopRead &kind) {
     if (!loop.isInnermost() || loop.getNumBlocks() > 12) return false;
     auto *preheader = loop.getLoopPredecessor();
     auto *exit = loop.getExitBlock();
@@ -83,7 +96,7 @@ bool tryVersionLoop(CFGLoop &loop, DominanceInfo &dominance) {
     while (outgoing->getSuccessor(exitEdge) != exit) ++exitEdge;
 
     LoopPaths path;
-    if (!findPurePath(loop, exit, entry, dominance, path)) {
+    if (!findPurePath(loop, exit, entry, dominance, kind, path)) {
         bool found = false;
         for (Block *block : loop.getBlocks()) {
             auto gate = dyn_cast<cf::CondBranchOp>(block->getTerminator());
@@ -93,7 +106,7 @@ bool tryVersionLoop(CFGLoop &loop, DominanceInfo &dominance) {
                 LoopPaths candidate;
                 candidate.gate = gate;
                 candidate.takeTrue = takeTrue;
-                if (findPurePath(loop, exit, entry, dominance, candidate)) {
+                if (findPurePath(loop, exit, entry, dominance, kind, candidate)) {
                     path = std::move(candidate);
                     found = true;
                     break;
@@ -127,15 +140,17 @@ bool tryVersionLoop(CFGLoop &loop, DominanceInfo &dominance) {
     }
 
     OpBuilder builder(entry);
-    Location loc = path.read.getLoc();
+    Location loc = path.read->getLoc();
     auto makeScalar = [&](StringRef name, Type type, ValueRange operands) {
         OperationState state(loc, name);
         state.addTypes(type);
         state.addOperands(operands);
         return builder.create(state)->getResult(0);
     };
-    Value checked = makeScalar(tsnet::RecordNumberProbeOp::getOperationName(), path.read->getResult(0).getType(),
-                               path.read->getOperands());
+    Value checked = kind.frameProbe
+        ? builder.create<func::CallOp>(loc, kind.frameProbe, path.read->getOperands()).getResult(0)
+        : makeScalar(tsnet::RecordNumberProbeOp::getOperationName(), path.read->getResult(0).getType(),
+                     path.read->getOperands());
     Value useFast = makeScalar(tsnet::NumberDefinedOp::getOperationName(), builder.getI1Type(), checked);
     if (path.gate) {
         Value condition = moveCondition(path.gate.getCondition(), entry, dominance, builder);
@@ -157,7 +172,7 @@ bool tryVersionLoop(CFGLoop &loop, DominanceInfo &dominance) {
     for (Block *block : path.blocks) {
         builder.setInsertionPointToEnd(mapping.lookup(block));
         for (Operation &op : *block) {
-            if (&op == path.read.getOperation()) continue;
+            if (&op == path.read) continue;
             if (path.gate && &op == path.gate.getOperation()) {
                 auto operands = path.takeTrue ? path.gate.getTrueDestOperands() : path.gate.getFalseDestOperands();
                 builder.create<cf::BranchOp>(op.getLoc(), mapping.lookup(op.getSuccessor(path.takeTrue ? 0 : 1)), operands);
@@ -189,16 +204,30 @@ struct GuardedLoopReads final : PassWrapper<GuardedLoopReads, OperationPass<Modu
     StringRef getDescription() const override { return "Reuse proven own data reads on pure loop paths"; }
 
     void runOnOperation() override {
-        for (func::FuncOp function : getOperation().getOps<func::FuncOp>()) {
+        auto module = getOperation();
+        auto i32 = IntegerType::get(&getContext(), 32);
+        auto frameType = FunctionType::get(&getContext(), {tsnet::ValueType::get(&getContext()), i32, i32},
+                                          {tsnet::NumberType::get(&getContext())});
+        auto frameHelper = [&](StringRef name) -> func::FuncOp {
+            auto function = module.lookupSymbol<func::FuncOp>(name);
+            if (!function || !function.isExternal() || function.getFunctionType() != frameType) return {};
+            return function;
+        };
+        LoopRead frame{frameHelper("__tsnet_frame_read_number_slot"), frameHelper("__tsnet_frame_probe_read_number")};
+        for (func::FuncOp function : module.getOps<func::FuncOp>()) {
             if (function.isExternal() || function.getBody().hasOneBlock()) continue;
-            if (!llvm::any_of(function.getBody(), [](Block &block) {
-                return llvm::any_of(block, [](Operation &op) { return isa<tsnet::RecordNumberReadOp>(op); });
-            })) continue;
-            DominanceInfo dominance(function);
-            CFGLoopInfo loops(dominance.getDomTree(&function.getBody()));
-            // Do not use the old dominator tree after rewriting a function.
-            for (CFGLoop *loop : loops)
-                if (tryVersionLoop(*loop, dominance)) break;
+            auto versionRead = [&](const LoopRead &kind) {
+                if (!llvm::any_of(function.getBody(), [&](Block &block) {
+                    return llvm::any_of(block, [&](Operation &op) { return kind.matches(op); });
+                })) return false;
+                DominanceInfo dominance(function);
+                CFGLoopInfo loops(dominance.getDomTree(&function.getBody()));
+                // Do not use the old dominator tree after rewriting a function.
+                for (CFGLoop *loop : loops)
+                    if (tryVersionLoop(*loop, dominance, kind)) return true;
+                return false;
+            };
+            if (!versionRead({}) && frame.frameRead && frame.frameProbe) versionRead(frame);
         }
     }
 };

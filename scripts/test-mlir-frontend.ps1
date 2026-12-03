@@ -127,6 +127,18 @@ try {
         if($fixture -eq 'mlir-numeric-properties' -and -not ([IO.File]::ReadAllText("$directory/input.mlir")).Contains('func.call @__tsnet_property_get_number(')) {
             throw 'Numeric property reads did not use the numeric ABI'
         }
+        if($fixture -eq 'mlir-numeric-calls') {
+            dotnet tests/mlir-bridge/bin/Release/net10.0/MlirBridge.Tests.dll --optimize "$directory/input.mlir" "$directory/optimized.mlir"
+            if($LASTEXITCODE){throw 'Failed to inspect captured number reads'}
+            $optimized=[IO.File]::ReadAllText("$directory/optimized.mlir")
+            $sum=[regex]::Match($optimized,'(?ms)^  func.func @sumFrame_f\d+\(.*?^  \}').Value
+            $writes=[regex]::Match($optimized,'(?ms)^  func.func @sumChangingFrame_f\d+\(.*?^  \}').Value
+            if([regex]::Matches($sum,'call @__tsnet_frame_probe_read_number\(').Count -ne 1 -or
+                !$sum.Contains('call @__tsnet_frame_read_number_slot(') -or
+                !$writes -or $writes.Contains('call @__tsnet_frame_probe_read_number(')){
+                throw 'Expected one probe and a fallback only for the read-only captured number loop'
+            }
+        }
         if($fixture -eq 'mlir-byte-array-reads') {
             dotnet tests/mlir-bridge/bin/Release/net10.0/MlirBridge.Tests.dll --optimize "$directory/input.mlir" "$directory/optimized.mlir"
             if($LASTEXITCODE){throw 'Failed to inspect optimized byte reads'}
