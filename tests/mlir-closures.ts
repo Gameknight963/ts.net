@@ -70,3 +70,20 @@ let dynamicCapture: any = 1;
 const readDynamicCapture = () => dynamicCapture;
 dynamicCapture = 'text';
 console.log(readDynamicCapture());
+
+function nestedSlots(seed: number) {
+    let shared = seed;
+    const readOuter = () => shared;
+    const snapshots: (() => number)[] = [];
+    for (let index = 0; index < 3; index++) {
+        let item = { value: 10 };
+        const readInner = () => index + shared * 10 + item.value;
+        shared += index;
+        item = { value: 20 };
+        snapshots.push(readInner);
+        console.log(readInner(), readOuter());
+    }
+    return snapshots;
+}
+const nestedSnapshots = nestedSlots(7);
+console.log(nestedSnapshots[0](), nestedSnapshots[1](), nestedSnapshots[2]());

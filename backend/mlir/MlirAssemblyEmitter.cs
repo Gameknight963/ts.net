@@ -150,6 +150,7 @@ internal static partial class MlirAssemblyEmitter
         int program = plan.DefineType("Program", obj);
         var classStorage = new ClassStorageEmitter(plan, program, jsRuntime, text);
         var objectStorage = new ObjectStorageEmitter(plan, program, jsRuntime);
+        var frameSlots = new FrameSlots(plan, jsRuntime, functions, bindings);
         int indexGetInt32 = 0, indexSetInt32 = 0;
         int recordNumberRead = 0, recordNumberProbe = 0, invokeNumber1 = 0, equalsString = 0;
         foreach (var f in functions)
@@ -206,6 +207,7 @@ internal static partial class MlirAssemblyEmitter
             var definitions = new Dictionary<int, MlirOperation>();
             var undefinedValues = new HashSet<int>();
             var boxedStringConstants = new Dictionary<int, int>();
+            var ownFrameAccesses = frameSlots.Find(f.Source);
             bool Binds(Function function, MlirExternalBinding expected) =>
                 function.Source.Blocks.IsEmpty && bindings != null &&
                 bindings.TryGetValue(function.Name, out var binding) && binding == expected;
@@ -731,6 +733,10 @@ internal static partial class MlirAssemblyEmitter
                                         indexGetInt32 = plan.Method(6, jsRuntime, "IndexGetInt32Key", -5, [-5, -6]);
                                     Ins(0x28, indexGetInt32);
                                 }
+                            } else if (ownFrameAccesses.TryGetValue(op, out var ownFrame)) {
+                                Load(ownFrame.Frame);
+                                foreach (int operand in op.Operands.Skip(2)) Load(operand);
+                                Ins(0x28, ownFrame.Helper);
                             } else if (classStorage.TryLayout(callee, op, definitions, bindings, out int allocator)) {
                                 for (int i = 0; i < 6; i++) Load(op.Operands[i]);
                                 classStorage.LoadAllocator(f.Method, allocator, f.NextLabel++);

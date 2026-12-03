@@ -37,6 +37,8 @@ public static partial class Js
             if (more == null) more = new Dictionary<int, MlirLegacyCell>();
             ((Dictionary<int, MlirLegacyCell>)more).Add(value.Symbol, new(value));
         }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal ref MlirSlot OwnSlot(int slot) => ref (slot == 0 ? ref first : ref ((MlirSlot[])more)[slot - 1]);
         internal void DeclareSlot(int slot, MlirSlot value)
         {
             if (more is not MlirSlot[] slots || slot < 0 || slot > slots.Length) throw new ArgumentOutOfRangeException(nameof(slot));
@@ -214,6 +216,36 @@ public static partial class Js
     {
         ref var target = ref ((MlirFrame)environment).FindSlot(symbol, slot);
         CheckMlirSlotWrite(ref target, initialize); SetNumberInSlot(ref target, value);
+    }
+    // The emitter proves the binding belongs to this frame at the given slot.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static object MlirReadOwnFrameValue(object environment, int slot)
+    {
+        ref var value = ref ((MlirFrame)environment).OwnSlot(slot);
+        CheckInitialized(value.Initialized);
+        return value.Value;
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double? MlirReadOwnFrameNumber(object environment, int slot)
+    {
+        ref var value = ref ((MlirFrame)environment).OwnSlot(slot);
+        CheckInitialized(value.Initialized);
+        return NumberInSlot(ref value);
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void MlirWriteOwnFrameValue(object environment, int slot, object value, bool initialize)
+    {
+        ref var target = ref ((MlirFrame)environment).OwnSlot(slot);
+        CheckMlirSlotWrite(ref target, initialize);
+        target.Value = value;
+        target.Initialized = true;
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void MlirWriteOwnFrameNumber(object environment, int slot, double? value, bool initialize)
+    {
+        ref var target = ref ((MlirFrame)environment).OwnSlot(slot);
+        CheckMlirSlotWrite(ref target, initialize);
+        SetNumberInSlot(ref target, value);
     }
     public static object MlirFrameClone(object environment) => ((MlirFrame)environment).Clone();
 }
