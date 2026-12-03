@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace Tsnet.Mlir;
 
 internal static partial class MlirAssemblyEmitter
@@ -8,6 +10,7 @@ internal static partial class MlirAssemblyEmitter
         readonly Dictionary<(int Layout, int Slot, Kind Kind), int> projections = [];
         readonly Dictionary<(int Layout, int States), int> numericMethodGuards = [];
         readonly Dictionary<(int Layout, int Slot), int> stringSlotWriters = [];
+        readonly Dictionary<(int Layout, int Slot, string Value), int> literalStringWriters = [];
         int stateCheck, boxedBoolean, layoutMatch, layoutToken, methodMatch, getUndefined;
 
         internal bool TryProjection(Function target, MlirOperation call, Dictionary<int, MlirOperation> definitions,
@@ -20,18 +23,21 @@ internal static partial class MlirAssemblyEmitter
             bool guard = binding.Method == "MlirCheckClassRow";
             bool numericMethod = binding.Method == "MlirCheckNumericClassMethodRow";
             bool stringWrite = binding.Method == "MlirWriteClassStringSlot";
+            bool literalStringWrite = binding.Method == "MlirWriteClassLiteralStringArray";
             Kind result = binding.Method switch {
-                "MlirCheckClassRow" or "MlirProjectClassBoolean" => Kind.Boolean,
+                "MlirCheckClassRow" or "MlirProjectClassBoolean" or "MlirWriteClassLiteralStringArray" => Kind.Boolean,
                 "MlirProjectClassNumber" => Kind.Double,
                 "MlirProjectClassString" => Kind.String,
                 "MlirCheckNumericClassMethodRow" or "MlirWriteClassStringSlot" => Kind.Value,
                 _ => Kind.Void
             };
             if (result == Kind.Void) return false;
-            int metadataStart = numericMethod || stringWrite ? 5 : guard ? 4 : 2;
-            Storage[] prefix = numericMethod || stringWrite
-                ? [new(Kind.Value), new(Kind.Value), new(Kind.String), new(Kind.String)]
-                : [new(Kind.Value)];
+            int metadataStart = numericMethod || stringWrite || literalStringWrite ? 5 : guard ? 4 : 2;
+            Storage[] prefix = literalStringWrite
+                ? [new(Kind.Array, Element: Kind.Value), new(Kind.Int32), new(Kind.String), new(Kind.String)]
+                : numericMethod || stringWrite
+                    ? [new(Kind.Value), new(Kind.Value), new(Kind.String), new(Kind.String)]
+                    : [new(Kind.Value)];
             if (target.Output != new Storage(result) || target.Inputs.Length != metadataStart + 11 ||
                 !target.Inputs.Take(prefix.Length).SequenceEqual(prefix) ||
                 target.Inputs.Skip(prefix.Length).Take(metadataStart + 2 - prefix.Length).Any(s => s != new Storage(Kind.Int32)) ||
@@ -48,7 +54,7 @@ internal static partial class MlirAssemblyEmitter
                 return (int)Bits(value);
             }
 
-            if (stringWrite) {
+            if (stringWrite || literalStringWrite) {
                 int slot = Constant(4);
                 string? StringConstant(int index) =>
                     definitions.TryGetValue(call.Operands[index], out var definition) && definition.Name == "tsnet.string_constant"
@@ -57,8 +63,14 @@ internal static partial class MlirAssemblyEmitter
                     layout.Fields[slot] == 0 || StringConstant(3) is not { } key ||
                     key != StringConstant(metadataStart + 2 + slot))
                     throw Unsupported("Invalid class string write slot");
-                argumentCount = 3;
-                operation = WriteStringSlot(layout, slot);
+                if (literalStringWrite) {
+                    if (StringConstant(2) is not { } value) return false;
+                    argumentCount = 2;
+                    operation = WriteLiteralStringArray(layout, slot, Convert.FromHexString(value));
+                } else {
+                    argumentCount = 3;
+                    operation = WriteStringSlot(layout, slot);
+                }
             } else if (numericMethod) {
                 int states = Constant(4);
                 int numericStates = 0;
@@ -129,6 +141,51 @@ internal static partial class MlirAssemblyEmitter
             Emit(0xfe0c, 1); Emit(0x2a);
             Emit(-1, miss);
             Emit(0x28, getUndefined); Emit(0x2a);
+            return method;
+        }
+
+        int WriteLiteralStringArray(Layout layout, int slot, byte[] literal)
+        {
+            var key = (layout.Type, slot, DecodeLiteral(literal));
+            if (literalStringWriters.TryGetValue(key, out int method)) return method;
+            int guard = StringSlotLayoutGuard(layout, slot);
+            int write = WriteStringSlot(layout, slot);
+            method = plan.Method(5, layout.Type, "__write_literal_string_array" + literalStringWriters.Count,
+                -2, [-7, -6], 0x93);
+            literalStringWriters.Add(key, method);
+            plan.MethodImplementation(method, MethodImplAttributes.NoInlining | MethodImplAttributes.AggressiveOptimization);
+            plan.Local(method, -5); // validated layout header
+            plan.Local(method, -6); // index
+            plan.Local(method, layout.Type); // current row
+            void Emit(int op, int operand = 0) => plan.Instruction(method, op, operand);
+            const int visit = 1, test = 2, mixed = 3, done = 4, miss = 5;
+            Emit(0xfe09, 0); Emit(0x39, miss);
+            Emit(0xfe09, 1); Emit(0xfe09, 0); Emit(0x8e); Emit(0x69); Emit(0xfe03); Emit(0x3a, miss);
+            Emit(0xfe09, 1); Emit(0x39, done);
+            Emit(0xfe09, 0); Emit(0x20, 0); Emit(0x9a); Emit(0x28, guard); Emit(0xfe0e, 0);
+            Emit(0xfe0c, 0); Emit(0x28, isUndefined); Emit(0x3a, miss);
+            Emit(0x20, 0); Emit(0xfe0e, 1); Emit(0x38, test);
+
+            Emit(-1, visit);
+            Emit(0xfe09, 0); Emit(0xfe0c, 1); Emit(0x9a); Emit(0x75, layout.Type); Emit(0xfe0e, 2);
+            Emit(0xfe0c, 2); Emit(0x39, mixed);
+            Emit(0xfe0c, 2); Emit(0xfe0c, 0); Emit(0x28, layoutMatch); Emit(0x39, mixed);
+            // Keep ldstr next to the store so the JIT sees the frozen value.
+            Emit(0xfe0c, 2); plan.StringBytes(method, literal); Emit(0x7d, layout.Fields[slot]);
+            Emit(0xfe0c, 1); Emit(0x20, 1); Emit(0x58); Emit(0xfe0e, 1);
+            Emit(-1, test);
+            Emit(0xfe0c, 1); Emit(0xfe09, 1); Emit(0xfe04); Emit(0x3a, visit); Emit(0x38, done);
+
+            // Other shared headers can still allow the same idempotent store.
+            // A real miss returns to the source loop's existing replay path.
+            Emit(-1, mixed);
+            Emit(0xfe09, 0); Emit(0xfe0c, 1); Emit(0x9a); Emit(0xfe0c, 0);
+            plan.StringBytes(method, literal); Emit(0x28, write); Emit(0xfe0e, 0);
+            Emit(0xfe0c, 0); Emit(0x28, isUndefined); Emit(0x3a, miss);
+            Emit(0xfe0c, 1); Emit(0x20, 1); Emit(0x58); Emit(0xfe0e, 1);
+            Emit(0xfe0c, 1); Emit(0xfe09, 1); Emit(0xfe04); Emit(0x3a, mixed);
+            Emit(-1, done); Emit(0x20, 1); Emit(0x2a);
+            Emit(-1, miss); Emit(0x20, 0); Emit(0x2a);
             return method;
         }
 

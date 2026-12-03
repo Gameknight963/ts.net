@@ -120,29 +120,15 @@ internal sealed partial class MlirFrontend
             const string bufferType = "memref<?x!tsnet.value>";
             var storage = Call("__tsnet_class_array_storage", bufferType, array);
             var valid = Call("__tsnet_has_class_array_storage", "i1", storage);
-            var pass = Boolean(true);
             var miss = Boolean(false);
-            string setup = Label(), test = Label(), visit = Label(), done = Label();
+            string setup = Label(), done = Label();
             Line($"cf.cond_br {valid.Name}, ^{setup}, ^{done}({miss.Name} : i1)");
             Mark(setup);
             var length = Call("__tsnet_class_array_length", "i32", array);
-            var zero = Integer(0);
-            var one = Integer(1);
             var field = Integer(slot);
-            var empty = Undefined();
-            Jump($"{test}({zero.Name}, {empty.Name} : i32, !tsnet.value)");
-            string index = "%v" + nextValue++, previous = "%v" + nextValue++;
-            Mark($"{test}({index}: i32, {previous}: !tsnet.value)");
-            var more = Instruction($"arith.cmpi slt, {index}, {length.Name} : i32", "i1");
-            Line($"cf.cond_br {more.Name}, ^{visit}, ^{done}({pass.Name} : i1)");
-            Mark(visit);
-            var offset = Instruction($"arith.index_cast {index} : i32 to index", "index");
-            var row = Instruction($"memref.load {storage.Name}[{offset.Name}] : {bufferType}", "!tsnet.value");
-            var header = Call("__tsnet_write_class_string_slot", "!tsnet.value",
-                [row, new(previous, "!tsnet.value"), text, key, field, .. layout]);
-            var failed = Call("__tsnet_is_undefined", "i1", header);
-            var next = Instruction($"arith.addi {index}, {one.Name} : i32", "i32");
-            Line($"cf.cond_br {failed.Name}, ^{done}({miss.Name} : i1), ^{test}({next.Name}, {header.Name} : i32, !tsnet.value)");
+            var written = Call("__tsnet_write_class_literal_string_array", "i1",
+                [storage, length, text, key, field, .. layout]);
+            Jump($"{done}({written.Name} : i1)");
             string result = "%v" + nextValue++;
             Mark($"{done}({result}: i1)");
             return new(result, "i1");

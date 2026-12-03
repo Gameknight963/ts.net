@@ -10,6 +10,7 @@ internal static partial class MlirAssemblyEmitter
         static readonly MlirExternalBinding StringLengthSumBinding = new("Tsnet.Runtime", "", "Js", "MlirSumClassStringSlots");
         readonly Dictionary<(int Layout, int Slot), int> classFieldSums = [];
         readonly Dictionary<(int Layout, int Slot), int> stringArraySums = [];
+        readonly Dictionary<(int Layout, int Slot), int> stringSlotGuards = [];
         int numericSumResult, doubleReference, stringLengthMethod, sumArrayStorage, sumArrayLength, sumDefined, sumPayload;
 
         internal bool TryNumericMethodSum(Function target, MlirOperation call, Dictionary<int, MlirOperation> definitions,
@@ -73,7 +74,7 @@ internal static partial class MlirAssemblyEmitter
         {
             var key = (layout.Type, slot);
             if (classFieldSums.TryGetValue(key, out int method)) return method;
-            int guard = stringLength ? StringSumLayoutGuard(layout, slot) : NumericMethodGuard(layout, 3 << (2 * slot));
+            int guard = stringLength ? StringSlotLayoutGuard(layout, slot) : NumericMethodGuard(layout, 3 << (2 * slot));
             if (numericSumResult == 0)
                 numericSumResult = plan.Method(6, runtime, "MlirNumberPack", -10, [-3, -2]);
             if (doubleReference == 0) doubleReference = plan.ByReference(-3);
@@ -181,10 +182,13 @@ internal static partial class MlirAssemblyEmitter
             Emit(0x58); Emit(0xfe0e, sum);
         }
 
-        int StringSumLayoutGuard(Layout layout, int slot)
+        int StringSlotLayoutGuard(Layout layout, int slot)
         {
+            var key = (layout.Type, slot);
+            if (stringSlotGuards.TryGetValue(key, out int method)) return method;
             ReferenceLayoutGuards();
-            int method = plan.Method(5, layout.Type, "__guard_string_sum_layout" + slot, -5, [-5], 0x91);
+            method = plan.Method(5, layout.Type, "__guard_string_slot_layout" + slot, -5, [-5], 0x91);
+            stringSlotGuards.Add(key, method);
             plan.Inline(method);
             plan.Local(method, layout.Type);
             plan.Local(method, -5);

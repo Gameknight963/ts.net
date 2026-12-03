@@ -52,14 +52,6 @@ internal static partial class MlirAssemblyEmitter
                 var attr = op.Attributes.FirstOrDefault(a => Text(a.NameHex) == "value")?.Value;
                 return attr is { Kind: "string", Hex: not null } ? Convert.FromHexString(attr.Hex) : null;
             }
-            static string Decode(byte[] bytes)
-            {
-                using var stream = new MemoryStream();
-                using (var writer = new BinaryWriter(stream, Encoding.UTF8, true)) { writer.Write(bytes.Length); writer.Write(bytes); }
-                stream.Position = 0;
-                using var reader = new BinaryReader(stream, Encoding.UTF8, true);
-                return AssemblyPlan.Text(reader);
-            }
             bool hasDefaults = call.Operands.Length == start + 11;
             if (!hasDefaults && call.Operands.Length != start + 6 ||
                 !Integer(call.Operands[start], out int count) || count < 1 || count > 4 ||
@@ -74,7 +66,7 @@ internal static partial class MlirAssemblyEmitter
             for (int i = 0; i < count; i++) {
                 if (StringBytes(call.Operands[start + 2 + i]) is not { } name) return null;
                 bytes[i] = name;
-                names[i] = Decode(name);
+                names[i] = DecodeLiteral(name);
                 for (int j = 0; j < i; j++) if (names[j] == names[i]) return null;
                 key.Append(names[i].Length).Append(':').Append(names[i]);
                 int kind = (kinds >> (i * 2)) & 3;
@@ -82,7 +74,7 @@ internal static partial class MlirAssemblyEmitter
                 if ((references & (1 << i)) == 0) return null;
                 if (StringBytes(call.Operands[start + 7 + i]) is not { } literal ||
                     (kind != 3 && literal.Length != 0)) return null;
-                var value = Decode(literal);
+                var value = DecodeLiteral(literal);
                 defaults[i] = new(kind, literal);
                 key.Append(value.Length).Append(':').Append(value);
             }
@@ -93,6 +85,15 @@ internal static partial class MlirAssemblyEmitter
                 layouts.Add(layoutKey, layout);
             }
             return layout;
+        }
+
+        static string DecodeLiteral(byte[] bytes)
+        {
+            using var stream = new MemoryStream();
+            using (var writer = new BinaryWriter(stream, Encoding.UTF8, true)) { writer.Write(bytes.Length); writer.Write(bytes); }
+            stream.Position = 0;
+            using var reader = new BinaryReader(stream, Encoding.UTF8, true);
+            return AssemblyPlan.Text(reader);
         }
 
         static bool HasDefaultSignature(Storage[] inputs, int start)

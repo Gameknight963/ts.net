@@ -21,6 +21,19 @@ const beforeFrozen = new LabelRow('before frozen');
 const frozenLabel = Object.freeze(new LabelRow('frozen label'));
 try { writeLabels([beforeFrozen, frozenLabel]); }
 catch (error) { console.log('frozen label', error instanceof TypeError, beforeFrozen.label, frozenLabel.label); }
+class OtherLabelRow {
+    constructor(public label: string) {}
+}
+const mixedLabels: LabelRow[] = [new LabelRow('first'), new OtherLabelRow('second'), new LabelRow('third')];
+writeLabels(mixedLabels);
+console.log('mixed layouts', mixedLabels[0].label, mixedLabels[1].label, mixedLabels[2].label);
+function writeOtherLabels(rows: LabelRow[]): void {
+    const selected = rows;
+    for (let i = 0; i < selected.length; i++) selected[i].label = '\uD800ø';
+}
+writeOtherLabels([]);
+writeOtherLabels(mixedLabels);
+console.log('different literal', mixedLabels[0].label.charCodeAt(0), mixedLabels[1].label.charCodeAt(1), mixedLabels[2].label.length);
 
 function labelLengths(rows: LabelRow[]): number {
     const selected = rows;
