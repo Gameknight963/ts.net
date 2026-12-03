@@ -11,6 +11,7 @@ public sealed class MlirStringRepresentationException(string message) : Exceptio
 internal static partial class MlirAssemblyEmitter
 {
     static readonly Encoding Utf8 = new UTF8Encoding(false, true);
+    static readonly MlirExternalBinding ToInt32Binding = new("Tsnet.Runtime", "", "Js", "ToInt32");
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, String, Value, Number, OptionalBoolean, OptionalString, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double)
     {
@@ -201,7 +202,8 @@ internal static partial class MlirAssemblyEmitter
                     {
                         foreach (var value in op.Results) {
                             Define(value);
-                            if (op.Name is "arith.constant" or "tsnet.string_constant") definitions.Add(value.Id, op);
+                            if (op.Name is "arith.constant" or "tsnet.string_constant" or "arith.sitofp" or "arith.uitofp")
+                                definitions.Add(value.Id, op);
                         }
                         foreach (var region in op.Regions) Allocate(region.Blocks);
                     }
@@ -497,7 +499,16 @@ internal static partial class MlirAssemblyEmitter
                             Arity(callee.Inputs.Length, callee.Output.Kind == Kind.Void ? 0 : 1);
                             for (int i = 0; i < op.Operands.Length; i++) Expect(op.Operands[i], callee.Inputs[i]);
                             if (op.Results.Length != 0) Expect(op.Results[0].Id, callee.Output);
-                            if (classStorage.TryLayout(callee, op, definitions, bindings, out int allocator)) {
+                            if (callee.Source.Blocks.IsEmpty && callee.Inputs.Length == 1 &&
+                                callee.Inputs[0] == new Storage(Kind.Double) && callee.Output == new Storage(Kind.Int32) &&
+                                bindings != null && bindings.TryGetValue(callee.Name, out var binding) && binding == ToInt32Binding &&
+                                definitions.TryGetValue(op.Operands[0], out var conversion) &&
+                                conversion.Name is "arith.sitofp" or "arith.uitofp" && conversion.Operands.Length == 1 &&
+                                f.Values[conversion.Operands[0]].Type == new Storage(Kind.Int32)) {
+                                // A double represents any i32 exactly. ToInt32
+                                // keeps those same bits for signed and unsigned casts.
+                                Load(conversion.Operands[0]);
+                            } else if (classStorage.TryLayout(callee, op, definitions, bindings, out int allocator)) {
                                 for (int i = 0; i < 6; i++) Load(op.Operands[i]);
                                 classStorage.LoadAllocator(f.Method, allocator, f.NextLabel++);
                                 Ins(0x28, classStorage.CreateMethod);

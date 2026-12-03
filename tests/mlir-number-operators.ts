@@ -51,3 +51,11 @@ arithmetic(-0, 3);
 arithmetic(1 / 0, 2);
 console.log(1 / (-0 % 2));
 console.log(compound());
+
+function bitwiseRoundtrip(value: number, count: number): number {
+    return ((value >>> count) ^ (value << count)) | ~(value & count);
+}
+console.log(bitwiseRoundtrip(-1, 0));
+console.log(bitwiseRoundtrip(-2147483648, 1));
+console.log(bitwiseRoundtrip(4294967295, 31));
+console.log(bitwiseRoundtrip(0 / 0, 1 / 0));
