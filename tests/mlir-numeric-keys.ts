@@ -57,3 +57,21 @@ Object.defineProperty(denseKeys, '2', {get() {integerReads++; return 'own getter
 console.log('integer accessor', signedIndex(denseKeys, 2), integerReads);
 console.log('integer proxy and string', signedIndex(proxy, 0) === target[0],
     signedIndex('\uD83D\uDE00', 1).charCodeAt(0));
+
+function writeSignedIndex(array: any, key: number, value: number) { array[key | 0] = value; }
+const writeTarget: number[] = [];
+const writePrototype = Object.create(Array.prototype);
+Object.defineProperty(writePrototype, '0', {set(value) { console.log('integer inherited setter', value); }});
+Object.setPrototypeOf(writeTarget, writePrototype);
+writeSignedIndex(writeTarget, 0, 11);
+writeSignedIndex(writeTarget, -1, 12);
+console.log('integer write properties', writeTarget.length, writeTarget[-1]);
+const writeTyped = new Uint8ClampedArray(1);
+writeSignedIndex(writeTyped, 0, 254.5);
+writeSignedIndex(writeTyped, -1, 200);
+console.log('integer clamped write', writeTyped[0], writeTyped[-1]);
+try {
+    writeSignedIndex(new BigInt64Array(0), -1, 12);
+} catch {
+    console.log('integer BigInt write failed');
+}

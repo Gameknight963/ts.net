@@ -13,6 +13,7 @@ internal static partial class MlirAssemblyEmitter
     static readonly Encoding Utf8 = new UTF8Encoding(false, true);
     static readonly MlirExternalBinding ToInt32Binding = new("Tsnet.Runtime", "", "Js", "ToInt32");
     static readonly MlirExternalBinding NumericIndexBinding = new("Tsnet.Runtime", "", "Js", "IndexGetNumberKey");
+    static readonly MlirExternalBinding NumericIndexStoreBinding = new("Tsnet.Runtime", "", "Js", "IndexSetNumberKeyValue");
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, String, Value, Number, OptionalBoolean, OptionalString, CollectionBlock, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double)
     {
@@ -138,7 +139,7 @@ internal static partial class MlirAssemblyEmitter
         int program = plan.DefineType("Program", obj);
         var classStorage = new ClassStorageEmitter(plan, program, jsRuntime, text);
         var objectStorage = new ObjectStorageEmitter(plan, program, jsRuntime);
-        int indexGetInt32 = 0;
+        int indexGetInt32 = 0, indexSetInt32 = 0;
         foreach (var f in functions)
         {
             if (string.IsNullOrEmpty(f.Name) || f.Name.IndexOf('\0') >= 0) throw Unsupported("Invalid function name");
@@ -211,13 +212,18 @@ internal static partial class MlirAssemblyEmitter
                 Ins(0x20, (int)number);
                 return true;
             }
-            bool TrySignedIndex(Function callee, MlirOperation call, out int index)
+            bool TrySignedIndex(Function callee, MlirOperation call, out int index, out bool store)
             {
                 index = 0;
-                if (!callee.Source.Blocks.IsEmpty || callee.Output != new Storage(Kind.Value) ||
-                    callee.Inputs.Length != 2 || callee.Inputs[0] != new Storage(Kind.Value) ||
-                    callee.Inputs[1] != new Storage(Kind.Number) || bindings == null ||
-                    !bindings.TryGetValue(callee.Name, out var binding) || binding != NumericIndexBinding ||
+                store = false;
+                if (!callee.Source.Blocks.IsEmpty || bindings == null ||
+                    !bindings.TryGetValue(callee.Name, out var binding)) return false;
+                store = binding == NumericIndexStoreBinding;
+                if ((!store && binding != NumericIndexBinding) ||
+                    callee.Output != new Storage(store ? Kind.Void : Kind.Value) ||
+                    callee.Inputs.Length != (store ? 3 : 2) || callee.Inputs[0] != new Storage(Kind.Value) ||
+                    callee.Inputs[1] != new Storage(Kind.Number) ||
+                    (store && callee.Inputs[2] != new Storage(Kind.Number)) ||
                     !definitions.TryGetValue(call.Operands[1], out var pack) || pack.Name != "tsnet.number_pack" ||
                     pack.Operands.Length != 2 || f.Values[pack.Operands[1]].Type != new Storage(Kind.Boolean) ||
                     !definitions.TryGetValue(pack.Operands[1], out var presence) || presence.Name != "arith.constant" ||
@@ -623,12 +629,19 @@ internal static partial class MlirAssemblyEmitter
                             for (int i = 0; i < op.Operands.Length; i++) Expect(op.Operands[i], callee.Inputs[i]);
                             if (op.Results.Length != 0) Expect(op.Results[0].Id, callee.Output);
                             if (TryEmitInt32Conversion(callee, op)) break;
-                            if (TrySignedIndex(callee, op, out int integerIndex)) {
-                                if (indexGetInt32 == 0)
-                                    indexGetInt32 = plan.Method(6, jsRuntime, "IndexGetInt32Key", -5, [-5, -6]);
+                            if (TrySignedIndex(callee, op, out int integerIndex, out bool storeIndex)) {
                                 Load(op.Operands[0]);
                                 Load(integerIndex);
-                                Ins(0x28, indexGetInt32);
+                                if (storeIndex) {
+                                    if (indexSetInt32 == 0)
+                                        indexSetInt32 = plan.Method(6, jsRuntime, "IndexSetInt32NumberKeyValue", -1, [-5, -6, -10]);
+                                    Load(op.Operands[2]);
+                                    Ins(0x28, indexSetInt32);
+                                } else {
+                                    if (indexGetInt32 == 0)
+                                        indexGetInt32 = plan.Method(6, jsRuntime, "IndexGetInt32Key", -5, [-5, -6]);
+                                    Ins(0x28, indexGetInt32);
+                                }
                             } else if (classStorage.TryLayout(callee, op, definitions, bindings, out int allocator)) {
                                 for (int i = 0; i < 6; i++) Load(op.Operands[i]);
                                 classStorage.LoadAllocator(f.Method, allocator, f.NextLabel++);

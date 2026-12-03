@@ -56,10 +56,14 @@ public static partial class Js
         }
         internal void WriteNumberIndex(double index, double? value)
         {
-            // BigInt conversion throws even for an invalid or detached index.
-            if (numberKind == TypedArrayNumberKind.None) { WriteIndex(index, BoxNumber(value)); return; }
             int position = index >= 0 && index <= int.MaxValue && index == Math.Truncate(index) ? (int)index : -1;
-            WriteNumber(position, value.GetValueOrDefault(double.NaN));
+            WriteNumberIndex(position, value);
+        }
+        internal void WriteNumberIndex(int index, double? value)
+        {
+            // BigInt conversion throws even for an invalid or detached index.
+            if (numberKind == TypedArrayNumberKind.None) { Write(index, BoxNumber(value)); return; }
+            WriteNumber(index, value.GetValueOrDefault(double.NaN));
         }
         internal static bool NumericKey(string key, out double index)
         {

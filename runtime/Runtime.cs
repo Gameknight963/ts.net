@@ -378,16 +378,25 @@ public static partial class Js
             if (receiver is TypedArrayValue typed) { typed.WriteNumberIndex(number, value); return; }
             // Array indices need not make a round trip through property strings.
             // The existing checked writers retain descriptors and prototype sets.
-            if (number >= 0 && number <= int.MaxValue && number == (int)number) {
-                int position = (int)number;
-                if (receiver is JsArray array && array.GetType() == typeof(JsArray)) {
-                    array.SetAt(position, BoxNumber(value)); return;
-                }
-                if (receiver is NumberArray numbers) { numbers.SetNumberAt(position, value); return; }
-                if (receiver is TaggedArray tagged) { tagged.SetNumberAt(position, value); return; }
-            }
+            if (number >= 0 && number <= int.MaxValue && number == (int)number &&
+                TrySetArrayNumberAt(receiver, (int)number, value)) return;
         }
         IndexSetNumberValue(receiver, BoxNumber(index), value);
+    }
+    public static void IndexSetInt32NumberKeyValue(object receiver, int index, double? value)
+    {
+        if (receiver is TypedArrayValue typed) { typed.WriteNumberIndex(index, value); return; }
+        if (index >= 0 && TrySetArrayNumberAt(receiver, index, value)) return;
+        IndexSetNumberValue(receiver, BoxNumber(index), value);
+    }
+    static bool TrySetArrayNumberAt(object receiver, int index, double? value)
+    {
+        if (receiver is JsArray array && array.GetType() == typeof(JsArray)) {
+            array.SetAt(index, BoxNumber(value)); return true;
+        }
+        if (receiver is NumberArray numbers) { numbers.SetNumberAt(index, value); return true; }
+        if (receiver is TaggedArray tagged) { tagged.SetNumberAt(index, value); return true; }
+        return false;
     }
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double ArrayPushOne(object receiver, object value)
