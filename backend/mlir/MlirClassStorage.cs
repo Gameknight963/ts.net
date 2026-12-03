@@ -6,9 +6,10 @@ internal static partial class MlirAssemblyEmitter
 {
     // Lower constant class-layout metadata to CLR fields. Initializers,
     // constructors and all observable property behavior stay on the runtime path.
-    sealed class ClassStorageEmitter(Plan plan, int program, int runtime, int text)
+    sealed partial class ClassStorageEmitter(Plan plan, int program, int runtime, int text)
     {
-        readonly Dictionary<string, int> allocators = new(StringComparer.Ordinal);
+        sealed record Layout(int Type, int Allocator, int[] Fields, int References);
+        readonly Dictionary<string, Layout> layouts = new(StringComparer.Ordinal);
         static readonly MlirExternalBinding ClassFieldsBinding = new("Tsnet.Runtime", "", "Js", "MlirCreateClassFields");
         static readonly Kind[] Signature = [Kind.String, Kind.Value, Kind.Value, Kind.Value, Kind.Boolean, Kind.String,
             Kind.Int32, Kind.Int32, Kind.String, Kind.String, Kind.String, Kind.String];
@@ -23,7 +24,13 @@ internal static partial class MlirAssemblyEmitter
                 binding != ClassFieldsBinding) return false;
             if (target.Output != new Storage(Kind.Value) || target.Inputs.Length != Signature.Length ||
                 target.Inputs.Where((input, i) => input != new Storage(Signature[i])).Any()) return false;
+            if (FindLayout(call, definitions, 6) is not { } layout) return false;
+            allocator = layout.Allocator;
+            return true;
+        }
 
+        Layout? FindLayout(MlirOperation call, Dictionary<int, MlirOperation> definitions, int start)
+        {
             bool Integer(int operand, out int value)
             {
                 value = 0;
@@ -32,13 +39,14 @@ internal static partial class MlirAssemblyEmitter
                 if (attr == null || attr.Kind != "integer" || attr.Width != 32 || Bits(attr) > uint.MaxValue) return false;
                 value = unchecked((int)Bits(attr)); return true;
             }
-            if (!Integer(call.Operands[6], out int count) || count < 1 || count > 4 ||
-                !Integer(call.Operands[7], out int references) || (references & ~((1 << count) - 1)) != 0) return false;
+            if (call.Operands.Length != start + 6 ||
+                !Integer(call.Operands[start], out int count) || count < 1 || count > 4 ||
+                !Integer(call.Operands[start + 1], out int references) || (references & ~((1 << count) - 1)) != 0) return null;
             var names = new string[count]; var bytes = new byte[count][];
             for (int i = 0; i < count; i++) {
-                if (!definitions.TryGetValue(call.Operands[8 + i], out var op) || op.Name != "tsnet.string_constant") return false;
+                if (!definitions.TryGetValue(call.Operands[start + 2 + i], out var op) || op.Name != "tsnet.string_constant") return null;
                 var attr = op.Attributes.FirstOrDefault(a => Text(a.NameHex) == "value")?.Value;
-                if (attr?.Kind != "string" || attr.Hex == null) return false;
+                if (attr?.Kind != "string" || attr.Hex == null) return null;
                 bytes[i] = Convert.FromHexString(attr.Hex);
                 // Reuse the writer's WTF-8 decoding, including equivalent UTF-16
                 // surrogate-pair encodings and lone surrogates.
@@ -47,16 +55,17 @@ internal static partial class MlirAssemblyEmitter
                 stream.Position = 0;
                 using var reader = new BinaryReader(stream, Encoding.UTF8, true);
                 names[i] = AssemblyPlan.Text(reader);
-                for (int j = 0; j < i; j++) if (names[j] == names[i]) return false;
+                for (int j = 0; j < i; j++) if (names[j] == names[i]) return null;
             }
             var key = new StringBuilder().Append(count).Append('/').Append(references).Append('/');
             foreach (string name in names) key.Append(name.Length).Append(':').Append(name);
-            if (!allocators.TryGetValue(key.ToString(), out allocator)) {
+            string layoutKey = key.ToString();
+            if (!layouts.TryGetValue(layoutKey, out var layout)) {
                 Initialize();
-                allocator = EmitLayout(bytes, references, allocators.Count);
-                allocators.Add(key.ToString(), allocator);
+                layout = EmitLayout(bytes, references, layouts.Count);
+                layouts.Add(layoutKey, layout);
             }
-            return true;
+            return layout;
         }
 
         void Initialize()
@@ -82,7 +91,7 @@ internal static partial class MlirAssemblyEmitter
         }
         readonly Dictionary<int, int> factories = [];
 
-        int EmitLayout(byte[][] names, int references, int index)
+        Layout EmitLayout(byte[][] names, int references, int index)
         {
             int type = plan.DefineType("__class_storage" + index, baseType, 0x101);
             int[] fields = names.Select((_, i) => plan.Field(type, (references & (1 << i)) == 0 ? -3 : -5, "field_" + i, 1)).ToArray();
@@ -136,7 +145,7 @@ internal static partial class MlirAssemblyEmitter
                 I(method, 0xfe09, 0); I(method, 0x14); I(method, 0x7d, fields[i]);
             }
             I(method, 0x2a);
-            return cache;
+            return new(type, cache, fields, references);
         }
     }
 }

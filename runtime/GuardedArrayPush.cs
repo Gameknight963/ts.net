@@ -38,6 +38,9 @@ public static partial class Js
     public static object[] TryClassArrayStorage(object receiver) =>
         receiver is JsArray array ? array.ClassElementStorage() : null;
 
+    public static bool HasClassArrayStorage(object[] buffer) => buffer != null;
+    public static int ClassArrayLength(object receiver) => (int)((JsArray)receiver).Length();
+
     public static object[] TryClassArray<T>(object receiver, int mask) where T : JsNumericClassInstance =>
         receiver is JsArray array ? array.ClassElements<T>(mask) : null;
 

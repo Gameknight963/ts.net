@@ -103,3 +103,43 @@ console.log('index accessor', labelLengths(indexed, 0));
 const missing = new Labeled();
 (missing as any).label = null;
 try {labelLengths([first, missing, last], 0);} catch (error) {console.log('null label', error instanceof TypeError);}
+
+class ProjectionRow {
+    amount = 1;
+    text = 'abc';
+    enabled = true;
+}
+class CompatibleRow {
+    amount = 2;
+    text = 'z';
+    enabled = false;
+}
+function projectRows(items: ProjectionRow[], initial: number): number {
+    const rows = items;
+    let total = initial;
+    for (let i = 0; i < rows.length; i++)
+        total += rows[i].amount * 2 + (rows[i].enabled ? rows[i].text.length : -i);
+    return total;
+}
+const projected = new ProjectionRow(), compatible = new CompatibleRow();
+console.log('field projection', projectRows([projected, compatible, projected], 7),
+    Object.is(projectRows([], -0), -0), Number.isNaN(projectRows([projected], NaN)));
+let projectionReads = 0;
+const observed = new ProjectionRow();
+Object.defineProperty(observed, 'amount', {get() {
+    projectionReads++;
+    return projected.amount++;
+}});
+console.log('projection getter', projectRows([projected, observed, projected], 7), projectionReads);
+const indexedRows = [projected, compatible];
+Object.defineProperty(indexedRows, '1', {get() {projectionReads++; return compatible;}});
+console.log('projected index getter', projectRows(indexedRows, 7), projectionReads);
+const dynamicText = new ProjectionRow();
+(dynamicText as any).text = {get length() {projectionReads++; return 9;}};
+console.log('projected dynamic text', projectRows([projected, dynamicText], 7), projectionReads);
+const absent = new ProjectionRow();
+(absent as any).amount = undefined;
+console.log('projected missing field', Number.isNaN(projectRows([projected, absent], 7)));
+const hole = [projected, compatible];
+delete hole[1];
+try {projectRows(hole, 7);} catch (error) {console.log('projected hole', error instanceof TypeError);}

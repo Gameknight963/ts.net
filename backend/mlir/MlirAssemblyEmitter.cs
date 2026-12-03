@@ -597,6 +597,9 @@ internal static partial class MlirAssemblyEmitter
                             } else if (objectStorage.TryLayout(callee, op, definitions, bindings, out int layoutGetter)) {
                                 Ins(0x28, layoutGetter);
                                 Ins(0x28, objectStorage.CreateMethod);
+                            } else if (classStorage.TryProjection(callee, op, definitions, bindings, out int projection)) {
+                                Load(op.Operands[0]);
+                                Ins(0x28, projection);
                             } else {
                                 foreach (int operand in op.Operands) Load(operand);
                                 Ins(0x28, callee.Method);
@@ -780,6 +783,11 @@ internal static partial class MlirAssemblyEmitter
             writer.Write(args.Length); foreach (int type in args) writer.Write(type); Text(name); return id;
         }
         public void Local(int method, int type) { writer.Write(7); writer.Write(method); writer.Write(type); }
+        public void Inline(int method)
+        {
+            writer.Write(19); writer.Write(method);
+            writer.Write((int)System.Reflection.MethodImplAttributes.AggressiveInlining);
+        }
         public void Instruction(int method, int code, int operand = 0) { if (code >= 0) Point(method); writer.Write(8); writer.Write(method); writer.Write(code); writer.Write(operand); }
         public void Number(int method, double value) { Point(method); writer.Write(9); writer.Write(method); writer.Write(value); }
         public void Integer(int method, long value) { Point(method); writer.Write(20); writer.Write(method); writer.Write(value); }
