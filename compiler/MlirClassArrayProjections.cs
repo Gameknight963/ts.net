@@ -24,7 +24,8 @@ internal sealed partial class MlirFrontend
             bool LocalNumber(int symbol) => slots.TryGetValue(symbol, out var slot) &&
                 !Captured(symbol) && owner.StorageType(slot) == "f64";
             int counter = CountedLoopCounter(entry, C, owner.captures.Parents, LocalNumber, _ => false, allowLength: true);
-            if (counter == 0 || !AnalyzeRecordArrayLoop(entry, C, counter, LocalNumber, null, out var proof) ||
+            if (counter == 0 || !AnalyzeRecordArrayLoop(entry, C, counter, LocalNumber, null, out var proof,
+                methodLookup: owner.FindNumberFieldProjection) ||
                 proof.AliasValue != 0) return false;
             var binding = N(il_loop_binding(entry, C));
             if (binding.constant || IsVar(binding) ||
@@ -62,6 +63,7 @@ internal sealed partial class MlirFrontend
             var validBuffer = Call("__tsnet_has_class_array_storage", "i1", buffer);
             var initial = Expression(update.left);
             var valid = Present(validBuffer, initial);
+            bool checkMethod = proof.MethodGuard != null;
             string setup = Label(), test = Label(), inspect = Label(), visit = Label(), finish = Label(),
                 fallback = Label(), done = Label();
             Line($"cf.cond_br {valid.Name}, ^{setup}, ^{fallback}");
@@ -70,9 +72,14 @@ internal sealed partial class MlirFrontend
             var limit = Call("__tsnet_class_array_length", "i32", array);
             var zero = Integer(0);
             var one = Integer(1);
-            Jump($"{test}({zero.Name}, {initial.Name} : i32, f64)");
+            var noLayout = checkMethod ? Undefined() : default;
+            string extraType = checkMethod ? ", !tsnet.value" : "";
+            string extraInitial = checkMethod ? $", {noLayout.Name}" : "";
+            Jump($"{test}({zero.Name}, {initial.Name}{extraInitial} : i32, f64{extraType})");
             string index = "%v" + nextValue++, current = "%v" + nextValue++;
-            Mark($"{test}({index}: i32, {current}: f64)");
+            string previousLayout = checkMethod ? "%v" + nextValue++ : null;
+            string layoutParameter = checkMethod ? $", {previousLayout}: !tsnet.value" : "";
+            Mark($"{test}({index}: i32, {current}: f64{layoutParameter})");
             var more = Instruction($"arith.cmpi slt, {index}, {limit.Name} : i32", "i1");
             Line($"cf.cond_br {more.Name}, ^{inspect}, ^{finish}");
             Mark(inspect);
@@ -80,6 +87,16 @@ internal sealed partial class MlirFrontend
             var row = Instruction($"memref.load {buffer.Name}[{offset.Name}] : {bufferType}", "!tsnet.value");
             var canProject = Call("__tsnet_check_class_row", "i1",
                 [row, Integer(states), Integer(strings), Integer(booleans), .. layout]);
+            Value layoutForNextRow = default;
+            if (proof.MethodGuard is { } method) {
+                string methodCheck = Label();
+                Line($"cf.cond_br {canProject.Name}, ^{methodCheck}, ^{fallback}");
+                Mark(methodCheck);
+                var field = owner.numberFieldMethods[method.Function];
+                layoutForNextRow = Call("__tsnet_class_projection_method", "!tsnet.value", row,
+                    new(previousLayout, "!tsnet.value"), Literal(method.Name), Literal(field));
+                canProject = Not(Call("__tsnet_is_undefined", "i1", layoutForNextRow));
+            }
             Line($"cf.cond_br {canProject.Name}, ^{visit}, ^{fallback}");
             Mark(visit);
             var projected = new Dictionary<int, Value>();
@@ -101,7 +118,8 @@ internal sealed partial class MlirFrontend
             classArrayProjections.Clear();
             var next = Instruction($"arith.addi {index}, {one.Name} : i32", "i32");
             var sum = Instruction($"arith.addf {current}, {addend.Name} : f64", "f64");
-            Jump($"{test}({next.Name}, {sum.Name} : i32, f64)");
+            string extraNext = checkMethod ? $", {layoutForNextRow.Name}" : "";
+            Jump($"{test}({next.Name}, {sum.Name}{extraNext} : i32, f64{extraType})");
 
             Mark(finish);
             Store(accumulator.symbol, new(current, "f64"));

@@ -34,6 +34,7 @@ public abstract partial class JsNumericClassInstance : JsClassInstance
     protected virtual bool IsReferenceField(int index) => false;
     // Generated layouts can opt in when reference slots accept any nonnumeric value.
     protected virtual int DirectScalarLayout() => 0;
+    internal object ProjectionLayoutToken() => ClassLayoutToken();
     protected virtual object ReadReferenceField(int index) => throw new InvalidOperationException("Reference field reader is missing");
     protected virtual void WriteReferenceField(int index, object value) => throw new InvalidOperationException("Reference field writer is missing");
     protected virtual bool TryWriteReferenceField(int index, object value)

@@ -45,11 +45,12 @@ public static partial class Js
         public override object InvokeContinuation(object value) => InvokeReceiver0(Undefined);
         public override double? InvokeMethodNumber0(object receiver) => Number(receiver);
     }
-    sealed class MlirNumberFieldCallable(MlirNumber0Body body, object environment, string name, int length, string source, string field)
+    sealed class MlirNumberFieldCallable(MlirNumber0Body body, object environment, string name, int length, string source, string fieldName)
         : MlirCallableBase(environment, name, length, source)
     {
+        internal string Field => fieldName;
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal double? Number(object receiver) => receiver is JsNumericClassInstance instance && instance.TryReadOwnRawNumber(field, out double value)
+        internal double? Number(object receiver) => receiver is JsNumericClassInstance instance && instance.TryReadOwnRawNumber(fieldName, out double value)
             ? value : body(Environment, Receiver(receiver));
         public override object InvokeWithReceiver(object receiver, object[] arguments) => BoxNumber(Number(receiver));
         public override object InvokeReceiver0(object receiver) => BoxNumber(Number(receiver));
@@ -58,6 +59,21 @@ public static partial class Js
         public override object InvokeContinuation(object value) => InvokeReceiver0(Undefined);
         public override double? InvokeMethodNumber0(object receiver) => Number(receiver);
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static object MlirClassProjectionMethod(object row, object previous, string method, string field)
+    {
+        if (row is not JsNumericClassInstance instance || instance.ProjectionLayoutToken() is not { } layout)
+            return Undefined;
+        if (ReferenceEquals(layout, previous)) return layout;
+
+        return MatchClassProjectionMethod(instance, method, field, layout);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static object MatchClassProjectionMethod(JsNumericClassInstance row, string method, string field, object layout)
+        => GetClassMethodData(row, method) is MlirNumberFieldCallable callable && callable.Field == field
+            ? layout : Undefined;
     sealed class MlirFixedNumberCallable(double value, string name, string source) : JsMethodFunction(null, null, name, 0)
     {
         internal double Number => value;

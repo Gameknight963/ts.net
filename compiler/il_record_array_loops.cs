@@ -160,7 +160,8 @@ internal static partial class CompilerFunctions
     // Packed reads only need source layout facts. The direct backend can also
     // supply its emitted layout to recognize method calls and field writes.
     internal static bool AnalyzeRecordArrayLoop(int entry, Compiler c, int counter,
-        Func<int, bool> isLocal, IlBackend b, out RecordArrayLoopPlan plan, bool literalRecord = false)
+        Func<int, bool> isLocal, IlBackend b, out RecordArrayLoopPlan plan, bool literalRecord = false,
+        Func<int, int, (int Function, int Field)?> methodLookup = null)
     {
         plan = null;
         Node loop = get_node(entry, c);
@@ -222,11 +223,13 @@ internal static partial class CompilerFunctions
             if (node.kind is NodeKind.Number or NodeKind.String or NodeKind.Boolean) return true;
             if (node.kind == NodeKind.Name) return kind == TypeKind.Number && node.symbol == counter;
             if (node.kind == NodeKind.Call && node.children == 0 && node.left != 0 && kind == TypeKind.Number) {
-                if (b == null) return false;
                 Node method = get_node(node.left, c);
                 if (method.kind != NodeKind.Property || method.fourth != 0 || method.left == 0 || method.right != 0) return false;
                 int shape = get_node(method.left, c).type;
-                if (!il_class_field_method(shape, method.name, c, b, out var body) ||
+                (int Function, int Field)? resolved = b != null
+                    ? il_class_field_method(shape, method.name, c, b, out var direct) ? direct : null
+                    : methodLookup?.Invoke(shape, method.name);
+                if (resolved is not { } body ||
                     methodGuard is { } previous && (previous.Name != method.name || previous.Function != body.Function)) return false;
                 methodGuard = (method.name, body.Function);
                 node = method; node.name = body.Field; node.type = get_node(item, c).type;

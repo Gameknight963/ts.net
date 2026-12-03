@@ -143,3 +143,42 @@ console.log('projected missing field', Number.isNaN(projectRows([projected, abse
 const hole = [projected, compatible];
 delete hole[1];
 try {projectRows(hole, 7);} catch (error) {console.log('projected hole', error instanceof TypeError);}
+
+class MethodProjection {
+    value = 3;
+    alternate = 19;
+    read(): number {return this.value;}
+    other(): number {return this.alternate;}
+}
+class CompatibleMethodProjection {
+    value = 5;
+    alternate = 29;
+    read(): number {return this.value;}
+    other(): number {return this.alternate;}
+}
+function sumMethods(input: MethodProjection[]): number {
+    const rows = input;
+    let sum = 1;
+    for (let i = 0; i < rows.length; i++) sum += rows[i]!.read() + rows[i].value;
+    return sum;
+}
+const methodRow = new MethodProjection(), otherMethodRow = new CompatibleMethodProjection();
+const methodRows = [methodRow, methodRow];
+const originalMethodRead = MethodProjection.prototype.read;
+console.log('method projection', sumMethods(methodRows), sumMethods([methodRow, otherMethodRow]));
+MethodProjection.prototype.read = CompatibleMethodProjection.prototype.read;
+console.log('same field method', sumMethods(methodRows));
+MethodProjection.prototype.read = MethodProjection.prototype.other;
+console.log('changed method field', sumMethods(methodRows));
+let methodGets = 0;
+Object.defineProperty(MethodProjection.prototype, 'read', {configurable: true, get() {
+    methodGets++;
+    return originalMethodRead;
+}});
+console.log('prototype method getter', sumMethods(methodRows), methodGets);
+Object.defineProperty(MethodProjection.prototype, 'read', {
+    value: originalMethodRead, configurable: true, writable: true
+});
+const shadow = new MethodProjection();
+shadow.read = function(): number {methodGets++; return this.value + 5;};
+console.log('late method shadow', sumMethods([methodRow, shadow, methodRow]), methodGets);
