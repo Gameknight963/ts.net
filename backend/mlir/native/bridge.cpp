@@ -30,6 +30,7 @@ void registerForwardByteCopies();
 void registerBytePrefixes();
 void registerRegExpMatchViews();
 void registerIntegerResults();
+void registerRemoveScalarRepacks();
 
 struct tsnet_mlir_session {
     mlir::MLIRContext context{mlir::MLIRContext::Threading::DISABLED};
@@ -61,6 +62,7 @@ tsnet_mlir_session *tsnet_mlir_create(void) {
             registerBytePrefixes();
             registerRegExpMatchViews();
             registerIntegerResults();
+            registerRemoveScalarRepacks();
         });
         return new tsnet_mlir_session();
     } catch (...) { return nullptr; }

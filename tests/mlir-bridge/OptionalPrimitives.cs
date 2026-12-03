@@ -65,6 +65,10 @@ static class OptionalPrimitives
             """;
         using var session = new MlirSession();
         string optimized = session.Optimize(source);
+        string booleanRoundtrip = optimized[optimized.IndexOf("@bool_roundtrip", StringComparison.Ordinal)..optimized.IndexOf("@bool_projection", StringComparison.Ordinal)];
+        string stringRoundtripBody = optimized[optimized.IndexOf("@string_roundtrip", StringComparison.Ordinal)..optimized.IndexOf("@string_projection", StringComparison.Ordinal)];
+        if (booleanRoundtrip.Contains("tsnet.boolean_") || !stringRoundtripBody.Contains("tsnet.string_payload"))
+            throw new Exception("Expected boolean repacking to disappear and string validation to remain");
         string folded = optimized[optimized.IndexOf("@false_bool", StringComparison.Ordinal)..optimized.IndexOf("@length", StringComparison.Ordinal)];
         if (folded.Contains("tsnet.boolean_") || folded.Contains("tsnet.string_pack") || folded.Contains("tsnet.string_payload"))
             throw new Exception("Known missing bool/string payloads did not materialize constants");

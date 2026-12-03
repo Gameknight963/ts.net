@@ -13,6 +13,12 @@ static class NullableNumbers
                 %result = "tsnet.number_pack"(%p, %d) : (f64, i1) -> !tsnet.number
                 return %result : !tsnet.number
               }
+              func.func @mixed(%left: !tsnet.number, %right: !tsnet.number) -> !tsnet.number {
+                %p = "tsnet.number_payload"(%left) : (!tsnet.number) -> f64
+                %d = "tsnet.number_defined"(%right) : (!tsnet.number) -> i1
+                %result = "tsnet.number_pack"(%p, %d) : (f64, i1) -> !tsnet.number
+                return %result : !tsnet.number
+              }
               func.func @pack(%input: f64, %defined: i1) -> !tsnet.number {
                 %result = "tsnet.number_pack"(%input, %defined) : (f64, i1) -> !tsnet.number
                 return %result : !tsnet.number
@@ -32,6 +38,13 @@ static class NullableNumbers
             """;
         using var session = new MlirSession();
         string optimized = session.Optimize(source);
+        int mixedStart = optimized.IndexOf("@mixed", StringComparison.Ordinal);
+        string roundtripBody = optimized[..mixedStart];
+        string mixedBody = optimized[mixedStart..optimized.IndexOf("@pack", StringComparison.Ordinal)];
+        if (roundtripBody.Contains("tsnet.number_") || !mixedBody.Contains("tsnet.number_pack"))
+            throw new Exception("Expected only the repeated packing of the same number to disappear");
+        if (session.Optimize(optimized, "builtin.module(tsnet-remove-scalar-repacks)") != optimized)
+            throw new Exception("Removing repeated packing did not stabilize");
         string missingBody = optimized[optimized.IndexOf("@missing_payload", StringComparison.Ordinal)..];
         if (missingBody.Contains("tsnet.number_payload") || missingBody.Contains("tsnet.number_pack"))
             throw new Exception("Known-missing payload did not fold to arithmetic zero");
@@ -43,10 +56,13 @@ static class NullableNumbers
                 using var stream = new MemoryStream(session.CompileAssembly(source, "NullableNumbers", pipeline: pipeline));
                 var type = context.LoadFromStream(stream).GetType("Program", true)!;
                 var roundtrip = type.GetMethod("roundtrip")!.CreateDelegate<Func<double?, double?>>();
+                var mixed = type.GetMethod("mixed")!.CreateDelegate<Func<double?, double?, double?>>();
                 var pack = type.GetMethod("pack")!.CreateDelegate<Func<double, bool, double?>>();
                 var projection = type.GetMethod("projection")!.CreateDelegate<Func<double, bool, double>>();
                 var missingPayload = type.GetMethod("missing_payload")!.CreateDelegate<Func<double, double>>();
                 if (roundtrip(null).HasValue) throw new Exception("Missing number became defined");
+                if (mixed(3, 7) != 3 || mixed(3, null).HasValue || mixed(null, 7) != 0)
+                    throw new Exception("Packing independent payload and presence changed");
                 foreach (double value in new[] { -0.0, 0.0, 3.5, double.NaN, double.PositiveInfinity })
                 {
                     if (BitConverter.DoubleToInt64Bits(roundtrip(value)!.Value) != BitConverter.DoubleToInt64Bits(value) ||

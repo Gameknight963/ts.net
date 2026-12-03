@@ -12,7 +12,8 @@ public sealed class MlirSession : IDisposable
     // LLVM 19's top-down branch folding can repeatedly redirect an incoming
     // edge around an empty cycle. Process the cycle before its incoming edges,
     // including the canonicalizer run internally by the inliner.
-    public const string DefaultPipeline = "builtin.module(inline{default-pipeline=\"canonicalize{top-down=false}\"},sroa,mem2reg,sccp,canonicalize{top-down=false},cse,tsnet-guard-loop-reads,tsnet-guard-loop-stores,tsnet-forward-byte-copies,tsnet-byte-prefixes,tsnet-guard-byte-reads,tsnet-regexp-match-views,tsnet-integer-results,canonicalize{top-down=false},symbol-dce)";
+    // Byte-read guards use the original unpack/pack structure to prove key and presence.
+    public const string DefaultPipeline = "builtin.module(inline{default-pipeline=\"canonicalize{top-down=false}\"},sroa,mem2reg,sccp,canonicalize{top-down=false},cse,tsnet-guard-loop-reads,tsnet-guard-loop-stores,tsnet-forward-byte-copies,tsnet-byte-prefixes,tsnet-guard-byte-reads,tsnet-regexp-match-views,tsnet-integer-results,tsnet-remove-scalar-repacks,canonicalize{top-down=false},symbol-dce)";
     static readonly Encoding Utf8 = new UTF8Encoding(false, true);
     readonly object gate = new();
     readonly SessionHandle handle;
