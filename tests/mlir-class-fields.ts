@@ -196,3 +196,31 @@ function sumMethodsAndText(input: MethodProjection[]): number {
 const changedMethodText = new MethodProjection();
 (changedMethodText as any).text = {get length() {methodGets++; return 10;}};
 console.log('mixed method projection', sumMethodsAndText([methodRow, changedMethodText]), methodGets);
+
+let mutableRows: ProjectionRow[] = [];
+function sumMutableRows(): number {
+    let sum = 2;
+    for (let i = 0; i < mutableRows.length; i++)
+        sum += mutableRows[i].amount + mutableRows[i].text.length;
+    return sum;
+}
+console.log('mutable rows empty', sumMutableRows());
+mutableRows = [new ProjectionRow(), new CompatibleRow()];
+console.log('mutable rows reassigned', sumMutableRows());
+const rebindsRows = new ProjectionRow();
+let reboundReads = 0;
+Object.defineProperty(rebindsRows, 'amount', {get() {
+    reboundReads++;
+    mutableRows = [new ProjectionRow(), new CompatibleRow()];
+    return 20;
+}});
+mutableRows = [new ProjectionRow(), rebindsRows, new ProjectionRow()];
+console.log('mutable rows getter', sumMutableRows(), reboundReads, mutableRows.length);
+function sumLateRows(): number {
+    let sum = 0;
+    for (let i = 0; i < lateRows.length; i++) sum += lateRows[i].amount;
+    return sum;
+}
+try {sumLateRows();} catch (error) {console.log('mutable rows tdz', error instanceof ReferenceError);}
+let lateRows = [new ProjectionRow()];
+console.log('mutable rows initialized', sumLateRows());

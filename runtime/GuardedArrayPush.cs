@@ -67,6 +67,17 @@ public static partial class Js
         return true;
     }
 
+    public static object[] GuardArrayPushStringArguments(object receiver, object input, double limit)
+    {
+        if (!CanGuardPrivateArrayPush(receiver, limit) || input is not JsArray names ||
+            names.ClassElementStorage() is not { } values) return null;
+        int count = (int)Math.Ceiling(limit);
+        if ((uint)count > names.Length()) return null;
+        for (int i = 0; i < count; i++) if (values[i] is not string) return null;
+        ((JsArray)receiver).ReserveCapacity(count);
+        return values;
+    }
+
     // Emitted only inside a loop whose guard and body proof keep these checks valid.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double ArrayPushGuarded(object receiver, object value)

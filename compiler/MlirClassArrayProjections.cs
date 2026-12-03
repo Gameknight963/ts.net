@@ -46,7 +46,8 @@ internal sealed partial class MlirFrontend
             if (!PlainProperty(length) || !is_text(length.name, text_length, C)) return false;
             var source = N(length.left);
             if (source.kind != NodeKind.Name || get_type(source.type, C).kind != TypeKind.Array ||
-                !owner.captures.Bindings.TryGetValue(source.symbol, out var arrayBinding) || !arrayBinding.Storage.constant)
+                !owner.captures.Bindings.TryGetValue(source.symbol, out var arrayBinding) ||
+                arrayBinding.IsVar || arrayBinding.IsParameter)
                 return false;
             bool LocalNumber(int symbol) => slots.TryGetValue(symbol, out var slot) &&
                 !Captured(symbol) && owner.StorageType(slot) == "f64";
@@ -77,6 +78,8 @@ internal sealed partial class MlirFrontend
                 if (kind == TypeKind.Boolean) booleans |= 1 << slot;
             }
 
+            // No source code runs in the projected loop, so the current
+            // array binding can be shared even if it changes between calls.
             var array = Convert(Expression(length.left), "!tsnet.value", source);
             const string bufferType = "memref<?x!tsnet.value>";
             var buffer = Call("__tsnet_class_array_storage", bufferType, array);

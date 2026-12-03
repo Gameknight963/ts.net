@@ -206,6 +206,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_try_sum_class_string_lengths(!tsnet.value, !tsnet.string, !tsnet.number) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_try_write_class_strings(!tsnet.value, !tsnet.string, !tsnet.string) -> i1");
         module.AppendLine("  func.func private @__tsnet_class_array_storage(!tsnet.value) -> memref<?x!tsnet.value>");
+        module.AppendLine("  func.func private @__tsnet_guard_push_string_args(!tsnet.value, !tsnet.value, f64) -> memref<?x!tsnet.value>");
         module.AppendLine("  func.func private @__tsnet_has_class_array_storage(memref<?x!tsnet.value>) -> i1");
         module.AppendLine("  func.func private @__tsnet_class_array_length(!tsnet.value) -> i32");
         module.AppendLine($"  func.func private @__tsnet_check_class_row(!tsnet.value, i32, i32, i32, {classLayoutArgs}) -> i1");
@@ -498,6 +499,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_try_sum_class_string_lengths"] = new("Tsnet.Runtime", "", "Js", "TrySumClassStringLengths"),
             ["__tsnet_try_write_class_strings"] = new("Tsnet.Runtime", "", "Js", "TryWriteClassStrings"),
             ["__tsnet_class_array_storage"] = new("Tsnet.Runtime", "", "Js", "TryClassArrayStorage"),
+            ["__tsnet_guard_push_string_args"] = new("Tsnet.Runtime", "", "Js", "GuardArrayPushStringArguments"),
             ["__tsnet_has_class_array_storage"] = new("Tsnet.Runtime", "", "Js", "HasClassArrayStorage"),
             ["__tsnet_class_array_length"] = new("Tsnet.Runtime", "", "Js", "ClassArrayLength"),
             ["__tsnet_check_class_row"] = new("Tsnet.Runtime", "", "Js", "MlirCheckClassRow"),
