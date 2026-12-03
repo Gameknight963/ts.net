@@ -10,6 +10,17 @@ compare(0, -0);
 compare("0", false);
 compare("10", 2);
 compare("a", "b");
+function compareLiterals(value: any): void {
+    console.log("literal comparisons", value === undefined, undefined !== value,
+        value === "1", "1" !== value, value === "", value == "1");
+}
+compareLiterals(undefined);
+compareLiterals(null);
+compareLiterals(NaN);
+compareLiterals(1);
+compareLiterals("1");
+compareLiterals("");
+compareLiterals({ [Symbol.toPrimitive]() { console.log("compare coerced"); return "1"; } });
 function arithmetic(a: any, b: any): void {
     console.log(a + b); console.log(a - b); console.log(a * b);
     console.log(a / b); console.log(a % b); console.log(a ** b);

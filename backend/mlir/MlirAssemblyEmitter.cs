@@ -14,6 +14,9 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding ToInt32Binding = new("Tsnet.Runtime", "", "Js", "ToInt32");
     static readonly MlirExternalBinding NumericIndexBinding = new("Tsnet.Runtime", "", "Js", "IndexGetNumberKey");
     static readonly MlirExternalBinding NumericIndexStoreBinding = new("Tsnet.Runtime", "", "Js", "IndexSetNumberKeyValue");
+    static readonly MlirExternalBinding EqualBinding = new("Tsnet.Runtime", "", "Js", "Equal");
+    static readonly MlirExternalBinding UndefinedBinding = new("Tsnet.Runtime", "", "Js", "GetUndefined");
+    static readonly MlirExternalBinding BoxStringBinding = new("Tsnet.Runtime", "", "Js", "MlirBoxString");
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ByteReadBuffer, String, Value, Number, OptionalBoolean, OptionalString, CollectionBlock, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double)
     {
@@ -143,7 +146,7 @@ internal static partial class MlirAssemblyEmitter
         var classStorage = new ClassStorageEmitter(plan, program, jsRuntime, text);
         var objectStorage = new ObjectStorageEmitter(plan, program, jsRuntime);
         int indexGetInt32 = 0, indexSetInt32 = 0;
-        int recordNumberRead = 0, recordNumberProbe = 0, invokeNumber1 = 0;
+        int recordNumberRead = 0, recordNumberProbe = 0, invokeNumber1 = 0, equalsString = 0;
         foreach (var f in functions)
         {
             if (string.IsNullOrEmpty(f.Name) || f.Name.IndexOf('\0') >= 0) throw Unsupported("Invalid function name");
@@ -196,6 +199,31 @@ internal static partial class MlirAssemblyEmitter
         void EmitFunction(Function f)
         {
             var definitions = new Dictionary<int, MlirOperation>();
+            var undefinedValues = new HashSet<int>();
+            var boxedStringConstants = new Dictionary<int, int>();
+            bool Binds(Function function, MlirExternalBinding expected) =>
+                function.Source.Blocks.IsEmpty && bindings != null &&
+                bindings.TryGetValue(function.Name, out var binding) && binding == expected;
+
+            bool TryEmitKnownEquality(Function callee, MlirOperation call)
+            {
+                if (callee.Output.Kind != Kind.Boolean || callee.Inputs.Length != 2 ||
+                    callee.Inputs[0].Kind != Kind.Value || callee.Inputs[1].Kind != Kind.Value ||
+                    !Binds(callee, EqualBinding)) return false;
+                int left = call.Operands[0], right = call.Operands[1];
+                if (undefinedValues.Contains(left) || undefinedValues.Contains(right))
+                {
+                    // Strict equality to the unique undefined object is identity.
+                    Load(left); Load(right); Ins(0xfe01);
+                    return true;
+                }
+                if (boxedStringConstants.TryGetValue(right, out int text)) Load(left);
+                else if (boxedStringConstants.TryGetValue(left, out text)) Load(right);
+                else return false;
+                if (equalsString == 0) equalsString = plan.Method(6, jsRuntime, "MlirEqualsString", -2, [-5, -4]);
+                Load(text); Ins(0x28, equalsString);
+                return true;
+            }
             bool TryEmitInt32Conversion(Function callee, MlirOperation call)
             {
                 if (!callee.Source.Blocks.IsEmpty || callee.Inputs.Length != 1 ||
@@ -660,6 +688,16 @@ internal static partial class MlirAssemblyEmitter
                             Arity(callee.Inputs.Length, callee.Output.Kind == Kind.Void ? 0 : 1);
                             for (int i = 0; i < op.Operands.Length; i++) Expect(op.Operands[i], callee.Inputs[i]);
                             if (op.Results.Length != 0) Expect(op.Results[0].Id, callee.Output);
+                            if (callee.Output.Kind == Kind.Value)
+                            {
+                                if (callee.Inputs.Length == 0 && Binds(callee, UndefinedBinding))
+                                    undefinedValues.Add(op.Results[0].Id);
+                                else if (callee.Inputs.Length == 1 && callee.Inputs[0].Kind == Kind.String &&
+                                    Binds(callee, BoxStringBinding) && definitions.TryGetValue(op.Operands[0], out var text) &&
+                                    text.Name == "tsnet.string_constant")
+                                    boxedStringConstants.Add(op.Results[0].Id, op.Operands[0]);
+                            }
+                            if (TryEmitKnownEquality(callee, op)) break;
                             if (TryEmitInt32Conversion(callee, op)) break;
                             if (TrySignedIndex(callee, op, out int integerIndex, out bool storeIndex)) {
                                 Load(op.Operands[0]);

@@ -5,6 +5,10 @@ using System.Runtime.CompilerServices;
 public static partial class Js
 {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool MlirEqualsString(object value, string text) =>
+        value is string other && string.Equals(other, text, StringComparison.Ordinal);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool NumberAtIsNullish(object receiver, int index) => receiver is NumberArray numbers
         ? numbers.IsUndefinedAt(index) : !ArrayGetNumberAt(receiver, index).HasValue;
 
