@@ -839,21 +839,24 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             var target = ReferenceTarget(reference);
             return InvokeResult(target, reference.Receiver, arguments, node);
         }
+        Value InvokeKnownClosure(Node node, int symbol, (Value Environment, Value Missing) known)
+        {
+            return Merge(known.Missing, () => {
+                var target = Convert(Expression(node.left), "!tsnet.value", node);
+                return InvokeResult(target, null, node.children, node);
+            }, () => {
+                // A successful check includes an initialized immutable const.
+                // The ordinary target read is needed only on the miss path.
+                var argument = Expression(node.children);
+                if (argument.Type != "f64" || argument.Addition != null)
+                    return ProducerResult(Call("__tsnet_function1", "!tsnet.value", cachedConsts[symbol],
+                        Convert(argument, "!tsnet.value", N(node.children))), node);
+                var closure = owner.numericClosureTargets[symbol];
+                return Unpack(Call(owner.FunctionName(closure), "!tsnet.number", known.Environment, Pack(argument)));
+            }, node);
+        }
         Value InvokeResult(Value target, Value? receiver, int arguments, Node node)
         {
-            if (receiver == null && node.kind == NodeKind.Call && node.left != 0 && N(node.left).kind == NodeKind.Name &&
-                owner.StorageType(node) == "f64" && SingleArgument(arguments) &&
-                knownClosures.TryGetValue(N(node.left).symbol, out var known)) {
-                var argument = Expression(arguments);
-                if (argument.Type != "f64" || argument.Addition != null)
-                    return ProducerResult(Call("__tsnet_function1", "!tsnet.value", target,
-                        Convert(argument, "!tsnet.value", N(arguments))), node);
-                var packed = Pack(argument);
-                var closure = owner.numericClosureTargets[N(node.left).symbol];
-                return Merge(known.Missing,
-                    () => Unpack(Call("__tsnet_function_number_result1", "!tsnet.number", target, packed)),
-                    () => Unpack(Call(owner.FunctionName(closure), "!tsnet.number", known.Environment, packed)), node);
-            }
             if (arguments == 0 && owner.StorageType(node) == "f64")
                 return Unpack(receiver is {} bound ? Call("__tsnet_method_number0", "!tsnet.number", target, bound)
                     : Call("__tsnet_function_number0", "!tsnet.number", target));
@@ -2347,6 +2350,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         var adapterResult = Instruction($"func.call @{owner.FunctionName(recursive)}_adapter({parent.Name}, {Undefined().Name}, {capturedArguments.Name}) : (!tsnet.value, !tsnet.value, !tsnet.value) -> !tsnet.value", "!tsnet.value");
                         return owner.StorageType(n) == "!tsnet.string" ? Convert(adapterResult, "!tsnet.string", n) : ProducerResult(adapterResult, n);
                     }
+                    if (target.kind == NodeKind.Name && knownClosures.TryGetValue(target.symbol, out var known) &&
+                        SingleArgument(n.children) && owner.StorageType(n) == "f64")
+                        return InvokeKnownClosure(n, target.symbol, known);
                     if (target.kind != NodeKind.Name || !owner.functions.TryGetValue(target.symbol, out var callee) || callee.right != 0 || owner.UsesArguments(callee) ||
                         owner.captures.WrittenFunctions.Contains(target.symbol) ||
                         !owner.captures.RootFunctions.ContainsKey(target.symbol) && !(function is {} self && self.symbol == target.symbol && self.constant))

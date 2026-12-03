@@ -62,3 +62,15 @@ function sumReplacedOffset() {
     return result;
 }
 console.log(sumOffsets(), sumReplacedOffset(), argumentCalls);
+
+function makeDelayedOffset(): (value: number) => number { return value => value + 2; }
+let delayedCalls = 0;
+function sumDelayedOffset(count: number) {
+    let result = 0;
+    for (let i = 0; i < count; i++) result += delayedOffset((delayedCalls++, i));
+    return result;
+}
+console.log(sumDelayedOffset(0));
+try { sumDelayedOffset(1); } catch { console.log("delayed target", delayedCalls); }
+const delayedOffset = makeDelayedOffset();
+console.log(sumDelayedOffset(3), delayedCalls);
