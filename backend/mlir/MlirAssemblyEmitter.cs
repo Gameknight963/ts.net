@@ -12,6 +12,7 @@ internal static partial class MlirAssemblyEmitter
 {
     static readonly Encoding Utf8 = new UTF8Encoding(false, true);
     static readonly MlirExternalBinding ToInt32Binding = new("Tsnet.Runtime", "", "Js", "ToInt32");
+    static readonly MlirExternalBinding NumericIndexBinding = new("Tsnet.Runtime", "", "Js", "IndexGetNumberKey");
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, String, Value, Number, OptionalBoolean, OptionalString, CollectionBlock, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double)
     {
@@ -137,6 +138,7 @@ internal static partial class MlirAssemblyEmitter
         int program = plan.DefineType("Program", obj);
         var classStorage = new ClassStorageEmitter(plan, program, jsRuntime, text);
         var objectStorage = new ObjectStorageEmitter(plan, program, jsRuntime);
+        int indexGetInt32 = 0;
         foreach (var f in functions)
         {
             if (string.IsNullOrEmpty(f.Name) || f.Name.IndexOf('\0') >= 0) throw Unsupported("Invalid function name");
@@ -189,6 +191,45 @@ internal static partial class MlirAssemblyEmitter
         void EmitFunction(Function f)
         {
             var definitions = new Dictionary<int, MlirOperation>();
+            bool TryEmitInt32Conversion(Function callee, MlirOperation call)
+            {
+                if (!callee.Source.Blocks.IsEmpty || callee.Inputs.Length != 1 ||
+                    callee.Inputs[0] != new Storage(Kind.Double) || callee.Output != new Storage(Kind.Int32) ||
+                    bindings == null || !bindings.TryGetValue(callee.Name, out var binding) || binding != ToInt32Binding ||
+                    !definitions.TryGetValue(call.Operands[0], out var input)) return false;
+                if (input.Name is "arith.sitofp" or "arith.uitofp" && input.Operands.Length == 1 &&
+                    f.Values[input.Operands[0]].Type == new Storage(Kind.Int32)) {
+                    // ToInt32 keeps all 32 bits after either exact conversion.
+                    Load(input.Operands[0]);
+                    return true;
+                }
+                if (input.Name != "arith.constant" || input.Attributes.Length != 1 ||
+                    Text(input.Attributes[0].NameHex) != "value" ||
+                    input.Attributes[0].Value is not { Kind: "float" } literal) return false;
+                double number = BitConverter.Int64BitsToDouble(unchecked((long)Bits(literal)));
+                if (number < int.MinValue || number > int.MaxValue || number != Math.Truncate(number)) return false;
+                Ins(0x20, (int)number);
+                return true;
+            }
+            bool TrySignedIndex(Function callee, MlirOperation call, out int index)
+            {
+                index = 0;
+                if (!callee.Source.Blocks.IsEmpty || callee.Output != new Storage(Kind.Value) ||
+                    callee.Inputs.Length != 2 || callee.Inputs[0] != new Storage(Kind.Value) ||
+                    callee.Inputs[1] != new Storage(Kind.Number) || bindings == null ||
+                    !bindings.TryGetValue(callee.Name, out var binding) || binding != NumericIndexBinding ||
+                    !definitions.TryGetValue(call.Operands[1], out var pack) || pack.Name != "tsnet.number_pack" ||
+                    pack.Operands.Length != 2 || f.Values[pack.Operands[1]].Type != new Storage(Kind.Boolean) ||
+                    !definitions.TryGetValue(pack.Operands[1], out var presence) || presence.Name != "arith.constant" ||
+                    presence.Attributes.Length != 1 || Text(presence.Attributes[0].NameHex) != "value" ||
+                    presence.Attributes[0].Value is not { Kind: "integer", Width: 1 } flag || Bits(flag) != 1 ||
+                    f.Values[pack.Operands[0]].Type != new Storage(Kind.Double) ||
+                    !definitions.TryGetValue(pack.Operands[0], out var convert) || convert.Name != "arith.sitofp" ||
+                    convert.Operands.Length != 1 || f.Values[convert.Operands[0]].Type != new Storage(Kind.Int32))
+                    return false;
+                index = convert.Operands[0];
+                return true;
+            }
             void EnsureFunctionFactory()
             {
                 if (functionBodyType != 0) return;
@@ -250,7 +291,7 @@ internal static partial class MlirAssemblyEmitter
                     {
                         foreach (var value in op.Results) {
                             Define(value);
-                            if (op.Name is "arith.constant" or "tsnet.string_constant" or "arith.sitofp" or "arith.uitofp")
+                            if (op.Name is "arith.constant" or "tsnet.string_constant" or "tsnet.number_pack" or "arith.sitofp" or "arith.uitofp")
                                 definitions.Add(value.Id, op);
                         }
                         foreach (var region in op.Regions) Allocate(region.Blocks);
@@ -581,15 +622,13 @@ internal static partial class MlirAssemblyEmitter
                             Arity(callee.Inputs.Length, callee.Output.Kind == Kind.Void ? 0 : 1);
                             for (int i = 0; i < op.Operands.Length; i++) Expect(op.Operands[i], callee.Inputs[i]);
                             if (op.Results.Length != 0) Expect(op.Results[0].Id, callee.Output);
-                            if (callee.Source.Blocks.IsEmpty && callee.Inputs.Length == 1 &&
-                                callee.Inputs[0] == new Storage(Kind.Double) && callee.Output == new Storage(Kind.Int32) &&
-                                bindings != null && bindings.TryGetValue(callee.Name, out var binding) && binding == ToInt32Binding &&
-                                definitions.TryGetValue(op.Operands[0], out var conversion) &&
-                                conversion.Name is "arith.sitofp" or "arith.uitofp" && conversion.Operands.Length == 1 &&
-                                f.Values[conversion.Operands[0]].Type == new Storage(Kind.Int32)) {
-                                // A double represents any i32 exactly. ToInt32
-                                // keeps those same bits for signed and unsigned casts.
-                                Load(conversion.Operands[0]);
+                            if (TryEmitInt32Conversion(callee, op)) break;
+                            if (TrySignedIndex(callee, op, out int integerIndex)) {
+                                if (indexGetInt32 == 0)
+                                    indexGetInt32 = plan.Method(6, jsRuntime, "IndexGetInt32Key", -5, [-5, -6]);
+                                Load(op.Operands[0]);
+                                Load(integerIndex);
+                                Ins(0x28, indexGetInt32);
                             } else if (classStorage.TryLayout(callee, op, definitions, bindings, out int allocator)) {
                                 for (int i = 0; i < 6; i++) Load(op.Operands[i]);
                                 classStorage.LoadAllocator(f.Method, allocator, f.NextLabel++);

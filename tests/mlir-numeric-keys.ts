@@ -37,3 +37,23 @@ for (const receiver of [null, undefined]) {
     try { console.log((receiver as any)[zero]); } catch { console.log("nullish read failed"); }
     console.log((receiver as any)?.[zero]);
 }
+
+function signedIndex(array: any, key: number): any { return array[key | 0]; }
+function unsignedIndex(array: any, key: number): any { return array[key >>> 0]; }
+function optionalIndex(array: any, key: number | undefined): any { return array[key as number]; }
+const denseKeys: any[] = [undefined, null, 'two'];
+const largeKeys: any = [];
+largeKeys[-2147483648] = 'int min';
+largeKeys[-1] = 'negative';
+largeKeys[2147483647] = 'int max';
+largeKeys[4294967295] = 'unsigned';
+largeKeys.undefined = 'absent';
+console.log('integer keys', signedIndex(largeKeys, -2147483648), signedIndex(largeKeys, -1),
+    signedIndex(largeKeys, 2147483647), unsignedIndex(largeKeys, -1), optionalIndex(largeKeys, undefined));
+console.log('integer dense keys', signedIndex(denseKeys, 0) === undefined, signedIndex(denseKeys, 1) === null,
+    signedIndex(denseKeys, 2), signedIndex(array, 1), signedIndex(typed, 1));
+let integerReads = 0;
+Object.defineProperty(denseKeys, '2', {get() {integerReads++; return 'own getter';}});
+console.log('integer accessor', signedIndex(denseKeys, 2), integerReads);
+console.log('integer proxy and string', signedIndex(proxy, 0) === target[0],
+    signedIndex('\uD83D\uDE00', 1).charCodeAt(0));

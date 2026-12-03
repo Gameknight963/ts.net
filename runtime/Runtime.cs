@@ -327,6 +327,10 @@ public static partial class Js
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static object IndexGetNumberKey(object receiver, double? index)
         => ArrayIndexGetNumberKey(receiver, index);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static object IndexGetInt32Key(object receiver, int index)
+        => index >= 0 && JsArray.TryReadOwnDenseValue(receiver, index, out object value)
+            ? value : ArrayIndexGetNumberKeyCore(receiver, index);
     static object IndexGetNumberKeyCore(object receiver, double? index)
     {
         if (IsNullish(receiver)) throw new InvalidOperationException("Cannot read property of null or undefined");
