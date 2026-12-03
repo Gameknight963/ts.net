@@ -281,6 +281,7 @@ public static partial class Js
         }
         return receiver is TsObject obj ? obj.GetNumberProperty(key) : Cast<double?>(Get(receiver, key), "checked conversion failed");
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double? IndexGetNumber(object receiver, double? index)
     {
         if (index.HasValue) {

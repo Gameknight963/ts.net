@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 public static partial class Js
 {
@@ -65,6 +66,7 @@ public static partial class Js
             if (key == "-0") { index = -1; return true; }
             return double.TryParse(key, NumberStyles.Float, CultureInfo.InvariantCulture, out index) && NumberKeyString(index) == key;
         }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal double? ReadNumberIndex(double index)
         {
             if (!Valid(index)) return null;
