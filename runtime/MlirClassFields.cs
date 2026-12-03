@@ -7,6 +7,10 @@ public static partial class Js
         int slot, int fieldCount, int references, string key0, string key1, string key2, string key3,
         int defaultKinds, string default0, string default1, string default2, string default3) => null;
 
+    public static double? MlirSumClassStringSlots(object receiver, double? initial, string field, int slot, int fieldCount,
+        int references, string key0, string key1, string key2, string key3,
+        int defaultKinds, string default0, string default1, string default2, string default3) => null;
+
     public static object MlirCreateClassAllocated(string name, object fields, object constructor, object parent, bool derived,
         string source, object allocator)
         => new JsClassFunction(name, (FunctionBody)allocator, fields, constructor, parent, derived) { DeclaredSource = source };

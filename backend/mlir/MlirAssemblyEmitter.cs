@@ -722,6 +722,8 @@ internal static partial class MlirAssemblyEmitter
                             } else if (classStorage.TryNumericMethodSum(callee, op, definitions, bindings, out int methodSum)) {
                                 foreach (int operand in op.Operands.Take(5)) Load(operand);
                                 Ins(0x28, methodSum);
+                            } else if (classStorage.TryStringLengthSum(callee, op, definitions, bindings, out int stringSum)) {
+                                Load(op.Operands[0]); Load(op.Operands[1]); Ins(0x28, stringSum);
                             } else if (classStorage.TryProjection(callee, op, definitions, bindings, out int projection, out int projectionArgs)) {
                                 for (int i = 0; i < projectionArgs; i++) Load(op.Operands[i]);
                                 Ins(0x28, projection);

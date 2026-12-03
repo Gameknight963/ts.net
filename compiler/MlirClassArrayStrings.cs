@@ -72,7 +72,14 @@ internal sealed partial class MlirFrontend
                     : WriteThroughRuntime();
             } else {
                 var initial = Expression(update.left);
-                sum = Unpack(Call("__tsnet_try_sum_class_string_lengths", "!tsnet.number", array, key, Pack(initial)));
+                var packed = Pack(initial);
+                Value ReadThroughRuntime() => Unpack(Call("__tsnet_try_sum_class_string_lengths", "!tsnet.number", array, key, packed));
+                var layout = ClassStringSlotLayout(element, property, out int slot);
+                if (layout != null) {
+                    var projected = Unpack(Call("__tsnet_sum_class_string_slots", "!tsnet.number",
+                        [array, packed, key, Integer(slot), .. layout]));
+                    sum = Merge(Defined(projected), () => projected, ReadThroughRuntime, update);
+                } else sum = ReadThroughRuntime();
                 success = Defined(sum);
             }
             string fast = Label(), fallback = Label(), done = Label();
@@ -92,17 +99,24 @@ internal sealed partial class MlirFrontend
             return true;
         }
 
-        Value? TryWriteClassStringSlots(Node element, Node property, Value array, Value key, Value text)
+        Value[] ClassStringSlotLayout(Node element, Node property, out int slot)
         {
+            slot = -1;
             var plan = ClassFieldPlan.For(C);
             if (!plan.Members.TryGetValue(element.type, out var members) || members.Count > 4 ||
                 members.Any(id => get_type(get_field(id, C).type, C).kind is not (TypeKind.Number or TypeKind.String or TypeKind.Boolean)))
                 return null;
-            int slot = members.FindIndex(id => same(get_field(id, C).name, property.name, C));
+            slot = members.FindIndex(id => same(get_field(id, C).name, property.name, C));
             if (slot < 0 || get_type(get_field(members[slot], C).type, C).kind != TypeKind.String ||
                 plan.DeferredInitializers(element.type, C, owner.captures.Parents)[slot] != 0) return null;
 
-            var layout = ClassLayoutOperands(element.type, includeDefaults: true, out _);
+            return ClassLayoutOperands(element.type, includeDefaults: true, out _);
+        }
+
+        Value? TryWriteClassStringSlots(Node element, Node property, Value array, Value key, Value text)
+        {
+            var layout = ClassStringSlotLayout(element, property, out int slot);
+            if (layout == null) return null;
             const string bufferType = "memref<?x!tsnet.value>";
             var storage = Call("__tsnet_class_array_storage", bufferType, array);
             var valid = Call("__tsnet_has_class_array_storage", "i1", storage);
