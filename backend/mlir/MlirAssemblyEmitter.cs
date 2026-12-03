@@ -140,6 +140,7 @@ internal static partial class MlirAssemblyEmitter
         var classStorage = new ClassStorageEmitter(plan, program, jsRuntime, text);
         var objectStorage = new ObjectStorageEmitter(plan, program, jsRuntime);
         int indexGetInt32 = 0, indexSetInt32 = 0;
+        int recordNumberRead = 0, recordNumberProbe = 0;
         foreach (var f in functions)
         {
             if (string.IsNullOrEmpty(f.Name) || f.Name.IndexOf('\0') >= 0) throw Unsupported("Invalid function name");
@@ -452,6 +453,23 @@ internal static partial class MlirAssemblyEmitter
                             Expect(op.Results[0].Id, new(op.Name switch { "tsnet.string_equal" => Kind.Boolean, "tsnet.string_compare" => Kind.Int32, _ => Kind.Double }));
                             Ins(op.Name == "tsnet.string_length" ? 0x6f : 0x28, StringQueryMethod(op.Name));
                             if (op.Name == "tsnet.string_length") Ins(0x6c);
+                            break;
+                        case "tsnet.record_number_read": case "tsnet.record_number_probe":
+                            Arity(2, 1);
+                            Expect(op.Operands[0], new(Kind.Value));
+                            Expect(op.Operands[1], new(Kind.String));
+                            Expect(op.Results[0].Id, new(Kind.Number));
+                            Load(op.Operands[0]);
+                            Load(op.Operands[1]);
+                            if (op.Name == "tsnet.record_number_read") {
+                                if (recordNumberRead == 0)
+                                    recordNumberRead = plan.Method(6, jsRuntime, "MlirGetRecordNumber", -10, [-5, -4]);
+                                Ins(0x28, recordNumberRead);
+                            } else {
+                                if (recordNumberProbe == 0)
+                                    recordNumberProbe = plan.Method(6, jsRuntime, "MlirProbeOwnRecordNumber", -10, [-5, -4]);
+                                Ins(0x28, recordNumberProbe);
+                            }
                             break;
                         case "tsnet.number_pack": case "tsnet.number_payload": case "tsnet.number_defined":
                         case "tsnet.boolean_pack": case "tsnet.boolean_payload": case "tsnet.boolean_defined":

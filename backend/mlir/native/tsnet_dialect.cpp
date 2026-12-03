@@ -15,7 +15,7 @@ struct Inliner : mlir::DialectInlinerInterface {
     using DialectInlinerInterface::DialectInlinerInterface;
     bool isLegalToInline(mlir::Operation *op, mlir::Region *, bool, mlir::IRMapping &) const override {
         return mlir::isa<MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
-            NumberPackOp, NumberPayloadOp, NumberDefinedOp,
+            NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
             BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>(op);
     }
 };
@@ -26,7 +26,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     context->getOrLoadDialect<mlir::ub::UBDialect>();
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType>();
     addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
-        NumberPackOp, NumberPayloadOp, NumberDefinedOp,
+        NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
         BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>();
     addInterfaces<Inliner>();
 }

@@ -311,6 +311,35 @@ public:
     static mlir::Type resultType(mlir::MLIRContext *context) { return mlir::Float64Type::get(context); }
 };
 
+template<typename Concrete>
+class RecordNumberOp : public mlir::Op<Concrete, mlir::OpTrait::NOperands<2>::Impl,
+    mlir::OpTrait::OneResult, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors> {
+public:
+    using mlir::Op<Concrete, mlir::OpTrait::NOperands<2>::Impl,
+        mlir::OpTrait::OneResult, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors>::Op;
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify() {
+        auto *op = this->getOperation();
+        if (!mlir::isa<ValueType>(op->getOperand(0).getType()) ||
+            !mlir::isa<StringType>(op->getOperand(1).getType()) ||
+            !mlir::isa<NumberType>(op->getResult(0).getType()) || !op->getAttrs().empty())
+            return this->emitOpError("requires a value receiver, a string key and a number result");
+        return mlir::success();
+    }
+};
+class RecordNumberReadOp : public RecordNumberOp<RecordNumberReadOp> {
+public:
+    using RecordNumberOp::RecordNumberOp;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(RecordNumberReadOp)
+    static llvm::StringRef getOperationName() { return "tsnet.record_number_read"; }
+};
+class RecordNumberProbeOp : public RecordNumberOp<RecordNumberProbeOp> {
+public:
+    using RecordNumberOp::RecordNumberOp;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(RecordNumberProbeOp)
+    static llvm::StringRef getOperationName() { return "tsnet.record_number_probe"; }
+};
+
 class Dialect : public mlir::Dialect {
 public:
     explicit Dialect(mlir::MLIRContext *context);

@@ -1,0 +1,207 @@
+#include "tsnet_dialect.h"
+#include "mlir/Analysis/CFGLoopInfo.h"
+#include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/IR/Builders.h"
+#include "mlir/IR/IRMapping.h"
+#include "mlir/Pass/Pass.h"
+#include "llvm/ADT/SetVector.h"
+#include "llvm/ADT/SmallVector.h"
+
+namespace {
+using namespace mlir;
+
+struct LoopPaths {
+    llvm::SetVector<Block *> blocks;
+    tsnet::RecordNumberReadOp read;
+    cf::CondBranchOp gate;
+    bool takeTrue = false;
+};
+
+bool canMoveCondition(Value condition, Operation *entry, DominanceInfo &dominance, unsigned depth = 0) {
+    if (dominance.dominates(condition, entry)) return true;
+    auto *definition = condition.getDefiningOp();
+    return depth < 4 && definition && isa<arith::AndIOp, arith::OrIOp, arith::XOrIOp>(definition) &&
+        llvm::all_of(definition->getOperands(), [&](Value operand) {
+            return canMoveCondition(operand, entry, dominance, depth + 1);
+        });
+}
+
+Value moveCondition(Value condition, Operation *entry, DominanceInfo &dominance, OpBuilder &builder) {
+    if (dominance.dominates(condition, entry)) return condition;
+    auto *definition = condition.getDefiningOp();
+    IRMapping inputs;
+    for (Value operand : definition->getOperands())
+        inputs.map(operand, moveCondition(operand, entry, dominance, builder));
+    return builder.clone(*definition, inputs)->getResult(0);
+}
+
+bool findPurePath(CFGLoop &loop, Block *exit, Operation *entry, DominanceInfo &dominance, LoopPaths &path) {
+    path.blocks.insert(loop.getHeader());
+    bool reachesExit = false;
+    unsigned operations = 0;
+    for (unsigned i = 0; i < path.blocks.size(); i++) {
+        Block *block = path.blocks[i];
+        for (Operation &op : *block) {
+            if (++operations > 64) return false;
+            if (auto read = dyn_cast<tsnet::RecordNumberReadOp>(op)) {
+                if (path.read ||
+                    !llvm::all_of(op.getOperands(), [&](Value operand) { return dominance.dominates(operand, entry); }))
+                    return false;
+                path.read = read;
+            } else if (!isa<cf::BranchOp, cf::CondBranchOp, tsnet::NumberPackOp, tsnet::NumberPayloadOp,
+                            tsnet::NumberDefinedOp, arith::ConstantOp, arith::AddIOp, arith::SubIOp,
+                            arith::MulIOp, arith::AddFOp, arith::SubFOp, arith::MulFOp, arith::DivFOp,
+                            arith::NegFOp, arith::CmpIOp, arith::CmpFOp, arith::SelectOp, arith::SIToFPOp,
+                            arith::AndIOp, arith::OrIOp, arith::XOrIOp>(op)) {
+                return false;
+            }
+        }
+        auto *end = block->getTerminator();
+        for (unsigned successorIndex = 0; successorIndex < end->getNumSuccessors(); successorIndex++) {
+            if (path.gate && end == path.gate.getOperation() && successorIndex != (path.takeTrue ? 0u : 1u)) continue;
+            Block *successor = end->getSuccessor(successorIndex);
+            if (successor == exit) reachesExit = true;
+            else if (loop.contains(successor)) path.blocks.insert(successor);
+            else return false;
+        }
+    }
+    return reachesExit && path.read && (!path.gate || path.blocks.contains(path.gate->getBlock()));
+}
+
+bool tryVersionLoop(CFGLoop &loop, DominanceInfo &dominance) {
+    if (!loop.isInnermost() || loop.getNumBlocks() > 12) return false;
+    auto *preheader = loop.getLoopPredecessor();
+    auto *exit = loop.getExitBlock();
+    auto *from = exit ? exit->getSinglePredecessor() : nullptr;
+    if (!preheader || !from || !loop.contains(from)) return false;
+    auto entry = dyn_cast<cf::BranchOp>(preheader->getTerminator());
+    auto outgoing = dyn_cast<BranchOpInterface>(from->getTerminator());
+    if (!entry || !outgoing || entry.getDest() != loop.getHeader()) return false;
+    unsigned exitEdge = 0;
+    while (outgoing->getSuccessor(exitEdge) != exit) ++exitEdge;
+
+    LoopPaths path;
+    if (!findPurePath(loop, exit, entry, dominance, path)) {
+        bool found = false;
+        for (Block *block : loop.getBlocks()) {
+            auto gate = dyn_cast<cf::CondBranchOp>(block->getTerminator());
+            if (!gate || !loop.contains(gate.getTrueDest()) || !loop.contains(gate.getFalseDest()) ||
+                !canMoveCondition(gate.getCondition(), entry, dominance)) continue;
+            for (bool takeTrue : {true, false}) {
+                LoopPaths candidate;
+                candidate.gate = gate;
+                candidate.takeTrue = takeTrue;
+                if (findPurePath(loop, exit, entry, dominance, candidate)) {
+                    path = std::move(candidate);
+                    found = true;
+                    break;
+                }
+            }
+            if (found) break;
+        }
+        if (!found) return false;
+    }
+
+    // A shared exit needs explicit arguments for values that previously
+    // dominated it through the only incoming edge.
+    llvm::SmallVector<Value> liveOut;
+    auto addLiveOut = [&](Value value) {
+        bool escapes = false;
+        for (auto &use : value.getUses()) {
+            Block *user = use.getOwner()->getBlock();
+            if (loop.contains(user)) continue;
+            if (user != exit || !path.blocks.contains(value.getParentBlock())) return false;
+            escapes = true;
+        }
+        if (escapes) liveOut.push_back(value);
+        return liveOut.size() <= 8;
+    };
+    for (Block *block : loop.getBlocks()) {
+        for (Value arg : block->getArguments())
+            if (!addLiveOut(arg)) return false;
+        for (Operation &op : *block)
+            for (Value result : op.getResults())
+                if (!addLiveOut(result)) return false;
+    }
+
+    OpBuilder builder(entry);
+    Location loc = path.read.getLoc();
+    auto makeScalar = [&](StringRef name, Type type, ValueRange operands) {
+        OperationState state(loc, name);
+        state.addTypes(type);
+        state.addOperands(operands);
+        return builder.create(state)->getResult(0);
+    };
+    Value checked = makeScalar(tsnet::RecordNumberProbeOp::getOperationName(), path.read->getResult(0).getType(),
+                               path.read->getOperands());
+    Value useFast = makeScalar(tsnet::NumberDefinedOp::getOperationName(), builder.getI1Type(), checked);
+    if (path.gate) {
+        Value condition = moveCondition(path.gate.getCondition(), entry, dominance, builder);
+        if (!path.takeTrue)
+            condition = builder.create<arith::XOrIOp>(loc, condition, builder.create<arith::ConstantIntOp>(loc, 1, 1));
+        useFast = builder.create<arith::AndIOp>(loc, useFast, condition);
+    }
+    Value payload = makeScalar(tsnet::NumberPayloadOp::getOperationName(), builder.getF64Type(), checked);
+    Value present = builder.create<arith::ConstantIntOp>(loc, 1, 1);
+    IRMapping mapping;
+    mapping.map(path.read->getResult(0), makeScalar(tsnet::NumberPackOp::getOperationName(), checked.getType(), {payload, present}));
+    for (Block *block : path.blocks) {
+        auto *copy = new Block;
+        exit->getParent()->getBlocks().insert(exit->getIterator(), copy);
+        mapping.map(block, copy);
+        for (auto arg : block->getArguments())
+            mapping.map(arg, copy->addArgument(arg.getType(), arg.getLoc()));
+    }
+    for (Block *block : path.blocks) {
+        builder.setInsertionPointToEnd(mapping.lookup(block));
+        for (Operation &op : *block) {
+            if (&op == path.read.getOperation()) continue;
+            if (path.gate && &op == path.gate.getOperation()) {
+                auto operands = path.takeTrue ? path.gate.getTrueDestOperands() : path.gate.getFalseDestOperands();
+                builder.create<cf::BranchOp>(op.getLoc(), mapping.lookup(op.getSuccessor(path.takeTrue ? 0 : 1)), operands);
+            } else builder.clone(op, mapping);
+        }
+    }
+    for (Block *block : path.blocks)
+        for (Operation &op : *mapping.lookup(block))
+            for (OpOperand &operand : op.getOpOperands())
+                operand.set(mapping.lookupOrDefault(operand.get()));
+
+    auto copiedExit = cast<BranchOpInterface>(mapping.lookup(from)->getTerminator());
+    for (Value value : liveOut) {
+        Value merged = exit->addArgument(value.getType(), value.getLoc());
+        value.replaceUsesWithIf(merged, [&](OpOperand &use) { return use.getOwner()->getBlock() == exit; });
+        outgoing.getSuccessorOperands(exitEdge).append(value);
+        copiedExit.getSuccessorOperands(exitEdge).append(mapping.lookup(value));
+    }
+    builder.setInsertionPoint(entry);
+    builder.create<cf::CondBranchOp>(entry.getLoc(), useFast, mapping.lookup(loop.getHeader()), entry.getDestOperands(),
+                                   loop.getHeader(), entry.getDestOperands());
+    entry.erase();
+    return true;
+}
+
+struct GuardedLoopReads final : PassWrapper<GuardedLoopReads, OperationPass<ModuleOp>> {
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(GuardedLoopReads)
+    StringRef getArgument() const override { return "tsnet-guard-loop-reads"; }
+    StringRef getDescription() const override { return "Reuse proven own data reads on pure loop paths"; }
+
+    void runOnOperation() override {
+        for (func::FuncOp function : getOperation().getOps<func::FuncOp>()) {
+            if (function.isExternal() || function.getBody().hasOneBlock()) continue;
+            if (!llvm::any_of(function.getBody(), [](Block &block) {
+                return llvm::any_of(block, [](Operation &op) { return isa<tsnet::RecordNumberReadOp>(op); });
+            })) continue;
+            DominanceInfo dominance(function);
+            CFGLoopInfo loops(dominance.getDomTree(&function.getBody()));
+            // Do not use the old dominator tree after rewriting a function.
+            for (CFGLoop *loop : loops)
+                if (tryVersionLoop(*loop, dominance)) break;
+        }
+    }
+};
+}
+
+void registerGuardedLoopReads() { mlir::PassRegistration<GuardedLoopReads>(); }

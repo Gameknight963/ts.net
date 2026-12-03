@@ -25,6 +25,9 @@ public static partial class Js
     public static double? MlirGetRecordNumber(object receiver, string key) =>
         receiver is LiteralObjectRecord record && record.TryGetOwnNumber(key, out double number) ? number : GetNumber(receiver, key);
 
+    public static double? MlirProbeOwnRecordNumber(object receiver, string key) =>
+        receiver is LiteralObjectRecord record && record.TryGetOwnNumber(key, out double number) ? number : null;
+
     // Fresh-only compiler intrinsic. These literal targets cannot escape during
     // their initializers. Later definitions use the ordinary materializing path.
     public static void MlirInitializeObjectField(object target, int index, string key, object value)

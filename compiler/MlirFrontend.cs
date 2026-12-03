@@ -245,7 +245,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_index_get_number(%receiver: !tsnet.value, %key: !tsnet.number) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_index_get_number_value(%receiver: !tsnet.value, %key: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_property_get_number(%receiver: !tsnet.value, %key: !tsnet.string) -> !tsnet.number");
-        module.AppendLine("  func.func private @__tsnet_record_get_number(!tsnet.value, !tsnet.string) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_index_set(%receiver: !tsnet.value, %key: !tsnet.value, %value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_index_set_number(%receiver: !tsnet.value, %key: !tsnet.value, %value: !tsnet.number)");
         module.AppendLine("  func.func private @__tsnet_index_set_number_key(%receiver: !tsnet.value, %key: !tsnet.number, %value: !tsnet.number)");
@@ -537,7 +536,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_index_get_number"] = new("Tsnet.Runtime", "", "Js", "IndexGetNumber"),
             ["__tsnet_index_get_number_value"] = new("Tsnet.Runtime", "", "Js", "IndexGetNumberValue"),
             ["__tsnet_property_get_number"] = new("Tsnet.Runtime", "", "Js", "GetNumber"),
-            ["__tsnet_record_get_number"] = new("Tsnet.Runtime", "", "Js", "MlirGetRecordNumber"),
             ["__tsnet_index_set"] = new("Tsnet.Runtime", "", "Js", "IndexSet"),
             ["__tsnet_index_set_number"] = new("Tsnet.Runtime", "", "Js", "IndexSetNumberValue"),
             ["__tsnet_index_set_number_key"] = new("Tsnet.Runtime", "", "Js", "IndexSetNumberKeyValue"),
@@ -803,9 +801,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 if (reference.Numeric) return Unpack(Call("__tsnet_index_get_number", "!tsnet.number", reference.Receiver, reference.Key));
                 if (reference.Key.Type == "!tsnet.string" && node.kind == NodeKind.Property) {
-                    bool record = get_type(N(node.left).type, C) is { kind: TypeKind.Shape, name: 0 };
-                    return Unpack(Call(record ? "__tsnet_record_get_number" : "__tsnet_property_get_number",
-                        "!tsnet.number", reference.Receiver, reference.Key));
+                    if (get_type(N(node.left).type, C) is { kind: TypeKind.Shape, name: 0 })
+                        return Unpack(Instruction($"\"tsnet.record_number_read\"({reference.Receiver.Name}, {reference.Key.Name}) " +
+                            ": (!tsnet.value, !tsnet.string) -> !tsnet.number", "!tsnet.number"));
+                    return Unpack(Call("__tsnet_property_get_number", "!tsnet.number", reference.Receiver, reference.Key));
                 }
                 return Unpack(Call("__tsnet_index_get_number_value", "!tsnet.number", reference.Receiver, KeyValue(reference)));
             }

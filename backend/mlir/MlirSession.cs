@@ -12,7 +12,7 @@ public sealed class MlirSession : IDisposable
     // LLVM 19's top-down branch folding can repeatedly redirect an incoming
     // edge around an empty cycle. Process the cycle before its incoming edges,
     // including the canonicalizer run internally by the inliner.
-    public const string DefaultPipeline = "builtin.module(inline{default-pipeline=\"canonicalize{top-down=false}\"},sroa,mem2reg,sccp,canonicalize{top-down=false},cse,symbol-dce)";
+    public const string DefaultPipeline = "builtin.module(inline{default-pipeline=\"canonicalize{top-down=false}\"},sroa,mem2reg,sccp,canonicalize{top-down=false},cse,tsnet-guard-loop-reads,canonicalize{top-down=false},symbol-dce)";
     static readonly Encoding Utf8 = new UTF8Encoding(false, true);
     readonly object gate = new();
     readonly SessionHandle handle;
@@ -21,7 +21,7 @@ public sealed class MlirSession : IDisposable
     public MlirSession()
     {
         try {
-            if (Native.AbiVersion() != 20)
+            if (Native.AbiVersion() != 21)
                 throw new NotSupportedException("The MLIR bridge has an incompatible ABI. Rebuild the bridge and compiler together, or use --backend il.");
         }
         catch (DllNotFoundException error) {
