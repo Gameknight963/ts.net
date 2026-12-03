@@ -212,6 +212,15 @@ public static partial class Js
         int position = unchecked((int)index);
         return index == position && (uint)position < (uint)bytes.Length ? bytes[position] : null;
     }
+    public static int MlirByteWindowPosition(byte[] bytes, double index, bool present, int first, int last)
+    {
+        int position = unchecked((int)index);
+        return bytes != null && present && position >= 0 && index == position &&
+            (long)position + first >= 0 && (long)position + last < bytes.Length ? position : -1;
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MlirReadByteAt(byte[] bytes, int index) => bytes[index];
+
     public static int Float64BufferLength(byte[] bytes) => bytes.Length / 8;
     public static byte[] TryFloat64Buffer(object value)
     {

@@ -238,3 +238,23 @@ const prefixProxy = new Proxy({0: 1, 1: 2, 2: 1, 3: 2}, {
     get(target, key) { prefixReads.push(String(key)); return Reflect.get(target, key); }
 });
 console.log('proxy prefix', bytePrefixLength(prefixProxy as unknown as Uint8Array, 2, 2, 2), prefixReads.join(','));
+
+function mixNearbyBytes(view: Uint8Array, index: number, shiftOne: number, shiftTwo: number, mask: number): number {
+    const mix = (i: number) => (view[i] ^ (view[i + 1] << shiftOne) ^ (view[i - 1] << shiftTwo)) & mask;
+    return mix(index);
+}
+const nearbyBytes = new Uint8Array([49, 50, 51, 52]);
+console.log('nearby bytes', mixNearbyBytes(nearbyBytes, 1, 5, 12, 32767), mixNearbyBytes(nearbyBytes, 0, 5, 12, 32767));
+let undefinedReads = 0;
+Object.defineProperty(nearbyBytes, "undefined", { get() { undefinedReads++; return 27; } });
+console.log('missing byte index', mixNearbyBytes(nearbyBytes, undefined as unknown as number, 5, 12, 32767), undefinedReads);
+console.log('fractional byte index', mixNearbyBytes(nearbyBytes, 0.5, 5, 12, 32767), undefinedReads);
+console.log('upper byte boundary', mixNearbyBytes(nearbyBytes, 3, 5, 12, 32767), undefinedReads);
+
+function mixBeforeShiftInitialization(view: Uint8Array): void {
+    const mix = (i: number) => view[i] ^ (view[i + 1] << shift) ^ view[i + 2];
+    try { mix(1); } catch (error) { console.log('uninitialized shift', error instanceof ReferenceError); }
+    const shift = 4;
+    console.log('initialized shift', mix(1));
+}
+mixBeforeShiftInitialization(nearbyBytes);

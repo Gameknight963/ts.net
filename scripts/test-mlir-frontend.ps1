@@ -64,6 +64,10 @@ try {
                 ([regex]::Matches($prefix,'call @__tsnet_index_get_number\(')).Count -ne 2){
                 throw 'Expected a guarded byte prefix and two numeric reads on the fallback path'
             }
+            if(!$optimized.Contains('call @__tsnet_byte_window_position(') -or
+                !$optimized.Contains('call @__tsnet_read_byte_at(')){
+                throw 'Expected direct reads from a checked byte window'
+            }
         }
         if($fixture -eq 'array-number-writes') {
             dotnet tests/mlir-bridge/bin/Release/net10.0/MlirBridge.Tests.dll --optimize "$directory/input.mlir" "$directory/optimized.mlir"
