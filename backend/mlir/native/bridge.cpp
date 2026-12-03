@@ -27,6 +27,7 @@ void registerGuardedLoopReads();
 void registerGuardedLoopStores();
 void registerGuardedByteReads();
 void registerForwardByteCopies();
+void registerBytePrefixes();
 void registerRegExpMatchViews();
 
 struct tsnet_mlir_session {
@@ -56,6 +57,7 @@ tsnet_mlir_session *tsnet_mlir_create(void) {
             registerGuardedLoopStores();
             registerGuardedByteReads();
             registerForwardByteCopies();
+            registerBytePrefixes();
             registerRegExpMatchViews();
         });
         return new tsnet_mlir_session();

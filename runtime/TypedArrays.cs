@@ -177,6 +177,19 @@ public static partial class Js
         return true;
     }
 
+    public static int MlirFrameBytePrefix(object receiver, int symbol, int slot, double first, double distance, double limit) =>
+        receiver is MlirFrame frame ? MlirBytePrefix(frame.ProbeValue(symbol, slot), first, distance, limit) : -1;
+
+    public static int MlirBytePrefix(object receiver, double first, double distance, double limit)
+    {
+        int left = unchecked((int)first), gap = unchecked((int)distance), count = unchecked((int)limit);
+        if (left < 0 || count <= 0 || first != left || distance != gap || limit != count) return -1;
+        byte[] bytes = MlirProbeByteReadBuffer(receiver);
+        long right = (long)left - gap;
+        if (bytes == null || right < 0 || right > bytes.Length - count || left > bytes.Length - count) return -1;
+        return bytes.AsSpan(left, count).CommonPrefixLength(bytes.AsSpan((int)right, count));
+    }
+
     public static byte[] MlirProbeInt32WriteBuffer(object value, int limit)
     {
         if (value is not TypedArrayValue array || array.Kind is not ("Int32" or "Uint32") ||

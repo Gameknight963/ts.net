@@ -104,6 +104,22 @@ public static partial class Js
             }
             return UncachedMlirConst;
         }
+        internal object ProbeValue(int symbol, int slot)
+        {
+            static object ReadyValue(in MlirSlot value) => value.Initialized && !value.Numeric ? value.Value : null;
+            // Use the same scope order as FindSlot. A matching binding that
+            // cannot be read must stop the search so it still shadows parents.
+            for (var frame = this; frame != null; frame = frame.Parent) {
+                if (frame.first.Occupied && frame.first.Symbol == symbol) return ReadyValue(in frame.first);
+                if (frame.more is MlirSlot[] slots) {
+                    if (slot > 0 && (uint)(slot - 1) < (uint)slots.Length && slots[slot - 1].Occupied && slots[slot - 1].Symbol == symbol)
+                        return ReadyValue(in slots[slot - 1]);
+                } else if (frame.more is Dictionary<int, MlirLegacyCell> dictionary && dictionary.TryGetValue(symbol, out var cell))
+                    return ReadyValue(in cell.Data);
+            }
+            return null;
+        }
+
         internal double? ProbeNumber(int symbol, int slot)
         {
             static double? Snapshot(ref MlirSlot value) => value.Initialized && value.Numeric && !value.Constant ? value.Number : null;

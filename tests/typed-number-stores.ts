@@ -220,3 +220,21 @@ function copyBeforeInitialization(end: number): void {
 copyFromCapturedView();
 copyBeforeInitialization(0);
 copyBeforeInitialization(2);
+
+function bytePrefixLength(view: Uint8Array, first: number, distance: number, limit: number): number {
+    let count = 0;
+    for (; count < limit && view[first + count] === view[first + count - distance]; ++count);
+    return count;
+}
+
+const prefixBytes = new Uint8Array([1, 2, 3, 1, 2, 4, 1, 2, 3]);
+console.log('in-bounds prefix', bytePrefixLength(prefixBytes, 3, 3, 3), bytePrefixLength(prefixBytes, 6, 6, 3));
+console.log('overlapping prefix', bytePrefixLength(prefixBytes, 3, 3, 6));
+console.log('undefined prefix', bytePrefixLength(prefixBytes, 99, 2, 4), bytePrefixLength(prefixBytes, 0, 2, 3));
+console.log('fractional prefix', bytePrefixLength(prefixBytes, 3, 3, 1.5), bytePrefixLength(prefixBytes, 3.5, 3, 3));
+console.log('no prefix', bytePrefixLength(prefixBytes, 2, 2, Infinity), bytePrefixLength(prefixBytes, 3, 3, NaN));
+const prefixReads: string[] = [];
+const prefixProxy = new Proxy({0: 1, 1: 2, 2: 1, 3: 2}, {
+    get(target, key) { prefixReads.push(String(key)); return Reflect.get(target, key); }
+});
+console.log('proxy prefix', bytePrefixLength(prefixProxy as unknown as Uint8Array, 2, 2, 2), prefixReads.join(','));

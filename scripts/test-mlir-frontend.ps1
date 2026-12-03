@@ -50,6 +50,7 @@ try {
             $writes=[regex]::Match($optimized,'(?ms)^  func.func @writeThree_f\d+\(.*?^  \}').Value
             $detaches=[regex]::Match($optimized,'(?ms)^  func.func @writeUntilDetached_f\d+\(.*?^  \}').Value
             $copy=[regex]::Match($optimized,'(?ms)^  func.func @copyByteRange_f\d+\(.*?^  \}').Value
+            $prefix=[regex]::Match($optimized,'(?ms)^  func.func @bytePrefixLength_f\d+\(.*?^  \}').Value
             if(!$writes.Contains('call @__tsnet_write_int32_buffer(') -or !$writes.Contains('call @__tsnet_index_set_number_key(') -or
                 !$detaches.Contains('call @__tsnet_index_set_number_key(') -or $detaches.Contains('call @__tsnet_write_int32_buffer(')){
                 throw 'Expected a guarded store loop and an ordinary loop around the detach callback'
@@ -58,6 +59,10 @@ try {
                 !$copy.Contains('call @__tsnet_index_get_number(') -or !$copy.Contains('call @__tsnet_index_set_number_key(') -or
                 !$optimized.Contains('call @__tsnet_try_frame_forward_byte_copy(')){
                 throw 'Expected a forward byte copy with an ordinary loop fallback'
+            }
+            if(!$prefix.Contains('call @__tsnet_byte_prefix(') -or
+                ([regex]::Matches($prefix,'call @__tsnet_index_get_number\(')).Count -ne 2){
+                throw 'Expected a guarded byte prefix and two numeric reads on the fallback path'
             }
         }
         if($fixture -eq 'array-number-writes') {
