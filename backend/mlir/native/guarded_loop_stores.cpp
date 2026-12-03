@@ -1,0 +1,158 @@
+#include "tsnet_dialect.h"
+#include "mlir/Analysis/CFGLoopInfo.h"
+#include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/IR/Builders.h"
+#include "mlir/IR/IRMapping.h"
+#include "mlir/IR/Matchers.h"
+#include "mlir/Pass/Pass.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
+
+namespace {
+using namespace mlir;
+
+func::FuncOp external(ModuleOp module, StringRef name, TypeRange inputs, TypeRange results) {
+    auto function = module.lookupSymbol<func::FuncOp>(name);
+    return function && function.isExternal() && function.isPrivate() &&
+        llvm::equal(function.getArgumentTypes(), inputs) && llvm::equal(function.getResultTypes(), results)
+        ? function : func::FuncOp{};
+}
+
+struct StoreImports {
+    func::FuncOp indexed, probe, hasBuffer, write;
+};
+
+bool constant(Value value, uint64_t expected) {
+    IntegerAttr integer;
+    return matchPattern(value, m_Constant(&integer)) && integer.getValue().getLimitedValue() == expected;
+}
+
+Value definedNumber(Value value) {
+    auto pack = value.getDefiningOp<tsnet::NumberPackOp>();
+    return pack && constant(pack->getOperand(1), 1) ? pack->getOperand(0) : Value{};
+}
+
+bool tryVersionStoreLoop(CFGLoop &loop, DominanceInfo &dominance, StoreImports &imports) {
+    Block *header = loop.getHeader(), *preheader = loop.getLoopPredecessor();
+    if (loop.getNumBlocks() != 2 || !preheader || header->getNumArguments() != 1) return false;
+    auto entry = dyn_cast<cf::BranchOp>(preheader->getTerminator());
+    Value index = header->getArgument(0);
+    if (!entry || entry.getDest() != header || !index.getType().isInteger(32) ||
+        entry.getDestOperands().size() != 1 || !constant(entry.getDestOperands().front(), 0)) return false;
+
+    auto condition = dyn_cast<cf::CondBranchOp>(header->getTerminator());
+    if (!condition || !condition.getTrueDestOperands().empty() || !condition.getFalseDestOperands().empty())
+        return false;
+    Block *body = condition.getTrueDest(), *exit = condition.getFalseDest();
+    auto compare = condition.getCondition().getDefiningOp<arith::CmpIOp>();
+    if (!loop.contains(body) || body == header || loop.contains(exit) || body->getNumArguments() != 0 ||
+        !compare || &header->front() != compare.getOperation() || compare->getNextNode() != condition.getOperation() ||
+        compare.getPredicate() != arith::CmpIPredicate::slt || compare.getLhs() != index ||
+        !dominance.dominates(compare.getRhs(), entry)) return false;
+
+    auto backedge = dyn_cast<cf::BranchOp>(body->getTerminator());
+    if (!backedge || backedge.getDest() != header || backedge.getDestOperands().size() != 1) return false;
+    auto increment = backedge.getDestOperands().front().getDefiningOp<arith::AddIOp>();
+    if (!increment || increment->getBlock() != body ||
+        !((increment.getLhs() == index && constant(increment.getRhs(), 1)) ||
+          (increment.getRhs() == index && constant(increment.getLhs(), 1)))) return false;
+
+    auto staysInLoop = [&loop](Value value) {
+        return llvm::all_of(value.getUses(), [&loop](OpOperand &use) { return loop.contains(use.getOwner()->getBlock()); });
+    };
+    if (!staysInLoop(index) || !staysInLoop(compare.getResult())) return false;
+
+    func::CallOp store;
+    Value payload;
+    unsigned operationCount = 0;
+    for (Operation &op : *body) {
+        if (++operationCount > 32 || !llvm::all_of(op.getResults(), staysInLoop)) return false;
+        if (auto call = dyn_cast<func::CallOp>(op)) {
+            if (store || call.getCallee() != imports.indexed.getSymName() ||
+                !dominance.dominates(call.getOperand(0), entry)) return false;
+            auto packedIndex = definedNumber(call.getOperand(1));
+            auto conversion = packedIndex ? packedIndex.getDefiningOp<arith::SIToFPOp>() : arith::SIToFPOp{};
+            payload = definedNumber(call.getOperand(2));
+            if (!conversion || conversion.getIn() != index || !payload) return false;
+            store = call;
+        } else if (!isa<cf::BranchOp, arith::ConstantOp, arith::AddIOp, arith::SubIOp, arith::MulIOp,
+                        arith::AddFOp, arith::SubFOp, arith::MulFOp, arith::DivFOp, arith::NegFOp,
+                        arith::SIToFPOp, arith::UIToFPOp, arith::CmpIOp, arith::CmpFOp, arith::SelectOp,
+                        arith::AndIOp, arith::OrIOp, arith::XOrIOp, tsnet::NumberPackOp,
+                        tsnet::NumberPayloadOp, tsnet::NumberDefinedOp>(op)) return false;
+    }
+    if (!store) return false;
+
+    // Only a fixed, non-shared integer view can supply the buffer. With no other
+    // effectful operations in the loop, the view cannot detach before exit.
+    Location loc = store.getLoc();
+    OpBuilder builder(entry);
+    Value buffer = builder.create<func::CallOp>(loc, imports.probe,
+        ValueRange{store.getOperand(0), compare.getRhs()}).getResult(0);
+    Value valid = builder.create<func::CallOp>(loc, imports.hasBuffer, ValueRange{buffer}).getResult(0);
+    Block *fastHeader = builder.createBlock(exit, {index.getType()}, {index.getLoc()});
+    Block *fastBody = builder.createBlock(exit);
+    IRMapping mapping;
+    Value fastIndex = fastHeader->getArgument(0);
+    mapping.map(index, fastIndex);
+    mapping.map(header, fastHeader);
+
+    builder.setInsertionPointToEnd(fastHeader);
+    Value fastCondition = builder.clone(*compare, mapping)->getResult(0);
+    builder.create<cf::CondBranchOp>(condition.getLoc(), fastCondition, fastBody, ValueRange{}, exit, ValueRange{});
+    builder.setInsertionPointToEnd(fastBody);
+    for (Operation &op : *body) {
+        if (&op == store.getOperation())
+            builder.create<func::CallOp>(loc, imports.write, ValueRange{buffer, fastIndex, mapping.lookupOrDefault(payload)});
+        else builder.clone(op, mapping);
+    }
+    builder.setInsertionPoint(entry);
+    builder.create<cf::CondBranchOp>(entry.getLoc(), valid, fastHeader, entry.getDestOperands(),
+                                   header, entry.getDestOperands());
+    entry.erase();
+    return true;
+}
+
+void findStoreLoops(CFGLoop &loop, llvm::SmallVectorImpl<CFGLoop *> &leaves) {
+    if (loop.isInnermost()) leaves.push_back(&loop);
+    else for (CFGLoop *child : loop.getSubLoops()) findStoreLoops(*child, leaves);
+}
+
+struct GuardedLoopStores final : PassWrapper<GuardedLoopStores, OperationPass<ModuleOp>> {
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(GuardedLoopStores)
+    StringRef getArgument() const override { return "tsnet-guard-loop-stores"; }
+    StringRef getDescription() const override { return "Check fixed integer views once before numeric store loops"; }
+
+    void runOnOperation() override {
+        auto module = getOperation();
+        auto *context = &getContext();
+        auto value = tsnet::ValueType::get(context);
+        auto number = tsnet::NumberType::get(context);
+        auto i32 = IntegerType::get(context, 32);
+        auto bytes = MemRefType::get({ShapedType::kDynamic}, IntegerType::get(context, 8));
+        StoreImports imports{
+            external(module, "__tsnet_index_set_number_key", {value, number, number}, {}),
+            external(module, "__tsnet_probe_int32_write_buffer", {value, i32}, {bytes}),
+            external(module, "__tsnet_has_byte_read_buffer", {bytes}, {IntegerType::get(context, 1)}),
+            external(module, "__tsnet_write_int32_buffer", {bytes, i32, Float64Type::get(context)}, {})
+        };
+        if (!imports.indexed || !imports.probe || !imports.hasBuffer || !imports.write) return;
+        for (func::FuncOp function : module.getOps<func::FuncOp>()) {
+            if (function.isExternal() || function.getBody().hasOneBlock()) continue;
+            bool hasStore = false;
+            function.walk([&](func::CallOp call) { hasStore |= call.getCallee() == imports.indexed.getSymName(); });
+            if (!hasStore) continue;
+            DominanceInfo dominance(function);
+            CFGLoopInfo loops(dominance.getDomTree(&function.getBody()));
+            llvm::SmallVector<CFGLoop *> leaves;
+            for (CFGLoop *loop : loops) findStoreLoops(*loop, leaves);
+            for (CFGLoop *loop : leaves)
+                if (tryVersionStoreLoop(*loop, dominance, imports)) break;
+        }
+    }
+};
+} // namespace
+
+void registerGuardedLoopStores() { mlir::PassRegistration<GuardedLoopStores>(); }

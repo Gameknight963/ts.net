@@ -153,6 +153,22 @@ public static partial class Js
         return array.FixedCount == bytes.Length ? bytes : null;
     }
     public static bool MlirHasByteReadBuffer(byte[] bytes) => bytes != null;
+    public static byte[] MlirProbeInt32WriteBuffer(object value, int limit)
+    {
+        if (value is not TypedArrayValue array || array.Kind is not ("Int32" or "Uint32") ||
+            array.Offset != 0 || limit <= 0 || limit > array.FixedCount) return null;
+        var buffer = array.Buffer;
+        if (buffer is SharedBuffer || buffer.Detached || buffer.Resizable) return null;
+        var bytes = buffer.Bytes;
+        return (long)array.FixedCount * sizeof(int) == bytes.Length ? bytes : null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void MlirWriteInt32Buffer(byte[] bytes, int index, double value)
+    {
+        System.Runtime.InteropServices.MemoryMarshal.Cast<byte, int>(bytes.AsSpan())[index] = ToInt32(value);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double? MlirReadByteNumber(byte[] bytes, double index)
     {

@@ -103,3 +103,61 @@ convertedView[1] = { valueOf() { convertedBuffer.resize(8); return 24; } };
 console.log('grow during conversion', convertedView[1]);
 convertedView[0] = { valueOf() { convertedBuffer.resize(0); return 25; } };
 console.log('shrink during conversion', convertedView[0]);
+
+function writeSequence(target: { [index: number]: number }, limit: number, start: number, step: number): void {
+    for (let i = 0; i < limit; i++) target[i] = start + i * step;
+}
+
+function writeThree(target: { [index: number]: number }, start: number, step: number): void {
+    for (let i = 0; i < 3; i++) target[i] = start + i * step;
+}
+
+const sequenceBuffer = new ArrayBuffer(12);
+const signedSequence = new Int32Array(sequenceBuffer);
+const unsignedSequence = new Uint32Array(sequenceBuffer);
+writeSequence(signedSequence, 2.5, 4294967295, -2147483647.5);
+console.log('native words', signedSequence[0], signedSequence[1], signedSequence[2],
+    unsignedSequence[0], unsignedSequence[1], unsignedSequence[2]);
+writeSequence(unsignedSequence, 0, 100, 1);
+writeSequence(unsignedSequence, -1, 100, 1);
+console.log('unchanged words', unsignedSequence[0], unsignedSequence[1], unsignedSequence[2]);
+writeThree(signedSequence, -4294967297.5, 2147483647.75);
+console.log('wrapped words', signedSequence[0], signedSequence[1], signedSequence[2],
+    unsignedSequence[0], unsignedSequence[1], unsignedSequence[2]);
+writeThree(unsignedSequence, Infinity, 0);
+console.log('nonfinite words', unsignedSequence[0], unsignedSequence[1], unsignedSequence[2]);
+writeSequence(unsignedSequence, 4, 15, -2);
+console.log('out of bounds', unsignedSequence[0], unsignedSequence[2], unsignedSequence[3]);
+
+const offsetSequence = new Uint32Array(sequenceBuffer, 4, 2);
+writeThree(offsetSequence, -3.5, 2.5);
+console.log('offset words', signedSequence[0], signedSequence[1], signedSequence[2]);
+const sharedSequence = new Int32Array(new SharedArrayBuffer(8));
+writeThree(sharedSequence, 12.75, 3.5);
+console.log('shared words', Atomics.load(sharedSequence, 0), Atomics.load(sharedSequence, 1));
+const clampedSequence = new Uint8ClampedArray(2);
+writeThree(clampedSequence, 254.5, 1);
+console.log('clamped sequence', clampedSequence[0], clampedSequence[1]);
+
+const ordinarySequence: { [index: number]: number } = {};
+const observed: number[] = [];
+writeThree(new Proxy(ordinarySequence, {
+    set(target, key, value) {
+        observed.push(value);
+        return Reflect.set(target, key, value);
+    }
+}), 1.5, 0.75);
+console.log('proxy sequence', observed.join(','), ordinarySequence[1]);
+
+function writeUntilDetached(target: Uint32Array, detach: () => void): void {
+    for (let i = 0; i < 3; i++) {
+        target[i] = i + 1;
+        detach();
+    }
+}
+
+let detachSeen = 0;
+writeUntilDetached(unsignedSequence, () => {
+    if (detachSeen++ === 0) (sequenceBuffer as any).transfer();
+});
+console.log('detach from body', detachSeen, unsignedSequence.length);

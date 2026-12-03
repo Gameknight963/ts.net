@@ -43,6 +43,17 @@ try {
                 throw 'Expected an own-field probe only in the read-only loop'
             }
         }
+        if($fixture -eq 'typed-number-stores') {
+            dotnet tests/mlir-bridge/bin/Release/net10.0/MlirBridge.Tests.dll --optimize "$directory/input.mlir" "$directory/optimized.mlir"
+            if($LASTEXITCODE){throw 'Failed to inspect optimized typed stores'}
+            $optimized=[IO.File]::ReadAllText("$directory/optimized.mlir")
+            $writes=[regex]::Match($optimized,'(?ms)^  func.func @writeThree_f\d+\(.*?^  \}').Value
+            $detaches=[regex]::Match($optimized,'(?ms)^  func.func @writeUntilDetached_f\d+\(.*?^  \}').Value
+            if(!$writes.Contains('call @__tsnet_write_int32_buffer(') -or !$writes.Contains('call @__tsnet_index_set_number_key(') -or
+                !$detaches.Contains('call @__tsnet_index_set_number_key(') -or $detaches.Contains('call @__tsnet_write_int32_buffer(')){
+                throw 'Expected a guarded store loop and an ordinary loop around the detach callback'
+            }
+        }
         if($fixture -eq 'mlir-two-argument-functions') {
             $ir=[IO.File]::ReadAllText("$directory/input.mlir")
             if(-not $ir.Contains('value_number2_callee = ') -or -not $ir.Contains('func.call @__tsnet_call_value_number(')) {

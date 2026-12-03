@@ -24,6 +24,7 @@ static_assert(LLVM_VERSION_MAJOR == 19 && LLVM_VERSION_MINOR == 1 &&
               LLVM_VERSION_PATCH == 7, "The bridge requires LLVM/MLIR 19.1.7");
 
 void registerGuardedLoopReads();
+void registerGuardedLoopStores();
 void registerGuardedByteReads();
 void registerRegExpMatchViews();
 
@@ -51,6 +52,7 @@ tsnet_mlir_session *tsnet_mlir_create(void) {
             mlir::registerCanonicalizer(); mlir::registerCSE(); mlir::registerSymbolDCE();
             mlir::registerSCCP();
             registerGuardedLoopReads();
+            registerGuardedLoopStores();
             registerGuardedByteReads();
             registerRegExpMatchViews();
         });
