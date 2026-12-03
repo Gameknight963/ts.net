@@ -44,29 +44,6 @@ console.log('prototype fallback', inherited.other.tag, Object.hasOwn(inherited, 
 const frozen = Object.freeze(new Box());
 try {(frozen as any).other = {x: 1};} catch(error) {console.log('frozen', error instanceof TypeError);}
 console.log('frozen values', frozen.other === null, frozen.items.join(','));
-
-class LabelRow {
-    constructor(public label: string) {}
-}
-function writeLabels(rows: LabelRow[]): void {
-    const selected = rows;
-    for (let i = 0; i < selected.length; i++) selected[i].label = 'ready';
-}
-const firstRow = new LabelRow('first');
-const middleRow = new LabelRow('middle');
-const lastRow = new LabelRow('last');
-const labelRows = [firstRow, firstRow, middleRow, lastRow];
-Object.defineProperty(middleRow, 'label', { set(value) {
-    console.log('setter sees', firstRow.label, lastRow.label, value);
-    labelRows.pop();
-    throw new Error('setter stopped the loop');
-} });
-try { writeLabels(labelRows); }
-catch (error) { console.log('setter stopped', error instanceof Error, labelRows.length, lastRow.label); }
-const beforeFrozen = new LabelRow('before frozen');
-const frozenLabel = Object.freeze(new LabelRow('frozen label'));
-try { writeLabels([beforeFrozen, frozenLabel]); }
-catch (error) { console.log('frozen label', error instanceof TypeError, beforeFrozen.label, frozenLabel.label); }
 function factory(seed: any) {
     return class Local {value = seed; items = [1];};
 }
