@@ -292,6 +292,10 @@ public static partial class Js
         }
         return Cast<double?>(IndexGetNumberKey(receiver, index), "checked conversion failed");
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double? IndexGetInt32Number(object receiver, int index) =>
+        receiver is TypedArrayValue typed ? typed.ReadNumberIndex(index) : IndexGetNumber(receiver, index);
+
     public static object ArgumentsIndexGetNumberKey(object receiver, double? index)
     {
         var arguments = (JsArguments)receiver;

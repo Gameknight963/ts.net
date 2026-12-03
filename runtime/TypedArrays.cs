@@ -71,10 +71,12 @@ public static partial class Js
             return double.TryParse(key, NumberStyles.Float, CultureInfo.InvariantCulture, out index) && NumberKeyString(index) == key;
         }
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal double? ReadNumberIndex(double index)
+        internal double? ReadNumberIndex(double index) => Valid(index) ? ReadNumberAt((int)index) : null;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal double? ReadNumberIndex(int index) => (uint)index < (uint)Count ? ReadNumberAt(index) : null;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        double? ReadNumberAt(int position)
         {
-            if (!Valid(index)) return null;
-            int position = (int)index;
             if (numberKind == TypedArrayNumberKind.Uint8) return Buffer.Bytes[Offset + position];
             if (numberKind == TypedArrayNumberKind.Int8) return unchecked((sbyte)Buffer.Bytes[Offset + position]);
             if (numberKind == TypedArrayNumberKind.None) return Cast<double?>(Read(position), "checked conversion failed");

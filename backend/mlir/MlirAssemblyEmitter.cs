@@ -13,6 +13,7 @@ internal static partial class MlirAssemblyEmitter
     static readonly Encoding Utf8 = new UTF8Encoding(false, true);
     static readonly MlirExternalBinding ToInt32Binding = new("Tsnet.Runtime", "", "Js", "ToInt32");
     static readonly MlirExternalBinding NumericIndexBinding = new("Tsnet.Runtime", "", "Js", "IndexGetNumberKey");
+    static readonly MlirExternalBinding NumericIndexReadBinding = new("Tsnet.Runtime", "", "Js", "IndexGetNumber");
     static readonly MlirExternalBinding NumericIndexStoreBinding = new("Tsnet.Runtime", "", "Js", "IndexSetNumberKeyValue");
     static readonly MlirExternalBinding EqualBinding = new("Tsnet.Runtime", "", "Js", "Equal");
     static readonly MlirExternalBinding UndefinedBinding = new("Tsnet.Runtime", "", "Js", "GetUndefined");
@@ -151,7 +152,7 @@ internal static partial class MlirAssemblyEmitter
         var classStorage = new ClassStorageEmitter(plan, program, jsRuntime, text);
         var objectStorage = new ObjectStorageEmitter(plan, program, jsRuntime);
         var frameSlots = new FrameSlots(plan, jsRuntime, functions, bindings);
-        int indexGetInt32 = 0, indexSetInt32 = 0;
+        int indexGetInt32 = 0, indexGetInt32Number = 0, indexSetInt32 = 0;
         int recordNumberRead = 0, recordNumberProbe = 0, invokeNumber1 = 0, equalsString = 0;
         foreach (var f in functions)
         {
@@ -258,8 +259,9 @@ internal static partial class MlirAssemblyEmitter
                 if (!callee.Source.Blocks.IsEmpty || bindings == null ||
                     !bindings.TryGetValue(callee.Name, out var binding)) return false;
                 store = binding == NumericIndexStoreBinding;
-                if ((!store && binding != NumericIndexBinding) ||
-                    callee.Output != new Storage(store ? Kind.Void : Kind.Value) ||
+                bool readNumber = binding == NumericIndexReadBinding;
+                if ((!store && !readNumber && binding != NumericIndexBinding) ||
+                    callee.Output != new Storage(store ? Kind.Void : readNumber ? Kind.Number : Kind.Value) ||
                     callee.Inputs.Length != (store ? 3 : 2) || callee.Inputs[0] != new Storage(Kind.Value) ||
                     callee.Inputs[1] != new Storage(Kind.Number) ||
                     (store && callee.Inputs[2] != new Storage(Kind.Number)) ||
@@ -731,6 +733,10 @@ internal static partial class MlirAssemblyEmitter
                                         indexSetInt32 = plan.Method(6, jsRuntime, "IndexSetInt32NumberKeyValue", -1, [-5, -6, -10]);
                                     Load(op.Operands[2]);
                                     Ins(0x28, indexSetInt32);
+                                } else if (callee.Output.Kind == Kind.Number) {
+                                    if (indexGetInt32Number == 0)
+                                        indexGetInt32Number = plan.Method(6, jsRuntime, "IndexGetInt32Number", -10, [-5, -6]);
+                                    Ins(0x28, indexGetInt32Number);
                                 } else {
                                     if (indexGetInt32 == 0)
                                         indexGetInt32 = plan.Method(6, jsRuntime, "IndexGetInt32Key", -5, [-5, -6]);

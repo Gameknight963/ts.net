@@ -33,3 +33,17 @@ detachable[0] = 17;
 detachable[1] = 2;
 console.log(readWithEffect(detachable, () => { buffer.transfer(); }));
 console.log(read(detachable, 0));
+
+function readSignedIndex(view: Uint8Array, index: number): number {
+    return view[index | 0];
+}
+console.log(readSignedIndex(bytes, 1), readSignedIndex(bytes, -1), readSignedIndex(bytes, 3));
+console.log(readSignedIndex(signed as unknown as Uint8Array, 0), readSignedIndex(bytes.subarray(1), 0));
+console.log(readSignedIndex(view, 1), readSignedIndex(detachable, 0), readSignedIndex(shared, 0));
+resizable.resize(4);
+view[1] = 23;
+console.log(readSignedIndex(view, 1));
+const integerProxy = new Proxy(bytes, {
+    get(_target, key) { console.log("signed index", String(key)); return 29; }
+});
+console.log(readSignedIndex(integerProxy, -1));
