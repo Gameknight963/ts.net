@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 
 public static partial class Js
 {
@@ -19,6 +20,10 @@ public static partial class Js
         return new LiteralObjectLayout(names);
     }
     public static object MlirObjectAllocated(object layout) => new LiteralObjectRecord((LiteralObjectLayout)layout);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double? MlirGetRecordNumber(object receiver, string key) =>
+        receiver is LiteralObjectRecord record && record.TryGetOwnNumber(key, out double number) ? number : GetNumber(receiver, key);
 
     // Fresh-only compiler intrinsic. These literal targets cannot escape during
     // their initializers. Later definitions use the ordinary materializing path.
@@ -60,6 +65,19 @@ public static partial class Js
                 case 3: fourth = value; break;
                 default: throw new IndexOutOfRangeException();
             }
+        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool TryGetOwnNumber(string key, out double number)
+        {
+            if (MatchesClassLayout(Layout.State)) {
+                int index = Layout.Index(key);
+                if (index >= 0 && ReadReferenceField(index) is double value) {
+                    number = value;
+                    return true;
+                }
+            }
+            number = default;
+            return false;
         }
         internal override TsObject PropertyPrototype => TryExplicitPrototype(out var value) ? value : DefaultClassObjectPrototype;
         internal override bool HasInProperty(string key) => HasOwn(key) || PropertyPrototype != null && PropertyPrototype.HasInProperty(key);

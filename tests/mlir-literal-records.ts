@@ -85,3 +85,16 @@ function possiblyMissingToken(input: string): number {
 console.log(possiblyMissingToken("word"));
 try { possiblyMissingToken(undefined as any); }
 catch (error) { console.log(error instanceof TypeError); }
+
+function readNumber(row: { raw: number }): number { return row.raw; }
+const numeric = { raw: -0, count: 1 };
+console.log(Object.is(readNumber(numeric), -0));
+numeric.raw = NaN;
+console.log(Number.isNaN(readNumber(numeric)));
+numeric.raw = undefined as any;
+console.log(readNumber(numeric) === undefined);
+Object.defineProperty(numeric, 'raw', { get() { return 42; }, configurable: true });
+console.log(readNumber(numeric));
+delete (numeric as { raw?: number }).raw;
+Object.setPrototypeOf(numeric, { raw: 27 });
+console.log(readNumber(numeric), readNumber(Object.freeze({ raw: 6 })));
