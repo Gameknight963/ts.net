@@ -20,7 +20,7 @@ public abstract partial class JsNumericClassInstance
         return initial;
     }
 
-    internal static bool WriteStringFields(object source, string key, string value)
+    internal static bool WriteStringFields(object source, string key, string value, bool replayable)
     {
         if (source is not JsArray array || array.ClassElementStorage() is not { } buffer) return false;
         int count = (int)array.Length();
@@ -30,13 +30,13 @@ public abstract partial class JsNumericClassInstance
         int field = first.NumericFieldIndex(key);
         if ((uint)field >= 32 || (first.DirectStringSlots() & (1 << field)) == 0 ||
             first.NumericFieldState(field) != 3) return false;
-        // Validate every slot before writing. The source loop can then safely
-        // resume from zero if any lookup needs observable property behavior.
         for (int i = 0; i < count; i++) {
             if (buffer[i] is not JsNumericClassInstance row || row.GetType() != type ||
                 !row.MatchesClassLayout(layout)) return false;
+            if (replayable && !row.TryWriteReferenceField(field, value)) return false;
         }
-        for (int i = 0; i < count; i++) ((JsNumericClassInstance)buffer[i]).TryWriteReferenceField(field, value);
+        if (!replayable)
+            for (int i = 0; i < count; i++) ((JsNumericClassInstance)buffer[i]).TryWriteReferenceField(field, value);
         return true;
     }
 }
@@ -47,5 +47,10 @@ public static partial class Js
         => initial is double sum ? JsNumericClassInstance.SumStringLengths(source, key, sum) : null;
 
     public static bool TryWriteClassStrings(object source, string key, string value)
-        => JsNumericClassInstance.WriteStringFields(source, key, value);
+        => JsNumericClassInstance.WriteStringFields(source, key, value, replayable: false);
+
+    // The compiler replays ordinary assignments on a miss. The checked prefix
+    // writes the same string to direct own fields and runs no source code.
+    public static bool TryWriteReplayableClassStrings(object source, string key, string value)
+        => JsNumericClassInstance.WriteStringFields(source, key, value, replayable: true);
 }

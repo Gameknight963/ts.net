@@ -501,7 +501,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_fixed_number_function"] = new("Tsnet.Runtime", "", "Js", "MlirFixedNumberFunction"),
             ["__tsnet_try_sum_pure_array"] = new("Tsnet.Runtime", "", "Js", "MlirTrySumPureArray"),
             ["__tsnet_try_sum_class_string_lengths"] = new("Tsnet.Runtime", "", "Js", "TrySumClassStringLengths"),
-            ["__tsnet_try_write_class_strings"] = new("Tsnet.Runtime", "", "Js", "TryWriteClassStrings"),
+            ["__tsnet_try_write_class_strings"] = new("Tsnet.Runtime", "", "Js", "TryWriteReplayableClassStrings"),
             ["__tsnet_class_array_storage"] = new("Tsnet.Runtime", "", "Js", "TryClassArrayStorage"),
             ["__tsnet_guard_push_string_args"] = new("Tsnet.Runtime", "", "Js", "GuardArrayPushStringArguments"),
             ["__tsnet_has_class_array_storage"] = new("Tsnet.Runtime", "", "Js", "HasClassArrayStorage"),
