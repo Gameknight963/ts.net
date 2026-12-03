@@ -57,9 +57,9 @@ public static partial class Js
         public override object InvokeContinuation(object value) => InvokeReceiver0(Undefined);
         public override double? InvokeMethodNumber0(object receiver) => Number(receiver);
     }
-    sealed class MlirFixedNumberCallable(double? value, string name, string source) : JsMethodFunction(null, null, name, 0)
+    sealed class MlirFixedNumberCallable(double value, string name, string source) : JsMethodFunction(null, null, name, 0)
     {
-        internal double? Number => value;
+        internal double Number => value;
         public override string GetSourceText() => source;
         public override object InvokeWithReceiver(object receiver, object[] arguments) => BoxNumber(value);
         public override object InvokeReceiver0(object receiver) => BoxNumber(value);
@@ -141,7 +141,7 @@ public static partial class Js
     }
     public static object MlirFunctionNumberField(MlirNumber0Body body, object environment, string name, int length, string source, string field) =>
         new MlirNumberFieldCallable(body, environment, name, length, source, field);
-    public static object MlirFixedNumberFunction(double? value, string name, string source) => new MlirFixedNumberCallable(value, name, source);
+    public static object MlirFixedNumberFunction(double value, string name, string source) => new MlirFixedNumberCallable(value, name, source);
     public static object MlirFunctionValueNumber2(MlirFunctionBody body, MlirValueNumber2Body numberBody, object environment, string name, int length, string source, bool ordinary)
     {
         var function = new MlirValueNumber2Callable(body, numberBody, environment, name, length, source);

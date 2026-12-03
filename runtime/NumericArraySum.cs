@@ -43,7 +43,7 @@ public static partial class Js
         if (invoke) {
             foreach (object value in storage.AsSpan(0, count)) {
                 if (value is not MlirFixedNumberCallable callable) return null;
-                sum += callable.Number.GetValueOrDefault(double.NaN);
+                sum += callable.Number;
             }
         } else {
             foreach (object value in storage.AsSpan(0, count)) {

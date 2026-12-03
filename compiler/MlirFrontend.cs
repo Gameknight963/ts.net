@@ -195,7 +195,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_construct_packed_arguments(%target: !tsnet.value, %arguments: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_log_packed_arguments(%arguments: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_function0(%target: !tsnet.value) -> !tsnet.value");
-        module.AppendLine("  func.func private @__tsnet_fixed_number_function(!tsnet.number, !tsnet.string, !tsnet.string) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_fixed_number_function(f64, !tsnet.string, !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_try_sum_pure_array(!tsnet.value, f64, i1) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_guard_array_append(!tsnet.value, f64) -> i1");
         module.AppendLine("  func.func private @__tsnet_array_append_guarded(!tsnet.value, !tsnet.value) -> f64");
@@ -1520,7 +1520,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 throw Error(node, "Unsupported function value form");
             if (owner.captures.LoopClosureSnapshots.TryGetValue(fn.symbol, out int expression)) {
                 string source = C.function_sources.TryGetValue(node.left, out int text) ? owner.LiteralBytes(text) : "";
-                return Call("__tsnet_fixed_number_function", "!tsnet.value", Pack(Expression(expression)),
+                return Call("__tsnet_fixed_number_function", "!tsnet.value", NumericValue(Expression(expression), N(expression)),
                     Literal(get_symbol(fn.symbol, C).name), Text(source));
             }
             return CreateFunction(fn, node.left, owner.captures.Enabled ? Environment() : Undefined());
