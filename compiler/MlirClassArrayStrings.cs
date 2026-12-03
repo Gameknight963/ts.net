@@ -64,7 +64,12 @@ internal sealed partial class MlirFrontend
             Value success;
             if (write) {
                 var text = Convert(Expression(update.right), "!tsnet.string", value);
-                success = Call("__tsnet_try_write_class_strings", "i1", array, key, text with { Defined = null });
+                text = text with { Defined = null };
+                var typed = TryWriteClassStringSlots(element, property, array, key, text);
+                Value WriteThroughRuntime() => Call("__tsnet_try_write_class_strings", "i1", array, key, text);
+                success = typed is { } guarded
+                    ? Merge(guarded, () => Boolean(true), WriteThroughRuntime, update)
+                    : WriteThroughRuntime();
             } else {
                 var initial = Expression(update.left);
                 sum = Unpack(Call("__tsnet_try_sum_class_string_lengths", "!tsnet.number", array, key, Pack(initial)));
@@ -85,6 +90,48 @@ internal sealed partial class MlirFrontend
             Jump(done);
             Mark(done);
             return true;
+        }
+
+        Value? TryWriteClassStringSlots(Node element, Node property, Value array, Value key, Value text)
+        {
+            var plan = ClassFieldPlan.For(C);
+            if (!plan.Members.TryGetValue(element.type, out var members) || members.Count > 4 ||
+                members.Any(id => get_type(get_field(id, C).type, C).kind is not (TypeKind.Number or TypeKind.String or TypeKind.Boolean)))
+                return null;
+            int slot = members.FindIndex(id => same(get_field(id, C).name, property.name, C));
+            if (slot < 0 || get_type(get_field(members[slot], C).type, C).kind != TypeKind.String ||
+                plan.DeferredInitializers(element.type, C, owner.captures.Parents)[slot] != 0) return null;
+
+            var layout = ClassLayoutOperands(element.type, includeDefaults: true, out _);
+            const string bufferType = "memref<?x!tsnet.value>";
+            var storage = Call("__tsnet_class_array_storage", bufferType, array);
+            var valid = Call("__tsnet_has_class_array_storage", "i1", storage);
+            var pass = Boolean(true);
+            var miss = Boolean(false);
+            string setup = Label(), test = Label(), visit = Label(), done = Label();
+            Line($"cf.cond_br {valid.Name}, ^{setup}, ^{done}({miss.Name} : i1)");
+            Mark(setup);
+            var length = Call("__tsnet_class_array_length", "i32", array);
+            var zero = Integer(0);
+            var one = Integer(1);
+            var field = Integer(slot);
+            var empty = Undefined();
+            Jump($"{test}({zero.Name}, {empty.Name} : i32, !tsnet.value)");
+            string index = "%v" + nextValue++, previous = "%v" + nextValue++;
+            Mark($"{test}({index}: i32, {previous}: !tsnet.value)");
+            var more = Instruction($"arith.cmpi slt, {index}, {length.Name} : i32", "i1");
+            Line($"cf.cond_br {more.Name}, ^{visit}, ^{done}({pass.Name} : i1)");
+            Mark(visit);
+            var offset = Instruction($"arith.index_cast {index} : i32 to index", "index");
+            var row = Instruction($"memref.load {storage.Name}[{offset.Name}] : {bufferType}", "!tsnet.value");
+            var header = Call("__tsnet_write_class_string_slot", "!tsnet.value",
+                [row, new(previous, "!tsnet.value"), text, key, field, .. layout]);
+            var failed = Call("__tsnet_is_undefined", "i1", header);
+            var next = Instruction($"arith.addi {index}, {one.Name} : i32", "i32");
+            Line($"cf.cond_br {failed.Name}, ^{done}({miss.Name} : i1), ^{test}({next.Name}, {header.Name} : i32, !tsnet.value)");
+            string result = "%v" + nextValue++;
+            Mark($"{done}({result}: i1)");
+            return new(result, "i1");
         }
 
         static bool PlainProperty(Node node) =>

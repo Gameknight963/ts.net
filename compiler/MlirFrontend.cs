@@ -215,6 +215,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_check_class_row(!tsnet.value, i32, i32, i32, {classLayoutArgs}) -> i1");
         module.AppendLine("  func.func private @__tsnet_class_projection_method(!tsnet.value, !tsnet.value, !tsnet.string, !tsnet.string) -> !tsnet.value");
         module.AppendLine($"  func.func private @__tsnet_check_numeric_class_method(!tsnet.value, !tsnet.value, !tsnet.string, !tsnet.string, i32, {classLayoutArgs}) -> !tsnet.value");
+        module.AppendLine($"  func.func private @__tsnet_write_class_string_slot(!tsnet.value, !tsnet.value, !tsnet.string, !tsnet.string, i32, {classLayoutArgs}) -> !tsnet.value");
         const string projectionArgs = "(!tsnet.value, i32, " + classLayoutArgs + ")";
         module.AppendLine($"  func.func private @__tsnet_project_class_number{projectionArgs} -> f64");
         module.AppendLine($"  func.func private @__tsnet_project_class_string{projectionArgs} -> !tsnet.string");
@@ -509,6 +510,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_check_class_row"] = new("Tsnet.Runtime", "", "Js", "MlirCheckClassRow"),
             ["__tsnet_class_projection_method"] = new("Tsnet.Runtime", "", "Js", "MlirClassProjectionMethod"),
             ["__tsnet_check_numeric_class_method"] = new("Tsnet.Runtime", "", "Js", "MlirCheckNumericClassMethodRow"),
+            ["__tsnet_write_class_string_slot"] = new("Tsnet.Runtime", "", "Js", "MlirWriteClassStringSlot"),
             ["__tsnet_project_class_number"] = new("Tsnet.Runtime", "", "Js", "MlirProjectClassNumber"),
             ["__tsnet_project_class_string"] = new("Tsnet.Runtime", "", "Js", "MlirProjectClassString"),
             ["__tsnet_project_class_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirProjectClassBoolean"),
