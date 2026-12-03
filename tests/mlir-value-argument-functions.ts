@@ -48,18 +48,18 @@ function forwardValue(callback: (value: any) => any, value: any, unused: any): a
     return callback(value);
 }
 const fixedValueCallback = (value: any): any => value;
-let valueEffects = '';
-function markValue(tag: string, value: any): any {valueEffects += tag; return value;}
+const valueEffects: number[] = [];
+function markValue(tag: number, value: any): any {valueEffects.push(tag); return value;}
 function forwardValues(values: any[]): number {
     let matched = 0;
     for (let i = 0; i < values.length; i++) {
         const value = values[i];
-        const passed = forwardValue(fixedValueCallback, markValue('v', value), markValue('u', i));
+        const passed = forwardValue(fixedValueCallback, markValue(1, value), markValue(2, i));
         if (Object.is(passed, value)) matched++;
     }
     return matched;
 }
-console.log('forwarded values', forwardValues([{}, undefined, null, -0, NaN]), valueEffects);
+console.log('forwarded values', forwardValues([{}, undefined, null, -0, NaN]), valueEffects.join(''));
 let attemptedValueRead = 0;
 function earlyValueForwarding(): any {
     let result: any;
