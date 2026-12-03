@@ -54,6 +54,17 @@ try {
                 throw 'Expected a guarded store loop and an ordinary loop around the detach callback'
             }
         }
+        if($fixture -eq 'array-number-writes') {
+            dotnet tests/mlir-bridge/bin/Release/net10.0/MlirBridge.Tests.dll --optimize "$directory/input.mlir" "$directory/optimized.mlir"
+            if($LASTEXITCODE){throw 'Failed to inspect optimized ordinary array stores'}
+            $optimized=[IO.File]::ReadAllText("$directory/optimized.mlir")
+            $packed=[regex]::Match($optimized,'(?ms)^  func.func @fillExistingNumbers_f\d+\(.*?^  \}').Value
+            if(!$packed.Contains('call @__tsnet_probe_packed_number_write(') -or
+                !$packed.Contains('call @__tsnet_canonical_number(') -or !$packed.Contains('memref.store ') -or
+                !$packed.Contains('call @__tsnet_index_set_number_key(')){
+                throw 'Expected packed numeric array writes with an ordinary fallback'
+            }
+        }
         if($fixture -eq 'mlir-two-argument-functions') {
             $ir=[IO.File]::ReadAllText("$directory/input.mlir")
             if(-not $ir.Contains('value_number2_callee = ') -or -not $ir.Contains('func.call @__tsnet_call_value_number(')) {

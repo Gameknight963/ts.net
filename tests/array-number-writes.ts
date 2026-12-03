@@ -107,3 +107,32 @@ const selectedBeforeArgument = new SelectedArray<number>((SelectedArray = replac
 console.log('constructor selected first', selectedBeforeArgument.length, originalArray.isArray(selectedBeforeArgument));
 const replacedConstructor = new SelectedArray<number>(3);
 console.log('replacement constructor', (replacedConstructor as any).marker, originalArray.isArray(replacedConstructor));
+
+function fillExistingNumbers(target: { [key: number]: number }, scale: number, shift: number): void {
+    for (let i = 0; i < 8; i++) target[i] = i * scale + shift;
+}
+
+const tagged = new Array(8).fill(1);
+const taggedAlias: any[] = tagged;
+const originalLast = taggedAlias[7];
+fillExistingNumbers(tagged, 0.5, 1.25);
+console.log('packed alias', originalLast, taggedAlias[7], tagged.join(','));
+
+const packedNumbers = [1, 2, 3, 4, 5, 6, 7, 8];
+fillExistingNumbers(packedNumbers, -0, -0);
+console.log('packed negative zero', Object.is(packedNumbers[7], -0));
+const nanBits = new DataView(new ArrayBuffer(8));
+nanBits.setBigUint64(0, 0x7ff8000000000001n);
+fillExistingNumbers(packedNumbers, 0, nanBits.getFloat64(0));
+console.log('packed NaN', Object.hasOwn(packedNumbers, 7), Number.isNaN(packedNumbers[7]));
+
+const holeAndAccessor = [1, 2, 3, 4, 5, 6, 7, 8];
+delete holeAndAccessor[2];
+let storedThroughAccessor = 0;
+Object.defineProperty(holeAndAccessor, '4', { set(value: number) { storedThroughAccessor = value; }, configurable: true });
+fillExistingNumbers(holeAndAccessor, 2, 1);
+console.log('sparse and accessor', Object.hasOwn(holeAndAccessor, 2), holeAndAccessor[2], storedThroughAccessor);
+
+const frozenPacked = Object.freeze(new Array(8).fill(1));
+try { fillExistingNumbers(frozenPacked, 1, 2); } catch (error) { console.log('packed readonly', error instanceof TypeError); }
+console.log(frozenPacked[0]);

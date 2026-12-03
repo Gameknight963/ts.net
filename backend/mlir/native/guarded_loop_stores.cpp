@@ -3,6 +3,7 @@
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/IRMapping.h"
 #include "mlir/IR/Matchers.h"
@@ -21,7 +22,7 @@ func::FuncOp external(ModuleOp module, StringRef name, TypeRange inputs, TypeRan
 }
 
 struct StoreImports {
-    func::FuncOp indexed, probe, hasBuffer, write;
+    func::FuncOp indexed, probe, hasBuffer, write, probePacked, hasPacked, canonicalNumber;
 };
 
 bool constant(Value value, uint64_t expected) {
@@ -85,32 +86,58 @@ bool tryVersionStoreLoop(CFGLoop &loop, DominanceInfo &dominance, StoreImports &
     }
     if (!store) return false;
 
-    // Only a fixed, non-shared integer view can supply the buffer. With no other
-    // effectful operations in the loop, the view cannot detach before exit.
     Location loc = store.getLoc();
     OpBuilder builder(entry);
+    auto cloneStoreLoop = [&](Value buffer, bool packed) {
+        OpBuilder::InsertionGuard restore(builder);
+        Block *fastHeader = builder.createBlock(exit, {index.getType()}, {index.getLoc()});
+        Block *fastBody = builder.createBlock(exit);
+        IRMapping mapping;
+        Value fastIndex = fastHeader->getArgument(0);
+        mapping.map(index, fastIndex);
+        mapping.map(header, fastHeader);
+
+        builder.setInsertionPointToEnd(fastHeader);
+        Value fastCondition = builder.clone(*compare, mapping)->getResult(0);
+        builder.create<cf::CondBranchOp>(condition.getLoc(), fastCondition, fastBody, ValueRange{}, exit, ValueRange{});
+        builder.setInsertionPointToEnd(fastBody);
+        for (Operation &op : *body) {
+            if (&op != store.getOperation()) {
+                builder.clone(op, mapping);
+                continue;
+            }
+            Value value = mapping.lookupOrDefault(payload);
+            if (packed) {
+                Value canonical = builder.create<func::CallOp>(loc, imports.canonicalNumber, ValueRange{value}).getResult(0);
+                Value slot = builder.create<arith::IndexCastOp>(loc, builder.getIndexType(), fastIndex);
+                builder.create<memref::StoreOp>(loc, canonical, buffer, ValueRange{slot});
+            } else {
+                builder.create<func::CallOp>(loc, imports.write, ValueRange{buffer, fastIndex, value});
+            }
+        }
+        return fastHeader;
+    };
+
+    // The loop cannot execute source code or invalidate either backing store.
     Value buffer = builder.create<func::CallOp>(loc, imports.probe,
         ValueRange{store.getOperand(0), compare.getRhs()}).getResult(0);
     Value valid = builder.create<func::CallOp>(loc, imports.hasBuffer, ValueRange{buffer}).getResult(0);
-    Block *fastHeader = builder.createBlock(exit, {index.getType()}, {index.getLoc()});
-    Block *fastBody = builder.createBlock(exit);
-    IRMapping mapping;
-    Value fastIndex = fastHeader->getArgument(0);
-    mapping.map(index, fastIndex);
-    mapping.map(header, fastHeader);
-
-    builder.setInsertionPointToEnd(fastHeader);
-    Value fastCondition = builder.clone(*compare, mapping)->getResult(0);
-    builder.create<cf::CondBranchOp>(condition.getLoc(), fastCondition, fastBody, ValueRange{}, exit, ValueRange{});
-    builder.setInsertionPointToEnd(fastBody);
-    for (Operation &op : *body) {
-        if (&op == store.getOperation())
-            builder.create<func::CallOp>(loc, imports.write, ValueRange{buffer, fastIndex, mapping.lookupOrDefault(payload)});
-        else builder.clone(op, mapping);
+    Block *fastHeader = cloneStoreLoop(buffer, false);
+    Block *fallback = header;
+    ValueRange fallbackOperands = entry.getDestOperands();
+    if (imports.probePacked && imports.hasPacked && imports.canonicalNumber) {
+        fallback = builder.createBlock(exit);
+        fallbackOperands = ValueRange{};
+        Value packedBuffer = builder.create<func::CallOp>(loc, imports.probePacked,
+            ValueRange{store.getOperand(0), compare.getRhs()}).getResult(0);
+        Value packed = builder.create<func::CallOp>(loc, imports.hasPacked, ValueRange{packedBuffer}).getResult(0);
+        Block *packedHeader = cloneStoreLoop(packedBuffer, true);
+        builder.create<cf::CondBranchOp>(entry.getLoc(), packed, packedHeader, entry.getDestOperands(),
+                                       header, entry.getDestOperands());
     }
     builder.setInsertionPoint(entry);
     builder.create<cf::CondBranchOp>(entry.getLoc(), valid, fastHeader, entry.getDestOperands(),
-                                   header, entry.getDestOperands());
+                                   fallback, fallbackOperands);
     entry.erase();
     return true;
 }
@@ -131,12 +158,18 @@ struct GuardedLoopStores final : PassWrapper<GuardedLoopStores, OperationPass<Mo
         auto value = tsnet::ValueType::get(context);
         auto number = tsnet::NumberType::get(context);
         auto i32 = IntegerType::get(context, 32);
+        auto i1 = IntegerType::get(context, 1);
+        auto f64 = Float64Type::get(context);
         auto bytes = MemRefType::get({ShapedType::kDynamic}, IntegerType::get(context, 8));
+        auto doubles = MemRefType::get({ShapedType::kDynamic}, f64);
         StoreImports imports{
             external(module, "__tsnet_index_set_number_key", {value, number, number}, {}),
             external(module, "__tsnet_probe_int32_write_buffer", {value, i32}, {bytes}),
-            external(module, "__tsnet_has_byte_read_buffer", {bytes}, {IntegerType::get(context, 1)}),
-            external(module, "__tsnet_write_int32_buffer", {bytes, i32, Float64Type::get(context)}, {})
+            external(module, "__tsnet_has_byte_read_buffer", {bytes}, {i1}),
+            external(module, "__tsnet_write_int32_buffer", {bytes, i32, f64}, {}),
+            external(module, "__tsnet_probe_packed_number_write", {value, i32}, {doubles}),
+            external(module, "__tsnet_has_packed_number_buffer", {doubles}, {i1}),
+            external(module, "__tsnet_canonical_number", {f64}, {f64})
         };
         if (!imports.indexed || !imports.probe || !imports.hasBuffer || !imports.write) return;
         for (func::FuncOp function : module.getOps<func::FuncOp>()) {

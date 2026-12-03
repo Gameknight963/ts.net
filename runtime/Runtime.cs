@@ -595,6 +595,9 @@ public static partial class Js
         TaggedArray tagged => tagged.TryWritablePackedNumbers(limit),
         _ => null
     };
+    public static double[] MlirProbePackedNumberWrite(object receiver, int limit) =>
+        limit <= 0 || receiver is NumberArray { CanUseElementStorage: false } ? null : ArrayTryPacked(receiver, limit);
+    public static bool MlirHasPackedNumberBuffer(double[] buffer) => buffer != null;
     public static void ArrayReservePushes(object receiver, double additions)
     {
         if (receiver is NumberArray numbers) numbers.ReservePushes(additions);

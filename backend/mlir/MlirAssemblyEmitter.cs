@@ -683,6 +683,9 @@ internal static partial class MlirAssemblyEmitter
                         case "memref.load": case "memref.store":
                         {
                             bool store = op.Name == "memref.store"; Arity(store ? 3 : 2, store ? 0 : 1);
+                            if (attrs.Remove("nontemporal", out var hint) &&
+                                (hint.Kind != "integer" || hint.Width != 1 || Bits(hint) != 0))
+                                throw Unsupported("Unsupported non-temporal memory access");
                             int array = op.Operands[store ? 1 : 0], index = op.Operands[store ? 2 : 1];
                             if (f.Values[array].Type.Kind != Kind.Array) throw Unsupported("Expected array storage");
                             Expect(index, new(Kind.Index));
