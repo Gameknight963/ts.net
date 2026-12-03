@@ -147,12 +147,14 @@ try {projectRows(hole, 7);} catch (error) {console.log('projected hole', error i
 class MethodProjection {
     value = 3;
     alternate = 19;
+    text = 'abc';
     read(): number {return this.value;}
     other(): number {return this.alternate;}
 }
 class CompatibleMethodProjection {
     value = 5;
     alternate = 29;
+    text = 'def';
     read(): number {return this.value;}
     other(): number {return this.alternate;}
 }
@@ -182,3 +184,15 @@ Object.defineProperty(MethodProjection.prototype, 'read', {
 const shadow = new MethodProjection();
 shadow.read = function(): number {methodGets++; return this.value + 5;};
 console.log('late method shadow', sumMethods([methodRow, shadow, methodRow]), methodGets);
+const missingMethodValue = new MethodProjection();
+(missingMethodValue as any).value = undefined;
+console.log('missing method value', Number.isNaN(sumMethods([methodRow, missingMethodValue])));
+function sumMethodsAndText(input: MethodProjection[]): number {
+    const rows = input;
+    let sum = 0;
+    for (let i = 0; i < rows.length; i++) sum += rows[i].read() + rows[i].text.length;
+    return sum;
+}
+const changedMethodText = new MethodProjection();
+(changedMethodText as any).text = {get length() {methodGets++; return 10;}};
+console.log('mixed method projection', sumMethodsAndText([methodRow, changedMethodText]), methodGets);

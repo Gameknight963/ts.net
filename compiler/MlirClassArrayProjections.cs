@@ -85,17 +85,25 @@ internal sealed partial class MlirFrontend
             Mark(inspect);
             var offset = Instruction($"arith.index_cast {index} : i32 to index", "index");
             var row = Instruction($"memref.load {buffer.Name}[{offset.Name}] : {bufferType}", "!tsnet.value");
-            var canProject = Call("__tsnet_check_class_row", "i1",
-                [row, Integer(states), Integer(strings), Integer(booleans), .. layout]);
             Value layoutForNextRow = default;
-            if (proof.MethodGuard is { } method) {
-                string methodCheck = Label();
-                Line($"cf.cond_br {canProject.Name}, ^{methodCheck}, ^{fallback}");
-                Mark(methodCheck);
+            Value canProject;
+            if (proof.MethodGuard is { } method && (strings | booleans) == 0) {
                 var field = owner.numberFieldMethods[method.Function];
-                layoutForNextRow = Call("__tsnet_class_projection_method", "!tsnet.value", row,
-                    new(previousLayout, "!tsnet.value"), Literal(method.Name), Literal(field));
+                layoutForNextRow = Call("__tsnet_check_numeric_class_method", "!tsnet.value",
+                    [row, new(previousLayout, "!tsnet.value"), Literal(method.Name), Literal(field), Integer(states), .. layout]);
                 canProject = Not(Call("__tsnet_is_undefined", "i1", layoutForNextRow));
+            } else {
+                canProject = Call("__tsnet_check_class_row", "i1",
+                    [row, Integer(states), Integer(strings), Integer(booleans), .. layout]);
+                if (proof.MethodGuard is { } mixedMethod) {
+                    string methodCheck = Label();
+                    Line($"cf.cond_br {canProject.Name}, ^{methodCheck}, ^{fallback}");
+                    Mark(methodCheck);
+                    var field = owner.numberFieldMethods[mixedMethod.Function];
+                    layoutForNextRow = Call("__tsnet_class_projection_method", "!tsnet.value", row,
+                        new(previousLayout, "!tsnet.value"), Literal(mixedMethod.Name), Literal(field));
+                    canProject = Not(Call("__tsnet_is_undefined", "i1", layoutForNextRow));
+                }
             }
             Line($"cf.cond_br {canProject.Name}, ^{visit}, ^{fallback}");
             Mark(visit);

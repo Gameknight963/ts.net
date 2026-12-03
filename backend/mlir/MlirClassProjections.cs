@@ -6,26 +6,33 @@ internal static partial class MlirAssemblyEmitter
     {
         readonly Dictionary<(int Layout, int States, int Strings, int Booleans), int> rowGuards = [];
         readonly Dictionary<(int Layout, int Slot, Kind Kind), int> projections = [];
-        int stateCheck, boxedBoolean;
+        readonly Dictionary<(int Layout, int States), int> numericMethodGuards = [];
+        int stateCheck, boxedBoolean, layoutMatch, methodMatch, getUndefined;
 
         internal bool TryProjection(Function target, MlirOperation call, Dictionary<int, MlirOperation> definitions,
-            IReadOnlyDictionary<string, MlirExternalBinding>? bindings, out int operation)
+            IReadOnlyDictionary<string, MlirExternalBinding>? bindings, out int operation, out int argumentCount)
         {
             operation = 0;
+            argumentCount = 1;
             if (!target.Source.Blocks.IsEmpty || bindings == null || !bindings.TryGetValue(target.Name, out var binding) ||
                 binding.Assembly != "Tsnet.Runtime" || binding.Namespace != "" || binding.Type != "Js") return false;
             bool guard = binding.Method == "MlirCheckClassRow";
+            bool numericMethod = binding.Method == "MlirCheckNumericClassMethodRow";
             Kind result = binding.Method switch {
                 "MlirCheckClassRow" or "MlirProjectClassBoolean" => Kind.Boolean,
                 "MlirProjectClassNumber" => Kind.Double,
                 "MlirProjectClassString" => Kind.String,
+                "MlirCheckNumericClassMethodRow" => Kind.Value,
                 _ => Kind.Void
             };
             if (result == Kind.Void) return false;
-            int metadataStart = guard ? 4 : 2;
+            int metadataStart = numericMethod ? 5 : guard ? 4 : 2;
+            Storage[] prefix = numericMethod
+                ? [new(Kind.Value), new(Kind.Value), new(Kind.String), new(Kind.String)]
+                : [new(Kind.Value)];
             if (target.Output != new Storage(result) || target.Inputs.Length != metadataStart + 6 ||
-                target.Inputs[0] != new Storage(Kind.Value) ||
-                target.Inputs.Skip(1).Take(metadataStart + 1).Any(s => s != new Storage(Kind.Int32)) ||
+                !target.Inputs.Take(prefix.Length).SequenceEqual(prefix) ||
+                target.Inputs.Skip(prefix.Length).Take(metadataStart + 2 - prefix.Length).Any(s => s != new Storage(Kind.Int32)) ||
                 target.Inputs.Skip(metadataStart + 2).Any(s => s != new Storage(Kind.String)) ||
                 FindLayout(call, definitions, metadataStart) is not { } layout)
                 throw Unsupported("Invalid class projection layout");
@@ -38,7 +45,16 @@ internal static partial class MlirAssemblyEmitter
                 return (int)Bits(value);
             }
 
-            if (guard) {
+            if (numericMethod) {
+                int states = Constant(4);
+                int numericStates = 0;
+                for (int slot = 0; slot < layout.Fields.Length; slot++)
+                    if ((layout.References & (1 << slot)) == 0) numericStates |= 3 << (slot * 2);
+                if (states <= 0 || (states & ~numericStates) != 0)
+                    throw Unsupported("Invalid numeric class method projection mask");
+                argumentCount = prefix.Length;
+                operation = NumericMethodGuard(layout, states);
+            } else if (guard) {
                 int states = Constant(1), strings = Constant(2), booleans = Constant(3);
                 if (states <= 0 || states >= 1 << (layout.Fields.Length * 2) ||
                     ((strings | booleans) & ~layout.References) != 0 || (strings & booleans) != 0)
@@ -52,6 +68,38 @@ internal static partial class MlirAssemblyEmitter
                 operation = Project(layout, slot, result);
             }
             return true;
+        }
+
+        int NumericMethodGuard(Layout layout, int states)
+        {
+            var key = (layout.Type, states);
+            if (numericMethodGuards.TryGetValue(key, out int method)) return method;
+            if (stateCheck == 0)
+                stateCheck = plan.Method(6, baseType, "HasDefinedClassFields", -2, [-6, -6], flags: 1);
+            if (layoutMatch == 0) {
+                int objectType = plan.Ref("Tsnet.Runtime", "", "TsObject");
+                layoutMatch = plan.Method(6, objectType, "MatchesClassLayout", -2, [-5], flags: 1);
+                methodMatch = plan.Method(6, runtime, "MlirClassProjectionMethod", -5, [-5, -5, -4, -4]);
+                getUndefined = plan.Method(6, runtime, "GetUndefined", -5, []);
+            }
+            method = plan.Method(5, layout.Type, "__guard_numeric_array_method" + numericMethodGuards.Count,
+                -5, [-5, -5, -4, -4], 0x93);
+            numericMethodGuards.Add(key, method);
+            plan.Inline(method);
+            plan.Local(method, layout.Type);
+            void Emit(int op, int operand = 0) => plan.Instruction(method, op, operand);
+            Emit(0xfe09, 0); Emit(0x75, layout.Type); Emit(0xfe0e, 0);
+            Emit(0xfe0c, 0); Emit(0x39, 2);
+            Emit(0xfe09, 1); Emit(0x39, 1);
+            // A token for the same type carries both the previously proved
+            // field states and owner. The loop does not call source code.
+            Emit(0xfe0c, 0); Emit(0xfe09, 1); Emit(0x28, layoutMatch); Emit(0x39, 1);
+            Emit(0xfe09, 1); Emit(0x2a);
+            Emit(-1, 1);
+            Emit(0xfe0c, 0); Emit(0x20, states); Emit(0x20, 0); Emit(0x28, stateCheck); Emit(0x39, 2);
+            Emit(0xfe0c, 0); Emit(0xfe09, 1); Emit(0xfe09, 2); Emit(0xfe09, 3); Emit(0x28, methodMatch); Emit(0x2a);
+            Emit(-1, 2); Emit(0x28, getUndefined); Emit(0x2a);
+            return method;
         }
 
         int RowGuard(Layout layout, int states, int strings, int booleans)

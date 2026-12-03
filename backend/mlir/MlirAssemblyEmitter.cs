@@ -597,8 +597,8 @@ internal static partial class MlirAssemblyEmitter
                             } else if (objectStorage.TryLayout(callee, op, definitions, bindings, out int layoutGetter)) {
                                 Ins(0x28, layoutGetter);
                                 Ins(0x28, objectStorage.CreateMethod);
-                            } else if (classStorage.TryProjection(callee, op, definitions, bindings, out int projection)) {
-                                Load(op.Operands[0]);
+                            } else if (classStorage.TryProjection(callee, op, definitions, bindings, out int projection, out int projectionArgs)) {
+                                for (int i = 0; i < projectionArgs; i++) Load(op.Operands[i]);
                                 Ins(0x28, projection);
                             } else {
                                 foreach (int operand in op.Operands) Load(operand);
