@@ -98,7 +98,12 @@ public static class Number0Functions
             try { session.OptimizeSnapshot(source.Replace("callee = @adapter", "callee = " + callee)); throw new Exception("Invalid numeric zero-parameter adapter accepted"); }
             catch (MlirException) { }
         }
-        foreach (var edit in new[] { ("length = 0 : i32", "length = -1 : i32"), ("ordinary = false", "ordinary = false, unknown = 1 : i32") }) {
+        foreach (var edit in new[] {
+            ("length = 0 : i32", "length = -1 : i32"),
+            ("ordinary = false", "ordinary = false, unknown = 1 : i32"),
+            ("ordinary = false", "ordinary = false, field = 1 : i32"),
+            ("ordinary = false", "ordinary = true, field = \"value\"")
+        }) {
             try { session.OptimizeSnapshot(source.Replace(edit.Item1, edit.Item2)); throw new Exception("Invalid numeric function metadata accepted"); }
             catch (MlirException) { }
         }

@@ -100,7 +100,7 @@ internal static partial class MlirAssemblyEmitter
         var functionBodies = new Dictionary<int, int>();
         int functionBodyType = 0, functionBodyConstructor = 0, createFunction = 0;
         var number0Bodies = new Dictionary<int, int>();
-        int number0BodyType = 0, number0BodyConstructor = 0, createNumber0Function = 0;
+        int number0BodyType = 0, number0BodyConstructor = 0, createNumber0Function = 0, createNumberFieldFunction = 0;
         var argumentBodies = new Dictionary<(string Kind, int Method), int>();
         var argumentFactories = new Dictionary<string, (int Type, int Constructor, int Factory)>();
         var numberAbi = new Dictionary<string, int>();
@@ -611,7 +611,17 @@ internal static partial class MlirAssemblyEmitter
                             plan.StringBytes(f.Method, Convert.FromHexString(name.Hex ?? throw Unsupported("Missing callable name")));
                             Ins(0x20, (int)Bits(length));
                             plan.StringBytes(f.Method, Convert.FromHexString(source.Hex ?? throw Unsupported("Missing callable source")));
-                            Ins(0x20, (int)Bits(ordinary)); Ins(0x28, createNumber0Function); break;
+                            if (attrs.Remove("field", out var field)) {
+                                if (field.Kind != "string" || Bits(ordinary) != 0 || Bits(length) != 0)
+                                    throw Unsupported("Invalid numeric field method metadata");
+                                if (createNumberFieldFunction == 0) createNumberFieldFunction = plan.Method(6, jsRuntime,
+                                    "MlirFunctionNumberField", -5, [number0BodyType, -5, -4, -6, -4, -4]);
+                                plan.StringBytes(f.Method, Convert.FromHexString(field.Hex ?? throw Unsupported("Missing field name")));
+                                Ins(0x28, createNumberFieldFunction);
+                            } else {
+                                Ins(0x20, (int)Bits(ordinary)); Ins(0x28, createNumber0Function);
+                            }
+                            break;
                         }
                         case "tsnet.known_number_closure_environment":
                         {

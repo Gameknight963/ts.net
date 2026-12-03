@@ -78,7 +78,7 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(MakeNumber0FunctionOp)
     static llvm::StringRef getOperationName() { return "tsnet.make_number0_function"; }
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() {
-        static const llvm::StringRef names[] = {"callee", "length", "name", "ordinary", "source"}; return names;
+        static const llvm::StringRef names[] = {"callee", "field", "length", "name", "ordinary", "source"}; return names;
     }
     mlir::LogicalResult verify();
 };

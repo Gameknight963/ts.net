@@ -16,11 +16,32 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     readonly MlirCapturePlan captures = MlirCapturePlan.Create(compiler);
     readonly HashSet<int> numericCells = [];
     readonly Dictionary<int, PrivateClassArrayPlan> packedArrays = [];
+    readonly Dictionary<int, int> numberFieldMethods = [];
     readonly StringBuilder module = new();
+    void PlanNumberFieldMethods()
+    {
+        for (int id = 1; id <= compiler.node_store.count(); id++) {
+            var klass = get_node(id, compiler);
+            if (klass.kind != NodeKind.ClassValue) continue;
+            for (int child = klass.children; child != 0; child = get_node(child, compiler).next) {
+                var method = get_node(child, compiler);
+                if (method.kind != NodeKind.Property || method.constant || method.name == 0 || method.right != 0 ||
+                    method.third != 0 || method.fourth != 0) continue;
+                int entry = scalar_field_function(method.left, compiler);
+                if (entry == 0) continue;
+                var function = get_node(entry, compiler);
+                if (function.third != 0 || !Number0Adapter(function) ||
+                    function.fourth == 0 || get_node(function.fourth, compiler).constant) continue;
+                int name = SimpleNumberFieldMethod(function, compiler, requireResolveThis: true);
+                if (name != 0) numberFieldMethods.TryAdd(function.symbol, name);
+            }
+        }
+    }
     internal string Lower()
     {
         PlanConstantCaptures();
         PlanLoopConstReads();
+        PlanNumberFieldMethods();
         bool Local(int symbol) => !captures.Captured.Contains(symbol) && captures.Bindings.TryGetValue(symbol, out var binding) &&
             !binding.IsVar && !binding.IsParameter && !binding.Storage.constant;
         // The array binding itself may be const. Counter and accumulator
@@ -1492,7 +1513,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             string numeric = abi == ArgumentAbi.None ? "" : $", {ArgumentAdapterName(abi)}_callee = @{owner.FunctionName(fn)}_{ArgumentAdapterName(abi)}_adapter";
             string operation = number0 ? "tsnet.make_number0_function" : "tsnet.make_function";
             string adapter = number0 ? "_number0_adapter" : "_adapter";
-            var callable = Instruction($"\"{operation}\"({environment.Name}) {{callee = @{owner.FunctionName(fn)}{adapter}{numeric}, name = \"{owner.LiteralBytes(get_symbol(fn.symbol, C).name)}\", length = {length} : i32, source = \"{source}\", ordinary = {(fn.third != 0 ? "true" : "false")}}} : (!tsnet.value) -> !tsnet.value", "!tsnet.value");
+            string field = owner.numberFieldMethods.TryGetValue(fn.symbol, out int fieldName)
+                ? $", field = \"{owner.LiteralBytes(fieldName)}\"" : "";
+            var callable = Instruction($"\"{operation}\"({environment.Name}) {{callee = @{owner.FunctionName(fn)}{adapter}{numeric}, name = \"{owner.LiteralBytes(get_symbol(fn.symbol, C).name)}\", length = {length} : i32, source = \"{source}\", ordinary = {(fn.third != 0 ? "true" : "false")}{field}}} : (!tsnet.value) -> !tsnet.value", "!tsnet.value");
             if (fn.right != 0)
             {
                 var marker = N(fn.right);

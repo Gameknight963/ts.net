@@ -204,6 +204,16 @@ public abstract class JsNumericClassInstance : JsClassInstance
         int index = NumericFieldIndex(key);
         return index >= 0 && NumericFieldState(index) == 3 && (!IsReferenceField(index) || ReadReferenceField(index) is double);
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryReadOwnRawNumber(string key, out double number)
+    {
+        number = default;
+        if (ClassLayoutToken() == null) return false;
+        int index = NumericFieldIndex(key);
+        if (NumericFieldState(index) != 3 || IsReferenceField(index)) return false;
+        number = ReadNumericField(index);
+        return true;
+    }
     public override bool HasOwn(string key)
     {
         if (materialized) return base.HasOwn(key);

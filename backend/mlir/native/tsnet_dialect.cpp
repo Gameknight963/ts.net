@@ -117,11 +117,14 @@ mlir::LogicalResult MakeNumber0FunctionOp::verify() {
     auto callee = op->getAttrOfType<mlir::FlatSymbolRefAttr>("callee");
     auto length = op->getAttrOfType<mlir::IntegerAttr>("length");
     auto ordinary = op->getAttrOfType<mlir::IntegerAttr>("ordinary");
+    auto field = op->getAttr("field");
     if (!mlir::isa<ValueType>(op->getOperand(0).getType()) || !mlir::isa<ValueType>(op->getResult(0).getType()) ||
-        op->getAttrs().size() != 5 || !callee || !length || !length.getType().isSignlessInteger(32) || length.getInt() < 0 ||
+        op->getAttrs().size() != (field ? 6 : 5) || !callee || !length || !length.getType().isSignlessInteger(32) || length.getInt() < 0 ||
         !ordinary || !ordinary.getType().isSignlessInteger(1) ||
         !op->getAttrOfType<mlir::StringAttr>("name") || !op->getAttrOfType<mlir::StringAttr>("source"))
         return emitOpError("requires a value environment/result and callee, nonnegative i32 length, i1 ordinary, name/source strings");
+    if (field && (!mlir::isa<mlir::StringAttr>(field) || ordinary.getInt() != 0 || length.getInt() != 0))
+        return emitOpError("a field reader must be a zero-parameter nonconstructible method");
     auto function = mlir::SymbolTable::lookupNearestSymbolFrom<mlir::func::FuncOp>(op, callee);
     if (!function || function.isExternal() || function.getNumArguments() != 2 || function.getNumResults() != 1 ||
         !mlir::isa<ValueType>(function.getArgumentTypes()[0]) || !mlir::isa<ValueType>(function.getArgumentTypes()[1]) ||

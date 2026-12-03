@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 
 public delegate object MlirFunctionBody(object environment, object receiver, object arguments);
 public delegate object MlirNumber1Body(object environment, object receiver, double? value);
@@ -36,6 +37,19 @@ public static partial class Js
         : MlirCallableBase(environment, name, length, source)
     {
         internal double? Number(object receiver) => body(Environment, Receiver(receiver));
+        public override object InvokeWithReceiver(object receiver, object[] arguments) => BoxNumber(Number(receiver));
+        public override object InvokeReceiver0(object receiver) => BoxNumber(Number(receiver));
+        public override object InvokeReceiverArgument1(object receiver, object value) => InvokeReceiver0(receiver);
+        public override object InvokeArgument1(object value) => InvokeReceiver0(Undefined);
+        public override object InvokeContinuation(object value) => InvokeReceiver0(Undefined);
+        public override double? InvokeMethodNumber0(object receiver) => Number(receiver);
+    }
+    sealed class MlirNumberFieldCallable(MlirNumber0Body body, object environment, string name, int length, string source, string field)
+        : MlirCallableBase(environment, name, length, source)
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal double? Number(object receiver) => receiver is JsNumericClassInstance instance && instance.TryReadOwnRawNumber(field, out double value)
+            ? value : body(Environment, Receiver(receiver));
         public override object InvokeWithReceiver(object receiver, object[] arguments) => BoxNumber(Number(receiver));
         public override object InvokeReceiver0(object receiver) => BoxNumber(Number(receiver));
         public override object InvokeReceiverArgument1(object receiver, object value) => InvokeReceiver0(receiver);
@@ -114,6 +128,8 @@ public static partial class Js
         var function = new MlirNumber0Callable(body, environment, name, length, source);
         return ordinary ? MarkFunctionPrototype(function) : function;
     }
+    public static object MlirFunctionNumberField(MlirNumber0Body body, object environment, string name, int length, string source, string field) =>
+        new MlirNumberFieldCallable(body, environment, name, length, source, field);
     public static object MlirFunctionValueNumber2(MlirFunctionBody body, MlirValueNumber2Body numberBody, object environment, string name, int length, string source, bool ordinary)
     {
         var function = new MlirValueNumber2Callable(body, numberBody, environment, name, length, source);
@@ -125,10 +141,16 @@ public static partial class Js
         var arguments = new[] { first, BoxNumber(second) };
         return MlirCheckedNumber(isMethod ? CallMethod(target, receiver, arguments) : CallFunction(target, arguments));
     }
-    public static double? MlirInvokeNumber0(object target) => target is MlirNumber0Callable function
-        ? function.Number(Undefined) : MlirCheckedNumber(CallFunction0(target));
-    public static double? MlirInvokeMethodNumber0(object target, object receiver) => target is MlirNumber0Callable function
-        ? function.Number(SuperReceiver(receiver)) : MlirCheckedNumber(CallMethod0(target, receiver));
+    public static double? MlirInvokeNumber0(object target) => target switch {
+        MlirNumber0Callable function => function.Number(Undefined),
+        MlirNumberFieldCallable field => field.Number(Undefined),
+        _ => MlirCheckedNumber(CallFunction0(target))
+    };
+    public static double? MlirInvokeMethodNumber0(object target, object receiver) => target switch {
+        MlirNumberFieldCallable field => field.Number(SuperReceiver(receiver)),
+        MlirNumber0Callable function => function.Number(SuperReceiver(receiver)),
+        _ => MlirCheckedNumber(CallMethod0(target, receiver))
+    };
     public static object MlirArgument(object arguments, int index) => FunctionArgument((object[])arguments, index);
     public static object MlirRest(object arguments, int index) => FunctionRest((object[])arguments, index, false);
     public static object MlirRawArguments(object arguments) => JsFunctionMethod.ApplyArguments(arguments);
