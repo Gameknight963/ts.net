@@ -36,6 +36,7 @@ public static class NumberResultFunctions
     }
     internal static void Check()
     {
+        CheckIntegerWorkers();
         const string source = """
             module {
               func.func private @record(!tsnet.value,!tsnet.value,!tsnet.number) -> !tsnet.number
@@ -161,5 +162,86 @@ public static class NumberResultFunctions
             }
         }
         Console.WriteLine("PASS typed numeric callback results, cached adapters, nullable values and exact general fallbacks");
+    }
+
+    static void CheckIntegerWorkers()
+    {
+        const string source = """
+            module {
+              func.func @signed(%value: i32, %positive: i1) -> !tsnet.number {
+                cf.cond_br %positive, ^keep, ^negate
+              ^keep:
+                %left = arith.sitofp %value : i32 to f64
+                %true = arith.constant true
+                %first = "tsnet.number_pack"(%left, %true) : (f64, i1) -> !tsnet.number
+                return %first : !tsnet.number
+              ^negate:
+                %zero = arith.constant 0 : i32
+                %negative = arith.subi %zero, %value : i32
+                %right = arith.sitofp %negative : i32 to f64
+                %present = arith.constant true
+                %second = "tsnet.number_pack"(%right, %present) : (f64, i1) -> !tsnet.number
+                return %second : !tsnet.number
+              }
+              func.func @direct(%value: i32, %positive: i1) -> !tsnet.number {
+                %result = func.call @signed(%value, %positive) : (i32, i1) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+              func.func @unsigned(%value: i32) -> !tsnet.number {
+                %number = arith.uitofp %value : i32 to f64
+                %true = arith.constant true
+                %result = "tsnet.number_pack"(%number, %true) : (f64, i1) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+              func.func @optional(%value: i32, %present: i1) -> !tsnet.number {
+                %number = arith.sitofp %value : i32 to f64
+                %result = "tsnet.number_pack"(%number, %present) : (f64, i1) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+              func.func @other(%value: i32, %present: i1) -> !tsnet.number {
+                %outside = func.call @unsigned(%value) : (i32) -> !tsnet.number
+                %result = func.call @optional(%value, %present) : (i32, i1) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+            }
+            """;
+        using var session = new MlirSession();
+        const string pipeline = "builtin.module(tsnet-integer-results,canonicalize)";
+        string specialized = session.Optimize(source, pipeline);
+        Require(specialized.Contains("func.func private @signed_i32(") &&
+            specialized.Contains("call @signed_i32(") && !specialized.Contains("call @signed(") &&
+            !specialized.Contains("@unsigned_i32") && !specialized.Contains("@optional_i32") &&
+            session.Optimize(specialized, pipeline) == specialized, "Integer result workers changed ABI or failed to stabilize");
+        const string nestedScope = """
+              func.func @nested_scope() {
+                builtin.module {
+                  func.func private @signed(i32, i1) -> !tsnet.number
+                  func.func @call_nested(%value: i32, %positive: i1) -> !tsnet.number {
+                    %result = func.call @signed(%value, %positive) : (i32, i1) -> !tsnet.number
+                    return %result : !tsnet.number
+                  }
+                }
+                return
+              }
+
+            """;
+        string scoped = session.Optimize(source.Insert(source.LastIndexOf('}'), nestedScope), pipeline);
+        Require(scoped.Contains("call @signed_i32(") && scoped.Contains("call @signed("),
+            "Integer result specialization rewrote a call to a shadowed symbol");
+        var context = new AssemblyLoadContext("integer results", isCollectible: true);
+        try {
+            var program = context.LoadFromStream(new MemoryStream(session.CompileAssembly(source, "IntegerResults", pipeline: pipeline)))
+                .GetType("Program", true)!;
+            foreach (string name in new[] { "signed", "direct" }) {
+                var call = program.GetMethod(name)!.CreateDelegate<Func<int, bool, double?>>();
+                Require(call(51, true) == 51 && call(51, false) == -51 && call(int.MinValue, true) == int.MinValue,
+                    "Integer result changed sign, value or public signature");
+            }
+            var unsigned = program.GetMethod("unsigned")!.CreateDelegate<Func<int, double?>>();
+            var optional = program.GetMethod("other")!.CreateDelegate<Func<int, bool, double?>>();
+            Require(unsigned(-1) == uint.MaxValue && optional(8, false) == null && optional(8, true) == 8,
+                "Integer-result specialization changed the unsigned or missing-value ABI");
+        } finally { context.Unload(); }
+        Console.WriteLine("PASS integer results in direct calls, original signatures and numeric fallbacks");
     }
 }
