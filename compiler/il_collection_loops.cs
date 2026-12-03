@@ -46,16 +46,17 @@ internal static partial class CompilerFunctions
         return true;
     }
 
-    static bool il_collection_method_loop(int entry, int result, int counter, int bound, Compiler c, IlBackend b)
+    internal static Dictionary<int, (int Kind, int Symbol, int Node)> AnalyzeCollectionMethodLoop(int entry,
+        Compiler c, Vector<int> parents, Func<int, bool> local, Func<int, bool> primitiveName,
+        Func<int, bool> written)
     {
         Node loop = get_node(entry, c);
-        if (loop.kind != NodeKind.For || loop.left == 0 || loop.right == 0 || loop.third == 0 || loop.fourth == 0) return false;
-        int bindingEntry = il_loop_binding(entry, c), parent = b.node_parents.at(entry);
-        if (bindingEntry == 0) return false;
+        if (loop.kind != NodeKind.For || loop.left == 0 || loop.right == 0 || loop.third == 0 || loop.fourth == 0) return null;
+        int bindingEntry = il_loop_binding(entry, c), parent = parents.at(entry);
+        if (bindingEntry == 0) return null;
         Node binding = get_node(bindingEntry, c);
-        if (binding.kind != NodeKind.Variable || binding.symbol == 0 || b.capture_fields.at(binding.symbol) != 0 ||
-            b.global_fields.at(binding.symbol) != 0 || binding.left == 0 || get_node(binding.left, c).kind != NodeKind.Number ||
-            parent == 0 || get_node(parent, c).kind != NodeKind.Block) return false;
+        if (binding.kind != NodeKind.Variable || !local(binding.symbol) || binding.left == 0 || get_node(binding.left, c).kind != NodeKind.Number ||
+            parent == 0 || get_node(parent, c).kind != NodeKind.Block) return null;
         var initialized = new HashSet<int>();
         bool reached = false;
         for (int statement = get_node(parent, c).children; statement != 0; statement = get_node(statement, c).next) {
@@ -63,15 +64,11 @@ internal static partial class CompilerFunctions
             Node n = get_node(statement, c);
             if (n.kind == NodeKind.Variable && n.symbol != 0 && n.left != 0) initialized.Add(n.symbol);
         }
-        if (!reached) return false;
-        bool Local(int symbol) => symbol != 0 && b.capture_fields.at(symbol) == 0 && b.global_fields.at(symbol) == 0;
+        if (!reached) return null;
         bool PrimitiveName(int value)
         {
             Node n = get_node(value, c);
-            if (n.kind != NodeKind.Name || !Local(n.symbol)) return false;
-            int storage = b.raw_slot(n.symbol);
-            if (storage == 0) storage = b.type(get_symbol(n.symbol, c).type, c);
-            return storage is -3 or -10 or -6 or -2 or -11;
+            return n.kind == NodeKind.Name && local(n.symbol) && primitiveName(n.symbol);
         }
         var calls = new Dictionary<int, (int Kind, int Symbol, int Node)>();
         int budget = 512;
@@ -102,7 +99,7 @@ internal static partial class CompilerFunctions
             Node target = get_node(n.left, c);
             if (target.kind != NodeKind.Property || target.left == 0 || target.right != 0 || target.third != 0 || target.fourth != 0 || target.children != 0) return false;
             Node receiver = get_node(target.left, c);
-            if (receiver.kind != NodeKind.Name || !Local(receiver.symbol) || !initialized.Contains(receiver.symbol) || b.written_symbols.at(receiver.symbol) != 0) return false;
+            if (receiver.kind != NodeKind.Name || !local(receiver.symbol) || !initialized.Contains(receiver.symbol) || written(receiver.symbol)) return false;
             int kind = is_text(target.name, "set", c) ? 0 : is_text(target.name, "get", c) ? 1
                 : is_text(target.name, "has", c) ? 2 : is_text(target.name, "delete", c) ? 3 : -1;
             if (kind < 0 || kind == 0 && !discarded || kind == 1 && get_type(n.type, c).kind != TypeKind.Number ||
@@ -125,7 +122,22 @@ internal static partial class CompilerFunctions
                 if (++count > 32 || !Body(statement)) return false;
             return true;
         }
-        if (!Primitive(loop.right) || !Primitive(loop.third) || !Body(loop.fourth) || calls.Count == 0) return false;
+        return Primitive(loop.right) && Primitive(loop.third) && Body(loop.fourth) && calls.Count != 0 ? calls : null;
+    }
+
+    static bool il_collection_method_loop(int entry, int result, int counter, int bound, Compiler c, IlBackend b)
+    {
+        bool Local(int symbol) => symbol != 0 && b.capture_fields.at(symbol) == 0 && b.global_fields.at(symbol) == 0;
+        bool PrimitiveStorage(int symbol)
+        {
+            int storage = b.raw_slot(symbol);
+            if (storage == 0) storage = b.type(get_symbol(symbol, c).type, c);
+            return storage is -3 or -10 or -6 or -2 or -11;
+        }
+        var calls = AnalyzeCollectionMethodLoop(entry, c, b.node_parents, Local, PrimitiveStorage,
+            symbol => b.written_symbols.at(symbol) != 0);
+        if (calls == null) return false;
+        Node binding = get_node(il_loop_binding(entry, c), c);
 
         // Both versions must initialize the same binding. In particular, a var
         // counter can be read after the loop, whichever branch ran.

@@ -233,6 +233,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_frame_read_number_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_frame_write_number_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32, %value: !tsnet.number, %initialize: i1)");
         DeclareCollectionVisitors();
+        DeclareCollectionMethods();
         module.AppendLine("  func.func private @__tsnet_add(%left: !tsnet.value, %right: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_numeric_binary(%left: !tsnet.value, %right: !tsnet.value, %op: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_equal(%left: !tsnet.value, %right: !tsnet.value) -> i1");
@@ -504,6 +505,16 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_collection_block_length"] = new("Tsnet.Runtime", "", "Js", "MlirCollectionBlockLength"),
             ["__tsnet_collection_foreach_from"] = new("Tsnet.Runtime", "", "Js", "CollectionForEachFrom"),
             ["__tsnet_collection_number_pair"] = new("Tsnet.Runtime", "", "Js", "CallCollectionNumberPair"),
+            ["__tsnet_collection_method_guard"] = new("Tsnet.Runtime", "", "Js", "GuardCollectionNumberMethod"),
+            ["__tsnet_reserve_map_numbers"] = new("Tsnet.Runtime", "", "Js", "ReserveEmptyMapNumbers"),
+            ["__tsnet_map_set"] = new("Tsnet.Runtime", "", "Js", "CollectionSetNumbers"),
+            ["__tsnet_map_get"] = new("Tsnet.Runtime", "", "Js", "CollectionGetNumber"),
+            ["__tsnet_collection_has"] = new("Tsnet.Runtime", "", "Js", "CollectionHasNumber"),
+            ["__tsnet_collection_delete"] = new("Tsnet.Runtime", "", "Js", "CollectionDeleteNumber"),
+            ["__tsnet_map_set_raw"] = new("Tsnet.Runtime", "", "Js", "CollectionSetRawNumbers"),
+            ["__tsnet_map_get_raw"] = new("Tsnet.Runtime", "", "Js", "CollectionGetNumberKey"),
+            ["__tsnet_collection_has_raw"] = new("Tsnet.Runtime", "", "Js", "CollectionHasNumberKey"),
+            ["__tsnet_collection_delete_raw"] = new("Tsnet.Runtime", "", "Js", "CollectionDeleteNumberKey"),
             ["__tsnet_add"] = new("Tsnet.Runtime", "", "Js", "Add"),
             ["__tsnet_numeric_binary"] = new("Tsnet.Runtime", "", "Js", "NumericBinary"),
             ["__tsnet_equal"] = new("Tsnet.Runtime", "", "Js", "Equal"),
@@ -2276,6 +2287,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (collectionMethodCalls.TryGetValue(id, out var collectionMethod))
+                        return CollectionMethodCall(n, collectionMethod.Kind, collectionMethod.Receiver);
                     var target = N(n.left);
                     if (target.kind == NodeKind.BuiltinNamespace && owner.Op(target) is "__usingStack" or "__usingAdd" or "__usingAddAsync" or "__usingError" or "__usingDispose" or "__usingDisposeAsync")
                     {
@@ -2573,7 +2586,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.For: case NodeKind.While: case NodeKind.Do:
                 {
-                    if (TryScalarFunctionLoop(id, n)) break;
+                    if (TryScalarFunctionLoop(id, n) || TryCollectionMethodLoop(id, n)) break;
                     var outerEnvironment = (environment, environmentSlot);
                     bool capturedLoop = n.kind == NodeKind.For && EnterScope(id);
                     if (n.kind == NodeKind.For) Statement(n.left);
