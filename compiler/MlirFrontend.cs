@@ -228,6 +228,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_function_number1(%target: !tsnet.value, %argument: !tsnet.number) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_method_number1(%target: !tsnet.value, %receiver: !tsnet.value, %argument: !tsnet.number) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_method_number_result1(%target: !tsnet.value, %receiver: !tsnet.value, %argument: !tsnet.number) -> !tsnet.number");
+        module.AppendLine("  func.func private @__tsnet_method_argument_number(%target: !tsnet.value, %receiver: !tsnet.value, %argument: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_construct0(%target: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_argument(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_class_string_argument(!tsnet.value) -> i1");
@@ -528,6 +529,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_function_number1"] = new("Tsnet.Runtime", "", "Js", "MlirCallFunctionNumber1"),
             ["__tsnet_method_number1"] = new("Tsnet.Runtime", "", "Js", "MlirCallMethodNumber1"),
             ["__tsnet_method_number_result1"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeMethodNumber1"),
+            ["__tsnet_method_argument_number"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeMethodArgumentNumber"),
             ["__tsnet_construct0"] = new("Tsnet.Runtime", "", "Js", "Construct0"),
             ["__tsnet_construct_argument"] = new("Tsnet.Runtime", "", "Js", "ConstructArgument"),
             ["__tsnet_class_string_argument"] = new("Tsnet.Runtime", "", "Js", "MlirClassStringArgument"),
@@ -1031,6 +1033,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         : Call("__tsnet_function_number1", "!tsnet.value", target, Pack(argument));
                 }
                 var value = Convert(argument, "!tsnet.value", N(arguments));
+                if (numberResult && receiver is {} numberReceiver)
+                    return Unpack(Call("__tsnet_method_argument_number", "!tsnet.number", target, numberReceiver, value));
                 return receiver is {} singleReceiver ? Call("__tsnet_call_argument", "!tsnet.value", target, singleReceiver, value)
                     : Call("__tsnet_function1", "!tsnet.value", target, value);
             }

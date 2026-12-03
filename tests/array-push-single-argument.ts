@@ -50,3 +50,18 @@ for (const receiver of [null, undefined, "abc", { length: 9007199254740991 }]) {
 }
 // Other methods on ArrayMethod retain their existing single-argument behavior.
 console.log("other", [1, 2, 3].slice(1).join(","), [1, 2, 3].indexOf(2), [1, 2, 3].includes(2));
+
+const numericResult: { value: number }[] = [];
+let typedReads = 0;
+function changePush(): { value: number } {
+    typedReads++;
+    numericResult.push = function(value: { value: number }): number { return value.value + 200; };
+    return item;
+}
+const originalLength: number = numericResult.push(changePush());
+const customResult: number = numericResult.push(item);
+console.log("typed result", originalLength, customResult, typedReads, numericResult[0] === item, numericResult.length);
+
+const typedProxy: { value: number }[] = proxy;
+const proxyLength: number = typedProxy.push(item);
+console.log("typed proxy length", proxyLength, backing[1] === item);

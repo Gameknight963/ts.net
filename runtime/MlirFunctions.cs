@@ -169,6 +169,11 @@ public static partial class Js
         MlirNumericCaptureCallable function => function.Number(value),
         _ => MlirCheckedNumber(MlirCallMethodNumber1(target, receiver, value))
     };
+    public static double? MlirInvokeMethodArgumentNumber(object target, object receiver, object value) =>
+        ReferenceEquals(target, ArrayMethods.Push)
+            ? ArrayPushOne(SuperReceiver(receiver), value)
+            : MlirCheckedNumber(CallMethodArgument(target, receiver, value));
+
     public static object MlirFunctionValue1(MlirFunctionBody body, MlirFunctionBody valueBody, object environment, string name, int length, string source, bool ordinary)
     {
         var function = new MlirValue1Callable(body, valueBody, environment, name, length, source);
