@@ -1704,17 +1704,18 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         stableCaptureValues.Add(symbol, Call("__tsnet_frame_read_slot", "!tsnet.value", Environment(),
                             Integer(symbol), Integer(owner.captures.CellSlots[symbol])));
                 if (owner.loopConstReads.TryGetValue(fn.symbol, out var reads)) {
-                    bool probeForwarded = reads.Any(owner.valueNumberClosureTargets.ContainsKey);
+                    bool probeForwarded = reads.Any(owner.forwardedClosureTargets.ContainsKey);
                     foreach (int symbol in reads) {
                         var cached = Call("__tsnet_frame_cache_const", "!tsnet.value", Environment(),
                             Integer(symbol), Integer(owner.captures.CellSlots[symbol]));
                         cachedConsts.Add(symbol, cached);
-                        if (probeForwarded && !owner.valueNumberClosureTargets.ContainsKey(symbol))
+                        if (probeForwarded && !owner.forwardedClosureTargets.ContainsKey(symbol))
                             forwardedConstMisses.Add(symbol, Call("__tsnet_const_cache_miss", "i1", cached));
                         bool numberOnly = owner.numericClosureTargets.TryGetValue(symbol, out var closure);
-                        if (numberOnly || owner.valueNumberClosureTargets.TryGetValue(symbol, out closure)) {
-                            string adapter = owner.FunctionName(closure) + (numberOnly ? "_number1_adapter" : "_value_number2_adapter");
-                            var captured = Instruction($"\"tsnet.known_number_closure_environment\"({cached.Name}) " +
+                        if (numberOnly || owner.forwardedClosureTargets.TryGetValue(symbol, out closure)) {
+                            string adapter = owner.FunctionName(closure) + "_" +
+                                ArgumentAdapterName(owner.ArgumentAdapter(closure)) + "_adapter";
+                            var captured = Instruction($"\"tsnet.known_closure_environment\"({cached.Name}) " +
                                 $"{{adapter = @{adapter}}} : (!tsnet.value) -> !tsnet.value", "!tsnet.value");
                             knownClosures.Add(symbol, (captured, Call("__tsnet_nullish", "i1", captured)));
                         }

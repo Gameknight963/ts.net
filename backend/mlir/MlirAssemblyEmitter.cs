@@ -650,18 +650,24 @@ internal static partial class MlirAssemblyEmitter
                             }
                             break;
                         }
-                        case "tsnet.known_number_closure_environment":
+                        case "tsnet.known_closure_environment":
                         {
                             Arity(1, 1); Expect(op.Operands[0], new(Kind.Value)); Expect(op.Results[0].Id, new(Kind.Value));
                             var symbol = Take("adapter");
                             if (symbol.Kind != "symbol" || !byName.TryGetValue(Text(symbol.Hex), out var adapter) ||
                                 adapter.Source.Blocks.IsEmpty || adapter.Inputs.Length is not (3 or 4) ||
-                                adapter.Inputs[^1].Kind != Kind.Number || adapter.Inputs.Take(adapter.Inputs.Length - 1).Any(type => type.Kind != Kind.Value) ||
-                                adapter.Output != new Storage(Kind.Number)) throw Unsupported("Invalid known numeric closure adapter");
-                            string argumentKind = adapter.Inputs.Length == 4 ? "value_number2" : "number_to_number";
+                                adapter.Inputs.Take(adapter.Inputs.Length - 1).Any(type => type.Kind != Kind.Value))
+                                throw Unsupported("Invalid known closure adapter");
+                            string argumentKind = (adapter.Inputs.Length, adapter.Inputs[^1].Kind, adapter.Output.Kind) switch {
+                                (3, Kind.Value, Kind.Value) => "value1",
+                                (3, Kind.Number, Kind.Number) => "number_to_number",
+                                (4, Kind.Number, Kind.Number) => "value_number2",
+                                _ => throw Unsupported("Invalid known closure adapter signature")
+                            };
                             Load(op.Operands[0]);
                             LoadArgumentAdapter(argumentKind, adapter.Method);
-                            Ins(0x28, plan.Method(6, jsRuntime, "MlirKnownNumberClosureEnvironment", -5,
+                            string probe = argumentKind == "value1" ? "MlirKnownValueClosureEnvironment" : "MlirKnownNumberClosureEnvironment";
+                            Ins(0x28, plan.Method(6, jsRuntime, probe, -5,
                                 [-5, ArgumentFactory(argumentKind).Type]));
                             break;
                         }

@@ -57,7 +57,22 @@ public static class NumberResultFunctions
                 return %f : !tsnet.value
               }
               func.func @probe(%f: !tsnet.value) -> !tsnet.value {
-                %e = "tsnet.known_number_closure_environment"(%f) {adapter = @typed} : (!tsnet.value) -> !tsnet.value
+                %e = "tsnet.known_closure_environment"(%f) {adapter = @typed} : (!tsnet.value) -> !tsnet.value
+                return %e : !tsnet.value
+              }
+              func.func private @value_typed(%e: !tsnet.value,%r: !tsnet.value,%v: !tsnet.value) -> !tsnet.value {
+                return %v : !tsnet.value
+              }
+              func.func @create_value(%e: !tsnet.value) -> !tsnet.value {
+                %f = "tsnet.make_function"(%e) {callee = @general, value1_callee = @value_typed, name = "value", length = 1 : i32, source = "", ordinary = false} : (!tsnet.value) -> !tsnet.value
+                return %f : !tsnet.value
+              }
+              func.func @probe_value(%f: !tsnet.value) -> !tsnet.value {
+                %e = "tsnet.known_closure_environment"(%f) {adapter = @value_typed} : (!tsnet.value) -> !tsnet.value
+                return %e : !tsnet.value
+              }
+              func.func @probe_general(%f: !tsnet.value) -> !tsnet.value {
+                %e = "tsnet.known_closure_environment"(%f) {adapter = @general} : (!tsnet.value) -> !tsnet.value
                 return %e : !tsnet.value
               }
             }
@@ -81,6 +96,15 @@ public static class NumberResultFunctions
                     "Adapter guard reused the environment of another closure");
                 Require(probe(Js.MlirFunctionNumberToNumber(General, Record, environment, "different", 1, "", false)) == null,
                     "Adapter guard accepted a different delegate with the same signature");
+                var createValue = type.GetMethod("create_value")!.CreateDelegate<Func<object, object>>();
+                var probeValue = type.GetMethod("probe_value")!.CreateDelegate<Func<object, object>>();
+                var probeGeneral = type.GetMethod("probe_general")!.CreateDelegate<Func<object, object>>();
+                var valueFunction = (JsFunction)createValue(environment);
+                Require(ReferenceEquals(probeValue(valueFunction), environment) &&
+                    ReferenceEquals(probeValue(createValue(otherEnvironment)), otherEnvironment) &&
+                    probeGeneral(valueFunction) == null && probe(valueFunction) == null && probeValue(function) == null,
+                    "Value adapter guard accepted a different delegate or returned the wrong environment");
+                Require(ReferenceEquals(valueFunction.InvokeArgument1(receiver), receiver), "Value adapter lost argument identity");
                 Require(!ReferenceEquals(function, other) && !ReferenceEquals(function.Get("prototype"), other.Get("prototype")), "Function/prototype identity shared");
                 var delegates = new List<FieldInfo>();
                 for (var t = function.GetType(); t != null; t = t.BaseType)
@@ -131,8 +155,10 @@ public static class NumberResultFunctions
         foreach (string callee in new[] { "@missing", "@record", "@general", "@wrong", "7 : i32" }) {
             try { session.OptimizeSnapshot(source.Replace("number1_callee = @typed", "number1_callee = " + callee)); throw new Exception("Invalid numeric result adapter accepted"); }
             catch (MlirException) { }
-            try { session.OptimizeSnapshot(source.Replace("adapter = @typed", "adapter = " + callee)); throw new Exception("Invalid known closure adapter accepted"); }
-            catch (MlirException) { }
+            if (callee != "@general") {
+                try { session.OptimizeSnapshot(source.Replace("adapter = @typed", "adapter = " + callee)); throw new Exception("Invalid known closure adapter accepted"); }
+                catch (MlirException) { }
+            }
         }
         Console.WriteLine("PASS typed numeric callback results, cached adapters, nullable values and exact general fallbacks");
     }

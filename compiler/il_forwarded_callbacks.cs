@@ -2,7 +2,7 @@ namespace Tsnet.Compiler;
 
 using static Tsnet.Compiler.CompilerFunctions;
 
-internal sealed record ForwardedCallback(int CallbackIndex, List<int> Parameters, List<int> Arguments, List<int> Forwarded);
+internal sealed record ForwardedCallback(int CallbackIndex, List<int> Parameters, List<int> Arguments, List<int> Forwarded, int Result);
 
 internal static partial class CompilerFunctions
 {
@@ -11,8 +11,7 @@ internal static partial class CompilerFunctions
 
     internal static ForwardedCallback AnalyzeForwardedCallback(Node call, Node helper, Compiler c)
     {
-        if (helper.fourth != 0 || helper.right != 0 || helper.internal_continuation || helper.left == 0 ||
-            get_type(helper.type, c).kind != TypeKind.Number) return null;
+        if (helper.fourth != 0 || helper.right != 0 || helper.internal_continuation || helper.left == 0) return null;
         Node statement = get_node(helper.left, c);
         if (statement.kind == NodeKind.Block)
         {
@@ -23,7 +22,7 @@ internal static partial class CompilerFunctions
         if (statement.kind != NodeKind.Return || statement.left == 0) return null;
         Node forwarded = get_node(statement.left, c);
         if (forwarded.kind != NodeKind.Call || forwarded.left == 0 || forwarded.right != 0 ||
-            forwarded.third != 0 || forwarded.fourth != 0 || get_type(forwarded.type, c).kind != TypeKind.Number) return null;
+            forwarded.third != 0 || forwarded.fourth != 0) return null;
         Node target = get_node(forwarded.left, c);
         if (target.kind != NodeKind.Name) return null;
         List<int> parameters = [], arguments = [];
@@ -45,7 +44,7 @@ internal static partial class CompilerFunctions
             if (index < 0) return null;
             forwardedArguments.Add(index);
         }
-        return new(callbackIndex, parameters, arguments, forwardedArguments);
+        return new(callbackIndex, parameters, arguments, forwardedArguments, statement.left);
     }
 
     // A forwarding helper does not inspect its callback. Once both bindings are
@@ -54,8 +53,10 @@ internal static partial class CompilerFunctions
     {
         Node call = get_node(entry, c), helper = get_node(get_symbol(symbol, c).function, c);
         if (b.function_contexts.at(symbol) != 0 || b.written_symbols.at(symbol) != 0 ||
-            AnalyzeForwardedCallback(call, helper, c) is not { } proof) return false;
-        var (callbackIndex, parameters, arguments, forwarded) = proof;
+            get_type(helper.type, c).kind != TypeKind.Number ||
+            AnalyzeForwardedCallback(call, helper, c) is not { } proof ||
+            get_type(get_node(proof.Result, c).type, c).kind != TypeKind.Number) return false;
+        var (callbackIndex, parameters, arguments, forwarded, _) = proof;
         Node reference = get_node(arguments[callbackIndex], c);
         if (reference.symbol != 0 && b.written_symbols.at(reference.symbol) != 0) return false;
         int callback = il_direct_function(arguments[callbackIndex], c, b);

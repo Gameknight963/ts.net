@@ -6,7 +6,7 @@ internal sealed partial class MlirFrontend
 {
     readonly Dictionary<int, HashSet<int>> loopConstReads = [];
     readonly Dictionary<int, Node> numericClosureTargets = [];
-    readonly Dictionary<int, Node> valueNumberClosureTargets = [];
+    readonly Dictionary<int, Node> forwardedClosureTargets = [];
 
     void PlanLoopConstReads()
     {
@@ -52,9 +52,11 @@ internal sealed partial class MlirFrontend
             var call = get_node(binding.left, compiler);
             if (call.kind == NodeKind.FunctionValue && call.left != 0) {
                 var direct = get_node(call.left, compiler);
-                if (direct.symbol == call.symbol && direct.fourth == 0 && direct.third == 0 &&
-                    ArgumentAdapter(direct) == ArgumentAbi.ValueNumber2)
-                    valueNumberClosureTargets.Add(symbol, direct);
+                if (direct.symbol != call.symbol || direct.fourth != 0 || direct.third != 0) continue;
+                var adapter = ArgumentAdapter(direct);
+                if (adapter == ArgumentAbi.ValueNumber2 ||
+                    adapter == ArgumentAbi.Value1 && AbiType(direct) == "!tsnet.value")
+                    forwardedClosureTargets.Add(symbol, direct);
                 continue;
             }
             if (call.kind != NodeKind.Call || call.left == 0) continue;

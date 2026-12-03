@@ -30,6 +30,8 @@ public static partial class Js
     sealed class MlirValue1Callable(MlirFunctionBody body, MlirFunctionBody valueBody, object environment, string name, int length, string source)
         : MlirCallable(body, environment, name, length, source)
     {
+        internal object EnvironmentIfAdapterMatches(MlirFunctionBody expected) =>
+            ReferenceEquals(valueBody, expected) ? Environment : null;
         public override object InvokeReceiverArgument1(object receiver, object value) => valueBody(Environment, Receiver(receiver), value);
     }
     // This shape has no observable arguments. General calls still evaluate
@@ -160,6 +162,8 @@ public static partial class Js
         target is MlirNumberToNumberCallable actual ? actual.EnvironmentIfAdapterMatches(expected) : null;
     public static object MlirKnownNumberClosureEnvironment(object target, MlirValueNumber2Body expected) =>
         target is MlirValueNumber2Callable actual ? actual.EnvironmentIfAdapterMatches(expected) : null;
+    public static object MlirKnownValueClosureEnvironment(object target, MlirFunctionBody expected) =>
+        target is MlirValue1Callable actual ? actual.EnvironmentIfAdapterMatches(expected) : null;
     public static double? MlirInvokeMethodNumber1(object target, object receiver, double? value) => target switch {
         MlirNumberToNumberCallable function => function.Number(SuperReceiver(receiver), value),
         MlirNumericCaptureCallable function => function.Number(value),

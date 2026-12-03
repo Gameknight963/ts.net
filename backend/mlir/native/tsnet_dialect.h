@@ -93,14 +93,14 @@ public:
     }
     mlir::LogicalResult verify();
 };
-// Probe the private numeric wrapper against a specific static adapter.
+// Probe a private callable wrapper against a specific static adapter.
 // The result is its environment or a null miss marker.
-class KnownNumberClosureEnvironmentOp : public mlir::Op<KnownNumberClosureEnvironmentOp, mlir::OpTrait::OneOperand,
+class KnownClosureEnvironmentOp : public mlir::Op<KnownClosureEnvironmentOp, mlir::OpTrait::OneOperand,
     mlir::OpTrait::OneResult, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors> {
 public:
     using Op::Op;
-    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(KnownNumberClosureEnvironmentOp)
-    static llvm::StringRef getOperationName() { return "tsnet.known_number_closure_environment"; }
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(KnownClosureEnvironmentOp)
+    static llvm::StringRef getOperationName() { return "tsnet.known_closure_environment"; }
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() {
         static const llvm::StringRef names[] = {"adapter"}; return names;
     }

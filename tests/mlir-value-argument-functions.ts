@@ -43,3 +43,32 @@ async function suspended(value: any): Promise<any> {await Promise.resolve(); ret
 suspended('async').then(value => console.log('async', value));
 function* generator(value: any): Generator<any> {yield value;}
 console.log(generator('generator').next().value);
+
+function forwardValue(callback: (value: any) => any, value: any, unused: any): any {
+    return callback(value);
+}
+const fixedValueCallback = (value: any): any => value;
+let valueEffects = '';
+function markValue(tag: string, value: any): any {valueEffects += tag; return value;}
+function forwardValues(values: any[]): number {
+    let matched = 0;
+    for (let i = 0; i < values.length; i++) {
+        const value = values[i];
+        const passed = forwardValue(fixedValueCallback, markValue('v', value), markValue('u', i));
+        if (Object.is(passed, value)) matched++;
+    }
+    return matched;
+}
+console.log('forwarded values', forwardValues([{}, undefined, null, -0, NaN]), valueEffects);
+let attemptedValueRead = 0;
+function earlyValueForwarding(): any {
+    let result: any;
+    for (let i = 0; i < 1; i++)
+        result = forwardValue(laterValueCallback, attemptedValueRead++, 0);
+    return result;
+}
+try {earlyValueForwarding();} catch (error) {
+    console.log('forwarded value tdz', error instanceof ReferenceError, attemptedValueRead);
+}
+const laterValueCallback = (value: any): any => value;
+console.log('forwarded value initialized', earlyValueForwarding(), attemptedValueRead);

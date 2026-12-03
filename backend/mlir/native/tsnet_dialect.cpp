@@ -14,7 +14,7 @@ namespace {
 struct Inliner : mlir::DialectInlinerInterface {
     using DialectInlinerInterface::DialectInlinerInterface;
     bool isLegalToInline(mlir::Operation *op, mlir::Region *, bool, mlir::IRMapping &) const override {
-        return mlir::isa<MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownNumberClosureEnvironmentOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
+        return mlir::isa<MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
             NumberPackOp, NumberPayloadOp, NumberDefinedOp,
             BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>(op);
     }
@@ -25,7 +25,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     // Promotion creates ub.poison even when the input has no UB operations.
     context->getOrLoadDialect<mlir::ub::UBDialect>();
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType>();
-    addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownNumberClosureEnvironmentOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
+    addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
         NumberPackOp, NumberPayloadOp, NumberDefinedOp,
         BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>();
     addInterfaces<Inliner>();
@@ -144,7 +144,7 @@ mlir::LogicalResult MakeNumber0FunctionOp::verify() {
         return emitOpError("requires a defined adapter with value environment/receiver and one number result");
     return mlir::success();
 }
-mlir::LogicalResult KnownNumberClosureEnvironmentOp::verify() {
+mlir::LogicalResult KnownClosureEnvironmentOp::verify() {
     auto *op = getOperation();
     auto adapter = op->getAttrOfType<mlir::FlatSymbolRefAttr>("adapter");
     if (!adapter || op->getAttrs().size() != 1 || !mlir::isa<ValueType>(op->getOperand(0).getType()) ||
@@ -153,10 +153,14 @@ mlir::LogicalResult KnownNumberClosureEnvironmentOp::verify() {
     auto function = mlir::SymbolTable::lookupNearestSymbolFrom<mlir::func::FuncOp>(op, adapter);
     if (!function || function.isExternal() || (function.getNumArguments() != 3 && function.getNumArguments() != 4) || function.getNumResults() != 1 ||
         !mlir::isa<ValueType>(function.getArgumentTypes()[0]) || !mlir::isa<ValueType>(function.getArgumentTypes()[1]) ||
-        (function.getNumArguments() == 4 && !mlir::isa<ValueType>(function.getArgumentTypes()[2])) ||
-        !mlir::isa<NumberType>(function.getArgumentTypes().back()) || !mlir::isa<NumberType>(function.getResultTypes()[0]))
-        return emitOpError("requires a defined numeric adapter with an optional leading value argument");
-    return mlir::success();
+        (function.getNumArguments() == 4 && !mlir::isa<ValueType>(function.getArgumentTypes()[2])))
+        return emitOpError("requires a defined adapter with a value environment and receiver");
+    auto argumentType = function.getArgumentTypes().back();
+    auto resultType = function.getResultTypes()[0];
+    if ((mlir::isa<NumberType>(argumentType) && mlir::isa<NumberType>(resultType)) ||
+        (function.getNumArguments() == 3 && mlir::isa<ValueType>(argumentType) && mlir::isa<ValueType>(resultType)))
+        return mlir::success();
+    return emitOpError("requires a supported closure adapter signature");
 }
 mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     llvm::StringRef tag;
