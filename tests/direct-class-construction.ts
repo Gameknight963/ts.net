@@ -35,3 +35,29 @@ function before(count:number):Entry[]{const values:Late[]=[];for(let i=0;i<count
 console.log("empty before",before(0).length);try{before(1);}catch(error){console.log("tdz",(error as Error).name);}
 class Late {value=0;constructor(value:number){this.value=value;}}
 console.log((before(1)[0] as any).value);
+
+class ScalarEntry {
+    value = 0;
+    label = 'entry';
+    active = true;
+    constructor(value: number) {this.value = value;}
+}
+let scalarArgumentCalls = 0;
+function scalarArgument(value: number): number {scalarArgumentCalls++; return value;}
+const scalarA = new ScalarEntry(scalarArgument(-0));
+const scalarB = new ScalarEntry(scalarArgument(2));
+const scalarMissing = new ScalarEntry(scalarArgument(undefined as unknown as number));
+console.log('scalar instances', scalarA !== scalarB, Object.is(scalarA.value, -0), scalarB.value,
+    scalarMissing.value === undefined, Object.hasOwn(scalarMissing, 'value'), scalarArgumentCalls);
+console.log('scalar layout', Object.keys(scalarB).join(','), Object.getPrototypeOf(scalarB) === ScalarEntry.prototype,
+    scalarB.constructor === ScalarEntry, scalarB instanceof ScalarEntry);
+Object.defineProperty(ScalarEntry.prototype, 'value', {set() {throw new Error('inherited setter');}});
+console.log('own field', new ScalarEntry(scalarArgument(3)).value, scalarArgumentCalls);
+class ScalarText {
+    text = '';
+    constructor(text: string) {this.text = text;}
+}
+console.log('string scalar', new ScalarText('typed').text, new ScalarText(null as unknown as string).text === null);
+class ScalarDerived extends ScalarEntry {}
+const redirected = Reflect.construct(ScalarEntry, [4], ScalarDerived);
+console.log('redirected constructor', redirected.value, redirected instanceof ScalarDerived);

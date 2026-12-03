@@ -42,6 +42,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         PlanConstantCaptures();
         PlanLoopConstReads();
         PlanNumberFieldMethods();
+        PlanDirectClassConstruction();
         bool Local(int symbol) => !captures.Captured.Contains(symbol) && captures.Bindings.TryGetValue(symbol, out var binding) &&
             !binding.IsVar && !binding.IsParameter && !binding.Storage.constant;
         // The array binding itself may be const. Counter and accumulator
@@ -210,6 +211,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_method_number_result1(%target: !tsnet.value, %receiver: !tsnet.value, %argument: !tsnet.number) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_construct0(%target: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_argument(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_class_string_argument(!tsnet.value) -> i1");
+        module.AppendLine("  func.func private @__tsnet_construct_scalar_fields(!tsnet.value, i32, i32, f64, f64, f64, f64, !tsnet.value, !tsnet.value, !tsnet.value, !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_number1(%target: !tsnet.value, %argument: !tsnet.number) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_numeric_array0(%target: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_construct_numeric_array1(%target: !tsnet.value, %argument: !tsnet.number) -> !tsnet.value");
@@ -488,6 +491,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_method_number_result1"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeMethodNumber1"),
             ["__tsnet_construct0"] = new("Tsnet.Runtime", "", "Js", "Construct0"),
             ["__tsnet_construct_argument"] = new("Tsnet.Runtime", "", "Js", "ConstructArgument"),
+            ["__tsnet_class_string_argument"] = new("Tsnet.Runtime", "", "Js", "MlirClassStringArgument"),
+            ["__tsnet_construct_scalar_fields"] = new("Tsnet.Runtime", "", "Js", "MlirConstructScalarFields"),
             ["__tsnet_construct_number1"] = new("Tsnet.Runtime", "", "Js", "ConstructNumberArgument"),
             ["__tsnet_construct_numeric_array0"] = new("Tsnet.Runtime", "", "Js", "MlirConstructNumericArray0"),
             ["__tsnet_construct_numeric_array1"] = new("Tsnet.Runtime", "", "Js", "MlirConstructNumericArray1"),
@@ -2261,6 +2266,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Construct:
                 {
                     var target = Convert(Expression(n.left), "!tsnet.value", n);
+                    if (owner.directClassFields.TryGetValue(id, out var construction))
+                        return ProducerResult(ConstructDirectClass(construction, target, n.children, n), n);
                     var type = get_type(n.type, C);
                     bool numericArray = type.kind == TypeKind.Array && type.element != 0 && get_type(type.element, C).kind == TypeKind.Number;
                     return ProducerResult(RuntimeConstruct(target, n.children, numericArray), n);

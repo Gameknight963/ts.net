@@ -2,9 +2,6 @@ using System;
 
 public abstract partial class JsNumericClassInstance
 {
-    // Opt in only for layouts whose reference slots accept all strings.
-    protected virtual bool SupportsDirectStringFieldWrite() => false;
-
     internal static double? SumStringLengths(object source, string key, double initial)
     {
         if (source is not JsArray array || array.ClassElementStorage() is not { } buffer) return null;
@@ -29,7 +26,7 @@ public abstract partial class JsNumericClassInstance
         int count = (int)array.Length();
         if (count == 0) return true;
         if (buffer[0] is not JsNumericClassInstance first || first.ClassLayoutToken() is not { } layout ||
-            !first.SupportsDirectStringFieldWrite()) return false;
+            first.DirectScalarLayout() == 0) return false;
         Type type = first.GetType();
         int field = first.NumericFieldIndex(key);
         if ((uint)field >= 32 || !first.IsReferenceField(field) || first.NumericFieldState(field) != 3) return false;

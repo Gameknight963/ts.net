@@ -32,6 +32,8 @@ public abstract partial class JsNumericClassInstance : JsClassInstance
     protected abstract void CopyNumericFields();
     // Object accessors also serve non-numeric fields backed by CLR value types.
     protected virtual bool IsReferenceField(int index) => false;
+    // Generated layouts can opt in when reference slots accept any nonnumeric value.
+    protected virtual int DirectScalarLayout() => 0;
     protected virtual object ReadReferenceField(int index) => throw new InvalidOperationException("Reference field reader is missing");
     protected virtual void WriteReferenceField(int index, object value) => throw new InvalidOperationException("Reference field writer is missing");
     protected virtual bool TryWriteReferenceField(int index, object value)

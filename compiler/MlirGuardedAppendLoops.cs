@@ -68,6 +68,15 @@ internal sealed partial class MlirFrontend
                     var fn = N(value.left);
                     return fn.right == 0 && fn.third == 0 && fn.fourth == 0 && !fn.internal_continuation;
                 }
+                // The shared constructor proof excludes effects in both the
+                // positional initializer and the ordinary constructor fallback.
+                if (owner.directClassFields.TryGetValue(id, out var construction))
+                    return construction.ParameterKind == TypeKind.Void ||
+                        construction.ParameterKind == TypeKind.Number && PureNumber(value.children);
+                return PureNumber(id);
+            }
+            bool PureNumber(int id)
+            {
                 int budget = 64;
                 return scalar_numeric_expression(id, leaf => N(leaf).kind == NodeKind.Name && N(leaf).symbol == counter, C, ref budget);
             }

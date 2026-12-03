@@ -64,3 +64,38 @@ console.log('callback push getter', appendCallbacks(0, callbackGetter).length,
  appendCallbacks(3, callbackGetter).map(fn => fn()).join(','), appendReads);
 try { appendCallbacks(1, array => { Object.defineProperty(array, 'length', {writable:false}); }); }
 catch { console.log('callback readonly'); }
+
+class AppendItem {
+ value = 0;
+ constructor(value: number) { this.value = value; }
+}
+function appendItems(count: number, prepare: (array: AppendItem[]) => void): AppendItem[] {
+ const items: AppendItem[] = [];
+ prepare(items);
+ for (let i = 0; i < count; i++) items.push(new AppendItem(i * 2));
+ return items;
+}
+const appended = appendItems(2.5, () => {});
+console.log('class append', appended.map(item => item.value).join(','), appended[0] !== appended[1]);
+let itemReads = 0;
+const itemPushGetter = (array: AppendItem[]) => Object.defineProperty(array, 'push', {
+ get() { itemReads++; return originalPush; }
+});
+console.log('class append getter', appendItems(0, itemPushGetter).length, appendItems(3, itemPushGetter).length, itemReads);
+class EffectfulAppendItem {
+ value = 0;
+ constructor(value: number) {
+  this.value = value;
+  if (value === 0) Array.prototype.push = function(this: any[], ...args: any[]): number {
+   intercepted = args[0];
+   return originalPush.apply(this, args);
+  };
+ }
+}
+function appendEffectful(): EffectfulAppendItem[] {
+ const items: EffectfulAppendItem[] = [];
+ for (let i = 0; i < 2; i++) items.push(new EffectfulAppendItem(i));
+ return items;
+}
+try { console.log('effectful append', appendEffectful().length, intercepted.value); }
+finally { Array.prototype.push = originalPush; }
