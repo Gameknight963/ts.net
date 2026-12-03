@@ -48,3 +48,19 @@ try {
  Object.defineProperty(Object.prototype,'push',{get(){inheritedReads++;return originalPush;},configurable:true});
  console.log('inherited push getter',configured(3,()=>{}),inheritedReads);
 }finally{delete (Object.prototype as any).push;Object.defineProperty(prototype,'push',{value:originalPush,writable:true,configurable:true});}
+
+function appendCallbacks(count: number, prepare: (array: (() => number)[]) => void): (() => number)[] {
+ const result: (() => number)[] = [];
+ prepare(result);
+ for (let i = 0; i < count; i++) result.push(() => i);
+ return result;
+}
+console.log('callback append', appendCallbacks(2.5, () => {}).map(fn => fn()).join(','),
+ appendCallbacks(NaN, () => {}).length, appendCallbacks(undefined as any, () => {}).length);
+console.log('nonempty callback append', appendCallbacks(2, array => { array.push(() => 8); }).map(fn => fn()).join(','));
+let appendReads = 0;
+const callbackGetter = (array: (() => number)[]) => Object.defineProperty(array, 'push', {get() { appendReads++; return originalPush; }});
+console.log('callback push getter', appendCallbacks(0, callbackGetter).length,
+ appendCallbacks(3, callbackGetter).map(fn => fn()).join(','), appendReads);
+try { appendCallbacks(1, array => { Object.defineProperty(array, 'length', {writable:false}); }); }
+catch { console.log('callback readonly'); }

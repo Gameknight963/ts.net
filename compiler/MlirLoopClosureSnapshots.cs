@@ -5,6 +5,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal readonly Dictionary<int, int> LoopClosureSnapshots = [];
+    internal readonly Dictionary<int, int> SnapshotLoopCounters = [];
 
     HashSet<int> PlanLoopClosureSnapshots(Compiler compiler)
     {
@@ -95,6 +96,7 @@ internal sealed partial class MlirCapturePlan
                 symbol => Bindings.TryGetValue(symbol, out var binding) && get_type(binding.Storage.type, compiler).kind == TypeKind.Number,
                 writes.ContainsKey, allowLength: false, knownClosureRead: allowed.Contains);
             if (counter == 0 || Declarations.Values.Count(binding => binding.Storage.symbol == counter) != 1) continue;
+            SnapshotLoopCounters.Add(loop, counter);
             foreach (var closure in closures) {
                 if (closure.Reads.Any(id => N(id).symbol != counter)) continue;
                 LoopClosureSnapshots.Add(closure.Function, closure.Expression);

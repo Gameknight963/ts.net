@@ -194,6 +194,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_log_packed_arguments(%arguments: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_function0(%target: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_fixed_number_function(!tsnet.number, !tsnet.string, !tsnet.string) -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_guard_array_append(!tsnet.value, f64) -> i1");
+        module.AppendLine("  func.func private @__tsnet_array_append_guarded(!tsnet.value, !tsnet.value) -> f64");
         module.AppendLine("  func.func private @__tsnet_function_number0(%target: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_method_number0(%target: !tsnet.value, %receiver: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_function1(%target: !tsnet.value, %argument: !tsnet.value) -> !tsnet.value");
@@ -464,6 +466,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_log_packed_arguments"] = new("Tsnet.Runtime", "", "Js", "MlirLogArguments"),
             ["__tsnet_function0"] = new("Tsnet.Runtime", "", "Js", "CallFunction0"),
             ["__tsnet_fixed_number_function"] = new("Tsnet.Runtime", "", "Js", "MlirFixedNumberFunction"),
+            ["__tsnet_guard_array_append"] = new("Tsnet.Runtime", "", "Js", "GuardPrivateArrayPush"),
+            ["__tsnet_array_append_guarded"] = new("Tsnet.Runtime", "", "Js", "ArrayPushGuarded"),
             ["__tsnet_function_number0"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeNumber0"),
             ["__tsnet_method_number0"] = new("Tsnet.Runtime", "", "Js", "MlirInvokeMethodNumber0"),
             ["__tsnet_function1"] = new("Tsnet.Runtime", "", "Js", "CallFunctionArgument"),
@@ -2638,7 +2642,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.For: case NodeKind.While: case NodeKind.Do:
                 {
-                    if (TryScalarFunctionLoop(id, n) || TryCollectionMethodLoop(id, n)) break;
+                    if (TryScalarFunctionLoop(id, n) || TryCollectionMethodLoop(id, n) || TryGuardedAppendLoop(id, n)) break;
                     var outerEnvironment = (environment, environmentSlot);
                     bool capturedLoop = n.kind == NodeKind.For && EnterScope(id);
                     if (n.kind == NodeKind.For) Statement(n.left);
