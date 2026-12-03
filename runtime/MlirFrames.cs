@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 public static partial class Js
 {
@@ -51,7 +52,18 @@ public static partial class Js
                 slots[slot - 1] = value;
             }
         }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal ref MlirSlot FindSlot(int symbol, int slot)
+        {
+            if (first.Occupied && first.Symbol == symbol) return ref first;
+            if (more is MlirSlot[] slots && slot > 0 && (uint)(slot - 1) < (uint)slots.Length &&
+                slots[slot - 1].Occupied && slots[slot - 1].Symbol == symbol)
+                return ref slots[slot - 1];
+            return ref FindSlotSlow(symbol, slot);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        ref MlirSlot FindSlotSlow(int symbol, int slot)
         {
             // Indexed reads require the compiler's globally aligned symbol
             // ordinal. Legacy frames search by symbol regardless of ordinal.
@@ -128,6 +140,7 @@ public static partial class Js
         => WriteMlirSlot(ref ((MlirFrame)environment).FindSlot(symbol, slot), value, initialize);
     // These source-only paths trust the compiler's all-alias storage decision.
     // Generic frame APIs retain numeric/value interoperability for legacy code.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static object MlirFrameReadValueSlot(object environment, int symbol, int slot)
     {
         ref var value = ref ((MlirFrame)environment).FindSlot(symbol, slot);
