@@ -44,15 +44,18 @@ public static partial class Js
 
 public partial class JsArray
 {
-    internal bool TryCopyWithin(long start, long target, long count)
+    internal bool CanBulkCopyWithin(long start, long target, long count) =>
+        IsExtensible && !ElementsSealed && !ElementsFrozen && CanUseElementStorage && start >= 0 && target >= 0 && count > 0;
+
+    internal static bool CopyWithinFits(long start, long target, long count, long extent) =>
+        start <= extent && target <= extent && count <= extent - start && count <= extent - target;
+
+    internal virtual bool TryCopyWithin(long start, long target, long count)
     {
-        if (GetType() != typeof(JsArray) || !IsExtensible || ElementsSealed || ElementsFrozen ||
-            !CanUseElementStorage || start < 0 || target < 0 || count <= 0) return false;
+        if (GetType() != typeof(JsArray) || !CanBulkCopyWithin(start, target, count)) return false;
         // Conversions may have changed length, descriptors or prototypes. Check
         // current storage, while retaining the positions from captured length.
-        long length = values.Length, capacity = values.Dense.Length;
-        if (start > length || target > length || count > length - start || count > length - target ||
-            start > capacity || target > capacity || count > capacity - start || count > capacity - target) return false;
+        if (!CopyWithinFits(start, target, count, Math.Min(values.Length, (long)values.Dense.Length))) return false;
         // A hole copies as absence: no indexed prototypes/descriptors can make
         // reading it or deleting its destination observable on this path.
         Array.Copy(values.Dense, (int)start, values.Dense, (int)target, (int)count);

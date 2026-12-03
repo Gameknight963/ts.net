@@ -260,6 +260,20 @@ public sealed partial class TaggedArray : JsArray
     }
     internal object[] MaterializedDenseRange(double limit) => materialized != null ? materialized.DenseRange(limit) : limit >= 0 && limit <= length && limit <= tags.Length ? Materialize().DenseRange(limit) : null;
     public byte[] TryTags(double limit) => CanUseElementStorage && materialized == null && limit >= 0 && limit <= length && limit <= tags.Length ? tags : null;
+    internal override bool TryCopyWithin(long start, long target, long count)
+    {
+        if (!CanBulkCopyWithin(start, target, count)) return false;
+        if (materialized != null) return materialized.TryCopyWithin(start, target, count);
+        long extent = Math.Min(length, (long)Math.Min(tags.Length, numbers.Length));
+        if (references.Length != 0) extent = Math.Min(extent, references.Length);
+        if (!CopyWithinFits(start, target, count, extent)) return false;
+
+        int first = (int)start, destination = (int)target, size = (int)count;
+        Array.Copy(tags, first, tags, destination, size);
+        Array.Copy(numbers, first, numbers, destination, size);
+        if (references.Length != 0) Array.Copy(references, first, references, destination, size);
+        return true;
+    }
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryReadNumberAt(int index, out double? value)
     {

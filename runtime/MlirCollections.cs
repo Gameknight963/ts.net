@@ -4,6 +4,8 @@ using System.Runtime.CompilerServices;
 public static partial class Js
 {
     public static object MlirArray() => new JsArray(0);
+    public static object MlirNumericArrayLiteral() => new TaggedArray(0);
+    public static void MlirAppendLiteralNumber(object target, double value) => ((TaggedArray)target).AppendUnexposedNumber(value);
     public static object MlirConstructNumericArray0(object target) => ReferenceEquals(target, RuntimeNamespaces.Array)
         ? new TaggedArray(0) : Construct0(target);
     public static object MlirConstructNumericArray1(object target, double? value)

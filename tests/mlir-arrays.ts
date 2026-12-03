@@ -87,3 +87,22 @@ if(emptyStrings[0]+emptyStrings[1]) console.log("nonempty concat"); else console
 console.log(texts[99]+flags[1]); console.log(texts[1]+flags[99]);
 properties[texts[99]+1] = (texts[99]="now", 7);
 console.log(properties.NaN); console.log(texts[99]);
+
+const numericLiteral: number[] = [1, -0, NaN, undefined as any];
+console.log('typed literal', Array.isArray(numericLiteral), Object.getPrototypeOf(numericLiteral) === Array.prototype,
+    numericLiteral.constructor === Array, Object.is(numericLiteral[1], -0), Number.isNaN(numericLiteral[2]), 3 in numericLiteral);
+const literalAlias: any[] = numericLiteral;
+delete literalAlias[0];
+literalAlias[33] = 'far';
+literalAlias[1] = null;
+console.log('typed literal aliases', literalAlias.length, 0 in literalAlias, Object.hasOwn(literalAlias, 3),
+    literalAlias[33], literalAlias.slice(0, 4).join('|'), Object.keys(literalAlias).join(','));
+console.log('typed literal clone', structuredClone(literalAlias)[33]);
+let literalSetterCalls = 0;
+let literalFirst = 0;
+try {
+    Object.defineProperty(Array.prototype, '0', {set() { literalSetterCalls++; }, configurable: true});
+    const localNumeric: number[] = [27];
+    literalFirst = localNumeric[0];
+} finally { delete (Array.prototype as any)[0]; }
+console.log('typed literal own write', literalFirst, literalSetterCalls);

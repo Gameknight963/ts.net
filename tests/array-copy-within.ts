@@ -77,3 +77,16 @@ try{(Array.prototype.copyWithin as any).call(failing,1,0,1);}catch(e){console.lo
 const sparseHuge:any=[];sparseHuge[4000000000]=7;sparseHuge[4000000001]=8;sparseHuge.copyWithin(4000000001,3999999999,4000000000);console.log('sparse huge',sparseHuge.length,Object.hasOwn(sparseHuge,'4000000001'),sparseHuge[4000000000]);
 const quoted={'0':1,'2':3,length:3,label:'quoted'};const quotedBase:{label:string}=quoted;(Array.prototype.copyWithin as any).call(quoted,2,1,2);console.log('quoted',quotedBase.label,quoted['0'],quoted['2'],Object.keys(quoted).join(','),Object.values(quoted).join(','));
 const quotedHuge={'4294967295':'first',label:'middle','4294967296':'last',length:4294967297};(Array.prototype.copyWithin as any).call(quotedHuge,4294967296,4294967294,4294967295);console.log('quoted huge',Object.keys(quotedHuge).join(','),quotedHuge['4294967295'],quotedHuge['4294967296']);
+
+const numericCopy: number[] = [1, -0, 3, 4, 5, 6];
+const copyAlias: any[] = numericCopy;
+const sharedItem = {value: 3};
+copyAlias[2] = sharedItem;
+copyAlias[3] = undefined;
+delete copyAlias[0];
+numericCopy.copyWithin(2, 0, 4);
+console.log('tagged overlap', !(2 in copyAlias), Object.is(copyAlias[3], -0), copyAlias[4] === sharedItem,
+    5 in copyAlias, copyAlias[5] === undefined);
+copyAlias[40] = sharedItem;
+numericCopy.copyWithin(1, 40, 41);
+console.log('materialized numeric copy', copyAlias[1] === sharedItem, copyAlias.length);

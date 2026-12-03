@@ -109,6 +109,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_box_optional_string(%value: !tsnet.optional_string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_require_string(%payload: !tsnet.string, %defined: i1) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_array() -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_numeric_array_literal() -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_append_literal_number(!tsnet.value, f64)");
         module.AppendLine("  func.func private @__tsnet_frame_cache_const(%frame: !tsnet.value, %symbol: i32, %slot: i32) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_const_cache_miss(!tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_frame_read_cached_const(%cached: !tsnet.value, %frame: !tsnet.value, %symbol: i32, %slot: i32) -> !tsnet.value");
@@ -381,6 +383,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_box_optional_string"] = new("Tsnet.Runtime", "", "Js", "MlirBoxOptionalString"),
             ["__tsnet_require_string"] = new("Tsnet.Runtime", "", "Js", "MlirRequireString"),
             ["__tsnet_array"] = new("Tsnet.Runtime", "", "Js", "MlirArray"),
+            ["__tsnet_numeric_array_literal"] = new("Tsnet.Runtime", "", "Js", "MlirNumericArrayLiteral"),
+            ["__tsnet_append_literal_number"] = new("Tsnet.Runtime", "", "Js", "MlirAppendLiteralNumber"),
             ["__tsnet_object"] = new("Tsnet.Runtime", "", "Js", "MlirObject"),
             ["__tsnet_object_fields"] = new("Tsnet.Runtime", "", "Js", "MlirObjectFields"),
             ["__tsnet_initialize_object_field"] = new("Tsnet.Runtime", "", "Js", "MlirInitializeObjectField"),
@@ -1260,7 +1264,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value ArgumentArray(int first, int elementType = 0)
         {
-            var array = Call("__tsnet_array", "!tsnet.value");
+            bool numeric = elementType != 0 && get_type(elementType, C).kind == TypeKind.Number;
+            var array = Call(numeric ? "__tsnet_numeric_array_literal" : "__tsnet_array", "!tsnet.value");
             for (int id = first; id != 0; id = N(id).next)
             {
                 var child = N(id);
@@ -1271,7 +1276,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var value = Expression(id);
                     if (!owner.GeneralStrings && elementType != 0 && get_type(elementType, C).kind == TypeKind.String && get_type(child.type, C).kind == TypeKind.String)
                         value = Convert(value, "!tsnet.string", child);
-                    Effect("__tsnet_array_append", array, Convert(value, "!tsnet.value", child));
+                    if (numeric && value.Type == "f64" && value.Defined == null && value.Addition == null)
+                        Effect("__tsnet_append_literal_number", array, value);
+                    else Effect("__tsnet_array_append", array, Convert(value, "!tsnet.value", child));
                 }
             }
             return array;
@@ -2552,7 +2559,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Variable:
                 {
                     if (IsVar(n) && MissingInitializer(n)) break;
-                    var value = Expression(n.left); Store(n.symbol, value, initialize: true); initialized.Add(n.symbol); break;
+                    var initializer = N(n.left);
+                    var type = get_type(n.type, C);
+                    Value value;
+                    if (initializer.kind == NodeKind.Array && type.kind == TypeKind.Array && type.element != 0 && get_type(type.element, C).kind == TypeKind.Number) {
+                        using var initializerSource = AtSource(initializer);
+                        value = ArgumentArray(initializer.children, type.element);
+                    } else value = Expression(n.left);
+                    Store(n.symbol, value, initialize: true); initialized.Add(n.symbol); break;
                 }
                 case NodeKind.Expression: Expression(n.left); break;
                 case NodeKind.ClassStatic:
