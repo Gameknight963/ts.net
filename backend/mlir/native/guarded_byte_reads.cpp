@@ -1,3 +1,4 @@
+#include "guarded_block.h"
 #include "tsnet_dialect.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
@@ -109,20 +110,7 @@ void versionReads(Block &block, func::CallOp first, func::CallOp last, Imports &
         } else builder.clone(op, mapping);
     }
 
-    llvm::SmallVector<Value> ordinaryResults, fastResults;
-    for (Operation &op : *ordinary) {
-        for (Value result : op.getResults()) {
-            auto escapes = [ordinary](OpOperand &use) { return use.getOwner()->getBlock() != ordinary; };
-            if (!llvm::any_of(result.getUses(), escapes)) continue;
-            Value merged = join->addArgument(result.getType(), result.getLoc());
-            result.replaceUsesWithIf(merged, escapes);
-            ordinaryResults.push_back(result);
-            fastResults.push_back(mapping.lookup(result));
-        }
-    }
-    builder.create<cf::BranchOp>(location, join, fastResults);
-    builder.setInsertionPointToEnd(ordinary);
-    builder.create<cf::BranchOp>(location, join, ordinaryResults);
+    tsnet::joinGuardedBlock(ordinary, fast, join, mapping, builder, location);
 }
 
 bool windowOffset(Value value, const ByteWindow &window, int32_t &offset) {

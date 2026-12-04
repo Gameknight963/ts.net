@@ -33,6 +33,7 @@ void registerIntegerResults();
 void registerConstantCaptureArguments();
 void registerRemoveScalarRepacks();
 void registerIncrementNumberIndices();
+void registerMoveNumberIndices();
 void registerScalarSpreads();
 
 struct tsnet_mlir_session {
@@ -68,6 +69,7 @@ tsnet_mlir_session *tsnet_mlir_create(void) {
             registerConstantCaptureArguments();
             registerRemoveScalarRepacks();
             registerIncrementNumberIndices();
+            registerMoveNumberIndices();
             registerScalarSpreads();
         });
         return new tsnet_mlir_session();

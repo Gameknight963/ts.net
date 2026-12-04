@@ -14,6 +14,22 @@ public static partial class Js
         IndexSetNumberKeyValue(receiver, index, NumberValue(IndexGetNumber(receiver, index)) + 1);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double? TryMoveNumberIndex(object source, int sourceIndex, object target, int targetIndex, int replacement)
+    {
+        if (source is not TypedArrayValue from || target is not TypedArrayValue to ||
+            !from.TryFixedUint16Element(sourceIndex, out var sourceBytes) ||
+            !to.TryFixedUint16Element(targetIndex, out var targetBytes)) return null;
+
+        // The two elements may alias. Keep the source read, target write and
+        // source replacement in their original order.
+        ushort previous = MemoryMarshal.Read<ushort>(sourceBytes);
+        MemoryMarshal.Write(targetBytes, in previous);
+        ushort updated = unchecked((ushort)replacement);
+        MemoryMarshal.Write(sourceBytes, in updated);
+        return previous;
+    }
+
     static readonly string[] TypedArrayNames = { "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float16Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array" };
     static readonly Dictionary<string, JsFunction> TypedArrayConstructors = new();
     static JsFunction GetTypedArrayConstructor(string name)
@@ -94,13 +110,23 @@ public static partial class Js
         internal bool TryIncrementUint16(double index)
         {
             int position = (int)index;
-            if (numberKind != TypedArrayNumberKind.Uint16 || Buffer.Resizable || Buffer.Detached ||
-                Buffer is SharedBuffer || position != index || (uint)position >= (uint)FixedCount) return false;
-            var bytes = Buffer.Bytes.AsSpan(Offset + position * sizeof(ushort), sizeof(ushort));
+            if (position != index || !TryFixedUint16Element(position, out var bytes)) return false;
             ushort previous = MemoryMarshal.Read<ushort>(bytes);
             ushort next = unchecked((ushort)(previous + 1));
             MemoryMarshal.Write(bytes, in next);
             return true;
+        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool TryFixedUint16Element(int index, out Span<byte> element)
+        {
+            if (numberKind == TypedArrayNumberKind.Uint16 && !Buffer.Resizable && !Buffer.Detached &&
+                Buffer is not SharedBuffer && (uint)index < (uint)FixedCount)
+            {
+                element = Buffer.Bytes.AsSpan(Offset + index * sizeof(ushort), sizeof(ushort));
+                return true;
+            }
+            element = default;
+            return false;
         }
         internal object ReadIndex(double index) => Valid(index) ? Read((int)index) : Undefined;
         // Conversion can resize the buffer. Preserve the integer index and let
