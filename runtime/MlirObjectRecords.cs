@@ -28,6 +28,12 @@ public static partial class Js
     public static double? MlirProbeOwnRecordNumber(object receiver, string key) =>
         receiver is LiteralObjectRecord record && record.TryGetOwnNumber(key, out double number) ? number : null;
 
+    public static double? MlirProbeObjectKeysLength(int namespaceId, object source) =>
+        source is LiteralObjectRecord record &&
+        ReferenceEquals(BuiltinNamespaceById(namespaceId), RuntimeNamespaces.Object) &&
+        ReferenceEquals(RuntimeNamespaces.Object.OwnDataValue("keys"), ObjectKeysCache.Function)
+            ? record.ProbeKeyCount() : null;
+
     // Fresh-only compiler intrinsic. These literal targets cannot escape during
     // their initializers. Later definitions use the ordinary materializing path.
     public static void MlirInitializeObjectField(object target, int index, string key, object value)
@@ -58,6 +64,13 @@ public static partial class Js
         {
             Layout = layout;
             InitializeFreshClassState(layout.State);
+        }
+        internal double? ProbeKeyCount()
+        {
+            if (!MatchesClassLayout(Layout.State)) return null;
+            foreach (string key in Layout.Names)
+                if (key.Length != 0 && key[0] == '\0') return null;
+            return Layout.Names.Length;
         }
         internal void Initialize(int index, object value)
         {

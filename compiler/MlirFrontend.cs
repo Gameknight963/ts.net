@@ -118,6 +118,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_append_literal_number(!tsnet.value, f64)");
         module.AppendLine("  func.func private @__tsnet_frame_cache_const(%frame: !tsnet.value, %symbol: i32, %slot: i32) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_const_cache_miss(!tsnet.value) -> i1");
+        module.AppendLine("  func.func private @__tsnet_probe_object_keys_length(i32, !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_frame_read_cached_const(%cached: !tsnet.value, %frame: !tsnet.value, %symbol: i32, %slot: i32) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_can_pack_push(%array: !tsnet.value, %count: f64) -> i1");
         module.AppendLine("  func.func private @__tsnet_guard_promise_then(!tsnet.value) -> i1");
@@ -445,6 +446,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_promise_then_guarded"] = new("Tsnet.Runtime", "", "Js", "PromiseThenGuarded"),
             ["__tsnet_frame_cache_const"] = new("Tsnet.Runtime", "", "Js", "MlirFrameCacheConst"),
             ["__tsnet_const_cache_miss"] = new("Tsnet.Runtime", "", "Js", "MlirConstCacheMiss"),
+            ["__tsnet_probe_object_keys_length"] = new("Tsnet.Runtime", "", "Js", "MlirProbeObjectKeysLength"),
             ["__tsnet_frame_read_cached_const"] = new("Tsnet.Runtime", "", "Js", "MlirFrameReadCachedConst"),
             ["__tsnet_can_pack_class"] = new("Tsnet.Runtime", "", "Js", "CanPackKnownClassArray"),
             ["__tsnet_packed_loop_limit"] = new("Tsnet.Runtime", "", "Js", "LoopLimit"),

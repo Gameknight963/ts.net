@@ -13,14 +13,60 @@ namespace {
 using namespace mlir;
 
 struct LoopRead {
-    func::FuncOp frameRead, frameProbe;
+    func::FuncOp frameRead, probe;
+    Operation *compoundRead = nullptr;
+    llvm::SmallVector<Value, 2> probeInputs;
+    llvm::SmallVector<Operation *, 4> omitted;
 
     bool matches(Operation &op) const {
+        if (compoundRead) return &op == compoundRead;
         if (!frameRead) return isa<tsnet::RecordNumberReadOp>(op);
         auto call = dyn_cast<func::CallOp>(op);
         return call && call.getCallee() == "__tsnet_frame_read_number_slot" &&
             call.getOperand(1).getDefiningOp<arith::ConstantIntOp>() &&
             call.getOperand(2).getDefiningOp<arith::ConstantIntOp>();
+    }
+
+    ValueRange operands(Operation &op) const {
+        return compoundRead ? ValueRange(probeInputs) : ValueRange(op.getOperands());
+    }
+    bool omits(Operation &op) const { return llvm::is_contained(omitted, &op); }
+};
+
+struct KeyCountCalls {
+    func::FuncOp length, keys, index, box, builtin, probe;
+
+    explicit operator bool() const { return length && keys && index && box && builtin && probe; }
+
+    LoopRead match(Operation &operation) {
+        auto read = dyn_cast<func::CallOp>(operation);
+        if (!read || read.getCallee() != length.getSymName() || !isText(read.getOperand(1), "length"))
+            return {};
+        auto invoke = producedBy(read.getOperand(0), keys, operation.getBlock());
+        if (!invoke || !invoke.getResult(0).hasOneUse()) return {};
+        auto lookup = producedBy(invoke.getOperand(0), index, operation.getBlock());
+        if (!lookup || !lookup.getResult(0).hasOneUse() || lookup.getOperand(0) != invoke.getOperand(1))
+            return {};
+        auto key = producedBy(lookup.getOperand(1), box, operation.getBlock());
+        if (!key || !key.getResult(0).hasOneUse() || !isText(key.getOperand(0), "keys")) return {};
+        auto receiver = producedBy(invoke.getOperand(1), builtin, operation.getBlock());
+        if (!receiver || !llvm::all_of(receiver.getResult(0).getUses(), [&](OpOperand &use) {
+                return (use.getOwner() == lookup.getOperation() && use.getOperandNumber() == 0) ||
+                    (use.getOwner() == invoke.getOperation() && use.getOperandNumber() == 1);
+            })) return {};
+        return {{}, probe, &operation, {receiver.getOperand(0), invoke.getOperand(2)},
+            {receiver, key, lookup, invoke}};
+    }
+
+private:
+    static bool isText(Value value, StringRef text) {
+        auto constant = value.getDefiningOp<tsnet::StringConstantOp>();
+        return constant && constant->getAttrOfType<StringAttr>("value").getValue() == text;
+    }
+    static func::CallOp producedBy(Value value, func::FuncOp function, Block *block) {
+        auto call = value.getDefiningOp<func::CallOp>();
+        return call && call->getBlock() == block && call.getCallee() == function.getSymName()
+            ? call : func::CallOp{};
     }
 };
 
@@ -60,10 +106,10 @@ bool findPurePath(CFGLoop &loop, Block *exit, Operation *entry, DominanceInfo &d
             if (++operations > 64) return false;
             if (kind.matches(op)) {
                 if (path.read ||
-                    !llvm::all_of(op.getOperands(), [&](Value operand) { return dominance.dominates(operand, entry); }))
+                    !llvm::all_of(kind.operands(op), [&](Value operand) { return dominance.dominates(operand, entry); }))
                     return false;
                 path.read = &op;
-            } else if (!isa<cf::BranchOp, cf::CondBranchOp, tsnet::NumberPackOp, tsnet::NumberPayloadOp,
+            } else if (!kind.omits(op) && !isa<cf::BranchOp, cf::CondBranchOp, tsnet::NumberPackOp, tsnet::NumberPayloadOp,
                             tsnet::NumberDefinedOp, arith::ConstantOp, arith::AddIOp, arith::SubIOp,
                             arith::MulIOp, arith::AddFOp, arith::SubFOp, arith::MulFOp, arith::DivFOp,
                             arith::NegFOp, arith::CmpIOp, arith::CmpFOp, arith::SelectOp, arith::SIToFPOp,
@@ -147,8 +193,8 @@ bool tryVersionLoop(CFGLoop &loop, DominanceInfo &dominance, const LoopRead &kin
         state.addOperands(operands);
         return builder.create(state)->getResult(0);
     };
-    Value checked = kind.frameProbe
-        ? builder.create<func::CallOp>(loc, kind.frameProbe, path.read->getOperands()).getResult(0)
+    Value checked = kind.probe
+        ? builder.create<func::CallOp>(loc, kind.probe, kind.operands(*path.read)).getResult(0)
         : makeScalar(tsnet::RecordNumberProbeOp::getOperationName(), path.read->getResult(0).getType(),
                      path.read->getOperands());
     Value useFast = makeScalar(tsnet::NumberDefinedOp::getOperationName(), builder.getI1Type(), checked);
@@ -172,7 +218,7 @@ bool tryVersionLoop(CFGLoop &loop, DominanceInfo &dominance, const LoopRead &kin
     for (Block *block : path.blocks) {
         builder.setInsertionPointToEnd(mapping.lookup(block));
         for (Operation &op : *block) {
-            if (&op == path.read) continue;
+            if (&op == path.read || kind.omits(op)) continue;
             if (path.gate && &op == path.gate.getOperation()) {
                 auto operands = path.takeTrue ? path.gate.getTrueDestOperands() : path.gate.getFalseDestOperands();
                 builder.create<cf::BranchOp>(op.getLoc(), mapping.lookup(op.getSuccessor(path.takeTrue ? 0 : 1)), operands);
@@ -214,6 +260,22 @@ struct GuardedLoopReads final : PassWrapper<GuardedLoopReads, OperationPass<Modu
             return function;
         };
         LoopRead frame{frameHelper("__tsnet_frame_read_number_slot"), frameHelper("__tsnet_frame_probe_read_number")};
+        Type value = tsnet::ValueType::get(&getContext()), text = tsnet::StringType::get(&getContext());
+        Type number = tsnet::NumberType::get(&getContext());
+        auto external = [&](StringRef name, TypeRange arguments, Type result) {
+            auto function = module.lookupSymbol<func::FuncOp>(name);
+            return function && function.isExternal() && function.isPrivate() &&
+                function.getFunctionType() == FunctionType::get(&getContext(), arguments, {result})
+                ? function : func::FuncOp{};
+        };
+        KeyCountCalls keyCounts{
+            external("__tsnet_property_get_number", {value, text}, number),
+            external("__tsnet_call_argument", {value, value, value}, value),
+            external("__tsnet_index_get", {value, value}, value),
+            external("__tsnet_box_string", {text}, value),
+            external("__tsnet_builtin_by_id", {i32}, value),
+            external("__tsnet_probe_object_keys_length", {i32, value}, number),
+        };
         for (func::FuncOp function : module.getOps<func::FuncOp>()) {
             if (function.isExternal() || function.getBody().hasOneBlock()) continue;
             auto versionRead = [&](const LoopRead &kind) {
@@ -227,7 +289,17 @@ struct GuardedLoopReads final : PassWrapper<GuardedLoopReads, OperationPass<Modu
                     if (tryVersionLoop(*loop, dominance, kind)) return true;
                 return false;
             };
-            if (!versionRead({}) && frame.frameRead && frame.frameProbe) versionRead(frame);
+            if (versionRead({}) || (frame.frameRead && frame.probe && versionRead(frame)) || !keyCounts) continue;
+            for (Block &block : function.getBody()) {
+                bool rewritten = false;
+                for (Operation &op : block) {
+                    auto candidate = keyCounts.match(op);
+                    if (!candidate.compoundRead || !versionRead(candidate)) continue;
+                    rewritten = true;
+                    break;
+                }
+                if (rewritten) break;
+            }
         }
     }
 };
