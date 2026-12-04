@@ -21,7 +21,7 @@ import (
 type irType struct{ kind, name, fields, element int }
 type irField struct{ name, typ, next, optional int }
 type irToken struct{ text, line, column, file int }
-type irNode struct{ kind, token, name, typ, left, right, third, fourth, children, next, symbol, constant int }
+type irNode struct{ kind, token, name, typ, left, right, third, fourth, children, next, symbol, constant, receiverTypeHint int }
 type irSymbol struct{ name, typ, function int }
 type irControl struct {
 	id   int
@@ -1366,6 +1366,19 @@ func (b *irBuilder) lower(n *ast.Node) int {
 	b.contextualObject(n, &row)
 	b.preserveDynamicType(n, &row)
 	b.deletableLiteral(n, &row)
+	if n.Kind == ast.KindPropertyAccessExpression && row.kind == 5 && row.fourth == 0 && row.typ != 0 && b.types[row.typ-1].kind == 1 && n.Expression().Kind == ast.KindIdentifier {
+		storage := b.nodes[row.left-1].typ
+		if storage != 0 && (b.types[storage-1].kind == 4 || b.types[storage-1].kind == 5 || b.types[storage-1].kind == 6) {
+			// Keep the narrowed type separate from the binding's storage type.
+			flow := b.c.GetTypeAtLocation(n.Expression())
+			if flow.Flags()&checker.TypeFlagsObject != 0 {
+				hint := b.typ(flow)
+				if shape := b.types[hint-1]; shape.kind == 6 && shape.name == 0 && shape.fields != 0 {
+					row.receiverTypeHint = hint
+				}
+			}
+		}
+	}
 
 	b.nodes[id-1] = row
 	return id
@@ -1506,7 +1519,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x36524954)
+	put(0x37524954)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -1553,6 +1566,16 @@ func exportIR(s *session) (result []byte, err error) {
 			put(id)
 			put(source)
 		}
+	}
+	var hints []int
+	for i, n := range b.nodes {
+		if n.kind == 5 && n.receiverTypeHint != 0 && n.left != 0 && n.receiverTypeHint != b.nodes[n.left-1].typ {
+			hints = append(hints, i+1, n.receiverTypeHint)
+		}
+	}
+	put(len(hints) / 2)
+	for _, v := range hints {
+		put(v)
 	}
 	return data.Bytes(), nil
 }

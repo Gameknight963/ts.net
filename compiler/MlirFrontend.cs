@@ -268,6 +268,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_frame_byte_prefix(!tsnet.value, i32, i32, f64, f64, f64) -> i32");
         module.AppendLine("  func.func private @__tsnet_index_get_number_value(%receiver: !tsnet.value, %key: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_property_get_number(%receiver: !tsnet.value, %key: !tsnet.string) -> !tsnet.number");
+        module.AppendLine("  func.func private @__tsnet_record_field(%receiver: !tsnet.value, %key: !tsnet.string, %slot: i32) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_index_set(%receiver: !tsnet.value, %key: !tsnet.value, %value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_index_set_number(%receiver: !tsnet.value, %key: !tsnet.value, %value: !tsnet.number)");
         module.AppendLine("  func.func private @__tsnet_index_set_number_key(%receiver: !tsnet.value, %key: !tsnet.number, %value: !tsnet.number)");
@@ -591,6 +592,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_frame_byte_prefix"] = new("Tsnet.Runtime", "", "Js", "MlirFrameBytePrefix"),
             ["__tsnet_index_get_number_value"] = new("Tsnet.Runtime", "", "Js", "IndexGetNumberValue"),
             ["__tsnet_property_get_number"] = new("Tsnet.Runtime", "", "Js", "GetNumber"),
+            ["__tsnet_record_field"] = new("Tsnet.Runtime", "", "Js", "MlirGetRecordField"),
             ["__tsnet_index_set"] = new("Tsnet.Runtime", "", "Js", "IndexSet"),
             ["__tsnet_index_set_number"] = new("Tsnet.Runtime", "", "Js", "IndexSetNumberValue"),
             ["__tsnet_index_set_number_key"] = new("Tsnet.Runtime", "", "Js", "IndexSetNumberKeyValue"),
@@ -870,7 +872,27 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 return Unpack(Call("__tsnet_index_get_number_value", "!tsnet.number", reference.Receiver, KeyValue(reference)));
             }
+            if (!reference.Private && node.kind == NodeKind.Property && reference.Key.Type == "!tsnet.string" &&
+                get_type(node.type, C).kind == TypeKind.String && RecordFieldHint(node) is >= 0 and var slot)
+                return ProducerResult(Call("__tsnet_record_field", "!tsnet.value", reference.Receiver, reference.Key, Integer(slot)), node);
             return ProducerResult(ReferenceTarget(reference), node);
+        }
+        int RecordFieldHint(Node node)
+        {
+            var shape = get_type(node.receiver_type_hint != 0 ? node.receiver_type_hint : N(node.left).type, C);
+            if (shape is not { kind: TypeKind.Shape, name: 0, fields: > 0 }) return -1;
+            Span<int> names = stackalloc int[4];
+            int count = 0, slot = -1;
+            for (int field = shape.fields; field != 0; ) {
+                var member = get_field(field, C);
+                if (count == names.Length || member.name == 0 || member.optional || names[..count].Contains(member.name))
+                    return -1;
+                names[count] = member.name;
+                if (member.name == node.name) slot = count;
+                count++;
+                field = member.next;
+            }
+            return slot;
         }
         Value ReferenceTarget(Reference reference)
             => reference.Private ? Call("__tsnet_private_get", "!tsnet.value", reference.Receiver, KeyValue(reference))

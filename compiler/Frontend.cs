@@ -38,7 +38,7 @@ internal static partial class CompilerFunctions
     internal static void import_frontend(TextBytes path, Compiler c, bool experimentalDecorators = false, string project = null)
     {
         IrReader r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project));
-        if (r.integer() != 0x36524954) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x37524954) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -61,7 +61,7 @@ internal static partial class CompilerFunctions
             int text = r.id(); int line = r.integer(); int column = r.integer(); int file = r.id();
             Token record = new Token { kind = TokenKind.Name, text = text, line = line, column = column, file = file, next = 0 }; c.token_store.add(record);
         }
-        count = r.id();
+        int nodeCount = count = r.id();
         for (int i = 0; i < count; i++)
         {
             int id = new_node(c);
@@ -96,6 +96,17 @@ internal static partial class CompilerFunctions
             int node = r.id(), source = r.id();
             c.function_sources.Add(node, source);
             if (get_node(node,c).kind == NodeKind.ClassValue) c.class_sources[get_node(get_node(node,c).fourth,c).type] = source;
+        }
+        count = r.id();
+        int previous = 0;
+        for (int i = 0; i < count; i++)
+        {
+            int node = r.id(), type = r.id();
+            if (node <= previous || node > nodeCount || type == 0 || type > c.next_type ||
+                get_node(node, c).kind != NodeKind.Property)
+                throw new CompilationException("invalid frontend property receiver hint");
+            c.node_store.at_mut(node).receiver_type_hint = type;
+            previous = node;
         }
         if (!r.AtEnd) { print("tsnetc: trailing frontend IR data"); exit(1); }
     }

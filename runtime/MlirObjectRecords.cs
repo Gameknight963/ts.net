@@ -25,6 +25,11 @@ public static partial class Js
     public static double? MlirGetRecordNumber(object receiver, string key) =>
         receiver is LiteralObjectRecord record && record.TryGetOwnNumber(key, out double number) ? number : GetNumber(receiver, key);
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static object MlirGetRecordField(object receiver, string key, int slot) =>
+        receiver is LiteralObjectRecord record && record.TryGetOwnField(key, slot, out object value)
+            ? value : IndexGet(receiver, key);
+
     public static double? MlirProbeOwnRecordNumber(object receiver, string key) =>
         receiver is LiteralObjectRecord record && record.TryGetOwnNumber(key, out double number) ? number : null;
 
@@ -49,6 +54,10 @@ public static partial class Js
         internal readonly ObjectPropertyState State = new SharedClassPropertyState(null, (1ul << (names.Length * 2)) - 1);
         readonly string first = names[0], second = names.Length > 1 ? names[1] : null,
             third = names.Length > 2 ? names[2] : null, fourth = names.Length > 3 ? names[3] : null;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool MatchesName(int slot, string key) => key != null && slot switch {
+            0 => key == first, 1 => key == second, 2 => key == third, 3 => key == fourth, _ => false
+        };
         internal int Index(string key)
         {
             if (key == null) return -1;
@@ -93,6 +102,18 @@ public static partial class Js
                 }
             }
             number = default;
+            return false;
+        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool TryGetOwnField(string key, int slot, out object value)
+        {
+            // The checker supplies a slot hint. The current record still has
+            // to prove that this name is an own data field at that slot.
+            if (MatchesClassLayout(Layout.State) && Layout.MatchesName(slot, key)) {
+                value = ReadReferenceField(slot);
+                return true;
+            }
+            value = null;
             return false;
         }
         internal override TsObject PropertyPrototype => TryExplicitPrototype(out var value) ? value : DefaultClassObjectPrototype;
