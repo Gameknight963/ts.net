@@ -30,6 +30,7 @@ void registerForwardByteCopies();
 void registerBytePrefixes();
 void registerRegExpMatchViews();
 void registerIntegerResults();
+void registerConstantCaptureArguments();
 void registerRemoveScalarRepacks();
 void registerIncrementNumberIndices();
 void registerScalarSpreads();
@@ -64,6 +65,7 @@ tsnet_mlir_session *tsnet_mlir_create(void) {
             registerBytePrefixes();
             registerRegExpMatchViews();
             registerIntegerResults();
+            registerConstantCaptureArguments();
             registerRemoveScalarRepacks();
             registerIncrementNumberIndices();
             registerScalarSpreads();
