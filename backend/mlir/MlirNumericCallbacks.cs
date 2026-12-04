@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 namespace Tsnet.Mlir;
 
 internal static partial class MlirAssemblyEmitter
@@ -24,11 +26,59 @@ internal static partial class MlirAssemblyEmitter
         if (!body.Operations.All(IsPrimitiveCallbackOperation)) return false;
 
         int returned = result.Operands[0];
-        // The raw entry point always supplies a present first argument.
-        if (returned == body.Arguments[2].Id) return true;
+        // The packed entry point supplies present numeric values for both value and index.
+        if (body.Arguments.Skip(2).Any(argument => argument.Id == returned)) return true;
         var pack = body.Operations.FirstOrDefault(operation => operation.Name == "tsnet.number_pack" &&
             operation.Results.Length == 1 && operation.Results[0].Id == returned);
         return pack is not null && HasTrueConstant(body, pack.Operands[1]);
+    }
+
+    // The caller has proved the packed result and supplies present numbers.
+    // Keep the original nullable adapter for every other entry point.
+    static MlirFunction? RawPackedNumericBody(Function adapter)
+    {
+        var body = adapter.Source.Blocks[0];
+        var result = body.Operations[^1];
+        int returned = result.Operands[0];
+        var doubleType = new MlirType { Kind = "f64" };
+        var arguments = body.Arguments.Skip(2).Select(argument => argument with { Type = doubleType }).ToImmutableArray();
+        var inputs = arguments.Select(argument => argument.Id).ToHashSet();
+        int end = body.Operations.Length - 1;
+        if (!inputs.Contains(returned))
+        {
+            if (end == 0 || body.Operations[end - 1] is not { Name: "tsnet.number_pack", Operands.Length: 2, Results.Length: 1 } pack ||
+                pack.Results[0].Id != returned)
+                return null;
+            returned = pack.Operands[0];
+            end--;
+        }
+
+        var operations = ImmutableArray.CreateBuilder<MlirOperation>();
+        var payloads = new Dictionary<int, int>();
+        foreach (var operation in body.Operations.Take(end))
+        {
+            if (operation.Operands.Contains(body.Arguments[0].Id) || operation.Operands.Contains(body.Arguments[1].Id))
+                return null;
+            if (operation.Operands.Any(inputs.Contains))
+            {
+                if (operation is { Name: "tsnet.number_payload", Operands.Length: 1, Results.Length: 1 })
+                    payloads.Add(operation.Results[0].Id, operation.Operands[0]);
+                else if (operation is { Name: "tsnet.number_defined", Operands.Length: 1, Results.Length: 1 })
+                    operations.Add(operation with {
+                        Name = "arith.constant", Operands = [],
+                        Attributes = [new MlirNamedAttribute { NameHex = Convert.ToHexString("value"u8),
+                            Value = new MlirAttribute { Kind = "integer", Width = 1, Hex = "1", Type = operation.Results[0].Type } }]
+                    });
+                else return null;
+                continue;
+            }
+            operations.Add(operation with { Operands = operation.Operands.Select(id => payloads.GetValueOrDefault(id, id)).ToImmutableArray() });
+        }
+        operations.Add(result with { Operands = [payloads.GetValueOrDefault(returned, returned)] });
+        return adapter.Source with {
+            Inputs = arguments.Select(argument => argument.Type).ToImmutableArray(), Outputs = [doubleType],
+            Blocks = [body with { Arguments = arguments, Operations = operations.ToImmutable() }]
+        };
     }
 
     static MlirFunction? RawPredicateBody(Function adapter, IReadOnlyDictionary<string, Function> functions,

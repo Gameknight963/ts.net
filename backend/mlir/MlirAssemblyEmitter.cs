@@ -246,11 +246,9 @@ internal static partial class MlirAssemblyEmitter
                 EmitTypedCall(invoke, adapter.Method, firstArgument: 2, wrapInput: true);
                 if (RawPredicateBody(adapter, byName, bindings) is { } predicate)
                 {
-                    var worker = new Function(predicate) { Name = adapter.Name + "_array_truth" };
-                    worker.Method = plan.Method(5, program, worker.Name, -2, worker.Inputs.Select(IlType).ToArray(), flags: 0x93);
-                    EmitFunction(worker);
+                    int worker = EmitCallbackWorker(predicate, "_array_truth");
                     int truth = plan.Method(5, type, "InvokeArrayNumberTruth", -2, arrayArguments, flags: 0xc6);
-                    EmitTypedCall(truth, worker.Method, firstArgument: 2, wrapInput: true);
+                    EmitTypedCall(truth, worker, firstArgument: 2, wrapInput: true);
                     AddCapability("HasPureNumericBody");
                 }
             }
@@ -258,16 +256,33 @@ internal static partial class MlirAssemblyEmitter
             {
                 int invoke = plan.Method(5, type, "InvokeNumber2", -10, [-10, -10], flags: 0xc6);
                 EmitTypedCall(invoke, adapter.Method, firstArgument: 1, wrapInput: false);
-                if (unary && HasPackedNumericResult(adapter))
+                if (HasPackedNumericResult(adapter))
                 {
                     AddCapability("HasPureNumericBody");
                     AddCapability("SupportsPackedArrayNumberResult");
                     int packed = plan.Method(5, type, "InvokePackedArrayNumberResult", -3, [-3, -3], flags: 0xc6);
-                    EmitTypedCall(packed, adapter.Method, firstArgument: 1, wrapInput: true, unwrapNumber: true);
+                    if (RawPackedNumericBody(adapter) is { } raw)
+                    {
+                        int worker = EmitCallbackWorker(raw, "_array_numeric");
+                        using var sourceScope = plan.Source(packed, source);
+                        plan.Instruction(packed, 0xfe09, 1);
+                        if (!unary) plan.Instruction(packed, 0xfe09, 2);
+                        plan.Instruction(packed, 0x28, worker);
+                        plan.Instruction(packed, 0x2a);
+                    }
+                    else EmitTypedCall(packed, adapter.Method, firstArgument: 1, wrapInput: true, unwrapNumber: true);
                 }
             }
             numericCallbackConstructors.Add(adapter.Method, constructor);
             return constructor;
+
+            int EmitCallbackWorker(MlirFunction sourceBody, string suffix)
+            {
+                var worker = new Function(sourceBody) { Name = adapter.Name + suffix };
+                worker.Method = plan.Method(5, program, worker.Name, IlType(worker.Output), worker.Inputs.Select(IlType).ToArray(), flags: 0x93);
+                EmitFunction(worker);
+                return worker.Method;
+            }
 
             void AddCapability(string name)
             {
@@ -281,12 +296,18 @@ internal static partial class MlirAssemblyEmitter
                 plan.Instruction(method, 0xfe09, 0);
                 plan.Instruction(method, 0x28, environment);
                 plan.Instruction(method, 0x28, undefined);
-                plan.Instruction(method, 0xfe09, firstArgument);
-                if (wrapInput) plan.Instruction(method, 0x28, plan.Method(6, jsRuntime, "WrapNumber", -10, [-3]));
-                if (!unary) plan.Instruction(method, 0xfe09, 2);
+                int wrap = wrapInput ? plan.Method(6, jsRuntime, "WrapNumber", -10, [-3]) : 0;
+                LoadArgument(firstArgument);
+                if (!unary) LoadArgument(firstArgument + 1);
                 plan.Instruction(method, 0x28, target);
                 if (unwrapNumber) plan.Instruction(method, 0x28, plan.Method(6, jsRuntime, "NumberValue", -3, [-10]));
                 plan.Instruction(method, 0x2a);
+
+                void LoadArgument(int argument)
+                {
+                    plan.Instruction(method, 0xfe09, argument);
+                    if (wrap != 0) plan.Instruction(method, 0x28, wrap);
+                }
             }
         }
 
