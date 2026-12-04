@@ -132,6 +132,7 @@ public static partial class Js
         }
         protected override int NumericFieldIndex(string key) => Layout.Index(key);
         protected override bool IsReferenceField(int index) => true;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         protected override object ReadReferenceField(int index) => index switch {
             0 => first, 1 => second, 2 => third, 3 => fourth, _ => throw new IndexOutOfRangeException()
         };
