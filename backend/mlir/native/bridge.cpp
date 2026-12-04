@@ -32,6 +32,7 @@ void registerRegExpMatchViews();
 void registerIntegerResults();
 void registerRemoveScalarRepacks();
 void registerIncrementNumberIndices();
+void registerScalarSpreads();
 
 struct tsnet_mlir_session {
     mlir::MLIRContext context{mlir::MLIRContext::Threading::DISABLED};
@@ -65,6 +66,7 @@ tsnet_mlir_session *tsnet_mlir_create(void) {
             registerIntegerResults();
             registerRemoveScalarRepacks();
             registerIncrementNumberIndices();
+            registerScalarSpreads();
         });
         return new tsnet_mlir_session();
     } catch (...) { return nullptr; }
