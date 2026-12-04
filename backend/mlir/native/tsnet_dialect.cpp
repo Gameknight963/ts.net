@@ -86,8 +86,9 @@ mlir::LogicalResult MakeFunctionOp::verify() {
     auto ordinary = op->getAttrOfType<mlir::IntegerAttr>("ordinary");
     auto number1 = op->getAttrOfType<mlir::FlatSymbolRefAttr>("number1_callee");
     auto number2 = op->getAttrOfType<mlir::FlatSymbolRefAttr>("value_number2_callee");
+    auto numberPair = op->getAttrOfType<mlir::FlatSymbolRefAttr>("number_pair_callee");
     auto value1 = op->getAttrOfType<mlir::FlatSymbolRefAttr>("value1_callee");
-    unsigned specializations = unsigned(bool(number1)) + unsigned(bool(number2)) + unsigned(bool(value1));
+    unsigned specializations = unsigned(bool(number1)) + unsigned(bool(number2)) + unsigned(bool(numberPair)) + unsigned(bool(value1));
     if (!mlir::isa<ValueType>(op->getOperand(0).getType()) || !mlir::isa<ValueType>(op->getResult(0).getType()) ||
         specializations > 1 || op->getAttrs().size() != 5 + specializations || !callee || !length || !length.getType().isSignlessInteger(32) || length.getInt() < 0 ||
         !ordinary || !ordinary.getType().isSignlessInteger(1) ||
@@ -107,13 +108,14 @@ mlir::LogicalResult MakeFunctionOp::verify() {
             !mlir::isa<ValueType, NumberType>(typed.getResultTypes()[0]))
             return emitOpError("numeric adapter requires value environment/receiver, number argument and value or number result");
     }
-    if (number2) {
-        auto typed = mlir::SymbolTable::lookupNearestSymbolFrom<mlir::func::FuncOp>(op, number2);
+    if (number2 || numberPair) {
+        auto typed = mlir::SymbolTable::lookupNearestSymbolFrom<mlir::func::FuncOp>(op, numberPair ? numberPair : number2);
         if (!typed || typed.isExternal() || typed.getNumArguments() != 4 || typed.getNumResults() != 1 ||
             !mlir::isa<ValueType>(typed.getArgumentTypes()[0]) || !mlir::isa<ValueType>(typed.getArgumentTypes()[1]) ||
-            !mlir::isa<ValueType>(typed.getArgumentTypes()[2]) || !mlir::isa<NumberType>(typed.getArgumentTypes()[3]) ||
+            (numberPair ? !mlir::isa<NumberType>(typed.getArgumentTypes()[2]) : !mlir::isa<ValueType>(typed.getArgumentTypes()[2])) ||
+            !mlir::isa<NumberType>(typed.getArgumentTypes()[3]) ||
             !mlir::isa<NumberType>(typed.getResultTypes()[0]))
-            return emitOpError("two-argument adapter requires value environment/receiver/first, number second and number result");
+            return emitOpError("two-argument adapter has an incompatible signature");
     }
     if (value1) {
         auto typed = mlir::SymbolTable::lookupNearestSymbolFrom<mlir::func::FuncOp>(op, value1);

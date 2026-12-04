@@ -117,6 +117,20 @@ internal static partial class MlirAssemblyEmitter
         int number0BodyType = 0, number0BodyConstructor = 0, createNumber0Function = 0, createNumberFieldFunction = 0;
         var argumentBodies = new Dictionary<(string Kind, int Method), int>();
         var argumentFactories = new Dictionary<string, (int Type, int Constructor, int Factory)>();
+        var pairConstructors = new Dictionary<int, int>();
+        var pairAdapters = new HashSet<string>(StringComparer.Ordinal);
+        void FindPairAdapters(IEnumerable<MlirBlock> blocks)
+        {
+            foreach (var block in blocks)
+                foreach (var operation in block.Operations) {
+                    if (operation.Name == "tsnet.make_function")
+                        foreach (var attribute in operation.Attributes)
+                            if (Text(attribute.NameHex) == "number_pair_callee" && attribute.Value.Kind == "symbol")
+                                pairAdapters.Add(Text(attribute.Value.Hex));
+                    foreach (var region in operation.Regions) FindPairAdapters(region.Blocks);
+                }
+        }
+        foreach (var function in functions) FindPairAdapters(function.Source.Blocks);
         var numberAbi = new Dictionary<string, int>();
         int NumberAbiMethod(string name)
         {
@@ -170,7 +184,7 @@ internal static partial class MlirAssemblyEmitter
             {
                 if (f.Source.Visibility is not ("public" or "private")) throw Unsupported("Nested symbol visibility");
                 f.Method = plan.Method(5, program, f.Name, IlType(f.Output), f.Inputs.Select(IlType).ToArray(),
-                    f.Source.Visibility == "private" ? 0x91 : 0x96);
+                    f.Source.Visibility == "private" ? (pairAdapters.Contains(f.Name) ? 0x93 : 0x91) : 0x96);
             }
         }
         foreach (var f in functions.Where(f => !f.Source.Blocks.IsEmpty)) EmitFunction(f);
@@ -202,6 +216,34 @@ internal static partial class MlirAssemblyEmitter
         }
         plan.Instruction(entry, 0x20, 0); plan.Instruction(entry, 0x2a);
         return plan.Build(entry);
+
+        int NumberPairConstructor(Function adapter, MlirSourceLocation? source)
+        {
+            if (pairConstructors.TryGetValue(adapter.Method, out int constructor)) return constructor;
+            int callable = plan.Ref("Tsnet.Runtime", "", "MlirNumberPairCallable");
+            int environmentBase = plan.Ref("Tsnet.Runtime", "", "MlirCallableBase");
+            int environment = plan.Method(6, environmentBase, "get_Environment", -5, [], flags: 1);
+            int undefined = plan.Method(6, jsRuntime, "GetUndefined", -5, []);
+            int[] parameters = [functionBodyType, -5, -4, -6, -4, -2];
+            int baseConstructor = plan.Method(6, callable, ".ctor", -1, parameters, flags: 1);
+            int type = plan.DefineType("__number_pair_callback_" + adapter.Name, callable, flags: 0x100);
+            constructor = plan.Method(5, type, ".ctor", -1, parameters, flags: 0x1886);
+            for (int argument = 0; argument <= parameters.Length; argument++)
+                plan.Instruction(constructor, 0xfe09, argument);
+            plan.Instruction(constructor, 0x28, baseConstructor);
+            plan.Instruction(constructor, 0x2a);
+            int invoke = plan.Method(5, type, "InvokeNumber2", -10, [-10, -10], flags: 0xc6);
+            using var sourceScope = plan.Source(invoke, source);
+            plan.Instruction(invoke, 0xfe09, 0);
+            plan.Instruction(invoke, 0x28, environment);
+            plan.Instruction(invoke, 0x28, undefined);
+            plan.Instruction(invoke, 0xfe09, 1);
+            plan.Instruction(invoke, 0xfe09, 2);
+            plan.Instruction(invoke, 0x28, adapter.Method);
+            plan.Instruction(invoke, 0x2a);
+            pairConstructors.Add(adapter.Method, constructor);
+            return constructor;
+        }
 
         void EmitFunction(Function f)
         {
@@ -295,12 +337,16 @@ internal static partial class MlirAssemblyEmitter
                     return factory;
                 }
                 EnsureFunctionFactory();
-                bool pair = kind == "value_number2";
-                int bodyType = kind == "value1" ? functionBodyType :
-                    plan.Ref("Tsnet.Runtime", "", kind == "number_to_number" ? "MlirNumberToNumberBody" : pair ? "MlirValueNumber2Body" : "MlirNumber1Body");
+                string delegateName = kind switch {
+                    "number_to_number" => "MlirNumberToNumberBody", "value_number2" => "MlirValueNumber2Body",
+                    _ => "MlirNumber1Body"
+                };
+                int bodyType = kind == "value1" ? functionBodyType : plan.Ref("Tsnet.Runtime", "", delegateName);
                 int bodyConstructor = plan.Method(6, bodyType, ".ctor", -1, [-5, -9], flags: 1);
-                string factoryName = kind == "value1" ? "MlirFunctionValue1" :
-                    kind == "number_to_number" ? "MlirFunctionNumberToNumber" : pair ? "MlirFunctionValueNumber2" : "MlirFunctionNumber1";
+                string factoryName = kind switch {
+                    "value1" => "MlirFunctionValue1", "number_to_number" => "MlirFunctionNumberToNumber",
+                    "value_number2" => "MlirFunctionValueNumber2", _ => "MlirFunctionNumber1"
+                };
                 int create = plan.Method(6, jsRuntime, factoryName, -5, [functionBodyType, bodyType, -5, -4, -6, -4, -2]);
                 factory = (bodyType, bodyConstructor, create);
                 argumentFactories.Add(kind, factory);
@@ -846,14 +892,14 @@ internal static partial class MlirAssemblyEmitter
                                 throw Unsupported("Invalid callable metadata");
                             Function? argumentTarget = null;
                             string? argumentKind = null;
-                            foreach (string kind in new[] { "number1", "value1", "value_number2" }) {
+                            foreach (string kind in new[] { "number1", "value1", "value_number2", "number_pair" }) {
                                 if (!attrs.Remove(kind + "_callee", out var argumentSymbol)) continue;
                                 if (argumentTarget != null) throw Unsupported("Conflicting callable adapters");
-                                bool pair = kind == "value_number2";
+                                bool pair = kind is "value_number2" or "number_pair";
                                 if (argumentSymbol.Kind != "symbol" || !byName.TryGetValue(Text(argumentSymbol.Hex), out argumentTarget) ||
                                     argumentTarget.Source.Blocks.IsEmpty || argumentTarget.Inputs.Length != (pair ? 4 : 3) ||
                                     argumentTarget.Inputs[0] != new Storage(Kind.Value) || argumentTarget.Inputs[1] != new Storage(Kind.Value) ||
-                                    argumentTarget.Inputs[2] != new Storage(kind == "number1" ? Kind.Number : Kind.Value) ||
+                                    argumentTarget.Inputs[2] != new Storage(kind is "number1" or "number_pair" ? Kind.Number : Kind.Value) ||
                                     pair && argumentTarget.Inputs[3] != new Storage(Kind.Number) ||
                                     (kind == "number1"
                                         ? argumentTarget.Output != new Storage(Kind.Value) && argumentTarget.Output != new Storage(Kind.Number)
@@ -875,12 +921,16 @@ internal static partial class MlirAssemblyEmitter
                             Ins(0x7e, cachedBody); Ins(0x25); Ins(0x3a, ready); Ins(0x26);
                             Ins(0x14); Ins(0xfe06, target.Method); Ins(0x73, functionBodyConstructor);
                             Ins(0x25); Ins(0x80, cachedBody); Ins(-1, ready);
-                            if (argumentTarget != null) LoadArgumentAdapter(argumentKind!, argumentTarget.Method);
+                            if (argumentTarget != null && argumentKind != "number_pair")
+                                LoadArgumentAdapter(argumentKind!, argumentTarget.Method);
                             Load(op.Operands[0]);
                             plan.StringBytes(f.Method, Convert.FromHexString(name.Hex ?? throw Unsupported("Missing callable name")));
                             Ins(0x20, (int)Bits(length));
                             plan.StringBytes(f.Method, Convert.FromHexString(source.Hex ?? throw Unsupported("Missing callable source")));
-                            Ins(0x20, (int)Bits(ordinary)); Ins(0x28, argumentTarget == null ? createFunction : argumentFactories[argumentKind!].Factory); break;
+                            Ins(0x20, (int)Bits(ordinary));
+                            if (argumentKind == "number_pair") Ins(0x73, NumberPairConstructor(argumentTarget!, op.Source));
+                            else Ins(0x28, argumentTarget == null ? createFunction : argumentFactories[argumentKind!].Factory);
+                            break;
                         }
                         case "cf.br": Arity(op.Successors[0].Arguments.Length, 0, 1); Edge(op.Successors[0]); break;
                         case "cf.cond_br":

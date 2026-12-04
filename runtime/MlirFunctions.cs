@@ -8,25 +8,41 @@ public delegate double? MlirNumber0Body(object environment, object receiver);
 public delegate double? MlirNumberCaptureBody(double captured, double? value);
 public delegate double? MlirValueNumber2Body(object environment, object receiver, object first, double? second);
 
+public abstract class MlirCallableBase(object environment, string name, int length, string source)
+    : JsMethodFunction(null, null, name, length)
+{
+    TsObject home;
+    internal override void SetObjectHome(TsObject value) => home = value;
+    protected object Environment => environment;
+    protected object Receiver(object receiver) => home == null ? receiver : new JsObjectMethodReceiver(home, receiver);
+    public override string GetSourceText() => source;
+}
+
+public class MlirCallable(MlirFunctionBody body, object environment, string name, int length, string source)
+    : MlirCallableBase(environment, name, length, source)
+{
+    public override object InvokeWithReceiver(object receiver, object[] arguments)
+        => body(Environment, Receiver(receiver), arguments);
+    public override object InvokeArgument1(object value) => InvokeReceiverArgument1(Js.Undefined, value);
+    public override object InvokeContinuation(object value) => InvokeReceiverArgument1(Js.Undefined, value);
+}
+
+public abstract class MlirNumberPairCallable : MlirCallable
+{
+    protected MlirNumberPairCallable(MlirFunctionBody body, object environment, string name, int length, string source, bool ordinary)
+        : base(body, environment, name, length, source)
+    {
+        if (ordinary) Js.MarkFunctionPrototype(this);
+    }
+    public sealed override bool SupportsArrayNumber() => true;
+    public sealed override bool SupportsNumberResult() => true;
+    public abstract override double? InvokeNumber2(double? first, double? second);
+    public sealed override object InvokeArrayNumber(object receiver, double first, double second, object source) =>
+        Js.BoxNumber(InvokeNumber2(first, second));
+}
+
 public static partial class Js
 {
-    abstract class MlirCallableBase(object environment, string name, int length, string source)
-        : JsMethodFunction(null, null, name, length)
-    {
-        TsObject home;
-        internal override void SetObjectHome(TsObject value) => home = value;
-        protected object Environment => environment;
-        protected object Receiver(object receiver) => home == null ? receiver : new JsObjectMethodReceiver(home, receiver);
-        public override string GetSourceText() => source;
-    }
-    class MlirCallable(MlirFunctionBody body, object environment, string name, int length, string source)
-        : MlirCallableBase(environment, name, length, source)
-    {
-        public override object InvokeWithReceiver(object receiver, object[] arguments)
-            => body(Environment, Receiver(receiver), arguments);
-        public override object InvokeArgument1(object value) => InvokeReceiverArgument1(Undefined, value);
-        public override object InvokeContinuation(object value) => InvokeReceiverArgument1(Undefined, value);
-    }
     sealed class MlirValue1Callable(MlirFunctionBody body, MlirFunctionBody valueBody, object environment, string name, int length, string source)
         : MlirCallable(body, environment, name, length, source)
     {
@@ -203,6 +219,7 @@ public static partial class Js
     }
     public static double? MlirInvokeNumberPair(object target, object receiver, double? first, double? second, bool isMethod)
     {
+        if (target is MlirNumberPairCallable function) return function.InvokeNumber2(first, second);
         if (target is MathExtremeFunction extreme) return extreme.Apply(NumberValue(first), NumberValue(second));
         return MlirInvokeValueNumber(target, receiver, BoxNumber(first), second, isMethod);
     }
