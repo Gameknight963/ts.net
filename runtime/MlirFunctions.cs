@@ -41,6 +41,30 @@ public abstract class MlirNumberPairCallable : MlirCallable
         Js.BoxNumber(InvokeNumber2(first, second));
 }
 
+public class MlirNumberToNumberCallable(MlirFunctionBody body, MlirNumberToNumberBody numberBody, object environment, string name, int length, string source)
+    : MlirCallable(body, environment, name, length, source)
+{
+    internal double? Number(object receiver, double? value) => numberBody(Environment, Receiver(receiver), value);
+    internal object EnvironmentIfAdapterMatches(MlirNumberToNumberBody expected) =>
+        ReferenceEquals(numberBody, expected) ? Environment : null;
+    public override object InvokeReceiverNumber1(object receiver, double? value) => Js.BoxNumber(Number(receiver, value));
+    public override object InvokeReceiverArgument1(object receiver, object value) => InvokeReceiverNumber1(receiver, Js.MlirCheckedNumber(value));
+}
+
+public abstract class MlirArrayNumber1Callable : MlirNumberToNumberCallable
+{
+    protected MlirArrayNumber1Callable(MlirFunctionBody body, MlirNumberToNumberBody numberBody, object environment, string name, int length, string source, bool ordinary)
+        : base(body, numberBody, environment, name, length, source)
+    {
+        if (ordinary) Js.MarkFunctionPrototype(this);
+    }
+    public sealed override bool SupportsArrayNumber() => true;
+    public sealed override bool SupportsNumberResult() => true;
+    public abstract override double? InvokeNumber2(double? first, double? second);
+    public sealed override object InvokeArrayNumber(object receiver, double first, double second, object source) =>
+        Js.BoxNumber(InvokeNumber2(first, second));
+}
+
 public static partial class Js
 {
     sealed class MlirValue1Callable(MlirFunctionBody body, MlirFunctionBody valueBody, object environment, string name, int length, string source)
@@ -118,15 +142,6 @@ public static partial class Js
         : MlirCallable(body, environment, name, length, source)
     {
         public override object InvokeReceiverNumber1(object receiver, double? value) => numberBody(Environment, Receiver(receiver), value);
-        public override object InvokeReceiverArgument1(object receiver, object value) => InvokeReceiverNumber1(receiver, MlirCheckedNumber(value));
-    }
-    sealed class MlirNumberToNumberCallable(MlirFunctionBody body, MlirNumberToNumberBody numberBody, object environment, string name, int length, string source)
-        : MlirCallable(body, environment, name, length, source)
-    {
-        internal double? Number(object receiver, double? value) => numberBody(Environment, Receiver(receiver), value);
-        internal object EnvironmentIfAdapterMatches(MlirNumberToNumberBody expected) =>
-            ReferenceEquals(numberBody, expected) ? Environment : null;
-        public override object InvokeReceiverNumber1(object receiver, double? value) => BoxNumber(Number(receiver, value));
         public override object InvokeReceiverArgument1(object receiver, object value) => InvokeReceiverNumber1(receiver, MlirCheckedNumber(value));
     }
     sealed class MlirValueNumber2Callable(MlirFunctionBody body, MlirValueNumber2Body numberBody, object environment, string name, int length, string source)
