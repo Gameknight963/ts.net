@@ -56,9 +56,9 @@ if (args.SequenceEqual(new[] { "--check-numeric-adapters" }))
     return;
 }
 
-if (args.Length == 2 && args[0] == "--check-unary-array-callbacks")
+if (args.Length == 2 && args[0] is "--check-unary-array-callbacks" or "--check-unary-array-predicates")
 {
-    try { UnaryArrayCallbackChecks.Check(args[1]); }
+    try { UnaryArrayCallbackChecks.Check(args[1], predicates: args[0] == "--check-unary-array-predicates"); }
     catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
     return;
 }

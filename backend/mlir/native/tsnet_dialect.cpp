@@ -108,8 +108,7 @@ mlir::LogicalResult MakeFunctionOp::verify() {
         if (!typed || typed.isExternal() || typed.getNumArguments() != 3 || typed.getNumResults() != 1 ||
             !mlir::isa<ValueType>(typed.getArgumentTypes()[0]) || !mlir::isa<ValueType>(typed.getArgumentTypes()[1]) ||
             !mlir::isa<NumberType>(typed.getArgumentTypes()[2]) ||
-            !mlir::isa<ValueType, NumberType>(typed.getResultTypes()[0]) ||
-            (number1Array && !mlir::isa<NumberType>(typed.getResultTypes()[0])))
+            !mlir::isa<ValueType, NumberType>(typed.getResultTypes()[0]))
             return emitOpError("numeric adapter requires value environment/receiver, number argument and value or number result");
     }
     if (number2 || numberPair) {

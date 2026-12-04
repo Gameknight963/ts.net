@@ -224,7 +224,9 @@ internal static partial class MlirAssemblyEmitter
         {
             if (numericCallbackConstructors.TryGetValue(adapter.Method, out int constructor)) return constructor;
             bool unary = unaryDelegateType != 0;
-            int callable = plan.Ref("Tsnet.Runtime", "", unary ? "MlirArrayNumber1Callable" : "MlirNumberPairCallable");
+            bool valueResult = adapter.Output.Kind == Kind.Value;
+            string callbackBase = !unary ? "MlirNumberPairCallable" : valueResult ? "MlirArrayValue1Callable" : "MlirArrayNumber1Callable";
+            int callable = plan.Ref("Tsnet.Runtime", "", callbackBase);
             int environmentBase = plan.Ref("Tsnet.Runtime", "", "MlirCallableBase");
             int environment = plan.Method(6, environmentBase, "get_Environment", -5, [], flags: 1);
             int undefined = plan.Method(6, jsRuntime, "GetUndefined", -5, []);
@@ -237,32 +239,53 @@ internal static partial class MlirAssemblyEmitter
                 plan.Instruction(constructor, 0xfe09, argument);
             plan.Instruction(constructor, 0x28, baseConstructor);
             plan.Instruction(constructor, 0x2a);
-            int invoke = plan.Method(5, type, "InvokeNumber2", -10, [-10, -10], flags: 0xc6);
-            EmitTypedCall(invoke, raw: false);
-            if (unary && HasPackedNumericResult(adapter))
+            int[] arrayArguments = [-5, -3, -3, -5];
+            if (valueResult)
             {
-                foreach (string capability in new[] { "HasPureNumericBody", "SupportsPackedArrayNumberResult" }) {
-                    int method = plan.Method(5, type, capability, -2, [], flags: 0xc6);
-                    plan.Instruction(method, 0x20, 1);
-                    plan.Instruction(method, 0x2a);
+                int invoke = plan.Method(5, type, "InvokeArrayNumber", -5, arrayArguments, flags: 0xc6);
+                EmitTypedCall(invoke, adapter.Method, firstArgument: 2, wrapInput: true);
+                if (RawPredicateBody(adapter, byName, bindings) is { } predicate)
+                {
+                    var worker = new Function(predicate) { Name = adapter.Name + "_array_truth" };
+                    worker.Method = plan.Method(5, program, worker.Name, -2, worker.Inputs.Select(IlType).ToArray(), flags: 0x93);
+                    EmitFunction(worker);
+                    int truth = plan.Method(5, type, "InvokeArrayNumberTruth", -2, arrayArguments, flags: 0xc6);
+                    EmitTypedCall(truth, worker.Method, firstArgument: 2, wrapInput: true);
+                    AddCapability("HasPureNumericBody");
                 }
-                int packed = plan.Method(5, type, "InvokePackedArrayNumberResult", -3, [-3, -3], flags: 0xc6);
-                EmitTypedCall(packed, raw: true);
+            }
+            else
+            {
+                int invoke = plan.Method(5, type, "InvokeNumber2", -10, [-10, -10], flags: 0xc6);
+                EmitTypedCall(invoke, adapter.Method, firstArgument: 1, wrapInput: false);
+                if (unary && HasPackedNumericResult(adapter))
+                {
+                    AddCapability("HasPureNumericBody");
+                    AddCapability("SupportsPackedArrayNumberResult");
+                    int packed = plan.Method(5, type, "InvokePackedArrayNumberResult", -3, [-3, -3], flags: 0xc6);
+                    EmitTypedCall(packed, adapter.Method, firstArgument: 1, wrapInput: true, unwrapNumber: true);
+                }
             }
             numericCallbackConstructors.Add(adapter.Method, constructor);
             return constructor;
 
-            void EmitTypedCall(int method, bool raw)
+            void AddCapability(string name)
+            {
+                int method = plan.Method(5, type, name, -2, [], flags: 0xc6);
+                plan.Instruction(method, 0x20, 1);
+                plan.Instruction(method, 0x2a);
+            }
+            void EmitTypedCall(int method, int target, int firstArgument, bool wrapInput, bool unwrapNumber = false)
             {
                 using var sourceScope = plan.Source(method, source);
                 plan.Instruction(method, 0xfe09, 0);
                 plan.Instruction(method, 0x28, environment);
                 plan.Instruction(method, 0x28, undefined);
-                plan.Instruction(method, 0xfe09, 1);
-                if (raw) plan.Instruction(method, 0x28, plan.Method(6, jsRuntime, "WrapNumber", -10, [-3]));
+                plan.Instruction(method, 0xfe09, firstArgument);
+                if (wrapInput) plan.Instruction(method, 0x28, plan.Method(6, jsRuntime, "WrapNumber", -10, [-3]));
                 if (!unary) plan.Instruction(method, 0xfe09, 2);
-                plan.Instruction(method, 0x28, adapter.Method);
-                if (raw) plan.Instruction(method, 0x28, plan.Method(6, jsRuntime, "NumberValue", -3, [-10]));
+                plan.Instruction(method, 0x28, target);
+                if (unwrapNumber) plan.Instruction(method, 0x28, plan.Method(6, jsRuntime, "NumberValue", -3, [-10]));
                 plan.Instruction(method, 0x2a);
             }
         }
@@ -932,8 +955,8 @@ internal static partial class MlirAssemblyEmitter
                                     throw Unsupported("Invalid typed callable adapter");
                                 argumentKind = kind == "number1" && argumentTarget.Output.Kind == Kind.Number ? "number_to_number" : kind;
                             }
-                            if (arrayNumber1 && argumentKind != "number_to_number")
-                                throw Unsupported("Numeric array callback requires a number-to-number adapter");
+                            if (arrayNumber1 && argumentKind is not ("number1" or "number_to_number"))
+                                throw Unsupported("Numeric array callback requires a unary numeric adapter");
                             EnsureFunctionFactory();
                             if (!functionBodies.TryGetValue(target.Method, out int cachedBody))
                             {
@@ -956,7 +979,7 @@ internal static partial class MlirAssemblyEmitter
                             plan.StringBytes(f.Method, Convert.FromHexString(source.Hex ?? throw Unsupported("Missing callable source")));
                             Ins(0x20, (int)Bits(ordinary));
                             if (arrayNumber1 || argumentKind == "number_pair") {
-                                int unaryDelegateType = arrayNumber1 ? argumentFactories["number_to_number"].Type : 0;
+                                int unaryDelegateType = arrayNumber1 ? argumentFactories[argumentKind!].Type : 0;
                                 Ins(0x73, NumericCallbackConstructor(argumentTarget!, op.Source, unaryDelegateType));
                             }
                             else Ins(0x28, argumentTarget == null ? createFunction : argumentFactories[argumentKind!].Factory);

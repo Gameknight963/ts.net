@@ -22,7 +22,7 @@ public sealed class MlirSession : IDisposable
     public MlirSession()
     {
         try {
-            if (Native.AbiVersion() != 26)
+            if (Native.AbiVersion() != 27)
                 throw new NotSupportedException("The MLIR bridge has an incompatible ABI. Rebuild the bridge and compiler together, or use --backend il.");
         }
         catch (DllNotFoundException error) {

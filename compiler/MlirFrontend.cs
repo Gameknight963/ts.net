@@ -1677,7 +1677,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             var abi = owner.ArgumentAdapter(fn);
             string numeric = abi == ArgumentAbi.None ? "" : $", {ArgumentAdapterName(abi)}_callee = @{owner.FunctionName(fn)}_{ArgumentAdapterName(abi)}_adapter";
             // Array calls can ignore their receiver and later arguments only for this source function shape.
-            if (abi == ArgumentAbi.Number1 && fn.fourth == 0 && owner.AbiType(fn) == "!tsnet.number")
+            if (abi == ArgumentAbi.Number1 && fn.fourth == 0)
                 numeric += ", number1_array = true";
             string operation = number0 ? "tsnet.make_number0_function" : "tsnet.make_function";
             string adapter = number0 ? "_number0_adapter" : "_adapter";
