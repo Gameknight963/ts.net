@@ -17,6 +17,9 @@ sealed partial class OwnProperties : ObjectPropertyState
     // Low bits remember first writes; this bit remains set after a cell is created.
     const int HasNumberCells = 16;
     const int PossibleIndexKeys = 32;
+    const int StableBuiltinMethods = 64;
+    internal bool HasStableBuiltinMethods => (numericWrites & StableBuiltinMethods) != 0;
+    internal void WatchBuiltinMethods() => numericWrites |= StableBuiltinMethods;
     internal bool MayHaveIndexKeys => (numericWrites & PossibleIndexKeys) != 0;
     internal bool HasSymbolKeys => symbolCount != 0;
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -71,6 +74,7 @@ sealed partial class OwnProperties : ObjectPropertyState
     internal bool TrySetNumber(string key, double? value)
     {
         ArgumentNullException.ThrowIfNull(key);
+        numericWrites &= ~StableBuiltinMethods;
         if (key == key0) {StoreNumber(ref value0, value, 1);return true;}
         if (key == key1) {StoreNumber(ref value1, value, 2);return true;}
         if (key == key2) {StoreNumber(ref value2, value, 4);return true;}
@@ -213,6 +217,7 @@ sealed partial class OwnProperties : ObjectPropertyState
     {
         set {
             ArgumentNullException.ThrowIfNull(key);
+            numericWrites &= ~StableBuiltinMethods;
             if (key==key0) { Store(ref value0, value);return; }
             if (key==key1) { Store(ref value1, value);return; }
             if (key==key2) { Store(ref value2, value);return; }
@@ -267,6 +272,7 @@ sealed partial class OwnProperties : ObjectPropertyState
     public bool Remove(string key)
     {
         ArgumentNullException.ThrowIfNull(key);
+        numericWrites &= ~StableBuiltinMethods;
         for (int i=0;i<inlineCount;i++) {
             if (InlineKey(i)!=key) continue;
             for(int j=i;j+1<inlineCount;j++) InlineSet(j,InlineKey(j+1),InlineValue(j+1));

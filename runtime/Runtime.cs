@@ -354,6 +354,33 @@ public static partial class Js
     }
     public static object IndexGet(object receiver, object key)
     {
+        if (receiver is string && key is string name)
+        {
+            var method = name switch
+            {
+                "charCodeAt" => StringMethodsSnapshot.Current.CharCodeAt,
+                "charAt" => StringMethodsSnapshot.Current.CharAt,
+                "slice" => StringMethodsSnapshot.Current.Slice,
+                "substring" => StringMethodsSnapshot.Current.Substring,
+                "includes" => StringMethodsSnapshot.Current.Includes,
+                "replace" => StringMethodsSnapshot.Current.Replace,
+                "split" => StringMethodsSnapshot.Current.Split,
+                "trim" => StringMethodsSnapshot.Current.Trim,
+                "indexOf" => StringMethodsSnapshot.Current.IndexOf,
+                _ => null
+            };
+            if (method != null && StringMethodsSnapshot.Current.IsValid(RuntimeNamespaces.String)) return method;
+        }
+        if (receiver is JsRegExp regex && !regex.HasPropertyOverrides && key is string regexKey)
+        {
+            var method = regexKey switch
+            {
+                "exec" => RegExpMethodsSnapshot.Current.Exec,
+                "test" => RegExpMethodsSnapshot.Current.Test,
+                _ => null
+            };
+            if (method != null && RegExpMethodsSnapshot.Current.IsValid(RuntimeNamespaces.RegExp)) return method;
+        }
         if (IsNullish(receiver)) throw new InvalidOperationException("Cannot read property of null or undefined");
         if (receiver is JsArray array) return array.GetIndex(key);
         if (receiver is TypedArrayValue typed && key is double number) return typed.ReadIndex(number);
