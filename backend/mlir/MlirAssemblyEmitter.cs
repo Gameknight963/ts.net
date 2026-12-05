@@ -821,9 +821,15 @@ internal static partial class MlirAssemblyEmitter
                                 if (callee.Inputs.Length == 0 && Binds(callee, UndefinedBinding))
                                     undefinedValues.Add(op.Results[0].Id);
                                 else if (callee.Inputs.Length == 1 && callee.Inputs[0].Kind == Kind.String &&
-                                    Binds(callee, BoxStringBinding) && definitions.TryGetValue(op.Operands[0], out var text) &&
-                                    text.Name == "tsnet.string_constant")
-                                    boxedStringConstants.Add(op.Results[0].Id, op.Operands[0]);
+                                    Binds(callee, BoxStringBinding))
+                                {
+                                    int operand = op.Operands[0];
+                                    if (definitions.TryGetValue(operand, out var text) && text.Name == "tsnet.string_constant")
+                                        boxedStringConstants.Add(op.Results[0].Id, operand);
+                                    // Strings already satisfy the managed object representation.
+                                    Load(operand);
+                                    break;
+                                }
                             }
                             if (TryEmitKnownEquality(callee, op)) break;
                             if (TryEmitInt32Conversion(callee, op)) break;
