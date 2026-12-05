@@ -30,3 +30,23 @@ for (let repeat = 0; repeat < 2; repeat++) {
  const regex = new Derived('\\p{Letter}+', 'u');
  console.log('subclass', regex instanceof Derived, regex.field, regex.test('abc'));
 }
+
+const reusable = /(?<letters>\p{L}+)/dgu;
+for (const input of ['abc', 'Ωabc', '😀abc', '\ud800abc', 'a'.repeat(1025)]) {
+ reusable.lastIndex = 0;
+ const found = reusable.exec(input);
+ console.log('ascii and unicode', found?.[0].length, found?.index, JSON.stringify(found?.indices), reusable.lastIndex);
+}
+(reusable as any).compile('\\p{N}+', 'gu');
+console.log('recompiled unicode', reusable.exec('letters123')?.[0], reusable.lastIndex);
+(reusable as any).compile('letters', 'g');
+console.log('recompiled plain', reusable.exec('letters123')?.[0], reusable.lastIndex);
+
+const repeated = /(?:(\p{Script=Greek})|(?<latin>a)|b)+/dyu;
+for (const input of ['ab', 'ba', 'Ωb', 'a', '']) {
+ repeated.lastIndex = 0;
+ const found = repeated.exec(input);
+ console.log('restricted captures', JSON.stringify(found), JSON.stringify(found?.indices), repeated.lastIndex);
+}
+repeated.lastIndex = 2;
+console.log('sticky out of range', repeated.exec('a'), repeated.lastIndex);

@@ -14,6 +14,9 @@ internal sealed class JsRegExp(string pattern, string flags, Regex engine, strin
     internal string Pattern = pattern, Flags = flags;
     internal bool FoldInput = Js.RegExpNeedsFoldInput(engine);
     internal Regex Engine = engine;
+    internal Lazy<Regex> AsciiEngine;
+    internal Regex MatchEngine(string text) =>
+        AsciiEngine is { } ascii && text.Length <= 1024 && Ascii.IsValid(text.AsSpan()) ? ascii.Value : Engine;
     internal string[] NamedGroups = namedGroups;
     internal int[] NamedCaptureIndices = Js.RegExpCaptureIndices(engine, namedGroups);
     internal int[][] DuplicateCaptureIndices = Js.RegExpDuplicateCaptureIndices(engine, namedGroups);
@@ -260,7 +263,7 @@ public static partial class Js
         string canonical = ""; foreach (char flag in "dgimsuvy") if (seen.Contains(flag)) canonical += flag;
         if (unicode) {
             var compiled = UnicodeRegExpEngines.Compile(text, options, seen.Contains('s'), seen.Contains('v'));
-            return new JsRegExp(text, canonical, compiled.Engine, compiled.Names);
+            return new JsRegExp(text, canonical, compiled.Engine, compiled.Names) { AsciiEngine = compiled.AsciiEngine };
         }
         var engine = RegExpEngine(text, options, seen.Contains('s'), false, out var names);
         return new JsRegExp(text, canonical, engine, names);
@@ -300,7 +303,7 @@ public static partial class Js
             if (!matches.MoveNext() || sticky && matches.Current.Index != position) { regex.LastIndex = 0d; return BoxBoolean(false); }
             regex.LastIndex = (double)(matches.Current.Index + matches.Current.Length); return BoxBoolean(true);
         }
-        Match match = regex.Engine.Match(matchingText, (int)position);
+        Match match = regex.MatchEngine(matchingText).Match(matchingText, (int)position);
         if (!match.Success || sticky && match.Index != position) { if (global || sticky) regex.LastIndex = 0d; return null; }
         if (global || sticky) regex.LastIndex = (double)(match.Index + match.Length);
         return match;
@@ -395,6 +398,7 @@ public static partial class Js
                 target.Flags = replacement.Flags;
                 target.FoldInput = replacement.FoldInput;
                 target.Engine = replacement.Engine;
+                target.AsciiEngine = replacement.AsciiEngine;
                 target.NamedGroups = replacement.NamedGroups;
                 target.NamedCaptureIndices = replacement.NamedCaptureIndices;
                 target.DuplicateCaptureIndices = replacement.DuplicateCaptureIndices;

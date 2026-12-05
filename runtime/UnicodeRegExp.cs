@@ -9,11 +9,12 @@ public static partial class Js
 {
     static class UnicodeRegExpEngines
     {
-        static readonly Dictionary<(string Source, RegexOptions Options, bool DotAll, bool UnicodeSets), (Regex Engine, string[] Names)> Values = new();
+        static readonly Dictionary<(string Source, RegexOptions Options, bool DotAll, bool UnicodeSets),
+            (Regex Engine, string[] Names, Lazy<Regex> AsciiEngine)> Values = new();
         static readonly ConditionalWeakTable<Regex, object> FoldedInputEngines = new();
         static readonly object Folded = new();
         internal static bool FoldsInput(Regex engine) => FoldedInputEngines.TryGetValue(engine, out _);
-        internal static (Regex Engine, string[] Names) Compile(string source, RegexOptions options, bool dotAll, bool unicodeSets)
+        internal static (Regex Engine, string[] Names, Lazy<Regex> AsciiEngine) Compile(string source, RegexOptions options, bool dotAll, bool unicodeSets)
         {
             lock (Values) {
                 var key = (source, options, dotAll, unicodeSets);
@@ -23,7 +24,11 @@ public static partial class Js
                 reader.ValidateCaseModes();
                 if (reader.NeedsFoldInput) FoldedInputEngines.Add(engine, Folded);
                 if (Values.Count >= 64) Values.Clear();
-                compiled = (engine, names); Values.Add(key, compiled);
+                Lazy<Regex> asciiEngine = null;
+                if (!unicodeSets && (options & RegexOptions.IgnoreCase) == 0 && !reader.NeedsFoldInput && reader.HasNonAsciiRanges)
+                    asciiEngine = new(() => RegExpEngine(new UnicodeRegExpReader(source, false, false, asciiOnly: true).Rewrite(),
+                        options, dotAll, true, out _));
+                compiled = (engine, names, asciiEngine); Values.Add(key, compiled);
                 return compiled;
             }
         }
@@ -96,8 +101,26 @@ public static partial class Js
     static int RegExpStartIndex(string text, int index, bool unicode) =>
         unicode && index > 0 && index < text.Length && char.IsLowSurrogate(text[index]) && char.IsHighSurrogate(text[index - 1]) ? index - 1 : index;
 
-    sealed partial class UnicodeRegExpReader(string source, bool ignoreCase, bool unicodeSets)
+    sealed partial class UnicodeRegExpReader(string source, bool ignoreCase, bool unicodeSets, bool asciiOnly = false)
     {
+        internal bool HasNonAsciiRanges { get; private set; }
+
+        string CharacterAtom(List<RegExpCodePointRange> ranges)
+        {
+            if (!asciiOnly)
+            {
+                foreach (var range in ranges)
+                    if (range.Last > 0x7f) { HasNonAsciiRanges = true; break; }
+                return RegExpCodePointAtom(ranges);
+            }
+            var ascii = new List<RegExpCodePointRange>();
+            foreach (var range in ranges)
+                if (range.First <= 0x7f) ascii.Add(new(range.First, Math.Min(range.Last, 0x7f)));
+            // Capture-reset analysis still needs to see a consuming atom for
+            // a nonempty class. This code unit cannot occur in the guarded input.
+            return ascii.Count == 0 && ranges.Count != 0 ? "[\\u0080]" : RegExpCodePointAtom(ascii);
+        }
+
         int position;
         bool atomIsSet;
         int Hex(int digits)
@@ -192,7 +215,7 @@ public static partial class Js
             if (ignoreCase) ranges = UnicodeRegExpFolding.Close(ranges);
             if (invert) ranges = InvertRegExpRanges(ranges);
             TrackSensitiveRanges(ranges);
-            return RegExpCodePointAtom(ranges);
+            return CharacterAtom(ranges);
         }
         int CaptureCount()
         {
@@ -246,7 +269,7 @@ public static partial class Js
                     }
                     var ranges = Atom(false);
                     TrackSensitiveRanges(ranges);
-                    result.Append(RegExpCodePointAtom(ignoreCase ? UnicodeRegExpFolding.Close(ranges) : ranges)); continue;
+                    result.Append(CharacterAtom(ignoreCase ? UnicodeRegExpFolding.Close(ranges) : ranges)); continue;
                 }
                 if (ch == '(') {
                     bool assertion = position + 2 < source.Length && source[position + 1] == '?' && (source[position + 2] is '=' or '!' || position + 3 < source.Length && source[position + 2] == '<' && source[position + 3] is '=' or '!');
@@ -286,7 +309,7 @@ public static partial class Js
                 if (char.IsSurrogate(ch) || ignoreCase && !"^$.*+?()|".Contains(ch)) {
                     var ranges = Atom(false);
                     TrackSensitiveRanges(ranges);
-                    result.Append(RegExpCodePointAtom(ignoreCase ? UnicodeRegExpFolding.Close(ranges) : ranges)); continue;
+                    result.Append(CharacterAtom(ignoreCase ? UnicodeRegExpFolding.Close(ranges) : ranges)); continue;
                 }
                 result.Append(ch); position++;
             }
