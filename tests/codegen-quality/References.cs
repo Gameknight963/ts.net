@@ -214,6 +214,26 @@ static class References
         return sum;
     }
 
+    sealed class PrivateMethodItem
+    {
+        int First() => 2;
+        int Second() => 3;
+        internal int Read() => First() + Second();
+    }
+
+    static List<PrivateMethodItem> retainedPrivateMethodItems = [];
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double PrivateMethods()
+    {
+        List<PrivateMethodItem> items = [];
+        for (int i = 0; i < 10000; i++) items.Add(new PrivateMethodItem());
+        retainedPrivateMethodItems = items;
+        double total = 0;
+        for (int i = 0; i < items.Count; i++) total += items[i].Read();
+        return total;
+    }
+
     sealed class TextItem(string name) {internal string Name = name;}
     static class StoredTextItems
     {
