@@ -368,6 +368,7 @@ public static partial class Js
         {
             var holder = new JsDynamicObject(); holder.DefineOwn("", input);
             object root = Prepare(holder, ""); if (Omitted(root)) return Undefined;
+            if (root is JsArray array && array.GetType() == typeof(JsArray) && WriteDenseStrings(array)) return output.ToString();
             if (root is NumberArray or TaggedArray && TryPlatformPackedNumbers((JsArray)root) is string packed) return packed;
             WriteValue(root);
             while (frames.Count != 0)
@@ -404,6 +405,27 @@ public static partial class Js
                 WriteValue(value);
             }
             return output.ToString();
+        }
+
+        bool WriteDenseStrings(JsArray array)
+        {
+            if (replacer != null || propertyList != null || gap.Length != 0 || array.HasIndexedAccessors)
+                return false;
+            uint length = array.ElementCount;
+            if (array.DenseRange(length) is not { } values) return false;
+            var elements = values.AsSpan(0, (int)length);
+            // Present primitive strings skip element hooks and inherited indices.
+            foreach (object element in elements)
+                if (element is not string) return false;
+
+            output.Append('[');
+            for (int i = 0; i < elements.Length; i++)
+            {
+                if (i != 0) output.Append(',');
+                QuoteJson(output, (string)elements[i]);
+            }
+            output.Append(']');
+            return true;
         }
     }
 }

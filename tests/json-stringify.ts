@@ -108,6 +108,18 @@ for (const depth of [0, 1, 15, 16, 17, 40]) {
 }
 show('numeric array values', [-0, 1, NaN, Infinity, 1e-7, 1e21]);
 {
+    let calls = 0;
+    const values = ['quote"', '\\', '\uD800'];
+    const inherited = Object.create(Array.prototype);
+    Object.defineProperty(inherited, '1', { get() { calls++; return 'inherited'; } });
+    Object.setPrototypeOf(values, inherited);
+    show('prepared dense string array', { toJSON() { calls++; return values; } });
+    console.log('dense string hooks', calls);
+    Reflect.deleteProperty(values, '1');
+    show('prepared string array with a hole', { toJSON() { calls++; return values; } });
+    console.log('sparse string hooks', calls);
+}
+{
     const packed = [-0, 1, NaN, Infinity, 1e-7, 1e21];
     show('nested numeric indentation', {values: packed, again: packed}, undefined, 2);
     show('numeric property list', [packed, []], ['values'], '..');
