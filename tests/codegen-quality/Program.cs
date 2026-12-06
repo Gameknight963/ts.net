@@ -34,6 +34,7 @@ static class Program
                 "objects" => References.Objects,
                 "escapingobjects" => References.EscapingObjects,
                 "classstringwrites" => References.ClassStringWrites,
+                "classreferencewrites" => References.ClassReferenceWrites,
                 "classmethodreads" => References.ClassMethodReads,
                 "privatemethods" => References.PrivateMethods,
                 "indexdispatch" => References.IndexDispatch,

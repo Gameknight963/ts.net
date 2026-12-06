@@ -15,6 +15,7 @@
     { "name": "objects", "result": 5000450000, "batch": 20, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "escapingobjects", "result": 5000450000, "batch": 5, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "classstringwrites", "result": 700000, "batch": 20, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
+    { "name": "classreferencewrites", "result": 400000, "batch": 5, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "classmethodreads", "result": 100000, "batch": 20, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "privatemethods", "result": 50000, "batch": 5, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "indexdispatch", "result": 300000, "batch": 10, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },

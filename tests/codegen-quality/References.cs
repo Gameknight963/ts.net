@@ -190,6 +190,34 @@ static class References
         return sum;
     }
 
+    sealed record ReferencePayload(string Text);
+    sealed class ReferenceItem
+    {
+        internal ReferencePayload Payload = new("");
+    }
+    static class StoredReferenceItems
+    {
+        internal static readonly ReferencePayload Short = new("abc");
+        internal static readonly ReferencePayload Long = new("abcde");
+        internal static readonly ReferenceItem[] Values = Create();
+        static ReferenceItem[] Create()
+        {
+            var values = new ReferenceItem[100000];
+            for (int i = 0; i < values.Length; i++) values[i] = new ReferenceItem();
+            return values;
+        }
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double ClassReferenceWrites()
+    {
+        var items = StoredReferenceItems.Values;
+        for (int i = 0; i < items.Length; i++)
+            items[i].Payload = (i & 1) == 0 ? StoredReferenceItems.Short : StoredReferenceItems.Long;
+        double total = 0;
+        for (int i = 0; i < items.Length; i++) total += items[i].Payload.Text.Length;
+        return total;
+    }
+
     sealed class MethodItem(double value)
     {
         internal double Value = value;
