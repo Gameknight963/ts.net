@@ -93,3 +93,35 @@ class Forgery {
 }
 try{new Forgery().read();}catch(error){console.log('forged-read',error instanceof TypeError);}
 try{new Forgery().update();}catch(error){console.log('forged-update',error instanceof TypeError);}
+
+class MethodCarrier {}
+class ReturnReceiver {
+    constructor(receiver?: object) {
+        if (receiver !== undefined) return receiver as ReturnReceiver;
+    }
+}
+class FirstMethodStamp extends ReturnReceiver {
+    #method() { return 7; }
+    static has(receiver: object) { return #method in receiver; }
+    static read(receiver: any) { return receiver.#method(); }
+}
+class SecondMethodStamp extends ReturnReceiver {
+    #method() { return 13; }
+    static read(receiver: any) { return receiver.#method(); }
+}
+const carrier = new MethodCarrier();
+new FirstMethodStamp(carrier);
+new SecondMethodStamp(carrier);
+Object.setPrototypeOf(carrier, null);
+console.log('method-stamps', FirstMethodStamp.has(carrier), FirstMethodStamp.read(carrier),
+    SecondMethodStamp.read(carrier), FirstMethodStamp.has(new MethodCarrier()));
+try { new FirstMethodStamp(carrier); }
+catch (error) { console.log('duplicate-method-stamp', error instanceof TypeError); }
+try { FirstMethodStamp.read(new Proxy(carrier, {})); }
+catch (error) { console.log('proxy-method-stamp', error instanceof TypeError); }
+
+const brandedCarrier = new FirstMethodStamp();
+new SecondMethodStamp(brandedCarrier);
+console.log('mixed-method-stamps', FirstMethodStamp.read(brandedCarrier), SecondMethodStamp.read(brandedCarrier));
+try { new FirstMethodStamp(brandedCarrier); }
+catch (error) { console.log('duplicate-own-method-stamp', error instanceof TypeError); }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 public class JsClassInstance : JsDescriptorObject
 {
@@ -35,6 +36,10 @@ public class JsClassInstance : JsDescriptorObject
 }
 public sealed partial class JsClassFunction : JsFunction
 {
+    PrivateMethodBrandLayout privateMethodBrands;
+    internal PrivateMethodBrandLayout PrivateMethodBrands =>
+        LazyInitializer.EnsureInitialized(ref privateMethodBrands);
+
     internal readonly ObjectPropertyState InstanceState;
     SharedClassPropertyState lastNumericState;
     Dictionary<ulong, SharedClassPropertyState> numericStates;
@@ -135,7 +140,10 @@ public sealed partial class JsClassFunction : JsFunction
     }
     internal JsClassInstance Allocate()
     {
-        var instance = (JsClassInstance)factory(Array.Empty<object>()); instance.Owner = this; return instance;
+        JsClassInstance instance = privateMethodBrands is { } brands && ReferenceEquals(factory, Js.MlirClassAllocator)
+            ? new JsPrivateMethodInstance(brands) : (JsClassInstance)factory(Array.Empty<object>());
+        instance.Owner = this;
+        return instance;
     }
     public override object Construct(object[] arguments) => Initialize(Allocate(), arguments);
     public override object Construct0()

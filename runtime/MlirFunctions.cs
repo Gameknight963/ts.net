@@ -272,7 +272,7 @@ public static partial class Js
         values[0] = receiver; Array.Copy(source, 0, values, 1, source.Length);
         return new JsArgumentsReceiver(receiver, values);
     }
-    static readonly FunctionBody MlirClassAllocator = static _ => new JsClassInstance();
+    internal static readonly FunctionBody MlirClassAllocator = static _ => new JsClassInstance();
     public static object MlirCreateClass(string name, object fields, object constructor, object parent, bool derived, string source)
         => new JsClassFunction(name, MlirClassAllocator, fields, constructor, parent, derived) { DeclaredSource = source };
     public static object MlirPrivateMember(string name, int kind) => new JsPrivateMember(name, (JsPrivateKind)kind);
