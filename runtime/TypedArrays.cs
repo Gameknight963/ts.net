@@ -39,6 +39,9 @@ public static partial class Js
     }
     sealed class TypedArrayValue : JsDescriptorObject
     {
+        internal override object GetIndexedProperty(object key) => key is double number
+            ? ReadIndex(number) : base.GetIndexedProperty(key);
+
         internal readonly BinaryBuffer Buffer;
         TsObject prototype;
         internal readonly int Offset, FixedCount, Size;

@@ -232,6 +232,7 @@ public partial class JsArray : TsObject
     }
     public object GetIndex(object key) => key is double number
         ? Js.ArrayIndexGetNumberKey(this, number) : Get(Js.PropertyKey(key));
+    internal sealed override object GetIndexedProperty(object key) => GetIndex(key);
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool TryReadOwnDenseValue(object source, int index, out object value)
     {

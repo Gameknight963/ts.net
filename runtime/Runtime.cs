@@ -9,6 +9,8 @@ using System.Runtime.CompilerServices;
 // does not pass through this representation.
 public abstract partial class TsObject
 {
+    internal virtual object GetIndexedProperty(object key) => Get(Js.PropertyKey(key));
+
     // Plain records carry one reference. When both stores are needed, the
     // data store also owns the accessor store, avoiding another container.
     private ObjectPropertyState propertyState;
@@ -371,19 +373,8 @@ public static partial class Js
             };
             if (method != null && StringMethodsSnapshot.Current.IsValid(RuntimeNamespaces.String)) return method;
         }
-        if (receiver is JsRegExp regex && !regex.HasPropertyOverrides && key is string regexKey)
-        {
-            var method = regexKey switch
-            {
-                "exec" => RegExpMethodsSnapshot.Current.Exec,
-                "test" => RegExpMethodsSnapshot.Current.Test,
-                _ => null
-            };
-            if (method != null && RegExpMethodsSnapshot.Current.IsValid(RuntimeNamespaces.RegExp)) return method;
-        }
+        if (receiver is TsObject obj) return obj.GetIndexedProperty(key);
         if (IsNullish(receiver)) throw new InvalidOperationException("Cannot read property of null or undefined");
-        if (receiver is JsArray array) return array.GetIndex(key);
-        if (receiver is TypedArrayValue typed && key is double number) return typed.ReadIndex(number);
         string text = PropertyKey(key);
         if (receiver is string value && JsArray.Index(text, out uint index) && index < value.Length)
             return Iteration.CodeUnit(value[(int)index]);

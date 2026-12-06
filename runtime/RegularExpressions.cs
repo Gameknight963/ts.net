@@ -11,6 +11,8 @@ public abstract partial class TsObject
 
 internal sealed class JsRegExp(string pattern, string flags, Regex engine, string[] namedGroups) : JsDescriptorObject
 {
+    internal override object GetIndexedProperty(object key) => Js.GetRegExpIndexedProperty(this, key);
+
     internal string Pattern = pattern, Flags = flags;
     internal bool FoldInput = Js.RegExpNeedsFoldInput(engine);
     internal Regex Engine = engine;
@@ -49,6 +51,21 @@ internal sealed class JsRegExp(string pattern, string flags, Regex engine, strin
 
 public static partial class Js
 {
+    internal static object GetRegExpIndexedProperty(JsRegExp regex, object key)
+    {
+        if (!regex.HasPropertyOverrides && key is string name)
+        {
+            var method = name switch
+            {
+                "exec" => RegExpMethodsSnapshot.Current.Exec,
+                "test" => RegExpMethodsSnapshot.Current.Test,
+                _ => null
+            };
+            if (method != null && RegExpMethodsSnapshot.Current.IsValid(RuntimeNamespaces.RegExp)) return method;
+        }
+        return regex.Get(PropertyKey(key));
+    }
+
     const string RegExpWhitespace = "\\u0009-\\u000d\\u0020\\u00a0\\u1680\\u2000-\\u200a\\u2028-\\u2029\\u202f\\u205f\\u3000\\ufeff";
     const string RegExpNonWhitespace = "\\u0000-\\u0008\\u000e-\\u001f\\u0021-\\u009f\\u00a1-\\u167f\\u1681-\\u1fff\\u200b-\\u2027\\u202a-\\u202e\\u2030-\\u205e\\u2060-\\u2fff\\u3001-\\ufefe\\uff00-\\uffff";
     internal static TsObject RegExpPrototype => (TsObject)RuntimeNamespaces.RegExp.Get("prototype");
