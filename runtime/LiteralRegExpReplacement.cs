@@ -1,0 +1,82 @@
+using System;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.RegularExpressions;
+
+public static partial class Js
+{
+    sealed record LiteralReplacePlan(string Required, string TakesPriority);
+    sealed record LiteralReplaceCache(string Source, LiteralReplacePlan Plan);
+    static readonly ConditionalWeakTable<Regex, LiteralReplaceCache> literalReplacePlans = new();
+    static readonly LiteralReplacePlan unsupportedLiteralReplace = new(null, null);
+
+    static LiteralReplacePlan ParseLiteralReplacePlan(string source)
+    {
+        if (source.Length == 0 || source.Length > 128) return unsupportedLiteralReplace;
+        var literal = new StringBuilder();
+        string first = null;
+        for (int i = 0; i < source.Length; i++)
+        {
+            char ch = source[i];
+            if (ch == '|')
+            {
+                if (first != null || literal.Length == 0) return unsupportedLiteralReplace;
+                first = literal.ToString();
+                literal.Clear();
+                continue;
+            }
+            if (ch == '\\')
+            {
+                if (++i == source.Length) return unsupportedLiteralReplace;
+                const string escapedPunctuation = @"\^$.*+?()[]{}|/";
+                ch = source[i] switch
+                {
+                    'r' => '\r', 'n' => '\n', 't' => '\t', 'f' => '\f', 'v' => '\v',
+                    char escaped when escapedPunctuation.Contains(escaped) => escaped,
+                    _ => '\0'
+                };
+                if (ch == '\0') return unsupportedLiteralReplace;
+            }
+            else if (ch < ' ' || ch > '~' || "^$.*+?()[]{}".Contains(ch)) return unsupportedLiteralReplace;
+            literal.Append(ch);
+        }
+        if (literal.Length == 0) return unsupportedLiteralReplace;
+        string last = literal.ToString();
+        // An earlier short alternative shadows a later longer one at every match.
+        if (first == null || last.StartsWith(first, StringComparison.Ordinal))
+            return new(first ?? last, null);
+        return first.StartsWith(last, StringComparison.Ordinal) ? new(last, first) : unsupportedLiteralReplace;
+    }
+
+    static LiteralReplaceCache CacheLiteralReplacePlan(Regex engine, string source) =>
+        literalReplacePlans.GetValue(engine, _ => new(source, ParseLiteralReplacePlan(source)));
+
+    static string TryLiteralReplace(string input, JsRegExp regex, string template)
+    {
+        if (template is null || template.Contains('$') || regex.Flags != "g" ||
+            regex.Engine.MatchTimeout != Regex.InfiniteMatchTimeout)
+            return null;
+        Regex engine = regex.Engine;
+        string source = regex.Pattern;
+        var cached = literalReplacePlans.TryGetValue(engine, out var entry) ? entry : CacheLiteralReplacePlan(engine, source);
+        if (cached.Source != source) return null;
+        var plan = cached.Plan;
+        if (plan.Required is null) return null;
+        if (plan.TakesPriority is null)
+            return input.Replace(plan.Required, template, StringComparison.Ordinal);
+
+        int match = input.IndexOf(plan.Required, StringComparison.Ordinal);
+        if (match < 0) return input;
+        var output = new StringBuilder(input.Length);
+        int cursor = 0;
+        do
+        {
+            output.Append(input, cursor, match - cursor).Append(template);
+            cursor = match + (input.AsSpan(match).StartsWith(plan.TakesPriority, StringComparison.Ordinal)
+                ? plan.TakesPriority.Length : plan.Required.Length);
+            match = input.IndexOf(plan.Required, cursor, StringComparison.Ordinal);
+        } while (match >= 0);
+        return output.Append(input, cursor, input.Length - cursor).ToString();
+    }
+}
+

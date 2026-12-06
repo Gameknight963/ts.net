@@ -61,6 +61,11 @@ public static partial class Js
         if (all && !global) throw new InvalidOperationException("replaceAll requires a global regular expression");
         if (!HasBuiltinRegExpExec(regex) || flags != regex.Flags) return ReplaceCustomRegExp(text, regex, function, template, flags);
         if (global) regex.LastIndex = 0d;
+        if (TryLiteralReplace(text, regex, template) is string replaced)
+        {
+            regex.LastIndex = 0d;
+            return replaced;
+        }
         double start = Number(regex.LastIndex);
         start = double.IsNaN(start) || start <= 0 ? 0 : Math.Truncate(start);
         if (!sticky) start = 0;

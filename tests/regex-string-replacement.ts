@@ -11,3 +11,12 @@ const plain=/a/;plain.lastIndex=100;console.log("aba".replace(plain,"X"),plain.l
 console.log("ab a".replace(/a(b)?/g,(match,capture,index,text)=>{console.log("capture",match,capture,index,text);return "X";}));
 try{console.log("abc".replaceAll(/a/,"x"));}catch(error){console.log((error as Error).name);}
 console.log("abc".replace(/z/g,{toString(){console.log("convert");return "x";}} as any));
+console.log(JSON.stringify("\r\r\nkeep\n\r\nlast\r".replace(/\r\n|\r/g, "\n")));
+console.log("ab ab".replace(/a|ab/g, "x"), "ab ab".replace(/ab|a/g, "x"));
+const compiled: any = /abc/g;
+console.log("xabc".replace(compiled, "Y"));
+compiled.compile("x+", "g");
+console.log("xxxabc".replace(compiled, "Y"));
+const readOnlyLastIndex = /a/g;
+Object.defineProperty(readOnlyLastIndex, "lastIndex", { writable: false });
+try { "none".replace(readOnlyLastIndex, "x"); } catch (error) { console.log((error as Error).name); }
