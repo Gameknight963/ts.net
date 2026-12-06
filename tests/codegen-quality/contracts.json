@@ -18,6 +18,7 @@
     { "name": "classmethodreads", "result": 100000, "batch": 20, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "privatemethods", "result": 50000, "batch": 5, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "indexdispatch", "result": 300000, "batch": 10, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
+    { "name": "inheritedproperties", "result": 700000, "batch": 5, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "stringconstructors", "result": 500000, "batch": 5, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "constructors", "result": 4999950000, "batch": 5, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },
     { "name": "closures", "result": 4999950000, "batch": 25, "maxCSharpTimeRatio": 1.25, "maxNodeTimeRatio": 1.0, "maxCSharpAllocationRatio": 1.05, "allocationSlackBytes": 128 },

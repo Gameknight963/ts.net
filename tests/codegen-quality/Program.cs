@@ -37,6 +37,7 @@ static class Program
                 "classmethodreads" => References.ClassMethodReads,
                 "privatemethods" => References.PrivateMethods,
                 "indexdispatch" => References.IndexDispatch,
+                "inheritedproperties" => References.InheritedProperties,
                 "stringconstructors" => References.StringConstructors,
                 "constructors" => References.Constructors,
                 "closures" => References.Closures,

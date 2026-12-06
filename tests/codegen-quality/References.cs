@@ -234,6 +234,30 @@ static class References
         return total;
     }
 
+    class InheritedValue { internal readonly double Inherited = 7; }
+    sealed class SmallDerivedValue(int first) : InheritedValue
+    {
+        internal readonly int First = first;
+        internal readonly int Second = 2;
+        internal readonly int Third = 3;
+    }
+
+    static class StoredInheritedValues
+    {
+        internal static readonly SmallDerivedValue[] Values =
+            Enumerable.Range(0, 1000).Select(i => new SmallDerivedValue(i)).ToArray();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double InheritedProperties()
+    {
+        var values = StoredInheritedValues.Values;
+        double sum = 0;
+        for (int repeat = 0; repeat < 100; repeat++)
+            for (int i = 0; i < values.Length; i++) sum += values[i].Inherited;
+        return sum;
+    }
+
     sealed class TextItem(string name) {internal string Name = name;}
     sealed class IndexItem { internal readonly double Value = 3; }
     sealed record IndexRecord(double Value);
