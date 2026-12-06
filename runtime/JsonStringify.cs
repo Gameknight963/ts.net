@@ -413,7 +413,7 @@ public static partial class Js
                 return false;
             uint length = array.ElementCount;
             if (array.DenseRange(length) is not { } values) return false;
-            var elements = values.AsSpan(0, (int)length);
+            ReadOnlySpan<object> elements = new(values, 0, (int)length);
             // Present primitive strings skip element hooks and inherited indices.
             foreach (object element in elements)
                 if (element is not string) return false;
