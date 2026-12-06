@@ -206,7 +206,7 @@ sealed partial class OwnProperties : ObjectPropertyState
         if (key==key2) { value=(numericWrites & HasNumberCells)==0 ? value2 : Read(value2);return true; }
         if (key==key3) { value=(numericWrites & HasNumberCells)==0 ? value3 : Read(value3);return true; }
         value=null;
-        return TryGetTailValue(key, out value);
+        return (tail != null || tailOrder != null) && TryGetTailValue(key, out value);
     }
     public bool ContainsKey(string key)
     {
