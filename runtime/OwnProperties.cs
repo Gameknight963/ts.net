@@ -213,6 +213,18 @@ sealed partial class OwnProperties : ObjectPropertyState
         ArgumentNullException.ThrowIfNull(key);
         return key == key0 || inlineCount > 1 && (key == key1 || key == key2 || key == key3 || TailContainsKey(key));
     }
+    internal bool TryOverwriteInlineKey(string key, object value)
+    {
+        if (key == null) return false;
+        if (key == key0) Store(ref value0, value);
+        else if (key == key1) Store(ref value1, value);
+        else if (key == key2) Store(ref value2, value);
+        else if (key == key3) Store(ref value3, value);
+        else return false;
+        numericWrites &= ~StableBuiltinMethods;
+        return true;
+    }
+
     public object this[string key]
     {
         set {

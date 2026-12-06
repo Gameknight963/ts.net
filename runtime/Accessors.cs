@@ -152,6 +152,11 @@ public abstract partial class TsObject
     {
         if (IsModuleNamespace) throw new InvalidOperationException("Module namespace is read-only");
         if (TryOwnAccessor(key, out var accessor)) return accessor.Write(receiver, value);
+        // Only ordinary own fields on the original receiver can skip the
+        // descriptor, prototype and virtual assignment paths.
+        if (ReferenceEquals(receiver, this) && UsesClassInstanceStorage &&
+            !((JsDescriptorObject)this).HasPropertyDescriptors && extra is OwnProperties stored &&
+            stored.TryOverwriteInlineKey(key, value)) return value;
         bool own = HasOwn(key);
         if (!own && PropertyPrototype is TsObject prototype) return prototype.SetWithReceiver(key, value, receiver);
         if (own && IsReadOnlyOwnProperty(key)) throw new InvalidOperationException("Inherited property is read-only");
