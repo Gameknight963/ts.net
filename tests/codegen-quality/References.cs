@@ -235,6 +235,38 @@ static class References
     }
 
     sealed class TextItem(string name) {internal string Name = name;}
+    sealed class IndexItem { internal readonly double Value = 3; }
+    sealed record IndexRecord(double Value);
+    static class IndexReceivers
+    {
+        internal static readonly object[] Values = Create();
+        static object[] Create()
+        {
+            var receivers = new object[3000];
+            for (int i = 0; i < receivers.Length; i += 3) {
+                receivers[i] = new IndexItem();
+                receivers[i + 1] = new IndexRecord(5);
+                receivers[i + 2] = new double[] { 7 };
+            }
+            return receivers;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double IndexDispatch()
+    {
+        var receivers = IndexReceivers.Values;
+        double sum = 0;
+        for (int repeat = 0; repeat < 20; repeat++) {
+            for (int i = 0; i < receivers.Length; i += 3) {
+                sum += ((IndexItem)receivers[i]).Value;
+                sum += ((IndexRecord)receivers[i + 1]).Value;
+                sum += ((double[])receivers[i + 2])[0];
+            }
+        }
+        return sum;
+    }
+
     static class StoredTextItems
     {
         internal static readonly string[] Names = Enumerable.Repeat("value", 100000).ToArray();
