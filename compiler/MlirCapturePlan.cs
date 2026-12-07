@@ -11,6 +11,7 @@ internal sealed partial class MlirCapturePlan
 {
     internal readonly HashSet<int> Captured = [];
     internal readonly Dictionary<int, string> StaticConstants = [];
+    internal readonly MlirPlainClasses PlainClasses = new();
     internal readonly Dictionary<int, MlirLexicalBinding> Bindings = [];
     internal readonly Dictionary<int, MlirLexicalBinding> Declarations = [];
     internal readonly Dictionary<int, Dictionary<int, MlirLexicalBinding>> Scopes = [];
@@ -230,7 +231,11 @@ internal sealed partial class MlirCapturePlan
                 }
             }
         }
-        if (typedModuleStorage) result.PlanStaticConstants(c);
+        if (typedModuleStorage)
+        {
+            result.PlanStaticConstants(c);
+            result.PlainClasses.Select(c, result);
+        }
         foreach (int symbol in result.RootFunctions.Keys)
         {
             var declaration = result.RootFunctions[symbol];

@@ -419,18 +419,30 @@ try {
         $diagnostic | Set-Content (Join-Path $destination "$($case.Key)-diagnostic.txt")
         Write-Host "PASS rejected $($case.Key), preserved output"
     }
-    $typedModule=Join-Path $destination 'mlir-typed-module-constants'
-    [IO.Directory]::CreateDirectory($typedModule) | Out-Null
-    $typedSource='tests/mlir-typed-module-constants.ts'
-    tsc.cmd $typedSource --strict --target ES2022 --module commonjs --outDir $typedModule
-    if($LASTEXITCODE){throw 'Typed module reference compilation failed'}
-    $expected=(& node "$typedModule/mlir-typed-module-constants.js") -join "`n"
-    if($LASTEXITCODE){throw 'Typed module Node reference failed'}
-    dotnet compiler/bin/Release/net10.0/tsnetc.dll --no-dynamic $typedSource "$typedModule/App.dll"
-    if($LASTEXITCODE){throw 'Typed module compilation failed'}
-    Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll "$typedModule/Tsnet.Runtime.dll" -Force
-    $actual=(& dotnet exec --runtimeconfig compiler/bin/Release/net10.0/tsnetc.runtimeconfig.json "$typedModule/App.dll") -join "`n"
-    if($LASTEXITCODE -or $actual -cne $expected){throw 'Typed module output differs from Node'}
+    foreach($fixture in @('mlir-typed-module-constants','mlir-typed-classes','mlir-typed-class-escape')){
+        $directory=Join-Path $destination $fixture
+        [IO.Directory]::CreateDirectory($directory) | Out-Null
+        $source="tests/$fixture.ts"
+        tsc.cmd $source --strict --target ES2022 --module commonjs --outDir $directory
+        if($LASTEXITCODE){throw "Typed reference compilation failed: $fixture"}
+        $expected=(& node "$directory/$fixture.js") -join "`n"
+        if($LASTEXITCODE){throw "Typed Node reference failed: $fixture"}
+        $options=@('--no-dynamic')
+        if($fixture -eq 'mlir-typed-class-escape'){
+            $previous=$ErrorActionPreference
+            try {
+                $ErrorActionPreference='Continue'
+                $diagnostic=(& dotnet compiler/bin/Release/net10.0/tsnetc.dll --no-dynamic $source "$directory/Rejected.dll" 2>&1) -join "`n"
+                if($LASTEXITCODE -eq 0 -or $diagnostic -notmatch 'Dynamic code is disabled'){throw 'Typed compiler accepted an escaping method'}
+            } finally { $ErrorActionPreference=$previous }
+            $options=@()
+        }
+        dotnet compiler/bin/Release/net10.0/tsnetc.dll @options $source "$directory/App.dll"
+        if($LASTEXITCODE){throw "Typed or compatibility compilation failed: $fixture"}
+        Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll "$directory/Tsnet.Runtime.dll" -Force
+        $actual=(& dotnet exec --runtimeconfig compiler/bin/Release/net10.0/tsnetc.runtimeconfig.json "$directory/App.dll") -join "`n"
+        if($LASTEXITCODE -or $actual -cne $expected){throw "Output differs from Node: $fixture"}
+    }
     & "$PSScriptRoot/test-mlir-modules.ps1" -SkipBuild
     & "$PSScriptRoot/test-mlir-decorators.ps1" -SkipBuild
     & "$PSScriptRoot/test-mlir-builtins.ps1" -SkipBuild

@@ -67,10 +67,15 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             throw new MlirStringRepresentationException("Captured string bindings need general value storage");
         if (captures.Enabled) adapters.UnionWith(captures.RootFunctions.Keys);
         for (int id = 1; id <= compiler.node_store.count(); id++)
-            if (get_node(id, compiler).kind == NodeKind.FunctionValue) adapters.Add(get_node(id, compiler).symbol);
+        {
+            var node = get_node(id, compiler);
+            if (node.kind == NodeKind.FunctionValue && !captures.PlainClasses.Methods.Contains(node.symbol) &&
+                !captures.PlainClasses.ErasedFunctions.Contains(node.symbol)) adapters.Add(node.symbol);
+        }
         for (int id = compiler.functions; id != 0; id = get_node(id, compiler).next)
         {
             Node f = get_node(id, compiler);
+            if (captures.PlainClasses.ErasedFunctions.Contains(f.symbol)) continue;
             if (f.left == 0 || !SupportedType(f.type) || f.constant && f.third == 0 && f.right == 0)
                 throw Error(f, "Unsupported function form or value type");
             if (f.right != 0)
@@ -369,12 +374,15 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     }
     string Op(Node node) => Text(get_token(node.token, compiler).text);
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
-    string StorageType(Node node) => get_type(node.type, compiler).kind switch
+    string StorageType(Node node) => captures.PlainClasses.Receivers.TryGetValue(node.symbol, out var fields)
+        ? PlainClassType(fields) : get_type(node.type, compiler).kind switch
     {
         TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => generalStrings ? "!tsnet.value" : "!tsnet.string",
         TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape => "!tsnet.value",
         _ => throw Error(node, "Unsupported value type")
     };
+    string PlainClassType(MlirPlainClasses.Field[] fields) =>
+        "!tsnet.clr_record<{" + string.Join(", ", fields.Select(f => $"\"{LiteralBytes(f.Name)}\" = {f.Storage}")) + "}>";
     static bool Paired(string type) => type is "f64" or "i1" or "!tsnet.string";
     static string Abi(string type) => type switch {
         "f64" => "!tsnet.number", "i1" => "!tsnet.optional_boolean", "!tsnet.string" => "!tsnet.optional_string", _ => type
@@ -1743,7 +1751,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 case NodeKind.Block: for (int child = n.children; child != 0; child = N(child).next) Collect(child); break;
                 case NodeKind.Variable:
-                    if (!owner.captures.StaticConstants.ContainsKey(n.symbol)) Slot(n);
+                    if (!owner.captures.StaticConstants.ContainsKey(n.symbol) &&
+                        !owner.captures.PlainClasses.Instances.ContainsKey(n.symbol) &&
+                        !owner.captures.PlainClasses.ErasedDeclarations.Contains(id)) Slot(n);
                     break;
                 case NodeKind.AsyncBindingScope: break;
                 case NodeKind.Destructure: CollectPattern(id); break;
@@ -1797,13 +1807,15 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 returnLabel = Label();
                 foreach (var p in owner.Parameters(f))
                 {
+                    if (owner.captures.PlainClasses.Receivers.ContainsKey(p.symbol)) continue;
                     parameterSymbols.Add(p.symbol);
                     var slot = p; slot.constant = false; slot.third = slot.right = 0;
                     Slot(slot);
                     if (p.right != 0) CollectPattern(p.right);
                 }
                 Collect(f.left);
-                owner.module.Append("  func.func @").Append(owner.FunctionName(f)).Append('(')
+                owner.module.Append(owner.captures.PlainClasses.Methods.Contains(f.symbol) ? "  func.func private @" : "  func.func @")
+                    .Append(owner.FunctionName(f)).Append('(')
                     .Append(string.Join(", ", (owner.captures.Enabled ? new[] { "%parent_environment: !tsnet.value" } : []).Concat(owner.Parameters(f).Select(p => $"%a{p.symbol}: {owner.ParameterType(p)}"))))
                     .Append(") -> ").Append(owner.AbiType(f)).AppendLine(" {");
             }
@@ -1832,6 +1844,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 {
                     using var parameterSource = AtSource(p.left != 0 ? N(p.left) : p);
                     var argument = Unpack(new($"%a{p.symbol}", owner.ParameterType(p)));
+                    if (owner.captures.PlainClasses.Receivers.ContainsKey(p.symbol))
+                    {
+                        packedValues.Add(p.symbol, argument);
+                        continue;
+                    }
                     if (p.left != 0)
                     {
                         var missing = Paired(argument.Type) ? Not(Defined(argument))
@@ -1894,7 +1911,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     foreach (var global in owner.captures.RootFunctions.Values)
                         Store(global.symbol, CreateFunction(global, get_symbol(global.symbol, C).function, Environment()), initialize: true);
                 }
-                foreach (int symbol in owner.captures.StaticConstants.Keys)
+                foreach (int symbol in owner.captures.StaticConstants.Keys.Concat(owner.captures.PlainClasses.Instances.Keys))
                     Line($"\"tsnet.static_reset\"() {{slot = \"{symbol}\"}} : () -> ()");
                 InitializeVars();
                 for (int id = C.statements; id != 0; id = N(id).next) Statement(id);
@@ -1928,6 +1945,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value Read(Node node)
         {
+            if (owner.captures.PlainClasses.Instances.TryGetValue(node.symbol, out var fields))
+            {
+                string classType = owner.PlainClassType(fields);
+                return Instruction($"\"tsnet.static_read\"() {{slot = \"{node.symbol}\"}} : () -> {classType}", classType);
+            }
             if (owner.captures.StaticConstants.TryGetValue(node.symbol, out var staticType))
                 return Instruction($"\"tsnet.static_read\"() {{slot = \"{node.symbol}\"}} : () -> {staticType}", staticType);
             if (packedValues.TryGetValue(node.symbol, out var packed)) return packed;
@@ -2414,6 +2436,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Name: return Read(n);
                 case NodeKind.FunctionValue: return FunctionValue(n);
                 case NodeKind.ResolveThis:
+                    if (owner.captures.PlainClasses.Receivers.ContainsKey(N(n.left).symbol))
+                        return Expression(n.left);
                     return Call(n.constant ? "__tsnet_new_target" : "__tsnet_resolve_this", "!tsnet.value", Convert(Expression(n.left), "!tsnet.value", n));
                 case NodeKind.Arguments:
                     return Call("__tsnet_arguments", "!tsnet.value", Convert(Expression(n.left), "!tsnet.value", n));
@@ -2556,6 +2580,20 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.PlainClasses.Calls.TryGetValue(id, out int typedMethod))
+                    {
+                        var targetMethod = owner.functions[typedMethod];
+                        var arguments = new List<Value>();
+                        if (owner.captures.Enabled) arguments.Add(Environment());
+                        arguments.Add(Expression(N(n.left).left));
+                        int argument = n.children;
+                        foreach (var parameter in owner.SourceParameters(targetMethod))
+                        {
+                            arguments.Add(DirectArgument(Expression(argument), parameter, n));
+                            argument = N(argument).next;
+                        }
+                        return Unpack(Call(owner.FunctionName(targetMethod), owner.AbiType(targetMethod), arguments.ToArray()));
+                    }
                     if (collectionMethodCalls.TryGetValue(id, out var collectionMethod))
                         return CollectionMethodCall(n, collectionMethod.Kind, collectionMethod.Receiver);
                     var target = N(n.left);
@@ -2693,6 +2731,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         ? forwarded : EmitDirectCall(n, callee);
                 }
                 case NodeKind.Property:
+                    if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var field))
+                    {
+                        var receiver = Expression(n.left);
+                        return Instruction($"\"tsnet.clr_record_read\"({receiver.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({receiver.Type}) -> {field.Storage}", field.Storage);
+                    }
                     if (owner.Text(n.name) == "length" && n.fourth == 0 && get_type(N(n.left).type, C).kind == TypeKind.String)
                     {
                         var value = Expression(n.left);
@@ -2765,7 +2808,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
 
         void StatementCore(int id)
         {
-            if (id == 0) return;
+            if (id == 0 || owner.captures.PlainClasses.ErasedDeclarations.Contains(id)) return;
             var n = N(id);
             if (terminated) return; // Declarations were already collected for hoisting.
             switch (n.kind)
@@ -2785,6 +2828,18 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Variable:
                 {
+                    if (owner.captures.PlainClasses.Instances.TryGetValue(n.symbol, out var fields))
+                    {
+                        string classType = owner.PlainClassType(fields);
+                        var instance = Instruction($"\"tsnet.clr_record_new\"() : () -> {classType}", classType);
+                        foreach (var field in fields)
+                        {
+                            var fieldValue = Expect(Expression(field.Initializer), field.Storage, n);
+                            Line($"\"tsnet.clr_record_write\"({instance.Name}, {fieldValue.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({classType}, {field.Storage}) -> ()");
+                        }
+                        Line($"\"tsnet.static_initialize\"({instance.Name}) {{slot = \"{n.symbol}\"}} : ({classType}) -> ()");
+                        break;
+                    }
                     if (owner.captures.StaticConstants.TryGetValue(n.symbol, out var staticType))
                     {
                         var constant = Expect(Expression(n.left), staticType, n);
