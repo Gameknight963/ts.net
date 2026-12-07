@@ -71,7 +71,8 @@ internal static partial class MlirAssemblyEmitter
         }
         if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint32_array" or "numeric_array" or
             "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" or
-            "clr_number_resolver" or "clr_number_executor" ||
+            "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or
+            "clr_number_array_promise" or "clr_number_array_delegate" ||
             type.Kind == "opaque" && Text(type.NamespaceHex) == "poc" && Text(type.DataHex) == "string")
             return;
         throw Disabled(function, source, $"storage type '{type.Kind}'");
@@ -100,6 +101,9 @@ internal static partial class MlirAssemblyEmitter
                 "ResolveNumber" => Signature(Kind.ClrNumberPromise, Kind.Number),
                 "CreateNumber" => Signature(Kind.ClrNumberPromise, Kind.ClrNumberExecutor),
                 "ThenNumber" => Signature(Kind.ClrNumberPromise, Kind.ClrNumberPromise, Kind.ClrNumberUnaryDelegate),
+                "AllNumbers" => Signature(Kind.ClrNumberArrayPromise, Kind.ClrNumberPromiseList),
+                "ThenNumberArray" => Signature(Kind.ClrNumberPromise, Kind.ClrNumberArrayPromise, Kind.ClrNumberArrayDelegate),
+                "ThenNumberDiscarded" => Signature(Kind.Void, Kind.ClrNumberPromise, Kind.ClrNumberResolver),
                 _ => false
             };
         if (binding is not { Assembly: "Tsnet.Runtime", Namespace: "", Type: "Js" }) return false;

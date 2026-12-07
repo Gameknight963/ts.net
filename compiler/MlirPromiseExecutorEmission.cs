@@ -9,6 +9,8 @@ internal sealed partial class MlirFrontend
     sealed partial class Body
     {
         bool IsPromiseExecutor => function is {} fn && owner.captures.NumberPromiseExecutors.ContainsKey(fn.symbol);
+        bool IsVoidPromiseCallback => IsPromiseExecutor ||
+            function is {} fn && owner.captures.NumberPromiseDiscardedHandlers.Contains(fn.symbol);
 
         IEnumerable<string> ExecutorCaptureParameters()
         {

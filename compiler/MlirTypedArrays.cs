@@ -125,6 +125,32 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
+        void EmitNumericArrayForOf(int id, Node loop, Node target, Value array)
+        {
+            string check = Label(), body = Label(), step = Label(), done = Label();
+            string index = "%v" + nextValue++;
+            var zero = Constant(0);
+            Jump($"{check}({zero.Name} : f64)");
+            Mark($"{check}({index}: f64)");
+            var length = Call("__tsnet_numeric_array_length", "f64", array);
+            var more = Instruction($"arith.cmpf olt, {index}, {length.Name} : f64", "i1");
+            Line($"cf.cond_br {more.Name}, ^{body}, ^{done}");
+            Mark(body);
+            var value = Unpack(Call("__tsnet_read_numeric_array", "!tsnet.number", array, Pack(new(index, "f64"))));
+            Store(target.symbol, value, initialize: !IsVar(target));
+            initialized.Add(target.symbol);
+            loops.Add(id, (done, step));
+            Statement(loop.fourth);
+            if (!terminated) Jump(step);
+            Mark(step);
+            var one = Constant(1);
+            var next = Instruction($"arith.addf {index}, {one.Name} : f64", "f64");
+            Jump($"{check}({next.Name} : f64)");
+            Mark(done);
+            loops.Remove(id);
+            breakEdges.Remove(id);
+        }
+
         Reference TypedArrayReference(Value array, Node node)
         {
             if (node.kind == NodeKind.Index)

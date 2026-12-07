@@ -64,6 +64,26 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberExecutorType)
     static constexpr llvm::StringLiteral name = "tsnet.clr_number_executor";
 };
+class ClrNumberPromiseListType : public mlir::Type::TypeBase<ClrNumberPromiseListType, mlir::Type, mlir::TypeStorage,
+    mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberPromiseListType)
+    static constexpr llvm::StringLiteral name = "tsnet.clr_number_promise_list";
+};
+class ClrNumberArrayPromiseType : public mlir::Type::TypeBase<ClrNumberArrayPromiseType, mlir::Type, mlir::TypeStorage,
+    mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberArrayPromiseType)
+    static constexpr llvm::StringLiteral name = "tsnet.clr_number_array_promise";
+};
+class ClrNumberArrayDelegateType : public mlir::Type::TypeBase<ClrNumberArrayDelegateType, mlir::Type, mlir::TypeStorage> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberArrayDelegateType)
+    static constexpr llvm::StringLiteral name = "tsnet.clr_number_array_delegate";
+};
 class ClrNumberDelegateListType : public mlir::Type::TypeBase<ClrNumberDelegateListType, mlir::Type,
     mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
 public:

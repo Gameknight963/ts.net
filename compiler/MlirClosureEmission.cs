@@ -5,6 +5,9 @@ internal sealed partial class MlirFrontend
     const string NumberDelegateListType = "!tsnet.clr_number_delegate_list";
     const string NumberUnaryDelegateType = "!tsnet.clr_number_unary_delegate";
     const string NumberPromiseType = "!tsnet.clr_number_promise";
+    const string NumberPromiseListType = "!tsnet.clr_number_promise_list";
+    const string NumberArrayPromiseType = "!tsnet.clr_number_array_promise";
+    const string NumberArrayDelegateType = "!tsnet.clr_number_array_delegate";
 
     sealed partial class Body
     {
@@ -48,9 +51,19 @@ internal sealed partial class MlirFrontend
         {
             var receiver = Expression(N(call.left).left);
             var fn = owner.functions[N(call.children).symbol];
+            bool array = receiver.Type == NumberArrayPromiseType;
             int captureRead = owner.captures.LoopClosureSnapshots.TryGetValue(fn.symbol, out var snapshot) ? snapshot.CounterRead : 0;
-            var handler = CreateTypedClosure(fn, captureRead, NumberUnaryDelegateType);
-            return Call("__tsnet_typed_promise_then", NumberPromiseType, receiver, handler);
+            var handler = CreateTypedClosure(fn, captureRead, array ? NumberArrayDelegateType : NumberUnaryDelegateType);
+            return Call(array ? "__tsnet_typed_promise_then_array" : "__tsnet_typed_promise_then", NumberPromiseType, receiver, handler);
+        }
+
+        Value DiscardTypedPromiseThen(Node call)
+        {
+            var receiver = Expression(N(call.left).left);
+            var fn = owner.functions[N(call.children).symbol];
+            var handler = CreateTypedClosure(fn, 0, NumberResolverType);
+            Effect("__tsnet_typed_promise_then_discarded", receiver, handler);
+            return new("", "void");
         }
     }
 }

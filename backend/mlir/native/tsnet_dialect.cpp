@@ -33,6 +33,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType, CollectionViewType>();
     addTypes<ClrRecordType, ClrRecordListType, ClrNumberDelegateType, ClrNumberDelegateListType>();
     addTypes<ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType, ClrNumberExecutorType>();
+    addTypes<ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrNumberArrayDelegateType>();
     addTypes<Uint32ArrayType, NumericArrayType>();
     addOperations<StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
     addOperations<TryCatchOp, LeaveProtectedOp>();
@@ -256,6 +257,9 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     if (tag == "clr_number_promise") return ClrNumberPromiseType::get(getContext());
     if (tag == "clr_number_resolver") return ClrNumberResolverType::get(getContext());
     if (tag == "clr_number_executor") return ClrNumberExecutorType::get(getContext());
+    if (tag == "clr_number_promise_list") return ClrNumberPromiseListType::get(getContext());
+    if (tag == "clr_number_array_promise") return ClrNumberArrayPromiseType::get(getContext());
+    if (tag == "clr_number_array_delegate") return ClrNumberArrayDelegateType::get(getContext());
     if (tag == "clr_record" || tag == "clr_record_list") {
         mlir::DictionaryAttr fields;
         if (mlir::failed(parser.parseLess()) || mlir::failed(parser.parseAttribute(fields)) ||
@@ -291,6 +295,9 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
     if (mlir::isa<ClrNumberPromiseType>(type)) { printer << "clr_number_promise"; return; }
     if (mlir::isa<ClrNumberResolverType>(type)) { printer << "clr_number_resolver"; return; }
     if (mlir::isa<ClrNumberExecutorType>(type)) { printer << "clr_number_executor"; return; }
+    if (mlir::isa<ClrNumberPromiseListType>(type)) { printer << "clr_number_promise_list"; return; }
+    if (mlir::isa<ClrNumberArrayPromiseType>(type)) { printer << "clr_number_array_promise"; return; }
+    if (mlir::isa<ClrNumberArrayDelegateType>(type)) { printer << "clr_number_array_delegate"; return; }
     if (auto record = mlir::dyn_cast<ClrRecordType>(type)) {
         printer << "clr_record<" << record.getFields() << '>'; return;
     }
@@ -304,6 +311,7 @@ namespace {
 mlir::Type clrListElement(mlir::Type type) {
     if (auto list = mlir::dyn_cast<ClrRecordListType>(type)) return list.getElementType();
     if (mlir::isa<ClrNumberDelegateListType>(type)) return ClrNumberDelegateType::get(type.getContext());
+    if (mlir::isa<ClrNumberPromiseListType>(type)) return ClrNumberPromiseType::get(type.getContext());
     return {};
 }
 mlir::Type clrFieldType(mlir::Operation *operation) {
@@ -319,7 +327,12 @@ mlir::LogicalResult ClrNumberDelegateOp::verify() {
     auto callee = op->getAttrOfType<mlir::FlatSymbolRefAttr>("callee");
     auto type = op->getResult(0).getType();
     bool executor = mlir::isa<ClrNumberExecutorType>(type);
-    bool unary = executor || mlir::isa<ClrNumberUnaryDelegateType>(type);
+    bool action = mlir::isa<ClrNumberResolverType>(type);
+    bool arrayInput = mlir::isa<ClrNumberArrayDelegateType>(type);
+    bool unary = executor || action || arrayInput || mlir::isa<ClrNumberUnaryDelegateType>(type);
+    auto context = type.getContext();
+    mlir::Type parameter = executor ? mlir::Type(ClrNumberResolverType::get(context)) :
+        arrayInput ? mlir::Type(NumericArrayType::get(context)) : mlir::Type(NumberType::get(context));
     unsigned captures = op->getNumOperands();
     if (!callee || op->getAttrs().size() != 1 || (!unary && !mlir::isa<ClrNumberDelegateType>(type)) ||
         captures > 1 || (captures == 1 && !mlir::isa<ClrRecordType>(op->getOperand(0).getType())))
@@ -327,9 +340,9 @@ mlir::LogicalResult ClrNumberDelegateOp::verify() {
     auto function = mlir::SymbolTable::lookupNearestSymbolFrom<mlir::func::FuncOp>(op, callee);
     if (!function || function.isExternal() || function.getNumArguments() != captures + unsigned(unary) ||
         !llvm::equal(function.getArgumentTypes().take_front(captures), op->getOperandTypes()) ||
-        (executor && (!mlir::isa<ClrNumberResolverType>(function.getArgumentTypes()[captures]) || function.getNumResults() != 0)) ||
-        (!executor && ((unary && !mlir::isa<NumberType>(function.getArgumentTypes()[captures])) ||
-            function.getNumResults() != 1 || !mlir::isa<NumberType>(function.getResultTypes()[0]))))
+        (unary && function.getArgumentTypes()[captures] != parameter) ||
+        (executor || action ? function.getNumResults() != 0 :
+            function.getNumResults() != 1 || !mlir::isa<NumberType>(function.getResultTypes()[0])))
         return emitOpError("callee signature must match the capture and the delegate");
     return mlir::success();
 }
@@ -532,7 +545,8 @@ mlir::LogicalResult LocalOp::verify() {
     auto element = type.getElementType();
     if (!element.isF64() && !element.isSignlessInteger(1) &&
         !mlir::isa<StringType, ValueType, Uint32ArrayType, NumericArrayType, ClrRecordType, ClrRecordListType,
-            ClrNumberDelegateListType, ClrNumberPromiseType, ClrNumberResolverType>(element))
+            ClrNumberDelegateListType, ClrNumberPromiseType, ClrNumberResolverType,
+            ClrNumberPromiseListType, ClrNumberArrayPromiseType>(element))
         return emitOpError("requires a supported local element type");
     if (!getOperation()->getAttrs().empty()) return emitOpError("does not support attributes");
     return mlir::success();

@@ -21,7 +21,8 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ByteReadBuffer, String, Value, Number, OptionalBoolean, OptionalString,
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, ClrNumberDelegate, ClrNumberDelegateList,
-        ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, Uint32Array, NumericArray, Void }
+        ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList,
+        ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, NumericArray, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, string? Layout = null)
     {
         public int IlType => Kind switch
@@ -61,6 +62,9 @@ internal static partial class MlirAssemblyEmitter
         "clr_number_promise" => new(Kind.ClrNumberPromise),
         "clr_number_resolver" => new(Kind.ClrNumberResolver),
         "clr_number_executor" => new(Kind.ClrNumberExecutor),
+        "clr_number_promise_list" => new(Kind.ClrNumberPromiseList),
+        "clr_number_array_promise" => new(Kind.ClrNumberArrayPromise),
+        "clr_number_array_delegate" => new(Kind.ClrNumberArrayDelegate),
         "clr_record" or "clr_record_list" => new(t.Kind == "clr_record" ? Kind.ClrRecord : Kind.ClrRecordList,
             Layout: ClrRecordStorage.Layout(t.Fields.Select(field =>
                 (Text(field.NameHex), Type(field.Type).Kind)))),
@@ -81,7 +85,8 @@ internal static partial class MlirAssemblyEmitter
             return new(Kind.ByteReadBuffer);
         var element = Type(type.Element);
         if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or
-            Kind.ClrNumberDelegateList or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.Uint32Array or Kind.NumericArray))
+            Kind.ClrNumberDelegateList or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or
+            Kind.ClrNumberArrayPromise or Kind.Uint32Array or Kind.NumericArray))
             throw Unsupported("Unsupported memref element type");
         return new(Kind.Array, type.Shape[0], element.Kind, element.Layout);
     }
@@ -127,7 +132,11 @@ internal static partial class MlirAssemblyEmitter
         int NumberResolver() => numberResolver != 0 ? numberResolver : numberResolver = plan.GenericType(ActionType(), -10);
         var clrRecords = new ClrRecordStorage(plan, obj,
             kind => kind == Kind.ClrNumberResolver ? NumberResolver() : new Storage(kind).IlType);
-        int numberDelegate = 0, unaryNumberDelegate = 0, numberPromise = 0, numberDelegateInvoke = 0;
+        int numberDelegate = 0, unaryNumberDelegate = 0, numberArrayDelegate = 0, numberDelegateInvoke = 0;
+        int genericPromise = 0, numberPromise = 0, numberArrayPromise = 0, numericArray = 0;
+        int PromiseType() => genericPromise != 0 ? genericPromise : genericPromise = plan.Ref("Tsnet.Runtime", "", "TypedPromise`1");
+        int NumberPromise() => numberPromise != 0 ? numberPromise : numberPromise = plan.GenericType(PromiseType(), -10);
+        int NumericArray() => numericArray != 0 ? numericArray : numericArray = plan.Ref("Tsnet.Runtime", "", "TypedNumberArray");
         var delegateConstructors = new Dictionary<int, int>();
         int NumberDelegate()
         {
@@ -139,9 +148,9 @@ internal static partial class MlirAssemblyEmitter
         {
             Kind.ClrRecordList => clrRecords.List(clrRecords.Record(storage.Layout!).Type),
             Kind.ClrNumberDelegateList => clrRecords.List(NumberDelegate()),
+            Kind.ClrNumberPromiseList => clrRecords.List(NumberPromise()),
             _ => throw Unsupported("Expected CLR list storage")
         };
-        int numericArray = 0;
         int collectionBlock = 0, collectionView = 0, numberReference = 0, collectionRead = 0, collectionReadKey = 0, collectionGetBlock = 0;
         int IlType(Storage storage) => storage.Kind switch
         {
@@ -151,20 +160,23 @@ internal static partial class MlirAssemblyEmitter
             Kind.ClrNumberDelegate => NumberDelegate(),
             Kind.ClrNumberUnaryDelegate => unaryNumberDelegate != 0 ? unaryNumberDelegate :
                 unaryNumberDelegate = plan.GenericType(plan.Ref("System.Runtime", "System", "Func`2"), [-10, -10]),
-            Kind.ClrNumberPromise => numberPromise != 0 ? numberPromise :
-                numberPromise = plan.GenericType(plan.Ref("Tsnet.Runtime", "", "TypedPromise`1"), -10),
+            Kind.ClrNumberPromise => NumberPromise(),
+            Kind.ClrNumberArrayPromise => numberArrayPromise != 0 ? numberArrayPromise :
+                numberArrayPromise = plan.GenericType(PromiseType(), NumericArray()),
+            Kind.ClrNumberArrayDelegate => numberArrayDelegate != 0 ? numberArrayDelegate :
+                numberArrayDelegate = plan.GenericType(plan.Ref("System.Runtime", "System", "Func`2"), [NumericArray(), -10]),
             Kind.ClrNumberResolver => NumberResolver(),
             Kind.ClrNumberExecutor => numberExecutor != 0 ? numberExecutor :
                 numberExecutor = plan.GenericType(ActionType(), NumberResolver()),
-            Kind.ClrRecordList or Kind.ClrNumberDelegateList => ClrList(storage).Type,
+            Kind.ClrRecordList or Kind.ClrNumberDelegateList or Kind.ClrNumberPromiseList => ClrList(storage).Type,
             Kind.Uint32Array => plan.ArrayType(-18),
-            Kind.NumericArray => numericArray != 0 ? numericArray : numericArray = plan.Ref("Tsnet.Runtime", "", "TypedNumberArray"),
+            Kind.NumericArray => NumericArray(),
             Kind.Array when storage.Element == Kind.Uint32Array => plan.ArrayType(plan.ArrayType(-18)),
             Kind.Array when storage.Element == Kind.NumericArray => plan.ArrayType(IlType(new(Kind.NumericArray))),
-            Kind.Array when storage.Element == Kind.ClrNumberPromise => plan.ArrayType(IlType(new(Kind.ClrNumberPromise))),
+            Kind.Array when storage.Element is Kind.ClrNumberPromise or Kind.ClrNumberArrayPromise => plan.ArrayType(IlType(new(storage.Element))),
             Kind.Array when storage.Element == Kind.ClrNumberResolver => plan.ArrayType(NumberResolver()),
             Kind.Array when storage.Element == Kind.ClrRecord => plan.ArrayType(clrRecords.Record(storage.Layout!).Type),
-            Kind.Array when storage.Element is Kind.ClrRecordList or Kind.ClrNumberDelegateList =>
+            Kind.Array when storage.Element is Kind.ClrRecordList or Kind.ClrNumberDelegateList or Kind.ClrNumberPromiseList =>
                 plan.ArrayType(ClrList(new(storage.Element, Layout: storage.Layout)).Type),
             _ => storage.IlType
         };
@@ -876,11 +888,11 @@ internal static partial class MlirAssemblyEmitter
                             {
                                 Kind.Boolean => boolean, Kind.String => text, Kind.Value => obj,
                                 Kind.ClrRecord => clrRecords.Record(Result().Layout!).Type,
-                                Kind.ClrRecordList or Kind.ClrNumberDelegateList =>
+                                Kind.ClrRecordList or Kind.ClrNumberDelegateList or Kind.ClrNumberPromiseList =>
                                     ClrList(new(Result().Element, Layout: Result().Layout)).Type,
                                 Kind.Uint32Array => plan.ArrayType(-18),
                                 Kind.NumericArray => IlType(new(Kind.NumericArray)),
-                                Kind.ClrNumberPromise => IlType(new(Kind.ClrNumberPromise)),
+                                Kind.ClrNumberPromise or Kind.ClrNumberArrayPromise => IlType(new(Result().Element)),
                                 Kind.ClrNumberResolver => NumberResolver(),
                                 _ => number
                             });
@@ -923,7 +935,8 @@ internal static partial class MlirAssemblyEmitter
                             {
                                 Kind.Boolean => store ? 0x9c : 0x91,
                                 Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrNumberDelegateList or
-                                    Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.Uint32Array or Kind.NumericArray => store ? 0xa2 : 0x9a,
+                                    Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrNumberArrayPromise or
+                                    Kind.Uint32Array or Kind.NumericArray => store ? 0xa2 : 0x9a,
                                 _ => store ? 0xa1 : 0x99
                             });
                             break;
@@ -1099,12 +1112,19 @@ internal static partial class MlirAssemblyEmitter
                             var symbol = Take("callee");
                             var kind = Result().Kind;
                             bool executor = kind == Kind.ClrNumberExecutor;
-                            bool unary = executor || kind == Kind.ClrNumberUnaryDelegate;
+                            bool action = kind == Kind.ClrNumberResolver;
+                            bool unary = executor || action || kind is Kind.ClrNumberUnaryDelegate or Kind.ClrNumberArrayDelegate;
+                            var parameter = kind switch
+                            {
+                                Kind.ClrNumberExecutor => Kind.ClrNumberResolver,
+                                Kind.ClrNumberArrayDelegate => Kind.NumericArray,
+                                _ => Kind.Number
+                            };
                             if (captures > 1 || !unary && kind != Kind.ClrNumberDelegate ||
                                 symbol.Kind != "symbol" || !byName.TryGetValue(Text(symbol.Hex), out var target) ||
                                 target.Source.Blocks.IsEmpty || target.Inputs.Length != captures + (unary ? 1 : 0) ||
-                                unary && target.Inputs[captures].Kind != (executor ? Kind.ClrNumberResolver : Kind.Number) ||
-                                target.Output.Kind != (executor ? Kind.Void : Kind.Number))
+                                unary && target.Inputs[captures].Kind != parameter ||
+                                target.Output.Kind != (executor || action ? Kind.Void : Kind.Number))
                                 throw Unsupported("Invalid CLR numeric delegate target");
                             if (captures == 0) Ins(0x14);
                             else

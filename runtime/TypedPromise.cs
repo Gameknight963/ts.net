@@ -36,6 +36,29 @@ public sealed class TypedPromise<T>
         return next;
     }
 
+    internal static TypedPromise<TBuffer> All<TBuffer>(List<TypedPromise<T>> promises, TBuffer values, Action<TBuffer, int, T> store)
+    {
+        int remaining = promises.Count;
+        if (remaining == 0) return TypedPromise<TBuffer>.Resolve(values);
+        var combined = new TypedPromise<TBuffer>();
+        for (int i = 0; i < promises.Count; i++)
+        {
+            int index = i;
+            var promise = promises[i];
+            promise.Subscribe(() =>
+            {
+                if (promise.error != null)
+                {
+                    combined.Reject(promise.error);
+                    return;
+                }
+                store(values, index, promise.value);
+                if (--remaining == 0) combined.Fulfill(values);
+            });
+        }
+        return combined;
+    }
+
     void Subscribe(Action reaction)
     {
         handled = true;
@@ -94,6 +117,22 @@ public static class TypedPromiseRuntime
 
     public static TypedPromise<double?> ThenNumber(TypedPromise<double?> promise, Func<double?, double?> continuation) =>
         promise.Then(continuation);
+
+    public static TypedPromise<TypedNumberArray> AllNumbers(List<TypedPromise<double?>> promises) =>
+        TypedPromise<double?>.All(promises, TypedNumberArray.Create(promises.Count),
+            static (values, index, value) => TypedNumberArray.Write(values, index, value));
+
+    public static TypedPromise<double?> ThenNumberArray(TypedPromise<TypedNumberArray> promise, Func<TypedNumberArray, double?> continuation) =>
+        promise.Then(continuation);
+
+    public static void ThenNumberDiscarded(TypedPromise<double?> promise, Action<double?> continuation)
+    {
+        promise.Then(value =>
+        {
+            continuation(value);
+            return default(ValueTuple);
+        });
+    }
 
     internal static void Enqueue(Action reaction) => Current.Queue.Enqueue(reaction);
 
