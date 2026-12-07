@@ -20,7 +20,8 @@ struct Inliner : mlir::DialectInlinerInterface {
             NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
             BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp,
             ClrRecordCastOp, ClrRecordNewOp, ClrRecordReadOp, ClrRecordWriteOp, ClrRecordListNewOp,
-            ClrRecordListAppendOp, ClrRecordListReadOp, ClrRecordListCountOp, StaticResetOp, StaticInitializeOp, StaticReadOp>(op);
+            ClrRecordListAppendOp, ClrRecordListReadOp, ClrRecordListCountOp,
+            StaticResetOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>(op);
     }
 };
 }
@@ -30,7 +31,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     context->getOrLoadDialect<mlir::ub::UBDialect>();
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType, CollectionViewType>();
     addTypes<ClrRecordType, ClrRecordListType>();
-    addOperations<StaticResetOp, StaticInitializeOp, StaticReadOp>();
+    addOperations<StaticResetOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
     addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordReadOp, ClrRecordWriteOp, ClrRecordListNewOp,
         ClrRecordListAppendOp, ClrRecordListReadOp, ClrRecordListCountOp>();
     addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,

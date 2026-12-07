@@ -4,7 +4,7 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
-    void PlanStaticConstants(Compiler compiler)
+    void PlanStaticBindings(Compiler compiler)
     {
         Node N(int id) => get_node(id, compiler);
         var declarationCounts = Bindings.Keys.ToDictionary(symbol => symbol, _ => 0);
@@ -19,39 +19,44 @@ internal sealed partial class MlirCapturePlan
                 for (int child = node.children; child != 0; child = N(child).next) Select(child);
                 return;
             }
-            if (node.kind != NodeKind.Variable || !node.constant || node.left == 0 || node.fourth != 0 ||
+            if (node.kind != NodeKind.Variable || node.left == 0 || node.fourth != 0 ||
                 !Captured.Contains(node.symbol) || declarationCounts.GetValueOrDefault(node.symbol) != 1 ||
-                !Declarations.TryGetValue(id, out var declaration) || declaration.Scope != 0)
+                !Declarations.TryGetValue(id, out var declaration) || declaration.Scope != 0 ||
+                declaration.IsVar || declaration.IsParameter || declaration.Source.kind != NodeKind.Variable)
                 return;
 
-            string type = (get_type(node.type, compiler).kind, N(node.left).kind) switch
+            var kind = get_type(node.type, compiler).kind;
+            bool literalConstant = node.constant && scalar_class_literal(node.left, kind, compiler);
+            string type = kind switch
             {
-                (TypeKind.Number, NodeKind.Number) => "f64",
-                (TypeKind.Boolean, NodeKind.Boolean) => "i1",
-                (TypeKind.String, NodeKind.String) => "!tsnet.string",
+                TypeKind.Number => literalConstant ? "f64" : "!tsnet.number",
+                TypeKind.Boolean => literalConstant ? "i1" : "!tsnet.optional_boolean",
+                TypeKind.String => "!tsnet.string",
                 _ => null
             };
-            if (type != null) StaticConstants.Add(node.symbol, type);
+            if (type != null) StaticBindings.Add(node.symbol, type);
         }
 
         for (int id = compiler.statements; id != 0; id = N(id).next) Select(id);
-        if (StaticConstants.Count == 0) return;
+        if (StaticBindings.Count == 0) return;
         for (int id = 1; id <= compiler.node_store.count(); id++)
         {
             var name = N(id);
-            if (name.kind != NodeKind.Name || !StaticConstants.ContainsKey(name.symbol)) continue;
+            if (name.kind != NodeKind.Name || !StaticBindings.ContainsKey(name.symbol)) continue;
             for (int child = id, parent = Parents.at(id); parent != 0; child = parent, parent = Parents.at(parent))
             {
                 var context = N(parent);
                 if (context.kind == NodeKind.Function) break;
+                bool target = context.left == child;
                 if (context.kind == NodeKind.Destructure ||
-                    context.left == child && context.kind is (NodeKind.Assign or NodeKind.Update or NodeKind.ForOf or NodeKind.ForIn))
+                    target && context.kind is (NodeKind.ForOf or NodeKind.ForIn) ||
+                    target && (context.kind is NodeKind.Assign or NodeKind.Update) && Bindings[name.symbol].Storage.constant)
                 {
-                    StaticConstants.Remove(name.symbol);
+                    StaticBindings.Remove(name.symbol);
                     break;
                 }
             }
         }
-        Captured.ExceptWith(StaticConstants.Keys);
+        Captured.ExceptWith(StaticBindings.Keys);
     }
 }

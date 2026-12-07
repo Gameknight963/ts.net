@@ -922,24 +922,25 @@ internal static partial class MlirAssemblyEmitter
                             }
                             break;
                         }
-                        case "tsnet.static_reset": case "tsnet.static_initialize": case "tsnet.static_read":
+                        case "tsnet.static_reset": case "tsnet.static_initialize": case "tsnet.static_read": case "tsnet.static_write":
                         {
                             bool read = op.Name == "tsnet.static_read";
                             bool initialize = op.Name == "tsnet.static_initialize";
-                            Arity(initialize ? 1 : 0, read ? 1 : 0);
+                            bool write = op.Name == "tsnet.static_write";
+                            Arity(initialize || write ? 1 : 0, read ? 1 : 0);
                             var attribute = Take("slot");
                             if (attribute.Kind != "string") throw Unsupported("Invalid static slot name");
                             string name = Text(attribute.Hex);
                             if (!staticFlags.TryGetValue(name, out int flag))
                                 staticFlags.Add(name, flag = plan.Field(program, -2, "__initialized_" + name));
-                            if (!read && !initialize)
+                            if (!read && !initialize && !write)
                             {
                                 Ins(0x20, 0);
                                 Ins(0x80, flag);
                                 break;
                             }
                             var type = read ? Result() : f.Values[op.Operands[0]].Type;
-                            if (type.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.ClrRecord))
+                            if (type.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.ClrRecord or Kind.Number or Kind.OptionalBoolean))
                                 throw Unsupported("Unsupported static field type " + type.Kind);
                             if (!staticValues.TryGetValue(name, out var value))
                             {
@@ -947,19 +948,22 @@ internal static partial class MlirAssemblyEmitter
                                 staticValues.Add(name, value);
                             }
                             if (value.Type != type) throw Unsupported("Conflicting types for static slot " + name);
-                            if (read)
+                            if (!initialize)
                             {
                                 if (checkInitialized == 0) checkInitialized = plan.Method(6, jsRuntime, "CheckInitialized", -1, [-2]);
                                 Ins(0x7e, flag);
                                 Ins(0x28, checkInitialized);
-                                Ins(0x7e, value.Field);
                             }
+                            if (read) Ins(0x7e, value.Field);
                             else
                             {
                                 Load(op.Operands[0]);
                                 Ins(0x80, value.Field);
-                                Ins(0x20, 1);
-                                Ins(0x80, flag);
+                                if (initialize)
+                                {
+                                    Ins(0x20, 1);
+                                    Ins(0x80, flag);
+                                }
                             }
                             break;
                         }

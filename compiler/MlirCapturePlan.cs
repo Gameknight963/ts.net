@@ -10,7 +10,7 @@ internal sealed record MlirLexicalBinding(Node Source, Node Storage, bool IsVar,
 internal sealed partial class MlirCapturePlan
 {
     internal readonly HashSet<int> Captured = [];
-    internal readonly Dictionary<int, string> StaticConstants = [];
+    internal readonly Dictionary<int, string> StaticBindings = [];
     internal readonly MlirPlainClasses PlainClasses = new();
     internal readonly Dictionary<int, MlirLexicalBinding> Bindings = [];
     internal readonly Dictionary<int, MlirLexicalBinding> Declarations = [];
@@ -233,7 +233,7 @@ internal sealed partial class MlirCapturePlan
         }
         if (typedModuleStorage)
         {
-            result.PlanStaticConstants(c);
+            result.PlanStaticBindings(c);
             result.PlainClasses.Select(c, result);
         }
         foreach (int symbol in result.RootFunctions.Keys)

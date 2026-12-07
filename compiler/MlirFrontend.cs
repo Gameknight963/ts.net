@@ -48,7 +48,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         PlanNumberFieldMethods();
         PlanDirectClassConstruction();
         PlanIntegerLoops();
-        bool Local(int symbol) => !captures.Captured.Contains(symbol) && captures.Bindings.TryGetValue(symbol, out var binding) &&
+        bool Local(int symbol) => !captures.Captured.Contains(symbol) && !captures.StaticBindings.ContainsKey(symbol) &&
+            captures.Bindings.TryGetValue(symbol, out var binding) &&
             !binding.IsVar && !binding.IsParameter && !binding.Storage.constant;
         // The array binding itself may be const. Counter and accumulator
         // writability are checked by the source operations in the plan.
@@ -1751,7 +1752,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 case NodeKind.Block: for (int child = n.children; child != 0; child = N(child).next) Collect(child); break;
                 case NodeKind.Variable:
-                    if (!owner.captures.StaticConstants.ContainsKey(n.symbol) &&
+                    if (!owner.captures.StaticBindings.ContainsKey(n.symbol) &&
                         !owner.captures.PlainClasses.Instances.ContainsKey(n.symbol) &&
                         !owner.captures.PlainClasses.ErasedDeclarations.Contains(id)) Slot(n);
                     break;
@@ -1911,7 +1912,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     foreach (var global in owner.captures.RootFunctions.Values)
                         Store(global.symbol, CreateFunction(global, get_symbol(global.symbol, C).function, Environment()), initialize: true);
                 }
-                foreach (int symbol in owner.captures.StaticConstants.Keys.Concat(owner.captures.PlainClasses.Instances.Keys))
+                foreach (int symbol in owner.captures.StaticBindings.Keys.Concat(owner.captures.PlainClasses.Instances.Keys))
                     Line($"\"tsnet.static_reset\"() {{slot = \"{symbol}\"}} : () -> ()");
                 InitializeVars();
                 for (int id = C.statements; id != 0; id = N(id).next) Statement(id);
@@ -1939,7 +1940,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         void Ready(Node node)
         {
-            if (Captured(node.symbol)) return;
+            if (Captured(node.symbol) || owner.captures.StaticBindings.ContainsKey(node.symbol)) return;
             if (!slots.ContainsKey(node.symbol) || !initialized.Contains(node.symbol))
                 throw Error(node, "Binding is captured, global, uninitialized or used before its declaration");
         }
@@ -1950,8 +1951,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 string classType = owner.PlainClassType(fields);
                 return Instruction($"\"tsnet.static_read\"() {{slot = \"{node.symbol}\"}} : () -> {classType}", classType);
             }
-            if (owner.captures.StaticConstants.TryGetValue(node.symbol, out var staticType))
-                return Instruction($"\"tsnet.static_read\"() {{slot = \"{node.symbol}\"}} : () -> {staticType}", staticType);
+            if (owner.captures.StaticBindings.TryGetValue(node.symbol, out var staticType))
+                return Unpack(Instruction($"\"tsnet.static_read\"() {{slot = \"{node.symbol}\"}} : () -> {staticType}", staticType));
             if (packedValues.TryGetValue(node.symbol, out var packed)) return packed;
             if (stableCaptureValues.TryGetValue(node.symbol, out var stable)) return ProducerResult(stable, Binding(node.symbol));
             if (function is { } fn && owner.constantCaptures.TryGetValue(fn.symbol, out var constants) &&
@@ -1980,6 +1981,15 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             var binding = Binding(symbol);
             string type = owner.StorageType(binding); value = Convert(value, type, binding);
+            if (owner.captures.StaticBindings.TryGetValue(symbol, out var staticType))
+            {
+                if (staticType == "!tsnet.string" && value.Defined != null)
+                    value = ProveString(value, Defined(value));
+                var stored = staticType == type ? value : Pack(value);
+                string operation = initialize ? "static_initialize" : "static_write";
+                Line($"\"tsnet.{operation}\"({stored.Name}) {{slot = \"{symbol}\"}} : ({staticType}) -> ()");
+                return value;
+            }
             if (Captured(symbol))
             {
                 if (owner.numericCells.Contains(symbol)) {
@@ -2838,12 +2848,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             Line($"\"tsnet.clr_record_write\"({instance.Name}, {fieldValue.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({classType}, {field.Storage}) -> ()");
                         }
                         Line($"\"tsnet.static_initialize\"({instance.Name}) {{slot = \"{n.symbol}\"}} : ({classType}) -> ()");
-                        break;
-                    }
-                    if (owner.captures.StaticConstants.TryGetValue(n.symbol, out var staticType))
-                    {
-                        var constant = Expect(Expression(n.left), staticType, n);
-                        Line($"\"tsnet.static_initialize\"({constant.Name}) {{slot = \"{n.symbol}\"}} : ({staticType}) -> ()");
                         break;
                     }
                     if (IsVar(n) && MissingInitializer(n)) break;

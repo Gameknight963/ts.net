@@ -33,6 +33,13 @@ public:
     static llvm::StringRef getOperationName() { return "tsnet.static_initialize"; }
 };
 
+class StaticWriteOp : public StaticStorageOp<StaticWriteOp, mlir::OpTrait::OneOperand, mlir::OpTrait::ZeroResults> {
+public:
+    using StaticStorageOp::StaticStorageOp;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(StaticWriteOp)
+    static llvm::StringRef getOperationName() { return "tsnet.static_write"; }
+};
+
 class StaticReadOp : public StaticStorageOp<StaticReadOp, mlir::OpTrait::ZeroOperands, mlir::OpTrait::OneResult> {
 public:
     using StaticStorageOp::StaticStorageOp;
