@@ -53,7 +53,7 @@ internal static partial class MlirAssemblyEmitter
             "tsnet.boolean_pack" or "tsnet.boolean_payload" or "tsnet.boolean_defined" or
             "tsnet.clr_record_new" or "tsnet.clr_record_read" or "tsnet.clr_record_write" or
             "tsnet.clr_record_list_new" or "tsnet.clr_record_list_append" or "tsnet.clr_record_list_read" or
-            "tsnet.clr_record_list_count";
+            "tsnet.clr_record_list_count" or "tsnet.static_reset" or "tsnet.static_initialize" or "tsnet.static_read";
 
     static void CheckType(MlirType type, string function, MlirSourceLocation? source)
     {

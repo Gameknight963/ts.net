@@ -1,5 +1,6 @@
 #include "tsnet_dialect.h"
 #include "clr_records.h"
+#include "static_storage.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/DialectImplementation.h"
 #include "mlir/IR/MLIRContext.h"
@@ -19,7 +20,7 @@ struct Inliner : mlir::DialectInlinerInterface {
             NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
             BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp,
             ClrRecordCastOp, ClrRecordNewOp, ClrRecordReadOp, ClrRecordWriteOp, ClrRecordListNewOp,
-            ClrRecordListAppendOp, ClrRecordListReadOp, ClrRecordListCountOp>(op);
+            ClrRecordListAppendOp, ClrRecordListReadOp, ClrRecordListCountOp, StaticResetOp, StaticInitializeOp, StaticReadOp>(op);
     }
 };
 }
@@ -29,6 +30,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     context->getOrLoadDialect<mlir::ub::UBDialect>();
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType, CollectionViewType>();
     addTypes<ClrRecordType, ClrRecordListType>();
+    addOperations<StaticResetOp, StaticInitializeOp, StaticReadOp>();
     addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordReadOp, ClrRecordWriteOp, ClrRecordListNewOp,
         ClrRecordListAppendOp, ClrRecordListReadOp, ClrRecordListCountOp>();
     addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,

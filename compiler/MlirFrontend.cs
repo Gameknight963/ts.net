@@ -14,7 +14,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool NoDynamic => noDynamic;
     readonly Dictionary<int, Node> functions = [];
     readonly HashSet<int> adapters = [];
-    readonly MlirCapturePlan captures = MlirCapturePlan.Create(compiler);
+    readonly MlirCapturePlan captures = MlirCapturePlan.Create(compiler, typedModuleStorage: noDynamic);
     readonly HashSet<int> numericCells = [];
     readonly Dictionary<int, PrivateClassArrayPlan> packedArrays = [];
     readonly Dictionary<int, int> numberFieldMethods = [];
@@ -1735,7 +1735,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             switch (n.kind)
             {
                 case NodeKind.Block: for (int child = n.children; child != 0; child = N(child).next) Collect(child); break;
-                case NodeKind.Variable: Slot(n); break;
+                case NodeKind.Variable:
+                    if (!owner.captures.StaticConstants.ContainsKey(n.symbol)) Slot(n);
+                    break;
                 case NodeKind.AsyncBindingScope: break;
                 case NodeKind.Destructure: CollectPattern(id); break;
                 case NodeKind.If: Collect(n.right); Collect(n.third); break;
@@ -1884,6 +1886,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     foreach (var global in owner.captures.RootFunctions.Values)
                         Store(global.symbol, CreateFunction(global, get_symbol(global.symbol, C).function, Environment()), initialize: true);
                 }
+                foreach (int symbol in owner.captures.StaticConstants.Keys)
+                    Line($"\"tsnet.static_reset\"() {{slot = \"{symbol}\"}} : () -> ()");
                 InitializeVars();
                 for (int id = C.statements; id != 0; id = N(id).next) Statement(id);
                 if (!terminated)
@@ -1916,6 +1920,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value Read(Node node)
         {
+            if (owner.captures.StaticConstants.TryGetValue(node.symbol, out var staticType))
+                return Instruction($"\"tsnet.static_read\"() {{slot = \"{node.symbol}\"}} : () -> {staticType}", staticType);
             if (packedValues.TryGetValue(node.symbol, out var packed)) return packed;
             if (stableCaptureValues.TryGetValue(node.symbol, out var stable)) return ProducerResult(stable, Binding(node.symbol));
             if (function is { } fn && owner.constantCaptures.TryGetValue(fn.symbol, out var constants) &&
@@ -2767,6 +2773,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Variable:
                 {
+                    if (owner.captures.StaticConstants.TryGetValue(n.symbol, out var staticType))
+                    {
+                        var constant = Expect(Expression(n.left), staticType, n);
+                        Line($"\"tsnet.static_initialize\"({constant.Name}) {{slot = \"{n.symbol}\"}} : ({staticType}) -> ()");
+                        break;
+                    }
                     if (IsVar(n) && MissingInitializer(n)) break;
                     var initializer = N(n.left);
                     var type = get_type(n.type, C);

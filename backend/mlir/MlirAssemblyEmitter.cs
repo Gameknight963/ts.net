@@ -180,6 +180,9 @@ internal static partial class MlirAssemblyEmitter
             stringQueries.Add(name, method); return method;
         }
         int program = plan.DefineType("Program", obj);
+        var staticFlags = new Dictionary<string, int>(StringComparer.Ordinal);
+        var staticValues = new Dictionary<string, (Storage Type, int Field)>(StringComparer.Ordinal);
+        int checkInitialized = 0;
         var classStorage = new ClassStorageEmitter(plan, program, jsRuntime, text);
         var objectStorage = new ObjectStorageEmitter(plan, program, jsRuntime);
         var frameSlots = new FrameSlots(plan, jsRuntime, functions, bindings);
@@ -916,6 +919,47 @@ internal static partial class MlirAssemblyEmitter
                             } else {
                                 foreach (int operand in op.Operands) Load(operand);
                                 Ins(0x28, callee.Method);
+                            }
+                            break;
+                        }
+                        case "tsnet.static_reset": case "tsnet.static_initialize": case "tsnet.static_read":
+                        {
+                            bool read = op.Name == "tsnet.static_read";
+                            bool initialize = op.Name == "tsnet.static_initialize";
+                            Arity(initialize ? 1 : 0, read ? 1 : 0);
+                            var attribute = Take("slot");
+                            if (attribute.Kind != "string") throw Unsupported("Invalid static slot name");
+                            string name = Text(attribute.Hex);
+                            if (!staticFlags.TryGetValue(name, out int flag))
+                                staticFlags.Add(name, flag = plan.Field(program, -2, "__initialized_" + name));
+                            if (!read && !initialize)
+                            {
+                                Ins(0x20, 0);
+                                Ins(0x80, flag);
+                                break;
+                            }
+                            var type = read ? Result() : f.Values[op.Operands[0]].Type;
+                            if (type.Kind is not (Kind.Double or Kind.Boolean or Kind.String))
+                                throw Unsupported("Unsupported static field type " + type.Kind);
+                            if (!staticValues.TryGetValue(name, out var value))
+                            {
+                                value = (type, plan.Field(program, IlType(type), "__static_" + name));
+                                staticValues.Add(name, value);
+                            }
+                            if (value.Type != type) throw Unsupported("Conflicting types for static slot " + name);
+                            if (read)
+                            {
+                                if (checkInitialized == 0) checkInitialized = plan.Method(6, jsRuntime, "CheckInitialized", -1, [-2]);
+                                Ins(0x7e, flag);
+                                Ins(0x28, checkInitialized);
+                                Ins(0x7e, value.Field);
+                            }
+                            else
+                            {
+                                Load(op.Operands[0]);
+                                Ins(0x80, value.Field);
+                                Ins(0x20, 1);
+                                Ins(0x80, flag);
                             }
                             break;
                         }

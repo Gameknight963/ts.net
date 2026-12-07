@@ -10,6 +10,7 @@ internal sealed record MlirLexicalBinding(Node Source, Node Storage, bool IsVar,
 internal sealed partial class MlirCapturePlan
 {
     internal readonly HashSet<int> Captured = [];
+    internal readonly Dictionary<int, string> StaticConstants = [];
     internal readonly Dictionary<int, MlirLexicalBinding> Bindings = [];
     internal readonly Dictionary<int, MlirLexicalBinding> Declarations = [];
     internal readonly Dictionary<int, Dictionary<int, MlirLexicalBinding>> Scopes = [];
@@ -49,7 +50,7 @@ internal sealed partial class MlirCapturePlan
             foreach (var (symbol, slot) in layout) CellSlots.Add(symbol, slot);
     }
 
-    internal static MlirCapturePlan Create(Compiler c)
+    internal static MlirCapturePlan Create(Compiler c, bool typedModuleStorage = false)
     {
         var parents = il_node_parents(c);
         var result = new MlirCapturePlan { Parents = parents };
@@ -229,6 +230,7 @@ internal sealed partial class MlirCapturePlan
                 }
             }
         }
+        if (typedModuleStorage) result.PlanStaticConstants(c);
         foreach (int symbol in result.RootFunctions.Keys)
         {
             var declaration = result.RootFunctions[symbol];
