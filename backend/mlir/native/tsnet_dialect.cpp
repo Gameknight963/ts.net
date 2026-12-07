@@ -18,7 +18,7 @@ struct Inliner : mlir::DialectInlinerInterface {
     bool isLegalToInline(mlir::Operation *op, mlir::Region *, bool, mlir::IRMapping &) const override {
         return mlir::isa<MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
             NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
-            BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp,
+            BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp, ProvenNumberOp,
             ClrRecordCastOp, ClrRecordNewOp, ClrRecordReadOp, ClrRecordWriteOp, ClrRecordListNewOp,
             ClrRecordListAppendOp, ClrRecordListReadOp, ClrRecordListCountOp,
             StaticResetOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>(op);
@@ -31,13 +31,14 @@ Dialect::Dialect(mlir::MLIRContext *context)
     context->getOrLoadDialect<mlir::ub::UBDialect>();
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType, CollectionViewType>();
     addTypes<ClrRecordType, ClrRecordListType>();
+    addTypes<Uint32ArrayType>();
     addOperations<StaticResetOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
     addOperations<TryCatchOp, LeaveProtectedOp>();
     addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordReadOp, ClrRecordWriteOp, ClrRecordListNewOp,
         ClrRecordListAppendOp, ClrRecordListReadOp, ClrRecordListCountOp>();
     addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
         NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
-        BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>();
+        BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp, ProvenNumberOp>();
     addInterfaces<Inliner>();
 }
 mlir::LogicalResult MakeNumericCaptureOp::verify() {
@@ -239,6 +240,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     if (mlir::failed(parser.parseKeyword(&tag))) return {};
     if (tag == "string") return StringType::get(getContext());
     if (tag == "value") return ValueType::get(getContext());
+    if (tag == "uint32_array") return Uint32ArrayType::get(getContext());
     if (tag == "number") return NumberType::get(getContext());
     if (tag == "optional_boolean") return OptionalBooleanType::get(getContext());
     if (tag == "optional_string") return OptionalStringType::get(getContext());
@@ -266,6 +268,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
 }
 void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const {
     if (mlir::isa<ValueType>(type)) { printer << "value"; return; }
+    if (mlir::isa<Uint32ArrayType>(type)) { printer << "uint32_array"; return; }
     if (mlir::isa<NumberType>(type)) { printer << "number"; return; }
     if (mlir::isa<OptionalBooleanType>(type)) { printer << "optional_boolean"; return; }
     if (mlir::isa<OptionalStringType>(type)) { printer << "optional_string"; return; }
@@ -360,11 +363,24 @@ mlir::LogicalResult ProvenStringOp::verify() {
         return emitOpError("requires (non-null string payload, i1 defined) -> string without attributes");
     return mlir::success();
 }
-mlir::OpFoldResult ProvenStringOp::fold(llvm::ArrayRef<mlir::Attribute>) {
+static mlir::OpFoldResult foldDefinedPayload(mlir::Operation *op) {
     mlir::IntegerAttr flag;
-    if (mlir::matchPattern(getOperation()->getOperand(1), mlir::m_Constant(&flag)) && !flag.getValue().isZero())
-        return getOperation()->getOperand(0);
+    if (mlir::matchPattern(op->getOperand(1), mlir::m_Constant(&flag)) && !flag.getValue().isZero())
+        return op->getOperand(0);
     return {};
+}
+mlir::OpFoldResult ProvenStringOp::fold(llvm::ArrayRef<mlir::Attribute>) {
+    return foldDefinedPayload(getOperation());
+}
+mlir::LogicalResult ProvenNumberOp::verify() {
+    auto *op = getOperation();
+    if (!op->getAttrs().empty() || !op->getOperand(0).getType().isF64() ||
+        !op->getOperand(1).getType().isSignlessInteger(1) || !op->getResult(0).getType().isF64())
+        return emitOpError("requires (f64 payload, i1 defined) -> f64 without attributes");
+    return mlir::success();
+}
+mlir::OpFoldResult ProvenNumberOp::fold(llvm::ArrayRef<mlir::Attribute>) {
+    return foldDefinedPayload(getOperation());
 }
 template<typename Concrete>
 mlir::LogicalResult ScalarAbiOp<Concrete>::verify() {
@@ -459,8 +475,8 @@ mlir::LogicalResult LocalOp::verify() {
     if (space && (!integer || !integer.getValue().isZero()))
         return emitOpError("requires the default memory space");
     auto element = type.getElementType();
-    if (!element.isF64() && !element.isSignlessInteger(1) && !mlir::isa<StringType, ValueType>(element))
-        return emitOpError("requires a supported scalar element");
+    if (!element.isF64() && !element.isSignlessInteger(1) && !mlir::isa<StringType, ValueType, Uint32ArrayType>(element))
+        return emitOpError("requires a supported local element type");
     if (!getOperation()->getAttrs().empty()) return emitOpError("does not support attributes");
     return mlir::success();
 }

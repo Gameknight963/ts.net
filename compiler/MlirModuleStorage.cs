@@ -32,7 +32,7 @@ internal sealed partial class MlirCapturePlan
                 TypeKind.Number => literalConstant ? "f64" : "!tsnet.number",
                 TypeKind.Boolean => literalConstant ? "i1" : "!tsnet.optional_boolean",
                 TypeKind.String => "!tsnet.string",
-                _ => null
+                _ => Uint32Arrays.Contains(node.symbol) ? Uint32ArrayStorage : null
             };
             if (type != null) StaticBindings.Add(node.symbol, type);
         }
@@ -43,11 +43,13 @@ internal sealed partial class MlirCapturePlan
         {
             var name = N(id);
             if (name.kind != NodeKind.Name || !StaticBindings.ContainsKey(name.symbol)) continue;
+            bool bindingTarget = true;
             for (int child = id, parent = Parents.at(id); parent != 0; child = parent, parent = Parents.at(parent))
             {
                 var context = N(parent);
                 if (context.kind == NodeKind.Function) break;
-                bool target = context.left == child;
+                if (context.kind is NodeKind.Property or NodeKind.Index) bindingTarget = false;
+                bool target = bindingTarget && context.left == child;
                 if (context.kind == NodeKind.Destructure ||
                     target && context.kind is (NodeKind.ForOf or NodeKind.ForIn) ||
                     target && (context.kind is NodeKind.Assign or NodeKind.Update) && Bindings[name.symbol].Storage.constant)

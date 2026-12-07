@@ -148,6 +148,13 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ValueType)
     static constexpr llvm::StringLiteral name = "tsnet.value";
 };
+class Uint32ArrayType : public mlir::Type::TypeBase<Uint32ArrayType, mlir::Type,
+    mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(Uint32ArrayType)
+    static constexpr llvm::StringLiteral name = "tsnet.uint32_array";
+};
 class NumberType : public mlir::Type::TypeBase<NumberType, mlir::Type, mlir::TypeStorage> {
 public:
     using Base::Base;
@@ -258,6 +265,16 @@ public:
     using Op::Op;
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ProvenStringOp)
     static llvm::StringRef getOperationName() { return "tsnet.proven_string"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+    mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute>);
+};
+class ProvenNumberOp : public mlir::Op<ProvenNumberOp, mlir::OpTrait::NOperands<2>::Impl,
+    mlir::OpTrait::OneResult, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ProvenNumberOp)
+    static llvm::StringRef getOperationName() { return "tsnet.proven_number"; }
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
     mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute>);

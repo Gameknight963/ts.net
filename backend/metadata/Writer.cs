@@ -175,6 +175,7 @@ sealed class AssemblyPlan
             case -15: encoder.SZArray().String(); break;
             case -16: encoder.Int64(); break;
             case -17: encoder.GenericTypeParameter(0); break;
+            case -18: encoder.UInt32(); break;
             default: encoder.Type(Handle(type), isValueType: externalValueTypes.Contains(type)); break;
         }
     }
@@ -391,7 +392,7 @@ sealed class AssemblyPlan
             foreach (var field in type.Fields) handles.Add(field.Id, MetadataTokens.FieldDefinitionHandle(fieldIndex++));
             foreach (var method in type.Methods) handles.Add(method.Id, MetadataTokens.MethodDefinitionHandle(methodIndex++));
         }
-        foreach (int type in constructedTypes.Keys)
+        foreach (int type in constructedTypes.Keys.Concat(arrayTypes.Keys))
         {
             var signature = new BlobBuilder();
             EncodeType(new BlobEncoder(signature).TypeSpecificationSignature(), type);

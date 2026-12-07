@@ -119,6 +119,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_console_number_text(f64) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_log_value(%value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_check_initialized(i1)");
+        module.AppendLine($"  func.func private @__tsnet_new_uint32_array(i32) -> {Uint32ArrayStorage}");
+        module.AppendLine($"  func.func private @__tsnet_uint32_array_length({Uint32ArrayStorage}) -> f64");
+        module.AppendLine($"  func.func private @__tsnet_read_uint32_array({Uint32ArrayStorage}, f64) -> !tsnet.number");
+        module.AppendLine($"  func.func private @__tsnet_write_uint32_array({Uint32ArrayStorage}, f64, f64)");
         module.AppendLine("  func.func private @__tsnet_debugger()");
         module.AppendLine("  func.func private @__tsnet_box_number(%value: f64) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_box_nullable(%value: !tsnet.number) -> !tsnet.value");
@@ -378,13 +382,17 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     }
     string Op(Node node) => Text(get_token(node.token, compiler).text);
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
-    string StorageType(Node node) => captures.PlainClasses.Receivers.TryGetValue(node.symbol, out var fields)
-        ? PlainClassType(fields) : get_type(node.type, compiler).kind switch
+    string StorageType(Node node)
     {
-        TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => generalStrings ? "!tsnet.value" : "!tsnet.string",
-        TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape => "!tsnet.value",
-        _ => throw Error(node, "Unsupported value type")
-    };
+        if (captures.Uint32Arrays.Contains(node.symbol)) return Uint32ArrayStorage;
+        if (captures.PlainClasses.Receivers.TryGetValue(node.symbol, out var fields)) return PlainClassType(fields);
+        return get_type(node.type, compiler).kind switch
+        {
+            TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => generalStrings ? "!tsnet.value" : "!tsnet.string",
+            TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape => "!tsnet.value",
+            _ => throw Error(node, "Unsupported value type")
+        };
+    }
     string PlainClassType(MlirPlainClasses.Field[] fields) =>
         "!tsnet.clr_record<{" + string.Join(", ", fields.Select(f => $"\"{LiteralBytes(f.Name)}\" = {f.Storage}")) + "}>";
     static bool Paired(string type) => type is "f64" or "i1" or "!tsnet.string";
@@ -455,6 +463,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_console_number_text"] = new("Tsnet.Runtime", "", "Js", "MlirConsoleNumberText"),
             ["__tsnet_log_value"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogValue"),
             ["__tsnet_check_initialized"] = new("Tsnet.Runtime", "", "Js", "CheckInitialized"),
+            ["__tsnet_new_uint32_array"] = new("Tsnet.Runtime", "", "Js", "MlirNewUint32Array"),
+            ["__tsnet_uint32_array_length"] = new("Tsnet.Runtime", "", "Js", "MlirUint32ArrayLength"),
+            ["__tsnet_read_uint32_array"] = new("Tsnet.Runtime", "", "Js", "MlirReadUint32Array"),
+            ["__tsnet_write_uint32_array"] = new("Tsnet.Runtime", "", "Js", "MlirWriteUint32Array"),
             ["__tsnet_debugger"] = new("Tsnet.Runtime", "", "Js", "DebugStatement"),
             ["__tsnet_box_number"] = new("Tsnet.Runtime", "", "Js", "MlirBoxNumber"),
             ["__tsnet_box_nullable"] = new("Tsnet.Runtime", "", "Js", "BoxNumber"),
@@ -841,7 +853,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         readonly record struct Reference(Value Receiver, Value Key, bool Numeric, bool Private = false);
         Reference PropertyReference(Node node, Value? capturedReceiver = null)
         {
-            var receiver = Convert(capturedReceiver ?? Expression(node.left), "!tsnet.value", node);
+            var receiver = capturedReceiver ?? Expression(node.left);
+            if (receiver.Type == Uint32ArrayStorage) return TypedArrayReference(receiver, node);
+            receiver = Convert(receiver, "!tsnet.value", node);
             if (node.fourth != 0)
             {
                 if (node.kind != NodeKind.Property || node.third == 0) throw Error(node, "Unsupported private property reference");
@@ -888,6 +902,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value PropertyRead(Reference reference, Node node)
         {
+            if (reference.Receiver.Type == Uint32ArrayStorage) return TypedArrayRead(reference, node);
             if (!reference.Private && owner.StorageType(node) == "f64")
             {
                 if (reference.Numeric) return Unpack(Call("__tsnet_index_get_number", "!tsnet.number", reference.Receiver, reference.Key));
@@ -1400,6 +1415,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         void PropertyStore(Reference reference, Value value, Node node)
         {
+            if (reference.Receiver.Type == Uint32ArrayStorage)
+            {
+                TypedArrayWrite(reference, value, node);
+                return;
+            }
             if (!reference.Private && value.Type == "f64" && value.Addition == null) {
                 if (reference.Numeric) Effect("__tsnet_index_set_number_key", reference.Receiver, reference.Key, Pack(value));
                 else Effect("__tsnet_index_set_number", reference.Receiver, KeyValue(reference), Pack(value));
@@ -2501,6 +2521,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return RuntimeMethodCall(BuiltinReference(n), n.children, n);
                 case NodeKind.Construct:
                 {
+                    if (owner.captures.Uint32Constructions.TryGetValue(id, out int length))
+                        return Call("__tsnet_new_uint32_array", Uint32ArrayStorage, Integer(length));
                     var target = Convert(Expression(n.left), "!tsnet.value", n);
                     if (owner.directClassFields.TryGetValue(id, out var construction))
                         return ProducerResult(ConstructDirectClass(construction, target, n.children, n), n);

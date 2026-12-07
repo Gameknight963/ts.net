@@ -49,7 +49,7 @@ internal static partial class MlirAssemblyEmitter
         name.StartsWith("memref.", StringComparison.Ordinal) ||
         name is "func.return" or "ub.poison" or "poc.string" or "tsnet.local" or "tsnet.try_catch" or "tsnet.leave_protected" or
             "tsnet.string_constant" or "tsnet.string_equal" or "tsnet.string_compare" or "tsnet.string_length" or
-            "tsnet.proven_string" or "tsnet.number_pack" or "tsnet.number_payload" or "tsnet.number_defined" or
+            "tsnet.proven_string" or "tsnet.proven_number" or "tsnet.number_pack" or "tsnet.number_payload" or "tsnet.number_defined" or
             "tsnet.boolean_pack" or "tsnet.boolean_payload" or "tsnet.boolean_defined" or
             "tsnet.clr_record_new" or "tsnet.clr_record_read" or "tsnet.clr_record_write" or
             "tsnet.clr_record_list_new" or "tsnet.clr_record_list_append" or "tsnet.clr_record_list_read" or
@@ -67,7 +67,7 @@ internal static partial class MlirAssemblyEmitter
             foreach (var field in type.Fields) CheckType(field.Type, function, source);
             return;
         }
-        if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" ||
+        if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint32_array" ||
             type.Kind == "opaque" && Text(type.NamespaceHex) == "poc" && Text(type.DataHex) == "string")
             return;
         throw Disabled(function, source, $"storage type '{type.Kind}'");
@@ -84,6 +84,7 @@ internal static partial class MlirAssemblyEmitter
         return binding.Method switch
         {
             "ToInt32" => Signature(Kind.Int32, Kind.Double),
+            "LoopLimit" => Signature(Kind.Int32, Kind.Double),
             "Remainder" or "Power" => Signature(Kind.Double, Kind.Double, Kind.Double),
             "MlirRequireString" => Signature(Kind.String, Kind.String, Kind.Boolean),
             "CheckInitialized" => Signature(Kind.Void, Kind.Boolean),
@@ -95,6 +96,10 @@ internal static partial class MlirAssemblyEmitter
             "MlirWriteString" => Signature(Kind.Void, Kind.String),
             "MlirWriteOptionalNumber" => Signature(Kind.Void, Kind.Number),
             "MlirWriteOptionalBoolean" => Signature(Kind.Void, Kind.OptionalBoolean),
+            "MlirNewUint32Array" => Signature(Kind.Uint32Array, Kind.Int32),
+            "MlirUint32ArrayLength" => Signature(Kind.Double, Kind.Uint32Array),
+            "MlirReadUint32Array" => Signature(Kind.Number, Kind.Uint32Array, Kind.Double),
+            "MlirWriteUint32Array" => Signature(Kind.Void, Kind.Uint32Array, Kind.Double, Kind.Double),
             _ => false
         };
 

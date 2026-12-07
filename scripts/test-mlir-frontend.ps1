@@ -419,7 +419,7 @@ try {
         $diagnostic | Set-Content (Join-Path $destination "$($case.Key)-diagnostic.txt")
         Write-Host "PASS rejected $($case.Key), preserved output"
     }
-    foreach($fixture in @('mlir-typed-module-constants','mlir-typed-module-writes','mlir-typed-console','mlir-typed-undefined','mlir-typed-switch-catch','csharp-backend-switch','mlir-typed-classes','mlir-typed-class-escape')){
+    foreach($fixture in @('mlir-typed-module-constants','mlir-typed-module-writes','mlir-typed-console','mlir-typed-undefined','mlir-typed-switch-catch','csharp-backend-switch','mlir-typed-uint32-arrays','mlir-typed-uint32-missing-key','mlir-typed-classes','mlir-typed-class-escape')){
         $directory=Join-Path $destination $fixture
         [IO.Directory]::CreateDirectory($directory) | Out-Null
         $source="tests/$fixture.ts"
@@ -428,12 +428,12 @@ try {
         $expected=(& node "$directory/$fixture.js") -join "`n"
         if($LASTEXITCODE){throw "Typed Node reference failed: $fixture"}
         $options=@('--no-dynamic')
-        if($fixture -eq 'mlir-typed-class-escape'){
+        if($fixture -in @('mlir-typed-class-escape', 'mlir-typed-uint32-missing-key')){
             $previous=$ErrorActionPreference
             try {
                 $ErrorActionPreference='Continue'
                 $diagnostic=(& dotnet compiler/bin/Release/net10.0/tsnetc.dll --no-dynamic $source "$directory/Rejected.dll" 2>&1) -join "`n"
-                if($LASTEXITCODE -eq 0 -or $diagnostic -notmatch 'Dynamic code is disabled'){throw 'Typed compiler accepted an escaping method'}
+                if($LASTEXITCODE -eq 0 -or $diagnostic -notmatch 'Dynamic code is disabled'){throw "Typed compiler should reject $fixture"}
             } finally { $ErrorActionPreference=$previous }
             $options=@()
         }
