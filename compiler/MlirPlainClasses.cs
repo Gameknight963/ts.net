@@ -97,6 +97,44 @@ internal sealed class MlirPlainClasses
             return node.kind == NodeKind.Variable && node.constant && node.fourth == 0;
         }
 
+        var countedLoops = new Dictionary<int, int>();
+        bool hasEval = names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c));
+        bool HasDefinedNumber(int id)
+        {
+            int budget = 64;
+            return scalar_numeric_expression(id, CounterRead, c, ref budget);
+        }
+
+        bool CounterRead(int id)
+        {
+            var read = N(id);
+            if (hasEval || read.kind != NodeKind.Name || !captures.Bindings.TryGetValue(read.symbol, out var binding) ||
+                binding.Scope <= 0 || binding.IsParameter || binding.IsVar || captures.Captured.Contains(read.symbol) ||
+                declarations[read.symbol].Count() != 1) return false;
+            int loopId = binding.Scope;
+            var loop = N(loopId);
+            if (loop.kind != NodeKind.For) return false;
+            int child = id;
+            for (int parent = Parent(child); parent != loopId; parent = Parent(child))
+            {
+                if (parent == 0 || incoming[child] != 1 || N(parent).kind == NodeKind.Function) return false;
+                child = parent;
+            }
+            if (child != loop.fourth || incoming[child] != 1) return false;
+            if (!countedLoops.TryGetValue(loopId, out int counter))
+            {
+                counter = CountedLoopCounter(loopId, c, captures.Parents,
+                    symbol => symbol == read.symbol && get_type(binding.Storage.type, c).kind == TypeKind.Number,
+                    _ => false, allowLength: false);
+                // The loop proof checks direct assignments and increments.
+                // Destructuring and iteration targets can write the counter too.
+                if (counter != 0 && !names[counter].All(reference => Parent(reference) == loop.third || ReadOnly(reference)))
+                    counter = 0;
+                countedLoops.Add(loopId, counter);
+            }
+            return counter != 0 && read.symbol == counter;
+        }
+
         void SelectClass(int id)
         {
             var declaration = N(id);
@@ -253,6 +291,17 @@ internal sealed class MlirPlainClasses
                     else if (LocalConstant(instanceId)) localInstances.Add(instance.symbol);
                     else return;
                     boundConstructions.Add(constructId);
+                }
+            }
+            if (constructions.Count != 0)
+            {
+                var arguments = constructions.Select(site => List(N(site).children).ToArray()).ToArray();
+                foreach (var group in assignments.GroupBy(assignment => assignment.Field))
+                {
+                    var field = fields[group.Key];
+                    if (field.Storage == "!tsnet.number" &&
+                        group.All(assignment => arguments.All(values => HasDefinedNumber(values[assignment.Argument]))))
+                        fields[group.Key] = field with { Storage = "f64" };
                 }
             }
             var reads = new Dictionary<int, Field>();

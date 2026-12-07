@@ -70,3 +70,29 @@ function fill(): number {
 }
 
 console.log(fill());
+
+class IntegralPoint {
+    coordinate = 0;
+    constructor(value: number) { this.coordinate = value; }
+}
+
+class ReassignedPoint {
+    coordinate = 0;
+    constructor(value: number) { this.coordinate = value; }
+}
+
+function fieldStorage(): number {
+    const points: IntegralPoint[] = [new IntegralPoint(-0)];
+    for (let i = 0; i < 3; i++) points.push(new IntegralPoint(i * 2));
+    console.log(1 / points[0].coordinate);
+    console.log(points[1].coordinate + points[2].coordinate + points[3].coordinate);
+
+    const missing: number[] = [];
+    for (let i = 0; i < 1; i++) {
+        i = missing[0];
+        console.log(typeof new ReassignedPoint(i).coordinate);
+    }
+    return points.length;
+}
+
+console.log(fieldStorage());
