@@ -47,7 +47,7 @@ internal static partial class MlirAssemblyEmitter
         name.StartsWith("arith.", StringComparison.Ordinal) ||
         name.StartsWith("cf.", StringComparison.Ordinal) ||
         name.StartsWith("memref.", StringComparison.Ordinal) ||
-        name is "func.return" or "ub.poison" or "poc.string" or "tsnet.local" or
+        name is "func.return" or "ub.poison" or "poc.string" or "tsnet.local" or "tsnet.try_catch" or "tsnet.leave_protected" or
             "tsnet.string_constant" or "tsnet.string_equal" or "tsnet.string_compare" or "tsnet.string_length" or
             "tsnet.proven_string" or "tsnet.number_pack" or "tsnet.number_payload" or "tsnet.number_defined" or
             "tsnet.boolean_pack" or "tsnet.boolean_payload" or "tsnet.boolean_defined" or
@@ -86,6 +86,7 @@ internal static partial class MlirAssemblyEmitter
             "ToInt32" => Signature(Kind.Int32, Kind.Double),
             "Remainder" or "Power" => Signature(Kind.Double, Kind.Double, Kind.Double),
             "MlirRequireString" => Signature(Kind.String, Kind.String, Kind.Boolean),
+            "CheckInitialized" => Signature(Kind.Void, Kind.Boolean),
             "MlirNumberText" => Signature(Kind.String, Kind.Double),
             "MlirConsoleNumberText" => Signature(Kind.String, Kind.Double),
             "MlirBooleanText" => Signature(Kind.String, Kind.Boolean),

@@ -53,6 +53,25 @@ public:
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
 };
+class TryCatchOp : public mlir::Op<TryCatchOp, mlir::OpTrait::ZeroOperands,
+    mlir::OpTrait::ZeroResults, mlir::OpTrait::NRegions<2>::Impl, mlir::OpTrait::ZeroSuccessors> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(TryCatchOp)
+    static llvm::StringRef getOperationName() { return "tsnet.try_catch"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
+class LeaveProtectedOp : public mlir::Op<LeaveProtectedOp, mlir::OpTrait::ZeroOperands,
+    mlir::OpTrait::ZeroResults, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors,
+    mlir::OpTrait::IsTerminator> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(LeaveProtectedOp)
+    static llvm::StringRef getOperationName() { return "tsnet.leave_protected"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
 class YieldOp : public mlir::Op<YieldOp, mlir::OpTrait::NOperands<2>::Impl,
     mlir::OpTrait::ZeroResults, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors,
     mlir::OpTrait::IsTerminator> {

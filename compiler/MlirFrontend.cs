@@ -118,6 +118,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_join_strings(!tsnet.string, {ConsoleStrings}) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_console_number_text(f64) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_log_value(%value: !tsnet.value)");
+        module.AppendLine("  func.func private @__tsnet_check_initialized(i1)");
         module.AppendLine("  func.func private @__tsnet_debugger()");
         module.AppendLine("  func.func private @__tsnet_box_number(%value: f64) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_box_nullable(%value: !tsnet.number) -> !tsnet.value");
@@ -453,6 +454,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_join_strings"] = new("System.Runtime", "System", "String", "Join"),
             ["__tsnet_console_number_text"] = new("Tsnet.Runtime", "", "Js", "MlirConsoleNumberText"),
             ["__tsnet_log_value"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogValue"),
+            ["__tsnet_check_initialized"] = new("Tsnet.Runtime", "", "Js", "CheckInitialized"),
             ["__tsnet_debugger"] = new("Tsnet.Runtime", "", "Js", "DebugStatement"),
             ["__tsnet_box_number"] = new("Tsnet.Runtime", "", "Js", "MlirBoxNumber"),
             ["__tsnet_box_nullable"] = new("Tsnet.Runtime", "", "Js", "BoxNumber"),
@@ -1837,6 +1839,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 Line($"%s{slot.Key} = \"tsnet.local\"() : () -> memref<1x{owner.StorageType(slot.Value)}>");
                 if (Paired(owner.StorageType(slot.Value))) Line($"%d{slot.Key} = \"tsnet.local\"() : () -> memref<1xi1>");
             }
+            AllocateSwitchBindings();
             foreach (int scope in frameSlots) Line($"%e{scope} = \"tsnet.local\"() : () -> memref<1x!tsnet.value>");
             if (function is {} fn)
             {
@@ -1944,7 +1947,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         void Ready(Node node)
         {
-            if (Captured(node.symbol) || owner.captures.StaticBindings.ContainsKey(node.symbol)) return;
+            if (Captured(node.symbol) || owner.captures.StaticBindings.ContainsKey(node.symbol) ||
+                switchBindings.ContainsKey(node.symbol)) return;
             if (!slots.ContainsKey(node.symbol) || !initialized.Contains(node.symbol))
                 throw Error(node, "Binding is captured, global, uninitialized or used before its declaration");
         }
@@ -1976,6 +1980,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return ProducerResult(capturedValue, Binding(node.symbol));
             }
             Ready(node);
+            CheckSwitchBinding(node.symbol);
             string type = owner.StorageType(slots[node.symbol]);
             var value = Instruction($"memref.load %s{node.symbol}[%zero_index] : memref<1x{type}>", type);
             if (Paired(type)) value = value with { Defined = Instruction($"memref.load %d{node.symbol}[%zero_index] : memref<1xi1>", "i1").Name };
@@ -2003,9 +2008,15 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 Effect("__tsnet_frame_write_slot", Environment(), Integer(symbol), Integer(owner.captures.CellSlots[symbol]), Convert(value, "!tsnet.value", binding), Boolean(initialize));
                 return value;
             }
-            Line($"memref.store {value.Name}, %s{symbol}[%zero_index] : memref<1x{type}>");
-            if (Paired(type)) Line($"memref.store {Defined(value).Name}, %d{symbol}[%zero_index] : memref<1xi1>");
+            if (!initialize) CheckSwitchBinding(symbol);
+            WriteLocal(symbol, value);
+            if (initialize && switchBindings.ContainsKey(symbol)) SetSwitchBindingReady(symbol, Boolean(true));
             return value;
+        }
+        void WriteLocal(int symbol, Value value)
+        {
+            Line($"memref.store {value.Name}, %s{symbol}[%zero_index] : memref<1x{value.Type}>");
+            if (Paired(value.Type)) Line($"memref.store {Defined(value).Name}, %d{symbol}[%zero_index] : memref<1xi1>");
         }
         void EmitReturn(Value value, Node fn)
         {
@@ -2921,7 +2932,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     Operation($"\"tsnet.throw\"({thrown.Name}) : (!tsnet.value) -> ()"); terminated = true; break;
                 }
                 case NodeKind.Try:
-                    TryStatement(n); break;
+                    if (!TryTypedCatch(n)) TryStatement(n);
+                    break;
                 case NodeKind.AsyncBindingScope: break;
                 case NodeKind.Debugger: Effect("__tsnet_debugger"); break;
                 case NodeKind.ForOf: case NodeKind.ForIn:
@@ -3014,6 +3026,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var discriminant = Expression(n.left);
                     var outerEnvironment = (environment, environmentSlot);
                     EnterScope(id);
+                    ResetSwitchBindings(id);
                     var before = new HashSet<int>(initialized);
                     var clauses = new List<Node>();
                     for (int clause = n.children; clause != 0; clause = N(clause).next) clauses.Add(N(clause));

@@ -32,6 +32,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType, CollectionViewType>();
     addTypes<ClrRecordType, ClrRecordListType>();
     addOperations<StaticResetOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
+    addOperations<TryCatchOp, LeaveProtectedOp>();
     addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordReadOp, ClrRecordWriteOp, ClrRecordListNewOp,
         ClrRecordListAppendOp, ClrRecordListReadOp, ClrRecordListCountOp>();
     addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
@@ -81,6 +82,30 @@ mlir::LogicalResult YieldOp::verify() {
     if (!mlir::isa<TryOp>(op->getParentOp()) || !op->getAttrs().empty() ||
         !op->getOperand(0).getType().isSignlessInteger(32) || !mlir::isa<ValueType>(op->getOperand(1).getType()))
         return emitOpError("requires direct tsnet.try parent and i32/value completion operands");
+    return mlir::success();
+}
+mlir::LogicalResult TryCatchOp::verify() {
+    auto *op = getOperation();
+    if (!op->getAttrs().empty()) return emitOpError("does not support attributes");
+    for (auto &region : op->getRegions()) {
+        if (region.empty() || region.front().getNumArguments())
+            return emitOpError("requires nonempty try and catch regions with zero entry arguments");
+        for (auto &block : region) {
+            if (block.empty() || !block.back().hasTrait<mlir::OpTrait::IsTerminator>())
+                return emitOpError("protected blocks require terminators");
+            auto *end = block.getTerminator();
+            if (mlir::isa<LeaveProtectedOp>(end)) continue;
+            if (end->getNumSuccessors() == 0) return emitOpError("protected exits must use tsnet.leave_protected");
+            for (auto *successor : end->getSuccessors())
+                if (successor->getParent() != &region) return emitOpError("branch leaves protected region");
+        }
+    }
+    return mlir::success();
+}
+mlir::LogicalResult LeaveProtectedOp::verify() {
+    auto *op = getOperation();
+    if (!op->getAttrs().empty() || !mlir::isa<TryCatchOp>(op->getParentOp()))
+        return emitOpError("requires direct tsnet.try_catch parent and no attributes");
     return mlir::success();
 }
 mlir::LogicalResult ThrowOp::verify() {

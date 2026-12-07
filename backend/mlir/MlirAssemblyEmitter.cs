@@ -535,7 +535,8 @@ internal static partial class MlirAssemblyEmitter
                             throw Unsupported("Invalid operation shape: " + op.Name);
                     }
                     Storage Result() => f.Values[op.Results[0].Id].Type;
-                    if (!op.Regions.IsEmpty && op.Name != "tsnet.try") throw Unsupported("Unexpected nested regions on " + op.Name);
+                    if (!op.Regions.IsEmpty && op.Name is not ("tsnet.try" or "tsnet.try_catch"))
+                        throw Unsupported("Unexpected nested regions on " + op.Name);
                     switch (op.Name)
                     {
                         case "tsnet.make_numeric_capture":
@@ -588,9 +589,30 @@ internal static partial class MlirAssemblyEmitter
                             plan.Catch(f.Method, start, end, handler, handlerEnd, exception);
                             break;
                         }
+                        case "tsnet.try_catch":
+                        {
+                            Arity(0, 0);
+                            if (op.Regions.Length != 2 || op.Regions.Any(region =>
+                                region.Blocks.IsEmpty || !region.Blocks[0].Arguments.IsEmpty))
+                                throw Unsupported("Try/catch requires two regions with zero entry arguments");
+                            int start = f.NextLabel++, end = f.NextLabel++, handler = f.NextLabel++, handlerEnd = f.NextLabel++, done = f.NextLabel++;
+                            Ins(-1, start);
+                            EmitBlocks(op.Regions[0].Blocks, op, done);
+                            Ins(-1, end); Ins(-1, handler);
+                            Ins(0x26); // A bare catch has no binding for the CLR exception.
+                            EmitBlocks(op.Regions[1].Blocks, op, done);
+                            Ins(-1, handlerEnd); Ins(-1, done);
+                            plan.Catch(f.Method, start, end, handler, handlerEnd, exception);
+                            break;
+                        }
+                        case "tsnet.leave_protected":
+                            Arity(0, 0);
+                            if (protectedOp?.Name != "tsnet.try_catch") throw Unsupported("Leave outside typed try/catch");
+                            Ins(0xdd, continuation);
+                            break;
                         case "tsnet.yield":
                             Arity(2, 0);
-                            if (protectedOp == null) throw Unsupported("Yield outside protected region");
+                            if (protectedOp?.Name != "tsnet.try") throw Unsupported("Yield outside protected region");
                             Expect(op.Operands[0], new(Kind.Int32)); Expect(op.Operands[1], new(Kind.Value));
                             Load(op.Operands[0]); Store(protectedOp.Results[0].Id);
                             Load(op.Operands[1]); Store(protectedOp.Results[1].Id);
