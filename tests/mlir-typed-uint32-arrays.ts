@@ -30,3 +30,14 @@ function run(): number {
 
 console.log(run());
 console.log(alias[0], alias[1], alias[2]);
+
+function writeIntegerKeys(key: number): number {
+    alias[key | 0] = mark(-5);
+    console.log(alias[0], alias[1]);
+    alias[key >>> 0] = mark(4294967299);
+    console.log(alias[0], alias[1]);
+    return alias.length;
+}
+
+writeIntegerKeys(-1);
+writeIntegerKeys(1);

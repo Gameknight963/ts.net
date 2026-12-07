@@ -15,6 +15,7 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding NumericIndexBinding = new("Tsnet.Runtime", "", "Js", "IndexGetNumberKey");
     static readonly MlirExternalBinding NumericIndexReadBinding = new("Tsnet.Runtime", "", "Js", "IndexGetNumber");
     static readonly MlirExternalBinding NumericIndexStoreBinding = new("Tsnet.Runtime", "", "Js", "IndexSetNumberKeyValue");
+    static readonly MlirExternalBinding Uint32ArrayStoreBinding = new("Tsnet.Runtime", "", "Js", "MlirWriteUint32Array");
     static readonly MlirExternalBinding EqualBinding = new("Tsnet.Runtime", "", "Js", "Equal");
     static readonly MlirExternalBinding UndefinedBinding = new("Tsnet.Runtime", "", "Js", "GetUndefined");
     static readonly MlirExternalBinding BoxStringBinding = new("Tsnet.Runtime", "", "Js", "MlirBoxString");
@@ -266,6 +267,7 @@ internal static partial class MlirAssemblyEmitter
         var objectStorage = new ObjectStorageEmitter(plan, program, jsRuntime);
         var frameSlots = new FrameSlots(plan, jsRuntime, functions, bindings);
         int indexGetInt32 = 0, indexGetInt32Number = 0, indexSetInt32 = 0;
+        int uint32StoreConversion = 0;
         int recordNumberRead = 0, recordNumberProbe = 0, invokeNumber1 = 0, equalsString = 0;
         foreach (var f in functions)
         {
@@ -446,16 +448,27 @@ internal static partial class MlirAssemblyEmitter
                 Load(text); Ins(0x28, equalsString);
                 return true;
             }
+            bool TryProjectedInt32(int id, out int integer)
+            {
+                if (definitions.TryGetValue(id, out var input) && input.Name is "arith.sitofp" or "arith.uitofp" &&
+                    input.Operands.Length == 1 && f.Values[input.Operands[0]].Type == new Storage(Kind.Int32))
+                {
+                    integer = input.Operands[0];
+                    return true;
+                }
+                integer = 0;
+                return false;
+            }
+
             bool TryEmitInt32Conversion(Function callee, MlirOperation call)
             {
                 if (!callee.Source.Blocks.IsEmpty || callee.Inputs.Length != 1 ||
                     callee.Inputs[0] != new Storage(Kind.Double) || callee.Output != new Storage(Kind.Int32) ||
                     bindings == null || !bindings.TryGetValue(callee.Name, out var binding) || binding != ToInt32Binding ||
                     !definitions.TryGetValue(call.Operands[0], out var input)) return false;
-                if (input.Name is "arith.sitofp" or "arith.uitofp" && input.Operands.Length == 1 &&
-                    f.Values[input.Operands[0]].Type == new Storage(Kind.Int32)) {
+                if (TryProjectedInt32(call.Operands[0], out int integer)) {
                     // ToInt32 keeps all 32 bits after either exact conversion.
-                    Load(input.Operands[0]);
+                    Load(integer);
                     return true;
                 }
                 if (input.Name != "arith.constant" || input.Attributes.Length != 1 ||
@@ -464,6 +477,29 @@ internal static partial class MlirAssemblyEmitter
                 double number = BitConverter.Int64BitsToDouble(unchecked((long)Bits(literal)));
                 if (number < int.MinValue || number > int.MaxValue || number != Math.Truncate(number)) return false;
                 Ins(0x20, (int)number);
+                return true;
+            }
+            bool TryEmitUint32Store(Function callee, MlirOperation call)
+            {
+                if (callee.Output.Kind != Kind.Void ||
+                    callee.Inputs is not [{ Kind: Kind.Uint32Array }, { Kind: Kind.Double }, { Kind: Kind.Double }] ||
+                    !Binds(callee, Uint32ArrayStoreBinding) || !TryProjectedInt32(call.Operands[1], out int index))
+                    return false;
+
+                // Out-of-range writes are ignored, including negative signed
+                // indices and unsigned values above the largest CLR array.
+                int skip = f.NextLabel++;
+                Load(index); Load(call.Operands[0]);
+                Ins(0x8e); // ldlen
+                Ins(0x69); // conv.i4
+                Ins(0xfe05); // clt.un
+                Ins(0x39, skip);
+                Load(call.Operands[0]); Load(index); Load(call.Operands[2]);
+                if (uint32StoreConversion == 0)
+                    uint32StoreConversion = plan.Method(6, jsRuntime, "ToInt32", -6, [-3]);
+                Ins(0x28, uint32StoreConversion);
+                Ins(0x9e); // stelem.i4
+                Ins(-1, skip);
                 return true;
             }
             bool TrySignedIndex(Function callee, MlirOperation call, out int index, out bool store)
@@ -995,6 +1031,7 @@ internal static partial class MlirAssemblyEmitter
                             }
                             if (TryEmitKnownEquality(callee, op)) break;
                             if (TryEmitInt32Conversion(callee, op)) break;
+                            if (TryEmitUint32Store(callee, op)) break;
                             if (callee.Inputs.Length == 2 && callee.Inputs[0].Kind == Kind.CollectionView &&
                                 callee.Inputs[1].Kind == Kind.Int32 && callee.Output.Kind == Kind.CollectionBlock &&
                                 Binds(callee, CollectionViewBlockBinding))
