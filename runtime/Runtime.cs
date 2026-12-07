@@ -119,6 +119,13 @@ public static partial class Js
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int ToInt32(double value)
     {
+        if (System.Runtime.Intrinsics.X86.Sse2.X64.IsSupported) {
+            long result = System.Runtime.Intrinsics.X86.Sse2.X64.ConvertToInt64WithTruncation(
+                System.Runtime.Intrinsics.Vector128.CreateScalar(value));
+            // The CPU returns the same sentinel for overflow and exact -2^63.
+            if (result != long.MinValue) return unchecked((int)result);
+            return ToInt32Slow(value);
+        }
         if (System.Runtime.Intrinsics.X86.Sse2.IsSupported) {
             int result = System.Runtime.Intrinsics.X86.Sse2.ConvertToInt32WithTruncation(
                 System.Runtime.Intrinsics.Vector128.CreateScalar(value));
