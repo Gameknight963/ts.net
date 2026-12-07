@@ -115,6 +115,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_log_string(%value: !tsnet.string)");
         module.AppendLine("  func.func private @__tsnet_log_optional_number(%value: !tsnet.number)");
         module.AppendLine("  func.func private @__tsnet_log_optional_boolean(%value: !tsnet.optional_boolean)");
+        module.AppendLine($"  func.func private @__tsnet_join_strings(!tsnet.string, {ConsoleStrings}) -> !tsnet.string");
+        module.AppendLine("  func.func private @__tsnet_console_number_text(f64) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_log_value(%value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_debugger()");
         module.AppendLine("  func.func private @__tsnet_box_number(%value: f64) -> !tsnet.value");
@@ -448,6 +450,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_log_string"] = new("Tsnet.Runtime", "", "Js", noDynamic ? "MlirWriteString" : "ConsoleLogString"),
             ["__tsnet_log_optional_number"] = new("Tsnet.Runtime", "", "Js", "MlirWriteOptionalNumber"),
             ["__tsnet_log_optional_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirWriteOptionalBoolean"),
+            ["__tsnet_join_strings"] = new("System.Runtime", "System", "String", "Join"),
+            ["__tsnet_console_number_text"] = new("Tsnet.Runtime", "", "Js", "MlirConsoleNumberText"),
             ["__tsnet_log_value"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogValue"),
             ["__tsnet_debugger"] = new("Tsnet.Runtime", "", "Js", "DebugStatement"),
             ["__tsnet_box_number"] = new("Tsnet.Runtime", "", "Js", "MlirBoxNumber"),
@@ -2684,6 +2688,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     {
                         if (n.children == 0 || N(n.children).next != 0 || N(n.children).kind == NodeKind.Spread)
                         {
+                            if (owner.NoDynamic) return LogTypedArguments(n);
                             var logArguments = CallArguments(n.children);
                             Effect(logArguments.Packed ? "__tsnet_log_packed_arguments" : "__tsnet_log_arguments", logArguments.Value); return new("", "void");
                         }

@@ -7,8 +7,9 @@ public static partial class Js
     public static void ConsoleLogString(string value) => ConsoleLog([value]);
     public static string MlirNumberText(double value) => NumberKeyString(value);
     public static string MlirBooleanText(bool value) => value ? "true" : "false";
-    public static void MlirWriteNumber(double value) =>
-        System.Console.WriteLine(value == 0 && double.IsNegative(value) ? "-0" : MlirNumberText(value));
+    public static string MlirConsoleNumberText(double value) =>
+        value == 0 && double.IsNegative(value) ? "-0" : MlirNumberText(value);
+    public static void MlirWriteNumber(double value) => System.Console.WriteLine(MlirConsoleNumberText(value));
     public static void MlirWriteBoolean(bool value) => System.Console.WriteLine(MlirBooleanText(value));
     public static void MlirWriteString(string value) => System.Console.WriteLine(value);
     public static void MlirWriteOptionalNumber(double? value)

@@ -77,6 +77,9 @@ internal static partial class MlirAssemblyEmitter
     {
         if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "String", Method: "Concat" })
             return Signature(Kind.String, Kind.String, Kind.String);
+        if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "String", Method: "Join" })
+            return function.Output == new Storage(Kind.String) &&
+                function.Inputs.SequenceEqual([new Storage(Kind.String), new Storage(Kind.Array, Element: Kind.String)]);
         if (binding is not { Assembly: "Tsnet.Runtime", Namespace: "", Type: "Js" }) return false;
         return binding.Method switch
         {
@@ -84,6 +87,7 @@ internal static partial class MlirAssemblyEmitter
             "Remainder" or "Power" => Signature(Kind.Double, Kind.Double, Kind.Double),
             "MlirRequireString" => Signature(Kind.String, Kind.String, Kind.Boolean),
             "MlirNumberText" => Signature(Kind.String, Kind.Double),
+            "MlirConsoleNumberText" => Signature(Kind.String, Kind.Double),
             "MlirBooleanText" => Signature(Kind.String, Kind.Boolean),
             "MlirWriteNumber" => Signature(Kind.Void, Kind.Double),
             "MlirWriteBoolean" => Signature(Kind.Void, Kind.Boolean),

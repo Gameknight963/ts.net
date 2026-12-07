@@ -811,6 +811,15 @@ internal static partial class MlirAssemblyEmitter
                             });
                             break;
                         }
+                        case "memref.cast":
+                        {
+                            Arity(1, 1);
+                            var source = f.Values[op.Operands[0]].Type;
+                            if (source.Kind != Kind.Array || Result() != (source with { Length = -1 }))
+                                throw Unsupported("Only erasing an array length is supported");
+                            Load(op.Operands[0]);
+                            break;
+                        }
                         case "memref.dim":
                             Arity(2, 1); Expect(op.Results[0].Id, new(Kind.Index));
                             if (f.Values[op.Operands[0]].Type.Kind != Kind.Array) throw Unsupported("memref.dim requires an array");
