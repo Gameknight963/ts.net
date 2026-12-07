@@ -7,7 +7,8 @@ public sealed class TypedPromise<T>
     bool settled;
     T value;
     Exception error;
-    List<Action> reactions;
+    TypedPromiseRuntime.Job firstReaction;
+    List<TypedPromiseRuntime.Job> laterReactions;
     bool handled;
     TypedPromiseRuntime.Rejection unhandled;
 
@@ -24,16 +25,22 @@ public sealed class TypedPromise<T>
     internal TypedPromise<TResult> Then<TResult>(Func<T, TResult> continuation)
     {
         var next = new TypedPromise<TResult>();
-        Subscribe(() =>
+        Subscribe(new ThenJob<TResult>(this, next, continuation));
+        return next;
+    }
+
+    sealed class ThenJob<TResult>(TypedPromise<T> source, TypedPromise<TResult> next, Func<T, TResult> continuation)
+        : TypedPromiseRuntime.Job
+    {
+        internal override void Run()
         {
-            if (error != null) next.Reject(error);
+            if (source.error != null) next.Reject(source.error);
             else
             {
-                try { next.Fulfill(continuation(value)); }
+                try { next.Fulfill(continuation(source.value)); }
                 catch (Exception failure) { next.Reject(failure); }
             }
-        });
-        return next;
+        }
     }
 
     internal static TypedPromise<TBuffer> All<TBuffer>(List<TypedPromise<T>> promises, TBuffer values, Action<TBuffer, int, T> store)
@@ -41,25 +48,32 @@ public sealed class TypedPromise<T>
         int remaining = promises.Count;
         if (remaining == 0) return TypedPromise<TBuffer>.Resolve(values);
         var combined = new TypedPromise<TBuffer>();
-        for (int i = 0; i < promises.Count; i++)
-        {
-            int index = i;
-            var promise = promises[i];
-            promise.Subscribe(() =>
-            {
-                if (promise.error != null)
-                {
-                    combined.Reject(promise.error);
-                    return;
-                }
-                store(values, index, promise.value);
-                if (--remaining == 0) combined.Fulfill(values);
-            });
-        }
+        var state = new AllState<TBuffer>(combined, remaining, values, store);
+        for (int i = 0; i < remaining; i++)
+            promises[i].Subscribe(new AllJob<TBuffer>(promises[i], state, i));
         return combined;
     }
 
-    void Subscribe(Action reaction)
+    sealed class AllState<TBuffer>(TypedPromise<TBuffer> combined, int remaining, TBuffer values, Action<TBuffer, int, T> store)
+    {
+        internal void Complete(TypedPromise<T> source, int index)
+        {
+            if (source.error != null)
+            {
+                combined.Reject(source.error);
+                return;
+            }
+            store(values, index, source.value);
+            if (--remaining == 0) combined.Fulfill(values);
+        }
+    }
+
+    sealed class AllJob<TBuffer>(TypedPromise<T> source, AllState<TBuffer> state, int index) : TypedPromiseRuntime.Job
+    {
+        internal override void Run() => state.Complete(source, index);
+    }
+
+    void Subscribe(TypedPromiseRuntime.Job reaction)
     {
         handled = true;
         if (unhandled != null)
@@ -68,7 +82,8 @@ public sealed class TypedPromise<T>
             unhandled = null;
         }
         if (settled) TypedPromiseRuntime.Enqueue(reaction);
-        else (reactions ??= []).Add(reaction);
+        else if (firstReaction == null) firstReaction = reaction;
+        else (laterReactions ??= []).Add(reaction);
     }
 
     void Fulfill(T result)
@@ -89,15 +104,23 @@ public sealed class TypedPromise<T>
     void Settle()
     {
         settled = true;
-        var pending = reactions;
-        reactions = null;
-        if (pending == null) return;
-        foreach (var reaction in pending) TypedPromiseRuntime.Enqueue(reaction);
+        var first = firstReaction;
+        var later = laterReactions;
+        firstReaction = null;
+        laterReactions = null;
+        if (first != null) TypedPromiseRuntime.Enqueue(first);
+        if (later != null)
+            foreach (var reaction in later) TypedPromiseRuntime.Enqueue(reaction);
     }
 }
 
 public static class TypedPromiseRuntime
 {
+    internal abstract class Job
+    {
+        internal abstract void Run();
+    }
+
     internal sealed class Rejection(Exception error)
     {
         internal Exception Error = error;
@@ -105,7 +128,7 @@ public static class TypedPromiseRuntime
 
     sealed class Jobs
     {
-        internal readonly Queue<Action> Queue = [];
+        internal readonly Queue<Job> Queue = [];
         internal readonly List<Rejection> Errors = [];
     }
 
@@ -134,7 +157,7 @@ public static class TypedPromiseRuntime
         });
     }
 
-    internal static void Enqueue(Action reaction) => Current.Queue.Enqueue(reaction);
+    internal static void Enqueue(Job reaction) => Current.Queue.Enqueue(reaction);
 
     internal static Rejection Unhandled(Exception failure)
     {
@@ -152,7 +175,7 @@ public static class TypedPromiseRuntime
             body();
             if (jobs != null)
             {
-                while (jobs.Queue.TryDequeue(out var reaction)) reaction();
+                while (jobs.Queue.TryDequeue(out var reaction)) reaction.Run();
                 foreach (var rejection in jobs.Errors)
                     if (rejection.Error is {} error) ExceptionDispatchInfo.Capture(error).Throw();
             }

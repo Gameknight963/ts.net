@@ -28,6 +28,31 @@ function subscribe(input: number): number {
 subscribe(10);
 subscribe(20);
 
+function checkOrder(): number {
+    let finish!: (value: number) => void;
+    const pending = new Promise<number>(resolve => { finish = resolve; });
+    pending.then((value: number): number => {
+        console.log("first");
+        Promise.resolve(value).then((nested: number): number => {
+            console.log("nested");
+            return nested;
+        });
+        return value;
+    });
+    pending.then((value: number): number => {
+        console.log("second");
+        return value;
+    });
+    finish(50);
+    pending.then((value: number): number => {
+        console.log("late");
+        return value;
+    });
+    return 0;
+}
+
+checkOrder();
+
 new Promise<number>(resolve => resolve(30)).then((value: number): number => {
     console.log(value);
     return value;

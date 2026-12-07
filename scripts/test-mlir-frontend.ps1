@@ -419,13 +419,13 @@ try {
         $diagnostic | Set-Content (Join-Path $destination "$($case.Key)-diagnostic.txt")
         Write-Host "PASS rejected $($case.Key), preserved output"
     }
-    foreach($fixture in @('mlir-typed-module-constants','mlir-typed-module-writes','mlir-typed-console','mlir-typed-undefined','mlir-typed-switch-catch','csharp-backend-switch','mlir-typed-uint32-arrays','mlir-typed-uint32-missing-key','mlir-typed-number-arrays','mlir-typed-classes','mlir-typed-class-arrays','mlir-typed-class-escape','mlir-typed-closure-arrays','mlir-typed-closure-escape','mlir-typed-promise-chains','mlir-typed-promise-rejection','mlir-typed-promise-executors','mlir-typed-promise-all')){
+    foreach($fixture in @('mlir-typed-module-constants','mlir-typed-module-writes','mlir-typed-console','mlir-typed-undefined','mlir-typed-switch-catch','csharp-backend-switch','mlir-typed-uint32-arrays','mlir-typed-uint32-missing-key','mlir-typed-number-arrays','mlir-typed-classes','mlir-typed-class-arrays','mlir-typed-class-escape','mlir-typed-closure-arrays','mlir-typed-closure-escape','mlir-typed-promise-chains','mlir-typed-promise-rejection','mlir-typed-promise-executors','mlir-typed-promise-all','mlir-typed-promise-all-rejection')){
         $directory=Join-Path $destination $fixture
         [IO.Directory]::CreateDirectory($directory) | Out-Null
         $source="tests/$fixture.ts"
         tsc.cmd $source --strict --target ES2022 --module commonjs --outDir $directory
         if($LASTEXITCODE){throw "Typed reference compilation failed: $fixture"}
-        $expectedExit=if($fixture -eq 'mlir-typed-promise-rejection'){1}else{0}
+        $expectedExit=if($fixture -in @('mlir-typed-promise-rejection','mlir-typed-promise-all-rejection')){1}else{0}
         $previous=$ErrorActionPreference
         try {
             $ErrorActionPreference='Continue'
