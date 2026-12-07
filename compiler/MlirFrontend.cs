@@ -2694,6 +2694,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         }
                         var value = Expression(n.children);
                         if (value.Addition != null) value = Convert(value, "!tsnet.value", n);
+                        if (owner.NoDynamic && (value.Missing || value.Type == "void"))
+                        {
+                            Effect("__tsnet_log_string", Text("undefined"));
+                            return new("", "void");
+                        }
                         if (value.Type == "void") value = Undefined();
                         if (owner.NoDynamic && value.Defined != null)
                         {

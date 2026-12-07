@@ -102,7 +102,7 @@ internal static partial class MlirAssemblyEmitter
         if (bindings != null)
             foreach (var function in functions)
                 if (!function.Source.Blocks.IsEmpty)
-                    function.Source = new ClrStorageLowering(function, byName, bindings).Lower();
+                    function.Source = new ClrStorageLowering(function, byName, bindings).Lower(noDynamic);
         if (noDynamic)
             functions = ValidateTypedCode(functions, byName, bindings, useRuntimeEntry);
         using var plan = new Plan(assemblyName);

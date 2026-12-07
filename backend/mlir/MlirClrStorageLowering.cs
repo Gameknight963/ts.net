@@ -22,6 +22,7 @@ internal static partial class MlirAssemblyEmitter
         static readonly Intrinsic Append = Runtime("ArrayAppend", Kind.Void, Kind.Value, Kind.Value);
         static readonly Intrinsic Index = Runtime("IndexGetNumberKey", Kind.Value, Kind.Value, Kind.Number);
         static readonly Intrinsic PropertyNumber = Runtime("GetNumber", Kind.Number, Kind.Value, Kind.String);
+        static readonly Intrinsic Undefined = new(UndefinedBinding, new(Kind.Value), []);
         static readonly string Callee = Hex("callee"), Value = Hex("value");
         static readonly string Predicate = Hex("predicate");
         static readonly MlirType Double = new() { Kind = "f64" };
@@ -64,7 +65,7 @@ internal static partial class MlirAssemblyEmitter
             bindings.TryGetValue(target.Name, out var binding) && binding == expected.Binding &&
             target.Output == expected.Output && target.Inputs.AsSpan().SequenceEqual(expected.Inputs);
 
-        internal MlirFunction Lower()
+        internal MlirFunction Lower(bool noDynamic)
         {
             var allocations = new List<Site>();
             var lists = new List<Site>();
@@ -76,14 +77,25 @@ internal static partial class MlirAssemblyEmitter
                     if (Binds(op, NewRecord)) allocations.Add(new(block, i, op));
                     else if (Binds(op, NewArray)) lists.Add(new(block, i, op));
                 }
-            if (allocations.Count == 0) return function.Source;
+            if (allocations.Count == 0 && !noDynamic) return function.Source;
             Collect(function.Source.Blocks);
-            if (lists.Count != 0) CollectControlFlow();
-            foreach (var allocation in allocations)
-                if (AnalyzeRecord(allocation) is { } record) records.Add(allocation.Op.Results[0].Id, record);
-            foreach (var record in records.Values)
-                if (record.Append == null) LowerRecord(record);
-            foreach (var site in lists) LowerArray(site);
+            if (noDynamic)
+            {
+                // A typed consumer may already encode absence as a false
+                // presence flag. The singleton read then has no users.
+                foreach (var (id, op) in definitions)
+                    if (!uses.ContainsKey(id) && op.Operands.IsEmpty && op.Results.Length == 1 && Binds(op, Undefined))
+                        replacements.Add(op, []);
+            }
+            if (allocations.Count != 0)
+            {
+                if (lists.Count != 0) CollectControlFlow();
+                foreach (var allocation in allocations)
+                    if (AnalyzeRecord(allocation) is { } record) records.Add(allocation.Op.Results[0].Id, record);
+                foreach (var record in records.Values)
+                    if (record.Append == null) LowerRecord(record);
+                foreach (var site in lists) LowerArray(site);
+            }
             return replacements.Count == 0 ? function.Source : function.Source with { Blocks = Rewrite(function.Source.Blocks) };
         }
 
