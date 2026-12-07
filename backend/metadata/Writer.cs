@@ -38,7 +38,7 @@ sealed class AssemblyPlan
     readonly List<ExternalType> references = [];
     readonly HashSet<int> externalValueTypes = [];
     readonly Dictionary<int, int> byReferenceTypes = [];
-    readonly Dictionary<int, (int Generic, int Argument)> constructedTypes = [];
+    readonly Dictionary<int, (int Generic, int[] Arguments)> constructedTypes = [];
     readonly Dictionary<int, int> arrayTypes = [];
     readonly List<TypeRow> types = [];
     readonly List<MethodRow> members = [];
@@ -96,7 +96,8 @@ sealed class AssemblyPlan
                     references.Add(new(id, Text(reader), Text(reader), Text(reader)));
                     externalValueTypes.Add(id); break;
                 case 17: byReferenceTypes.Add(id, reader.ReadInt32()); break;
-                case 21: constructedTypes.Add(id, (reader.ReadInt32(), reader.ReadInt32())); break;
+                case 21: constructedTypes.Add(id, (reader.ReadInt32(), [reader.ReadInt32()])); break;
+                case 23: constructedTypes.Add(id, (reader.ReadInt32(), Parameters(reader))); break;
                 case 22: arrayTypes.Add(id, reader.ReadInt32()); break;
                 case 2:
                     var type = new TypeRow(id, reader.ReadInt32(), Text(reader), reader.ReadInt32());
@@ -154,7 +155,8 @@ sealed class AssemblyPlan
         }
         if (constructedTypes.TryGetValue(type, out var instance))
         {
-            EncodeType(encoder.GenericInstantiation(Handle(instance.Generic), 1, isValueType: false).AddArgument(), instance.Argument);
+            var arguments = encoder.GenericInstantiation(Handle(instance.Generic), instance.Arguments.Length, isValueType: false);
+            foreach (int argument in instance.Arguments) EncodeType(arguments.AddArgument(), argument);
             return;
         }
         switch (type)

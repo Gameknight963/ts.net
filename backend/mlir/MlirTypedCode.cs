@@ -70,7 +70,7 @@ internal static partial class MlirAssemblyEmitter
             return;
         }
         if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint32_array" or "numeric_array" or
-            "clr_number_delegate" or "clr_number_delegate_list" ||
+            "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" ||
             type.Kind == "opaque" && Text(type.NamespaceHex) == "poc" && Text(type.DataHex) == "string")
             return;
         throw Disabled(function, source, $"storage type '{type.Kind}'");
@@ -91,6 +91,13 @@ internal static partial class MlirAssemblyEmitter
                 "Read" => Signature(Kind.Number, Kind.NumericArray, Kind.Number),
                 "Write" => Signature(Kind.Void, Kind.NumericArray, Kind.Number, Kind.Number),
                 "Fill" => Signature(Kind.NumericArray, Kind.NumericArray, Kind.Number),
+                _ => false
+            };
+        if (IsTypedPromiseBinding(binding))
+            return binding.Method switch
+            {
+                "ResolveNumber" => Signature(Kind.ClrNumberPromise, Kind.Number),
+                "ThenNumber" => Signature(Kind.ClrNumberPromise, Kind.ClrNumberPromise, Kind.ClrNumberUnaryDelegate),
                 _ => false
             };
         if (binding is not { Assembly: "Tsnet.Runtime", Namespace: "", Type: "Js" }) return false;
@@ -119,6 +126,9 @@ internal static partial class MlirAssemblyEmitter
         bool Signature(Kind result, params Kind[] inputs) =>
             function.Output == new Storage(result) && function.Inputs.SequenceEqual(inputs.Select(kind => new Storage(kind)));
     }
+
+    static bool IsTypedPromiseBinding(MlirExternalBinding binding) =>
+        binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedPromiseRuntime" };
 
     static InvalidDataException Disabled(string function, MlirSourceLocation? source, string reason)
     {

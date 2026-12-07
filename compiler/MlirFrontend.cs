@@ -71,7 +71,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             var node = get_node(id, compiler);
             if (node.kind == NodeKind.FunctionValue && !captures.PlainClasses.Methods.Contains(node.symbol) &&
-                !captures.PlainClasses.ErasedFunctions.Contains(node.symbol) && !captures.TypedClosures.ContainsKey(node.symbol)) adapters.Add(node.symbol);
+                !captures.PlainClasses.ErasedFunctions.Contains(node.symbol) && !captures.TypedClosures.ContainsKey(node.symbol) &&
+                !captures.NumberPromiseHandlers.Contains(node.symbol)) adapters.Add(node.symbol);
         }
         for (int id = compiler.functions; id != 0; id = get_node(id, compiler).next)
         {
@@ -110,6 +111,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
         }
         module.AppendLine("module {");
+        if (captures.NumberPromiseResolves.Count != 0)
+        {
+            module.AppendLine($"  func.func private @__tsnet_typed_promise_resolve(!tsnet.number) -> {NumberPromiseType}");
+            module.AppendLine($"  func.func private @__tsnet_typed_promise_then({NumberPromiseType}, {NumberUnaryDelegateType}) -> {NumberPromiseType}");
+        }
         module.AppendLine("  func.func private @__tsnet_log(%value: f64)");
         module.AppendLine("  func.func private @__tsnet_log_boolean(%value: i1)");
         module.AppendLine("  func.func private @__tsnet_log_string(%value: !tsnet.string)");
@@ -357,6 +363,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         foreach (var f in functions.Values)
             if (captures.TypedClosures.TryGetValue(f.symbol, out var typedClosure))
                 new Body(this, f).EmitTypedClosure(typedClosure);
+            else if (captures.NumberPromiseHandlers.Contains(f.symbol) && captures.LoopClosureSnapshots.TryGetValue(f.symbol, out var promiseSnapshot))
+                new Body(this, f).EmitTypedClosure(new(promiseSnapshot.Expression, promiseSnapshot.CounterRead), promiseSnapshot.Parameter);
             else if (!captures.LoopClosureSnapshots.TryGetValue(f.symbol, out var snapshot)) new Body(this, f).Emit();
             else if (snapshot.Parameter != 0) new Body(this, f).EmitNumericCapture(snapshot);
         new Body(this, null).Emit();
@@ -393,6 +401,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     {
         if (captures.TypedArrayBindings.TryGetValue(node.symbol, out var arrayType)) return arrayType;
         if (captures.ClosureLists.Contains(node.symbol)) return NumberDelegateListType;
+        if (captures.NumberPromiseBindings.Contains(node.symbol)) return NumberPromiseType;
         if (captures.PlainClasses.Receivers.TryGetValue(node.symbol, out var fields)) return PlainClassType(fields);
         if (captures.PlainClasses.LocalInstances.TryGetValue(node.symbol, out fields)) return PlainClassType(fields);
         if (captures.PlainClasses.Lists.TryGetValue(node.symbol, out fields)) return PlainClassType(fields, list: true);
@@ -465,6 +474,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         using var session = new MlirSession();
         var bindings = new Dictionary<string, MlirExternalBinding>
         {
+            ["__tsnet_typed_promise_resolve"] = new("Tsnet.Runtime", "", "TypedPromiseRuntime", "ResolveNumber"),
+            ["__tsnet_typed_promise_then"] = new("Tsnet.Runtime", "", "TypedPromiseRuntime", "ThenNumber"),
             ["__tsnet_log"] = new("Tsnet.Runtime", "", "Js", noDynamic ? "MlirWriteNumber" : "ConsoleLogNumber"),
             ["__tsnet_log_boolean"] = new("Tsnet.Runtime", "", "Js", noDynamic ? "MlirWriteBoolean" : "ConsoleLogBoolean"),
             ["__tsnet_log_string"] = new("Tsnet.Runtime", "", "Js", noDynamic ? "MlirWriteString" : "ConsoleLogString"),
@@ -1742,7 +1753,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 node.right != 0 || node.third != 0 || node.fourth != 0 || node.children != 0 || node.constant)
                 throw Error(node, "Unsupported function value form");
             if (owner.captures.TypedClosures.TryGetValue(fn.symbol, out var typedClosure))
-                return CreateTypedClosure(fn, typedClosure);
+                return CreateTypedClosure(fn, typedClosure.CaptureRead, NumberDelegateType);
             if (owner.captures.LoopClosureSnapshots.TryGetValue(fn.symbol, out var snapshot)) {
                 string source = C.function_sources.TryGetValue(node.left, out int text) ? owner.LiteralBytes(text) : "";
                 int name = get_symbol(fn.symbol, C).name;
@@ -2656,6 +2667,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.NumberPromiseResolves.Contains(id))
+                        return Call("__tsnet_typed_promise_resolve", NumberPromiseType, Pack(Convert(Expression(n.children), "f64", n)));
+                    if (owner.captures.NumberPromiseThens.Contains(id)) return ThenTypedPromise(n);
                     if (owner.captures.PlainClasses.ListPushes.Contains(id) || owner.captures.ClosureListPushes.Contains(id))
                         return PushClrList(n);
                     if (owner.captures.ClosureListCalls.Contains(id)) return CallTypedClosure(N(n.left));

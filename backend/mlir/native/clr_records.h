@@ -38,6 +38,19 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberDelegateType)
     static constexpr llvm::StringLiteral name = "tsnet.clr_number_delegate";
 };
+class ClrNumberUnaryDelegateType : public mlir::Type::TypeBase<ClrNumberUnaryDelegateType, mlir::Type, mlir::TypeStorage> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberUnaryDelegateType)
+    static constexpr llvm::StringLiteral name = "tsnet.clr_number_unary_delegate";
+};
+class ClrNumberPromiseType : public mlir::Type::TypeBase<ClrNumberPromiseType, mlir::Type, mlir::TypeStorage,
+    mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberPromiseType)
+    static constexpr llvm::StringLiteral name = "tsnet.clr_number_promise";
+};
 class ClrNumberDelegateListType : public mlir::Type::TypeBase<ClrNumberDelegateListType, mlir::Type,
     mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
 public:

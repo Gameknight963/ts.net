@@ -237,6 +237,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanStaticBindings(c);
             result.PlainClasses.Select(c, result);
             result.PlanTypedClosures(c);
+            result.PlanTypedPromises(c);
         }
         foreach (int symbol in result.RootFunctions.Keys)
         {

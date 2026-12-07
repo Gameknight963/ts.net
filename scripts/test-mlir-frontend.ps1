@@ -419,14 +419,19 @@ try {
         $diagnostic | Set-Content (Join-Path $destination "$($case.Key)-diagnostic.txt")
         Write-Host "PASS rejected $($case.Key), preserved output"
     }
-    foreach($fixture in @('mlir-typed-module-constants','mlir-typed-module-writes','mlir-typed-console','mlir-typed-undefined','mlir-typed-switch-catch','csharp-backend-switch','mlir-typed-uint32-arrays','mlir-typed-uint32-missing-key','mlir-typed-number-arrays','mlir-typed-classes','mlir-typed-class-arrays','mlir-typed-class-escape','mlir-typed-closure-arrays','mlir-typed-closure-escape')){
+    foreach($fixture in @('mlir-typed-module-constants','mlir-typed-module-writes','mlir-typed-console','mlir-typed-undefined','mlir-typed-switch-catch','csharp-backend-switch','mlir-typed-uint32-arrays','mlir-typed-uint32-missing-key','mlir-typed-number-arrays','mlir-typed-classes','mlir-typed-class-arrays','mlir-typed-class-escape','mlir-typed-closure-arrays','mlir-typed-closure-escape','mlir-typed-promise-chains','mlir-typed-promise-rejection')){
         $directory=Join-Path $destination $fixture
         [IO.Directory]::CreateDirectory($directory) | Out-Null
         $source="tests/$fixture.ts"
         tsc.cmd $source --strict --target ES2022 --module commonjs --outDir $directory
         if($LASTEXITCODE){throw "Typed reference compilation failed: $fixture"}
-        $expected=(& node "$directory/$fixture.js") -join "`n"
-        if($LASTEXITCODE){throw "Typed Node reference failed: $fixture"}
+        $expectedExit=if($fixture -eq 'mlir-typed-promise-rejection'){1}else{0}
+        $previous=$ErrorActionPreference
+        try {
+            $ErrorActionPreference='Continue'
+            $expected=(& node "$directory/$fixture.js" 2> "$directory/node-stderr.txt") -join "`n"
+            if($LASTEXITCODE -ne $expectedExit){throw "Unexpected Node exit status: $fixture"}
+        } finally { $ErrorActionPreference=$previous }
         $options=@('--no-dynamic')
         if($fixture -in @('mlir-typed-class-escape', 'mlir-typed-uint32-missing-key', 'mlir-typed-closure-escape')){
             $previous=$ErrorActionPreference
@@ -440,8 +445,11 @@ try {
         dotnet compiler/bin/Release/net10.0/tsnetc.dll @options $source "$directory/App.dll"
         if($LASTEXITCODE){throw "Typed or compatibility compilation failed: $fixture"}
         Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll "$directory/Tsnet.Runtime.dll" -Force
-        $actual=(& dotnet exec --runtimeconfig compiler/bin/Release/net10.0/tsnetc.runtimeconfig.json "$directory/App.dll") -join "`n"
-        if($LASTEXITCODE -or $actual -cne $expected){throw "Output differs from Node: $fixture"}
+        try {
+            $ErrorActionPreference='Continue'
+            $actual=(& dotnet exec --runtimeconfig compiler/bin/Release/net10.0/tsnetc.runtimeconfig.json "$directory/App.dll" 2> "$directory/tsnet-stderr.txt") -join "`n"
+            if($LASTEXITCODE -ne $expectedExit -or $actual -cne $expected){throw "Output or exit status differs from Node: $fixture"}
+        } finally { $ErrorActionPreference=$previous }
     }
     & "$PSScriptRoot/test-mlir-modules.ps1" -SkipBuild
     & "$PSScriptRoot/test-mlir-decorators.ps1" -SkipBuild
