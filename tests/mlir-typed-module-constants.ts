@@ -7,8 +7,12 @@ const prefix: string = "";
 
 function sum(): number { return offset + adjustment; }
 function isEnabled(): boolean { return enabled; }
-function prefixLength(): number { return prefix.length; }
+function label(ready: boolean): string {
+    if (ready) return prefix + "ready";
+    return prefix;
+}
 
 console.log(sum());
 console.log(isEnabled());
-console.log(prefixLength());
+console.log(label(true));
+console.log(label(false).length);

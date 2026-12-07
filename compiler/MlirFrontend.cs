@@ -383,7 +383,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         "f64" or "!tsnet.number" => "number", "i1" or "!tsnet.optional_boolean" => "boolean",
         "!tsnet.string" or "!tsnet.optional_string" => "string", _ => throw new InvalidOperationException("Not a scalar representation")
     };
-    string AbiType(Node node) => Abi(StorageType(node));
+    bool ReturnsClrString(Node function) => NoDynamic && function.kind == NodeKind.Function && StorageType(function) == "!tsnet.string";
+    string AbiType(Node node) => ReturnsClrString(node) ? "!tsnet.string" : Abi(StorageType(node));
     string ParameterType(Node node) => StorageType(node) == "!tsnet.string" && !node.constant && node.left == 0 ? "!tsnet.string" : AbiType(node);
     int ReceiverSymbol(Node function) => function.fourth == 0 ? 0 : get_node(function.fourth, compiler).symbol;
     bool UsesArguments(Node function) => function.fourth != 0 && Text(get_node(function.fourth, compiler).name) == "arguments receiver";
@@ -1637,7 +1638,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             string resultType = owner.AbiType(fn);
             var result = Instruction($"func.call @{owner.FunctionName(fn)}({string.Join(", ", args.Select(v => v.Name))}) : ({string.Join(", ", args.Select(v => v.Type))}) -> {resultType}", resultType);
             if (resultType != "!tsnet.value")
-                result = Call(resultType == "!tsnet.number" ? "__tsnet_box_nullable" : "__tsnet_box_optional_" + ScalarTag(resultType), "!tsnet.value", result);
+                result = BoxAdapterResult(result);
             Line($"return {result.Name} : !tsnet.value");
             owner.module.AppendLine("  }");
         }
@@ -1660,10 +1661,16 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             string resultType = owner.AbiType(fn);
             var result = Instruction($"func.call @{owner.FunctionName(fn)}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> {resultType}", resultType);
             if (!numberResult && resultType != "!tsnet.value")
-                result = Call(resultType == "!tsnet.number" ? "__tsnet_box_nullable" : "__tsnet_box_optional_" + ScalarTag(resultType), "!tsnet.value", result);
+                result = BoxAdapterResult(result);
             Line($"return {result.Name} : {result.Type}");
             owner.module.AppendLine("  }");
         }
+        Value BoxAdapterResult(Value result) => Call(result.Type switch
+        {
+            "!tsnet.number" => "__tsnet_box_nullable",
+            "!tsnet.string" => "__tsnet_box_string",
+            _ => "__tsnet_box_optional_" + ScalarTag(result.Type)
+        }, "!tsnet.value", result);
         internal void EmitNumber0Adapter()
         {
             var fn = function.Value;
@@ -1870,11 +1877,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 // Inlining can then expose those separate values to stock
                 // constant propagation, including functions with many returns.
                 var returned = new Value("%v" + nextValue++, owner.StorageType(fn));
-                if (Paired(returned.Type)) returned = returned with { Defined = "%v" + nextValue++ };
+                if (Paired(returned.Type) && !owner.ReturnsClrString(fn))
+                    returned = returned with { Defined = "%v" + nextValue++ };
                 owner.module.Append("  ^").Append(returnLabel).Append('(').Append(returned.Name).Append(": ").Append(returned.Type);
                 if (returned.Defined != null) owner.module.Append(", ").Append(returned.Defined).Append(": i1");
                 owner.module.AppendLine("):");
-                if (Paired(returned.Type)) returned = Pack(returned);
+                if (returned.Defined != null) returned = Pack(returned);
                 Line($"return {returned.Name} : {returned.Type}"); terminated = true;
             }
             else
@@ -1971,7 +1979,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 protectedScope.Returns = true;
                 YieldCompletion(Integer(1), Convert(value, "!tsnet.value", fn)); return;
             }
-            string arguments = Paired(value.Type) ? $"{value.Name}, {Defined(value).Name} : {value.Type}, i1" : $"{value.Name} : {value.Type}";
+            bool clrString = owner.ReturnsClrString(fn);
+            if (clrString && value.Defined != null) value = ProveString(value, Defined(value));
+            string arguments = Paired(value.Type) && !clrString
+                ? $"{value.Name}, {Defined(value).Name} : {value.Type}, i1"
+                : $"{value.Name} : {value.Type}";
             Line($"cf.br ^{returnLabel}({arguments})"); terminated = true;
         }
         void YieldCompletion(Value code, Value payload)
