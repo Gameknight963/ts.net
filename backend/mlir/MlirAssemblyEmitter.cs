@@ -190,10 +190,15 @@ internal static partial class MlirAssemblyEmitter
         var argumentFactories = new Dictionary<string, (int Type, int Constructor, int Factory)>();
         var numericCallbackConstructors = new Dictionary<int, int>();
         var numericCallbackAdapters = new HashSet<string>(StringComparer.Ordinal);
-        void FindNumericCallbackAdapters(IEnumerable<MlirBlock> blocks)
+        var instanceCaptureTargets = new HashSet<string>(StringComparer.Ordinal);
+        var otherSymbolUses = new HashSet<string>(StringComparer.Ordinal);
+        void FindCallableTargets(IEnumerable<MlirBlock> blocks)
         {
             foreach (var block in blocks)
-                foreach (var operation in block.Operations) {
+            {
+                HashSet<int>? freshRecords = null;
+                foreach (var operation in block.Operations)
+                {
                     if (operation.Name == "tsnet.make_function") {
                         bool unary = operation.Attributes.Any(attribute => Text(attribute.NameHex) == "number1_array");
                         string name = unary ? "number1_callee" : "number_pair_callee";
@@ -201,10 +206,27 @@ internal static partial class MlirAssemblyEmitter
                             if (Text(attribute.NameHex) == name && attribute.Value.Kind == "symbol")
                                 numericCallbackAdapters.Add(Text(attribute.Value.Hex));
                     }
-                    foreach (var region in operation.Regions) FindNumericCallbackAdapters(region.Blocks);
+                    if (noDynamic)
+                    {
+                        if (operation.Name == "tsnet.clr_record_new" && operation.Results.Length == 1)
+                            (freshRecords ??= []).Add(operation.Results[0].Id);
+                        foreach (var attribute in operation.Attributes)
+                        {
+                            if (attribute.Value.Kind != "symbol") continue;
+                            var target = Text(attribute.Value.Hex);
+                            if (operation.Name == "tsnet.clr_number_delegate" && Text(attribute.NameHex) == "callee" &&
+                                operation.Operands.Length == 1 && freshRecords?.Contains(operation.Operands[0]) == true)
+                                instanceCaptureTargets.Add(target);
+                            else
+                                otherSymbolUses.Add(target);
+                        }
+                    }
+                    foreach (var region in operation.Regions) FindCallableTargets(region.Blocks);
                 }
+            }
         }
-        foreach (var function in functions) FindNumericCallbackAdapters(function.Source.Blocks);
+        foreach (var function in functions) FindCallableTargets(function.Source.Blocks);
+        instanceCaptureTargets.ExceptWith(otherSymbolUses);
         var numberAbi = new Dictionary<string, int>();
         int NumberAbiMethod(string name)
         {
@@ -260,8 +282,16 @@ internal static partial class MlirAssemblyEmitter
             else
             {
                 if (f.Source.Visibility is not ("public" or "private")) throw Unsupported("Nested symbol visibility");
-                f.Method = plan.Method(5, program, f.Name, IlType(f.Output), f.Inputs.Select(IlType).ToArray(),
-                    f.Source.Visibility == "private" ? (numericCallbackAdapters.Contains(f.Name) ? 0x93 : 0x91) : 0x96);
+                if (f.Source.Visibility == "private" && instanceCaptureTargets.Contains(f.Name) &&
+                    f.Inputs.Length != 0 && f.Inputs[0].Kind == Kind.ClrRecord)
+                {
+                    // The first MLIR input remains CLR argument zero as the receiver.
+                    f.Method = plan.Method(5, IlType(f.Inputs[0]), f.Name, IlType(f.Output),
+                        f.Inputs.Skip(1).Select(IlType).ToArray(), flags: 0x83);
+                }
+                else
+                    f.Method = plan.Method(5, program, f.Name, IlType(f.Output), f.Inputs.Select(IlType).ToArray(),
+                        f.Source.Visibility == "private" ? (numericCallbackAdapters.Contains(f.Name) ? 0x93 : 0x91) : 0x96);
             }
         }
         foreach (var f in functions.Where(f => !f.Source.Blocks.IsEmpty)) EmitFunction(f);

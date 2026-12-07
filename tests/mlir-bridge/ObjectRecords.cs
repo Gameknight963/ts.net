@@ -38,6 +38,7 @@ public static class ObjectRecords
         using var session = new MlirSession();
         CheckPlainRecord(session);
         CheckTypedRecordList(session);
+        CheckTypedCaptureMethods(session);
         foreach (string pipeline in new[] { "builtin.module()", MlirSession.DefaultPipeline }) {
             void CheckModule(string function, bool specialized, Action<Func<int, string, object>> check, bool fake = false)
             {
@@ -94,6 +95,61 @@ public static class ObjectRecords
             CheckModule(Function(), false, create => Require(ReferenceEquals(create(0, "ignored"), marker), "Specialization ignored external binding"), fake: true);
         }
         Console.WriteLine("PASS shared literal object layouts, raw values, mutation fallback and specialization boundaries");
+    }
+
+    static void CheckTypedCaptureMethods(MlirSession session)
+    {
+        const string record = "!tsnet.clr_record<{value = f64}>";
+        const string source = $$"""
+            module {
+              func.func private @read_capture(%capture: {{record}}) -> !tsnet.number {
+                %value = "tsnet.clr_record_read"(%capture) {field = "value"} : ({{record}}) -> f64
+                %present = arith.constant true
+                %result = "tsnet.number_pack"(%value, %present) : (f64, i1) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+              func.func private @ignore_capture(%capture: {{record}}) -> !tsnet.number {
+                %value = arith.constant 42.0 : f64
+                %present = arith.constant true
+                %result = "tsnet.number_pack"(%value, %present) : (f64, i1) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+              func.func @fresh(%value: f64) -> !tsnet.number {
+                %capture = "tsnet.clr_record_new"() : () -> {{record}}
+                "tsnet.clr_record_write"(%capture, %value) {field = "value"} : ({{record}}, f64) -> ()
+                %callback = "tsnet.clr_number_delegate"(%capture) {callee = @read_capture} : ({{record}}) -> !tsnet.clr_number_delegate
+                %result = "tsnet.clr_number_delegate_call"(%callback) : (!tsnet.clr_number_delegate) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+              func.func @possibly_null(%input: {{record}}) -> !tsnet.number {
+                %capture = "tsnet.clr_record_new"() : () -> {{record}}
+                %fresh = "tsnet.clr_number_delegate"(%capture) {callee = @ignore_capture} : ({{record}}) -> !tsnet.clr_number_delegate
+                %unused = "tsnet.clr_number_delegate_call"(%fresh) : (!tsnet.clr_number_delegate) -> !tsnet.number
+                %callback = "tsnet.clr_number_delegate"(%input) {callee = @ignore_capture} : ({{record}}) -> !tsnet.clr_number_delegate
+                %result = "tsnet.clr_number_delegate_call"(%callback) : (!tsnet.clr_number_delegate) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+            }
+            """;
+        foreach (string pipeline in new[] { "builtin.module()", MlirSession.DefaultPipeline })
+        {
+            var context = new AssemblyLoadContext("TypedCaptureMethods", true);
+            try
+            {
+                var bytes = session.CompileAssembly(source, "TypedCaptureMethods", pipeline: pipeline, noDynamic: true);
+                var assembly = context.LoadFromStream(new MemoryStream(bytes));
+                var program = assembly.GetType("Program", true)!;
+                var maybeNull = program.GetMethod("possibly_null")!;
+                var captureType = maybeNull.GetParameters()[0].ParameterType;
+                var instance = captureType.GetMethod("read_capture", BindingFlags.Instance | BindingFlags.NonPublic);
+                Require(instance?.GetParameters().Length == 0, "Fresh capture did not become the CLR receiver");
+                var fresh = program.GetMethod("fresh")!.CreateDelegate<Func<double, double?>>();
+                Require(fresh(13) == 13 && fresh(-16) == -16, "Instance delegate read the wrong capture");
+                Require(program.GetMethod("ignore_capture", BindingFlags.Static | BindingFlags.NonPublic) != null &&
+                    Equals(maybeNull.Invoke(null, [null]), 42d), "A potentially null capture lost the static delegate fallback");
+            }
+            finally { context.Unload(); }
+        }
     }
 
     static void CheckTypedRecordList(MlirSession session)
