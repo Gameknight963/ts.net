@@ -4,7 +4,7 @@ internal sealed partial class MlirFrontend
 {
     sealed partial class Body
     {
-        Value[] PlainClassArguments(int first)
+        Value[] EvaluateArguments(int first)
         {
             var values = new List<Value>();
             for (int id = first; id != 0; id = N(id).next) values.Add(Expression(id));
@@ -14,7 +14,7 @@ internal sealed partial class MlirFrontend
         Value ConstructPlainClass(Node node, MlirPlainClasses.Construction plan)
         {
             Line($"\"tsnet.static_check\"() {{slot = \"{plan.ClassSymbol}\"}} : () -> ()");
-            var arguments = PlainClassArguments(node.children);
+            var arguments = EvaluateArguments(node.children);
             string type = owner.PlainClassType(plan.Fields);
             var instance = Instruction($"\"tsnet.clr_record_new\"() : () -> {type}", type);
             void Write(MlirPlainClasses.Field field, Value value)
@@ -34,31 +34,30 @@ internal sealed partial class MlirFrontend
             return instance;
         }
 
-        Value PlainClassList(Node node, MlirPlainClasses.Field[] fields)
+        Value CreateClrList(Node node, string type)
         {
-            string type = owner.PlainClassType(fields, list: true);
-            var list = Instruction($"\"tsnet.clr_record_list_new\"() : () -> {type}", type);
-            for (int id = node.children; id != 0; id = N(id).next) AppendPlainClass(list, Expression(id));
+            var list = Instruction($"\"tsnet.clr_list_new\"() : () -> {type}", type);
+            for (int id = node.children; id != 0; id = N(id).next) AppendClrList(list, Expression(id));
             return list;
         }
 
-        void AppendPlainClass(Value list, Value instance) =>
-            Line($"\"tsnet.clr_record_list_append\"({list.Name}, {instance.Name}) : ({list.Type}, {instance.Type}) -> ()");
+        void AppendClrList(Value list, Value instance) =>
+            Line($"\"tsnet.clr_list_append\"({list.Name}, {instance.Name}) : ({list.Type}, {instance.Type}) -> ()");
 
-        Value PlainClassListCount(Value list) => FromInt32(Instruction(
-            $"\"tsnet.clr_record_list_count\"({list.Name}) : ({list.Type}) -> i32", "i32"), false);
+        Value ClrListCount(Value list) => FromInt32(Instruction(
+            $"\"tsnet.clr_list_count\"({list.Name}) : ({list.Type}) -> i32", "i32"), false);
 
-        Value PushPlainClassList(Node node)
+        Value PushClrList(Node node)
         {
             var list = Expression(N(node.left).left);
             // Argument expressions can read the list before push modifies it.
-            foreach (var argument in PlainClassArguments(node.children)) AppendPlainClass(list, argument);
-            return PlainClassListCount(list);
+            foreach (var argument in EvaluateArguments(node.children)) AppendClrList(list, argument);
+            return ClrListCount(list);
         }
 
-        Value ReadPlainClassList(Node node, MlirPlainClasses.Field[] fields)
+        Value ReadClrList(Node node, string type)
         {
-            // Selection limits this to immediate member access, which throws on a missing element.
+            // Callers use this for immediate member reads or calls, which throw on a missing element.
             var list = Expression(node.left);
             var key = NumericValue(Expression(node.right), node);
             var index = ToInt32(key);
@@ -66,8 +65,7 @@ internal sealed partial class MlirFrontend
             var integral = Instruction($"arith.cmpf oeq, {key.Name}, {roundTrip.Name} : f64", "i1");
             var invalid = Integer(-1);
             var checkedIndex = Instruction($"arith.select {integral.Name}, {index.Name}, {invalid.Name} : i32", "i32");
-            string type = owner.PlainClassType(fields);
-            return Instruction($"\"tsnet.clr_record_list_read\"({list.Name}, {checkedIndex.Name}) : ({list.Type}, i32) -> {type}", type);
+            return Instruction($"\"tsnet.clr_list_read\"({list.Name}, {checkedIndex.Name}) : ({list.Type}, i32) -> {type}", type);
         }
     }
 }

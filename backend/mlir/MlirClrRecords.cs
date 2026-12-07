@@ -10,7 +10,7 @@ internal static partial class MlirAssemblyEmitter
         internal sealed record ListType(int Type, int Constructor, int Add, int Read, int Count);
 
         readonly Dictionary<string, RecordType> records = new(StringComparer.Ordinal);
-        readonly Dictionary<string, ListType> lists = new(StringComparer.Ordinal);
+        readonly Dictionary<int, ListType> lists = [];
         int objectConstructor, genericList;
 
         internal static string Layout(IEnumerable<(string Name, Kind Kind)> fields) =>
@@ -42,11 +42,11 @@ internal static partial class MlirAssemblyEmitter
             return record;
         }
 
-        internal ListType List(string layout)
+        internal ListType List(int elementType)
         {
-            if (lists.TryGetValue(layout, out var existing)) return existing;
+            if (lists.TryGetValue(elementType, out var existing)) return existing;
             if (genericList == 0) genericList = plan.Ref("System.Collections", "System.Collections.Generic", "List`1");
-            int type = plan.GenericType(genericList, Record(layout).Type);
+            int type = plan.GenericType(genericList, elementType);
             // Member references on a constructed generic type describe
             // the declaring type's parameter, even for a closed List<T>.
             const int element = -17;
@@ -55,7 +55,7 @@ internal static partial class MlirAssemblyEmitter
                 plan.Method(6, type, "Add", -1, [element], flags: 1),
                 plan.Method(6, type, "get_Item", element, [-6], flags: 1),
                 plan.Method(6, type, "get_Count", -6, [], flags: 1));
-            lists.Add(layout, list);
+            lists.Add(elementType, list);
             return list;
         }
     }

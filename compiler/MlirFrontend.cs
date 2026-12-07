@@ -71,7 +71,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             var node = get_node(id, compiler);
             if (node.kind == NodeKind.FunctionValue && !captures.PlainClasses.Methods.Contains(node.symbol) &&
-                !captures.PlainClasses.ErasedFunctions.Contains(node.symbol)) adapters.Add(node.symbol);
+                !captures.PlainClasses.ErasedFunctions.Contains(node.symbol) && !captures.TypedClosures.ContainsKey(node.symbol)) adapters.Add(node.symbol);
         }
         for (int id = compiler.functions; id != 0; id = get_node(id, compiler).next)
         {
@@ -355,7 +355,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_number_text(%value: f64) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_boolean_text(%value: i1) -> !tsnet.string");
         foreach (var f in functions.Values)
-            if (!captures.LoopClosureSnapshots.TryGetValue(f.symbol, out var snapshot)) new Body(this, f).Emit();
+            if (captures.TypedClosures.TryGetValue(f.symbol, out var typedClosure))
+                new Body(this, f).EmitTypedClosure(typedClosure);
+            else if (!captures.LoopClosureSnapshots.TryGetValue(f.symbol, out var snapshot)) new Body(this, f).Emit();
             else if (snapshot.Parameter != 0) new Body(this, f).EmitNumericCapture(snapshot);
         new Body(this, null).Emit();
         foreach (var (symbol, visitor) in collectionVisitors) {
@@ -390,6 +392,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     string StorageType(Node node)
     {
         if (captures.TypedArrayBindings.TryGetValue(node.symbol, out var arrayType)) return arrayType;
+        if (captures.ClosureLists.Contains(node.symbol)) return NumberDelegateListType;
         if (captures.PlainClasses.Receivers.TryGetValue(node.symbol, out var fields)) return PlainClassType(fields);
         if (captures.PlainClasses.LocalInstances.TryGetValue(node.symbol, out fields)) return PlainClassType(fields);
         if (captures.PlainClasses.Lists.TryGetValue(node.symbol, out fields)) return PlainClassType(fields, list: true);
@@ -1738,6 +1741,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (!owner.functions.TryGetValue(node.symbol, out var fn) || node.left != get_symbol(node.symbol, C).function ||
                 node.right != 0 || node.third != 0 || node.fourth != 0 || node.children != 0 || node.constant)
                 throw Error(node, "Unsupported function value form");
+            if (owner.captures.TypedClosures.TryGetValue(fn.symbol, out var typedClosure))
+                return CreateTypedClosure(fn, typedClosure);
             if (owner.captures.LoopClosureSnapshots.TryGetValue(fn.symbol, out var snapshot)) {
                 string source = C.function_sources.TryGetValue(node.left, out int text) ? owner.LiteralBytes(text) : "";
                 int name = get_symbol(fn.symbol, C).name;
@@ -2548,13 +2553,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return ProducerResult(RuntimeConstruct(target, n.children, numericArray), n);
                 }
                 case NodeKind.Array:
+                    if (owner.captures.ClosureListLiterals.Contains(id)) return CreateClrList(n, NumberDelegateListType);
                     if (owner.captures.PlainClasses.ListLiterals.TryGetValue(id, out var listFields))
-                        return PlainClassList(n, listFields);
+                        return CreateClrList(n, owner.PlainClassType(listFields, list: true));
                     if (owner.captures.NumericArrayLiterals.Contains(id)) return NumericArrayLiteral(n);
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
                 case NodeKind.Index:
                     if (owner.captures.PlainClasses.ListReads.TryGetValue(id, out var elementFields))
-                        return ReadPlainClassList(n, elementFields);
+                        return ReadClrList(n, owner.PlainClassType(elementFields));
                     return PropertyRead(PropertyReference(n), n);
                 case NodeKind.HasProperty:
                 {
@@ -2650,7 +2656,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
-                    if (owner.captures.PlainClasses.ListPushes.Contains(id)) return PushPlainClassList(n);
+                    if (owner.captures.PlainClasses.ListPushes.Contains(id) || owner.captures.ClosureListPushes.Contains(id))
+                        return PushClrList(n);
+                    if (owner.captures.ClosureListCalls.Contains(id)) return CallTypedClosure(N(n.left));
                     if (owner.captures.NumericArrayConstructions.Contains(id)) return NumericArrayConstructor(n);
                     int fillReceiver = owner.NoDynamic ? MlirCapturePlan.FillReceiver(n, C) : 0;
                     if (fillReceiver != 0 && IsNumericArrayExpression(fillReceiver))
@@ -2816,7 +2824,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         ? forwarded : EmitDirectCall(n, callee);
                 }
                 case NodeKind.Property:
-                    if (owner.captures.PlainClasses.ListLengths.Contains(id)) return PlainClassListCount(Expression(n.left));
+                    if (owner.captures.PlainClasses.ListLengths.Contains(id) || owner.captures.ClosureListLengths.Contains(id))
+                        return ClrListCount(Expression(n.left));
                     if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var field))
                     {
                         var receiver = Expression(n.left);

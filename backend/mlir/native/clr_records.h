@@ -32,9 +32,39 @@ public:
     mlir::DictionaryAttr getFields() const { return getImpl()->fields; }
     ClrRecordType getElementType() const { return ClrRecordType::get(getContext(), getFields()); }
 };
+class ClrNumberDelegateType : public mlir::Type::TypeBase<ClrNumberDelegateType, mlir::Type, mlir::TypeStorage> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberDelegateType)
+    static constexpr llvm::StringLiteral name = "tsnet.clr_number_delegate";
+};
+class ClrNumberDelegateListType : public mlir::Type::TypeBase<ClrNumberDelegateListType, mlir::Type,
+    mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberDelegateListType)
+    static constexpr llvm::StringLiteral name = "tsnet.clr_number_delegate_list";
+};
 
 template<typename Concrete, template<typename> class Operands, template<typename> class Results>
 using RecordOp = mlir::Op<Concrete, Operands, Results, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors>;
+
+class ClrNumberDelegateOp : public RecordOp<ClrNumberDelegateOp, mlir::OpTrait::VariadicOperands, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberDelegateOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_number_delegate"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { static const llvm::StringRef names[] = {"callee"}; return names; }
+    mlir::LogicalResult verify();
+};
+class ClrNumberDelegateCallOp : public RecordOp<ClrNumberDelegateCallOp, mlir::OpTrait::OneOperand, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberDelegateCallOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_number_delegate_call"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
 
 class ClrRecordCastOp : public RecordOp<ClrRecordCastOp, mlir::OpTrait::OneOperand, mlir::OpTrait::OneResult> {
 public:
@@ -69,35 +99,35 @@ public:
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return ClrRecordReadOp::getAttributeNames(); }
     mlir::LogicalResult verify();
 };
-class ClrRecordListNewOp : public RecordOp<ClrRecordListNewOp, mlir::OpTrait::ZeroOperands, mlir::OpTrait::OneResult> {
+class ClrListNewOp : public RecordOp<ClrListNewOp, mlir::OpTrait::ZeroOperands, mlir::OpTrait::OneResult> {
 public:
     using Op::Op;
-    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrRecordListNewOp)
-    static llvm::StringRef getOperationName() { return "tsnet.clr_record_list_new"; }
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrListNewOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_list_new"; }
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
 };
-class ClrRecordListAppendOp : public RecordOp<ClrRecordListAppendOp, mlir::OpTrait::NOperands<2>::Impl, mlir::OpTrait::ZeroResults> {
+class ClrListAppendOp : public RecordOp<ClrListAppendOp, mlir::OpTrait::NOperands<2>::Impl, mlir::OpTrait::ZeroResults> {
 public:
     using Op::Op;
-    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrRecordListAppendOp)
-    static llvm::StringRef getOperationName() { return "tsnet.clr_record_list_append"; }
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrListAppendOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_list_append"; }
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
 };
-class ClrRecordListReadOp : public RecordOp<ClrRecordListReadOp, mlir::OpTrait::NOperands<2>::Impl, mlir::OpTrait::OneResult> {
+class ClrListReadOp : public RecordOp<ClrListReadOp, mlir::OpTrait::NOperands<2>::Impl, mlir::OpTrait::OneResult> {
 public:
     using Op::Op;
-    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrRecordListReadOp)
-    static llvm::StringRef getOperationName() { return "tsnet.clr_record_list_read"; }
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrListReadOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_list_read"; }
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
 };
-class ClrRecordListCountOp : public RecordOp<ClrRecordListCountOp, mlir::OpTrait::OneOperand, mlir::OpTrait::OneResult> {
+class ClrListCountOp : public RecordOp<ClrListCountOp, mlir::OpTrait::OneOperand, mlir::OpTrait::OneResult> {
 public:
     using Op::Op;
-    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrRecordListCountOp)
-    static llvm::StringRef getOperationName() { return "tsnet.clr_record_list_count"; }
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrListCountOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_list_count"; }
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
 };

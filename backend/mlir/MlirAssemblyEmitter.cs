@@ -20,7 +20,7 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding BoxStringBinding = new("Tsnet.Runtime", "", "Js", "MlirBoxString");
     static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ByteReadBuffer, String, Value, Number, OptionalBoolean, OptionalString,
-        CollectionBlock, CollectionView, ClrRecord, ClrRecordList, Uint32Array, NumericArray, Void }
+        CollectionBlock, CollectionView, ClrRecord, ClrRecordList, ClrNumberDelegate, ClrNumberDelegateList, Uint32Array, NumericArray, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, string? Layout = null)
     {
         public int IlType => Kind switch
@@ -54,6 +54,8 @@ internal static partial class MlirAssemblyEmitter
         "collection_view" => new(Kind.CollectionView),
         "uint32_array" => new(Kind.Uint32Array),
         "numeric_array" => new(Kind.NumericArray),
+        "clr_number_delegate" => new(Kind.ClrNumberDelegate),
+        "clr_number_delegate_list" => new(Kind.ClrNumberDelegateList),
         "clr_record" or "clr_record_list" => new(t.Kind == "clr_record" ? Kind.ClrRecord : Kind.ClrRecordList,
             Layout: ClrRecordStorage.Layout(t.Fields.Select(field =>
                 (Text(field.NameHex), Type(field.Type).Kind)))),
@@ -73,7 +75,8 @@ internal static partial class MlirAssemblyEmitter
         if (type.Shape[0] == -1 && type.Element is { Kind: "integer", Width: 8, Signedness: "signless" })
             return new(Kind.ByteReadBuffer);
         var element = Type(type.Element);
-        if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.Uint32Array or Kind.NumericArray))
+        if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or
+            Kind.ClrNumberDelegateList or Kind.Uint32Array or Kind.NumericArray))
             throw Unsupported("Unsupported memref element type");
         return new(Kind.Array, type.Shape[0], element.Kind, element.Layout);
     }
@@ -115,6 +118,19 @@ internal static partial class MlirAssemblyEmitter
         int exception = plan.Ref("System.Runtime", "System", "Exception");
         int jsRuntime = plan.Ref("Tsnet.Runtime", "", "Js");
         var clrRecords = new ClrRecordStorage(plan, obj);
+        int numberDelegate = 0, numberDelegateConstructor = 0, numberDelegateInvoke = 0;
+        int NumberDelegate()
+        {
+            if (numberDelegate == 0)
+                numberDelegate = plan.GenericType(plan.Ref("System.Runtime", "System", "Func`1"), -10);
+            return numberDelegate;
+        }
+        ClrRecordStorage.ListType ClrList(Storage storage) => storage.Kind switch
+        {
+            Kind.ClrRecordList => clrRecords.List(clrRecords.Record(storage.Layout!).Type),
+            Kind.ClrNumberDelegateList => clrRecords.List(NumberDelegate()),
+            _ => throw Unsupported("Expected CLR list storage")
+        };
         int numericArray = 0;
         int collectionBlock = 0, collectionView = 0, numberReference = 0, collectionRead = 0, collectionReadKey = 0, collectionGetBlock = 0;
         int IlType(Storage storage) => storage.Kind switch
@@ -122,13 +138,15 @@ internal static partial class MlirAssemblyEmitter
             Kind.CollectionBlock => collectionBlock != 0 ? collectionBlock : collectionBlock = plan.Ref("Tsnet.Runtime", "", "CollectionNumberBlock", valueType: true),
             Kind.CollectionView => collectionView != 0 ? collectionView : collectionView = plan.Ref("Tsnet.Runtime", "", "CollectionNumberView", valueType: true),
             Kind.ClrRecord => clrRecords.Record(storage.Layout!).Type,
-            Kind.ClrRecordList => clrRecords.List(storage.Layout!).Type,
+            Kind.ClrNumberDelegate => NumberDelegate(),
+            Kind.ClrRecordList or Kind.ClrNumberDelegateList => ClrList(storage).Type,
             Kind.Uint32Array => plan.ArrayType(-18),
             Kind.NumericArray => numericArray != 0 ? numericArray : numericArray = plan.Ref("Tsnet.Runtime", "", "TypedNumberArray"),
             Kind.Array when storage.Element == Kind.Uint32Array => plan.ArrayType(plan.ArrayType(-18)),
             Kind.Array when storage.Element == Kind.NumericArray => plan.ArrayType(IlType(new(Kind.NumericArray))),
             Kind.Array when storage.Element == Kind.ClrRecord => plan.ArrayType(clrRecords.Record(storage.Layout!).Type),
-            Kind.Array when storage.Element == Kind.ClrRecordList => plan.ArrayType(clrRecords.List(storage.Layout!).Type),
+            Kind.Array when storage.Element is Kind.ClrRecordList or Kind.ClrNumberDelegateList =>
+                plan.ArrayType(ClrList(new(storage.Element, Layout: storage.Layout)).Type),
             _ => storage.IlType
         };
         int makeThrown = 0;
@@ -837,7 +855,8 @@ internal static partial class MlirAssemblyEmitter
                             {
                                 Kind.Boolean => boolean, Kind.String => text, Kind.Value => obj,
                                 Kind.ClrRecord => clrRecords.Record(Result().Layout!).Type,
-                                Kind.ClrRecordList => clrRecords.List(Result().Layout!).Type,
+                                Kind.ClrRecordList or Kind.ClrNumberDelegateList =>
+                                    ClrList(new(Result().Element, Layout: Result().Layout)).Type,
                                 Kind.Uint32Array => plan.ArrayType(-18),
                                 Kind.NumericArray => IlType(new(Kind.NumericArray)),
                                 _ => number
@@ -880,7 +899,8 @@ internal static partial class MlirAssemblyEmitter
                             Ins(element.Kind switch
                             {
                                 Kind.Boolean => store ? 0x9c : 0x91,
-                                Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.Uint32Array or Kind.NumericArray => store ? 0xa2 : 0x9a,
+                                Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrNumberDelegateList or
+                                    Kind.Uint32Array or Kind.NumericArray => store ? 0xa2 : 0x9a,
                                 _ => store ? 0xa1 : 0x99
                             });
                             break;
@@ -1035,20 +1055,51 @@ internal static partial class MlirAssemblyEmitter
                             Ins(write ? 0x7d : 0x7b, field.Token);
                             break;
                         }
-                        case "tsnet.clr_record_list_new":
+                        case "tsnet.clr_list_new":
                             Arity(0, 1);
-                            Ins(0x73, clrRecords.List(Result().Layout!).Constructor);
+                            Ins(0x73, ClrList(Result()).Constructor);
                             break;
-                        case "tsnet.clr_record_list_append": case "tsnet.clr_record_list_read": case "tsnet.clr_record_list_count":
+                        case "tsnet.clr_list_append": case "tsnet.clr_list_read": case "tsnet.clr_list_count":
                         {
-                            bool count = op.Name == "tsnet.clr_record_list_count";
-                            bool append = op.Name == "tsnet.clr_record_list_append";
+                            bool count = op.Name == "tsnet.clr_list_count";
+                            bool append = op.Name == "tsnet.clr_list_append";
                             Arity(count ? 1 : 2, append ? 0 : 1);
-                            var list = clrRecords.List(f.Values[op.Operands[0]].Type.Layout!);
+                            var list = ClrList(f.Values[op.Operands[0]].Type);
                             foreach (int operand in op.Operands) Load(operand);
                             Ins(0x6f, count ? list.Count : append ? list.Add : list.Read);
                             break;
                         }
+                        case "tsnet.clr_number_delegate":
+                        {
+                            int captures = op.Operands.Length;
+                            Arity(captures, 1);
+                            var symbol = Take("callee");
+                            if (captures > 1 || Result().Kind != Kind.ClrNumberDelegate ||
+                                symbol.Kind != "symbol" || !byName.TryGetValue(Text(symbol.Hex), out var target) ||
+                                target.Source.Blocks.IsEmpty || target.Inputs.Length != captures || target.Output.Kind != Kind.Number)
+                                throw Unsupported("Invalid CLR number delegate target");
+                            if (captures == 0) Ins(0x14);
+                            else
+                            {
+                                if (target.Inputs[0].Kind != Kind.ClrRecord) throw Unsupported("Expected CLR capture record");
+                                Expect(op.Operands[0], target.Inputs[0]);
+                                Load(op.Operands[0]);
+                            }
+                            if (numberDelegateConstructor == 0)
+                                numberDelegateConstructor = plan.Method(6, NumberDelegate(), ".ctor", -1, [-5, -9], flags: 1);
+                            Ins(0xfe06, target.Method);
+                            Ins(0x73, numberDelegateConstructor);
+                            break;
+                        }
+                        case "tsnet.clr_number_delegate_call":
+                            Arity(1, 1);
+                            Expect(op.Operands[0], new(Kind.ClrNumberDelegate));
+                            if (Result().Kind != Kind.Number) throw Unsupported("Expected number delegate result");
+                            if (numberDelegateInvoke == 0)
+                                numberDelegateInvoke = plan.Method(6, NumberDelegate(), "Invoke", -17, [], flags: 1);
+                            Load(op.Operands[0]);
+                            Ins(0x6f, numberDelegateInvoke);
+                            break;
                         case "tsnet.make_number0_function":
                         {
                             Arity(1, 1); Expect(op.Operands[0], new(Kind.Value)); Expect(op.Results[0].Id, new(Kind.Value));

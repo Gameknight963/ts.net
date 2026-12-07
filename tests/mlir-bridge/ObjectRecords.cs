@@ -106,9 +106,9 @@ public static class ObjectRecords
                 return %entry : !tsnet.clr_record<{value = f64}>
               }
               func.func @build(%value: f64) -> !tsnet.clr_record_list<{value = f64}> {
-                %entries = "tsnet.clr_record_list_new"() : () -> !tsnet.clr_record_list<{value = f64}>
+                %entries = "tsnet.clr_list_new"() : () -> !tsnet.clr_record_list<{value = f64}>
                 %entry = func.call @make(%value) : (f64) -> !tsnet.clr_record<{value = f64}>
-                "tsnet.clr_record_list_append"(%entries, %entry) : (!tsnet.clr_record_list<{value = f64}>, !tsnet.clr_record<{value = f64}>) -> ()
+                "tsnet.clr_list_append"(%entries, %entry) : (!tsnet.clr_record_list<{value = f64}>, !tsnet.clr_record<{value = f64}>) -> ()
                 return %entries : !tsnet.clr_record_list<{value = f64}>
               }
               func.func @build_array(%value: f64) -> memref<1x!tsnet.clr_record<{value = f64}>> {
@@ -119,11 +119,11 @@ public static class ObjectRecords
                 return %array : memref<1x!tsnet.clr_record<{value = f64}>>
               }
               func.func @count(%entries: !tsnet.clr_record_list<{value = f64}>) -> i32 {
-                %count = "tsnet.clr_record_list_count"(%entries) : (!tsnet.clr_record_list<{value = f64}>) -> i32
+                %count = "tsnet.clr_list_count"(%entries) : (!tsnet.clr_record_list<{value = f64}>) -> i32
                 return %count : i32
               }
               func.func @read(%entries: !tsnet.clr_record_list<{value = f64}>, %index: i32) -> f64 {
-                %entry = "tsnet.clr_record_list_read"(%entries, %index) : (!tsnet.clr_record_list<{value = f64}>, i32) -> !tsnet.clr_record<{value = f64}>
+                %entry = "tsnet.clr_list_read"(%entries, %index) : (!tsnet.clr_record_list<{value = f64}>, i32) -> !tsnet.clr_record<{value = f64}>
                 %value = "tsnet.clr_record_read"(%entry) {field = "value"} : (!tsnet.clr_record<{value = f64}>) -> f64
                 return %value : f64
               }
