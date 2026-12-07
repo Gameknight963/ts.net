@@ -25,6 +25,18 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(StaticResetOp)
     static llvm::StringRef getOperationName() { return "tsnet.static_reset"; }
 };
+class StaticMarkOp : public StaticStorageOp<StaticMarkOp, mlir::OpTrait::ZeroOperands, mlir::OpTrait::ZeroResults> {
+public:
+    using StaticStorageOp::StaticStorageOp;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(StaticMarkOp)
+    static llvm::StringRef getOperationName() { return "tsnet.static_mark"; }
+};
+class StaticCheckOp : public StaticStorageOp<StaticCheckOp, mlir::OpTrait::ZeroOperands, mlir::OpTrait::ZeroResults> {
+public:
+    using StaticStorageOp::StaticStorageOp;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(StaticCheckOp)
+    static llvm::StringRef getOperationName() { return "tsnet.static_check"; }
+};
 
 class StaticInitializeOp : public StaticStorageOp<StaticInitializeOp, mlir::OpTrait::OneOperand, mlir::OpTrait::ZeroResults> {
 public:

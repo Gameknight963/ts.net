@@ -29,6 +29,7 @@ internal sealed partial class MlirFrontend
         {
             following = 0;
             if (!owner.packedArrays.TryGetValue(first, out var plan) || protectedScope != null) return false;
+            if (owner.captures.PlainClasses.Constructions.ContainsKey(plan.Construction)) return false;
             Node construction = N(plan.Construction);
             bool literalRecord = construction.kind == NodeKind.Object;
             Node condition = N(N(first).right);

@@ -18,6 +18,7 @@ internal sealed partial class MlirFrontend
             var length = N(test.right);
             if (!PlainProperty(length) || !is_text(length.name, text_length, C)) return false;
             var source = N(length.left);
+            if (owner.captures.PlainClasses.Lists.ContainsKey(source.symbol)) return false;
             if (source.kind != NodeKind.Name || get_type(source.type, C).kind != TypeKind.Array ||
                 !owner.captures.Bindings.TryGetValue(source.symbol, out var arrayBinding) || !arrayBinding.Storage.constant)
                 return false;

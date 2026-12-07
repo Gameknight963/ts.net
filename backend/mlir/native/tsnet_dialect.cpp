@@ -21,7 +21,7 @@ struct Inliner : mlir::DialectInlinerInterface {
             BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp, ProvenNumberOp,
             ClrRecordCastOp, ClrRecordNewOp, ClrRecordReadOp, ClrRecordWriteOp, ClrRecordListNewOp,
             ClrRecordListAppendOp, ClrRecordListReadOp, ClrRecordListCountOp,
-            StaticResetOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>(op);
+            StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>(op);
     }
 };
 }
@@ -32,7 +32,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType, CollectionViewType>();
     addTypes<ClrRecordType, ClrRecordListType>();
     addTypes<Uint32ArrayType, NumericArrayType>();
-    addOperations<StaticResetOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
+    addOperations<StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
     addOperations<TryCatchOp, LeaveProtectedOp>();
     addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordReadOp, ClrRecordWriteOp, ClrRecordListNewOp,
         ClrRecordListAppendOp, ClrRecordListReadOp, ClrRecordListCountOp>();
@@ -478,7 +478,7 @@ mlir::LogicalResult LocalOp::verify() {
         return emitOpError("requires the default memory space");
     auto element = type.getElementType();
     if (!element.isF64() && !element.isSignlessInteger(1) &&
-        !mlir::isa<StringType, ValueType, Uint32ArrayType, NumericArrayType>(element))
+        !mlir::isa<StringType, ValueType, Uint32ArrayType, NumericArrayType, ClrRecordType, ClrRecordListType>(element))
         return emitOpError("requires a supported local element type");
     if (!getOperation()->getAttrs().empty()) return emitOpError("does not support attributes");
     return mlir::success();

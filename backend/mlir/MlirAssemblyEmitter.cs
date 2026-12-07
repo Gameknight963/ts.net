@@ -73,7 +73,7 @@ internal static partial class MlirAssemblyEmitter
         if (type.Shape[0] == -1 && type.Element is { Kind: "integer", Width: 8, Signedness: "signless" })
             return new(Kind.ByteReadBuffer);
         var element = Type(type.Element);
-        if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.ClrRecord or Kind.Uint32Array or Kind.NumericArray))
+        if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.Uint32Array or Kind.NumericArray))
             throw Unsupported("Unsupported memref element type");
         return new(Kind.Array, type.Shape[0], element.Kind, element.Layout);
     }
@@ -128,6 +128,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.Array when storage.Element == Kind.Uint32Array => plan.ArrayType(plan.ArrayType(-18)),
             Kind.Array when storage.Element == Kind.NumericArray => plan.ArrayType(IlType(new(Kind.NumericArray))),
             Kind.Array when storage.Element == Kind.ClrRecord => plan.ArrayType(clrRecords.Record(storage.Layout!).Type),
+            Kind.Array when storage.Element == Kind.ClrRecordList => plan.ArrayType(clrRecords.List(storage.Layout!).Type),
             _ => storage.IlType
         };
         int makeThrown = 0;
@@ -836,6 +837,7 @@ internal static partial class MlirAssemblyEmitter
                             {
                                 Kind.Boolean => boolean, Kind.String => text, Kind.Value => obj,
                                 Kind.ClrRecord => clrRecords.Record(Result().Layout!).Type,
+                                Kind.ClrRecordList => clrRecords.List(Result().Layout!).Type,
                                 Kind.Uint32Array => plan.ArrayType(-18),
                                 Kind.NumericArray => IlType(new(Kind.NumericArray)),
                                 _ => number
@@ -878,7 +880,7 @@ internal static partial class MlirAssemblyEmitter
                             Ins(element.Kind switch
                             {
                                 Kind.Boolean => store ? 0x9c : 0x91,
-                                Kind.String or Kind.Value or Kind.ClrRecord or Kind.Uint32Array or Kind.NumericArray => store ? 0xa2 : 0x9a,
+                                Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.Uint32Array or Kind.NumericArray => store ? 0xa2 : 0x9a,
                                 _ => store ? 0xa1 : 0x99
                             });
                             break;
@@ -962,22 +964,31 @@ internal static partial class MlirAssemblyEmitter
                             }
                             break;
                         }
-                        case "tsnet.static_reset": case "tsnet.static_initialize": case "tsnet.static_read": case "tsnet.static_write":
+                        case "tsnet.static_reset": case "tsnet.static_mark": case "tsnet.static_check":
+                        case "tsnet.static_initialize": case "tsnet.static_read": case "tsnet.static_write":
                         {
                             bool read = op.Name == "tsnet.static_read";
                             bool initialize = op.Name == "tsnet.static_initialize";
                             bool write = op.Name == "tsnet.static_write";
+                            bool check = op.Name == "tsnet.static_check";
                             Arity(initialize || write ? 1 : 0, read ? 1 : 0);
                             var attribute = Take("slot");
                             if (attribute.Kind != "string") throw Unsupported("Invalid static slot name");
                             string name = Text(attribute.Hex);
                             if (!staticFlags.TryGetValue(name, out int flag))
                                 staticFlags.Add(name, flag = plan.Field(program, -2, "__initialized_" + name));
-                            if (!read && !initialize && !write)
+                            if (!read && !initialize && !write && !check)
                             {
-                                Ins(0x20, 0);
+                                Ins(0x20, op.Name == "tsnet.static_mark" ? 1 : 0);
                                 Ins(0x80, flag);
                                 break;
+                            }
+                            if (!initialize)
+                            {
+                                if (checkInitialized == 0) checkInitialized = plan.Method(6, jsRuntime, "CheckInitialized", -1, [-2]);
+                                Ins(0x7e, flag);
+                                Ins(0x28, checkInitialized);
+                                if (check) break;
                             }
                             var type = read ? Result() : f.Values[op.Operands[0]].Type;
                             if (type.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.ClrRecord or Kind.Number or Kind.OptionalBoolean or Kind.Uint32Array or Kind.NumericArray))
@@ -988,12 +999,6 @@ internal static partial class MlirAssemblyEmitter
                                 staticValues.Add(name, value);
                             }
                             if (value.Type != type) throw Unsupported("Conflicting types for static slot " + name);
-                            if (!initialize)
-                            {
-                                if (checkInitialized == 0) checkInitialized = plan.Method(6, jsRuntime, "CheckInitialized", -1, [-2]);
-                                Ins(0x7e, flag);
-                                Ins(0x28, checkInitialized);
-                            }
                             if (read) Ins(0x7e, value.Field);
                             else
                             {

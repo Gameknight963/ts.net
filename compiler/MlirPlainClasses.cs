@@ -5,9 +5,18 @@ namespace Tsnet.Compiler;
 internal sealed class MlirPlainClasses
 {
     internal sealed record Field(int Name, int Initializer, string Storage);
-    internal readonly HashSet<int> ErasedDeclarations = [];
+    internal sealed record Assignment(int Field, int Argument);
+    internal sealed record Construction(int ClassSymbol, Field[] Fields, Assignment[] Assignments);
     internal readonly HashSet<int> ErasedFunctions = [];
+    internal readonly Dictionary<int, int> ClassDeclarations = [];
+    internal readonly Dictionary<int, Construction> Constructions = [];
     internal readonly Dictionary<int, Field[]> Instances = [];
+    internal readonly Dictionary<int, Field[]> LocalInstances = [];
+    internal readonly Dictionary<int, Field[]> Lists = [];
+    internal readonly Dictionary<int, Field[]> ListLiterals = [];
+    internal readonly HashSet<int> ListLengths = [];
+    internal readonly HashSet<int> ListPushes = [];
+    internal readonly Dictionary<int, Field[]> ListReads = [];
     internal readonly Dictionary<int, Field[]> Receivers = [];
     internal readonly HashSet<int> Methods = [];
     internal readonly Dictionary<int, Field> Reads = [];
@@ -67,6 +76,26 @@ internal sealed class MlirPlainClasses
             return function != 0 && incoming[reference] == 1 && functionValues[N(function).symbol].Count() == 1
                 ? function : 0;
         }
+        bool ReadOnly(int id)
+        {
+            for (int child = id, contextId = Parent(child); contextId != 0; child = contextId, contextId = Parent(child))
+            {
+                var context = N(contextId);
+                if (context.kind == NodeKind.Function) break;
+                if (context.kind == NodeKind.Destructure || context.left == child &&
+                    (context.kind is NodeKind.Assign or NodeKind.Update or NodeKind.ForIn or NodeKind.ForOf ||
+                     context.kind == NodeKind.Unary && HasOp(context, "delete"))) return false;
+            }
+            return true;
+        }
+        bool LocalConstant(int id)
+        {
+            if (!captures.Declarations.TryGetValue(id, out var binding) || binding.Scope <= 0 || binding.IsParameter ||
+                binding.IsVar || declarations[binding.Storage.symbol].Count() != 1 ||
+                captures.Captured.Contains(binding.Storage.symbol)) return false;
+            var node = N(id);
+            return node.kind == NodeKind.Variable && node.constant && node.fourth == 0;
+        }
 
         void SelectClass(int id)
         {
@@ -91,7 +120,7 @@ internal sealed class MlirPlainClasses
             var inner = N(innerId);
             if (inner.kind != NodeKind.Variable || inner.left == 0 || inner.next == 0) return;
             var klass = N(inner.left);
-            if (klass.kind != NodeKind.ClassValue || klass.left == 0 || klass.right != 0 ||
+            if (klass.kind != NodeKind.ClassValue || klass.left == 0 ||
                 klass.third != 0 || !Marker(klass.fourth, "instance")) return;
             var staticInit = N(inner.next);
             if (staticInit.kind != NodeKind.ClassStatic || !IsName(staticInit.left, inner.symbol) ||
@@ -129,6 +158,53 @@ internal sealed class MlirPlainClasses
                     !fields.TryAdd(field.name, new(field.name, field.right, storage))) return;
             }
             if (fields.Count == 0 || !initialBrands.SetEquals(brands)) return;
+            int constructorId = 0, argumentCount = 0;
+            var assignments = new List<Assignment>();
+            if (klass.right != 0)
+            {
+                constructorId = SoleFunction(klass.right);
+                if (constructorId == 0) return;
+                var constructor = N(constructorId);
+                if (constructor.fourth == 0 || constructor.fourth != constructor.children || constructor.third != 0 ||
+                    N(constructor.fourth).name != 0 || constructor.left == 0 || N(constructor.left).kind != NodeKind.Block) return;
+                int thisSymbol = N(constructor.fourth).symbol;
+                var parameters = new Dictionary<int, (int Position, string Storage)>();
+                foreach (int parameter in List(N(constructor.fourth).next))
+                {
+                    var param = N(parameter);
+                    string storage = get_type(param.type, c).kind switch
+                    {
+                        TypeKind.Number => "!tsnet.number", TypeKind.Boolean => "!tsnet.optional_boolean",
+                        TypeKind.String => "!tsnet.string", _ => null
+                    };
+                    if (param.kind != NodeKind.Variable || param.constant || param.left != 0 || param.right != 0 ||
+                        param.third != 0 || storage == null || !parameters.TryAdd(param.symbol, (argumentCount++, storage)))
+                        return;
+                }
+                foreach (int statement in List(N(constructor.left).children))
+                {
+                    var expression = N(statement);
+                    if (expression.kind != NodeKind.Expression || expression.left == 0) return;
+                    var assignment = N(expression.left);
+                    if (assignment.kind != NodeKind.Assign || !HasOp(assignment, "=") || assignment.left == 0 || assignment.right == 0)
+                        return;
+                    var left = N(assignment.left);
+                    var right = N(assignment.right);
+                    if (left.kind != NodeKind.Property || left.left == 0 || left.right != 0 || left.fourth != 0 ||
+                        !fields.TryGetValue(left.name, out var field) || right.kind != NodeKind.Name ||
+                        !parameters.TryGetValue(right.symbol, out var parameter)) return;
+                    var resolve = N(left.left);
+                    if (resolve.kind != NodeKind.ResolveThis || resolve.constant || !IsName(resolve.left, thisSymbol))
+                        return;
+                    string storage = field.Storage switch
+                    {
+                        "f64" => "!tsnet.number", "i1" => "!tsnet.optional_boolean", _ => field.Storage
+                    };
+                    if (storage != parameter.Storage) return;
+                    fields[left.name] = field with { Storage = storage };
+                    assignments.Add(new(left.name, parameter.Position));
+                }
+            }
             var publicMethods = new Dictionary<int, int>();
             var privateMethods = new Dictionary<int, int>();
             var methodReceivers = new Dictionary<int, int>();
@@ -156,19 +232,29 @@ internal sealed class MlirPlainClasses
             if (!brands.SetEquals(privateMethods.Keys)) return;
 
             var instanceSymbols = new HashSet<int>();
+            var localInstances = new HashSet<int>();
+            var constructions = new HashSet<int>();
+            var boundConstructions = new HashSet<int>();
             foreach (int reference in names[declaration.symbol])
             {
                 int constructId = Parent(reference);
                 if (constructId == 0 || incoming[reference] != 1 || incoming[constructId] != 1) return;
                 var construct = N(constructId);
                 int instanceId = Parent(constructId);
-                if (construct.kind != NodeKind.Construct || construct.left != reference || construct.children != 0 ||
-                    construct.type != N(klass.fourth).type || !Binding(instanceId) || root[instanceId] <= root[id]) return;
-                var instance = N(instanceId);
-                if (instance.kind != NodeKind.Variable || !instance.constant || instance.left != constructId ||
-                    !instanceSymbols.Add(instance.symbol)) return;
+                if (construct.kind != NodeKind.Construct || construct.left != reference ||
+                    construct.type != N(klass.fourth).type || List(construct.children).Count() != argumentCount ||
+                    List(construct.children).Any(arg => N(arg).kind == NodeKind.Spread)) return;
+                constructions.Add(constructId);
+                if (instanceId != 0 && N(instanceId).kind == NodeKind.Variable && N(instanceId).left == constructId)
+                {
+                    var instance = N(instanceId);
+                    if (!instance.constant) return;
+                    if (Binding(instanceId)) instanceSymbols.Add(instance.symbol);
+                    else if (LocalConstant(instanceId)) localInstances.Add(instance.symbol);
+                    else return;
+                    boundConstructions.Add(constructId);
+                }
             }
-            if (instanceSymbols.Count == 0) return;
             var reads = new Dictionary<int, Field>();
             var calls = new Dictionary<int, int>();
             var privateReferences = new HashSet<int>();
@@ -181,15 +267,7 @@ internal sealed class MlirPlainClasses
                     return false;
                 if (property.fourth == 0 && fields.TryGetValue(property.name, out var field))
                 {
-                    for (int child = propertyId, contextId = Parent(child); contextId != 0; child = contextId, contextId = Parent(child))
-                    {
-                        var context = N(contextId);
-                        if (context.kind == NodeKind.Function) break;
-                        if (context.kind == NodeKind.Destructure || context.left == child &&
-                            (context.kind is NodeKind.Assign or NodeKind.Update or NodeKind.ForIn or NodeKind.ForOf ||
-                             context.kind == NodeKind.Unary && HasOp(context, "delete"))) return false;
-                    }
-                    return reads.TryAdd(propertyId, field);
+                    return ReadOnly(propertyId) && reads.TryAdd(propertyId, field);
                 }
                 int functionId = property.fourth == 0 ? publicMethods.GetValueOrDefault(property.name) :
                     allowPrivate ? privateMethods.GetValueOrDefault(N(property.fourth).symbol) : 0;
@@ -202,8 +280,61 @@ internal sealed class MlirPlainClasses
                 if (property.fourth != 0) privateReferences.Add(property.fourth);
                 return calls.TryAdd(callId, N(functionId).symbol);
             }
-            foreach (int symbol in instanceSymbols)
-                if (!names[symbol].All(reference => Use(reference, false))) return;
+            var lists = new Dictionary<int, int>();
+            var lengths = new HashSet<int>();
+            var pushes = new HashSet<int>();
+            var indices = new HashSet<int>();
+            var listItems = new HashSet<int>();
+            bool IncludeItem(int item)
+            {
+                var node = N(item);
+                if (!constructions.Contains(item) && (node.kind != NodeKind.Name ||
+                    !instanceSymbols.Contains(node.symbol) && !localInstances.Contains(node.symbol))) return false;
+                return incoming[item] == 1 && listItems.Add(item);
+            }
+            foreach (var (listId, descriptor) in captures.Declarations)
+            {
+                var variable = descriptor.Source;
+                if (variable.kind != NodeKind.Variable || variable.left == 0 || N(variable.left).kind != NodeKind.Array ||
+                    !LocalConstant(listId)) continue;
+                var type = get_type(variable.type, c);
+                if (type.kind != TypeKind.Array || type.element != N(klass.fourth).type) continue;
+                if (Lists.ContainsKey(variable.symbol) || !List(N(variable.left).children).All(IncludeItem)) return;
+                lists.Add(variable.symbol, variable.left);
+                foreach (int reference in names[variable.symbol])
+                {
+                    int memberId = Parent(reference);
+                    if (memberId == 0 || incoming[reference] != 1 || incoming[memberId] != 1) return;
+                    var member = N(memberId);
+                    if (member.left != reference) return;
+                    if (member.kind == NodeKind.Index && member.fourth == 0 && member.right != 0 &&
+                        get_type(N(member.right).type, c).kind == TypeKind.Number)
+                    {
+                        if (!Use(memberId, false)) return;
+                        indices.Add(memberId);
+                    }
+                    else if (member.kind == NodeKind.Property && member.right == 0 && member.fourth == 0)
+                    {
+                        if (is_text(member.name, "length", c) && ReadOnly(memberId))
+                            lengths.Add(memberId);
+                        else if (is_text(member.name, "push", c))
+                        {
+                            int callId = Parent(memberId);
+                            if (callId == 0 || N(callId).kind != NodeKind.Call || N(callId).left != memberId ||
+                                !List(N(callId).children).All(IncludeItem)) return;
+                            pushes.Add(callId);
+                        }
+                        else return;
+                    }
+                    else return;
+                }
+            }
+            if (constructions.Count == 0 && lists.Count == 0) return;
+            foreach (int construction in constructions)
+                if (!boundConstructions.Contains(construction) && !listItems.Contains(construction) &&
+                    !Use(construction, false)) return;
+            foreach (int symbol in instanceSymbols.Concat(localInstances))
+                if (!names[symbol].All(reference => listItems.Contains(reference) || Use(reference, false))) return;
             foreach (int receiver in methodReceivers.Values)
                 foreach (int reference in names[receiver])
                 {
@@ -217,10 +348,22 @@ internal sealed class MlirPlainClasses
                     N(Parent(reference)).kind == NodeKind.Property && N(Parent(reference)).right == reference))) return;
 
             Field[] layout = fields.Values.ToArray();
-            ErasedDeclarations.Add(id);
+            ClassDeclarations.Add(id, declaration.symbol);
             foreach (int fn in new[] { factoryId, fieldsId, staticsId })
                 ErasedFunctions.Add(N(fn).symbol);
+            if (constructorId != 0) ErasedFunctions.Add(N(constructorId).symbol);
+            var constructionPlan = new Construction(declaration.symbol, layout, assignments.ToArray());
+            foreach (int construction in constructions) Constructions.Add(construction, constructionPlan);
             foreach (int symbol in instanceSymbols) Instances.Add(symbol, layout);
+            foreach (int symbol in localInstances) LocalInstances.Add(symbol, layout);
+            foreach (var (symbol, literal) in lists)
+            {
+                Lists.Add(symbol, layout);
+                ListLiterals.Add(literal, layout);
+            }
+            ListLengths.UnionWith(lengths);
+            ListPushes.UnionWith(pushes);
+            foreach (int index in indices) ListReads.Add(index, layout);
             foreach (var (method, receiver) in methodReceivers)
             {
                 Methods.Add(method);

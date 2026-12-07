@@ -1,0 +1,73 @@
+namespace Tsnet.Compiler;
+
+internal sealed partial class MlirFrontend
+{
+    sealed partial class Body
+    {
+        Value[] PlainClassArguments(int first)
+        {
+            var values = new List<Value>();
+            for (int id = first; id != 0; id = N(id).next) values.Add(Expression(id));
+            return values.ToArray();
+        }
+
+        Value ConstructPlainClass(Node node, MlirPlainClasses.Construction plan)
+        {
+            Line($"\"tsnet.static_check\"() {{slot = \"{plan.ClassSymbol}\"}} : () -> ()");
+            var arguments = PlainClassArguments(node.children);
+            string type = owner.PlainClassType(plan.Fields);
+            var instance = Instruction($"\"tsnet.clr_record_new\"() : () -> {type}", type);
+            void Write(MlirPlainClasses.Field field, Value value)
+            {
+                value = field.Storage switch
+                {
+                    "!tsnet.number" => Pack(Convert(value, "f64", node)),
+                    "!tsnet.optional_boolean" => Pack(Convert(value, "i1", node)),
+                    "!tsnet.string" when value.Defined != null => ProveString(value, Defined(value)),
+                    _ => Expect(value, field.Storage, node)
+                };
+                Line($"\"tsnet.clr_record_write\"({instance.Name}, {value.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({type}, {field.Storage}) -> ()");
+            }
+            foreach (var field in plan.Fields) Write(field, Expression(field.Initializer));
+            foreach (var assignment in plan.Assignments)
+                Write(plan.Fields.First(field => field.Name == assignment.Field), arguments[assignment.Argument]);
+            return instance;
+        }
+
+        Value PlainClassList(Node node, MlirPlainClasses.Field[] fields)
+        {
+            string type = owner.PlainClassType(fields, list: true);
+            var list = Instruction($"\"tsnet.clr_record_list_new\"() : () -> {type}", type);
+            for (int id = node.children; id != 0; id = N(id).next) AppendPlainClass(list, Expression(id));
+            return list;
+        }
+
+        void AppendPlainClass(Value list, Value instance) =>
+            Line($"\"tsnet.clr_record_list_append\"({list.Name}, {instance.Name}) : ({list.Type}, {instance.Type}) -> ()");
+
+        Value PlainClassListCount(Value list) => FromInt32(Instruction(
+            $"\"tsnet.clr_record_list_count\"({list.Name}) : ({list.Type}) -> i32", "i32"), false);
+
+        Value PushPlainClassList(Node node)
+        {
+            var list = Expression(N(node.left).left);
+            // Argument expressions can read the list before push modifies it.
+            foreach (var argument in PlainClassArguments(node.children)) AppendPlainClass(list, argument);
+            return PlainClassListCount(list);
+        }
+
+        Value ReadPlainClassList(Node node, MlirPlainClasses.Field[] fields)
+        {
+            // Selection limits this to immediate member access, which throws on a missing element.
+            var list = Expression(node.left);
+            var key = NumericValue(Expression(node.right), node);
+            var index = ToInt32(key);
+            var roundTrip = FromInt32(index, false);
+            var integral = Instruction($"arith.cmpf oeq, {key.Name}, {roundTrip.Name} : f64", "i1");
+            var invalid = Integer(-1);
+            var checkedIndex = Instruction($"arith.select {integral.Name}, {index.Name}, {invalid.Name} : i32", "i32");
+            string type = owner.PlainClassType(fields);
+            return Instruction($"\"tsnet.clr_record_list_read\"({list.Name}, {checkedIndex.Name}) : ({list.Type}, i32) -> {type}", type);
+        }
+    }
+}

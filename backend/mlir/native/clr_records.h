@@ -23,7 +23,8 @@ public:
     static constexpr llvm::StringLiteral name = "tsnet.clr_record";
     mlir::DictionaryAttr getFields() const { return getImpl()->fields; }
 };
-class ClrRecordListType : public mlir::Type::TypeBase<ClrRecordListType, mlir::Type, RecordStorage> {
+class ClrRecordListType : public mlir::Type::TypeBase<ClrRecordListType, mlir::Type, RecordStorage,
+    mlir::MemRefElementTypeInterface::Trait> {
 public:
     using Base::Base;
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrRecordListType)
