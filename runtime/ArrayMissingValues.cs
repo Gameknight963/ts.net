@@ -1,5 +1,6 @@
 global using ObjectArrayStorage = ArrayStorage<object, ObjectArrayMissing>;
 global using NumberArrayStorage = ArrayStorage<double, NumberArrayMissing>;
+using System.Runtime.CompilerServices;
 
 interface IArrayMissing<T>
 {
@@ -11,5 +12,15 @@ readonly struct ObjectArrayMissing : IArrayMissing<object>
 }
 readonly struct NumberArrayMissing : IArrayMissing<double>
 {
-    public static double Missing => NumberArray.MissingValue;
+    // Keep holes and explicit undefined distinct from user-supplied NaN.
+    internal const long MissingBits = 0x7ff8000000000001;
+    public static double Missing { get; } = System.BitConverter.Int64BitsToDouble(MissingBits);
+    static readonly double Undefined = System.BitConverter.Int64BitsToDouble(MissingBits + 1);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static double Encode(double? value) =>
+        !value.HasValue ? Undefined : double.IsNaN(value.Value) ? double.NaN : value.Value;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static double? Decode(double value) =>
+        unchecked((ulong)(System.BitConverter.DoubleToInt64Bits(value) - MissingBits)) <= 1 ? null : value;
 }

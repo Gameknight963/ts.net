@@ -155,6 +155,13 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(Uint32ArrayType)
     static constexpr llvm::StringLiteral name = "tsnet.uint32_array";
 };
+class NumericArrayType : public mlir::Type::TypeBase<NumericArrayType, mlir::Type,
+    mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(NumericArrayType)
+    static constexpr llvm::StringLiteral name = "tsnet.numeric_array";
+};
 class NumberType : public mlir::Type::TypeBase<NumberType, mlir::Type, mlir::TypeStorage> {
 public:
     using Base::Base;

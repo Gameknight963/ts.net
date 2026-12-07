@@ -123,6 +123,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_uint32_array_length({Uint32ArrayStorage}) -> f64");
         module.AppendLine($"  func.func private @__tsnet_read_uint32_array({Uint32ArrayStorage}, f64) -> !tsnet.number");
         module.AppendLine($"  func.func private @__tsnet_write_uint32_array({Uint32ArrayStorage}, f64, f64)");
+        module.AppendLine($"  func.func private @__tsnet_new_numeric_array(!tsnet.number) -> {NumericArrayStorage}");
+        module.AppendLine($"  func.func private @__tsnet_numeric_array_length({NumericArrayStorage}) -> f64");
+        module.AppendLine($"  func.func private @__tsnet_read_numeric_array({NumericArrayStorage}, !tsnet.number) -> !tsnet.number");
+        module.AppendLine($"  func.func private @__tsnet_write_numeric_array({NumericArrayStorage}, !tsnet.number, !tsnet.number)");
+        module.AppendLine($"  func.func private @__tsnet_fill_numeric_array({NumericArrayStorage}, !tsnet.number) -> {NumericArrayStorage}");
         module.AppendLine("  func.func private @__tsnet_debugger()");
         module.AppendLine("  func.func private @__tsnet_box_number(%value: f64) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_box_nullable(%value: !tsnet.number) -> !tsnet.value");
@@ -384,7 +389,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
     string StorageType(Node node)
     {
-        if (captures.Uint32Arrays.Contains(node.symbol)) return Uint32ArrayStorage;
+        if (captures.TypedArrayBindings.TryGetValue(node.symbol, out var arrayType)) return arrayType;
         if (captures.PlainClasses.Receivers.TryGetValue(node.symbol, out var fields)) return PlainClassType(fields);
         return get_type(node.type, compiler).kind switch
         {
@@ -467,6 +472,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_uint32_array_length"] = new("Tsnet.Runtime", "", "Js", "MlirUint32ArrayLength"),
             ["__tsnet_read_uint32_array"] = new("Tsnet.Runtime", "", "Js", "MlirReadUint32Array"),
             ["__tsnet_write_uint32_array"] = new("Tsnet.Runtime", "", "Js", "MlirWriteUint32Array"),
+            ["__tsnet_new_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Create"),
+            ["__tsnet_numeric_array_length"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Length"),
+            ["__tsnet_read_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Read"),
+            ["__tsnet_write_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Write"),
+            ["__tsnet_fill_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Fill"),
             ["__tsnet_debugger"] = new("Tsnet.Runtime", "", "Js", "DebugStatement"),
             ["__tsnet_box_number"] = new("Tsnet.Runtime", "", "Js", "MlirBoxNumber"),
             ["__tsnet_box_nullable"] = new("Tsnet.Runtime", "", "Js", "BoxNumber"),
@@ -854,7 +864,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Reference PropertyReference(Node node, Value? capturedReceiver = null)
         {
             var receiver = capturedReceiver ?? Expression(node.left);
-            if (receiver.Type == Uint32ArrayStorage) return TypedArrayReference(receiver, node);
+            if (IsTypedArray(receiver.Type)) return TypedArrayReference(receiver, node);
             receiver = Convert(receiver, "!tsnet.value", node);
             if (node.fourth != 0)
             {
@@ -902,7 +912,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value PropertyRead(Reference reference, Node node)
         {
-            if (reference.Receiver.Type == Uint32ArrayStorage) return TypedArrayRead(reference, node);
+            if (IsTypedArray(reference.Receiver.Type)) return TypedArrayRead(reference, node);
             if (!reference.Private && owner.StorageType(node) == "f64")
             {
                 if (reference.Numeric) return Unpack(Call("__tsnet_index_get_number", "!tsnet.number", reference.Receiver, reference.Key));
@@ -1415,7 +1425,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         void PropertyStore(Reference reference, Value value, Node node)
         {
-            if (reference.Receiver.Type == Uint32ArrayStorage)
+            if (IsTypedArray(reference.Receiver.Type))
             {
                 TypedArrayWrite(reference, value, node);
                 return;
@@ -2521,6 +2531,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return RuntimeMethodCall(BuiltinReference(n), n.children, n);
                 case NodeKind.Construct:
                 {
+                    if (owner.captures.NumericArrayConstructions.Contains(id)) return NumericArrayConstructor(n);
                     if (owner.captures.Uint32Constructions.TryGetValue(id, out int length))
                         return Call("__tsnet_new_uint32_array", Uint32ArrayStorage, Integer(length));
                     var target = Convert(Expression(n.left), "!tsnet.value", n);
@@ -2531,6 +2542,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return ProducerResult(RuntimeConstruct(target, n.children, numericArray), n);
                 }
                 case NodeKind.Array:
+                    if (owner.captures.NumericArrayLiterals.Contains(id)) return NumericArrayLiteral(n);
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
                 case NodeKind.Index: return PropertyRead(PropertyReference(n), n);
                 case NodeKind.HasProperty:
@@ -2627,6 +2639,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.NumericArrayConstructions.Contains(id)) return NumericArrayConstructor(n);
+                    int fillReceiver = owner.NoDynamic ? MlirCapturePlan.FillReceiver(n, C) : 0;
+                    if (fillReceiver != 0 && IsNumericArrayExpression(fillReceiver))
+                    {
+                        var array = Expression(fillReceiver);
+                        var value = Convert(n.children == 0 ? Undefined() : Expression(n.children), "f64", n);
+                        return Call("__tsnet_fill_numeric_array", NumericArrayStorage, array, Pack(value));
+                    }
                     if (owner.captures.PlainClasses.Calls.TryGetValue(id, out int typedMethod))
                     {
                         var targetMethod = owner.functions[typedMethod];
@@ -2897,7 +2917,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var initializer = N(n.left);
                     var type = get_type(n.type, C);
                     Value value;
-                    if (initializer.kind == NodeKind.Array && type.kind == TypeKind.Array && type.element != 0 && get_type(type.element, C).kind == TypeKind.Number) {
+                    if (initializer.kind == NodeKind.Array && !owner.captures.NumericArrayLiterals.Contains(n.left) &&
+                        type.kind == TypeKind.Array && type.element != 0 && get_type(type.element, C).kind == TypeKind.Number) {
                         using var initializerSource = AtSource(initializer);
                         value = ArgumentArray(initializer.children, type.element);
                     } else value = Expression(n.left);

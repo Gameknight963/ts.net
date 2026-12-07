@@ -56,6 +56,7 @@ Object type(mlir::Type t) {
     if (mlir::isa<tsnet::StringType>(t)) return Object{{"kind", "string"}};
     if (mlir::isa<tsnet::ValueType>(t)) return Object{{"kind", "value"}};
     if (mlir::isa<tsnet::Uint32ArrayType>(t)) return Object{{"kind", "uint32_array"}};
+    if (mlir::isa<tsnet::NumericArrayType>(t)) return Object{{"kind", "numeric_array"}};
     if (mlir::isa<tsnet::NumberType>(t)) return Object{{"kind", "number"}};
     if (mlir::isa<tsnet::OptionalBooleanType>(t)) return Object{{"kind", "optional_boolean"}};
     if (mlir::isa<tsnet::OptionalStringType>(t)) return Object{{"kind", "optional_string"}};

@@ -321,12 +321,8 @@ public partial class JsArray : TsObject
 
 public sealed partial class NumberArray : JsArray
 {
-    // Canonicalize stored numeric NaNs, reserving a distinct NaN payload for
-    // holes and explicit undefined. Public reads use the nullable scalar ABI.
-    const long MissingBits = 0x7ff8000000000001;
-    static readonly double Missing = BitConverter.Int64BitsToDouble(MissingBits);
-    internal static double MissingValue => Missing;
-    static readonly double Undefined = BitConverter.Int64BitsToDouble(MissingBits + 1);
+    const long MissingBits = NumberArrayMissing.MissingBits;
+    static readonly double Missing = NumberArrayMissing.Missing;
     NumberArrayStorage numbers;
     uint packedPrefix;
     public NumberArray(int length) { numbers = new NumberArrayStorage(length); }
@@ -348,9 +344,9 @@ public sealed partial class NumberArray : JsArray
     protected override JsArray SliceRange(uint start, uint count) =>
         new NumberArray(numbers.Slice(start, count), start < packedPrefix ? Math.Min(count, packedPrefix - start) : 0);
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    static double Encode(double? value) => !value.HasValue ? Undefined : double.IsNaN(value.Value) ? double.NaN : value.Value;
+    static double Encode(double? value) => NumberArrayMissing.Encode(value);
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    static double? Decode(double value) => unchecked((ulong)(BitConverter.DoubleToInt64Bits(value) - MissingBits)) <= 1 ? null : value;
+    static double? Decode(double value) => NumberArrayMissing.Decode(value);
     public override bool HasElement(uint index) => HasDefinedElement(index) || index < Count && BitConverter.DoubleToInt64Bits(numbers.Get(index)) != MissingBits;
     internal override void ReserveCapacity(int capacity) => numbers.Reserve(capacity);
     protected override uint Count => numbers.Length;

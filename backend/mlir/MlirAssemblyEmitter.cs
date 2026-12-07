@@ -20,7 +20,7 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding BoxStringBinding = new("Tsnet.Runtime", "", "Js", "MlirBoxString");
     static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ByteReadBuffer, String, Value, Number, OptionalBoolean, OptionalString,
-        CollectionBlock, CollectionView, ClrRecord, ClrRecordList, Uint32Array, Void }
+        CollectionBlock, CollectionView, ClrRecord, ClrRecordList, Uint32Array, NumericArray, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, string? Layout = null)
     {
         public int IlType => Kind switch
@@ -53,6 +53,7 @@ internal static partial class MlirAssemblyEmitter
         "collection_block" => new(Kind.CollectionBlock),
         "collection_view" => new(Kind.CollectionView),
         "uint32_array" => new(Kind.Uint32Array),
+        "numeric_array" => new(Kind.NumericArray),
         "clr_record" or "clr_record_list" => new(t.Kind == "clr_record" ? Kind.ClrRecord : Kind.ClrRecordList,
             Layout: ClrRecordStorage.Layout(t.Fields.Select(field =>
                 (Text(field.NameHex), Type(field.Type).Kind)))),
@@ -72,7 +73,7 @@ internal static partial class MlirAssemblyEmitter
         if (type.Shape[0] == -1 && type.Element is { Kind: "integer", Width: 8, Signedness: "signless" })
             return new(Kind.ByteReadBuffer);
         var element = Type(type.Element);
-        if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.ClrRecord or Kind.Uint32Array))
+        if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.ClrRecord or Kind.Uint32Array or Kind.NumericArray))
             throw Unsupported("Unsupported memref element type");
         return new(Kind.Array, type.Shape[0], element.Kind, element.Layout);
     }
@@ -114,6 +115,7 @@ internal static partial class MlirAssemblyEmitter
         int exception = plan.Ref("System.Runtime", "System", "Exception");
         int jsRuntime = plan.Ref("Tsnet.Runtime", "", "Js");
         var clrRecords = new ClrRecordStorage(plan, obj);
+        int numericArray = 0;
         int collectionBlock = 0, collectionView = 0, numberReference = 0, collectionRead = 0, collectionReadKey = 0, collectionGetBlock = 0;
         int IlType(Storage storage) => storage.Kind switch
         {
@@ -122,7 +124,9 @@ internal static partial class MlirAssemblyEmitter
             Kind.ClrRecord => clrRecords.Record(storage.Layout!).Type,
             Kind.ClrRecordList => clrRecords.List(storage.Layout!).Type,
             Kind.Uint32Array => plan.ArrayType(-18),
+            Kind.NumericArray => numericArray != 0 ? numericArray : numericArray = plan.Ref("Tsnet.Runtime", "", "TypedNumberArray"),
             Kind.Array when storage.Element == Kind.Uint32Array => plan.ArrayType(plan.ArrayType(-18)),
+            Kind.Array when storage.Element == Kind.NumericArray => plan.ArrayType(IlType(new(Kind.NumericArray))),
             Kind.Array when storage.Element == Kind.ClrRecord => plan.ArrayType(clrRecords.Record(storage.Layout!).Type),
             _ => storage.IlType
         };
@@ -833,6 +837,7 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.Boolean => boolean, Kind.String => text, Kind.Value => obj,
                                 Kind.ClrRecord => clrRecords.Record(Result().Layout!).Type,
                                 Kind.Uint32Array => plan.ArrayType(-18),
+                                Kind.NumericArray => IlType(new(Kind.NumericArray)),
                                 _ => number
                             });
                             break;
@@ -873,7 +878,7 @@ internal static partial class MlirAssemblyEmitter
                             Ins(element.Kind switch
                             {
                                 Kind.Boolean => store ? 0x9c : 0x91,
-                                Kind.String or Kind.Value or Kind.ClrRecord or Kind.Uint32Array => store ? 0xa2 : 0x9a,
+                                Kind.String or Kind.Value or Kind.ClrRecord or Kind.Uint32Array or Kind.NumericArray => store ? 0xa2 : 0x9a,
                                 _ => store ? 0xa1 : 0x99
                             });
                             break;
@@ -975,7 +980,7 @@ internal static partial class MlirAssemblyEmitter
                                 break;
                             }
                             var type = read ? Result() : f.Values[op.Operands[0]].Type;
-                            if (type.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.ClrRecord or Kind.Number or Kind.OptionalBoolean or Kind.Uint32Array))
+                            if (type.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.ClrRecord or Kind.Number or Kind.OptionalBoolean or Kind.Uint32Array or Kind.NumericArray))
                                 throw Unsupported("Unsupported static field type " + type.Kind);
                             if (!staticValues.TryGetValue(name, out var value))
                             {

@@ -1,0 +1,43 @@
+export {};
+
+const values: number[] = new Array<number>(2).fill(0);
+const alias = values;
+alias[1.5] = 5;
+alias[alias[99]] = 7;
+alias[4294967295] = 9;
+alias[NaN] = 11;
+const filled = alias.fill((alias[5] = 12));
+console.log(values.length, values[4], values[5], values[1.5]);
+console.log(values[values[99]], values[4294967295], values[NaN]);
+filled[0] = -0;
+console.log(alias[0]);
+filled[4294967294] = 20;
+console.log(values.length, values[4294967293], values[4294967294], values[4294967295]);
+
+function absent(): number | undefined { return; }
+const empty: number[] = new Array<number>();
+const single: (number | undefined)[] = new Array<number | undefined>(absent());
+const literal: (number | undefined)[] = [3, , 7];
+const optional: (number | undefined)[] = new Array<number | undefined>(2).fill(4);
+optional[1] = undefined;
+console.log(empty.length, single.length, single[0]);
+console.log(literal.length, literal[0], literal[1], literal[2]);
+console.log(optional[0], optional[1]);
+
+const sparse: (number | undefined)[] = new Array<number | undefined>(70000).fill(4);
+sparse[68000] = undefined;
+sparse[4096] = 10;
+console.log(sparse[4096], sparse[67999], sparse[68000]);
+sparse.fill(8);
+console.log(sparse[4096], sparse[68000], sparse[69999]);
+
+function fillArgument(): number {
+    console.log("unexpected fill argument");
+    return 8;
+}
+try {
+    const invalid: number[] = new Array<number>(2.5).fill(fillArgument());
+    console.log(invalid.length);
+} catch {
+    console.log("invalid length");
+}

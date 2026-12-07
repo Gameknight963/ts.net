@@ -67,7 +67,7 @@ internal static partial class MlirAssemblyEmitter
             foreach (var field in type.Fields) CheckType(field.Type, function, source);
             return;
         }
-        if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint32_array" ||
+        if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint32_array" or "numeric_array" ||
             type.Kind == "opaque" && Text(type.NamespaceHex) == "poc" && Text(type.DataHex) == "string")
             return;
         throw Disabled(function, source, $"storage type '{type.Kind}'");
@@ -80,6 +80,16 @@ internal static partial class MlirAssemblyEmitter
         if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "String", Method: "Join" })
             return function.Output == new Storage(Kind.String) &&
                 function.Inputs.SequenceEqual([new Storage(Kind.String), new Storage(Kind.Array, Element: Kind.String)]);
+        if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedNumberArray" })
+            return binding.Method switch
+            {
+                "Create" => Signature(Kind.NumericArray, Kind.Number),
+                "Length" => Signature(Kind.Double, Kind.NumericArray),
+                "Read" => Signature(Kind.Number, Kind.NumericArray, Kind.Number),
+                "Write" => Signature(Kind.Void, Kind.NumericArray, Kind.Number, Kind.Number),
+                "Fill" => Signature(Kind.NumericArray, Kind.NumericArray, Kind.Number),
+                _ => false
+            };
         if (binding is not { Assembly: "Tsnet.Runtime", Namespace: "", Type: "Js" }) return false;
         return binding.Method switch
         {

@@ -5,13 +5,34 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal const string Uint32ArrayStorage = "!tsnet.uint32_array";
-    internal readonly HashSet<int> Uint32Arrays = [];
+    internal const string NumericArrayStorage = "!tsnet.numeric_array";
+    internal readonly Dictionary<int, string> TypedArrayBindings = [];
     internal readonly Dictionary<int, int> Uint32Constructions = [];
+    internal readonly HashSet<int> NumericArrayConstructions = [];
+    internal readonly HashSet<int> NumericArrayLiterals = [];
+
+    internal static int FillReceiver(Node call, Compiler compiler)
+    {
+        if (call.kind != NodeKind.Call || call.left == 0) return 0;
+        var target = get_node(call.left, compiler);
+        if (target.kind != NodeKind.Property || target.right != 0 || target.fourth != 0 ||
+            !is_text(target.name, "fill", compiler)) return 0;
+        if (call.children != 0)
+        {
+            var argument = get_node(call.children, compiler);
+            if (argument.kind == NodeKind.Spread || argument.next != 0) return 0;
+        }
+        return target.left;
+    }
 
     void PlanTypedArrays(Compiler compiler)
     {
-        var aliases = new Dictionary<int, List<int>>();
+        var aliases = new Dictionary<int, List<(int Symbol, bool Fill)>>();
         var typed = new Queue<int>();
+        void Record(int symbol, string storage)
+        {
+            if (TypedArrayBindings.TryAdd(symbol, storage)) typed.Enqueue(symbol);
+        }
         foreach (var group in Declarations.Values.GroupBy(binding => binding.Storage.symbol))
         {
             if (group.Count() != 1) continue;
@@ -22,14 +43,54 @@ internal sealed partial class MlirCapturePlan
                 binding.Scope != 0 && Captured.Contains(declaration.symbol))
                 continue;
 
-            var initializer = get_node(declaration.left, compiler);
+            int expression = declaration.left;
+            var initializer = get_node(expression, compiler);
+            bool fill = false;
+            for (int receiver = FillReceiver(initializer, compiler); receiver != 0;
+                receiver = FillReceiver(initializer, compiler))
+            {
+                expression = receiver;
+                initializer = get_node(expression, compiler);
+                fill = true;
+            }
             if (initializer.kind == NodeKind.Name)
             {
                 if (!aliases.TryGetValue(initializer.symbol, out var destinations))
                     aliases.Add(initializer.symbol, destinations = []);
-                destinations.Add(declaration.symbol);
+                destinations.Add((declaration.symbol, fill));
                 continue;
             }
+            var type = get_type(declaration.type, compiler);
+            bool numeric = type.kind == TypeKind.Array && type.element != 0 &&
+                get_type(type.element, compiler).kind == TypeKind.Number;
+            if (numeric && initializer.kind == NodeKind.Array)
+            {
+                bool spread = false;
+                for (int item = initializer.children; item != 0; item = get_node(item, compiler).next)
+                    if (get_node(item, compiler).kind == NodeKind.Spread) { spread = true; break; }
+                if (spread) continue;
+                NumericArrayLiterals.Add(expression);
+                Record(declaration.symbol, NumericArrayStorage);
+                continue;
+            }
+            if (numeric && initializer.kind is (NodeKind.Construct or NodeKind.Call) && initializer.left != 0)
+            {
+                var target = get_node(initializer.left, compiler);
+                if (target.kind == NodeKind.BuiltinNamespace &&
+                    is_text(get_token(target.token, compiler).text, "Array", compiler))
+                {
+                    if (initializer.children != 0)
+                    {
+                        var size = get_node(initializer.children, compiler);
+                        if (size.kind == NodeKind.Spread || size.next != 0 || size.kind != NodeKind.Undefined &&
+                            get_type(size.type, compiler).kind != TypeKind.Number) continue;
+                    }
+                    NumericArrayConstructions.Add(expression);
+                    Record(declaration.symbol, NumericArrayStorage);
+                    continue;
+                }
+            }
+            if (fill) continue;
             if (initializer.kind != NodeKind.Construct || initializer.left == 0) continue;
             var constructor = get_node(initializer.left, compiler);
             if (constructor.kind != NodeKind.BuiltinNamespace ||
@@ -46,18 +107,21 @@ internal sealed partial class MlirCapturePlan
                 length = (int)value;
             }
             Uint32Constructions.TryAdd(declaration.left, length);
-            if (Uint32Arrays.Add(declaration.symbol)) typed.Enqueue(declaration.symbol);
+            Record(declaration.symbol, Uint32ArrayStorage);
         }
         while (typed.TryDequeue(out int symbol))
             if (aliases.TryGetValue(symbol, out var destinations))
-                foreach (int destination in destinations)
-                    if (Uint32Arrays.Add(destination)) typed.Enqueue(destination);
+                foreach (var (destination, fill) in destinations)
+                    if (!fill || TypedArrayBindings[symbol] == NumericArrayStorage)
+                        Record(destination, TypedArrayBindings[symbol]);
     }
 }
 
 internal sealed partial class MlirFrontend
 {
     const string Uint32ArrayStorage = MlirCapturePlan.Uint32ArrayStorage;
+    const string NumericArrayStorage = MlirCapturePlan.NumericArrayStorage;
+    static bool IsTypedArray(string storage) => storage is Uint32ArrayStorage or NumericArrayStorage;
 
     sealed partial class Body
     {
@@ -66,27 +130,69 @@ internal sealed partial class MlirFrontend
             if (node.kind == NodeKind.Index)
             {
                 var key = Expression(node.right);
-                if (key.Type != "f64") throw Error(node, "Dynamic code is disabled. A Uint32Array index requires a number");
-                return new(array, key, true);
+                if (key.Type != "f64" && !key.Missing)
+                    throw Error(node, "Dynamic code is disabled. This array requires a numeric index");
+                return new(array, Convert(key, "f64", node), true);
             }
             if (node.kind == NodeKind.Property && node.right == 0 && node.fourth == 0 && owner.Text(node.name) == "length")
                 return new(array, default, false);
-            throw Error(node, "Dynamic code is disabled. This Uint32Array property requires the compatibility path");
+            throw Error(node, "Dynamic code is disabled. This array property requires the compatibility path");
         }
 
-        Value TypedArrayRead(Reference reference, Node node) =>
-            reference.Numeric
+        Value TypedArrayRead(Reference reference, Node node)
+        {
+            if (reference.Receiver.Type == NumericArrayStorage)
+                return reference.Numeric
+                    ? Unpack(Call("__tsnet_read_numeric_array", "!tsnet.number", reference.Receiver, Pack(reference.Key)))
+                    : Call("__tsnet_numeric_array_length", "f64", reference.Receiver);
+            return reference.Numeric
                 ? Unpack(Call("__tsnet_read_uint32_array", "!tsnet.number", reference.Receiver, NumericValue(reference.Key, node)))
                 : Call("__tsnet_uint32_array_length", "f64", reference.Receiver);
+        }
 
         void TypedArrayWrite(Reference reference, Value value, Node node)
         {
-            if (!reference.Numeric) throw Error(node, "Cannot assign to Uint32Array.length");
+            if (!reference.Numeric) throw Error(node, "Dynamic code is disabled. Array length assignment requires the compatibility path");
+            var scalar = Convert(value, "f64", node);
+            if (reference.Receiver.Type == NumericArrayStorage)
+            {
+                Effect("__tsnet_write_numeric_array", reference.Receiver, Pack(reference.Key), Pack(scalar));
+                return;
+            }
             var key = reference.Key;
             if (key.Defined != null)
                 key = Instruction($"\"tsnet.proven_number\"({key.Name}, {key.Defined}) : (f64, i1) -> f64", "f64");
-            var number = NumericValue(Convert(value, "f64", node), node);
+            var number = NumericValue(scalar, node);
             Effect("__tsnet_write_uint32_array", reference.Receiver, key, number);
+        }
+
+        bool IsNumericArrayExpression(int id)
+        {
+            for (int receiver = MlirCapturePlan.FillReceiver(N(id), C); receiver != 0;
+                receiver = MlirCapturePlan.FillReceiver(N(id), C)) id = receiver;
+            var node = N(id);
+            return owner.captures.NumericArrayConstructions.Contains(id) || owner.captures.NumericArrayLiterals.Contains(id) ||
+                node.kind == NodeKind.Name && owner.captures.TypedArrayBindings.GetValueOrDefault(node.symbol) == NumericArrayStorage;
+        }
+
+        Value CreateNumericArray(Value length) => Call("__tsnet_new_numeric_array", NumericArrayStorage, Pack(length));
+
+        Value NumericArrayConstructor(Node node) => CreateNumericArray(node.children == 0
+            ? Constant(0) : Convert(Expression(node.children), "f64", node));
+
+        Value NumericArrayLiteral(Node node)
+        {
+            int length = 0;
+            for (int item = node.children; item != 0; item = N(item).next) length++;
+            var array = CreateNumericArray(Constant(length));
+            int index = 0;
+            for (int item = node.children; item != 0; item = N(item).next, index++)
+            {
+                if (N(item) is { kind: NodeKind.Undefined, constant: true }) continue;
+                var value = Convert(Expression(item), "f64", N(item));
+                Effect("__tsnet_write_numeric_array", array, Pack(Constant(index)), Pack(value));
+            }
+            return array;
         }
     }
 }
