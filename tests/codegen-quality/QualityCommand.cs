@@ -20,6 +20,7 @@ static class QualityCommand
 
         --case NAME             Select a registered workload (repeatable)
         --backend mlir|il       Compiler backend (default: mlir)
+        --no-dynamic            Compile with the typed-only MLIR path
         --compare-backend NAME  Require execution time no worse than the other backend
         --skip-build            Use existing compiler/runtime Release builds
         --compiler PATH         Use a different compiler assembly
@@ -38,12 +39,12 @@ static class QualityCommand
 
     sealed record Options(HashSet<string> Cases, bool SkipBuild, string? Compiler, string? Runtime,
         int Processes, string? Compare, bool RequireImprovement, bool Inspect, string Backend,
-        string? OtherBackend)
+        string? OtherBackend, bool NoDynamic)
     {
         internal static Options Parse(string[] args)
         {
             var cases = new HashSet<string>(StringComparer.Ordinal);
-            bool skip = false, improve = false, inspect = false;
+            bool skip = false, improve = false, inspect = false, noDynamic = false;
             string? compiler = null, runtime = null, compare = null;
             int processes = 3;
             string backend = "mlir";
@@ -51,6 +52,7 @@ static class QualityCommand
             for (int i = 0; i < args.Length; i++) {
                 string Value() => ++i < args.Length ? args[i] : throw new ArgumentException($"Missing value for {args[i - 1]}");
                 switch (args[i]) {
+                    case "--no-dynamic": noDynamic = true; break;
                     case "--case": cases.Add(Value()); break;
                     case "--skip-build": skip = true; break;
                     case "--compiler": compiler = Path.GetFullPath(Value()); break;
@@ -70,7 +72,9 @@ static class QualityCommand
             if (improve && compare is null) throw new ArgumentException("--require-improvement requires --compare");
             if (otherBackend is not null && (otherBackend is not ("il" or "mlir") || otherBackend == backend))
                 throw new ArgumentException("--compare-backend must select a different backend: il or mlir");
-            return new(cases, skip, compiler, runtime, processes, compare, improve, inspect, backend, otherBackend);
+            if (noDynamic && (backend != "mlir" || otherBackend != null))
+                throw new ArgumentException("--no-dynamic requires MLIR without an alternate backend");
+            return new(cases, skip, compiler, runtime, processes, compare, improve, inspect, backend, otherBackend, noDynamic);
         }
     }
 
@@ -84,6 +88,7 @@ static class QualityCommand
             var options = Options.Parse(args);
             report.CompilerBackend = options.Backend;
             report.OtherCompilerBackend = options.OtherBackend;
+            report.NoDynamic = options.NoDynamic;
             string root = FindRoot(), fixtures = Path.Combine(root, "tests/codegen-quality");
             string runner = typeof(Program).Assembly.Location;
             if (typeof(Program).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration != "Release")
@@ -148,7 +153,9 @@ static class QualityCommand
                 string target = Path.Combine(output, contract.Name), nodeDirectory = Path.Combine(target, "node");
                 Directory.CreateDirectory(nodeDirectory);
                 string source = Path.Combine(fixtures, contract.Name + ".ts"), app = Path.Combine(target, "App.dll");
-                string[] compileCommand = ["dotnet",compiler,"--backend",options.Backend,source,app];
+                string[] compileCommand = options.NoDynamic
+                    ? ["dotnet", compiler, "--backend", options.Backend, "--no-dynamic", source, app]
+                    : ["dotnet", compiler, "--backend", options.Backend, source, app];
                 entry.Compilation = QualityProcess.Checked(root, compileCommand);
                 File.Copy(runtime, Path.Combine(target, "Tsnet.Runtime.dll"), overwrite: true);
                 File.WriteAllText(Path.Combine(target, "App.runtimeconfig.json"),
@@ -283,7 +290,7 @@ static class QualityCommand
     internal static void ValidateContracts(ContractFile contracts)
     {
         if (contracts.Cases is not { Length: > 0 } || contracts.Cases.Select(c => c.Name).Distinct().Count() != contracts.Cases.Length ||
-            contracts.Cases.Any(c => c.Name is not ("capturefields" or "numbercalls" or "typedstores" or "arraystores" or "literalrecords" or "argumentcalls" or "tokencallbacks" or "copywithin" or "objects" or "escapingobjects" or "classstringwrites" or "classreferencewrites" or "classmethodreads" or "privatemethods" or "indexdispatch" or "inheritedproperties" or "stringconstructors" or "constructors" or "closures" or "callbackcalls" or "mapforeach" or "setforeach" or "maplifecycle" or "promises" or "numericjoin" or "stringswitch") || !double.IsFinite(c.Result) ||
+            contracts.Cases.Any(c => c.Name is not ("capturefields" or "numbercalls" or "typedstores" or "arraystores" or "literalrecords" or "recordarrayloops" or "argumentcalls" or "tokencallbacks" or "copywithin" or "objects" or "escapingobjects" or "classstringwrites" or "classreferencewrites" or "classmethodreads" or "privatemethods" or "indexdispatch" or "inheritedproperties" or "stringconstructors" or "constructors" or "closures" or "callbackcalls" or "mapforeach" or "setforeach" or "maplifecycle" or "promises" or "numericjoin" or "stringswitch") || !double.IsFinite(c.Result) ||
                 c.Batch < 1 || !double.IsFinite(c.MaxCSharpTimeRatio) || c.MaxCSharpTimeRatio <= 0 ||
                 !double.IsFinite(c.MaxNodeTimeRatio) || c.MaxNodeTimeRatio <= 0 ||
                 !double.IsFinite(c.MaxCSharpAllocationRatio) || c.MaxCSharpAllocationRatio <= 0 || c.AllocationSlackBytes < 0))

@@ -4,6 +4,8 @@
 
 - Compile actual TypeScript using Microsoft’s compiler frontend.
 - Write the compiler in C#, using System.Reflection.Metadata for assembly output.
+- Use `--no-dynamic` when developing typed compiler and runtime paths. Keep
+  the existing dynamic implementation available for compatibility.
 - Expand TypeScript support while improving performance.
 - Aim to beat V8 substantially, but support performance claims with measurements.
 - When an approach stalls, inspect the generated IL and machine code, compare

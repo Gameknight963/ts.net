@@ -118,12 +118,21 @@ static class Program
         try {
             Console.SetOut(TextWriter.Null);
             var initialize = program.GetMethod("__tsnet_initialize", BindingFlags.Static | BindingFlags.Public);
-            Action setup;
-            if (initialize is not null) {
-                var create = initialize.CreateDelegate<Func<object>>();
-                setup = () => environment = create();
-            } else setup = program.GetMethod("Body", BindingFlags.Static | BindingFlags.Public)!.CreateDelegate<Action>();
-            if (run(setup) != 0) throw new InvalidOperationException("Generated program initialization failed");
+            if (initialize?.ReturnType == typeof(void))
+            {
+                initialize.CreateDelegate<Action>()();
+            }
+            else
+            {
+                Action setup;
+                if (initialize is not null)
+                {
+                    var create = initialize.CreateDelegate<Func<object>>();
+                    setup = () => environment = create();
+                }
+                else setup = program.GetMethod("Body", BindingFlags.Static | BindingFlags.Public)!.CreateDelegate<Action>();
+                if (run(setup) != 0) throw new InvalidOperationException("Generated program initialization failed");
+            }
         } finally { Console.SetOut(output); }
 
         T Bind<T>() where T : Delegate {

@@ -102,6 +102,12 @@ static class QualitySelfTests
                 baseline.CompilerBackend = "mlir";
                 Throws<InvalidDataException>(() => QualityChecks.ValidateBaseline(current, baseline), "controls, protocol or machine differ");
             }),
+            ("Changed dynamic code setting is rejected", () => {
+                var current = Report();
+                var baseline = QualityJson.Read<QualityReport>(QualityJson.Write(current));
+                baseline.NoDynamic = true;
+                Throws<InvalidDataException>(() => QualityChecks.ValidateBaseline(current, baseline), "controls, protocol or machine differ");
+            }),
             ("Changed backend comparison protocol is rejected", () => {
                 var current = Report();
                 var baseline = QualityJson.Read<QualityReport>(QualityJson.Write(current));

@@ -7,10 +7,11 @@ using static CompilerFunctions;
 
 // Straight lowering only. Mutable bindings are entry-block allocas; MLIR's
 // existing promotion passes construct SSA and optimize them.
-internal sealed partial class MlirFrontend(Compiler compiler, bool generalStrings = false)
+internal sealed partial class MlirFrontend(Compiler compiler, bool generalStrings = false, bool noDynamic = false)
 {
     Compiler Source => compiler;
     bool GeneralStrings => generalStrings;
+    bool NoDynamic => noDynamic;
     readonly Dictionary<int, Node> functions = [];
     readonly HashSet<int> adapters = [];
     readonly MlirCapturePlan captures = MlirCapturePlan.Create(compiler);
@@ -106,6 +107,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_log(%value: f64)");
         module.AppendLine("  func.func private @__tsnet_log_boolean(%value: i1)");
         module.AppendLine("  func.func private @__tsnet_log_string(%value: !tsnet.string)");
+        module.AppendLine("  func.func private @__tsnet_log_optional_number(%value: !tsnet.number)");
+        module.AppendLine("  func.func private @__tsnet_log_optional_boolean(%value: !tsnet.optional_boolean)");
         module.AppendLine("  func.func private @__tsnet_log_value(%value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_debugger()");
         module.AppendLine("  func.func private @__tsnet_box_number(%value: f64) -> !tsnet.value");
@@ -424,14 +427,17 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Token t = get_token(node.token, compiler);
         return new CompilationException($"MLIR backend ({t.line},{t.column}): {message}");
     }
-    internal static void Compile(string path, Compiler compiler, string dump, string pipeline = MlirSession.DefaultPipeline)
+    internal static void Compile(string path, Compiler compiler, string dump, string pipeline = MlirSession.DefaultPipeline,
+        bool noDynamic = false)
     {
         using var session = new MlirSession();
         var bindings = new Dictionary<string, MlirExternalBinding>
         {
-            ["__tsnet_log"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogNumber"),
-            ["__tsnet_log_boolean"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogBoolean"),
-            ["__tsnet_log_string"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogString"),
+            ["__tsnet_log"] = new("Tsnet.Runtime", "", "Js", noDynamic ? "MlirWriteNumber" : "ConsoleLogNumber"),
+            ["__tsnet_log_boolean"] = new("Tsnet.Runtime", "", "Js", noDynamic ? "MlirWriteBoolean" : "ConsoleLogBoolean"),
+            ["__tsnet_log_string"] = new("Tsnet.Runtime", "", "Js", noDynamic ? "MlirWriteString" : "ConsoleLogString"),
+            ["__tsnet_log_optional_number"] = new("Tsnet.Runtime", "", "Js", "MlirWriteOptionalNumber"),
+            ["__tsnet_log_optional_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirWriteOptionalBoolean"),
             ["__tsnet_log_value"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogValue"),
             ["__tsnet_debugger"] = new("Tsnet.Runtime", "", "Js", "DebugStatement"),
             ["__tsnet_box_number"] = new("Tsnet.Runtime", "", "Js", "MlirBoxNumber"),
@@ -679,10 +685,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         byte[] assembly;
         try
         {
-            source = new MlirFrontend(compiler).Lower();
-            assembly = session.CompileAssembly(source, Path.GetFileNameWithoutExtension(path), bindings, pipeline: pipeline, entryFunction: "__tsnet_body", useRuntimeEntry: true);
+            source = new MlirFrontend(compiler, noDynamic: noDynamic).Lower();
+            assembly = session.CompileAssembly(source, Path.GetFileNameWithoutExtension(path), bindings, pipeline: pipeline,
+                entryFunction: "__tsnet_body", useRuntimeEntry: !noDynamic, noDynamic: noDynamic);
         }
-        catch (MlirStringRepresentationException error)
+        catch (MlirStringRepresentationException error) when (!noDynamic)
         {
             // A string annotation cannot represent every unchecked TypeScript
             // result (for example, an absent string element plus 1 is NaN).
@@ -691,6 +698,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             source = "// General string storage fallback: " + error.Message.Replace('\r', ' ').Replace('\n', ' ') + "\n" +
                 new MlirFrontend(compiler, generalStrings: true).Lower();
             assembly = session.CompileAssembly(source, Path.GetFileNameWithoutExtension(path), bindings, pipeline: pipeline, entryFunction: "__tsnet_body", useRuntimeEntry: true);
+        }
+        catch (MlirStringRepresentationException error)
+        {
+            throw new CompilationException("Dynamic code is disabled. " + error.Message);
         }
         // No output is replaced until lowering, native verification, all passes
         // and metadata emission have succeeded.
@@ -1771,6 +1782,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             using var functionSource = AtSource(function ?? default);
             Value? entryRoot = null;
+            bool returnEnvironment = owner.captures.Enabled || !owner.NoDynamic;
             if (function is {} f)
             {
                 returnLabel = Label();
@@ -1789,7 +1801,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             else
             {
                 for (int id = C.statements; id != 0; id = N(id).next) Collect(id);
-                owner.module.AppendLine("  func.func @__tsnet_initialize() -> !tsnet.value {");
+                owner.module.AppendLine(returnEnvironment ? "  func.func @__tsnet_initialize() -> !tsnet.value {" :
+                    "  func.func @__tsnet_initialize() {");
             }
             Line("%zero_index = arith.constant 0 : index");
             foreach (var slot in slots)
@@ -1875,15 +1888,22 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 for (int id = C.statements; id != 0; id = N(id).next) Statement(id);
                 if (!terminated)
                 {
-                    var root = entryRoot ?? Undefined();
-                    Line($"return {root.Name} : !tsnet.value"); terminated = true;
+                    if (returnEnvironment)
+                    {
+                        var root = entryRoot ?? Undefined();
+                        Line($"return {root.Name} : !tsnet.value");
+                    }
+                    else Line("return");
+                    terminated = true;
                 }
             }
             owner.module.AppendLine("  }");
             if (function == null)
             {
                 owner.module.AppendLine("  func.func @__tsnet_body() {");
-                owner.module.AppendLine("    %environment = func.call @__tsnet_initialize() : () -> !tsnet.value");
+                owner.module.AppendLine(returnEnvironment
+                    ? "    %environment = func.call @__tsnet_initialize() : () -> !tsnet.value"
+                    : "    func.call @__tsnet_initialize() : () -> ()");
                 owner.module.AppendLine("    return");
                 owner.module.AppendLine("  }");
             }
@@ -2604,6 +2624,19 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         var value = Expression(n.children);
                         if (value.Addition != null) value = Convert(value, "!tsnet.value", n);
                         if (value.Type == "void") value = Undefined();
+                        if (owner.NoDynamic && value.Defined != null)
+                        {
+                            if (value.Type is "f64" or "i1")
+                            {
+                                Effect(value.Type == "f64" ? "__tsnet_log_optional_number" : "__tsnet_log_optional_boolean", Pack(value));
+                                return new("", "void");
+                            }
+                            if (value.Type == "!tsnet.string")
+                            {
+                                var missing = Text("undefined");
+                                value = Instruction($"arith.select {value.Defined}, {value.Name}, {missing.Name} : !tsnet.string", "!tsnet.string");
+                            }
+                        }
                         if (Paired(value.Type) && value.Defined != null) value = Convert(value, "!tsnet.value", n);
                         string method = value.Type switch { "f64" => "__tsnet_log", "i1" => "__tsnet_log_boolean", "!tsnet.string" => "__tsnet_log_string", "!tsnet.value" => "__tsnet_log_value", _ => throw Error(n, "Unsupported console argument") };
                         Operation($"func.call @{method}({value.Name}) : ({value.Type}) -> ()"); return new("", "void");

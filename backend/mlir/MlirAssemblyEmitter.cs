@@ -92,7 +92,7 @@ internal static partial class MlirAssemblyEmitter
     }
 
     internal static byte[] Emit(MlirModuleSnapshot module, string assemblyName,
-        IReadOnlyDictionary<string, MlirExternalBinding>? bindings, string? entryFunction, bool useRuntimeEntry)
+        IReadOnlyDictionary<string, MlirExternalBinding>? bindings, string? entryFunction, bool useRuntimeEntry, bool noDynamic)
     {
         if (module.Version != 3 || module.IndexBits != 64 || IntPtr.Size != 8)
             throw Unsupported("Requires snapshot version 3 and the 64-bit index target");
@@ -103,6 +103,8 @@ internal static partial class MlirAssemblyEmitter
             foreach (var function in functions)
                 if (!function.Source.Blocks.IsEmpty)
                     function.Source = new ClrStorageLowering(function, byName, bindings).Lower();
+        if (noDynamic)
+            functions = ValidateTypedCode(functions, byName, bindings, useRuntimeEntry);
         using var plan = new Plan(assemblyName);
         int obj = plan.Ref("System.Runtime", "System", "Object");
         int number = plan.Ref("System.Runtime", "System", "Double");
@@ -120,7 +122,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.ClrRecordList => clrRecords.List(storage.Layout!).Type,
             _ => storage.IlType
         };
-        int makeThrown = plan.Method(6, jsRuntime, "MakeThrown", exception, [-5]);
+        int makeThrown = 0;
         var stringQueries = new Dictionary<string, int>();
         var functionBodies = new Dictionary<int, int>();
         int functionBodyType = 0, functionBodyConstructor = 0, createFunction = 0;
@@ -591,6 +593,7 @@ internal static partial class MlirAssemblyEmitter
                             Ins(0xdd, continuation); break;
                         case "tsnet.throw":
                             Arity(1, 0); Expect(op.Operands[0], new(Kind.Value));
+                            if (makeThrown == 0) makeThrown = plan.Method(6, jsRuntime, "MakeThrown", exception, [-5]);
                             Load(op.Operands[0]); Ins(0x28, makeThrown); Ins(0x7a); break;
                         case "arith.constant":
                         {

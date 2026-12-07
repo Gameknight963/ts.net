@@ -1,0 +1,105 @@
+namespace Tsnet.Mlir;
+
+internal static partial class MlirAssemblyEmitter
+{
+    static Function[] ValidateTypedCode(Function[] functions, Dictionary<string, Function> byName,
+        IReadOnlyDictionary<string, MlirExternalBinding>? bindings, bool useRuntimeEntry)
+    {
+        if (useRuntimeEntry) throw Unsupported("Dynamic code is disabled. The JavaScript runtime entry is unavailable.");
+
+        var externals = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var function in functions)
+        {
+            if (function.Source.Blocks.IsEmpty) continue;
+            CheckBlocks(function.Source.Blocks, function.Name);
+            foreach (var type in function.Source.Inputs) CheckType(type, function.Name, null);
+            foreach (var type in function.Source.Outputs) CheckType(type, function.Name, null);
+        }
+        return functions.Where(f => !f.Source.Blocks.IsEmpty || externals.Contains(f.Name)).ToArray();
+
+        void CheckBlocks(IEnumerable<MlirBlock> blocks, string function)
+        {
+            foreach (var block in blocks)
+            {
+                foreach (var operation in block.Operations)
+                {
+                    if (operation.Name == "func.call")
+                    {
+                        var targetName = operation.Attributes.Single(a => Text(a.NameHex) == "callee").Value;
+                        var target = byName[Text(targetName.Hex)];
+                        if (target.Source.Blocks.IsEmpty && externals.Add(target.Name) &&
+                            (bindings == null || !bindings.TryGetValue(target.Name, out var binding) ||
+                             !IsTypedExternal(target, binding)))
+                            throw Disabled(function, operation.Source, $"runtime call '{target.Name}'");
+                    }
+                    else if (!IsTypedOperation(operation.Name))
+                        throw Disabled(function, operation.Source, $"operation '{operation.Name}'");
+
+                    foreach (var result in operation.Results) CheckType(result.Type, function, operation.Source);
+                    foreach (var region in operation.Regions) CheckBlocks(region.Blocks, function);
+                }
+                foreach (var argument in block.Arguments) CheckType(argument.Type, function, null);
+            }
+        }
+    }
+
+    static bool IsTypedOperation(string name) =>
+        name.StartsWith("arith.", StringComparison.Ordinal) ||
+        name.StartsWith("cf.", StringComparison.Ordinal) ||
+        name.StartsWith("memref.", StringComparison.Ordinal) ||
+        name is "func.return" or "ub.poison" or "poc.string" or "tsnet.local" or
+            "tsnet.string_constant" or "tsnet.string_equal" or "tsnet.string_compare" or "tsnet.string_length" or
+            "tsnet.proven_string" or "tsnet.number_pack" or "tsnet.number_payload" or "tsnet.number_defined" or
+            "tsnet.boolean_pack" or "tsnet.boolean_payload" or "tsnet.boolean_defined" or
+            "tsnet.clr_record_new" or "tsnet.clr_record_read" or "tsnet.clr_record_write" or
+            "tsnet.clr_record_list_new" or "tsnet.clr_record_list_append" or "tsnet.clr_record_list_read" or
+            "tsnet.clr_record_list_count";
+
+    static void CheckType(MlirType type, string function, MlirSourceLocation? source)
+    {
+        if (type.Kind == "memref" && type.Element is {} element)
+        {
+            CheckType(element, function, source);
+            return;
+        }
+        if (type.Kind is "clr_record" or "clr_record_list")
+        {
+            foreach (var field in type.Fields) CheckType(field.Type, function, source);
+            return;
+        }
+        if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" ||
+            type.Kind == "opaque" && Text(type.NamespaceHex) == "poc" && Text(type.DataHex) == "string")
+            return;
+        throw Disabled(function, source, $"storage type '{type.Kind}'");
+    }
+
+    static bool IsTypedExternal(Function function, MlirExternalBinding binding)
+    {
+        if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "String", Method: "Concat" })
+            return Signature(Kind.String, Kind.String, Kind.String);
+        if (binding is not { Assembly: "Tsnet.Runtime", Namespace: "", Type: "Js" }) return false;
+        return binding.Method switch
+        {
+            "ToInt32" => Signature(Kind.Int32, Kind.Double),
+            "Remainder" or "Power" => Signature(Kind.Double, Kind.Double, Kind.Double),
+            "MlirRequireString" => Signature(Kind.String, Kind.String, Kind.Boolean),
+            "MlirNumberText" => Signature(Kind.String, Kind.Double),
+            "MlirBooleanText" => Signature(Kind.String, Kind.Boolean),
+            "MlirWriteNumber" => Signature(Kind.Void, Kind.Double),
+            "MlirWriteBoolean" => Signature(Kind.Void, Kind.Boolean),
+            "MlirWriteString" => Signature(Kind.Void, Kind.String),
+            "MlirWriteOptionalNumber" => Signature(Kind.Void, Kind.Number),
+            "MlirWriteOptionalBoolean" => Signature(Kind.Void, Kind.OptionalBoolean),
+            _ => false
+        };
+
+        bool Signature(Kind result, params Kind[] inputs) =>
+            function.Output == new Storage(result) && function.Inputs.SequenceEqual(inputs.Select(kind => new Storage(kind)));
+    }
+
+    static InvalidDataException Disabled(string function, MlirSourceLocation? source, string reason)
+    {
+        string location = source == null ? "" : $" at {Text(source.FileHex)}:{source.Line}:{source.Column}";
+        return Unsupported($"Dynamic code is disabled. Cannot emit {reason} in '{function}'{location}.");
+    }
+}

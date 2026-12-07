@@ -70,6 +70,7 @@ sealed class QualityReport
     public string? CompilerSha256 { get; set; }
     public string CompilerBackend { get; set; } = "il";
     public string? OtherCompilerBackend { get; set; }
+    public bool NoDynamic { get; set; }
     public string? RuntimeSha256 { get; set; }
     public Dictionary<string, CaseResult> Cases { get; init; } = new(StringComparer.Ordinal);
     public List<ProcessResult> Commands { get; init; } = [];
@@ -176,7 +177,8 @@ static class QualityChecks
         var a = current.Controls;
         var b = baseline.Controls;
         if (current.Schema != baseline.Schema || current.CompilerBackend != baseline.CompilerBackend ||
-            current.OtherCompilerBackend != baseline.OtherCompilerBackend || a is null || b is null ||
+            current.OtherCompilerBackend != baseline.OtherCompilerBackend || current.NoDynamic != baseline.NoDynamic ||
+            a is null || b is null ||
             a.RunnerAssemblySha256 != b.RunnerAssemblySha256 || a.ProcessCount != b.ProcessCount ||
             a.Machine != b.Machine || !Same(a.Sources, b.Sources) || !Same(a.ToolVersions, b.ToolVersions))
             throw new InvalidDataException("Baseline controls, protocol or machine differ; take a fresh baseline");

@@ -23,13 +23,13 @@ public sealed class MlirSession : IDisposable
     {
         try {
             if (Native.AbiVersion() != 27)
-                throw new NotSupportedException("The MLIR bridge has an incompatible ABI. Rebuild the bridge and compiler together, or use --backend il.");
+                throw new NotSupportedException("The MLIR bridge has an incompatible ABI. Rebuild the bridge and compiler together.");
         }
         catch (DllNotFoundException error) {
-            throw new NotSupportedException("The native MLIR bridge was not found. Build backend/mlir/native and rebuild the compiler with -p:TsnetMlirNativeLibrary=PATH, or use --backend il.", error);
+            throw new NotSupportedException("The native MLIR bridge was not found. Build backend/mlir/native and rebuild the compiler with -p:TsnetMlirNativeLibrary=PATH.", error);
         }
         catch (Exception error) when (error is BadImageFormatException or EntryPointNotFoundException) {
-            throw new NotSupportedException("The native MLIR bridge is incompatible with this compiler or platform. Rebuild the bridge and compiler together, or use --backend il.", error);
+            throw new NotSupportedException("The native MLIR bridge is incompatible with this compiler or platform. Rebuild the bridge and compiler together.", error);
         }
         handle = Native.Create();
         if (handle.IsInvalid)
@@ -77,8 +77,9 @@ public sealed class MlirSession : IDisposable
     public byte[] CompileAssembly(string source, string assemblyName,
         IReadOnlyDictionary<string, MlirExternalBinding>? bindings = null,
         string pipeline = DefaultPipeline, bool allowUnregisteredDialects = false, string? entryFunction = null,
-        bool useRuntimeEntry = false)
-        => MlirAssemblyEmitter.Emit(OptimizeSnapshot(source, pipeline, allowUnregisteredDialects), assemblyName, bindings, entryFunction, useRuntimeEntry);
+        bool useRuntimeEntry = false, bool noDynamic = false)
+        => MlirAssemblyEmitter.Emit(OptimizeSnapshot(source, pipeline, allowUnregisteredDialects), assemblyName,
+            bindings, entryFunction, useRuntimeEntry, noDynamic);
 
     void Run(string source, string pipeline, bool allowUnregisteredDialects, bool skipText = false)
     {
