@@ -111,6 +111,13 @@ public static class ObjectRecords
                 "tsnet.clr_record_list_append"(%entries, %entry) : (!tsnet.clr_record_list<{value = f64}>, !tsnet.clr_record<{value = f64}>) -> ()
                 return %entries : !tsnet.clr_record_list<{value = f64}>
               }
+              func.func @build_array(%value: f64) -> memref<1x!tsnet.clr_record<{value = f64}>> {
+                %zero = arith.constant 0 : index
+                %array = memref.alloc() : memref<1x!tsnet.clr_record<{value = f64}>>
+                %entry = func.call @make(%value) : (f64) -> !tsnet.clr_record<{value = f64}>
+                memref.store %entry, %array[%zero] : memref<1x!tsnet.clr_record<{value = f64}>>
+                return %array : memref<1x!tsnet.clr_record<{value = f64}>>
+              }
               func.func @count(%entries: !tsnet.clr_record_list<{value = f64}>) -> i32 {
                 %count = "tsnet.clr_record_list_count"(%entries) : (!tsnet.clr_record_list<{value = f64}>) -> i32
                 return %count : i32
@@ -144,6 +151,10 @@ public static class ObjectRecords
                     "Typed list changed a record or signed zero");
                 field.SetValue(list[0], 19d);
                 Require(Equals(read.Invoke(null, [entries, 0]), 19d), "Typed reads lost record identity");
+                var buildArray = program.GetMethod("build_array")!;
+                var array = (Array)buildArray.Invoke(null, [23d])!;
+                Require(buildArray.ReturnType == record.MakeArrayType() && Equals(field.GetValue(array.GetValue(0)), 23d),
+                    "A record memref lost its CLR array type");
             }
             finally { context.Unload(); }
         }
@@ -225,8 +236,8 @@ public static class ObjectRecords
                 "Plain CLR record changed a numeric or missing value");
             var list = assembly.GetType("Program", true)!.GetMethod("list")!;
             var storage = list.GetMethodBody()!.LocalVariables.Select(local => local.LocalType)
-                .Single(type => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>));
-            Require(storage.GetGenericArguments()[0].GetField("x")?.FieldType == typeof(double) &&
+                .Single(type => type.IsSZArray);
+            Require(storage.GetElementType()?.GetField("x")?.FieldType == typeof(double) &&
                 Equals(list.Invoke(null, [23d]), 23d), "A contained array literal lost its typed storage or signed-zero index");
         }
         finally { context.Unload(); }

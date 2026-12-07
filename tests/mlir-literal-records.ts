@@ -144,3 +144,20 @@ function scanDescending(): number {
     return total;
 }
 console.log(scanDescending());
+
+function scanWithFraction(): number {
+    const entries: { value: number }[] = [{ value: 8 }, { value: 6 }];
+    let total: number = 0;
+    for (let index: number = 0; index < entries.length; index++)
+        total += entries[index].value * (index + 0.25);
+    return total;
+}
+
+function scanFromNegativeZero(): number {
+    const entries: { value: number }[] = [{ value: 4 }, { value: 7 }];
+    let total: number = 0;
+    for (let index: number = -0; index < entries.length; index++)
+        total += entries[index].value + (Object.is(index, -0) ? 10 : 0);
+    return total;
+}
+console.log(scanWithFraction(), scanFromNegativeZero());

@@ -71,9 +71,9 @@ internal static partial class MlirAssemblyEmitter
         if (type.Shape[0] == -1 && type.Element is { Kind: "integer", Width: 8, Signedness: "signless" })
             return new(Kind.ByteReadBuffer);
         var element = Type(type.Element);
-        if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value))
+        if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.ClrRecord))
             throw Unsupported("Unsupported memref element type");
-        return new(Kind.Array, type.Shape[0], element.Kind);
+        return new(Kind.Array, type.Shape[0], element.Kind, element.Layout);
     }
 
     sealed class Function(MlirFunction source)
@@ -120,6 +120,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.CollectionView => collectionView != 0 ? collectionView : collectionView = plan.Ref("Tsnet.Runtime", "", "CollectionNumberView", valueType: true),
             Kind.ClrRecord => clrRecords.Record(storage.Layout!).Type,
             Kind.ClrRecordList => clrRecords.List(storage.Layout!).Type,
+            Kind.Array when storage.Element == Kind.ClrRecord => plan.ArrayType(clrRecords.Record(storage.Layout!).Type),
             _ => storage.IlType
         };
         int makeThrown = 0;
@@ -799,7 +800,13 @@ internal static partial class MlirAssemblyEmitter
                                 Load(op.Operands[0]);
                                 Ins(0xb7); // conv.ovf.i4
                             } else Ins(0x20, checked((int)Result().Length));
-                            Ins(0x8d, Result().Element switch { Kind.Boolean => boolean, Kind.String => text, Kind.Value => obj, _ => number }); break;
+                            Ins(0x8d, Result().Element switch
+                            {
+                                Kind.Boolean => boolean, Kind.String => text, Kind.Value => obj,
+                                Kind.ClrRecord => clrRecords.Record(Result().Layout!).Type,
+                                _ => number
+                            });
+                            break;
                         }
                         case "memref.dim":
                             Arity(2, 1); Expect(op.Results[0].Id, new(Kind.Index));
@@ -820,11 +827,18 @@ internal static partial class MlirAssemblyEmitter
                             int array = op.Operands[store ? 1 : 0], index = op.Operands[store ? 2 : 1];
                             if (f.Values[array].Type.Kind != Kind.Array) throw Unsupported("Expected array storage");
                             Expect(index, new(Kind.Index));
-                            var element = f.Values[array].Type.Element;
-                            if (store) Expect(op.Operands[0], new(element)); else Expect(op.Results[0].Id, new(element));
+                            var storage = f.Values[array].Type;
+                            var element = new Storage(storage.Element, Layout: storage.Layout);
+                            if (store) Expect(op.Operands[0], element); else Expect(op.Results[0].Id, element);
                             Load(array); Load(index); Ins(0xb7);
                             if (store) Load(op.Operands[0]);
-                            Ins(element switch { Kind.Boolean => store ? 0x9c : 0x91, Kind.String or Kind.Value => store ? 0xa2 : 0x9a, _ => store ? 0xa1 : 0x99 }); break;
+                            Ins(element.Kind switch
+                            {
+                                Kind.Boolean => store ? 0x9c : 0x91,
+                                Kind.String or Kind.Value or Kind.ClrRecord => store ? 0xa2 : 0x9a,
+                                _ => store ? 0xa1 : 0x99
+                            });
+                            break;
                         }
                         case "func.call":
                         {
@@ -1126,6 +1140,12 @@ internal static partial class MlirAssemblyEmitter
         int Command(int code) { int id = next++; writer.Write(code); writer.Write(id); return id; }
         public int Ref(string assembly, string ns, string name, bool valueType = false) { int id = Command(valueType ? 16 : 1); Text(assembly); Text(ns); Text(name); return id; }
         public int ByReference(int type) { int id = Command(17); writer.Write(type); return id; }
+        readonly Dictionary<int, int> arrayTypes = [];
+        public int ArrayType(int element)
+        {
+            if (arrayTypes.TryGetValue(element, out int type)) return type;
+            type = Command(22); writer.Write(element); arrayTypes.Add(element, type); return type;
+        }
         public int GenericType(int generic, int argument)
         {
             int id = Command(21); writer.Write(generic); writer.Write(argument); return id;

@@ -28,13 +28,14 @@ internal static partial class MlirAssemblyEmitter
         static readonly MlirType Number = new() { Kind = "number" };
         static readonly MlirType Boolean = new() { Kind = "integer", Width = 1, Signedness = "signless" };
         static readonly MlirType Int32 = new() { Kind = "integer", Width = 32, Signedness = "signless" };
+        static readonly MlirType ArrayIndex = new() { Kind = "index", Width = 64 };
 
         readonly record struct Site(MlirBlock Block, int Position, MlirOperation Op);
         readonly record struct Use(Site Site, int Operand);
         readonly record struct Write(MlirOperation Op, MlirOperation Box, int Value, MlirType Type);
         readonly record struct Read(MlirOperation Op, string Name, MlirType Type);
-        readonly record struct IndexValue(int Id, int? Constant, bool Floating = false);
-        readonly record struct Bound(int Value, HashSet<int> WithoutCheck);
+        readonly record struct IndexValue(int Id, int? Constant, int? FloatingBound = null);
+        readonly record struct Bound(int Value, MlirOperation Comparison, HashSet<int> WithoutCheck);
         sealed record Record(MlirOperation Allocation, string Layout, MlirType Type, string[] Names,
             Write?[] Writes, List<Read> Reads, MlirOperation? Append);
 
@@ -47,6 +48,9 @@ internal static partial class MlirAssemblyEmitter
         readonly Dictionary<int, MlirBlock> topLevelBlocks = [];
         readonly Dictionary<MlirOperation, MlirOperation[]> replacements = new(ReferenceEqualityComparer.Instance);
         readonly Dictionary<int, int> aliases = [];
+        readonly Dictionary<int, MlirValue> integerCounters = [];
+        readonly Dictionary<int, List<MlirOperation>> blockPrefixes = [];
+        readonly Dictionary<(int Block, int Position, int Value), int> integerEdges = [];
         int nextId;
 
         static Intrinsic Runtime(string method, Kind output, params Kind[] inputs) =>
@@ -79,7 +83,7 @@ internal static partial class MlirAssemblyEmitter
                 if (AnalyzeRecord(allocation) is { } record) records.Add(allocation.Op.Results[0].Id, record);
             foreach (var record in records.Values)
                 if (record.Append == null) LowerRecord(record);
-            foreach (var site in lists) LowerList(site);
+            foreach (var site in lists) LowerArray(site);
             return replacements.Count == 0 ? function.Source : function.Source with { Blocks = Rewrite(function.Source.Blocks) };
         }
 
@@ -126,18 +130,32 @@ internal static partial class MlirAssemblyEmitter
         }
         ImmutableArray<MlirBlock> Rewrite(ImmutableArray<MlirBlock> blocks) =>
             blocks.Select(block => block with {
-                Operations = block.Operations.SelectMany(op => replacements.TryGetValue(op, out var lowered) ? lowered : [op])
+                Arguments = integerCounters.Count == 0 ? block.Arguments :
+                    block.Arguments.Select(argument => integerCounters.GetValueOrDefault(argument.Id, argument)).ToImmutableArray(),
+                Operations = (blockPrefixes.GetValueOrDefault(block.Id) ?? [])
+                    .Concat(block.Operations.SelectMany(op => replacements.TryGetValue(op, out var lowered) ? lowered : [op]))
                     .Select(RewriteOperation).ToImmutableArray()
             }).ToImmutableArray();
-        MlirOperation RewriteOperation(MlirOperation op) => op with {
-            Operands = ReplaceAliases(op.Operands),
-            Successors = op.Successors.IsEmpty ? op.Successors : op.Successors.Select(edge => edge with {
-                Arguments = ReplaceAliases(edge.Arguments)
-            }).ToImmutableArray(),
-            Regions = op.Regions.IsEmpty ? op.Regions : op.Regions.Select(region => region with {
-                Blocks = Rewrite(region.Blocks)
-            }).ToImmutableArray()
-        };
+        MlirOperation RewriteOperation(MlirOperation op)
+        {
+            var edges = op.Successors.IsEmpty ? op.Successors : op.Successors.Select(edge => edge with {
+                Arguments = integerEdges.Count == 0 ? ReplaceAliases(edge.Arguments) :
+                    edge.Arguments.Select((id, position) =>
+                        integerEdges.GetValueOrDefault((edge.Block, position, id), aliases.GetValueOrDefault(id, id))).ToImmutableArray()
+            }).ToImmutableArray();
+            var operands = ReplaceAliases(op.Operands);
+            if (integerEdges.Count != 0 && op.Name is "cf.br" or "cf.cond_br")
+            {
+                var arguments = edges.SelectMany(edge => edge.Arguments);
+                operands = op.Name == "cf.br" ? [.. arguments] : [operands[0], .. arguments];
+            }
+            return op with {
+                Operands = operands, Successors = edges,
+                Regions = op.Regions.IsEmpty ? op.Regions : op.Regions.Select(region => region with {
+                    Blocks = Rewrite(region.Blocks)
+                }).ToImmutableArray()
+            };
+        }
         ImmutableArray<int> ReplaceAliases(ImmutableArray<int> ids) =>
             aliases.Count != 0 && ids.Any(aliases.ContainsKey)
                 ? ids.Select(id => aliases.GetValueOrDefault(id, id)).ToImmutableArray() : ids;
@@ -191,7 +209,7 @@ internal static partial class MlirAssemblyEmitter
             }
             if (proof == null || proof.Value.WithoutCheck.Contains(use.Site.Block.Id) ||
                 Limit(proof.Value.Value, floating, knownLengths) is not int limit || limit > length) return false;
-            result = new(id, null, floating);
+            result = new(id, null, floating ? limit : null);
             return true;
         }
 
@@ -250,10 +268,67 @@ internal static partial class MlirAssemblyEmitter
                     step.Operands[0] != id || !IsValue(step.Operands[1], 1) ||
                     uncheckedBlocks.Contains(source)) return null;
             }
-            return hasInitialValue ? new(comparison.Operands[1], uncheckedBlocks) : null;
+            return hasInitialValue ? new(comparison.Operands[1], comparison, uncheckedBlocks) : null;
 
             bool IsValue(int value, int expected) => floating ? FloatConstant(value) == expected :
                 IsInt(value, out int actual) && actual == expected;
+        }
+
+        bool TryIntegerCounter(int id, int limit, out int integer)
+        {
+            if (integerCounters.TryGetValue(id, out var existing))
+            {
+                integer = existing.Id;
+                return true;
+            }
+            integer = 0;
+            var (header, position) = blockArguments[id];
+            var incoming = predecessors[header.Id];
+            // Positive-zero sequences up to the bound are exact in both types.
+            // Keep negative zero for any other uses of the original index.
+            if (incoming.Any(edge => FloatConstant(edge.Edge.Arguments[position]) is double initial &&
+                BitConverter.DoubleToUInt64Bits(initial) != 0)) return false;
+
+            var argument = header.Arguments[position];
+            var comparison = countedIndices[(id, true)]!.Value.Comparison;
+            var newArgument = Temporary(Int32);
+            integer = newArgument.Id;
+            integerCounters.Add(id, newArgument);
+            Prefix(header.Id).Add(Op(comparison, "arith.sitofp", [integer], [argument]));
+
+            var bound = Temporary(Int32);
+            replacements.Add(comparison, [
+                Integer(comparison, bound, limit),
+                Op(comparison, "arith.cmpi", [integer, bound.Id], comparison.Results,
+                    new MlirNamedAttribute { NameHex = Predicate, Value = new() { Kind = "integer", Width = 64, Hex = "2" } })
+            ]);
+
+            var start = Temporary(Int32);
+            var one = Temporary(Int32);
+            var entry = Prefix(function.Source.Blocks[0].Id);
+            entry.Add(Integer(comparison, start, 0));
+            entry.Add(Integer(comparison, one, 1));
+            foreach (int old in incoming.Select(item => item.Edge.Arguments[position]).Distinct())
+            {
+                int next = start.Id;
+                if (FloatConstant(old) == null)
+                {
+                    var step = definitions[old];
+                    var updated = Temporary(Int32);
+                    var increment = Op(step, "arith.addi", [integer, one.Id], [updated]);
+                    if (replacements.TryGetValue(step, out var lowered)) replacements[step] = [.. lowered, increment];
+                    else replacements.Add(step, [step, increment]);
+                    next = updated.Id;
+                }
+                integerEdges.Add((header.Id, position, old), next);
+            }
+            return true;
+
+            List<MlirOperation> Prefix(int block)
+            {
+                if (!blockPrefixes.TryGetValue(block, out var operations)) blockPrefixes.Add(block, operations = []);
+                return operations;
+            }
         }
 
         Record? AnalyzeRecord(Site candidate)
@@ -310,7 +385,7 @@ internal static partial class MlirAssemblyEmitter
             catch (EncoderFallbackException) { return null; }
         }
 
-        void LowerList(Site candidate)
+        void LowerArray(Site candidate)
         {
             var allocation = candidate.Op;
             int id = allocation.Results[0].Id;
@@ -364,12 +439,24 @@ internal static partial class MlirAssemblyEmitter
             if (reads.Count == 0) return;
 
             var recordType = shape.Type;
-            var listType = recordType with { Kind = "clr_record_list" };
-            replacements.Add(allocation, [Op(allocation, "tsnet.clr_record_list_new", [], [allocation.Results[0] with { Type = listType }])]);
-            foreach (var (_, entry) in entries)
+            var arrayType = new MlirType {
+                Kind = "memref", Shape = [entries.Count], Element = recordType,
+                IdentityLayout = true, DefaultMemorySpace = true
+            };
+            var segments = new MlirNamedAttribute {
+                NameHex = Hex("operandSegmentSizes"), Value = new() { Kind = "i32array", Integers = [0, 0] }
+            };
+            replacements.Add(allocation, [Op(allocation, "memref.alloc", [], [allocation.Results[0] with { Type = arrayType }], segments)]);
+            for (int i = 0; i < entries.Count; i++)
             {
+                var entry = entries[i].Entry;
                 LowerRecord(entry);
-                replacements.Add(entry.Append!, [Op(entry.Append!, "tsnet.clr_record_list_append", entry.Append!.Operands, [])]);
+                var append = entry.Append!;
+                var index = Temporary(ArrayIndex);
+                replacements.Add(append, [
+                    Integer(append, index, i),
+                    Op(append, "memref.store", [append.Operands[1], id, index.Id], [])
+                ]);
             }
             foreach (var (site, length) in lengthReads)
             {
@@ -382,20 +469,23 @@ internal static partial class MlirAssemblyEmitter
             foreach (var read in reads)
             {
                 var result = read.Op.Results[0] with { Type = recordType };
+                var instructions = new List<MlirOperation>();
+                var index = Temporary(ArrayIndex);
                 if (read.Index.Constant is int literal)
-                {
-                    var index = Temporary(Int32);
-                    replacements.Add(read.Op, [Integer(read.Op, index, literal),
-                        Op(read.Op, "tsnet.clr_record_list_read", [id, index.Id], [result])]);
-                }
-                else if (read.Index.Floating)
-                {
-                    var index = Temporary(Int32);
-                    replacements.Add(read.Op, [Op(read.Op, "arith.fptosi", [read.Index.Id], [index]),
-                        Op(read.Op, "tsnet.clr_record_list_read", [id, index.Id], [result])]);
-                }
+                    instructions.Add(Integer(read.Op, index, literal));
                 else
-                    replacements.Add(read.Op, [Op(read.Op, "tsnet.clr_record_list_read", [id, read.Index.Id], [result])]);
+                {
+                    int value = read.Index.Id;
+                    if (read.Index.FloatingBound is int limit && !TryIntegerCounter(value, limit, out value))
+                    {
+                        var integer = Temporary(Int32);
+                        instructions.Add(Op(read.Op, "arith.fptosi", [read.Index.Id], [integer]));
+                        value = integer.Id;
+                    }
+                    instructions.Add(Op(read.Op, "arith.index_cast", [value], [index]));
+                }
+                instructions.Add(Op(read.Op, "memref.load", [id, index.Id], [result]));
+                replacements.Add(read.Op, instructions.ToArray());
                 foreach (var field in read.Fields) LowerRead(field);
             }
 

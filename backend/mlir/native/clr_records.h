@@ -15,7 +15,8 @@ struct RecordStorage final : mlir::TypeStorage {
     KeyTy fields;
 };
 
-class ClrRecordType : public mlir::Type::TypeBase<ClrRecordType, mlir::Type, RecordStorage> {
+class ClrRecordType : public mlir::Type::TypeBase<ClrRecordType, mlir::Type, RecordStorage,
+    mlir::MemRefElementTypeInterface::Trait> {
 public:
     using Base::Base;
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrRecordType)
