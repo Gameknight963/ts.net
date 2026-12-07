@@ -23,6 +23,14 @@ func::FuncOp external(ModuleOp module, StringRef name, TypeRange inputs, TypeRan
 
 struct StoreImports {
     func::FuncOp indexed, probe, hasBuffer, write, probePacked, hasPacked, canonicalNumber;
+    func::FuncOp typedIndexed, probeDense;
+
+    bool isTypedStore(func::CallOp call) {
+        return typedIndexed && call.getCallee() == typedIndexed.getSymName();
+    }
+    bool isStore(func::CallOp call) {
+        return isTypedStore(call) || (indexed && call.getCallee() == indexed.getSymName());
+    }
 };
 
 bool constant(Value value, uint64_t expected) {
@@ -71,7 +79,7 @@ bool tryVersionStoreLoop(CFGLoop &loop, DominanceInfo &dominance, StoreImports &
     for (Operation &op : *body) {
         if (++operationCount > 32 || !llvm::all_of(op.getResults(), staysInLoop)) return false;
         if (auto call = dyn_cast<func::CallOp>(op)) {
-            if (store || call.getCallee() != imports.indexed.getSymName() ||
+            if (store || !imports.isStore(call) ||
                 !dominance.dominates(call.getOperand(0), entry)) return false;
             auto packedIndex = definedNumber(call.getOperand(1));
             auto conversion = packedIndex ? packedIndex.getDefiningOp<arith::SIToFPOp>() : arith::SIToFPOp{};
@@ -119,6 +127,16 @@ bool tryVersionStoreLoop(CFGLoop &loop, DominanceInfo &dominance, StoreImports &
     };
 
     // The loop cannot execute source code or invalidate either backing store.
+    if (imports.isTypedStore(store)) {
+        Value buffer = builder.create<func::CallOp>(loc, imports.probeDense,
+            ValueRange{store.getOperand(0), compare.getRhs()}).getResult(0);
+        Value valid = builder.create<func::CallOp>(loc, imports.hasPacked, ValueRange{buffer}).getResult(0);
+        Block *fastHeader = cloneStoreLoop(buffer, true);
+        builder.create<cf::CondBranchOp>(entry.getLoc(), valid, fastHeader, entry.getDestOperands(),
+                                       header, entry.getDestOperands());
+        entry.erase();
+        return true;
+    }
     Value buffer = builder.create<func::CallOp>(loc, imports.probe,
         ValueRange{store.getOperand(0), compare.getRhs()}).getResult(0);
     Value valid = builder.create<func::CallOp>(loc, imports.hasBuffer, ValueRange{buffer}).getResult(0);
@@ -150,7 +168,7 @@ void findStoreLoops(CFGLoop &loop, llvm::SmallVectorImpl<CFGLoop *> &leaves) {
 struct GuardedLoopStores final : PassWrapper<GuardedLoopStores, OperationPass<ModuleOp>> {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(GuardedLoopStores)
     StringRef getArgument() const override { return "tsnet-guard-loop-stores"; }
-    StringRef getDescription() const override { return "Check fixed integer views once before numeric store loops"; }
+    StringRef getDescription() const override { return "Check array backing storage once before numeric store loops"; }
 
     void runOnOperation() override {
         auto module = getOperation();
@@ -169,13 +187,17 @@ struct GuardedLoopStores final : PassWrapper<GuardedLoopStores, OperationPass<Mo
             external(module, "__tsnet_write_int32_buffer", {bytes, i32, f64}, {}),
             external(module, "__tsnet_probe_packed_number_write", {value, i32}, {doubles}),
             external(module, "__tsnet_has_packed_number_buffer", {doubles}, {i1}),
-            external(module, "__tsnet_canonical_number", {f64}, {f64})
+            external(module, "__tsnet_canonical_number", {f64}, {f64}),
+            external(module, "__tsnet_write_numeric_array", {tsnet::NumericArrayType::get(context), number, number}, {}),
+            external(module, "__tsnet_probe_dense_numeric_write", {tsnet::NumericArrayType::get(context), i32}, {doubles})
         };
-        if (!imports.indexed || !imports.probe || !imports.hasBuffer || !imports.write) return;
+        if (!imports.probe || !imports.hasBuffer || !imports.write) imports.indexed = {};
+        if (!imports.probeDense || !imports.hasPacked || !imports.canonicalNumber) imports.typedIndexed = {};
+        if (!imports.indexed && !imports.typedIndexed) return;
         for (func::FuncOp function : module.getOps<func::FuncOp>()) {
             if (function.isExternal() || function.getBody().hasOneBlock()) continue;
             bool hasStore = false;
-            function.walk([&](func::CallOp call) { hasStore |= call.getCallee() == imports.indexed.getSymName(); });
+            function.walk([&](func::CallOp call) { hasStore |= imports.isStore(call); });
             if (!hasStore) continue;
             DominanceInfo dominance(function);
             CFGLoopInfo loops(dominance.getDomTree(&function.getBody()));

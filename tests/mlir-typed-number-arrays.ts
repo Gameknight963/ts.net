@@ -1,5 +1,35 @@
 export {};
 
+function writePrefix(limit: number): number {
+    const values: number[] = new Array<number>(2).fill(9);
+    values[2] = 9;
+    const end = limit;
+    for (let i = 0; i < end; i++) values[i] = (i - i) / (i - 1);
+    console.log(values.length, 1 / values[0], values[1], values[2], values[3]);
+    return values.length;
+}
+
+writePrefix(2);
+writePrefix(4);
+
+function writeSparsePrefix(limit: number): number {
+    const values: number[] = new Array<number>(5000);
+    for (let i = 0; i < limit; i++) values[i] = i;
+    console.log(values.length, values[4096], values[4097]);
+    return values.length;
+}
+
+function writeMissingValues(limit: number): number {
+    const values: number[] = new Array<number>(2).fill(5);
+    const missing: number[] = new Array<number>(1);
+    for (let i = 0; i < limit; i++) values[i] = missing[0];
+    console.log(values.length, values[0], values[1]);
+    return values.length;
+}
+
+writeSparsePrefix(4097);
+writeMissingValues(2);
+
 const values: number[] = new Array<number>(2).fill(0);
 const alias = values;
 alias[1.5] = 5;

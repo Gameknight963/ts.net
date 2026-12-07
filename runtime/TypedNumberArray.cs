@@ -27,6 +27,13 @@ public sealed class TypedNumberArray
 
     public static double Length(TypedNumberArray array) => array.elements.Length;
 
+    public static double[] TryGetDenseWriteBuffer(TypedNumberArray array, int count)
+    {
+        if (array == null || count <= 0 || (uint)count > array.elements.Length) return null;
+        double[] buffer = array.elements.Dense;
+        return count <= buffer.Length ? buffer : null;
+    }
+
     static bool TryIndex(double key, out uint index)
     {
         index = unchecked((uint)key);

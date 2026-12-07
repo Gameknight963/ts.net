@@ -92,6 +92,8 @@ internal static partial class MlirAssemblyEmitter
                 "Length" => Signature(Kind.Double, Kind.NumericArray),
                 "Read" => Signature(Kind.Number, Kind.NumericArray, Kind.Number),
                 "Write" => Signature(Kind.Void, Kind.NumericArray, Kind.Number, Kind.Number),
+                "TryGetDenseWriteBuffer" => function.Output == new Storage(Kind.Array, Element: Kind.Double) &&
+                    function.Inputs.SequenceEqual([new Storage(Kind.NumericArray), new Storage(Kind.Int32)]),
                 "Fill" => Signature(Kind.NumericArray, Kind.NumericArray, Kind.Number),
                 _ => false
             };
@@ -111,6 +113,9 @@ internal static partial class MlirAssemblyEmitter
         {
             "ToInt32" => Signature(Kind.Int32, Kind.Double),
             "LoopLimit" => Signature(Kind.Int32, Kind.Double),
+            "CanonicalNumber" => Signature(Kind.Double, Kind.Double),
+            "MlirHasPackedNumberBuffer" => function.Output == new Storage(Kind.Boolean) &&
+                function.Inputs.SequenceEqual([new Storage(Kind.Array, Element: Kind.Double)]),
             "Remainder" or "Power" => Signature(Kind.Double, Kind.Double, Kind.Double),
             "MlirRequireString" => Signature(Kind.String, Kind.String, Kind.Boolean),
             "CheckInitialized" => Signature(Kind.Void, Kind.Boolean),
