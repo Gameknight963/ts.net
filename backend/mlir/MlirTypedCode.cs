@@ -97,6 +97,10 @@ internal static partial class MlirAssemblyEmitter
                 "TryGetDenseWriteBuffer" => function.Output == new Storage(Kind.Array, Element: Kind.Double) &&
                     function.Inputs.SequenceEqual([new Storage(Kind.NumericArray), new Storage(Kind.Int32)]),
                 "Fill" => Signature(Kind.NumericArray, Kind.NumericArray, Kind.Number),
+                "Push" => Signature(Kind.Double, Kind.NumericArray, Kind.Number),
+                "Pop" => Signature(Kind.Number, Kind.NumericArray),
+                "CopyWithin" => Signature(Kind.NumericArray, Kind.NumericArray, Kind.Number, Kind.Number, Kind.Number),
+                "CheckPushLength" => Signature(Kind.Double, Kind.Double),
                 _ => false
             };
         if (IsTypedPromiseBinding(binding))

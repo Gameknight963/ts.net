@@ -25,9 +25,19 @@ internal sealed partial class MlirCapturePlan
         return target.left;
     }
 
+    internal static int NumericArrayMutationReceiver(Node call, Compiler compiler)
+    {
+        int fill = FillReceiver(call, compiler);
+        if (fill != 0) return fill;
+        if (call.kind != NodeKind.Call || call.left == 0) return 0;
+        var target = get_node(call.left, compiler);
+        return target.kind == NodeKind.Property && target.right == 0 && target.third == 0 && target.fourth == 0 &&
+            is_text(target.name, "copyWithin", compiler) ? target.left : 0;
+    }
+
     void PlanTypedArrays(Compiler compiler)
     {
-        var aliases = new Dictionary<int, List<(int Symbol, bool Fill)>>();
+        var aliases = new Dictionary<int, List<(int Symbol, bool NumericMethod)>>();
         var typed = new Queue<int>();
         void Record(int symbol, string storage)
         {
@@ -45,19 +55,19 @@ internal sealed partial class MlirCapturePlan
 
             int expression = declaration.left;
             var initializer = get_node(expression, compiler);
-            bool fill = false;
-            for (int receiver = FillReceiver(initializer, compiler); receiver != 0;
-                receiver = FillReceiver(initializer, compiler))
+            bool numericMethod = false;
+            for (int receiver = NumericArrayMutationReceiver(initializer, compiler); receiver != 0;
+                receiver = NumericArrayMutationReceiver(initializer, compiler))
             {
                 expression = receiver;
                 initializer = get_node(expression, compiler);
-                fill = true;
+                numericMethod = true;
             }
             if (initializer.kind == NodeKind.Name)
             {
                 if (!aliases.TryGetValue(initializer.symbol, out var destinations))
                     aliases.Add(initializer.symbol, destinations = []);
-                destinations.Add((declaration.symbol, fill));
+                destinations.Add((declaration.symbol, numericMethod));
                 continue;
             }
             var type = get_type(declaration.type, compiler);
@@ -90,7 +100,7 @@ internal sealed partial class MlirCapturePlan
                     continue;
                 }
             }
-            if (fill) continue;
+            if (numericMethod) continue;
             if (initializer.kind != NodeKind.Construct || initializer.left == 0) continue;
             var constructor = get_node(initializer.left, compiler);
             if (constructor.kind != NodeKind.BuiltinNamespace ||
@@ -111,8 +121,8 @@ internal sealed partial class MlirCapturePlan
         }
         while (typed.TryDequeue(out int symbol))
             if (aliases.TryGetValue(symbol, out var destinations))
-                foreach (var (destination, fill) in destinations)
-                    if (!fill || TypedArrayBindings[symbol] == NumericArrayStorage)
+                foreach (var (destination, numericMethod) in destinations)
+                    if (!numericMethod || TypedArrayBindings[symbol] == NumericArrayStorage)
                         Record(destination, TypedArrayBindings[symbol]);
     }
 }
@@ -194,11 +204,64 @@ internal sealed partial class MlirFrontend
 
         bool IsNumericArrayExpression(int id)
         {
-            for (int receiver = MlirCapturePlan.FillReceiver(N(id), C); receiver != 0;
-                receiver = MlirCapturePlan.FillReceiver(N(id), C)) id = receiver;
+            for (int receiver = MlirCapturePlan.NumericArrayMutationReceiver(N(id), C); receiver != 0;
+                receiver = MlirCapturePlan.NumericArrayMutationReceiver(N(id), C)) id = receiver;
             var node = N(id);
             return owner.captures.NumericArrayConstructions.Contains(id) || owner.captures.NumericArrayLiterals.Contains(id) ||
                 node.kind == NodeKind.Name && owner.captures.TypedArrayBindings.GetValueOrDefault(node.symbol) == NumericArrayStorage;
+        }
+
+        bool TryNumericArrayMethodCall(Node call, out Value result)
+        {
+            result = default;
+            var target = N(call.left);
+            if (target.kind != NodeKind.Property || target.left == 0 || target.right != 0 || target.third != 0 ||
+                target.fourth != 0 || !IsNumericArrayExpression(target.left)) return false;
+            string method = owner.Text(target.name);
+            if (method is not ("push" or "pop" or "copyWithin")) return false;
+
+            var array = Expression(target.left);
+            var values = new List<Value>();
+            for (int argument = call.children; argument != 0; argument = N(argument).next)
+            {
+                var node = N(argument);
+                if (node.kind == NodeKind.Spread) throw RejectTyped(node, "Spread array arguments require the compatibility path");
+                var value = Expression(argument);
+                if (method == "push" || method == "copyWithin" && values.Count < 3)
+                    values.Add(Pack(Convert(value, "f64", node)));
+            }
+
+            if (method == "pop")
+                result = Unpack(Call("__tsnet_pop_numeric_array", "!tsnet.number", array));
+            else if (method == "copyWithin")
+            {
+                if (values.Count < 3)
+                {
+                    var missing = Pack(Constant(0) with { Defined = Boolean(false).Name });
+                    while (values.Count < 3) values.Add(missing);
+                }
+                result = Call("__tsnet_copy_within_numeric_array", NumericArrayStorage, array, values[0], values[1], values[2]);
+            }
+            else if (values.Count == 1)
+                result = Call("__tsnet_push_numeric_array", "f64", array, values[0]);
+            else
+            {
+                var length = Call("__tsnet_numeric_array_length", "f64", array);
+                for (int i = 0; i < values.Count; i++)
+                {
+                    var offset = Constant(i);
+                    var index = Instruction($"arith.addf {length.Name}, {offset.Name} : f64", "f64");
+                    Effect("__tsnet_write_numeric_array", array, Pack(index), values[i]);
+                }
+                if (values.Count != 0)
+                {
+                    var count = Constant(values.Count);
+                    length = Instruction($"arith.addf {length.Name}, {count.Name} : f64", "f64");
+                    length = Call("__tsnet_check_numeric_array_length", "f64", length);
+                }
+                result = length;
+            }
+            return true;
         }
 
         Value CreateNumericArray(Value length) => Call("__tsnet_new_numeric_array", NumericArrayStorage, Pack(length));

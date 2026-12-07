@@ -145,6 +145,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_write_numeric_array({NumericArrayStorage}, !tsnet.number, !tsnet.number)");
         module.AppendLine($"  func.func private @__tsnet_probe_dense_numeric_write({NumericArrayStorage}, i32) -> memref<?xf64>");
         module.AppendLine($"  func.func private @__tsnet_fill_numeric_array({NumericArrayStorage}, !tsnet.number) -> {NumericArrayStorage}");
+        module.AppendLine($"  func.func private @__tsnet_push_numeric_array({NumericArrayStorage}, !tsnet.number) -> f64");
+        module.AppendLine($"  func.func private @__tsnet_pop_numeric_array({NumericArrayStorage}) -> !tsnet.number");
+        module.AppendLine($"  func.func private @__tsnet_copy_within_numeric_array({NumericArrayStorage}, !tsnet.number, !tsnet.number, !tsnet.number) -> {NumericArrayStorage}");
+        module.AppendLine("  func.func private @__tsnet_check_numeric_array_length(f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_debugger()");
         module.AppendLine("  func.func private @__tsnet_box_number(%value: f64) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_box_nullable(%value: !tsnet.number) -> !tsnet.value");
@@ -517,6 +521,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_write_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Write"),
             ["__tsnet_probe_dense_numeric_write"] = new("Tsnet.Runtime", "", "TypedNumberArray", "TryGetDenseWriteBuffer"),
             ["__tsnet_fill_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Fill"),
+            ["__tsnet_push_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Push"),
+            ["__tsnet_pop_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Pop"),
+            ["__tsnet_copy_within_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "CopyWithin"),
+            ["__tsnet_check_numeric_array_length"] = new("Tsnet.Runtime", "", "TypedNumberArray", "CheckPushLength"),
             ["__tsnet_debugger"] = new("Tsnet.Runtime", "", "Js", "DebugStatement"),
             ["__tsnet_box_number"] = new("Tsnet.Runtime", "", "Js", "MlirBoxNumber"),
             ["__tsnet_box_nullable"] = new("Tsnet.Runtime", "", "Js", "BoxNumber"),
@@ -2740,6 +2748,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return PushClrList(n);
                     if (owner.captures.ClosureListCalls.Contains(id)) return CallTypedClosure(N(n.left));
                     if (owner.captures.NumericArrayConstructions.Contains(id)) return NumericArrayConstructor(n);
+                    if (TryNumericArrayMethodCall(n, out var arrayResult)) return arrayResult;
                     int fillReceiver = owner.NoDynamic ? MlirCapturePlan.FillReceiver(n, C) : 0;
                     if (fillReceiver != 0 && IsNumericArrayExpression(fillReceiver))
                     {

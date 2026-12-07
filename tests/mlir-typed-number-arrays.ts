@@ -30,6 +30,39 @@ function writeMissingValues(limit: number): number {
 writeSparsePrefix(4097);
 writeMissingValues(2);
 
+const ends: number[] = [];
+console.log(ends.pop(), ends.push());
+for (let i = 0; i < 4; i++) ends.push(i);
+console.log(ends.push(10, ends.push(20), -0), ends.length, 1 / ends.pop()!, ends.pop());
+// @ts-expect-error JavaScript evaluates arguments even though pop ignores them.
+console.log(ends.pop(ends.push(30)), ends.length);
+
+const filledPrefix: number[] = new Array<number>(65537).fill(5);
+console.log(filledPrefix.pop());
+filledPrefix[65537] = 9;
+console.log(filledPrefix[65536], filledPrefix.length);
+
+const overflowing: number[] = new Array<number>(4294967294);
+try { overflowing.push(3, 4, 5); }
+catch { console.log(overflowing.length, overflowing[4294967294], overflowing[4294967295], overflowing[4294967296]); }
+
+const overlap: (number | undefined)[] = [1, , -0, 4, 5];
+const copied = overlap.copyWithin(1, 0, 4);
+console.log(overlap[1], copied[2], 1 / overlap[3]!, copied[4]);
+copied.copyWithin(0, -2);
+console.log(1 / overlap[0]!, overlap[1]);
+copied.copyWithin(1, 0, NaN);
+console.log(overlap[1]);
+copied.copyWithin(1, 0, overlap[99]);
+console.log(1 / overlap[1]!, overlap[2]);
+
+const sparseCopy: number[] = new Array<number>(65537).fill(5);
+sparseCopy[65538] = 9;
+sparseCopy.copyWithin(65536, 65537, 65538);
+console.log(sparseCopy[65536], sparseCopy[65538], sparseCopy.length);
+sparseCopy.copyWithin(65537, 65535, 65537);
+console.log(sparseCopy[65537], sparseCopy[65538]);
+
 const values: number[] = new Array<number>(2).fill(0);
 const alias = values;
 alias[1.5] = 5;

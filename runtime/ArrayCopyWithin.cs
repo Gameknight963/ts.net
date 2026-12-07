@@ -3,18 +3,19 @@ using System.Globalization;
 
 public static partial class Js
 {
+    internal static long CopyWithinPosition(double value, long length)
+    {
+        value = double.IsNaN(value) ? 0 : Math.Truncate(value);
+        return (long)(value < 0 ? Math.Max(length + value, 0) : Math.Min(value, length));
+    }
+
     sealed class ArrayCopyWithinFunction() : JsFunction((FunctionBody)(static _ => throw new InvalidOperationException("copyWithin requires a receiver")), null, "copyWithin", 2)
     {
         public override object InvokeWithReceiver(object receiver, object[] arguments)
         {
             var source = ToObject(receiver);
             long length = IndexedLength(source);
-            long Position(object argument)
-            {
-                double value = Number(argument);
-                value = double.IsNaN(value) ? 0 : Math.Truncate(value);
-                return (long)(value < 0 ? Math.Max(length + value, 0) : Math.Min(value, length));
-            }
+            long Position(object argument) => CopyWithinPosition(Number(argument), length);
             long target = Position(FunctionArgument(arguments, 0));
             long start = Position(FunctionArgument(arguments, 1));
             object endArgument = FunctionArgument(arguments, 2);

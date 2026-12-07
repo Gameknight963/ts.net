@@ -22,7 +22,8 @@ internal sealed partial class MlirFrontend
             if (target.kind != NodeKind.Property || target.left == 0 || target.right != 0 || target.third != 0 || target.fourth != 0 ||
                 target.children != 0 || !is_text(target.name, text_push, C)) return false;
             var source = N(target.left);
-            if (owner.captures.PlainClasses.Lists.ContainsKey(source.symbol) || owner.captures.ClosureLists.Contains(source.symbol) ||
+            if (owner.captures.TypedArrayBindings.ContainsKey(source.symbol) ||
+                owner.captures.PlainClasses.Lists.ContainsKey(source.symbol) || owner.captures.ClosureLists.Contains(source.symbol) ||
                 owner.captures.NumberPromiseLists.Contains(source.symbol)) return false;
             if (source.kind != NodeKind.Name || get_type(source.type, C).kind != TypeKind.Array ||
                 !owner.captures.Bindings.TryGetValue(source.symbol, out var receiver) || receiver.IsVar || receiver.IsParameter)

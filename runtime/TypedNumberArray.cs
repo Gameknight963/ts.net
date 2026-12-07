@@ -27,6 +27,76 @@ public sealed class TypedNumberArray
 
     public static double Length(TypedNumberArray array) => array.elements.Length;
 
+    public static double Push(TypedNumberArray array, double? value)
+    {
+        uint index = array.elements.Length;
+        if (index < uint.MaxValue)
+        {
+            array.elements.Set(index, NumberArrayMissing.Encode(value));
+            return array.elements.Length;
+        }
+
+        // The property at 2^32-1 is written before the final length assignment fails.
+        Write(array, index, value);
+        return CheckPushLength((double)index + 1);
+    }
+
+    public static double CheckPushLength(double length) => length <= uint.MaxValue
+        ? length : throw new InvalidOperationException("Invalid array length");
+
+    public static double? Pop(TypedNumberArray array)
+    {
+        if (array.elements.Length == 0) return null;
+        uint index = array.elements.Length - 1;
+        var result = Read(array, index);
+        array.elements.Remove(index);
+        array.elements.Length = index;
+        array.filledLength = Math.Min(array.filledLength, index);
+        return result;
+    }
+
+    public static TypedNumberArray CopyWithin(TypedNumberArray array, double? targetValue, double? startValue, double? endValue)
+    {
+        long length = array.elements.Length;
+        long target = Js.CopyWithinPosition(targetValue.GetValueOrDefault(), length);
+        long start = Js.CopyWithinPosition(startValue.GetValueOrDefault(), length);
+        long end = endValue is double limit ? Js.CopyWithinPosition(limit, length) : length;
+        long count = Math.Min(end - start, length - target);
+        if (count <= 0 || target == start) return array;
+
+        var buffer = array.elements.Dense;
+        bool sameFill = (start >= array.filledLength && target >= array.filledLength) ||
+            (start + count <= array.filledLength && target + count <= array.filledLength);
+        if (sameFill && JsArray.CopyWithinFits(start, target, count, buffer.Length))
+        {
+            Array.Copy(buffer, (int)start, buffer, (int)target, (int)count);
+            return array;
+        }
+
+        long step = 1;
+        if (start < target && target < start + count)
+        {
+            start += count - 1;
+            target += count - 1;
+            step = -1;
+        }
+        double encodedFill = NumberArrayMissing.Encode(array.filledValue);
+        for (; count > 0; count--, start += step, target += step)
+        {
+            double value = array.elements.Get((uint)start);
+            long bits = BitConverter.DoubleToInt64Bits(value);
+            if (bits == NumberArrayMissing.MissingBits && start < array.filledLength)
+                array.elements.Set((uint)target, encodedFill);
+            else if (bits != NumberArrayMissing.MissingBits && bits != NumberArrayMissing.ClearedFillBits)
+                array.elements.Set((uint)target, value);
+            else if (target < array.filledLength)
+                array.elements.Set((uint)target, BitConverter.Int64BitsToDouble(NumberArrayMissing.ClearedFillBits));
+            else
+                array.elements.Remove((uint)target);
+        }
+        return array;
+    }
+
     public static double[] TryGetDenseWriteBuffer(TypedNumberArray array, int count)
     {
         if (array == null || count <= 0 || (uint)count > array.elements.Length) return null;
