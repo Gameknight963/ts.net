@@ -7,8 +7,7 @@ public sealed class TypedPromise<T>
     bool settled;
     T value;
     Exception error;
-    TypedPromiseRuntime.Job firstReaction;
-    List<TypedPromiseRuntime.Job> laterReactions;
+    TypedPromiseRuntime.ReactionQueue reactions;
     bool handled;
     TypedPromiseRuntime.Rejection unhandled;
 
@@ -82,8 +81,7 @@ public sealed class TypedPromise<T>
             unhandled = null;
         }
         if (settled) TypedPromiseRuntime.Enqueue(reaction);
-        else if (firstReaction == null) firstReaction = reaction;
-        else (laterReactions ??= []).Add(reaction);
+        else reactions.Append(reaction);
     }
 
     void Fulfill(T result)
@@ -104,13 +102,10 @@ public sealed class TypedPromise<T>
     void Settle()
     {
         settled = true;
-        var first = firstReaction;
-        var later = laterReactions;
-        firstReaction = null;
-        laterReactions = null;
-        if (first != null) TypedPromiseRuntime.Enqueue(first);
-        if (later != null)
-            foreach (var reaction in later) TypedPromiseRuntime.Enqueue(reaction);
+        if (reactions.IsEmpty) return;
+        var pending = reactions;
+        reactions = default;
+        TypedPromiseRuntime.Enqueue(pending);
     }
 }
 
@@ -118,7 +113,36 @@ public static class TypedPromiseRuntime
 {
     internal abstract class Job
     {
+        internal Job Next;
         internal abstract void Run();
+    }
+
+    // A job belongs to one pending or ready queue until it is detached for execution.
+    internal struct ReactionQueue
+    {
+        Job head;
+        Job tail;
+
+        internal readonly bool IsEmpty => head == null;
+        internal void Append(Job job) => Append(job, job);
+        internal void Append(ReactionQueue queue) => Append(queue.head, queue.tail);
+
+        void Append(Job first, Job last)
+        {
+            if (tail == null) head = first;
+            else tail.Next = first;
+            tail = last;
+        }
+
+        internal Job Dequeue()
+        {
+            var job = head;
+            if (job == null) return null;
+            head = job.Next;
+            if (head == null) tail = null;
+            job.Next = null;
+            return job;
+        }
     }
 
     internal sealed class Rejection(Exception error)
@@ -128,7 +152,7 @@ public static class TypedPromiseRuntime
 
     sealed class Jobs
     {
-        internal readonly Queue<Job> Queue = [];
+        internal ReactionQueue Queue;
         internal readonly List<Rejection> Errors = [];
     }
 
@@ -157,7 +181,8 @@ public static class TypedPromiseRuntime
         });
     }
 
-    internal static void Enqueue(Job reaction) => Current.Queue.Enqueue(reaction);
+    internal static void Enqueue(Job reaction) => Current.Queue.Append(reaction);
+    internal static void Enqueue(ReactionQueue reactions) => Current.Queue.Append(reactions);
 
     internal static Rejection Unhandled(Exception failure)
     {
@@ -173,10 +198,10 @@ public static class TypedPromiseRuntime
         try
         {
             body();
-            if (jobs != null)
+            if (jobs is {} active)
             {
-                while (jobs.Queue.TryDequeue(out var reaction)) reaction.Run();
-                foreach (var rejection in jobs.Errors)
+                while (active.Queue.Dequeue() is {} reaction) reaction.Run();
+                foreach (var rejection in active.Errors)
                     if (rejection.Error is {} error) ExceptionDispatchInfo.Capture(error).Throw();
             }
             return 0;

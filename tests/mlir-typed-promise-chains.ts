@@ -30,4 +30,21 @@ function subscribe(): number {
 }
 
 subscribe();
+
+function settleFromCallback(): number {
+    const ready = Promise.resolve(20);
+    ready.then((value: number): number => {
+        let finish!: (value: number) => void;
+        const pending = new Promise<number>(resolve => { finish = resolve; });
+        pending.then((value: number): number => { console.log(value); return value; });
+        pending.then((value: number): number => { console.log(value + 1); return value; });
+        console.log("settle from callback");
+        finish(value);
+        return value;
+    });
+    ready.then((value: number): number => { console.log("ready sibling"); return value; });
+    return 0;
+}
+
+settleFromCallback();
 console.log("after");
