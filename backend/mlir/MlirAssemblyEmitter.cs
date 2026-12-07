@@ -19,8 +19,9 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding UndefinedBinding = new("Tsnet.Runtime", "", "Js", "GetUndefined");
     static readonly MlirExternalBinding BoxStringBinding = new("Tsnet.Runtime", "", "Js", "MlirBoxString");
     static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
-    enum Kind { Double, Boolean, Int32, Int64, Index, Array, ByteReadBuffer, String, Value, Number, OptionalBoolean, OptionalString, CollectionBlock, CollectionView, Void }
-    readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double)
+    enum Kind { Double, Boolean, Int32, Int64, Index, Array, ByteReadBuffer, String, Value, Number, OptionalBoolean, OptionalString,
+        CollectionBlock, CollectionView, ClrRecord, ClrRecordList, Void }
+    readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, string? Layout = null)
     {
         public int IlType => Kind switch
         {
@@ -51,6 +52,9 @@ internal static partial class MlirAssemblyEmitter
         "optional_string" => new(Kind.OptionalString),
         "collection_block" => new(Kind.CollectionBlock),
         "collection_view" => new(Kind.CollectionView),
+        "clr_record" or "clr_record_list" => new(t.Kind == "clr_record" ? Kind.ClrRecord : Kind.ClrRecordList,
+            Layout: ClrRecordStorage.Layout(t.Fields.Select(field =>
+                (Text(field.NameHex), Type(field.Type).Kind)))),
         "index" => new(Kind.Index),
         "integer" when t.Signedness == "signless" && t.Width == 1 => new(Kind.Boolean),
         "integer" when t.Signedness == "signless" && t.Width == 32 => new(Kind.Int32),
@@ -95,6 +99,10 @@ internal static partial class MlirAssemblyEmitter
         if (!module.Attributes.IsEmpty) throw Unsupported("Module attributes/data-layout overrides are unsupported");
         var functions = module.Functions.Select(f => new Function(f)).ToArray();
         var byName = functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
+        if (bindings != null)
+            foreach (var function in functions)
+                if (!function.Source.Blocks.IsEmpty)
+                    function.Source = new ClrStorageLowering(function, byName, bindings).Lower();
         using var plan = new Plan(assemblyName);
         int obj = plan.Ref("System.Runtime", "System", "Object");
         int number = plan.Ref("System.Runtime", "System", "Double");
@@ -102,11 +110,14 @@ internal static partial class MlirAssemblyEmitter
         int text = plan.Ref("System.Runtime", "System", "String");
         int exception = plan.Ref("System.Runtime", "System", "Exception");
         int jsRuntime = plan.Ref("Tsnet.Runtime", "", "Js");
+        var clrRecords = new ClrRecordStorage(plan, obj);
         int collectionBlock = 0, collectionView = 0, numberReference = 0, collectionRead = 0, collectionReadKey = 0, collectionGetBlock = 0;
         int IlType(Storage storage) => storage.Kind switch
         {
             Kind.CollectionBlock => collectionBlock != 0 ? collectionBlock : collectionBlock = plan.Ref("Tsnet.Runtime", "", "CollectionNumberBlock", valueType: true),
             Kind.CollectionView => collectionView != 0 ? collectionView : collectionView = plan.Ref("Tsnet.Runtime", "", "CollectionNumberView", valueType: true),
+            Kind.ClrRecord => clrRecords.Record(storage.Layout!).Type,
+            Kind.ClrRecordList => clrRecords.List(storage.Layout!).Type,
             _ => storage.IlType
         };
         int makeThrown = plan.Method(6, jsRuntime, "MakeThrown", exception, [-5]);
@@ -674,6 +685,9 @@ internal static partial class MlirAssemblyEmitter
                         case "arith.sitofp": case "arith.uitofp":
                             Arity(1, 1); Expect(op.Operands[0], new(Kind.Int32)); Expect(op.Results[0].Id, new(Kind.Double));
                             Load(op.Operands[0]); if (op.Name == "arith.uitofp") Ins(0x76); Ins(0x6c); break;
+                        case "arith.fptosi":
+                            Arity(1, 1); Expect(op.Operands[0], new(Kind.Double)); Expect(op.Results[0].Id, new(Kind.Int32));
+                            Load(op.Operands[0]); Ins(0x69); break;
                         case "arith.index_cast":
                             Arity(1, 1);
                             Expect(op.Operands[0], new(Kind.Int32)); Expect(op.Results[0].Id, new(Kind.Index));
@@ -888,6 +902,43 @@ internal static partial class MlirAssemblyEmitter
                             }
                             break;
                         }
+                        case "tsnet.clr_record_cast":
+                        {
+                            Arity(1, 1);
+                            Load(op.Operands[0]);
+                            if (Result() is { Kind: Kind.ClrRecord, Layout: { } layout })
+                                Ins(0x74, clrRecords.Record(layout).Type);
+                            break;
+                        }
+                        case "tsnet.clr_record_new":
+                            Arity(0, 1);
+                            Ins(0x73, clrRecords.Record(Result().Layout!).Constructor);
+                            break;
+                        case "tsnet.clr_record_read": case "tsnet.clr_record_write":
+                        {
+                            bool write = op.Name == "tsnet.clr_record_write";
+                            Arity(write ? 2 : 1, write ? 0 : 1);
+                            var field = clrRecords.Record(f.Values[op.Operands[0]].Type.Layout!)
+                                .Fields[Text(Take("field").Hex)];
+                            Load(op.Operands[0]);
+                            if (write) Load(op.Operands[1]);
+                            Ins(write ? 0x7d : 0x7b, field.Token);
+                            break;
+                        }
+                        case "tsnet.clr_record_list_new":
+                            Arity(0, 1);
+                            Ins(0x73, clrRecords.List(Result().Layout!).Constructor);
+                            break;
+                        case "tsnet.clr_record_list_append": case "tsnet.clr_record_list_read": case "tsnet.clr_record_list_count":
+                        {
+                            bool count = op.Name == "tsnet.clr_record_list_count";
+                            bool append = op.Name == "tsnet.clr_record_list_append";
+                            Arity(count ? 1 : 2, append ? 0 : 1);
+                            var list = clrRecords.List(f.Values[op.Operands[0]].Type.Layout!);
+                            foreach (int operand in op.Operands) Load(operand);
+                            Ins(0x6f, count ? list.Count : append ? list.Add : list.Read);
+                            break;
+                        }
                         case "tsnet.make_number0_function":
                         {
                             Arity(1, 1); Expect(op.Operands[0], new(Kind.Value)); Expect(op.Results[0].Id, new(Kind.Value));
@@ -1072,6 +1123,10 @@ internal static partial class MlirAssemblyEmitter
         int Command(int code) { int id = next++; writer.Write(code); writer.Write(id); return id; }
         public int Ref(string assembly, string ns, string name, bool valueType = false) { int id = Command(valueType ? 16 : 1); Text(assembly); Text(ns); Text(name); return id; }
         public int ByReference(int type) { int id = Command(17); writer.Write(type); return id; }
+        public int GenericType(int generic, int argument)
+        {
+            int id = Command(21); writer.Write(generic); writer.Write(argument); return id;
+        }
         public int DefineType(string name, int parent, int flags = 0x181) { int id = Command(2); writer.Write(flags); Text(name); writer.Write(parent); return id; }
         public int Field(int owner, int type, string name, int flags = 0x11)
         {

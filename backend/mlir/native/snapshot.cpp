@@ -1,5 +1,6 @@
 #include "snapshot.h"
 #include "tsnet_dialect.h"
+#include "clr_records.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Interfaces/ControlFlowInterfaces.h"
@@ -43,6 +44,14 @@ bool sourceLocation(mlir::Location loc, std::optional<mlir::FileLineColLoc> &poi
 template<class T> std::string display(T value) {
     std::string text; llvm::raw_string_ostream out(text); value.print(out); return text;
 }
+Object type(mlir::Type t);
+Object clrRecordType(mlir::DictionaryAttr fields, const char *kind) {
+    Array entries;
+    for (auto field : fields)
+        entries.push_back(Object{{"nameHex", hex(field.getName().strref())},
+            {"type", type(mlir::cast<mlir::TypeAttr>(field.getValue()).getValue())}});
+    return Object{{"kind", kind}, {"fields", std::move(entries)}};
+}
 Object type(mlir::Type t) {
     if (mlir::isa<tsnet::StringType>(t)) return Object{{"kind", "string"}};
     if (mlir::isa<tsnet::ValueType>(t)) return Object{{"kind", "value"}};
@@ -51,6 +60,8 @@ Object type(mlir::Type t) {
     if (mlir::isa<tsnet::OptionalStringType>(t)) return Object{{"kind", "optional_string"}};
     if (mlir::isa<tsnet::CollectionBlockType>(t)) return Object{{"kind", "collection_block"}};
     if (mlir::isa<tsnet::CollectionViewType>(t)) return Object{{"kind", "collection_view"}};
+    if (auto record = mlir::dyn_cast<tsnet::ClrRecordType>(t)) return clrRecordType(record.getFields(), "clr_record");
+    if (auto list = mlir::dyn_cast<tsnet::ClrRecordListType>(t)) return clrRecordType(list.getFields(), "clr_record_list");
     if (t.isF64()) return Object{{"kind", "f64"}};
     if (t.isIndex()) return Object{{"kind", "index"}};
     if (auto integer = mlir::dyn_cast<mlir::IntegerType>(t))

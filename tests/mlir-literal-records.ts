@@ -98,3 +98,49 @@ console.log(readNumber(numeric));
 delete (numeric as { raw?: number }).raw;
 Object.setPrototypeOf(numeric, { raw: 27 });
 console.log(readNumber(numeric), readNumber(Object.freeze({ raw: 6 })));
+
+function localRecordArray(input: number): number {
+    const entries: { value: number }[] = [{ value: input + 1 }, { value: input + 2 }];
+    return entries[1].value;
+}
+console.log(localRecordArray(8));
+
+function recordAt(index: number): { value: number } | undefined {
+    const entries: { value: number }[] = [{ value: 1 }];
+    return entries[index];
+}
+console.log(recordAt(0)?.value, recordAt(1) === undefined, recordAt(0.5) === undefined);
+
+const aliasEntry = { value: 1 };
+const aliasEntries = [aliasEntry, aliasEntry];
+aliasEntries[0].value = 9;
+console.log(aliasEntries[0] === aliasEntries[1], aliasEntry.value);
+
+function scanRecords(offset: number, visits: number): number {
+    const entries: { value: number }[] = [{ value: offset }, { value: offset + 3 }];
+    let total: number = 0;
+    for (let visit = 0; visit < visits; visit++) {
+        for (let index = 0; index < entries.length; index++) {
+            total += entries[index].value;
+        }
+    }
+    return total;
+}
+console.log(scanRecords(4, 3), scanRecords(4, 0));
+
+function scanOffset(): number {
+    const entries: { value: number }[] = [{ value: 4 }, { value: 7 }];
+    let total: number = 0;
+    for (let index = 0; index < entries.length; index++)
+        total += entries[index + 1].value;
+    return total;
+}
+try { scanOffset(); } catch (error) { console.log(error instanceof TypeError); }
+
+function scanDescending(): number {
+    const entries: { value: number }[] = [{ value: 3 }, { value: 7 }];
+    let total: number = 0;
+    for (let index = 1; index >= 0; index--) total = total * 10 + entries[index].value;
+    return total;
+}
+console.log(scanDescending());

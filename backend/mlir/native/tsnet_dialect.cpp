@@ -1,4 +1,5 @@
 #include "tsnet_dialect.h"
+#include "clr_records.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/DialectImplementation.h"
 #include "mlir/IR/MLIRContext.h"
@@ -16,7 +17,9 @@ struct Inliner : mlir::DialectInlinerInterface {
     bool isLegalToInline(mlir::Operation *op, mlir::Region *, bool, mlir::IRMapping &) const override {
         return mlir::isa<MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
             NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
-            BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>(op);
+            BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp,
+            ClrRecordCastOp, ClrRecordNewOp, ClrRecordReadOp, ClrRecordWriteOp, ClrRecordListNewOp,
+            ClrRecordListAppendOp, ClrRecordListReadOp, ClrRecordListCountOp>(op);
     }
 };
 }
@@ -25,6 +28,9 @@ Dialect::Dialect(mlir::MLIRContext *context)
     // Promotion creates ub.poison even when the input has no UB operations.
     context->getOrLoadDialect<mlir::ub::UBDialect>();
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType, CollectionViewType>();
+    addTypes<ClrRecordType, ClrRecordListType>();
+    addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordReadOp, ClrRecordWriteOp, ClrRecordListNewOp,
+        ClrRecordListAppendOp, ClrRecordListReadOp, ClrRecordListCountOp>();
     addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
         NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
         BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp>();
@@ -210,6 +216,23 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     if (tag == "optional_string") return OptionalStringType::get(getContext());
     if (tag == "collection_block") return CollectionBlockType::get(getContext());
     if (tag == "collection_view") return CollectionViewType::get(getContext());
+    if (tag == "clr_record" || tag == "clr_record_list") {
+        mlir::DictionaryAttr fields;
+        if (mlir::failed(parser.parseLess()) || mlir::failed(parser.parseAttribute(fields)) ||
+            mlir::failed(parser.parseGreater())) return {};
+        if (fields.empty() || !llvm::all_of(fields, [](mlir::NamedAttribute field) {
+            auto type = mlir::dyn_cast<mlir::TypeAttr>(field.getValue());
+            if (!type || field.getName().strref().empty() || field.getName().strref().contains('\0')) return false;
+            auto value = type.getValue();
+            return value.isF64() || value.isSignlessInteger(1) ||
+                mlir::isa<NumberType, StringType, OptionalBooleanType, OptionalStringType>(value);
+        })) {
+            parser.emitError(parser.getNameLoc(), "CLR record requires named scalar fields");
+            return {};
+        }
+        if (tag == "clr_record") return ClrRecordType::get(getContext(), fields);
+        return ClrRecordListType::get(getContext(), fields);
+    }
     parser.emitError(parser.getNameLoc(), "unknown tsnet type: ") << tag;
     return {};
 }
@@ -220,7 +243,71 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
     if (mlir::isa<OptionalStringType>(type)) { printer << "optional_string"; return; }
     if (mlir::isa<CollectionBlockType>(type)) { printer << "collection_block"; return; }
     if (mlir::isa<CollectionViewType>(type)) { printer << "collection_view"; return; }
+    if (auto record = mlir::dyn_cast<ClrRecordType>(type)) {
+        printer << "clr_record<" << record.getFields() << '>'; return;
+    }
+    if (auto list = mlir::dyn_cast<ClrRecordListType>(type)) {
+        printer << "clr_record_list<" << list.getFields() << '>'; return;
+    }
     assert(mlir::isa<StringType>(type)); printer << "string";
+}
+
+namespace {
+mlir::Type clrFieldType(mlir::Operation *operation) {
+    auto record = mlir::dyn_cast<ClrRecordType>(operation->getOperand(0).getType());
+    auto name = operation->getAttrOfType<mlir::StringAttr>("field");
+    if (!record || !name || operation->getAttrs().size() != 1) return {};
+    auto field = record.getFields().getAs<mlir::TypeAttr>(name.getValue());
+    return field ? field.getValue() : mlir::Type{};
+}
+}
+mlir::LogicalResult ClrRecordCastOp::verify() {
+    auto *op = getOperation();
+    auto from = op->getOperand(0).getType(), to = op->getResult(0).getType();
+    if (!op->getAttrs().empty() ||
+        !(mlir::isa<ValueType>(from) && mlir::isa<ClrRecordType>(to)) &&
+        !(mlir::isa<ClrRecordType>(from) && mlir::isa<ValueType>(to)))
+        return emitOpError("requires a CLR record and a value");
+    return mlir::success();
+}
+mlir::LogicalResult ClrRecordNewOp::verify() {
+    if (!getOperation()->getAttrs().empty() || !mlir::isa<ClrRecordType>(getOperation()->getResult(0).getType()))
+        return emitOpError("requires a CLR record result");
+    return mlir::success();
+}
+mlir::LogicalResult ClrRecordReadOp::verify() {
+    if (clrFieldType(getOperation()) != getOperation()->getResult(0).getType())
+        return emitOpError("result type must match a field of the CLR record");
+    return mlir::success();
+}
+mlir::LogicalResult ClrRecordWriteOp::verify() {
+    if (clrFieldType(getOperation()) != getOperation()->getOperand(1).getType())
+        return emitOpError("value type must match a field of the CLR record");
+    return mlir::success();
+}
+mlir::LogicalResult ClrRecordListNewOp::verify() {
+    if (!getOperation()->getAttrs().empty() || !mlir::isa<ClrRecordListType>(getOperation()->getResult(0).getType()))
+        return emitOpError("requires a CLR record list result");
+    return mlir::success();
+}
+mlir::LogicalResult ClrRecordListAppendOp::verify() {
+    auto list = mlir::dyn_cast<ClrRecordListType>(getOperation()->getOperand(0).getType());
+    if (!list || getOperation()->getOperand(1).getType() != list.getElementType() || !getOperation()->getAttrs().empty())
+        return emitOpError("value type must match the CLR record list element type");
+    return mlir::success();
+}
+mlir::LogicalResult ClrRecordListReadOp::verify() {
+    auto list = mlir::dyn_cast<ClrRecordListType>(getOperation()->getOperand(0).getType());
+    if (!list || !getOperation()->getOperand(1).getType().isSignlessInteger(32) ||
+        getOperation()->getResult(0).getType() != list.getElementType() || !getOperation()->getAttrs().empty())
+        return emitOpError("requires an i32 index and a matching CLR record result");
+    return mlir::success();
+}
+mlir::LogicalResult ClrRecordListCountOp::verify() {
+    if (!mlir::isa<ClrRecordListType>(getOperation()->getOperand(0).getType()) ||
+        !getOperation()->getResult(0).getType().isSignlessInteger(32) || !getOperation()->getAttrs().empty())
+        return emitOpError("requires a CLR record list and an i32 result");
+    return mlir::success();
 }
 void StringConstantOp::build(mlir::OpBuilder &builder, mlir::OperationState &state, mlir::StringAttr value) {
     state.addTypes(StringType::get(builder.getContext())); state.addAttribute("value", value);

@@ -38,6 +38,7 @@ sealed class AssemblyPlan
     readonly List<ExternalType> references = [];
     readonly HashSet<int> externalValueTypes = [];
     readonly Dictionary<int, int> byReferenceTypes = [];
+    readonly Dictionary<int, (int Generic, int Argument)> constructedTypes = [];
     readonly List<TypeRow> types = [];
     readonly List<MethodRow> members = [];
     readonly List<(int Id, int Method, int Type)> specifications = [];
@@ -94,6 +95,7 @@ sealed class AssemblyPlan
                     references.Add(new(id, Text(reader), Text(reader), Text(reader)));
                     externalValueTypes.Add(id); break;
                 case 17: byReferenceTypes.Add(id, reader.ReadInt32()); break;
+                case 21: constructedTypes.Add(id, (reader.ReadInt32(), reader.ReadInt32())); break;
                 case 2:
                     var type = new TypeRow(id, reader.ReadInt32(), Text(reader), reader.ReadInt32());
                     types.Add(type); typeRows.Add(id, type); break;
@@ -143,6 +145,11 @@ sealed class AssemblyPlan
     EntityHandle Handle(int id) => id == 0 ? default : handles[id];
     void EncodeType(SignatureTypeEncoder encoder, int type)
     {
+        if (constructedTypes.TryGetValue(type, out var instance))
+        {
+            EncodeType(encoder.GenericInstantiation(Handle(instance.Generic), 1, isValueType: false).AddArgument(), instance.Argument);
+            return;
+        }
         switch (type)
         {
             case -2: encoder.Boolean(); break;
@@ -160,6 +167,7 @@ sealed class AssemblyPlan
             case -14: encoder.SZArray().Boolean(); break;
             case -15: encoder.SZArray().String(); break;
             case -16: encoder.Int64(); break;
+            case -17: encoder.GenericTypeParameter(0); break;
             default: encoder.Type(Handle(type), isValueType: externalValueTypes.Contains(type)); break;
         }
     }
@@ -375,6 +383,12 @@ sealed class AssemblyPlan
             handles.Add(type.Id, MetadataTokens.TypeDefinitionHandle(typeIndex++));
             foreach (var field in type.Fields) handles.Add(field.Id, MetadataTokens.FieldDefinitionHandle(fieldIndex++));
             foreach (var method in type.Methods) handles.Add(method.Id, MetadataTokens.MethodDefinitionHandle(methodIndex++));
+        }
+        foreach (int type in constructedTypes.Keys)
+        {
+            var signature = new BlobBuilder();
+            EncodeType(new BlobEncoder(signature).TypeSpecificationSignature(), type);
+            handles.Add(type, metadata.AddTypeSpecification(metadata.GetOrAddBlob(signature)));
         }
         foreach (var member in members) handles.Add(member.Id, metadata.AddMemberReference(Handle(member.Owner), metadata.GetOrAddString(member.Name), Signature(member, true)));
         foreach (var specification in specifications)

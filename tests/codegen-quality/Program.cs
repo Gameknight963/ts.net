@@ -27,6 +27,7 @@ static class Program
                 "argumentcalls" => References.ArgumentCalls,
                 "tokencallbacks" => References.TokenCallbacks,
                 "literalrecords" => References.LiteralRecords,
+                "recordarrayloops" => References.RecordArrayLoops,
                 "typedstores" => References.TypedStores,
                 "numbercalls" => References.NumberCalls,
                 "capturefields" => References.CaptureFields,

@@ -82,7 +82,10 @@ public sealed record MlirType
     public string? NamespaceHex { get; init; }
     public string? DataHex { get; init; }
     public string? DisplayHex { get; init; }
+    public ImmutableArray<MlirRecordField> Fields { get; init; }
 }
+
+public sealed record MlirRecordField(string NameHex, MlirType Type);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]

@@ -36,6 +36,8 @@ public static class ObjectRecords
         Require(numericSource.GetNumberProperty("number") == 3, "Copied property changed its source");
 
         using var session = new MlirSession();
+        CheckPlainRecord(session);
+        CheckTypedRecordList(session);
         foreach (string pipeline in new[] { "builtin.module()", MlirSession.DefaultPipeline }) {
             void CheckModule(string function, bool specialized, Action<Func<int, string, object>> check, bool fake = false)
             {
@@ -92,5 +94,141 @@ public static class ObjectRecords
             CheckModule(Function(), false, create => Require(ReferenceEquals(create(0, "ignored"), marker), "Specialization ignored external binding"), fake: true);
         }
         Console.WriteLine("PASS shared literal object layouts, raw values, mutation fallback and specialization boundaries");
+    }
+
+    static void CheckTypedRecordList(MlirSession session)
+    {
+        const string source = """
+            module {
+              func.func @make(%value: f64) -> !tsnet.clr_record<{value = f64}> {
+                %entry = "tsnet.clr_record_new"() : () -> !tsnet.clr_record<{value = f64}>
+                "tsnet.clr_record_write"(%entry, %value) {field = "value"} : (!tsnet.clr_record<{value = f64}>, f64) -> ()
+                return %entry : !tsnet.clr_record<{value = f64}>
+              }
+              func.func @build(%value: f64) -> !tsnet.clr_record_list<{value = f64}> {
+                %entries = "tsnet.clr_record_list_new"() : () -> !tsnet.clr_record_list<{value = f64}>
+                %entry = func.call @make(%value) : (f64) -> !tsnet.clr_record<{value = f64}>
+                "tsnet.clr_record_list_append"(%entries, %entry) : (!tsnet.clr_record_list<{value = f64}>, !tsnet.clr_record<{value = f64}>) -> ()
+                return %entries : !tsnet.clr_record_list<{value = f64}>
+              }
+              func.func @count(%entries: !tsnet.clr_record_list<{value = f64}>) -> i32 {
+                %count = "tsnet.clr_record_list_count"(%entries) : (!tsnet.clr_record_list<{value = f64}>) -> i32
+                return %count : i32
+              }
+              func.func @read(%entries: !tsnet.clr_record_list<{value = f64}>, %index: i32) -> f64 {
+                %entry = "tsnet.clr_record_list_read"(%entries, %index) : (!tsnet.clr_record_list<{value = f64}>, i32) -> !tsnet.clr_record<{value = f64}>
+                %value = "tsnet.clr_record_read"(%entry) {field = "value"} : (!tsnet.clr_record<{value = f64}>) -> f64
+                return %value : f64
+              }
+            }
+            """;
+        foreach (string pipeline in new[] { "builtin.module()", MlirSession.DefaultPipeline })
+        {
+            var context = new AssemblyLoadContext("TypedRecordList", true);
+            try
+            {
+                var assembly = context.LoadFromStream(new MemoryStream(session.CompileAssembly(source, "TypedRecordList", pipeline: pipeline)));
+                var program = assembly.GetType("Program", true)!;
+                var make = program.GetMethod("make")!;
+                var build = program.GetMethod("build")!;
+                var record = make.ReturnType;
+                var field = record.GetField("value")!;
+                Require(record.BaseType == typeof(object) && field.FieldType == typeof(double) &&
+                    build.ReturnType == typeof(List<>).MakeGenericType(record),
+                    "Record and list signatures lost their CLR types across calls");
+                object entries = build.Invoke(null, [-0d])!;
+                var list = (System.Collections.IList)entries;
+                var read = program.GetMethod("read")!;
+                Require(Equals(program.GetMethod("count")!.Invoke(null, [entries]), 1) &&
+                    BitConverter.DoubleToInt64Bits((double)read.Invoke(null, [entries, 0])!) == long.MinValue,
+                    "Typed list changed a record or signed zero");
+                field.SetValue(list[0], 19d);
+                Require(Equals(read.Invoke(null, [entries, 0]), 19d), "Typed reads lost record identity");
+            }
+            finally { context.Unload(); }
+        }
+        try
+        {
+            session.OptimizeSnapshot(source.Replace("field = \"value\"", "field = \"missing\""));
+            throw new Exception("Accepted an unknown field on a typed record");
+        }
+        catch (MlirException) { }
+    }
+
+    static void CheckPlainRecord(MlirSession session)
+    {
+        const string source = """
+            module {
+              func.func private @layout(i32,!tsnet.string,!tsnet.string,!tsnet.string,!tsnet.string) -> !tsnet.value
+              func.func private @initialize(!tsnet.value,i32,!tsnet.string,!tsnet.value)
+              func.func private @box(f64) -> !tsnet.value
+              func.func private @box_optional(!tsnet.number) -> !tsnet.value
+              func.func private @array() -> !tsnet.value
+              func.func private @append(!tsnet.value,!tsnet.value)
+              func.func private @index(!tsnet.value,!tsnet.number) -> !tsnet.value
+              func.func @read(%number: f64, %optional: !tsnet.number, %second: i1) -> !tsnet.number {
+                %both = arith.constant 2 : i32
+                %zero = arith.constant 0 : i32
+                %one = arith.constant 1 : i32
+                %x = "tsnet.string_constant"() {value = "x"} : () -> !tsnet.string
+                %y = "tsnet.string_constant"() {value = "y"} : () -> !tsnet.string
+                %empty = "tsnet.string_constant"() {value = ""} : () -> !tsnet.string
+                %record = func.call @layout(%both,%x,%y,%empty,%empty) : (i32,!tsnet.string,!tsnet.string,!tsnet.string,!tsnet.string) -> !tsnet.value
+                %a = func.call @box(%number) : (f64) -> !tsnet.value
+                %b = func.call @box_optional(%optional) : (!tsnet.number) -> !tsnet.value
+                func.call @initialize(%record,%zero,%x,%a) : (!tsnet.value,i32,!tsnet.string,!tsnet.value) -> ()
+                func.call @initialize(%record,%one,%y,%b) : (!tsnet.value,i32,!tsnet.string,!tsnet.value) -> ()
+                %first = "tsnet.record_number_read"(%record,%x) : (!tsnet.value,!tsnet.string) -> !tsnet.number
+                %last = "tsnet.record_number_read"(%record,%y) : (!tsnet.value,!tsnet.string) -> !tsnet.number
+                %result = arith.select %second, %last, %first : !tsnet.number
+                return %result : !tsnet.number
+              }
+              func.func @list(%number: f64) -> !tsnet.number {
+                %one = arith.constant 1 : i32
+                %zero = arith.constant 0 : i32
+                %negative_zero = arith.constant -0.0 : f64
+                %present = arith.constant true
+                %x = "tsnet.string_constant"() {value = "x"} : () -> !tsnet.string
+                %empty = "tsnet.string_constant"() {value = ""} : () -> !tsnet.string
+                %entries = func.call @array() : () -> !tsnet.value
+                %record = func.call @layout(%one,%x,%empty,%empty,%empty) : (i32,!tsnet.string,!tsnet.string,!tsnet.string,!tsnet.string) -> !tsnet.value
+                %boxed = func.call @box(%number) : (f64) -> !tsnet.value
+                func.call @initialize(%record,%zero,%x,%boxed) : (!tsnet.value,i32,!tsnet.string,!tsnet.value) -> ()
+                func.call @append(%entries,%record) : (!tsnet.value,!tsnet.value) -> ()
+                %key = "tsnet.number_pack"(%negative_zero,%present) : (f64,i1) -> !tsnet.number
+                %entry = func.call @index(%entries,%key) : (!tsnet.value,!tsnet.number) -> !tsnet.value
+                %result = "tsnet.record_number_read"(%entry,%x) : (!tsnet.value,!tsnet.string) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+            }
+            """;
+        var bindings = new Dictionary<string, MlirExternalBinding> {
+            ["layout"] = new("Tsnet.Runtime", "", "Js", "MlirObjectFields"),
+            ["initialize"] = new("Tsnet.Runtime", "", "Js", "MlirInitializeObjectField"),
+            ["box"] = new("Tsnet.Runtime", "", "Js", "MlirBoxNumber"),
+            ["box_optional"] = new("Tsnet.Runtime", "", "Js", "BoxNumber"),
+            ["array"] = new("Tsnet.Runtime", "", "Js", "MlirArray"),
+            ["append"] = new("Tsnet.Runtime", "", "Js", "ArrayAppend"),
+            ["index"] = new("Tsnet.Runtime", "", "Js", "IndexGetNumberKey")
+        };
+        var context = new AssemblyLoadContext("PlainRecords", true);
+        try
+        {
+            var assembly = context.LoadFromStream(new MemoryStream(session.CompileAssembly(source, "PlainRecords", bindings)));
+            var record = assembly.GetTypes().Single(type => type.Name.StartsWith("__record", StringComparison.Ordinal) &&
+                type.GetField("y") != null);
+            Require(record.BaseType == typeof(object) && record.GetField("x")?.FieldType == typeof(double) &&
+                record.GetField("y")?.FieldType == typeof(double?), "Confined numeric record did not use plain CLR fields");
+            var read = assembly.GetType("Program", true)!.GetMethod("read")!.CreateDelegate<Func<double, double?, bool, double?>>();
+            Require(BitConverter.DoubleToInt64Bits(read(-0d, 23, false)!.Value) == long.MinValue &&
+                read(3, null, true) == null && double.IsNaN(read(3, double.NaN, true)!.Value),
+                "Plain CLR record changed a numeric or missing value");
+            var list = assembly.GetType("Program", true)!.GetMethod("list")!;
+            var storage = list.GetMethodBody()!.LocalVariables.Select(local => local.LocalType)
+                .Single(type => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>));
+            Require(storage.GetGenericArguments()[0].GetField("x")?.FieldType == typeof(double) &&
+                Equals(list.Invoke(null, [23d]), 23d), "A contained array literal lost its typed storage or signed-zero index");
+        }
+        finally { context.Unload(); }
     }
 }

@@ -71,6 +71,19 @@ static class References
         return total;
     }
     sealed class ArgumentItem { internal double Value = 7; }
+    sealed class LoopEntry(double value) { internal double Value = value; }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double RecordArrayLoops()
+    {
+        var entries = new List<LoopEntry> {
+            new(2), new(3), new(4), new(5), new(6), new(7), new(8), new(9)
+        };
+        double total = 0;
+        for (int pass = 0; pass < 25000; pass++)
+            for (int index = 0; index < entries.Count; index++)
+                total += entries[index].Value;
+        return total;
+    }
     static readonly ArgumentItem argumentItem = new();
     static readonly Func<ArgumentItem, double, double> argumentCallback = static (item, value) => item.Value + value;
     [MethodImpl(MethodImplOptions.NoInlining)]
