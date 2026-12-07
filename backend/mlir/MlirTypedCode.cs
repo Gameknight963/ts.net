@@ -53,7 +53,7 @@ internal static partial class MlirAssemblyEmitter
             "tsnet.boolean_pack" or "tsnet.boolean_payload" or "tsnet.boolean_defined" or
             "tsnet.clr_record_new" or "tsnet.clr_record_read" or "tsnet.clr_record_write" or
             "tsnet.clr_list_new" or "tsnet.clr_list_append" or "tsnet.clr_list_read" or
-            "tsnet.clr_list_count" or "tsnet.clr_number_delegate" or "tsnet.clr_number_delegate_call" or
+            "tsnet.clr_list_count" or "tsnet.clr_number_delegate" or "tsnet.clr_number_delegate_call" or "tsnet.clr_number_resolve" or
             "tsnet.static_reset" or "tsnet.static_mark" or "tsnet.static_check" or
             "tsnet.static_initialize" or "tsnet.static_read" or "tsnet.static_write";
 
@@ -70,7 +70,8 @@ internal static partial class MlirAssemblyEmitter
             return;
         }
         if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint32_array" or "numeric_array" or
-            "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" ||
+            "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" or
+            "clr_number_resolver" or "clr_number_executor" ||
             type.Kind == "opaque" && Text(type.NamespaceHex) == "poc" && Text(type.DataHex) == "string")
             return;
         throw Disabled(function, source, $"storage type '{type.Kind}'");
@@ -97,6 +98,7 @@ internal static partial class MlirAssemblyEmitter
             return binding.Method switch
             {
                 "ResolveNumber" => Signature(Kind.ClrNumberPromise, Kind.Number),
+                "CreateNumber" => Signature(Kind.ClrNumberPromise, Kind.ClrNumberExecutor),
                 "ThenNumber" => Signature(Kind.ClrNumberPromise, Kind.ClrNumberPromise, Kind.ClrNumberUnaryDelegate),
                 _ => false
             };

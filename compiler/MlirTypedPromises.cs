@@ -16,9 +16,14 @@ internal sealed partial class MlirCapturePlan
         var sites = ids.Where(id => N(id).kind == NodeKind.Call && N(id).left != 0 &&
             N(N(id).left) is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0 } member &&
             (is_text(member.name, "then", c) || is_text(member.name, "resolve", c))).ToArray();
-        if (sites.Length == 0) return;
+        var constructors = ids.Where(id => N(id).kind == NodeKind.Construct && N(id).left != 0 &&
+            N(N(id).left) is { kind: NodeKind.BuiltinNamespace } target &&
+            is_text(get_token(target.token, c).text, "Promise", c)).ToArray();
+        if (sites.Length == 0 && constructors.Length == 0) return;
         var functions = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        if (constructors.Length != 0) PlanPromiseExecutors(c, constructors, functions, names);
+        if (sites.Length == 0) return;
         var locals = Declarations.Values.GroupBy(binding => binding.Storage.symbol)
             .Where(group => group.Count() == 1).Select(group => group.Single())
             .Where(binding => !binding.IsParameter && !binding.IsVar && binding.Source.kind == NodeKind.Variable &&
@@ -40,7 +45,7 @@ internal sealed partial class MlirCapturePlan
                 get_type(parameter.type, c).kind == TypeKind.Number;
         }
 
-        bool NumericPromise(int id) => NumberPromiseResolves.Contains(id) || NumberPromiseThens.Contains(id) ||
+        bool NumericPromise(int id) => NumberPromiseConstructors.Contains(id) || NumberPromiseResolves.Contains(id) || NumberPromiseThens.Contains(id) ||
             N(id).kind == NodeKind.Name && NumberPromiseBindings.Contains(N(id).symbol);
         bool changed;
         do

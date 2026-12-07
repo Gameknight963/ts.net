@@ -4,7 +4,7 @@ namespace Tsnet.Mlir;
 
 internal static partial class MlirAssemblyEmitter
 {
-    sealed class ClrRecordStorage(Plan plan, int objectType)
+    sealed class ClrRecordStorage(Plan plan, int objectType, Func<Kind, int> fieldType)
     {
         internal sealed record RecordType(int Type, int Constructor, Dictionary<string, (int Token, Kind Kind)> Fields);
         internal sealed record ListType(int Type, int Constructor, int Add, int Read, int Count);
@@ -34,7 +34,7 @@ internal static partial class MlirAssemblyEmitter
                 int separator = field.IndexOf(':');
                 string name = Text(field[..separator]);
                 var kind = (Kind)int.Parse(field.AsSpan(separator + 1), CultureInfo.InvariantCulture);
-                int token = plan.Field(type, new Storage(kind).IlType, name, flags: 0x06);
+                int token = plan.Field(type, fieldType(kind), name, flags: 0x06);
                 fields.Add(name, (token, kind));
             }
             var record = new RecordType(type, constructor, fields);

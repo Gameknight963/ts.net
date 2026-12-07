@@ -72,7 +72,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             var node = get_node(id, compiler);
             if (node.kind == NodeKind.FunctionValue && !captures.PlainClasses.Methods.Contains(node.symbol) &&
                 !captures.PlainClasses.ErasedFunctions.Contains(node.symbol) && !captures.TypedClosures.ContainsKey(node.symbol) &&
-                !captures.NumberPromiseHandlers.Contains(node.symbol)) adapters.Add(node.symbol);
+                !captures.NumberPromiseHandlers.Contains(node.symbol) && !captures.NumberPromiseExecutors.ContainsKey(node.symbol)) adapters.Add(node.symbol);
         }
         for (int id = compiler.functions; id != 0; id = get_node(id, compiler).next)
         {
@@ -111,10 +111,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
         }
         module.AppendLine("module {");
-        if (captures.NumberPromiseResolves.Count != 0)
+        if (captures.NumberPromiseResolves.Count != 0 || captures.NumberPromiseConstructors.Count != 0)
         {
             module.AppendLine($"  func.func private @__tsnet_typed_promise_resolve(!tsnet.number) -> {NumberPromiseType}");
             module.AppendLine($"  func.func private @__tsnet_typed_promise_then({NumberPromiseType}, {NumberUnaryDelegateType}) -> {NumberPromiseType}");
+            module.AppendLine($"  func.func private @__tsnet_typed_promise_create({NumberExecutorType}) -> {NumberPromiseType}");
         }
         module.AppendLine("  func.func private @__tsnet_log(%value: f64)");
         module.AppendLine("  func.func private @__tsnet_log_boolean(%value: i1)");
@@ -402,6 +403,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.TypedArrayBindings.TryGetValue(node.symbol, out var arrayType)) return arrayType;
         if (captures.ClosureLists.Contains(node.symbol)) return NumberDelegateListType;
         if (captures.NumberPromiseBindings.Contains(node.symbol)) return NumberPromiseType;
+        if (captures.NumberResolverBindings.Contains(node.symbol)) return NumberResolverRecordType;
+        if (captures.NumberResolverParameters.Contains(node.symbol)) return NumberResolverType;
         if (captures.PlainClasses.Receivers.TryGetValue(node.symbol, out var fields)) return PlainClassType(fields);
         if (captures.PlainClasses.LocalInstances.TryGetValue(node.symbol, out fields)) return PlainClassType(fields);
         if (captures.PlainClasses.Lists.TryGetValue(node.symbol, out fields)) return PlainClassType(fields, list: true);
@@ -476,6 +479,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             ["__tsnet_typed_promise_resolve"] = new("Tsnet.Runtime", "", "TypedPromiseRuntime", "ResolveNumber"),
             ["__tsnet_typed_promise_then"] = new("Tsnet.Runtime", "", "TypedPromiseRuntime", "ThenNumber"),
+            ["__tsnet_typed_promise_create"] = new("Tsnet.Runtime", "", "TypedPromiseRuntime", "CreateNumber"),
             ["__tsnet_log"] = new("Tsnet.Runtime", "", "Js", noDynamic ? "MlirWriteNumber" : "ConsoleLogNumber"),
             ["__tsnet_log_boolean"] = new("Tsnet.Runtime", "", "Js", noDynamic ? "MlirWriteBoolean" : "ConsoleLogBoolean"),
             ["__tsnet_log_string"] = new("Tsnet.Runtime", "", "Js", noDynamic ? "MlirWriteString" : "ConsoleLogString"),
@@ -1870,10 +1874,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (p.right != 0) CollectPattern(p.right);
                 }
                 Collect(f.left);
-                owner.module.Append(owner.captures.PlainClasses.Methods.Contains(f.symbol) ? "  func.func private @" : "  func.func @")
+                owner.module.Append(IsPromiseExecutor || owner.captures.PlainClasses.Methods.Contains(f.symbol) ? "  func.func private @" : "  func.func @")
                     .Append(owner.FunctionName(f)).Append('(')
-                    .Append(string.Join(", ", (owner.captures.Enabled ? new[] { "%parent_environment: !tsnet.value" } : []).Concat(owner.Parameters(f).Select(p => $"%a{p.symbol}: {owner.ParameterType(p)}"))))
-                    .Append(") -> ").Append(owner.AbiType(f)).AppendLine(" {");
+                    .Append(string.Join(", ", ExecutorCaptureParameters().Concat(owner.captures.Enabled ? ["%parent_environment: !tsnet.value"] : [])
+                        .Concat(owner.Parameters(f).Select(p => $"%a{p.symbol}: {owner.ParameterType(p)}"))))
+                    .Append(')');
+                if (!IsPromiseExecutor) owner.module.Append(" -> ").Append(owner.AbiType(f));
+                owner.module.AppendLine(" {");
             }
             else
             {
@@ -1943,6 +1950,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     }
                 }
                 Statement(fn.left);
+                if (IsPromiseExecutor)
+                {
+                    if (!terminated) Jump(returnLabel);
+                    Mark(returnLabel);
+                    Line("return");
+                    owner.module.AppendLine("  }");
+                    return;
+                }
                 if (!terminated)
                 {
                     EmitReturn(Undefined(), fn);
@@ -2551,6 +2566,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return RuntimeMethodCall(BuiltinReference(n), n.children, n);
                 case NodeKind.Construct:
                 {
+                    if (owner.captures.NumberPromiseConstructors.Contains(id)) return NewTypedPromise(n);
                     if (owner.captures.PlainClasses.Constructions.TryGetValue(id, out var constructionPlan))
                         return ConstructPlainClass(n, constructionPlan);
                     if (owner.captures.NumericArrayConstructions.Contains(id)) return NumericArrayConstructor(n);
@@ -2633,6 +2649,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var target = N(n.left);
                     if (target.kind is NodeKind.Property or NodeKind.Index) return PropertyWrite(n);
                     if (target.kind != NodeKind.Name) throw Error(n, "Unsupported assignment target");
+                    if (IsPromiseExecutor && owner.captures.NumberPromiseExecutors[function.Value.symbol] == target.symbol)
+                        return AssignPromiseResolver(n);
                     Ready(target);
                     if (Binding(target.symbol).constant && !parameterSymbols.Contains(target.symbol)) throw Error(n, "Cannot write a constant binding");
                     string op = owner.Op(n);
@@ -2667,6 +2685,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.NumberResolverCalls.Contains(id)) return CallPromiseResolver(n);
                     if (owner.captures.NumberPromiseResolves.Contains(id))
                         return Call("__tsnet_typed_promise_resolve", NumberPromiseType, Pack(Convert(Expression(n.children), "f64", n)));
                     if (owner.captures.NumberPromiseThens.Contains(id)) return ThenTypedPromise(n);
@@ -2952,7 +2971,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var initializer = N(n.left);
                     var type = get_type(n.type, C);
                     Value value;
-                    if (initializer.kind == NodeKind.Array && !owner.captures.NumericArrayLiterals.Contains(n.left) &&
+                    if (owner.captures.NumberResolverBindings.Contains(n.symbol)) value = DeclarePromiseResolver();
+                    else if (initializer.kind == NodeKind.Array && !owner.captures.NumericArrayLiterals.Contains(n.left) &&
                         type.kind == TypeKind.Array && type.element != 0 && get_type(type.element, C).kind == TypeKind.Number) {
                         using var initializerSource = AtSource(initializer);
                         value = ArgumentArray(initializer.children, type.element);
@@ -3003,6 +3023,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Return:
                     if (function == null) throw Error(n, "Return outside a function");
+                    if (IsPromiseExecutor)
+                    {
+                        if (protectedScope != null) throw Error(n, "Returning from this executor's protected region requires dynamic code");
+                        if (n.left != 0) Expression(n.left);
+                        Jump(returnLabel);
+                        break;
+                    }
                     EmitReturn(n.left == 0 ? Undefined() : Expression(n.left), function.Value); break;
                 case NodeKind.Throw:
                 {

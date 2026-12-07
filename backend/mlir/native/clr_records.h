@@ -51,6 +51,19 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberPromiseType)
     static constexpr llvm::StringLiteral name = "tsnet.clr_number_promise";
 };
+class ClrNumberResolverType : public mlir::Type::TypeBase<ClrNumberResolverType, mlir::Type, mlir::TypeStorage,
+    mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberResolverType)
+    static constexpr llvm::StringLiteral name = "tsnet.clr_number_resolver";
+};
+class ClrNumberExecutorType : public mlir::Type::TypeBase<ClrNumberExecutorType, mlir::Type, mlir::TypeStorage> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberExecutorType)
+    static constexpr llvm::StringLiteral name = "tsnet.clr_number_executor";
+};
 class ClrNumberDelegateListType : public mlir::Type::TypeBase<ClrNumberDelegateListType, mlir::Type,
     mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
 public:
@@ -75,6 +88,14 @@ public:
     using Op::Op;
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberDelegateCallOp)
     static llvm::StringRef getOperationName() { return "tsnet.clr_number_delegate_call"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
+class ClrNumberResolveOp : public RecordOp<ClrNumberResolveOp, mlir::OpTrait::NOperands<2>::Impl, mlir::OpTrait::ZeroResults> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberResolveOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_number_resolve"; }
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
 };

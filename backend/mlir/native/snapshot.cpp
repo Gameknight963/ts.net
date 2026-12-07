@@ -66,6 +66,8 @@ Object type(mlir::Type t) {
     if (mlir::isa<tsnet::ClrNumberDelegateListType>(t)) return Object{{"kind", "clr_number_delegate_list"}};
     if (mlir::isa<tsnet::ClrNumberUnaryDelegateType>(t)) return Object{{"kind", "clr_number_unary_delegate"}};
     if (mlir::isa<tsnet::ClrNumberPromiseType>(t)) return Object{{"kind", "clr_number_promise"}};
+    if (mlir::isa<tsnet::ClrNumberResolverType>(t)) return Object{{"kind", "clr_number_resolver"}};
+    if (mlir::isa<tsnet::ClrNumberExecutorType>(t)) return Object{{"kind", "clr_number_executor"}};
     if (auto record = mlir::dyn_cast<tsnet::ClrRecordType>(t)) return clrRecordType(record.getFields(), "clr_record");
     if (auto list = mlir::dyn_cast<tsnet::ClrRecordListType>(t)) return clrRecordType(list.getFields(), "clr_record_list");
     if (t.isF64()) return Object{{"kind", "f64"}};

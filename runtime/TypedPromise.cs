@@ -13,6 +13,14 @@ public sealed class TypedPromise<T>
 
     internal static TypedPromise<T> Resolve(T value) => new() { settled = true, value = value };
 
+    internal static TypedPromise<T> Create(Action<Action<T>> executor)
+    {
+        var promise = new TypedPromise<T>();
+        try { executor(promise.Fulfill); }
+        catch (Exception failure) { promise.Reject(failure); }
+        return promise;
+    }
+
     internal TypedPromise<TResult> Then<TResult>(Func<T, TResult> continuation)
     {
         var next = new TypedPromise<TResult>();
@@ -82,6 +90,7 @@ public static class TypedPromiseRuntime
     static Jobs Current => jobs ??= new();
 
     public static TypedPromise<double?> ResolveNumber(double? value) => TypedPromise<double?>.Resolve(value);
+    public static TypedPromise<double?> CreateNumber(Action<Action<double?>> executor) => TypedPromise<double?>.Create(executor);
 
     public static TypedPromise<double?> ThenNumber(TypedPromise<double?> promise, Func<double?, double?> continuation) =>
         promise.Then(continuation);
