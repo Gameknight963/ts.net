@@ -118,6 +118,7 @@ internal static partial class MlirAssemblyEmitter
                 function.Inputs.SequenceEqual([new Storage(Kind.Array, Element: Kind.Double)]),
             "Remainder" or "Power" => Signature(Kind.Double, Kind.Double, Kind.Double),
             "MlirRequireString" => Signature(Kind.String, Kind.String, Kind.Boolean),
+            "MlirStringDispatchLength" => Signature(Kind.Int32, Kind.String),
             "CheckInitialized" => Signature(Kind.Void, Kind.Boolean),
             "MlirNumberText" => Signature(Kind.String, Kind.Double),
             "MlirConsoleNumberText" => Signature(Kind.String, Kind.Double),

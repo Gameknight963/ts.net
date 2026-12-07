@@ -56,7 +56,11 @@ sealed class AssemblyPlan
     {
         int length = reader.ReadInt32();
         if (length < 0 || length > reader.BaseStream.Length - reader.BaseStream.Position) throw new InvalidDataException("Invalid string length");
-        byte[] bytes = reader.ReadBytes(length);
+        return DecodeText(reader.ReadBytes(length));
+    }
+
+    internal static string DecodeText(byte[] bytes)
+    {
         // The frontend uses WTF-8 so JavaScript's lone UTF-16 surrogates survive
         // the native boundary. Decode those triples, validating all other UTF-8.
         StringBuilder? result = null;

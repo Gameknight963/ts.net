@@ -146,6 +146,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_box_optional_boolean(%value: !tsnet.optional_boolean) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_box_optional_string(%value: !tsnet.optional_string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_require_string(%payload: !tsnet.string, %defined: i1) -> !tsnet.string");
+        module.AppendLine("  func.func private @__tsnet_string_dispatch_length(!tsnet.string) -> i32");
         module.AppendLine("  func.func private @__tsnet_array() -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_numeric_array_literal() -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_append_literal_number(!tsnet.value, f64)");
@@ -517,6 +518,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_box_optional_boolean"] = new("Tsnet.Runtime", "", "Js", "BoxBoolean"),
             ["__tsnet_box_optional_string"] = new("Tsnet.Runtime", "", "Js", "MlirBoxOptionalString"),
             ["__tsnet_require_string"] = new("Tsnet.Runtime", "", "Js", "MlirRequireString"),
+            ["__tsnet_string_dispatch_length"] = new("Tsnet.Runtime", "", "Js", "MlirStringDispatchLength"),
             ["__tsnet_array"] = new("Tsnet.Runtime", "", "Js", "MlirArray"),
             ["__tsnet_numeric_array_literal"] = new("Tsnet.Runtime", "", "Js", "MlirNumericArrayLiteral"),
             ["__tsnet_append_literal_number"] = new("Tsnet.Runtime", "", "Js", "MlirAppendLiteralNumber"),
@@ -3166,19 +3168,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var labels = clauses.Select(_ => Label()).ToArray();
                     string done = Label(); int defaultIndex = -1;
                     loops.Add(id, (done, null));
+                    var cases = new List<int>(clauses.Count);
                     for (int i = 0; i < clauses.Count; i++)
-                    {
-                        var clause = clauses[i];
-                        if (clause.left == 0)
-                        {
-                            if (defaultIndex >= 0) throw Error(clause, "Repeated default clause");
-                            defaultIndex = i; continue;
-                        }
-                        var equal = StrictEqual(discriminant, Expression(clause.left), clause);
-                        string next = Label();
-                        Line($"cf.cond_br {equal.Name}, ^{labels[i]}, ^{next}"); Mark(next);
-                    }
-                    Jump(defaultIndex >= 0 ? labels[defaultIndex] : done);
+                        if (clauses[i].left != 0) cases.Add(i);
+                        else if (defaultIndex >= 0) throw Error(clauses[i], "Repeated default clause");
+                        else defaultIndex = i;
+                    string unmatched = defaultIndex >= 0 ? labels[defaultIndex] : done;
+                    if (!TryEmitStringSwitch(discriminant, clauses, labels, cases, unmatched))
+                        EmitSwitchComparisons(discriminant, clauses, labels, cases, unmatched);
                     bool fallsOut = clauses.Count == 0;
                     for (int i = 0; i < clauses.Count; i++)
                     {

@@ -34,4 +34,7 @@ public static partial class Js
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static string MlirRequireString(string payload, bool defined) => defined ? payload :
         throw new InvalidOperationException("Cannot read property of undefined");
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MlirStringDispatchLength(string value) => value?.Length ?? -1;
 }

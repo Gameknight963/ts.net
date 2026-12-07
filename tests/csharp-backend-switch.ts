@@ -11,6 +11,32 @@ function dispatch(key: string): number {
 console.log(dispatch('a'),effects);effects='';
 console.log(dispatch('b'),effects);effects='';
 console.log(dispatch('z'),effects);
+
+function literalDispatch(input: string, present: boolean = true): number {
+    let key: string = input;
+    if (!present) key = undefined!;
+    let result: number = 0;
+    switch (key) {
+        case '': result += 1;
+        case 'a': return result + 10;
+        case '\u0061': return 99;
+        default: result += 100;
+        case 'ab': return result + 20;
+        case '\ud800': return 30;
+        case '\u{1f680}': return 40;
+        case 'four': return 50;
+        case '\udc00': return 60;
+        case 'e\u0301': return 70;
+        case '\u00e9': return 80;
+        case '\0z': return 90;
+    }
+}
+
+console.log(literalDispatch(''), literalDispatch('a'), literalDispatch('ab'));
+console.log(literalDispatch('\ud800'), literalDispatch('\u{1f680}'), literalDispatch('four'));
+console.log(literalDispatch('\udc00'), literalDispatch('e\u0301'), literalDispatch('\u00e9'), literalDispatch('\0z'));
+console.log(literalDispatch('', false), literalDispatch('missing'));
+
 function numeric(value: number): number {
     switch(value) {case 1: return 3;case 1:return 99;case NaN:return 100;default:return 7;}
 }
