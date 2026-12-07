@@ -157,12 +157,12 @@ internal sealed partial class MlirFrontend
             {
                 var key = Expression(node.right);
                 if (key.Type != "f64" && !key.Missing)
-                    throw Error(node, "Dynamic code is disabled. This array requires a numeric index");
+                    throw RejectTyped(node, "This array requires a numeric index");
                 return new(array, Convert(key, "f64", node), true);
             }
             if (node.kind == NodeKind.Property && node.right == 0 && node.fourth == 0 && owner.Text(node.name) == "length")
                 return new(array, default, false);
-            throw Error(node, "Dynamic code is disabled. This array property requires the compatibility path");
+            throw RejectTyped(node, "This array property requires the compatibility path");
         }
 
         Value TypedArrayRead(Reference reference, Node node)
@@ -178,7 +178,7 @@ internal sealed partial class MlirFrontend
 
         void TypedArrayWrite(Reference reference, Value value, Node node)
         {
-            if (!reference.Numeric) throw Error(node, "Dynamic code is disabled. Array length assignment requires the compatibility path");
+            if (!reference.Numeric) throw RejectTyped(node, "Array length assignment requires the compatibility path");
             var scalar = Convert(value, "f64", node);
             if (reference.Receiver.Type == NumericArrayStorage)
             {

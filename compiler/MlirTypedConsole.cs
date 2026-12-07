@@ -12,7 +12,7 @@ internal sealed partial class MlirFrontend
             for (int id = call.children; id != 0; id = N(id).next)
             {
                 if (N(id).kind == NodeKind.Spread)
-                    throw Error(N(id), "Dynamic code is disabled. Spread console arguments require the compatibility path");
+                    throw RejectTyped(N(id), "Spread console arguments require the compatibility path");
                 arguments.Add(Expression(id));
             }
 
@@ -40,7 +40,7 @@ internal sealed partial class MlirFrontend
                 return Merge(addition.IsString, () => Concat(addition.Left, addition.Right, call), () => Text("NaN"), call);
             if (value.Type is "!tsnet.string" or "i1") return StringValue(value, call);
             if (value.Type != "f64")
-                throw Error(call, "Dynamic code is disabled. Console arguments must have typed scalar values");
+                throw RejectTyped(call, "Console arguments must have typed scalar values");
 
             var text = Call("__tsnet_console_number_text", "!tsnet.string", value);
             if (value.Defined == null) return text;

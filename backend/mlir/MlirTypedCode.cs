@@ -1,11 +1,13 @@
 namespace Tsnet.Mlir;
 
+public sealed class MlirTypedRejectionException(string message) : Exception(message);
+
 internal static partial class MlirAssemblyEmitter
 {
     static Function[] ValidateTypedCode(Function[] functions, Dictionary<string, Function> byName,
         IReadOnlyDictionary<string, MlirExternalBinding>? bindings, bool useRuntimeEntry)
     {
-        if (useRuntimeEntry) throw Unsupported("Dynamic code is disabled. The JavaScript runtime entry is unavailable.");
+        if (useRuntimeEntry) throw new MlirTypedRejectionException("Dynamic code is disabled. The JavaScript runtime entry is unavailable.");
 
         var externals = new HashSet<string>(StringComparer.Ordinal);
         foreach (var function in functions)
@@ -142,9 +144,9 @@ internal static partial class MlirAssemblyEmitter
     static bool IsTypedPromiseBinding(MlirExternalBinding binding) =>
         binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedPromiseRuntime" };
 
-    static InvalidDataException Disabled(string function, MlirSourceLocation? source, string reason)
+    static MlirTypedRejectionException Disabled(string function, MlirSourceLocation? source, string reason)
     {
         string location = source == null ? "" : $" at {Text(source.FileHex)}:{source.Line}:{source.Column}";
-        return Unsupported($"Dynamic code is disabled. Cannot emit {reason} in '{function}'{location}.");
+        return new($"Dynamic code is disabled. Cannot emit {reason} in '{function}'{location}.");
     }
 }

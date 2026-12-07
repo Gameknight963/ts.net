@@ -44,7 +44,7 @@ static class TypedCodeChecks
                     externalBinding == null ? null : new Dictionary<string, MlirExternalBinding> { ["external"] = externalBinding },
                     pipeline: raw, entryFunction: runtimeEntry ? "main" : null, useRuntimeEntry: runtimeEntry, noDynamic: true);
             }
-            catch (InvalidDataException error) when (error.Message.Contains("Dynamic code is disabled", StringComparison.Ordinal))
+            catch (MlirTypedRejectionException)
             {
                 return;
             }

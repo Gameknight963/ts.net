@@ -419,7 +419,7 @@ try {
         $diagnostic | Set-Content (Join-Path $destination "$($case.Key)-diagnostic.txt")
         Write-Host "PASS rejected $($case.Key), preserved output"
     }
-    foreach($fixture in @('mlir-typed-module-constants','mlir-typed-module-writes','mlir-typed-console','mlir-typed-undefined','mlir-typed-switch-catch','csharp-backend-switch','mlir-typed-uint32-arrays','mlir-typed-uint32-missing-key','mlir-typed-number-arrays','mlir-typed-classes','mlir-typed-class-arrays','mlir-typed-class-escape','mlir-typed-closure-arrays','mlir-typed-closure-escape','mlir-typed-promise-chains','mlir-typed-promise-rejection','mlir-typed-promise-executors','mlir-typed-promise-all','mlir-typed-promise-all-rejection')){
+    foreach($fixture in @('mlir-typed-module-constants','mlir-typed-module-writes','mlir-typed-console','mlir-typed-undefined','mlir-typed-switch-catch','csharp-backend-switch','mlir-typed-uint32-arrays','mlir-typed-uint32-missing-key','mlir-typed-number-arrays','mlir-typed-classes','mlir-typed-class-arrays','mlir-typed-class-escape','mlir-typed-closure-arrays','mlir-typed-closure-escape','mlir-typed-promise-chains','mlir-typed-promise-rejection','mlir-typed-promise-executors','mlir-typed-promise-all','mlir-typed-promise-all-rejection','mlir-typed-promise-resolver-escape')){
         $directory=Join-Path $destination $fixture
         [IO.Directory]::CreateDirectory($directory) | Out-Null
         $source="tests/$fixture.ts"
@@ -433,22 +433,41 @@ try {
             if($LASTEXITCODE -ne $expectedExit){throw "Unexpected Node exit status: $fixture"}
         } finally { $ErrorActionPreference=$previous }
         $options=@('--no-dynamic')
-        if($fixture -in @('mlir-typed-class-escape', 'mlir-typed-uint32-missing-key', 'mlir-typed-closure-escape')){
+        if($fixture -in @('mlir-typed-class-escape', 'mlir-typed-uint32-missing-key', 'mlir-typed-closure-escape', 'mlir-typed-promise-resolver-escape')){
             $previous=$ErrorActionPreference
+            $rejectedAssembly="$directory/Rejected.dll"
+            $rejectedDump="$directory/Rejected.mlir"
+            $sentinel="preserve existing outputs"
+            [IO.File]::WriteAllText($rejectedAssembly, $sentinel)
+            [IO.File]::WriteAllText($rejectedDump, $sentinel)
             try {
                 $ErrorActionPreference='Continue'
-                $diagnostic=(& dotnet compiler/bin/Release/net10.0/tsnetc.dll --no-dynamic $source "$directory/Rejected.dll" 2>&1) -join "`n"
+                $diagnostic=(& dotnet compiler/bin/Release/net10.0/tsnetc.dll --no-dynamic --emit-mlir $rejectedDump $source $rejectedAssembly 2>&1) -join "`n"
                 if($LASTEXITCODE -eq 0 -or $diagnostic -notmatch 'Dynamic code is disabled'){throw "Typed compiler should reject $fixture"}
             } finally { $ErrorActionPreference=$previous }
+            if([IO.File]::ReadAllText($rejectedAssembly) -cne $sentinel -or [IO.File]::ReadAllText($rejectedDump) -cne $sentinel){
+                throw "Typed rejection overwrote an output: $fixture"
+            }
             $options=@()
         }
-        dotnet compiler/bin/Release/net10.0/tsnetc.dll @options $source "$directory/App.dll"
+        dotnet compiler/bin/Release/net10.0/tsnetc.dll @options --emit-mlir "$directory/selected.mlir" $source "$directory/App.dll"
         if($LASTEXITCODE){throw "Typed or compatibility compilation failed: $fixture"}
         Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll "$directory/Tsnet.Runtime.dll" -Force
+        $assemblies=@('App')
+        if($options.Count -ne 0){
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE){throw "Default compilation failed: $fixture"}
+            if([IO.File]::ReadAllText("$directory/selected.mlir") -cne [IO.File]::ReadAllText("$directory/default.mlir")){
+                throw "Default compilation changed typed lowering: $fixture"
+            }
+            $assemblies+= 'Default'
+        }
         try {
             $ErrorActionPreference='Continue'
-            $actual=(& dotnet exec --runtimeconfig compiler/bin/Release/net10.0/tsnetc.runtimeconfig.json "$directory/App.dll" 2> "$directory/tsnet-stderr.txt") -join "`n"
-            if($LASTEXITCODE -ne $expectedExit -or $actual -cne $expected){throw "Output or exit status differs from Node: $fixture"}
+            foreach($assembly in $assemblies){
+                $actual=(& dotnet exec --runtimeconfig compiler/bin/Release/net10.0/tsnetc.runtimeconfig.json "$directory/$assembly.dll" 2> "$directory/$assembly-stderr.txt") -join "`n"
+                if($LASTEXITCODE -ne $expectedExit -or $actual -cne $expected){throw "Output or exit status differs from Node: $fixture ($assembly)"}
+            }
         } finally { $ErrorActionPreference=$previous }
     }
     & "$PSScriptRoot/test-mlir-modules.ps1" -SkipBuild

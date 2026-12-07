@@ -43,6 +43,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     }
     internal string Lower()
     {
+        // A lexical frame is a general value in every function signature and in module initialization.
+        // Reject before emitting typed delegates whose signatures cannot carry that frame.
+        if (NoDynamic && captures.Enabled)
+            throw new MlirTypedRejectionException("Dynamic code is disabled. This program requires a runtime lexical frame.");
+
         PlanConstantCaptures();
         PlanLoopConstReads();
         PlanNumberFieldMethods();
@@ -493,9 +498,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_typed_promise_all"] = new("Tsnet.Runtime", "", "TypedPromiseRuntime", "AllNumbers"),
             ["__tsnet_typed_promise_then_array"] = new("Tsnet.Runtime", "", "TypedPromiseRuntime", "ThenNumberArray"),
             ["__tsnet_typed_promise_then_discarded"] = new("Tsnet.Runtime", "", "TypedPromiseRuntime", "ThenNumberDiscarded"),
-            ["__tsnet_log"] = new("Tsnet.Runtime", "", "Js", noDynamic ? "MlirWriteNumber" : "ConsoleLogNumber"),
-            ["__tsnet_log_boolean"] = new("Tsnet.Runtime", "", "Js", noDynamic ? "MlirWriteBoolean" : "ConsoleLogBoolean"),
-            ["__tsnet_log_string"] = new("Tsnet.Runtime", "", "Js", noDynamic ? "MlirWriteString" : "ConsoleLogString"),
+            ["__tsnet_log"] = new("Tsnet.Runtime", "", "Js", "MlirWriteNumber"),
+            ["__tsnet_log_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirWriteBoolean"),
+            ["__tsnet_log_string"] = new("Tsnet.Runtime", "", "Js", "MlirWriteString"),
             ["__tsnet_log_optional_number"] = new("Tsnet.Runtime", "", "Js", "MlirWriteOptionalNumber"),
             ["__tsnet_log_optional_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirWriteOptionalBoolean"),
             ["__tsnet_join_strings"] = new("System.Runtime", "System", "String", "Join"),
@@ -755,23 +760,32 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_number_text"] = new("Tsnet.Runtime", "", "Js", "MlirNumberText"),
             ["__tsnet_boolean_text"] = new("Tsnet.Runtime", "", "Js", "MlirBooleanText")
         };
+        string assemblyName = Path.GetFileNameWithoutExtension(path);
+        (string Source, byte[] Assembly) CompileCandidate(bool typed, bool general = false, string reason = null)
+        {
+            string lowered = new MlirFrontend(compiler, generalStrings: general, noDynamic: typed).Lower();
+            if (reason != null)
+                lowered = "// General string storage fallback: " + reason.Replace('\r', ' ').Replace('\n', ' ') + "\n" + lowered;
+            return (lowered, session.CompileAssembly(lowered, assemblyName, bindings, pipeline: pipeline,
+                entryFunction: "__tsnet_body", useRuntimeEntry: !typed, noDynamic: typed));
+        }
+
         string source;
         byte[] assembly;
         try
         {
-            source = new MlirFrontend(compiler, noDynamic: noDynamic).Lower();
-            assembly = session.CompileAssembly(source, Path.GetFileNameWithoutExtension(path), bindings, pipeline: pipeline,
-                entryFunction: "__tsnet_body", useRuntimeEntry: !noDynamic, noDynamic: noDynamic);
+            (source, assembly) = CompileCandidate(typed: true);
         }
-        catch (MlirStringRepresentationException error) when (!noDynamic)
+        catch (Exception error) when (!noDynamic && error is MlirTypedRejectionException or MlirStringRepresentationException)
         {
-            // A string annotation cannot represent every unchecked TypeScript
-            // result (for example, an absent string element plus 1 is NaN).
-            // Retry from the unchanged checked CIR with general string storage.
-            // Unrelated compiler/native errors never select this fallback.
-            source = "// General string storage fallback: " + error.Message.Replace('\r', ' ').Replace('\n', ' ') + "\n" +
-                new MlirFrontend(compiler, generalStrings: true).Lower();
-            assembly = session.CompileAssembly(source, Path.GetFileNameWithoutExtension(path), bindings, pipeline: pipeline, entryFunction: "__tsnet_body", useRuntimeEntry: true);
+            bindings["__tsnet_log"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogNumber");
+            bindings["__tsnet_log_boolean"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogBoolean");
+            bindings["__tsnet_log_string"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogString");
+            try { (source, assembly) = CompileCandidate(typed: false); }
+            catch (MlirStringRepresentationException general)
+            {
+                (source, assembly) = CompileCandidate(typed: false, general: true, reason: general.Message);
+            }
         }
         catch (MlirStringRepresentationException error)
         {
@@ -849,6 +863,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             return true;
         }
         CompilationException Error(Node node, string text) => owner.Error(node, text);
+        MlirTypedRejectionException RejectTyped(Node node, string reason) =>
+            new(Error(node, "Dynamic code is disabled. " + reason).Message);
         readonly struct SourceScope(Body body, string previous) : IDisposable
         {
             public void Dispose() => body.sourceLocation = previous;
@@ -1584,7 +1600,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return Call(value.Type == "f64" ? "__tsnet_box_nullable" : "__tsnet_box_optional_" + ScalarTag(value.Type), "!tsnet.value", Pack(value));
             string helper = value.Type switch {
                 "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string",
-                _ => throw Error(node, "Unsupported value conversion")
+                _ => throw (owner.NoDynamic
+                    ? (Exception)RejectTyped(node, $"Converting {value.Type} to a general value requires the compatibility path")
+                    : Error(node, "Unsupported value conversion"))
             };
             return Instruction($"func.call @__tsnet_box_{helper}({value.Name}) : ({value.Type}) -> !tsnet.value", "!tsnet.value");
         }
