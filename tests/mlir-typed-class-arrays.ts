@@ -62,3 +62,11 @@ function work(): number {
 }
 
 work();
+
+function fill(): number {
+    const points: Point[] = [];
+    for (let i = 0; i < 3; i++) points.push(new Point(argument(points.length)));
+    return points[0].value + points[1].value + points[2].value;
+}
+
+console.log(fill());

@@ -385,8 +385,13 @@ mlir::LogicalResult ClrRecordWriteOp::verify() {
     return mlir::success();
 }
 mlir::LogicalResult ClrListNewOp::verify() {
-    if (!getOperation()->getAttrs().empty() || !clrListElement(getOperation()->getResult(0).getType()))
-        return emitOpError("requires a CLR list result");
+    auto *op = getOperation();
+    if (!clrListElement(op->getResult(0).getType())) return emitOpError("requires a CLR list result");
+    if (!op->getAttrs().empty()) {
+        auto capacity = op->getAttrOfType<mlir::IntegerAttr>("capacity");
+        if (op->getAttrs().size() != 1 || !capacity || !capacity.getType().isSignlessInteger(32) || capacity.getInt() < 0)
+            return emitOpError("capacity must be a nonnegative i32 constant");
+    }
     return mlir::success();
 }
 mlir::LogicalResult ClrListAppendOp::verify() {

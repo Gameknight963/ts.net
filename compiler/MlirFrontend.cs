@@ -48,6 +48,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         PlanNumberFieldMethods();
         PlanDirectClassConstruction();
         PlanIntegerLoops();
+        PlanClrListCapacities();
         bool Local(int symbol) => !captures.Captured.Contains(symbol) && !captures.StaticBindings.ContainsKey(symbol) &&
             captures.Bindings.TryGetValue(symbol, out var binding) &&
             !binding.IsVar && !binding.IsParameter && !binding.Storage.constant;
@@ -2598,10 +2599,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return ProducerResult(RuntimeConstruct(target, n.children, numericArray), n);
                 }
                 case NodeKind.Array:
-                    if (owner.captures.NumberPromiseListLiterals.Contains(id)) return CreateClrList(n, NumberPromiseListType);
-                    if (owner.captures.ClosureListLiterals.Contains(id)) return CreateClrList(n, NumberDelegateListType);
+                    if (owner.captures.NumberPromiseListLiterals.Contains(id)) return CreateClrList(id, n, NumberPromiseListType);
+                    if (owner.captures.ClosureListLiterals.Contains(id)) return CreateClrList(id, n, NumberDelegateListType);
                     if (owner.captures.PlainClasses.ListLiterals.TryGetValue(id, out var listFields))
-                        return CreateClrList(n, owner.PlainClassType(listFields, list: true));
+                        return CreateClrList(id, n, owner.PlainClassType(listFields, list: true));
                     if (owner.captures.NumericArrayLiterals.Contains(id)) return NumericArrayLiteral(n);
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
                 case NodeKind.Index:

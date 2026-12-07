@@ -1122,9 +1122,20 @@ internal static partial class MlirAssemblyEmitter
                             break;
                         }
                         case "tsnet.clr_list_new":
+                        {
                             Arity(0, 1);
-                            Ins(0x73, ClrList(Result()).Constructor);
+                            var list = ClrList(Result());
+                            bool sized = op.Attributes.Length != 0;
+                            if (sized)
+                            {
+                                var capacity = Take("capacity");
+                                if (capacity.Kind != "integer" || capacity.Width != 32 || Bits(capacity) > int.MaxValue)
+                                    throw Unsupported("Invalid CLR list capacity");
+                                Ins(0x20, (int)Bits(capacity));
+                            }
+                            Ins(0x73, sized ? list.SizedConstructor : list.Constructor);
                             break;
+                        }
                         case "tsnet.clr_list_append": case "tsnet.clr_list_read": case "tsnet.clr_list_count":
                         {
                             bool count = op.Name == "tsnet.clr_list_count";

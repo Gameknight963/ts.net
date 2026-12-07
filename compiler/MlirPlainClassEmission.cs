@@ -34,9 +34,11 @@ internal sealed partial class MlirFrontend
             return instance;
         }
 
-        Value CreateClrList(Node node, string type)
+        Value CreateClrList(int literal, Node node, string type)
         {
-            var list = Instruction($"\"tsnet.clr_list_new\"() : () -> {type}", type);
+            string capacity = owner.clrListCapacities.TryGetValue(literal, out int estimate)
+                ? $" {{capacity = {estimate} : i32}}" : "";
+            var list = Instruction($"\"tsnet.clr_list_new\"(){capacity} : () -> {type}", type);
             for (int id = node.children; id != 0; id = N(id).next) AppendClrList(list, Expression(id));
             return list;
         }

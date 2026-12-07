@@ -167,6 +167,10 @@ public static class ObjectRecords
                 "tsnet.clr_list_append"(%entries, %entry) : (!tsnet.clr_record_list<{value = f64}>, !tsnet.clr_record<{value = f64}>) -> ()
                 return %entries : !tsnet.clr_record_list<{value = f64}>
               }
+              func.func @reserve() -> !tsnet.clr_record_list<{value = f64}> {
+                %entries = "tsnet.clr_list_new"() {capacity = 12 : i32} : () -> !tsnet.clr_record_list<{value = f64}>
+                return %entries : !tsnet.clr_record_list<{value = f64}>
+              }
               func.func @build_array(%value: f64) -> memref<1x!tsnet.clr_record<{value = f64}>> {
                 %zero = arith.constant 0 : index
                 %array = memref.alloc() : memref<1x!tsnet.clr_record<{value = f64}>>
@@ -194,6 +198,9 @@ public static class ObjectRecords
                 var program = assembly.GetType("Program", true)!;
                 var make = program.GetMethod("make")!;
                 var build = program.GetMethod("build")!;
+                var reserved = (System.Collections.IList)program.GetMethod("reserve")!.Invoke(null, null)!;
+                Require(reserved.Count == 0 && Equals(reserved.GetType().GetProperty("Capacity")!.GetValue(reserved), 12),
+                    "Reserved storage changed the list length or capacity");
                 var record = make.ReturnType;
                 var field = record.GetField("value")!;
                 Require(record.BaseType == typeof(object) && field.FieldType == typeof(double) &&

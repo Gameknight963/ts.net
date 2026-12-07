@@ -7,7 +7,7 @@ internal static partial class MlirAssemblyEmitter
     sealed class ClrRecordStorage(Plan plan, int objectType, Func<Kind, int> fieldType)
     {
         internal sealed record RecordType(int Type, int Constructor, Dictionary<string, (int Token, Kind Kind)> Fields);
-        internal sealed record ListType(int Type, int Constructor, int Add, int Read, int Count);
+        internal sealed record ListType(int Type, int Constructor, int SizedConstructor, int Add, int Read, int Count);
 
         readonly Dictionary<string, RecordType> records = new(StringComparer.Ordinal);
         readonly Dictionary<int, ListType> lists = [];
@@ -52,6 +52,7 @@ internal static partial class MlirAssemblyEmitter
             const int element = -17;
             var list = new ListType(type,
                 plan.Method(6, type, ".ctor", -1, [], flags: 1),
+                plan.Method(6, type, ".ctor", -1, [-6], flags: 1),
                 plan.Method(6, type, "Add", -1, [element], flags: 1),
                 plan.Method(6, type, "get_Item", element, [-6], flags: 1),
                 plan.Method(6, type, "get_Count", -6, [], flags: 1));
