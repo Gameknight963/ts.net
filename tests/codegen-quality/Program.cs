@@ -113,6 +113,13 @@ static class Program
         var run = runtime.GetType("Js", throwOnError: true)!
             .GetMethod("Run", BindingFlags.Static | BindingFlags.Public, [typeof(Action)])!
             .CreateDelegate<Func<Action, int>>();
+        bool typedPromise = method.ReturnType.IsGenericType && method.ReturnType.Assembly == runtime &&
+            method.ReturnType.GetGenericTypeDefinition().FullName == "TypedPromise`1" &&
+            method.ReturnType.GetGenericArguments().Single() == typeof(double?);
+        if (typedPromise)
+            run = runtime.GetType("TypedPromiseRuntime", throwOnError: true)!
+                .GetMethod("Run", BindingFlags.Static | BindingFlags.Public, [typeof(Action)])!
+                .CreateDelegate<Func<Action, int>>();
         object? environment = null;
         TextWriter output = Console.Out;
         try {
@@ -120,7 +127,12 @@ static class Program
             var initialize = program.GetMethod("__tsnet_initialize", BindingFlags.Static | BindingFlags.Public);
             if (initialize?.ReturnType == typeof(void))
             {
-                initialize.CreateDelegate<Action>()();
+                var setup = initialize.CreateDelegate<Action>();
+                if (typedPromise)
+                {
+                    if (run(setup) != 0) throw new InvalidOperationException("Generated promise initialization failed");
+                }
+                else setup();
             }
             else
             {
@@ -146,6 +158,19 @@ static class Program
         if (method.ReturnType == typeof(double?)) {
             var invoke = Bind<Func<double?>>();
             return () => invoke() ?? throw new InvalidOperationException("Undefined benchmark result");
+        }
+        if (typedPromise)
+        {
+            var invoke = Bind<Func<object>>();
+            var value = method.ReturnType.GetField("value", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?? throw new MissingFieldException("TypedPromise.value");
+            object? result = null;
+            Action evaluate = () => result = invoke();
+            return () => {
+                if (run(evaluate) != 0 || value.GetValue(result) is not double number)
+                    throw new InvalidOperationException("Typed promise did not finish with a number");
+                return number;
+            };
         }
         if (method.ReturnType != typeof(object)) throw new NotSupportedException("Unexpected work return type");
         var call = Bind<Func<object>>();
