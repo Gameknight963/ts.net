@@ -439,6 +439,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
     string StorageType(Node node)
     {
+        if (captures.RegExpMatchBindings.Contains(node.symbol)) return MlirCapturePlan.RegExpMatchStorage;
         if (captures.RegExpBindings.Contains(node.symbol)) return MlirCapturePlan.RegExpStorage;
         if (captures.StringDefaultParameters.Contains(node.symbol)) return "!tsnet.string";
         if (node.kind == NodeKind.Function && captures.PlainClasses.ListResults.TryGetValue(node.symbol, out var list))
@@ -1681,6 +1682,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             => value.Defined == null ? result : Instruction($"arith.andi {value.Defined}, {result.Name} : i1", "i1");
         Value Truthy(Value value, Node node)
         {
+            if (value.Type == MlirCapturePlan.RegExpMatchStorage) return Call("__tsnet_match_present", "i1", value);
             if (value.Addition is {} addition)
                 return Merge(addition.IsString, () => Truthy(Concat(addition.Left, addition.Right, addition.Source), node), () => Boolean(false), node);
             if (value.Type == "!tsnet.value") return Instruction($"func.call @__tsnet_truthy({value.Name}) : (!tsnet.value) -> i1", "i1");
@@ -2516,7 +2518,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 : Unpack(Call("__tsnet_uint8_read", "!tsnet.number", array, index));
         }
         bool EagerBinary(Node node, int id) => node.kind == NodeKind.Binary && owner.Op(node) is not ("&&" or "||") &&
-            !owner.captures.PlainClasses.RecordComparisons.Contains(id);
+            !owner.captures.PlainClasses.RecordComparisons.Contains(id) &&
+            !owner.captures.RegExpNullComparisons.ContainsKey(id) && !owner.captures.RegExpMissingCaptures.ContainsKey(id);
         Value Expression(int id) => EagerBinary(N(id), id) ? BinaryExpression(id) : ExpressionCore(id);
         Value BinaryExpression(int root)
         {
@@ -2683,7 +2686,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var constructor = Call("__tsnet_super_constructor", "!tsnet.value", receiver);
                     return Call("__tsnet_super_call", "!tsnet.value", receiver, constructor, ArgumentArray(n.children));
                 }
-                case NodeKind.Assert: return owner.captures.PlainClasses.RecordAssertions.Contains(id) ? Expression(n.left) : Assertion(n);
+                case NodeKind.Assert: return owner.captures.PlainClasses.RecordAssertions.Contains(id) ||
+                    owner.captures.RegExpMatchAssertions.Contains(id) ? Expression(n.left) : Assertion(n);
                 case NodeKind.BuiltinNamespace: return Builtin(n);
                 case NodeKind.BuiltinError: return Call("__tsnet_error_constructor", "!tsnet.value", Text(owner.Op(n)));
                 case NodeKind.Object:
@@ -2739,6 +2743,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.StringArrayLiterals.Contains(id)) return StringArrayLiteral(n);
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
                 case NodeKind.Index:
+                    if (owner.captures.RegExpMatchReads.TryGetValue(id, out var capture)) return ReadTypedRegExpMatch(n, capture);
                     if (IsTypedByteRead(n)) return ReadTypedByte(n);
                     if (owner.captures.PlainClasses.ListReads.TryGetValue(id, out var elementFields))
                         return ReadTypedClassList(id, n, owner.PlainClassType(elementFields),
@@ -2788,6 +2793,16 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Binary:
                 {
                     string op = owner.Op(n);
+                    if (owner.captures.RegExpNullComparisons.TryGetValue(id, out int match))
+                    {
+                        var present = Call("__tsnet_match_present", "i1", Expression(match));
+                        return op is "!=" or "!==" ? present : Not(present);
+                    }
+                    if (owner.captures.RegExpMissingCaptures.TryGetValue(id, out int captureId))
+                    {
+                        var defined = Defined(Expression(captureId));
+                        return op == "!==" ? defined : Not(defined);
+                    }
                     if (owner.captures.PlainClasses.RecordComparisons.Contains(id))
                         return CompareRecords(n, op == "!==");
                     if (op is "&&" or "||")
@@ -2846,7 +2861,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
-                    if (owner.captures.RegExpTests.Contains(id)) return TestTypedRegExp(n);
+                    if (owner.captures.RegExpExecs.Contains(id)) return MatchTypedRegExp(n, exec: true);
+                    if (owner.captures.RegExpTests.Contains(id)) return MatchTypedRegExp(n, exec: false);
                     if (owner.captures.NumericCollectionVisits.TryGetValue(id, out var visitor))
                         return TypedCollectionVisit(n, visitor);
                     if (owner.captures.NumericCollectionCalls.TryGetValue(id, out var typedCollectionMethod))
@@ -3038,6 +3054,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         ? forwarded : EmitDirectCall(n, callee);
                 }
                 case NodeKind.Property:
+                    if (owner.captures.RegExpMatchReads.TryGetValue(id, out var matchMember)) return ReadTypedRegExpMatch(n, matchMember);
+                    if (n.fourth == 0 && owner.Text(n.name) == "length" &&
+                        owner.captures.RegExpMatchReads.TryGetValue(n.left, out var matchCapture) &&
+                        matchCapture == MlirCapturePlan.RegExpMatchMember.Capture)
+                        return ReadTypedRegExpMatch(N(n.left), matchCapture, captureLength: true);
                     if (owner.captures.RegExpReads.TryGetValue(id, out var regexMember)) return ReadTypedRegExp(n, regexMember);
                     if (owner.captures.NumericCollectionSizes.Contains(id))
                     {

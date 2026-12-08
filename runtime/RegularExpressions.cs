@@ -17,8 +17,7 @@ internal sealed class JsRegExp(string pattern, string flags, Regex engine, strin
     internal bool FoldInput = Js.RegExpNeedsFoldInput(engine);
     internal Regex Engine = engine;
     internal Lazy<Regex> AsciiEngine;
-    internal Regex MatchEngine(string text) =>
-        AsciiEngine is { } ascii && text.Length <= 1024 && Ascii.IsValid(text.AsSpan()) ? ascii.Value : Engine;
+    internal Regex MatchEngine(string text) => Js.RegExpMatchEngine(Engine, AsciiEngine, text);
     internal string[] NamedGroups = namedGroups;
     internal int[] NamedCaptureIndices = Js.RegExpCaptureIndices(engine, namedGroups);
     internal int[][] DuplicateCaptureIndices = Js.RegExpDuplicateCaptureIndices(engine, namedGroups);
@@ -321,14 +320,32 @@ public static partial class Js
             if (next.HasValue) regex.LastIndex = next.Value;
             return BoxBoolean(success);
         }
-        position = double.IsNaN(position) || position <= 0 ? 0 : Math.Truncate(position);
-        if (!global && !sticky) position = 0;
-        if (position > text.Length) { regex.LastIndex = 0d; return null; }
-        position = RegExpStartIndex(text, (int)position, unicode);
-        Match match = regex.MatchEngine(matchingText).Match(matchingText, (int)position);
-        if (!match.Success || sticky && match.Index != position) { if (global || sticky) regex.LastIndex = 0d; return null; }
-        if (global || sticky) regex.LastIndex = (double)(match.Index + match.Length);
+        var match = ExecRegExp(regex.Engine, regex.AsciiEngine, text, matchingText, position, global, sticky, unicode, out double? index);
+        if (index.HasValue) regex.LastIndex = index.Value;
         return match;
+    }
+
+    internal static Regex RegExpMatchEngine(Regex engine, Lazy<Regex> ascii, string text) =>
+        ascii != null && text.Length <= 1024 && Ascii.IsValid(text.AsSpan()) ? ascii.Value : engine;
+
+    internal static Match ExecRegExp(Regex engine, Lazy<Regex> ascii, string text, string matchingText,
+        double position, bool global, bool sticky, bool unicode, out double? next)
+    {
+        bool stateful = global || sticky;
+        next = stateful ? 0d : null;
+        int start = RegExpMatchStart(text, position, stateful, unicode);
+        if (start < 0) return null;
+        var match = RegExpMatchEngine(engine, ascii, matchingText).Match(matchingText, start);
+        if (!match.Success || sticky && match.Index != start) return null;
+        if (stateful) next = match.Index + match.Length;
+        return match;
+    }
+
+    static int RegExpMatchStart(string text, double position, bool stateful, bool unicode)
+    {
+        if (!stateful || double.IsNaN(position) || position <= 0) position = 0;
+        else position = Math.Truncate(position);
+        return position > text.Length ? -1 : RegExpStartIndex(text, (int)position, unicode);
     }
 
     internal static bool TestRegExp(Regex engine, string text, string matchingText,
@@ -336,10 +353,9 @@ public static partial class Js
     {
         next = null;
         if (!global && !sticky) return RegExpTestEngine(engine).IsMatch(matchingText);
-        position = double.IsNaN(position) || position <= 0 ? 0 : Math.Truncate(position);
-        if (position <= text.Length)
+        int start = RegExpMatchStart(text, position, true, unicode);
+        if (start >= 0)
         {
-            int start = RegExpStartIndex(text, (int)position, unicode);
             var matches = RegExpTestEngine(engine).EnumerateMatches(matchingText.AsSpan(), start);
             if (matches.MoveNext() && (!sticky || matches.Current.Index == start))
             {

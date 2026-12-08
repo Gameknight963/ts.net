@@ -321,5 +321,5 @@ public static partial class Js
     internal static string FoldRegExpInput(string text) => UnicodeRegExpFolding.Text(text);
 
     static string RegExpInput(JsRegExp regex, string text) => regex.FoldInput ? FoldRegExpInput(text) : text;
-    static string RegExpCaptureText(string text, System.Text.RegularExpressions.Group group) => text.Substring(group.Index, group.Length);
+    internal static string RegExpCaptureText(string text, System.Text.RegularExpressions.Group group) => text.Substring(group.Index, group.Length);
 }

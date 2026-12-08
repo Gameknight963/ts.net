@@ -267,7 +267,7 @@ sealed class AssemblyPlan
                 case 0xfe03:
                 case 0xfe04:
                 case 0xfe05: pop = 2; push = 1; break;
-                case 0x90: case 0x91: case 0x99: case 0x9a: pop = 2; push = 1; break;
+                case 0x90: case 0x91: case 0x99: case 0x9a: case 0xa3: pop = 2; push = 1; break;
                 case 0x4a: // ldind.i4
                 case 0x4f: // ldind.r8
                 case 0x50: // ldind.ref
@@ -290,7 +290,7 @@ sealed class AssemblyPlan
                 case 0x54: // stind.i4
                 case 0x7d: pop = 2; break;
                 case 0x57: pop = 2; break;
-                case 0x9c: case 0x9e: case 0xa1: case 0xa2: pop = 3; break;
+                case 0x9c: case 0x9e: case 0xa1: case 0xa2: case 0xa4: pop = 3; break;
                 case 0x28:
                 case 0x6f:
                 case 0x73:
@@ -361,6 +361,8 @@ sealed class AssemblyPlan
                 case 0x80:
                 case 0x8c:
                 case 0x8d:
+                case 0xa3:
+                case 0xa4:
                 case 0xa5:
                 case 0xfe06:
                     if (operand == 0) throw new InvalidDataException($"Missing IL operand in {method.Name}, opcode {instruction.Code:x}");

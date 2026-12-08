@@ -34,7 +34,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addTypes<ClrRecordType, ClrRecordListType, ClrDelegateType, ClrNumberDelegateType, ClrNumberDelegateListType>();
     addTypes<ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType, ClrNumberExecutorType>();
     addTypes<ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrNumberArrayDelegateType>();
-    addTypes<Uint8ArrayType, Uint32ArrayType, NumericArrayType, NumericMapType, NumericSetType, RegExpType, StringArrayType>();
+    addTypes<Uint8ArrayType, Uint32ArrayType, NumericArrayType, NumericMapType, NumericSetType, RegExpType, RegExpMatchType, StringArrayType>();
     addOperations<StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
     addOperations<TryCatchOp, LeaveProtectedOp>();
     addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
@@ -257,6 +257,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     if (tag == "numeric_map") return NumericMapType::get(getContext());
     if (tag == "numeric_set") return NumericSetType::get(getContext());
     if (tag == "regexp") return RegExpType::get(getContext());
+    if (tag == "regexp_match") return RegExpMatchType::get(getContext());
     if (tag == "number") return NumberType::get(getContext());
     if (tag == "optional_boolean") return OptionalBooleanType::get(getContext());
     if (tag == "optional_string") return OptionalStringType::get(getContext());
@@ -311,6 +312,7 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
     if (mlir::isa<NumericMapType>(type)) { printer << "numeric_map"; return; }
     if (mlir::isa<NumericSetType>(type)) { printer << "numeric_set"; return; }
     if (mlir::isa<RegExpType>(type)) { printer << "regexp"; return; }
+    if (mlir::isa<RegExpMatchType>(type)) { printer << "regexp_match"; return; }
     if (mlir::isa<NumberType>(type)) { printer << "number"; return; }
     if (mlir::isa<OptionalBooleanType>(type)) { printer << "optional_boolean"; return; }
     if (mlir::isa<OptionalStringType>(type)) { printer << "optional_string"; return; }
@@ -626,7 +628,7 @@ mlir::LogicalResult LocalOp::verify() {
         return emitOpError("requires the default memory space");
     auto element = type.getElementType();
     if (!element.isF64() && !element.isSignlessInteger(1) &&
-        !mlir::isa<StringType, ValueType, Uint8ArrayType, Uint32ArrayType, NumericArrayType, NumericMapType, NumericSetType, RegExpType, StringArrayType, ClrRecordType, ClrRecordListType,
+        !mlir::isa<StringType, ValueType, Uint8ArrayType, Uint32ArrayType, NumericArrayType, NumericMapType, NumericSetType, RegExpType, RegExpMatchType, StringArrayType, ClrRecordType, ClrRecordListType,
             ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
             ClrNumberPromiseListType, ClrNumberArrayPromiseType>(element))
         return emitOpError("requires a supported local element type");

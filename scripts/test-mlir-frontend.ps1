@@ -419,13 +419,13 @@ try {
         $diagnostic | Set-Content (Join-Path $destination "$($case.Key)-diagnostic.txt")
         Write-Host "PASS rejected $($case.Key), preserved output"
     }
-    foreach($fixture in @('mlir-strings','mlir-typed-module-constants','mlir-typed-module-writes','mlir-typed-console','mlir-typed-undefined','mlir-typed-switch-catch','csharp-backend-switch','mlir-typed-uint32-arrays','mlir-typed-uint32-missing-key','mlir-typed-number-arrays','mlir-typed-classes','mlir-typed-class-factories','mlir-typed-class-factories-escape','mlir-typed-class-arrays','mlir-typed-class-escape','mlir-typed-closure-arrays','mlir-typed-closure-escape','mlir-typed-promise-chains','mlir-typed-promise-rejection','mlir-typed-promise-executors','mlir-typed-promise-all','mlir-typed-promise-all-rejection','mlir-typed-promise-resolver-escape','mlir-typed-returned-closures','mlir-typed-returned-closure-escape','mlir-typed-literal-records','mlir-typed-literal-records-escape','mlir-typed-record-arguments','mlir-typed-record-arguments-escape','mlir-typed-callback-arguments','mlir-typed-callback-arguments-escape','mlir-typed-module-record-arrays','mlir-typed-module-record-arrays-escape','mlir-typed-record-results','mlir-typed-record-results-null','mlir-typed-error','mlir-typed-error-coercion','mlir-typed-fixed-record-arrays','mlir-typed-module-closure-arrays','mlir-typed-module-closure-arrays-escape','mlir-typed-module-closure-arrays-missing','mlir-typed-class-writes','mlir-typed-class-writes-escape','mlir-typed-class-writes-missing','mlir-typed-class-array-returns','mlir-typed-class-array-returns-escape','mlir-typed-class-array-import','mlir-typed-class-reference-fields','mlir-typed-class-reference-fields-escape','mlir-typed-numeric-maps','mlir-typed-numeric-maps-escape','mlir-typed-numeric-sets','mlir-typed-numeric-sets-escape','mlir-typed-byte-array-closures','mlir-typed-byte-array-closures-escape','mlir-typed-numeric-join','mlir-typed-numeric-join-escape','mlir-typed-mutable-class-lists','mlir-typed-mutable-class-lists-escape','mlir-typed-string-arrays','mlir-typed-string-arrays-escape','mlir-typed-string-concat-missing','mlir-imported-unused-functions','mlir-imported-function-namespace','mlir-typed-closure-objects','mlir-typed-closure-objects-escape','mlir-typed-string-defaults-escape','mlir-typed-regexp','mlir-typed-regexp-escape','mlir-typed-regexp-prototype')){
+    foreach($fixture in @('mlir-strings','mlir-typed-module-constants','mlir-typed-module-writes','mlir-typed-console','mlir-typed-undefined','mlir-typed-switch-catch','csharp-backend-switch','mlir-typed-uint32-arrays','mlir-typed-uint32-missing-key','mlir-typed-number-arrays','mlir-typed-classes','mlir-typed-class-factories','mlir-typed-class-factories-escape','mlir-typed-class-arrays','mlir-typed-class-escape','mlir-typed-closure-arrays','mlir-typed-closure-escape','mlir-typed-promise-chains','mlir-typed-promise-rejection','mlir-typed-promise-executors','mlir-typed-promise-all','mlir-typed-promise-all-rejection','mlir-typed-promise-resolver-escape','mlir-typed-returned-closures','mlir-typed-returned-closure-escape','mlir-typed-literal-records','mlir-typed-literal-records-escape','mlir-typed-record-arguments','mlir-typed-record-arguments-escape','mlir-typed-callback-arguments','mlir-typed-callback-arguments-escape','mlir-typed-module-record-arrays','mlir-typed-module-record-arrays-escape','mlir-typed-record-results','mlir-typed-record-results-null','mlir-typed-error','mlir-typed-error-coercion','mlir-typed-fixed-record-arrays','mlir-typed-module-closure-arrays','mlir-typed-module-closure-arrays-escape','mlir-typed-module-closure-arrays-missing','mlir-typed-class-writes','mlir-typed-class-writes-escape','mlir-typed-class-writes-missing','mlir-typed-class-array-returns','mlir-typed-class-array-returns-escape','mlir-typed-class-array-import','mlir-typed-class-reference-fields','mlir-typed-class-reference-fields-escape','mlir-typed-numeric-maps','mlir-typed-numeric-maps-escape','mlir-typed-numeric-sets','mlir-typed-numeric-sets-escape','mlir-typed-byte-array-closures','mlir-typed-byte-array-closures-escape','mlir-typed-numeric-join','mlir-typed-numeric-join-escape','mlir-typed-mutable-class-lists','mlir-typed-mutable-class-lists-escape','mlir-typed-string-arrays','mlir-typed-string-arrays-escape','mlir-typed-string-concat-missing','mlir-imported-unused-functions','mlir-imported-function-namespace','mlir-typed-closure-objects','mlir-typed-closure-objects-escape','mlir-typed-string-defaults-escape','mlir-typed-regexp','mlir-typed-regexp-escape','mlir-typed-regexp-prototype','mlir-typed-regexp-matches','mlir-typed-regexp-match-escape','mlir-typed-regexp-null-read')){
         $directory=Join-Path $destination $fixture
         [IO.Directory]::CreateDirectory($directory) | Out-Null
         $source="tests/$fixture.ts"
         tsc.cmd $source --strict --target ES2022 --module commonjs --outDir $directory
         if($LASTEXITCODE){throw "Typed reference compilation failed: $fixture"}
-        $expectedExit=if($fixture -in @('mlir-typed-promise-rejection','mlir-typed-promise-all-rejection','mlir-typed-error','mlir-typed-module-closure-arrays-missing','mlir-typed-class-writes-missing')){1}else{0}
+        $expectedExit=if($fixture -in @('mlir-typed-promise-rejection','mlir-typed-promise-all-rejection','mlir-typed-error','mlir-typed-module-closure-arrays-missing','mlir-typed-class-writes-missing','mlir-typed-regexp-null-read')){1}else{0}
         $previous=$ErrorActionPreference
         try {
             $ErrorActionPreference='Continue'
@@ -433,7 +433,7 @@ try {
             if($LASTEXITCODE -ne $expectedExit){throw "Unexpected Node exit status: $fixture"}
         } finally { $ErrorActionPreference=$previous }
         $options=@('--no-dynamic')
-        if($fixture -in @('mlir-typed-class-escape', 'mlir-typed-uint32-missing-key', 'mlir-typed-closure-escape', 'mlir-typed-promise-resolver-escape', 'mlir-typed-returned-closure-escape', 'mlir-typed-literal-records-escape', 'mlir-typed-record-arguments-escape', 'mlir-typed-callback-arguments-escape', 'mlir-typed-module-record-arrays-escape', 'mlir-typed-record-results-null', 'mlir-typed-error-coercion', 'mlir-typed-module-closure-arrays-escape', 'mlir-typed-class-writes-escape', 'mlir-typed-class-array-returns-escape', 'mlir-typed-class-reference-fields-escape','mlir-typed-numeric-maps-escape','mlir-typed-numeric-sets-escape','mlir-typed-class-factories-escape','mlir-typed-byte-array-closures-escape','mlir-typed-numeric-join-escape','mlir-typed-mutable-class-lists-escape','mlir-typed-string-arrays-escape','mlir-typed-string-concat-missing','mlir-imported-function-namespace','mlir-typed-closure-objects-escape','mlir-typed-string-defaults-escape','mlir-typed-regexp-escape','mlir-typed-regexp-prototype')){
+        if($fixture -in @('mlir-typed-class-escape', 'mlir-typed-uint32-missing-key', 'mlir-typed-closure-escape', 'mlir-typed-promise-resolver-escape', 'mlir-typed-returned-closure-escape', 'mlir-typed-literal-records-escape', 'mlir-typed-record-arguments-escape', 'mlir-typed-callback-arguments-escape', 'mlir-typed-module-record-arrays-escape', 'mlir-typed-record-results-null', 'mlir-typed-error-coercion', 'mlir-typed-module-closure-arrays-escape', 'mlir-typed-class-writes-escape', 'mlir-typed-class-array-returns-escape', 'mlir-typed-class-reference-fields-escape','mlir-typed-numeric-maps-escape','mlir-typed-numeric-sets-escape','mlir-typed-class-factories-escape','mlir-typed-byte-array-closures-escape','mlir-typed-numeric-join-escape','mlir-typed-mutable-class-lists-escape','mlir-typed-string-arrays-escape','mlir-typed-string-concat-missing','mlir-imported-function-namespace','mlir-typed-closure-objects-escape','mlir-typed-string-defaults-escape','mlir-typed-regexp-escape','mlir-typed-regexp-prototype','mlir-typed-regexp-match-escape')){
             $previous=$ErrorActionPreference
             $rejectedAssembly="$directory/Rejected.dll"
             $rejectedDump="$directory/Rejected.mlir"
@@ -467,6 +467,15 @@ try {
                 throw 'Expected direct typed RegExp calls and lastIndex access'
             }
         }
+        if($fixture -eq 'mlir-typed-regexp-matches'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func.call @__tsnet_regexp_exec\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_match_capture\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_match_capture_length\(' -or
+                $typedOutput -match 'func.call @__tsnet_(property_get|index_get|method_)'){
+                throw 'Expected typed regex matches and direct capture reads'
+            }
+        }
         Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll "$directory/Tsnet.Runtime.dll" -Force
         $assemblies=@('App')
         if($options.Count -ne 0){
@@ -476,6 +485,11 @@ try {
                 throw "Default compilation changed typed lowering: $fixture"
             }
             $assemblies+= 'Default'
+        }
+        if($fixture -eq 'mlir-typed-regexp-matches'){
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --no-dynamic --no-optimize $source "$directory/NoOptimize.dll"
+            if($LASTEXITCODE){throw "Unoptimized compilation failed: $fixture"}
+            $assemblies+= 'NoOptimize'
         }
         try {
             $ErrorActionPreference='Continue'
