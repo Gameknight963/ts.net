@@ -21,7 +21,7 @@ struct Inliner : mlir::DialectInlinerInterface {
             BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp, ProvenNumberOp,
             ClrRecordCastOp, ClrRecordNewOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
             ClrListAppendOp, ClrListReadOp, ClrListCountOp,
-            ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp,
+            ClrDelegateOp, ClrDelegateCallOp, ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp,
             StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>(op);
     }
 };
@@ -31,7 +31,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     // Promotion creates ub.poison even when the input has no UB operations.
     context->getOrLoadDialect<mlir::ub::UBDialect>();
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType, CollectionViewType>();
-    addTypes<ClrRecordType, ClrRecordListType, ClrNumberDelegateType, ClrNumberDelegateListType>();
+    addTypes<ClrRecordType, ClrRecordListType, ClrDelegateType, ClrNumberDelegateType, ClrNumberDelegateListType>();
     addTypes<ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType, ClrNumberExecutorType>();
     addTypes<ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrNumberArrayDelegateType>();
     addTypes<Uint32ArrayType, NumericArrayType>();
@@ -39,7 +39,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addOperations<TryCatchOp, LeaveProtectedOp>();
     addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
         ClrListAppendOp, ClrListReadOp, ClrListCountOp>();
-    addOperations<ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp>();
+    addOperations<ClrDelegateOp, ClrDelegateCallOp, ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp>();
     addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
         NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
         BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp, ProvenNumberOp>();
@@ -251,6 +251,17 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     if (tag == "optional_string") return OptionalStringType::get(getContext());
     if (tag == "collection_block") return CollectionBlockType::get(getContext());
     if (tag == "collection_view") return CollectionViewType::get(getContext());
+    if (tag == "clr_delegate") {
+        mlir::Type value;
+        if (mlir::failed(parser.parseLess()) || mlir::failed(parser.parseType(value)) ||
+            mlir::failed(parser.parseGreater())) return {};
+        auto signature = mlir::dyn_cast<mlir::FunctionType>(value);
+        if (!signature || signature.getNumInputs() > 16 || signature.getNumResults() > 1) {
+            parser.emitError(parser.getNameLoc(), "CLR delegate requires a function signature with at most 16 arguments and one result");
+            return {};
+        }
+        return ClrDelegateType::get(getContext(), signature);
+    }
     if (tag == "clr_number_delegate") return ClrNumberDelegateType::get(getContext());
     if (tag == "clr_number_delegate_list") return ClrNumberDelegateListType::get(getContext());
     if (tag == "clr_number_unary_delegate") return ClrNumberUnaryDelegateType::get(getContext());
@@ -289,6 +300,10 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
     if (mlir::isa<OptionalStringType>(type)) { printer << "optional_string"; return; }
     if (mlir::isa<CollectionBlockType>(type)) { printer << "collection_block"; return; }
     if (mlir::isa<CollectionViewType>(type)) { printer << "collection_view"; return; }
+    if (auto delegate = mlir::dyn_cast<ClrDelegateType>(type)) {
+        printer << "clr_delegate<" << delegate.getSignature() << '>';
+        return;
+    }
     if (mlir::isa<ClrNumberDelegateType>(type)) { printer << "clr_number_delegate"; return; }
     if (mlir::isa<ClrNumberDelegateListType>(type)) { printer << "clr_number_delegate_list"; return; }
     if (mlir::isa<ClrNumberUnaryDelegateType>(type)) { printer << "clr_number_unary_delegate"; return; }
@@ -322,6 +337,30 @@ mlir::Type clrFieldType(mlir::Operation *operation) {
     return field ? field.getValue() : mlir::Type{};
 }
 }
+mlir::LogicalResult ClrDelegateOp::verify() {
+    auto *op = getOperation();
+    auto delegate = mlir::dyn_cast<ClrDelegateType>(op->getResult(0).getType());
+    auto callee = op->getAttrOfType<mlir::FlatSymbolRefAttr>("callee");
+    if (!delegate || !callee || op->getAttrs().size() != 1)
+        return emitOpError("requires a delegate type and flat callee");
+    auto target = mlir::SymbolTable::lookupNearestSymbolFrom<mlir::func::FuncOp>(op, callee);
+    if (!target || target.isExternal() || target.getFunctionType() != delegate.getSignature())
+        return emitOpError("requires a defined function with the matching signature");
+    return mlir::success();
+}
+
+mlir::LogicalResult ClrDelegateCallOp::verify() {
+    auto *op = getOperation();
+    if (op->getNumOperands() == 0 || !op->getAttrs().empty())
+        return emitOpError("requires a delegate operand");
+    auto delegate = mlir::dyn_cast<ClrDelegateType>(op->getOperand(0).getType());
+    if (!delegate ||
+        !llvm::equal(llvm::drop_begin(op->getOperandTypes()), delegate.getSignature().getInputs()) ||
+        !llvm::equal(op->getResultTypes(), delegate.getSignature().getResults()))
+        return emitOpError("requires arguments and results matching the delegate signature");
+    return mlir::success();
+}
+
 mlir::LogicalResult ClrNumberDelegateOp::verify() {
     auto *op = getOperation();
     auto callee = op->getAttrOfType<mlir::FlatSymbolRefAttr>("callee");
@@ -558,7 +597,7 @@ mlir::LogicalResult LocalOp::verify() {
     auto element = type.getElementType();
     if (!element.isF64() && !element.isSignlessInteger(1) &&
         !mlir::isa<StringType, ValueType, Uint32ArrayType, NumericArrayType, ClrRecordType, ClrRecordListType,
-            ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
+            ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
             ClrNumberPromiseListType, ClrNumberArrayPromiseType>(element))
         return emitOpError("requires a supported local element type");
     if (!getOperation()->getAttrs().empty()) return emitOpError("does not support attributes");

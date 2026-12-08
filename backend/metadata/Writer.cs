@@ -150,6 +150,9 @@ sealed class AssemblyPlan
     }
 
     EntityHandle Handle(int id) => id == 0 ? default : handles[id];
+    const int FirstTypeParameter = -64;
+    internal static int TypeParameter(int index) => FirstTypeParameter - index;
+
     void EncodeType(SignatureTypeEncoder encoder, int type)
     {
         if (arrayTypes.TryGetValue(type, out int element))
@@ -183,6 +186,8 @@ sealed class AssemblyPlan
             case -17: encoder.GenericTypeParameter(0); break;
             case -18: encoder.UInt32(); break;
             case -19: encoder.GenericTypeParameter(1); break;
+            case <= FirstTypeParameter and >= FirstTypeParameter - 16:
+                encoder.GenericTypeParameter(FirstTypeParameter - type); break;
             default: encoder.Type(Handle(type), isValueType: externalValueTypes.Contains(type)); break;
         }
     }

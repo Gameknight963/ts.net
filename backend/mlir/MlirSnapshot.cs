@@ -83,6 +83,8 @@ public sealed record MlirType
     public string? DataHex { get; init; }
     public string? DisplayHex { get; init; }
     public ImmutableArray<MlirRecordField> Fields { get; init; }
+    public ImmutableArray<MlirType> Inputs { get; init; }
+    public ImmutableArray<MlirType> Outputs { get; init; }
 }
 
 public sealed record MlirRecordField(string NameHex, MlirType Type);

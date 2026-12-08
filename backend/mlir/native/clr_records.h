@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mlir/IR/BuiltinAttributes.h"
+#include "mlir/IR/BuiltinTypes.h"
 #include "mlir/IR/OpDefinition.h"
 #include "mlir/IR/TypeSupport.h"
 
@@ -93,8 +94,43 @@ public:
     static constexpr llvm::StringLiteral name = "tsnet.clr_number_delegate_list";
 };
 
+struct DelegateStorage final : mlir::TypeStorage {
+    using KeyTy = mlir::FunctionType;
+    explicit DelegateStorage(KeyTy signature) : signature(signature) {}
+    bool operator==(const KeyTy &key) const { return signature == key; }
+    static DelegateStorage *construct(mlir::TypeStorageAllocator &allocator, const KeyTy &key) {
+        return new (allocator.allocate<DelegateStorage>()) DelegateStorage(key);
+    }
+    mlir::FunctionType signature;
+};
+class ClrDelegateType : public mlir::Type::TypeBase<ClrDelegateType, mlir::Type, DelegateStorage,
+    mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrDelegateType)
+    static constexpr llvm::StringLiteral name = "tsnet.clr_delegate";
+    mlir::FunctionType getSignature() const { return getImpl()->signature; }
+};
+
 template<typename Concrete, template<typename> class Operands, template<typename> class Results>
 using RecordOp = mlir::Op<Concrete, Operands, Results, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors>;
+
+class ClrDelegateOp : public RecordOp<ClrDelegateOp, mlir::OpTrait::ZeroOperands, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrDelegateOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_delegate"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { static const llvm::StringRef names[] = {"callee"}; return names; }
+    mlir::LogicalResult verify();
+};
+class ClrDelegateCallOp : public RecordOp<ClrDelegateCallOp, mlir::OpTrait::VariadicOperands, mlir::OpTrait::VariadicResults> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrDelegateCallOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_delegate_call"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
 
 class ClrNumberDelegateOp : public RecordOp<ClrNumberDelegateOp, mlir::OpTrait::VariadicOperands, mlir::OpTrait::OneResult> {
 public:

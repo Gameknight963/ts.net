@@ -62,6 +62,12 @@ Object type(mlir::Type t) {
     if (mlir::isa<tsnet::OptionalStringType>(t)) return Object{{"kind", "optional_string"}};
     if (mlir::isa<tsnet::CollectionBlockType>(t)) return Object{{"kind", "collection_block"}};
     if (mlir::isa<tsnet::CollectionViewType>(t)) return Object{{"kind", "collection_view"}};
+    if (auto delegate = mlir::dyn_cast<tsnet::ClrDelegateType>(t)) {
+        Array inputs, outputs;
+        for (auto input : delegate.getSignature().getInputs()) inputs.push_back(type(input));
+        for (auto output : delegate.getSignature().getResults()) outputs.push_back(type(output));
+        return Object{{"kind", "clr_delegate"}, {"inputs", std::move(inputs)}, {"outputs", std::move(outputs)}};
+    }
     if (mlir::isa<tsnet::ClrNumberDelegateType>(t)) return Object{{"kind", "clr_number_delegate"}};
     if (mlir::isa<tsnet::ClrNumberDelegateListType>(t)) return Object{{"kind", "clr_number_delegate_list"}};
     if (mlir::isa<tsnet::ClrNumberUnaryDelegateType>(t)) return Object{{"kind", "clr_number_unary_delegate"}};
