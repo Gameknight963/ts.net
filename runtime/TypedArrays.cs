@@ -272,6 +272,14 @@ public static partial class Js
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double? MlirReadByteNumberAtLong(byte[] bytes, long index) =>
+        (ulong)index < (uint)bytes.Length ? bytes[(int)index] : null;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MlirReadByteOrZeroAtLong(byte[] bytes, long index) =>
+        (ulong)index < (uint)bytes.Length ? bytes[(int)index] : 0;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static int BytePosition(byte[] bytes, double index)
     {
         int position = unchecked((int)index);

@@ -277,6 +277,7 @@ sealed class AssemblyPlan
                 case 0x6a:
                 case 0xb7: // conv.ovf.i4
                 case 0x6c:
+                case 0x6e: // conv.u8
                 case 0x74:
                 case 0x75:
                 case 0x76:

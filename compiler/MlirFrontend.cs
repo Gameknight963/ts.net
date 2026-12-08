@@ -308,9 +308,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_probe_byte_read_buffer(!tsnet.value) -> memref<?xi8>");
         module.AppendLine("  func.func private @__tsnet_has_byte_read_buffer(memref<?xi8>) -> i1");
         module.AppendLine("  func.func private @__tsnet_read_byte_number(memref<?xi8>, f64) -> !tsnet.number");
-        module.AppendLine("  func.func private @__tsnet_uint8_literal(!tsnet.string) -> !tsnet.uint8_array");
-        module.AppendLine("  func.func private @__tsnet_uint8_read(!tsnet.uint8_array, f64) -> !tsnet.number");
-        module.AppendLine("  func.func private @__tsnet_uint8_read_int(!tsnet.uint8_array, f64) -> i32");
+        if (captures.Uint8ArrayLiterals.Count != 0)
+        {
+            module.AppendLine("  func.func private @__tsnet_uint8_literal(!tsnet.string) -> !tsnet.uint8_array");
+            module.AppendLine("  func.func private @__tsnet_uint8_read(!tsnet.uint8_array, f64) -> !tsnet.number");
+            module.AppendLine("  func.func private @__tsnet_uint8_read_int(!tsnet.uint8_array, f64) -> i32");
+            module.AppendLine("  func.func private @__tsnet_uint8_read_index(!tsnet.uint8_array, i64) -> !tsnet.number");
+            module.AppendLine("  func.func private @__tsnet_uint8_read_int_index(!tsnet.uint8_array, i64) -> i32");
+        }
         module.AppendLine("  func.func private @__tsnet_byte_window_position(memref<?xi8>, f64, i1, i32, i32) -> i32");
         module.AppendLine("  func.func private @__tsnet_read_byte_at(memref<?xi8>, i32) -> i32");
         module.AppendLine("  func.func private @__tsnet_probe_int32_write_buffer(!tsnet.value, i32) -> memref<?xi8>");
@@ -798,6 +803,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         bindings.Add("__tsnet_uint8_literal", new("System.Runtime", "System", "Convert", "FromHexString"));
         bindings.Add("__tsnet_uint8_read", new("Tsnet.Runtime", "", "Js", "MlirReadByteNumber"));
         bindings.Add("__tsnet_uint8_read_int", new("Tsnet.Runtime", "", "Js", "MlirReadByteOrZero"));
+        bindings.Add("__tsnet_uint8_read_index", new("Tsnet.Runtime", "", "Js", "MlirReadByteNumberAtLong"));
+        bindings.Add("__tsnet_uint8_read_int_index", new("Tsnet.Runtime", "", "Js", "MlirReadByteOrZeroAtLong"));
         string assemblyName = Path.GetFileNameWithoutExtension(path);
         (string Source, byte[] Assembly) CompileCandidate(bool typed, bool general = false, string reason = null)
         {

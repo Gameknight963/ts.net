@@ -908,6 +908,9 @@ internal static partial class MlirAssemblyEmitter
                         case "arith.fptosi":
                             Arity(1, 1); Expect(op.Operands[0], new(Kind.Double)); Expect(op.Results[0].Id, new(Kind.Int32));
                             Load(op.Operands[0]); Ins(0x69); break;
+                        case "arith.extsi": case "arith.extui":
+                            Arity(1, 1); Expect(op.Operands[0], new(Kind.Int32)); Expect(op.Results[0].Id, new(Kind.Int64));
+                            Load(op.Operands[0]); Ins(op.Name == "arith.extsi" ? 0x6a : 0x6e); break;
                         case "arith.index_cast":
                             Arity(1, 1);
                             Expect(op.Operands[0], new(Kind.Int32)); Expect(op.Results[0].Id, new(Kind.Index));

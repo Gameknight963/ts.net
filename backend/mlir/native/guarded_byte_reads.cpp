@@ -212,6 +212,71 @@ void findReads(Block &block, Imports &imports) {
     }
 }
 
+struct IntegerIndex {
+    Value bits;
+    bool unsignedIndex = false;
+    int64_t displacement = 0;
+};
+
+IntegerIndex promotedIndex(Value index) {
+    if (auto cast = index.getDefiningOp<arith::SIToFPOp>(); cast && cast.getIn().getType().isSignlessInteger(32))
+        return {cast.getIn()};
+    if (auto cast = index.getDefiningOp<arith::UIToFPOp>(); cast && cast.getIn().getType().isSignlessInteger(32))
+        return {cast.getIn(), true};
+    return {};
+}
+
+IntegerIndex displacedIndex(Value index) {
+    if (auto direct = promotedIndex(index); direct.bits) return direct;
+    FloatAttr displacement;
+    IntegerIndex base;
+    int direction = 1;
+    if (auto add = index.getDefiningOp<arith::AddFOp>(); add && add.getFastmath() == arith::FastMathFlags::none) {
+        if (matchPattern(add.getRhs(), m_Constant(&displacement))) base = promotedIndex(add.getLhs());
+        else if (matchPattern(add.getLhs(), m_Constant(&displacement))) base = promotedIndex(add.getRhs());
+    } else if (auto sub = index.getDefiningOp<arith::SubFOp>(); sub && sub.getFastmath() == arith::FastMathFlags::none &&
+               matchPattern(sub.getRhs(), m_Constant(&displacement))) {
+        base = promotedIndex(sub.getLhs());
+        direction = -1;
+    }
+    if (!base.bits) return {};
+    double delta = displacement.getValueAsDouble();
+    if (!(delta >= std::numeric_limits<int32_t>::min() && delta <= std::numeric_limits<int32_t>::max()) ||
+        delta != std::trunc(delta)) return {};
+    // Both the promoted index and its sum with a signed i32 are exact in f64.
+    base.displacement = direction * static_cast<int64_t>(delta);
+    return base;
+}
+
+void lowerIntegerByteReads(ModuleOp module, SymbolTable &symbols, StringRef sourceName,
+                           StringRef targetName, Type result) {
+    auto *context = module.getContext();
+    auto array = tsnet::Uint8ArrayType::get(context);
+    auto i64 = IntegerType::get(context, 64);
+    auto source = Imports::find(symbols, sourceName, {array, Float64Type::get(context)}, result);
+    auto target = Imports::find(symbols, targetName, {array, i64}, result);
+    if (!source || !target) return;
+    for (auto function : module.getOps<func::FuncOp>())
+        function.walk([&](func::CallOp call) {
+            if (call.getCallee() != source.getSymName() ||
+                call->getParentWithTrait<OpTrait::SymbolTable>() != module.getOperation()) return;
+            IntegerIndex index = displacedIndex(call.getOperand(1));
+            if (!index.bits) return;
+            OpBuilder builder(call);
+            const auto location = call.getLoc();
+            Value wide;
+            if (index.unsignedIndex) wide = builder.create<arith::ExtUIOp>(location, i64, index.bits);
+            else wide = builder.create<arith::ExtSIOp>(location, i64, index.bits);
+            if (index.displacement != 0) {
+                auto amount = builder.create<arith::ConstantIntOp>(location, index.displacement, 64);
+                wide = builder.create<arith::AddIOp>(location, wide, amount);
+            }
+            auto read = builder.create<func::CallOp>(location, target, ValueRange{call.getOperand(0), wide});
+            call.getResult(0).replaceAllUsesWith(read.getResult(0));
+            call.erase();
+        });
+}
+
 struct GuardedByteReads final : PassWrapper<GuardedByteReads, OperationPass<ModuleOp>> {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(GuardedByteReads)
     StringRef getArgument() const override { return "tsnet-guard-byte-reads"; }
@@ -225,6 +290,8 @@ struct GuardedByteReads final : PassWrapper<GuardedByteReads, OperationPass<Modu
         auto f64 = Float64Type::get(context);
         auto i32 = IntegerType::get(context, 32);
         auto i1 = IntegerType::get(context, 1);
+        lowerIntegerByteReads(getOperation(), symbols, "__tsnet_uint8_read", "__tsnet_uint8_read_index", number);
+        lowerIntegerByteReads(getOperation(), symbols, "__tsnet_uint8_read_int", "__tsnet_uint8_read_int_index", i32);
         auto bytes = MemRefType::get({ShapedType::kDynamic}, IntegerType::get(context, 8));
         Imports imports{
             Imports::find(symbols, "__tsnet_index_get_number", {value, number}, number),

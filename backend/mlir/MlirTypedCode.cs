@@ -151,6 +151,8 @@ internal static partial class MlirAssemblyEmitter
             "ToInt32" => Signature(Kind.Int32, Kind.Double),
             "MlirReadByteNumber" => Signature(Kind.Number, Kind.ByteReadBuffer, Kind.Double),
             "MlirReadByteOrZero" => Signature(Kind.Int32, Kind.ByteReadBuffer, Kind.Double),
+            "MlirReadByteNumberAtLong" => Signature(Kind.Number, Kind.ByteReadBuffer, Kind.Int64),
+            "MlirReadByteOrZeroAtLong" => Signature(Kind.Int32, Kind.ByteReadBuffer, Kind.Int64),
             "RequireFieldReceiver" => Signature(Kind.Void, Kind.Boolean, Kind.String),
             "LoopLimit" => Signature(Kind.Int32, Kind.Double),
             "CanonicalNumber" => Signature(Kind.Double, Kind.Double),
