@@ -45,14 +45,30 @@ internal sealed partial class MlirPlainClasses
         bool Declaration(int id) => N(id) is { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } n &&
             captures.Declarations.TryGetValue(id, out var binding) && !binding.IsVar && !binding.IsParameter &&
             declarations[n.symbol].Count() == 1;
-        string ScalarStorage(Node node) => captures.StringDefaultParameters.Contains(node.symbol) ? "!tsnet.string" :
-            get_type(node.type, c).kind switch
+        string ScalarStorage(int id)
         {
-            TypeKind.Number => "!tsnet.number",
-            TypeKind.Boolean => "!tsnet.optional_boolean",
-            TypeKind.String => "!tsnet.string",
-            _ => null
-        };
+            var node = N(id);
+            if (captures.StringDefaultParameters.Contains(node.symbol) || get_type(node.type, c).kind == TypeKind.String)
+                return names[node.symbol].All(AcceptsOptionalString) ? "!tsnet.optional_string" : "!tsnet.string";
+            return get_type(node.type, c).kind switch
+            {
+                TypeKind.Number => "!tsnet.number",
+                TypeKind.Boolean => "!tsnet.optional_boolean",
+                _ => null
+            };
+        }
+
+        bool AcceptsOptionalString(int id)
+        {
+            var consumer = N(Parent(id));
+            // Member access checks for an absent receiver. Builtin constructors
+            // and ordinary assignments can consume an absent string directly.
+            if (consumer is { kind: NodeKind.Property } && consumer.left == id) return true;
+            if (consumer is { kind: NodeKind.Construct } && consumer.left != id)
+                return N(consumer.left).kind == NodeKind.BuiltinNamespace;
+            return consumer is { kind: NodeKind.Assign } && consumer.left == id &&
+                is_text(get_token(consumer.token, c).text, "=", c);
+        }
         bool PlainParameter(int id) => OrdinaryForwardingParameter(N(id) with { left = 0 });
         bool PlainCall(int id, int target, Node function)
         {
@@ -133,7 +149,7 @@ internal sealed partial class MlirPlainClasses
                 var binding = N(id);
                 var references = names[binding.symbol].Where(read => Owner(read) != factoryId).ToArray();
                 if (references.Length == 0) continue;
-                string storage = ScalarStorage(binding);
+                string storage = ScalarStorage(id);
                 if (storage == null || !references.All(read => methodIds.Contains(Owner(read)) && incoming[read] == 1) ||
                     binding.constant && references.Any(read => N(Parent(read)).left == read &&
                         N(Parent(read)).kind is NodeKind.Assign or NodeKind.Update) ||

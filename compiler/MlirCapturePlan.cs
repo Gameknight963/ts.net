@@ -231,19 +231,6 @@ internal sealed partial class MlirCapturePlan
                 }
             }
         }
-        if (typedModuleStorage)
-        {
-            result.PlanTypedArrays(c);
-            result.PlanTypedCollections(c);
-            result.PlanTypedRegExp(c);
-            result.PlanReturnedClosures(c);
-            result.PlanStaticBindings(c);
-            result.FinalizeReturnedClosures();
-            result.PlainClasses.Select(c, result);
-            result.PlainClasses.SelectLiteralLists(c, result);
-            result.PlanTypedClosures(c);
-            result.PlanTypedPromises(c);
-        }
         foreach (int symbol in result.RootFunctions.Keys)
         {
             var declaration = result.RootFunctions[symbol];
@@ -265,9 +252,19 @@ internal sealed partial class MlirCapturePlan
         }
         if (typedModuleStorage)
         {
+            result.PlanTypedArrays(c);
+            result.PlanTypedCollections(c);
             result.PlanStringDefaults(c);
-            result.PlainClasses.SelectRecordArguments(c, result);
             result.PlainClasses.SelectClosureObjects(c, result);
+            result.PlanTypedRegExp(c);
+            result.PlanReturnedClosures(c);
+            result.PlanStaticBindings(c);
+            result.FinalizeReturnedClosures();
+            result.PlainClasses.Select(c, result);
+            result.PlainClasses.SelectLiteralLists(c, result);
+            result.PlanTypedClosures(c);
+            result.PlanTypedPromises(c);
+            result.PlainClasses.SelectRecordArguments(c, result);
         }
         if (!result.Enabled) return result;
         // All declaration objects are created once per entry run. Even a direct

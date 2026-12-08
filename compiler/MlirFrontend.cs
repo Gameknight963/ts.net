@@ -439,7 +439,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     string StorageType(Node node)
     {
         if (captures.RegExpMatchBindings.Contains(node.symbol)) return MlirCapturePlan.RegExpMatchStorage;
-        if (captures.RegExpBindings.Contains(node.symbol)) return MlirCapturePlan.RegExpStorage;
+        if (captures.RegExpBindings.Contains(node.symbol) || node.kind == NodeKind.Function && captures.RegExpReturns.Contains(node.symbol))
+            return MlirCapturePlan.RegExpStorage;
         if (captures.StringDefaultParameters.Contains(node.symbol)) return "!tsnet.string";
         if (node.kind == NodeKind.Function && captures.PlainClasses.ListResults.TryGetValue(node.symbol, out var list))
             return PlainClassType(list, list: true);
