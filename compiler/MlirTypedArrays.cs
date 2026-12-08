@@ -160,7 +160,8 @@ internal sealed partial class MlirFrontend
     const string NumericArrayStorage = MlirCapturePlan.NumericArrayStorage;
     const string StringArrayStorage = MlirCapturePlan.StringArrayStorage;
     const string RegExpArrayStorage = MlirCapturePlan.RegExpArrayStorage;
-    static bool IsTypedArray(string storage) => storage is Uint32ArrayStorage or NumericArrayStorage or StringArrayStorage or RegExpArrayStorage;
+    static bool IsTypedArray(string storage) => storage is Uint32ArrayStorage or NumericArrayStorage or StringArrayStorage or RegExpArrayStorage ||
+        MlirCapturePlan.OwnedIntegerStorage(storage);
 
     sealed partial class Body
     {
@@ -196,7 +197,8 @@ internal sealed partial class MlirFrontend
             {
                 var source = N(node.right);
                 Value key;
-                if (array.Type is StringArrayStorage or RegExpArrayStorage && source.kind == NodeKind.Undefined)
+                if ((array.Type is StringArrayStorage or RegExpArrayStorage || MlirCapturePlan.OwnedIntegerStorage(array.Type)) &&
+                    source.kind == NodeKind.Undefined)
                 {
                     if (source.left != 0) Expression(source.left);
                     key = Constant(0) with { Defined = Boolean(false).Name };
@@ -225,14 +227,21 @@ internal sealed partial class MlirFrontend
                 return reference.Numeric
                     ? Unpack(Call("__tsnet_read_numeric_array", "!tsnet.number", reference.Receiver, Pack(reference.Key)))
                     : Call("__tsnet_numeric_array_length", "f64", reference.Receiver);
+            if (reference.Receiver.Type == MlirCapturePlan.Uint8ArrayStorage)
+                return reference.Numeric
+                    ? Unpack(Call("__tsnet_uint8_read", "!tsnet.number", reference.Receiver, NumericValue(reference.Key, node)))
+                    : Call("__tsnet_uint8_array_length", "f64", reference.Receiver);
+            string family = IntegerArrayFamily(reference.Receiver.Type);
             return reference.Numeric
-                ? Unpack(Call("__tsnet_read_uint32_array", "!tsnet.number", reference.Receiver, NumericValue(reference.Key, node)))
-                : Call("__tsnet_uint32_array_length", "f64", reference.Receiver);
+                ? Unpack(Call($"__tsnet_read_{family}_array", "!tsnet.number", reference.Receiver, NumericValue(reference.Key, node)))
+                : Call($"__tsnet_{family}_array_length", "f64", reference.Receiver);
         }
 
         void TypedArrayWrite(Reference reference, Value value, Node node)
         {
             if (!reference.Numeric) throw RejectTyped(node, "Array length assignment requires the compatibility path");
+            if (reference.Receiver.Type == MlirCapturePlan.Uint8ArrayStorage)
+                throw RejectTyped(node, "Writes to this byte array require the compatibility path");
             if (reference.Receiver.Type == RegExpArrayStorage)
             {
                 Expect(value, MlirCapturePlan.RegExpStorage, node);
@@ -254,7 +263,7 @@ internal sealed partial class MlirFrontend
             if (key.Defined != null)
                 key = Instruction($"\"tsnet.proven_number\"({key.Name}, {key.Defined}) : (f64, i1) -> f64", "f64");
             var number = NumericValue(scalar, node);
-            Effect("__tsnet_write_uint32_array", reference.Receiver, key, number);
+            Effect($"__tsnet_write_{IntegerArrayFamily(reference.Receiver.Type)}_array", reference.Receiver, key, number);
         }
 
         bool IsNumericArrayExpression(int id)

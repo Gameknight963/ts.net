@@ -84,7 +84,7 @@ internal static partial class MlirAssemblyEmitter
             foreach (var part in type.Inputs.Concat(type.Outputs)) CheckType(part, function, source);
             return;
         }
-        if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "uint32_array" or "numeric_array" or
+        if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "uint16_array" or "int32_array" or "uint32_array" or "numeric_array" or
             "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" or
             "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or
             "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "regexp" or "regexp_array" or "regexp_match" or "string_or_regexp" or "string_array" or "optional_string" ||
@@ -258,6 +258,15 @@ internal static partial class MlirAssemblyEmitter
             "MlirUint32ArrayLength" => Signature(Kind.Double, Kind.Uint32Array),
             "MlirReadUint32Array" => Signature(Kind.Number, Kind.Uint32Array, Kind.Double),
             "MlirWriteUint32Array" => Signature(Kind.Void, Kind.Uint32Array, Kind.Double, Kind.Double),
+            "MlirNewUint16Array" => Signature(Kind.Uint16Array, Kind.Double),
+            "MlirUint16ArrayLength" => Signature(Kind.Double, Kind.Uint16Array),
+            "MlirReadUint16Array" => Signature(Kind.Number, Kind.Uint16Array, Kind.Double),
+            "MlirWriteUint16Array" => Signature(Kind.Void, Kind.Uint16Array, Kind.Double, Kind.Double),
+            "MlirNewInt32Array" => Signature(Kind.Int32Array, Kind.Double),
+            "MlirInt32ArrayLength" => Signature(Kind.Double, Kind.Int32Array),
+            "MlirReadInt32Array" => Signature(Kind.Number, Kind.Int32Array, Kind.Double),
+            "MlirWriteInt32Array" => Signature(Kind.Void, Kind.Int32Array, Kind.Double, Kind.Double),
+            "MlirUint8ArrayLength" => Signature(Kind.Double, Kind.ByteReadBuffer),
             _ => false
         };
 

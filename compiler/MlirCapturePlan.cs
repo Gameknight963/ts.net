@@ -254,6 +254,7 @@ internal sealed partial class MlirCapturePlan
         {
             result.PlanModuleArrows(c);
             result.PlanTypedArrays(c);
+            result.PlanOwnedIntegerArrays(c);
             result.PlanTypedCollections(c);
             result.PlanStringDefaults(c);
             result.PlainClasses.SelectClosureObjects(c, result);

@@ -1,9 +1,25 @@
+using System;
 using System.Runtime.CompilerServices;
 
 public static partial class Js
 {
     public static uint[] MlirNewUint32Array(int length) => new uint[length];
     public static double MlirUint32ArrayLength(uint[] values) => values.Length;
+    public static double MlirUint8ArrayLength(byte[] values) => values.Length;
+    public static double MlirUint16ArrayLength(ushort[] values) => values.Length;
+    public static double MlirInt32ArrayLength(int[] values) => values.Length;
+
+    static int OwnedTypedArrayLength(double length, int elementSize)
+    {
+        if (double.IsNaN(length)) return 0;
+        length = Math.Truncate(length);
+        if (length < 0 || length > Array.MaxLength / elementSize)
+            throw MakeThrown(new JsCaughtError("RangeError", "Invalid typed array length"));
+        return (int)length;
+    }
+
+    public static ushort[] MlirNewUint16Array(double length) => new ushort[OwnedTypedArrayLength(length, sizeof(ushort))];
+    public static int[] MlirNewInt32Array(double length) => new int[OwnedTypedArrayLength(length, sizeof(int))];
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double? MlirReadUint32Array(uint[] values, double key)
@@ -18,5 +34,35 @@ public static partial class Js
         int index = unchecked((int)key);
         if ((uint)index < (uint)values.Length && index == key)
             values[index] = unchecked((uint)ToInt32(value));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double? MlirReadUint16Array(ushort[] values, double key)
+    {
+        int index = unchecked((int)key);
+        return (uint)index < (uint)values.Length && index == key ? values[index] : null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double? MlirReadInt32Array(int[] values, double key)
+    {
+        int index = unchecked((int)key);
+        return (uint)index < (uint)values.Length && index == key ? values[index] : null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void MlirWriteUint16Array(ushort[] values, double key, double value)
+    {
+        int index = unchecked((int)key);
+        if ((uint)index < (uint)values.Length && index == key)
+            values[index] = unchecked((ushort)ToInt32(value));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void MlirWriteInt32Array(int[] values, double key, double value)
+    {
+        int index = unchecked((int)key);
+        if ((uint)index < (uint)values.Length && index == key)
+            values[index] = ToInt32(value);
     }
 }

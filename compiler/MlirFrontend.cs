@@ -147,6 +147,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_uint32_array_length({Uint32ArrayStorage}) -> f64");
         module.AppendLine($"  func.func private @__tsnet_read_uint32_array({Uint32ArrayStorage}, f64) -> !tsnet.number");
         module.AppendLine($"  func.func private @__tsnet_write_uint32_array({Uint32ArrayStorage}, f64, f64)");
+        DeclareOwnedArrayHelpers();
         module.AppendLine($"  func.func private @__tsnet_new_numeric_array(!tsnet.number) -> {NumericArrayStorage}");
         module.AppendLine($"  func.func private @__tsnet_numeric_array_length({NumericArrayStorage}) -> f64");
         if (captures.StoredClosureLists.Count != 0)
@@ -821,6 +822,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         BindStringArrays(bindings);
         BindTypedStringMethods(bindings);
         BindTypedRegExp(bindings);
+        BindOwnedArrayHelpers(bindings);
         bindings.Add("__tsnet_join_numeric_array", new("Tsnet.Runtime", "", "TypedNumberArray", "Join"));
         bindings.Add("__tsnet_uint8_literal", new("System.Runtime", "System", "Convert", "FromHexString"));
         bindings.Add("__tsnet_uint8_read", new("Tsnet.Runtime", "", "Js", "MlirReadByteNumber"));
@@ -2172,7 +2174,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             CheckSwitchBinding(node.symbol);
             string type = owner.StorageType(slots[node.symbol]);
             var value = Instruction($"memref.load %s{node.symbol}[%zero_index] : memref<1x{type}>", type);
-            if (Paired(type)) value = value with { Defined = Instruction($"memref.load %d{node.symbol}[%zero_index] : memref<1xi1>", "i1").Name };
+            if (Paired(type) && !definedLoopLocals.Contains(node.symbol))
+                value = value with { Defined = Instruction($"memref.load %d{node.symbol}[%zero_index] : memref<1xi1>", "i1").Name };
             return value;
         }
         Value Store(int symbol, Value value, bool initialize = false)
@@ -2745,6 +2748,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (IsStringArrayConstruction(id, n)) return StringArrayConstructor(n);
                     if (owner.captures.Uint32Constructions.TryGetValue(id, out int length))
                         return Call("__tsnet_new_uint32_array", Uint32ArrayStorage, Integer(length));
+                    if (owner.captures.OwnedIntegerConstructions.TryGetValue(id, out string arrayStorage))
+                        return ConstructOwnedIntegerArray(n, arrayStorage);
                     var target = Convert(Expression(n.left), "!tsnet.value", n);
                     if (owner.directClassFields.TryGetValue(id, out var construction))
                         return ProducerResult(ConstructDirectClass(construction, target, n.children, n), n);
@@ -3367,8 +3372,19 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         }
                     }
                     if (!emitted) {
+                        int guardedLocal = GuardedLoopLocal(id, n);
                         Jump(n.kind == NodeKind.Do ? body : check);
-                        Mark(body); Statement(n.kind == NodeKind.For ? n.fourth : n.right);
+                        bool definedInBody = false;
+                        if (guardedLocal != 0)
+                        {
+                            Mark(check);
+                            definedInBody = EmitGuardedLoopCondition(N(n.right), body, done);
+                            initialized = new(before);
+                        }
+                        Mark(body);
+                        if (definedInBody) definedLoopLocals.Add(guardedLocal);
+                        try { Statement(n.kind == NodeKind.For ? n.fourth : n.right); }
+                        finally { if (definedInBody) definedLoopLocals.Remove(guardedLocal); }
                         if (!terminated) Jump(n.kind == NodeKind.For ? increment : check);
                         // Continue may reach a block even if the body's last
                         // statement exits, so use the pre-loop initialization state.
@@ -3383,10 +3399,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             }
                             if (n.third != 0) Expression(n.third); Jump(check);
                         }
-                        Mark(check);
-                        int test = n.kind == NodeKind.For ? n.right : n.left;
-                        if (test == 0) Jump(body);
-                        else { var condition = Condition(test); Line($"cf.cond_br {condition.Name}, ^{body}, ^{done}"); terminated = true; }
+                        if (guardedLocal == 0)
+                        {
+                            Mark(check);
+                            int test = n.kind == NodeKind.For ? n.right : n.left;
+                            if (test == 0) Jump(body);
+                            else { var condition = Condition(test); Line($"cf.cond_br {condition.Name}, ^{body}, ^{done}"); terminated = true; }
+                        }
                     }
                     Mark(done); initialized = before; loops.Remove(id); breakEdges.Remove(id);
                     (environment, environmentSlot) = outerEnvironment; break;

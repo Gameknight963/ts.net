@@ -45,6 +45,7 @@ internal sealed partial class MlirPlainClasses
             var (id, source) = group.Single();
             var node = source.Source;
             if (!CouldBeRecord(source.Storage) || node.kind != NodeKind.Variable || captures.RegExpBindings.Contains(node.symbol) ||
+                captures.TypedArrayBindings.ContainsKey(node.symbol) ||
                 captures.TypedCallbackBindings.ContainsKey(node.symbol) ||
                 source.Scope == 0 && !flatModule.Contains(id) ||
                 source.Scope != 0 && captures.Captured.Contains(node.symbol) ||
@@ -60,6 +61,8 @@ internal sealed partial class MlirPlainClasses
         if (bindings.Count == 0 && captures.RootFunctions.Count == 0 && literalLists.Count == 0) return;
 
         var ids = Enumerable.Range(1, c.node_store.count());
+        var functionReturns = captures.OwnedIntegerConstructions.Count == 0 ? null :
+            ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(ReturnOwner);
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
@@ -71,6 +74,25 @@ internal sealed partial class MlirPlainClasses
         var returned = new Dictionary<RecordBinding, int>();
         var elementOrigins = new Dictionary<int, RecordBinding>();
         var listOrigins = new List<RecordBinding>();
+        int ReturnOwner(int id)
+        {
+            while (id != 0 && N(id).kind != NodeKind.Function) id = captures.Parents.at(id);
+            return id;
+        }
+
+        int RecordReturn(Node function)
+        {
+            int single = SoleReturn(function);
+            if (single != 0 || functionReturns == null) return single;
+            var body = N(function.left);
+            if (body.kind != NodeKind.Block) return 0;
+            int last = Nodes(body.children).LastOrDefault();
+            var statements = functionReturns[get_symbol(function.symbol, c).function];
+            if (N(last).kind != NodeKind.Return || statements.Count() != 1 || statements.Single() != last)
+                return 0;
+            return N(last).left;
+        }
+
         foreach (var list in literalLists)
         {
             var origin = new RecordBinding(list: list);
@@ -105,7 +127,8 @@ internal sealed partial class MlirPlainClasses
             }
             var node = N(id);
             if (Origin(id) is { } input) Connect(binding, input);
-            else if (LiteralFields(id, c) is { } fields && !RecordLiterals.ContainsKey(id))
+            else if (LiteralFields(id, c, leafStorage: field => captures.OwnedArrayValueStorage(field, c)) is { } fields &&
+                !RecordLiterals.ContainsKey(id))
                 binding.Literals.Add(id, fields);
             else if (node.kind == NodeKind.Conditional)
             {
@@ -127,7 +150,7 @@ internal sealed partial class MlirPlainClasses
             int symbol = function.symbol;
             var parameters = Nodes(function.children).Select(N).ToArray();
             int expression = CouldBeRecord(function) && !captures.RegExpReturns.Contains(symbol) &&
-                !RecordResults.ContainsKey(symbol) ? SoleReturn(function) : 0;
+                !RecordResults.ContainsKey(symbol) ? RecordReturn(function) : 0;
             if (expression != 0)
             {
                 var result = new RecordBinding(result: symbol);
