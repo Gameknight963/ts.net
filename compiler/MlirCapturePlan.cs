@@ -261,6 +261,7 @@ internal sealed partial class MlirCapturePlan
                 result.Captured.Add(symbol);
             }
         }
+        if (typedModuleStorage) result.PlainClasses.SelectRecordArguments(c, result);
         if (!result.Enabled) return result;
         // All declaration objects are created once per entry run. Even a direct
         // call must become an ordinary lookup if its binding can be replaced.
