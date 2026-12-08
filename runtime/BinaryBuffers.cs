@@ -98,9 +98,10 @@ public static partial class Js
         }
         internal override object InitializeDerived(object instance, object[] args) { var result = (TsObject)Construct(args); result.SetPrototype(((TsObject)instance).PropertyPrototype); return result; }
     }
-    static int BufferSliceIndex(object value, int length)
+    static int BufferSliceIndex(object value, int length) => BufferSliceIndex(Number(value), length);
+
+    static int BufferSliceIndex(double index, int length)
     {
-        double index = Number(value);
         if (double.IsNaN(index)) return 0;
         index = Math.Truncate(index);
         return (int)(index < 0 ? Math.Max(length + index, 0) : Math.Min(index, length));

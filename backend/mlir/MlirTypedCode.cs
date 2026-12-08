@@ -269,6 +269,7 @@ internal static partial class MlirAssemblyEmitter
             "MlirUint8ArrayLength" => Signature(Kind.Double, Kind.ByteReadBuffer),
             "MlirNewUint8Array" => Signature(Kind.ByteReadBuffer, Kind.Double),
             "MlirWriteUint8Array" => Signature(Kind.Void, Kind.ByteReadBuffer, Kind.Double, Kind.Double),
+            "MlirCopyByteWindow" => Signature(Kind.ByteReadBuffer, Kind.ByteReadBuffer, Kind.Number, Kind.Number),
             _ => false
         };
 

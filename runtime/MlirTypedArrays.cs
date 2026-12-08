@@ -22,6 +22,15 @@ public static partial class Js
     public static ushort[] MlirNewUint16Array(double length) => new ushort[OwnedTypedArrayLength(length, sizeof(ushort))];
     public static int[] MlirNewInt32Array(double length) => new int[OwnedTypedArrayLength(length, sizeof(int))];
 
+    public static byte[] MlirCopyByteWindow(byte[] values, double? start, double? end)
+    {
+        int first = BufferSliceIndex(start.GetValueOrDefault(), values.Length);
+        int last = end.HasValue ? BufferSliceIndex(end.Value, values.Length) : values.Length;
+        var copy = new byte[Math.Max(last - first, 0)];
+        values.AsSpan(first, copy.Length).CopyTo(copy);
+        return copy;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double? MlirReadUint32Array(uint[] values, double key)
     {

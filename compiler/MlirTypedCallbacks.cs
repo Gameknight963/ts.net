@@ -66,7 +66,16 @@ internal sealed partial class MlirPlainClasses
             if (incoming[name] != 1 || id == 0 || incoming[id] > 1 || call.kind != NodeKind.Call ||
                 call.left != name || call.right != 0 || call.third != 0 || call.fourth != 0) return null;
             var arguments = CallbackNodes(c, call.children).ToArray();
-            if (arguments.Length != parameters.Length || arguments.Any(arg => N(arg).kind == NodeKind.Spread)) return null;
+            if (arguments.Length > parameters.Length || arguments.Any(arg => N(arg).kind == NodeKind.Spread)) return null;
+            // A missing argument has no owned storage. Only pad the optional
+            // numeric parameters whose existing ABI can carry undefined.
+            for (int index = arguments.Length; index < parameters.Length; index++)
+            {
+                var parameter = N(parameters[index]);
+                if (!parameter.constant || parameter.type == 0 || get_type(parameter.type, c).kind != TypeKind.Number)
+                    return null;
+            }
+            if (arguments.Length != parameters.Length) Array.Resize(ref arguments, parameters.Length);
             sites.Add(arguments);
             callIds.Add(id);
         }
@@ -117,7 +126,7 @@ internal sealed partial class MlirPlainClasses
 
                 bool IncludeTarget(int argument)
                 {
-                    if (incoming[argument] != 1) return false;
+                    if (argument == 0 || incoming[argument] != 1) return false;
                     int value = argument;
                     var actual = N(argument);
                     if (actual.kind == NodeKind.Name)

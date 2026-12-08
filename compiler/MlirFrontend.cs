@@ -2539,14 +2539,17 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value Expression(int id) => EagerBinary(N(id), id) ? BinaryExpression(id) : ExpressionCore(id);
         Value BinaryExpression(int root)
         {
-            var pending = new Stack<(Node Node, Value? Left)>();
+            var pending = new Stack<(Node Node, Value? Left, bool CompareNull)>();
             int current = root;
             while (true)
             {
                 var node = N(current);
                 if (EagerBinary(node, current))
                 {
-                    pending.Push((node, null)); current = node.left; continue;
+                    int nullableOperand = LooseNullOperand(node);
+                    pending.Push((node, null, nullableOperand != 0));
+                    current = nullableOperand != 0 ? nullableOperand : node.left;
+                    continue;
                 }
                 var value = pending.TryPeek(out var parent) &&
                     owner.Op(parent.Node) is ("&" or "|" or "^" or "<<" or ">>" or ">>>") && IsTypedByteRead(node)
@@ -2554,11 +2557,16 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 while (true)
                 {
                     if (!pending.TryPop(out var frame)) return value;
+                    if (frame.CompareNull)
+                    {
+                        value = CompareWithNull(frame.Node, value);
+                        continue;
+                    }
                     if (frame.Left is {} left)
                     {
                         value = BinaryValues(frame.Node, left, value); continue;
                     }
-                    pending.Push((frame.Node, value)); current = frame.Node.right; break;
+                    pending.Push((frame.Node, value, false)); current = frame.Node.right; break;
                 }
             }
         }
@@ -2746,6 +2754,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.RegExpConstructions.Contains(id)) return ConstructTypedRegExp(n);
                     if (owner.captures.Uint8ArrayLiterals.TryGetValue(id, out string bytes))
                         return Call("__tsnet_uint8_literal", MlirCapturePlan.Uint8ArrayStorage, Text(bytes));
+                    if (owner.captures.OwnedByteCopies.TryGetValue(id, out var copy))
+                        return CopyByteWindow(copy, n);
                     if (owner.captures.NumericCollectionConstructions.TryGetValue(id, out string collection))
                         return Call(TypedCollectionPrefix(collection) + (owner.captures.OrderedMapConstructions.Contains(id) ? "new_ordered" : "new"), collection);
                     if (owner.captures.NumberPromiseConstructors.Contains(id)) return NewTypedPromise(n);
@@ -3190,6 +3200,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value DirectSourceArgument(int id, Node parameter)
         {
+            if ((id == 0 || N(id).kind == NodeKind.Undefined) && owner.StorageType(parameter) == "f64")
+                return OptionalNumberOperand(id, parameter);
             if (owner.captures.StringDefaultParameters.Contains(parameter.symbol) && (id == 0 || N(id).kind == NodeKind.Undefined))
                 return StringOperand(id);
             var value = id == 0 ? Undefined() : Expression(id);
