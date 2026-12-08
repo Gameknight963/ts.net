@@ -1317,6 +1317,20 @@ internal static partial class MlirAssemblyEmitter
                             Ins(0x73, sized ? list.SizedConstructor : list.Constructor);
                             break;
                         }
+                        case "tsnet.clr_list_copy":
+                        {
+                            Arity(1, 1);
+                            var result = Result();
+                            if (result.Kind != Kind.ClrRecordList) throw Unsupported("Expected a CLR record list");
+                            Expect(op.Operands[0], result);
+                            var list = ClrList(result);
+                            Load(op.Operands[0]);
+                            Ins(0x16); // start = 0
+                            Load(op.Operands[0]);
+                            Ins(0x6f, list.Count);
+                            Ins(0x6f, clrRecords.GetRange(list));
+                            break;
+                        }
                         case "tsnet.clr_list_append": case "tsnet.clr_list_read": case "tsnet.clr_list_count":
                         {
                             bool count = op.Name == "tsnet.clr_list_count";

@@ -10,8 +10,9 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> NullableListReads = [];
     internal readonly HashSet<int> ModuleLists = [];
     internal readonly Dictionary<int, int> FixedRecordArrays = [];
+    internal readonly HashSet<int> RecordListCopies = [];
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
-        HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices);
+        HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, Dictionary<int, int> Copies);
     readonly List<RecordList> literalLists = [];
 
     internal static int[] RecordIncomingEdges(Compiler c)
@@ -168,6 +169,7 @@ internal sealed partial class MlirPlainClasses
             var lengths = new HashSet<int>();
             var pushes = new HashSet<int>();
             var indices = new List<int>();
+            var copies = new Dictionary<int, int>();
 
             bool IncludeItems(int first)
             {
@@ -189,7 +191,8 @@ internal sealed partial class MlirPlainClasses
             }
 
             if (!IncludeItems(N(literal).children)) return;
-            foreach (int reference in names[list])
+            var pending = new Queue<int>(names[list]);
+            while (pending.TryDequeue(out int reference))
             {
                 int id = Parent(reference);
                 if (id == 0 || incoming[reference] != 1 || incoming[id] != 1) return;
@@ -208,24 +211,43 @@ internal sealed partial class MlirPlainClasses
                         operation.left != id || !IncludeItems(operation.children)) return;
                     pushes.Add(call);
                 }
+                else if (member.kind == NodeKind.Property && member.right == 0 &&
+                    is_text(member.name, "slice", c))
+                {
+                    int call = Parent(id);
+                    if (call == 0 || incoming[call] != 1 ||
+                        N(call) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0, children: 0 } operation ||
+                        operation.left != id ||
+                        !captures.Declarations.TryGetValue(Parent(call), out var copy) ||
+                        !LocalConstant(copy) || copy.Source.left != call || copy.Source.right != 0 || copy.Source.third != 0 ||
+                        Lists.ContainsKey(copy.Storage.symbol) || LocalInstances.ContainsKey(copy.Storage.symbol) ||
+                        copy.Storage.symbol == list ||
+                        !copies.TryAdd(copy.Storage.symbol, call)) return;
+                    foreach (int read in names[copy.Storage.symbol]) pending.Enqueue(read);
+                }
                 else return;
             }
             if (layout == null || indices.Count == 0) return;
             // Fixed numeric records already have a lowering that can eliminate
             // list storage and checked index conversions.
-            if (binding.Scope > 0 && pushes.Count == 0 && layout.All(field => field.Storage == "!tsnet.number")) return;
-            literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices));
+            if (binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 && layout.All(field => field.Storage == "!tsnet.number")) return;
+            literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies));
         }
     }
 
     void SelectRecordList(RecordList list, Field[] layout, MlirCapturePlan captures)
     {
         Lists.Add(list.Symbol, layout);
+        foreach (var (symbol, call) in list.Copies)
+        {
+            Lists.Add(symbol, layout);
+            RecordListCopies.Add(call);
+        }
         if (list.Module)
         {
             ModuleLists.Add(list.Symbol);
             captures.Captured.Remove(list.Symbol);
-            if (list.Pushes.Count == 0) FixedRecordArrays.Add(list.Literal, list.Records.Count);
+            if (list.Pushes.Count == 0 && list.Copies.Count == 0) FixedRecordArrays.Add(list.Literal, list.Records.Count);
         }
         ListLiterals.Add(list.Literal, layout);
         ListLengths.UnionWith(list.Lengths);

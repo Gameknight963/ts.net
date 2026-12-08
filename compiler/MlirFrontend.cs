@@ -2945,6 +2945,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.ListPushes.Contains(id) ||
                         owner.captures.NumberPromiseListPushes.Contains(id))
                         return PushClrList(n);
+                    if (owner.captures.PlainClasses.RecordListCopies.Contains(id))
+                        return CopyRecordList(n);
                     if (owner.captures.ClosureListCalls.Contains(id)) return CallStoredClosure(N(n.left));
                     if (owner.captures.NumericArrayConstructions.Contains(id)) return NumericArrayConstructor(n);
                     if (IsStringArrayConstruction(id, n)) return StringArrayConstructor(n);

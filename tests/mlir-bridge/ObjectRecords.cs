@@ -182,6 +182,10 @@ public static class ObjectRecords
                 %count = "tsnet.clr_list_count"(%entries) : (!tsnet.clr_record_list<{value = f64}>) -> i32
                 return %count : i32
               }
+              func.func @copy(%entries: !tsnet.clr_record_list<{value = f64}>) -> !tsnet.clr_record_list<{value = f64}> {
+                %copy = "tsnet.clr_list_copy"(%entries) : (!tsnet.clr_record_list<{value = f64}>) -> !tsnet.clr_record_list<{value = f64}>
+                return %copy : !tsnet.clr_record_list<{value = f64}>
+              }
               func.func @read(%entries: !tsnet.clr_record_list<{value = f64}>, %index: i32) -> f64 {
                 %entry = "tsnet.clr_list_read"(%entries, %index) : (!tsnet.clr_record_list<{value = f64}>, i32) -> !tsnet.clr_record<{value = f64}>
                 %value = "tsnet.clr_record_read"(%entry) {field = "value"} : (!tsnet.clr_record<{value = f64}>) -> f64
@@ -214,6 +218,12 @@ public static class ObjectRecords
                     "Typed list changed a record or signed zero");
                 field.SetValue(list[0], 19d);
                 Require(Equals(read.Invoke(null, [entries, 0]), 19d), "Typed reads lost record identity");
+                var copy = (System.Collections.IList)program.GetMethod("copy")!.Invoke(null, [entries])!;
+                Require(!ReferenceEquals(list, copy) && copy.Count == 1 && ReferenceEquals(list[0], copy[0]),
+                    "Copying a typed list must create a distinct list of the same records");
+                list.Clear();
+                Require(copy.Count == 1 && Equals(read.Invoke(null, [copy, 0]), 19d),
+                    "Changing the original list affected its copy");
                 var buildArray = program.GetMethod("build_array")!;
                 var array = (Array)buildArray.Invoke(null, [23d])!;
                 Require(buildArray.ReturnType == record.MakeArrayType() && Equals(field.GetValue(array.GetValue(0)), 23d),

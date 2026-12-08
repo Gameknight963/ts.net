@@ -26,7 +26,8 @@ internal static partial class MlirAssemblyEmitter
 
         readonly Dictionary<RecordLayout, RecordType> records = [];
         readonly Dictionary<int, ListType> lists = [];
-        int objectConstructor, genericList;
+        readonly Dictionary<int, int> listGetRanges = [];
+        int objectConstructor, genericList, openListType;
 
         internal RecordType Record(RecordLayout layout)
         {
@@ -67,6 +68,15 @@ internal static partial class MlirAssemblyEmitter
                 plan.Method(6, type, "get_Count", -6, [], flags: 1));
             lists.Add(elementType, list);
             return list;
+        }
+
+        internal int GetRange(ListType list)
+        {
+            if (listGetRanges.TryGetValue(list.Type, out int method)) return method;
+            if (openListType == 0) openListType = plan.GenericType(genericList, -17);
+            method = plan.Method(6, list.Type, "GetRange", openListType, [-6, -6], flags: 1);
+            listGetRanges.Add(list.Type, method);
+            return method;
         }
     }
 }

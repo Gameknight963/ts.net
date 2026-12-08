@@ -237,6 +237,12 @@ internal sealed partial class MlirFrontend
 
         Value ClrListCount(Value list) => FromInt32(ClrListSize(list), false);
 
+        Value CopyRecordList(Node call)
+        {
+            var list = Expression(N(call.left).left);
+            return Instruction($"\"tsnet.clr_list_copy\"({list.Name}) : ({list.Type}) -> {list.Type}", list.Type);
+        }
+
         Value RecordCollectionLength(Node node)
         {
             if (classListLoop is { } loop && N(node.left) is { kind: NodeKind.Name } receiver &&

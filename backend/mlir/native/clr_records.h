@@ -241,4 +241,12 @@ public:
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
 };
+class ClrListCopyOp : public RecordOp<ClrListCopyOp, mlir::OpTrait::OneOperand, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrListCopyOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_list_copy"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
 }
