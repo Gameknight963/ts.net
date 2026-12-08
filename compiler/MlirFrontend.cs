@@ -3385,7 +3385,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         }
                     }
                     if (!emitted) {
-                        int guardedLocal = GuardedLoopLocal(id, n);
+                        int guardedLocal = GuardedLoopLocal(n);
                         Jump(n.kind == NodeKind.Do ? body : check);
                         bool definedInBody = false;
                         if (guardedLocal != 0)
