@@ -124,6 +124,7 @@ internal static partial class MlirAssemblyEmitter
                 "FromRegExp" => Signature(Kind.StringOrRegExp, Kind.RegExp),
                 "TypeOf" or "AsString" => Signature(Kind.String, Kind.StringOrRegExp),
                 "AsRegExp" => Signature(Kind.RegExp, Kind.StringOrRegExp),
+                "Replace" => Signature(Kind.String, Kind.String, Kind.StringOrRegExp, Kind.String),
                 _ => false
             };
         if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "Convert", Method: "FromHexString" })

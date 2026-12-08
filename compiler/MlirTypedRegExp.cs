@@ -208,7 +208,11 @@ internal sealed partial class MlirCapturePlan
                 if (incoming[read] != 1) return false;
                 var parent = N(Parent(read));
                 if (parent.kind == NodeKind.TypeOf && parent.left == read) continue;
-                if (!GuardedUnionArm(read, symbol, out bool text)) return false;
+                if (!GuardedUnionArm(read, symbol, out bool text))
+                {
+                    if (parent.kind == NodeKind.Call && StringReplaceSearch(parent, read)) continue;
+                    return false;
+                }
                 if (text && !MlirPlainClasses.ReadOnlyUse(read, c, Parents)) return false;
                 unionReads.Add(read, text);
                 if (!text) pending.Enqueue(read);
