@@ -60,7 +60,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         // The array binding itself may be const. Counter and accumulator
         // writability are checked by the source operations in the plan.
         foreach (var plan in FindPrivateClassArrays(compiler, null, symbol => Local(symbol) ||
-            !captures.Captured.Contains(symbol) && captures.Bindings.TryGetValue(symbol, out var binding) &&
+            !captures.Captured.Contains(symbol) && !captures.PlainClasses.ModuleLists.Contains(symbol) &&
+            captures.Bindings.TryGetValue(symbol, out var binding) &&
             binding.Storage.constant && get_type(binding.Storage.type, compiler).kind == TypeKind.Array)) {
             var construction = get_node(plan.Construction, compiler);
             int symbol = construction.left == 0 ? 0 : get_node(construction.left, compiler).symbol;
@@ -2033,6 +2034,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         Store(global.symbol, CreateFunction(global, get_symbol(global.symbol, C).function, Environment()), initialize: true);
                 }
                 foreach (int symbol in owner.captures.StaticBindings.Keys.Concat(owner.captures.StaticCallbacks)
+                    .Concat(owner.captures.PlainClasses.ModuleLists)
                     .Concat(owner.captures.PlainClasses.Instances.Keys)
                     .Concat(owner.captures.PlainClasses.ClassDeclarations.Values))
                     Line($"\"tsnet.static_reset\"() {{slot = \"{symbol}\"}} : () -> ()");

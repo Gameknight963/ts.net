@@ -1158,7 +1158,7 @@ internal static partial class MlirAssemblyEmitter
                                 if (check) break;
                             }
                             var type = read ? Result() : f.Values[op.Operands[0]].Type;
-                            if (type.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.ClrRecord or Kind.Number or Kind.OptionalBoolean or Kind.Uint32Array or Kind.NumericArray or Kind.ClrNumberUnaryDelegate or Kind.ClrDelegate))
+                            if (type.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.ClrRecord or Kind.ClrRecordList or Kind.Number or Kind.OptionalBoolean or Kind.Uint32Array or Kind.NumericArray or Kind.ClrNumberUnaryDelegate or Kind.ClrDelegate))
                                 throw Unsupported("Unsupported static field type " + type.Kind);
                             if (!staticValues.TryGetValue(name, out var value))
                             {

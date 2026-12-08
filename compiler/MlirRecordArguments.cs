@@ -21,20 +21,7 @@ internal sealed partial class MlirPlainClasses
         {
             for (int id = first; id != 0; id = N(id).next) yield return id;
         }
-        IEnumerable<int> ModuleDeclarations(int first)
-        {
-            foreach (int id in Nodes(first))
-            {
-                var node = N(id);
-                if (node.kind == NodeKind.Block && node.name == 0)
-                {
-                    foreach (int child in ModuleDeclarations(node.children)) yield return child;
-                }
-                else if (node.kind == NodeKind.Variable) yield return id;
-            }
-        }
-
-        var flatModule = ModuleDeclarations(c.statements).ToHashSet();
+        var flatModule = RecordModuleDeclarations(c.statements, c).ToHashSet();
         var bindings = new Dictionary<int, RecordBinding>();
         foreach (var group in captures.Declarations.GroupBy(d => d.Value.Storage.symbol))
         {

@@ -5,9 +5,13 @@ internal sealed partial class MlirFrontend
     string CallbackType(Node function) =>
         $"!tsnet.clr_delegate<({string.Join(", ", Parameters(function).Select(ParameterType))}) -> {AbiType(function)}>";
 
-    string StaticBindingType(int symbol) => captures.StaticCallbacks.Contains(symbol)
-        ? CallbackType(captures.TypedCallbackBindings[symbol])
-        : captures.StaticBindings.GetValueOrDefault(symbol);
+    string StaticBindingType(int symbol)
+    {
+        if (captures.StaticCallbacks.Contains(symbol)) return CallbackType(captures.TypedCallbackBindings[symbol]);
+        if (captures.PlainClasses.ModuleLists.Contains(symbol))
+            return PlainClassType(captures.PlainClasses.Lists[symbol], list: true);
+        return captures.StaticBindings.GetValueOrDefault(symbol);
+    }
 
     sealed partial class Body
     {

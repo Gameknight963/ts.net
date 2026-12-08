@@ -6,7 +6,20 @@ internal sealed partial class MlirPlainClasses
 {
     internal readonly Dictionary<int, Field[]> RecordLiterals = [];
     internal readonly HashSet<int> NullableListReads = [];
+    internal readonly HashSet<int> ModuleLists = [];
 
+    static IEnumerable<int> RecordModuleDeclarations(int first, Compiler c)
+    {
+        for (int id = first; id != 0; id = get_node(id, c).next)
+        {
+            var node = get_node(id, c);
+            if (node.kind == NodeKind.Block && node.name == 0)
+            {
+                foreach (int child in RecordModuleDeclarations(node.children, c)) yield return child;
+            }
+            else if (node.kind == NodeKind.Variable) yield return id;
+        }
+    }
     static int[] RecordIncomingEdges(Compiler c)
     {
         var incoming = new int[c.node_store.count() + 1];
@@ -67,11 +80,15 @@ internal sealed partial class MlirPlainClasses
     {
         Node N(int id) => get_node(id, c);
         var declarations = captures.Declarations.Values.ToLookup(binding => binding.Storage.symbol);
-        bool LocalConstant(MlirLexicalBinding binding) =>
+        bool ConstantBinding(MlirLexicalBinding binding) =>
             binding.Source.kind == NodeKind.Variable && binding.Source.constant && binding.Source.fourth == 0 &&
-            binding.Scope > 0 && !binding.IsVar && !binding.IsParameter &&
-            declarations[binding.Storage.symbol].Count() == 1 && !captures.Captured.Contains(binding.Storage.symbol);
-        var candidates = captures.Declarations.Values.Where(binding => LocalConstant(binding) &&
+            !binding.IsVar && !binding.IsParameter && declarations[binding.Storage.symbol].Count() == 1;
+        bool LocalConstant(MlirLexicalBinding binding) => ConstantBinding(binding) &&
+            binding.Scope > 0 && !captures.Captured.Contains(binding.Storage.symbol);
+        var module = RecordModuleDeclarations(c.statements, c).ToHashSet();
+        var candidates = captures.Declarations.Where(entry =>
+            entry.Value.Scope == 0 ? module.Contains(entry.Key) && ConstantBinding(entry.Value) : LocalConstant(entry.Value))
+            .Select(entry => entry.Value).Where(binding =>
             binding.Storage.type != 0 && binding.Source.left != 0 && N(binding.Source.left).kind == NodeKind.Array &&
             get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } type &&
             get_type(type.element, c).kind == TypeKind.Shape && !Lists.ContainsKey(binding.Storage.symbol)).ToArray();
@@ -143,7 +160,7 @@ internal sealed partial class MlirPlainClasses
             if (layout == null || indices.Count == 0) return;
             // Fixed numeric records already have a lowering that can eliminate
             // list storage and checked index conversions.
-            if (pushes.Count == 0 && layout.All(field => field.Storage == "!tsnet.number")) return;
+            if (binding.Scope > 0 && pushes.Count == 0 && layout.All(field => field.Storage == "!tsnet.number")) return;
             if (!indices.All(UseElement)) return;
 
             bool UseElement(int value)
@@ -163,6 +180,11 @@ internal sealed partial class MlirPlainClasses
             }
 
             Lists.Add(list, layout);
+            if (binding.Scope == 0)
+            {
+                ModuleLists.Add(list);
+                captures.Captured.Remove(list);
+            }
             ListLiterals.Add(literal, layout);
             ListLengths.UnionWith(lengths);
             ListPushes.UnionWith(pushes);
