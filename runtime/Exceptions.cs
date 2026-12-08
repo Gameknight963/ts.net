@@ -151,6 +151,10 @@ public static partial class Js
     {
         if (!present) throw MakeThrown(new JsCaughtError("TypeError", $"Cannot set properties of undefined (setting '{name}')"));
     }
+    public static void RequirePropertyReceiver(bool present, string name)
+    {
+        if (!present) throw MakeThrown(new JsCaughtError("TypeError", $"Cannot read properties of undefined (reading '{name}')"));
+    }
     public static object CaughtValue(Exception error)
     {
         if (error is JsThrownException thrown) return thrown.Value;

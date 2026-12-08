@@ -140,6 +140,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_check_initialized(i1)");
         if (captures.PlainClasses.NullableListReads.Count != 0 && captures.PlainClasses.Writes.Count != 0)
             module.AppendLine("  func.func private @__tsnet_require_field_receiver(i1, !tsnet.string)");
+        if (captures.PlainClasses.NullableListReads.Count != 0 &&
+            (captures.PlainClasses.Calls.Count != 0 || captures.PlainClasses.ConstantFieldReads.Count != 0))
+            module.AppendLine("  func.func private @__tsnet_require_property_receiver(i1, !tsnet.string)");
         module.AppendLine($"  func.func private @__tsnet_new_uint32_array(i32) -> {Uint32ArrayStorage}");
         module.AppendLine($"  func.func private @__tsnet_uint32_array_length({Uint32ArrayStorage}) -> f64");
         module.AppendLine($"  func.func private @__tsnet_read_uint32_array({Uint32ArrayStorage}, f64) -> !tsnet.number");
@@ -565,6 +568,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_array"] = new("Tsnet.Runtime", "", "Js", "MlirArray"),
             ["__tsnet_numeric_array_literal"] = new("Tsnet.Runtime", "", "Js", "MlirNumericArrayLiteral"),
             ["__tsnet_require_field_receiver"] = new("Tsnet.Runtime", "", "Js", "RequireFieldReceiver"),
+            ["__tsnet_require_property_receiver"] = new("Tsnet.Runtime", "", "Js", "RequirePropertyReceiver"),
             ["__tsnet_call_stored_closure"] = new("Tsnet.Runtime", "", "TypedNumberArray", "CallStoredClosure"),
             ["__tsnet_sum_stored_closures"] = new("Tsnet.Runtime", "", "TypedNumberArray", "SumStoredClosures"),
             ["__tsnet_append_literal_number"] = new("Tsnet.Runtime", "", "Js", "MlirAppendLiteralNumber"),
@@ -2851,7 +2855,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         var targetMethod = owner.functions[typedMethod];
                         var arguments = new List<Value>();
                         if (owner.captures.Enabled) arguments.Add(Environment());
-                        arguments.Add(Expression(N(n.left).left));
+                        var member = N(n.left);
+                        var receiver = Expression(member.left);
+                        RequireClassReadReceiver(member.left, receiver, member.name);
+                        if (targetMethod.fourth != 0) arguments.Add(receiver);
                         int argument = n.children;
                         foreach (var parameter in owner.SourceParameters(targetMethod))
                         {
@@ -3012,6 +3019,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var field))
                     {
                         var receiver = Expression(n.left);
+                        if (owner.captures.PlainClasses.ConstantFieldReads.TryGetValue(id, out int initializer))
+                        {
+                            RequireClassReadReceiver(n.left, receiver, n.name);
+                            return Expression(initializer);
+                        }
                         string storage = owner.ClrFieldType(field);
                         return Unpack(Instruction($"\"tsnet.clr_record_read\"({receiver.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({receiver.Type}) -> {storage}", storage));
                     }

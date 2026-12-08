@@ -362,7 +362,7 @@ internal static partial class MlirAssemblyEmitter
                     bindings.TryGetValue(function.Name, out var binding) &&
                     binding is { Assembly: "Tsnet.Runtime", Namespace: "" } &&
                     binding is { Type: "TypedNumberArray", Method: "CallStoredClosure" } or
-                               { Type: "Js", Method: "RequireFieldReceiver" }));
+                               { Type: "Js", Method: "RequireFieldReceiver" or "RequirePropertyReceiver" }));
             if (useRuntimeEntry || typedPromiseEntry || typedThrowEntry)
             {
                 int action = plan.Ref("System.Runtime", "System", "Action");

@@ -283,7 +283,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
         mlir::DictionaryAttr fields;
         if (mlir::failed(parser.parseLess()) || mlir::failed(parser.parseAttribute(fields)) ||
             mlir::failed(parser.parseGreater())) return {};
-        if (fields.empty() || !llvm::all_of(fields, [](mlir::NamedAttribute field) {
+        if (!llvm::all_of(fields, [](mlir::NamedAttribute field) {
             auto type = mlir::dyn_cast<mlir::TypeAttr>(field.getValue());
             if (!type || field.getName().strref().empty() || field.getName().strref().contains('\0')) return false;
             auto value = type.getValue();

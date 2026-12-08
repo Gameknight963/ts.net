@@ -69,6 +69,13 @@ internal sealed partial class MlirFrontend
         Value RecordsEqual(Value left, Value right) =>
             Instruction($"\"tsnet.clr_record_equal\"({left.Name}, {right.Name}) : ({left.Type}, {right.Type}) -> i1", "i1");
 
+        void RequireClassReadReceiver(int source, Value receiver, int name)
+        {
+            if (!owner.captures.PlainClasses.NullableListReads.Contains(source) || IsBoundedClassIndex(source)) return;
+            var missing = RecordsEqual(receiver, MissingRecord(receiver.Type));
+            Effect("__tsnet_require_property_receiver", Not(missing), Literal(name));
+        }
+
         void WriteClrField(Value instance, MlirPlainClasses.Field field, Value value, Node node)
         {
             string storage = owner.ClrFieldType(field);
