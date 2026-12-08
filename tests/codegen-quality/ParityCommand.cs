@@ -96,7 +96,7 @@ static class ParityCommand
                 "--target", name.StartsWith("regex-", StringComparison.Ordinal) ? "esnext" : "es2022", "--module", esm ? "es2022" : "commonjs", "--rootDir", root, "--outDir", nodeDirectory };
             if (name == "legacy-decorators") referenceArgs.Add("--experimentalDecorators");
             if (name == "export-assignment-interop") referenceArgs.Add("--esModuleInterop");
-            bool sourceMap = name.StartsWith("stack-location", StringComparison.Ordinal);
+            bool sourceMap = name.StartsWith("stack-location", StringComparison.Ordinal) || name == "mlir-number-pair-callbacks";
             if (sourceMap) referenceArgs.Add("--sourceMap");
             var referenceBuild = Execute(root, referenceArgs.ToArray(), 30);
             Child? reference = null, compile = null, execution = null, ilCompile = null, ilExecution = null;
