@@ -79,14 +79,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             var node = get_node(id, compiler);
             if (node.kind == NodeKind.FunctionValue && !captures.PlainClasses.Methods.Contains(node.symbol) &&
-                !captures.PlainClasses.ErasedFunctions.Contains(node.symbol) && !captures.TypedClosures.ContainsKey(node.symbol) &&
+                !captures.PlainClasses.ErasedFunctions.Contains(node.symbol) && !captures.NumericMapVisitorFunctions.Contains(node.symbol) && !captures.TypedClosures.ContainsKey(node.symbol) &&
                 !captures.TypedCallbackTargets.Contains(node.symbol) && !captures.StoredClosureResults.ContainsKey(node.symbol) &&
                 !captures.NumberPromiseHandlers.Contains(node.symbol) && !captures.NumberPromiseExecutors.ContainsKey(node.symbol)) adapters.Add(node.symbol);
         }
         for (int id = compiler.functions; id != 0; id = get_node(id, compiler).next)
         {
             Node f = get_node(id, compiler);
-            if (captures.PlainClasses.ErasedFunctions.Contains(f.symbol) || captures.StoredClosureResults.ContainsKey(f.symbol)) continue;
+            if (captures.PlainClasses.ErasedFunctions.Contains(f.symbol) || captures.NumericMapVisitorFunctions.Contains(f.symbol) || captures.StoredClosureResults.ContainsKey(f.symbol)) continue;
             if (f.left == 0 || !SupportedType(f.type) || f.constant && f.third == 0 && f.right == 0)
                 throw Error(f, "Unsupported function form or value type");
             if (f.right != 0)
@@ -2690,7 +2690,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.Uint8ArrayLiterals.TryGetValue(id, out string bytes))
                         return Call("__tsnet_uint8_literal", MlirCapturePlan.Uint8ArrayStorage, Text(bytes));
                     if (owner.captures.NumericMapConstructions.Contains(id))
-                        return Call("__tsnet_typed_map_new", NumericMapStorage);
+                        return Call(owner.captures.OrderedMapConstructions.Contains(id) ? "__tsnet_typed_map_new_ordered" : "__tsnet_typed_map_new", NumericMapStorage);
                     if (owner.captures.NumberPromiseConstructors.Contains(id)) return NewTypedPromise(n);
                     if (owner.captures.PlainClasses.Constructions.TryGetValue(id, out var constructionPlan))
                         return ConstructPlainClass(n, constructionPlan, id == checkedClassConstruction);
@@ -2822,6 +2822,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.NumericMapVisits.TryGetValue(id, out var mapVisitor))
+                        return TypedMapVisit(n, mapVisitor);
                     if (owner.captures.NumericMapCalls.TryGetValue(id, out var mapMethod))
                         return TypedMapCall(n, mapMethod);
                     if (owner.captures.TypedCallbackCalls.TryGetValue(id, out var callback))

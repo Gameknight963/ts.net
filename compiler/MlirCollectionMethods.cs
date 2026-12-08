@@ -9,7 +9,9 @@ internal sealed partial class MlirFrontend
     {
         foreach (var (name, method) in new (string, string)[]
         {
-            ("new", "Create"), ("reserve", "Reserve"), ("size", "Size"), ("clear", "Clear"),
+            ("new", "Create"), ("new_ordered", "CreateOrdered"), ("reserve", "Reserve"), ("size", "Size"), ("clear", "Clear"),
+            ("slots", "SlotCount"), ("live", "IsLive"), ("key", "KeyAt"), ("value", "ValueAt"),
+            ("dense", "DenseValues"), ("first_key", "FirstKey"),
             ("set", "Set"), ("get", "Get"), ("has", "Has"), ("delete", "Delete"),
             ("set_raw", "SetRaw"), ("get_raw", "GetRaw"), ("has_raw", "HasRaw"), ("delete_raw", "DeleteRaw")
         })
@@ -30,6 +32,13 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_collection_has_raw(!tsnet.value, f64) -> i1
           func.func private @__tsnet_collection_delete_raw(!tsnet.value, f64) -> i1
           func.func private @__tsnet_typed_map_new() -> !tsnet.numeric_map
+          func.func private @__tsnet_typed_map_new_ordered() -> !tsnet.numeric_map
+          func.func private @__tsnet_typed_map_slots(!tsnet.numeric_map) -> i32
+          func.func private @__tsnet_typed_map_live(!tsnet.numeric_map, i32) -> i1
+          func.func private @__tsnet_typed_map_key(!tsnet.numeric_map, i32) -> !tsnet.number
+          func.func private @__tsnet_typed_map_value(!tsnet.numeric_map, i32) -> !tsnet.number
+          func.func private @__tsnet_typed_map_dense(!tsnet.numeric_map) -> memref<?xf64>
+          func.func private @__tsnet_typed_map_first_key(!tsnet.numeric_map) -> f64
           func.func private @__tsnet_typed_map_reserve(!tsnet.numeric_map, f64, f64)
           func.func private @__tsnet_typed_map_size(!tsnet.numeric_map) -> f64
           func.func private @__tsnet_typed_map_clear(!tsnet.numeric_map)
@@ -140,9 +149,13 @@ internal sealed partial class MlirFrontend
                 MlirCapturePlan.MapMethod.Has => "__tsnet_typed_map_has",
                 _ => "__tsnet_typed_map_delete"
             };
-            Value Argument(int id) => N(id).kind == NodeKind.Undefined
-                ? Constant(0) with { Defined = Boolean(false).Name, Missing = true }
-                : Convert(Expression(id), "f64", N(id));
+            Value Argument(int id)
+            {
+                var argument = N(id);
+                if (argument.kind != NodeKind.Undefined) return Convert(Expression(id), "f64", argument);
+                if (argument.left != 0) Expression(argument.left);
+                return Constant(0) with { Defined = Boolean(false).Name, Missing = true };
+            }
             var key = Argument(call.children);
             bool set = method == MlirCapturePlan.MapMethod.Set;
             var value = set ? Argument(N(call.children).next) : default;

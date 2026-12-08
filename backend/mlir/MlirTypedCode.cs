@@ -136,7 +136,13 @@ internal static partial class MlirAssemblyEmitter
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedNumberMap" })
             return binding.Method switch
             {
-                "Create" => Signature(Kind.NumericMap),
+                "Create" or "CreateOrdered" => Signature(Kind.NumericMap),
+                "SlotCount" => Signature(Kind.Int32, Kind.NumericMap),
+                "DenseValues" => function.Output == new Storage(Kind.Array, Element: Kind.Double) &&
+                    function.Inputs.SequenceEqual([new Storage(Kind.NumericMap)]),
+                "FirstKey" => Signature(Kind.Double, Kind.NumericMap),
+                "IsLive" => Signature(Kind.Boolean, Kind.NumericMap, Kind.Int32),
+                "KeyAt" or "ValueAt" => Signature(Kind.Number, Kind.NumericMap, Kind.Int32),
                 "Reserve" => Signature(Kind.Void, Kind.NumericMap, Kind.Double, Kind.Double),
                 "Size" => Signature(Kind.Double, Kind.NumericMap),
                 "Set" => Signature(Kind.NumericMap, Kind.NumericMap, Kind.Number, Kind.Number),
