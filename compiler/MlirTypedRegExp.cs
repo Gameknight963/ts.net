@@ -102,7 +102,7 @@ internal sealed partial class MlirCapturePlan
             }
             if (use.kind == NodeKind.Call && use.left != id)
             {
-                if (!BindParameter(use, id)) return;
+                if (!BindParameter(parent, id)) return;
                 continue;
             }
             if (use.kind == NodeKind.Return && use.left == id)
@@ -173,9 +173,9 @@ internal sealed partial class MlirCapturePlan
             return true;
         }
 
-        bool BindParameter(Node call, int argument)
+        bool BindParameter(int invocation, int argument)
         {
-            if (!ClosedParameter(call, argument, out int symbol, out var supplied)) return false;
+            if (!ClosedParameter(invocation, argument, out int symbol, out var supplied)) return false;
             if (supplied.Any(StringArgument)) return BindUnionParameter(symbol, supplied);
             requiredValues.UnionWith(supplied);
             return Bind(symbol, staticBinding: false);
@@ -228,12 +228,24 @@ internal sealed partial class MlirCapturePlan
             return false;
         }
 
-        bool ClosedParameter(Node call, int argument, out int symbol, out List<int> supplied)
+        bool ClosedParameter(int invocation, int argument, out int symbol, out List<int> supplied)
         {
             symbol = 0;
             supplied = [];
-            if (N(call.left) is not { kind: NodeKind.Name } target ||
-                !RootFunctions.TryGetValue(target.symbol, out var function) || !ClosedCalls(function, out var calls)) return false;
+            var call = N(invocation);
+            Node function;
+            IEnumerable<int> calls;
+            if (PlainClasses.Calls.TryGetValue(invocation, out int method) && PlainClasses.ClosureMethods.ContainsKey(method))
+            {
+                function = N(get_symbol(method, c).function);
+                calls = closureCalls[method];
+            }
+            else
+            {
+                if (N(call.left) is not { kind: NodeKind.Name } target ||
+                    !RootFunctions.TryGetValue(target.symbol, out function) || !ClosedCalls(function, out var directCalls)) return false;
+                calls = directCalls;
+            }
             int position = Array.IndexOf(List(call.children).ToArray(), argument);
             var parameters = List(function.children).ToArray();
             if (position < 0 || position >= parameters.Length || !OrdinaryForwardingParameter(N(parameters[position]))) return false;
@@ -362,7 +374,7 @@ internal sealed partial class MlirCapturePlan
                 !declaration.IsVar && !declaration.IsParameter) return BindRecord(consumer.symbol, layout);
             if (consumer.kind == NodeKind.Call && consumer.left != id)
             {
-                if (!ClosedParameter(consumer, id, out int symbol, out var actuals) || !BindRecord(symbol, layout)) return false;
+                if (!ClosedParameter(parent, id, out int symbol, out var actuals) || !BindRecord(symbol, layout)) return false;
                 foreach (int actual in actuals) recordArguments.Add((actual, layout));
                 return true;
             }
