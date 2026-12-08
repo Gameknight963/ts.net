@@ -24,7 +24,7 @@ internal static partial class MlirAssemblyEmitter
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList,
         ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, NumericArray, Void }
-    readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, string? Layout = null,
+    readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, RecordLayout? Layout = null,
         DelegateSignature? Signature = null)
     {
         public int IlType => Kind switch
@@ -86,8 +86,7 @@ internal static partial class MlirAssemblyEmitter
         "clr_number_array_promise" => new(Kind.ClrNumberArrayPromise),
         "clr_number_array_delegate" => new(Kind.ClrNumberArrayDelegate),
         "clr_record" or "clr_record_list" => new(t.Kind == "clr_record" ? Kind.ClrRecord : Kind.ClrRecordList,
-            Layout: ClrRecordStorage.Layout(t.Fields.Select(field =>
-                (Text(field.NameHex), Type(field.Type).Kind)))),
+            Layout: new RecordLayout(t.Fields.Select(field => (Text(field.NameHex), Type(field.Type))))),
         "index" => new(Kind.Index),
         "integer" when t.Signedness == "signless" && t.Width == 1 => new(Kind.Boolean),
         "integer" when t.Signedness == "signless" && t.Width == 32 => new(Kind.Int32),
@@ -1234,6 +1233,7 @@ internal static partial class MlirAssemblyEmitter
                             Arity(write ? 2 : 1, write ? 0 : 1);
                             var field = clrRecords.Record(f.Values[op.Operands[0]].Type.Layout!)
                                 .Fields[Text(Take("field").Hex)];
+                            Expect(write ? op.Operands[1] : op.Results[0].Id, field.Storage);
                             Load(op.Operands[0]);
                             if (write) Load(op.Operands[1]);
                             Ins(write ? 0x7d : 0x7b, field.Token);

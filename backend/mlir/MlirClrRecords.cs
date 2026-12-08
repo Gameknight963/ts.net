@@ -1,26 +1,38 @@
-using System.Globalization;
-
 namespace Tsnet.Mlir;
 
 internal static partial class MlirAssemblyEmitter
 {
+    sealed class RecordLayout(IEnumerable<(string Name, Storage Storage)> fields) : IEquatable<RecordLayout>
+    {
+        internal readonly (string Name, Storage Storage)[] Fields = fields.OrderBy(field => field.Name, StringComparer.Ordinal).ToArray();
+        public bool Equals(RecordLayout? other) => other != null && Fields.AsSpan().SequenceEqual(other.Fields);
+        public override bool Equals(object? obj) => obj is RecordLayout layout && Equals(layout);
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            foreach (var (name, storage) in Fields)
+            {
+                hash.Add(name, StringComparer.Ordinal);
+                hash.Add(storage);
+            }
+            return hash.ToHashCode();
+        }
+    }
+
     sealed class ClrRecordStorage(Plan plan, int objectType, Func<Kind, int> fieldType)
     {
-        internal sealed record RecordType(int Type, int Constructor, Dictionary<string, (int Token, Kind Kind)> Fields);
+        internal sealed record RecordType(int Type, int Constructor, Dictionary<string, (int Token, Storage Storage)> Fields);
         internal sealed record ListType(int Type, int Constructor, int SizedConstructor, int Add, int Read, int Count);
 
-        readonly Dictionary<string, RecordType> records = new(StringComparer.Ordinal);
+        readonly Dictionary<RecordLayout, RecordType> records = [];
         readonly Dictionary<int, ListType> lists = [];
         int objectConstructor, genericList;
 
-        internal static string Layout(IEnumerable<(string Name, Kind Kind)> fields) =>
-            string.Join(";", fields.OrderBy(field => field.Name, StringComparer.Ordinal)
-                .Select(field => Convert.ToHexString(Utf8.GetBytes(field.Name)) + ":" +
-                    ((int)field.Kind).ToString(CultureInfo.InvariantCulture)));
-
-        internal RecordType Record(string layout)
+        internal RecordType Record(RecordLayout layout)
         {
             if (records.TryGetValue(layout, out var existing)) return existing;
+            var fieldTypes = layout.Fields.Select(field => field.Storage.Kind == Kind.ClrRecord
+                ? Record(field.Storage.Layout!).Type : fieldType(field.Storage.Kind)).ToArray();
             int type = plan.DefineType("__record" + records.Count, objectType, flags: 0x100);
             int constructor = plan.Method(5, type, ".ctor", -1, [], flags: 0x1886);
             if (objectConstructor == 0)
@@ -28,14 +40,12 @@ internal static partial class MlirAssemblyEmitter
             plan.Instruction(constructor, 0xfe09, 0);
             plan.Instruction(constructor, 0x28, objectConstructor);
             plan.Instruction(constructor, 0x2a);
-            var fields = new Dictionary<string, (int Token, Kind Kind)>(StringComparer.Ordinal);
-            foreach (string field in layout.Split(';'))
+            var fields = new Dictionary<string, (int Token, Storage Storage)>(StringComparer.Ordinal);
+            for (int i = 0; i < layout.Fields.Length; i++)
             {
-                int separator = field.IndexOf(':');
-                string name = Text(field[..separator]);
-                var kind = (Kind)int.Parse(field.AsSpan(separator + 1), CultureInfo.InvariantCulture);
-                int token = plan.Field(type, fieldType(kind), name, flags: 0x06);
-                fields.Add(name, (token, kind));
+                var (name, storage) = layout.Fields[i];
+                int token = plan.Field(type, fieldTypes[i], name, flags: 0x06);
+                fields.Add(name, (token, storage));
             }
             var record = new RecordType(type, constructor, fields);
             records.Add(layout, record);

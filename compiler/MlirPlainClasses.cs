@@ -4,7 +4,7 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
-    internal sealed record Field(int Name, int Initializer, string Storage);
+    internal sealed record Field(int Name, int Initializer, string Storage, Field[] Nested = null);
     internal sealed record Assignment(int Field, int Argument);
     internal sealed record Construction(int ClassSymbol, Field[] Fields, Assignment[] Assignments);
     internal readonly HashSet<int> ErasedFunctions = [];
@@ -79,7 +79,7 @@ internal sealed partial class MlirPlainClasses
             foreach (int child in List(node.children))
                 if (child != node.fourth) incoming[child]++;
         }
-        var declarations = captures.Declarations.Values.ToLookup(d => d.Storage.symbol);
+        var declarations = captures.Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         int Parent(int id) => captures.Parents.at(id);
         bool Binding(int id) => root.ContainsKey(id) && captures.Declarations.TryGetValue(id, out var declaration) &&
             declaration.Scope == 0 && declarations[declaration.Storage.symbol].Count() == 1;
@@ -178,6 +178,11 @@ internal sealed partial class MlirPlainClasses
             if (fieldReceiver == 0) return;
             int receiverSymbol = N(fieldReceiver).symbol;
             var fields = new Dictionary<int, Field>();
+            var payloadLiterals = new Dictionary<int, Field[]>();
+            var payloadBindings = new Dictionary<int, (MlirLexicalBinding Binding, Field[] Layout)>();
+            var payloadInputs = new Dictionary<int, Field[]>();
+            var payloadUses = new Queue<(int Syntax, Field[] Layout)>();
+            var deferredPayloadUses = new List<(int Syntax, Field[] Layout)>();
             var initialBrands = new HashSet<int>();
             foreach (int fieldId in List(fieldBody.children))
             {
@@ -195,9 +200,11 @@ internal sealed partial class MlirPlainClasses
                 {
                     TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => "!tsnet.string", _ => null
                 };
-                if (storage == null || !IsFieldName(field.name) ||
-                    !scalar_class_literal(field.right, get_type(initializer.type, c).kind, c) ||
-                    !fields.TryAdd(field.name, new(field.name, field.right, storage))) return;
+                Field[] nested = initializer.kind == NodeKind.Object ? LiteralFields(field.right, c, allowNested: true) : null;
+                if (!IsFieldName(field.name) || (nested == null
+                    ? storage == null || !scalar_class_literal(field.right, get_type(initializer.type, c).kind, c)
+                    : !RegisterPayloadLiteral(field.right, nested))) return;
+                if (!fields.TryAdd(field.name, new(field.name, field.right, storage, nested))) return;
             }
             if (fields.Count == 0 || !initialBrands.SetEquals(brands)) return;
             int constructorId = 0, argumentCount = 0;
@@ -313,27 +320,61 @@ internal sealed partial class MlirPlainClasses
             var nullableIndices = new HashSet<int>();
             var calls = new Dictionary<int, int>();
             var privateReferences = new HashSet<int>();
-            bool Use(int receiver, bool allowPrivate)
+            bool RegisterPayloadLiteral(int syntax, Field[] layout)
             {
-                int propertyId = Parent(receiver);
-                if (propertyId == 0 || incoming[receiver] != 1 || incoming[propertyId] != 1) return false;
-                var property = N(propertyId);
-                if (property.kind != NodeKind.Property || property.left != receiver || property.right != 0 || property.name == 0)
-                    return false;
-                if (property.fourth == 0 && fields.TryGetValue(property.name, out var field))
+                if (incoming[syntax] != 1 || RecordLiterals.ContainsKey(syntax) ||
+                    !payloadLiterals.TryAdd(syntax, layout)) return false;
+                return layout.All(field => field.Nested == null || RegisterPayloadLiteral(field.Initializer, field.Nested));
+            }
+            bool BindPayload(int declarationId, Field[] layout, int budget)
+            {
+                var source = N(declarationId);
+                if (source.kind != NodeKind.Variable || !source.constant || source.left == 0 || source.fourth != 0 ||
+                    !captures.Declarations.TryGetValue(declarationId, out var lexical) ||
+                    lexical.IsVar || lexical.IsParameter || !Binding(declarationId) && !LocalConstant(declarationId) ||
+                    Instances.ContainsKey(source.symbol) || LocalInstances.ContainsKey(source.symbol)) return false;
+                if (payloadBindings.TryGetValue(source.symbol, out var existing))
+                    return SameFieldLayout(existing.Layout, layout);
+                payloadBindings.Add(source.symbol, (lexical, layout));
+                foreach (int use in names[source.symbol]) payloadUses.Enqueue((use, layout));
+                return AcceptPayloadInput(source.left, layout, budget - 1);
+            }
+            bool AcceptPayloadInput(int syntax, Field[] expected, int budget = 48)
+            {
+                if (syntax == 0 || budget <= 0 || incoming[syntax] != 1) return false;
+                if (payloadInputs.TryGetValue(syntax, out var existing)) return SameFieldLayout(existing, expected);
+                payloadInputs.Add(syntax, expected);
+                var value = N(syntax);
+                if (value.kind == NodeKind.Object)
                 {
-                    if (ReadOnly(propertyId)) return reads.TryAdd(propertyId, field);
-                    int writeId = Parent(propertyId);
-                    if (writeId == 0 || incoming[writeId] > 1 || property.third != 0 || property.children != 0)
-                        return false;
-                    var write = N(writeId);
-                    if (write.kind != NodeKind.Assign || write.left != propertyId || write.right == 0 ||
-                        write.third != 0 || write.fourth != 0 || write.children != 0 || !HasOp(write, "="))
-                        return false;
+                    var layout = LiteralFields(syntax, c, allowNested: true);
+                    return layout != null && SameFieldLayout(layout, expected) && RegisterPayloadLiteral(syntax, layout);
+                }
+                if (value.kind == NodeKind.Conditional)
+                    return AcceptPayloadInput(value.right, expected, budget - 1) &&
+                        AcceptPayloadInput(value.third, expected, budget - 1);
+                if (value.kind == NodeKind.Name)
+                {
+                    var binding = declarations[value.symbol];
+                    return binding.Count() == 1 && BindPayload(binding.Single().Key, expected, budget);
+                }
+                // Resolve field reads and assignment results after collecting the class uses.
+                return value.kind is NodeKind.Property or NodeKind.Assign;
+            }
+            bool UseField(int receiver, int propertyId, Field field)
+            {
+                int writeId = Parent(propertyId);
+                var property = N(propertyId);
+                var write = writeId != 0 ? N(writeId) : default;
+                if (write.kind == NodeKind.Assign && write.left == propertyId)
+                {
+                    if (incoming[writeId] > 1 || property.third != 0 || property.children != 0 ||
+                        write.right == 0 || write.third != 0 || write.fourth != 0 || write.children != 0 ||
+                        !HasOp(write, "=")) return false;
                     var value = N(write.right);
                     if (value.type == 0) return false;
                     var kind = get_type(value.type, c).kind;
-                    bool fits = field.Storage switch
+                    bool fits = field.Nested != null ? AcceptPayloadInput(write.right, field.Nested) : field.Storage switch
                     {
                         "f64" => kind == TypeKind.Number && HasDefinedNumber(write.right),
                         "i1" => kind == TypeKind.Boolean && scalar_class_literal(write.right, kind, c),
@@ -344,8 +385,22 @@ internal sealed partial class MlirPlainClasses
                     };
                     if (!fits) return false;
                     if (N(receiver).kind == NodeKind.Index) nullableIndices.Add(receiver);
+                    if (field.Nested != null) payloadUses.Enqueue((writeId, field.Nested));
                     return writes.TryAdd(writeId, field);
                 }
+                if (field.Nested != null) payloadUses.Enqueue((propertyId, field.Nested));
+                else if (!ReadOnly(propertyId)) return false;
+                return reads.TryAdd(propertyId, field);
+            }
+            bool Use(int receiver, bool allowPrivate)
+            {
+                int propertyId = Parent(receiver);
+                if (propertyId == 0 || incoming[receiver] != 1 || incoming[propertyId] != 1) return false;
+                var property = N(propertyId);
+                if (property.kind != NodeKind.Property || property.left != receiver || property.right != 0 || property.name == 0)
+                    return false;
+                if (property.fourth == 0 && fields.TryGetValue(property.name, out var field))
+                    return UseField(receiver, propertyId, field);
                 int functionId = property.fourth == 0 ? publicMethods.GetValueOrDefault(property.name) :
                     allowPrivate ? privateMethods.GetValueOrDefault(N(property.fourth).symbol) : 0;
                 int callId = Parent(propertyId);
@@ -476,6 +531,37 @@ internal sealed partial class MlirPlainClasses
                     Parent(reference) != 0 && (N(Parent(reference)).kind == NodeKind.ClassField && N(Parent(reference)).fourth == reference ||
                     N(Parent(reference)).kind == NodeKind.Property && N(Parent(reference)).right == reference))) return;
 
+            if (hasEval && payloadLiterals.Count != 0) return;
+            while (payloadUses.TryDequeue(out var use))
+            {
+                int parent = Parent(use.Syntax);
+                var consumer = parent != 0 ? N(parent) : default;
+                if (parent != 0 && consumer.kind == NodeKind.Property && consumer.left == use.Syntax &&
+                    consumer.right == 0 && consumer.third == 0 && consumer.fourth == 0 && consumer.children == 0)
+                {
+                    var field = use.Layout.FirstOrDefault(member => member.Name == consumer.name);
+                    if (incoming[parent] > 1 || incoming[use.Syntax] != 1 || field == null || !UseField(use.Syntax, parent, field))
+                        return;
+                }
+                else if (parent != 0 && consumer.kind == NodeKind.Variable && consumer.left == use.Syntax)
+                {
+                    if (!BindPayload(parent, use.Layout, 48)) return;
+                }
+                else if (N(use.Syntax).kind != NodeKind.Assign || parent != 0 &&
+                    (consumer.kind != NodeKind.Expression || consumer.left != use.Syntax))
+                    deferredPayloadUses.Add(use);
+            }
+            foreach (var use in deferredPayloadUses)
+                if (!payloadInputs.TryGetValue(use.Syntax, out var expected) || !SameFieldLayout(use.Layout, expected)) return;
+            foreach (var (syntax, expected) in payloadInputs)
+            {
+                var value = N(syntax);
+                if (value.kind == NodeKind.Property && (!reads.TryGetValue(syntax, out var read) ||
+                    read.Nested == null || !SameFieldLayout(read.Nested, expected))) return;
+                if (value.kind == NodeKind.Assign && (!writes.TryGetValue(syntax, out var write) ||
+                    write.Nested == null || !SameFieldLayout(write.Nested, expected))) return;
+            }
+
             Field[] layout = fields.Values.ToArray();
             ClassDeclarations.Add(id, declaration.symbol);
             foreach (int fn in new[] { factoryId, fieldsId, staticsId })
@@ -505,6 +591,16 @@ internal sealed partial class MlirPlainClasses
             }
             foreach (var (read, field) in reads) Reads.Add(read, field);
             foreach (var (write, field) in writes) Writes.Add(write, field);
+            foreach (var (syntax, payload) in payloadLiterals) RecordLiterals.Add(syntax, payload);
+            foreach (var (symbol, entry) in payloadBindings)
+            {
+                if (entry.Binding.Scope == 0)
+                {
+                    Instances.Add(symbol, entry.Layout);
+                    captures.Captured.Remove(symbol);
+                }
+                else LocalInstances.Add(symbol, entry.Layout);
+            }
             foreach (var (methodCall, method) in calls) Calls.Add(methodCall, method);
             captures.Captured.ExceptWith(instanceSymbols);
             captures.Captured.ExceptWith(brands);

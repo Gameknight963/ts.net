@@ -37,7 +37,7 @@ internal static partial class MlirAssemblyEmitter
         readonly record struct Read(MlirOperation Op, string Name, MlirType Type);
         readonly record struct IndexValue(int Id, int? Constant, int? FloatingBound = null);
         readonly record struct Bound(int Value, MlirOperation Comparison, HashSet<int> WithoutCheck);
-        sealed record Record(MlirOperation Allocation, string Layout, MlirType Type, string[] Names,
+        sealed record Record(MlirOperation Allocation, RecordLayout Layout, MlirType Type, string[] Names,
             Write?[] Writes, List<Read> Reads, MlirOperation? Append);
 
         readonly Dictionary<int, MlirOperation> definitions = [];
@@ -390,8 +390,8 @@ internal static partial class MlirAssemblyEmitter
             {
                 var fields = names.Select((name, index) => new MlirRecordField(Hex(name), writes[index]!.Value.Type));
                 var type = new MlirType { Kind = "clr_record", Fields = fields.ToImmutableArray() };
-                string layout = ClrRecordStorage.Layout(names.Select((name, index) =>
-                    (name, writes[index]!.Value.Type == Number ? Kind.Number : Kind.Double)));
+                var layout = new RecordLayout(names.Select((name, index) =>
+                    (name, new Storage(writes[index]!.Value.Type == Number ? Kind.Number : Kind.Double))));
                 return new(allocation, layout, type, names, writes, reads, append);
             }
             catch (EncoderFallbackException) { return null; }
@@ -414,7 +414,7 @@ internal static partial class MlirAssemblyEmitter
                 {
                     if (!Follows(use, candidate, 0) ||
                         !records.TryGetValue(op.Operands[1], out var record) || !ReferenceEquals(record.Append, op) ||
-                        entries.Count != 0 && record.Layout != entries[0].Entry.Layout) return;
+                        entries.Count != 0 && !record.Layout.Equals(entries[0].Entry.Layout)) return;
                     entries.Add((use.Site.Position, record));
                 }
                 else if (op.Results.Length != 1 || !Binds(op, Index) &&

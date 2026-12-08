@@ -16,6 +16,9 @@ internal sealed partial class MlirFrontend
 
     static string FixedRecordArrayType(int count, string element) => $"memref<{count}x{element}>";
 
+    string ClrFieldType(MlirPlainClasses.Field field) =>
+        field.Nested == null ? field.Storage : PlainClassType(field.Nested);
+
     sealed partial class Body
     {
         Value[] EvaluateArguments(int first)
@@ -68,14 +71,15 @@ internal sealed partial class MlirFrontend
 
         void WriteClrField(Value instance, MlirPlainClasses.Field field, Value value, Node node)
         {
+            string storage = owner.ClrFieldType(field);
             value = field.Storage switch
             {
                 "!tsnet.number" => Pack(Convert(value, "f64", node)),
                 "!tsnet.optional_boolean" => Pack(Convert(value, "i1", node)),
                 "!tsnet.string" when value.Defined != null => ProveString(value, Defined(value)),
-                _ => Expect(value, field.Storage, node)
+                _ => Expect(value, storage, node)
             };
-            Line($"\"tsnet.clr_record_write\"({instance.Name}, {value.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({instance.Type}, {field.Storage}) -> ()");
+            Line($"\"tsnet.clr_record_write\"({instance.Name}, {value.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({instance.Type}, {storage}) -> ()");
         }
 
         Value AssignClrField(Node node, MlirPlainClasses.Field field)

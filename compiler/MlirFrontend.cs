@@ -453,7 +453,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     }
     string PlainClassType(MlirPlainClasses.Field[] fields, bool list = false) =>
         (list ? "!tsnet.clr_record_list<{" : "!tsnet.clr_record<{") +
-        string.Join(", ", fields.OrderBy(f => f.Name).Select(f => $"\"{LiteralBytes(f.Name)}\" = {f.Storage}")) + "}>";
+        string.Join(", ", fields.OrderBy(f => f.Name).Select(f => $"\"{LiteralBytes(f.Name)}\" = {ClrFieldType(f)}")) + "}>";
     static bool Paired(string type) => type is "f64" or "i1" or "!tsnet.string";
     static string Abi(string type) => type switch {
         "f64" => "!tsnet.number", "i1" => "!tsnet.optional_boolean", "!tsnet.string" => "!tsnet.optional_string", _ => type
@@ -2964,7 +2964,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var field))
                     {
                         var receiver = Expression(n.left);
-                        return Unpack(Instruction($"\"tsnet.clr_record_read\"({receiver.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({receiver.Type}) -> {field.Storage}", field.Storage));
+                        string storage = owner.ClrFieldType(field);
+                        return Unpack(Instruction($"\"tsnet.clr_record_read\"({receiver.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({receiver.Type}) -> {storage}", storage));
                     }
                     if (owner.Text(n.name) == "length" && n.fourth == 0 && get_type(N(n.left).type, C).kind == TypeKind.String)
                     {

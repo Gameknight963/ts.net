@@ -36,8 +36,14 @@ internal sealed partial class MlirPlainClasses
             DefinedStringLiteral(value.right, c, budget - 1) && DefinedStringLiteral(value.third, c, budget - 1);
     }
 
-    static Field[] LiteralFields(int id, Compiler c)
+    static bool SameFieldLayout(Field[] left, Field[] right) =>
+        left.Length == right.Length && left.All(field => right.Any(other => field.Name == other.Name &&
+            field.Storage == other.Storage && (field.Nested == null ? other.Nested == null :
+                other.Nested != null && SameFieldLayout(field.Nested, other.Nested))));
+
+    static Field[] LiteralFields(int id, Compiler c, bool allowNested = false, int budget = 16)
     {
+        if (budget == 0) return null;
         Node N(int entry) => get_node(entry, c);
 
         var node = N(id);
@@ -63,8 +69,10 @@ internal sealed partial class MlirPlainClasses
                 TypeKind.String when DefinedStringLiteral(field.left, c) => "!tsnet.string",
                 _ => null
             };
-            if (storage == null) return null;
-            fields.Add(new(field.name, field.left, storage));
+            var nested = storage == null && allowNested && value.kind == NodeKind.Object
+                ? LiteralFields(field.left, c, allowNested: true, budget: budget - 1) : null;
+            if (storage == null && nested == null) return null;
+            fields.Add(new(field.name, field.left, storage, nested));
         }
         return fields.ToArray();
     }
