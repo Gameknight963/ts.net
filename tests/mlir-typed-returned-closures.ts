@@ -9,6 +9,7 @@ function keep(base: number): (_: number) => number {
 }
 
 function identity(): (value: number) => number { return value => value; }
+function subtract(base: number): (value: number) => number { return value => value - base; }
 
 function argument(): number {
     console.log("extra argument");
@@ -20,13 +21,15 @@ const ten = make(10);
 const slots: number[] = new Array<number>(1);
 const missing = keep(slots[0]);
 const capturedless = identity();
+const minusOne = subtract(1);
+const minusTwo = subtract(2);
 
 function beforeInitialization(): number {
     return later(argument());
 }
 try { console.log(beforeInitialization()); }
 catch { console.log("uninitialized"); }
-const later = make(40);
+const later = keep(40);
 
 function work(): number {
     const local = make(20);
@@ -36,6 +39,7 @@ function work(): number {
     // @ts-expect-error JavaScript supplies undefined for an omitted argument.
     console.log(local());
     console.log(missing(1));
+    console.log(minusOne(9), minusTwo(9));
     console.log(capturedless(6), later(2));
     // @ts-expect-error Extra arguments to the factory are evaluated too.
     console.log(make(50, argument())(1));

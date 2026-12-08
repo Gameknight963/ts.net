@@ -236,6 +236,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanTypedArrays(c);
             result.PlanReturnedClosures(c);
             result.PlanStaticBindings(c);
+            result.FinalizeReturnedClosures();
             result.PlainClasses.Select(c, result);
             result.PlanTypedClosures(c);
             result.PlanTypedPromises(c);

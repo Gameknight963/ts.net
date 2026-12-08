@@ -27,7 +27,7 @@ internal sealed partial class MlirCapturePlan
 
             var kind = get_type(node.type, compiler).kind;
             bool literalConstant = node.constant && scalar_class_literal(node.left, kind, compiler);
-            string type = ReturnedClosureBindings.Contains(node.symbol) ? "!tsnet.clr_number_unary_delegate" : kind switch
+            string type = ReturnedClosureBindings.ContainsKey(node.symbol) ? UnaryClosureType : kind switch
             {
                 TypeKind.Number => literalConstant ? "f64" : "!tsnet.number",
                 TypeKind.Boolean => literalConstant ? "i1" : "!tsnet.optional_boolean",

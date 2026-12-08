@@ -4,9 +4,27 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
-    internal readonly HashSet<int> ReturnedClosureFactories = [];
-    internal readonly HashSet<int> ReturnedClosureBindings = [];
-    internal readonly HashSet<int> ReturnedClosureCalls = [];
+    internal const string UnaryClosureType = "!tsnet.clr_number_unary_delegate";
+    internal const string NullableClosureCaptureType = "!tsnet.clr_record<{captured = !tsnet.number}>";
+    internal readonly Dictionary<int, int> ReturnedClosureFactories = [];
+    internal readonly Dictionary<int, int> ReturnedClosureBindings = [];
+    internal readonly Dictionary<int, int> ReturnedClosureCalls = [];
+
+    internal string ReturnedClosureType(int closure) =>
+        TypedClosures[closure].DirectCalls ? NullableClosureCaptureType : UnaryClosureType;
+
+    void FinalizeReturnedClosures()
+    {
+        foreach (var group in ReturnedClosureBindings.GroupBy(binding => binding.Value))
+        {
+            var closure = TypedClosures[group.Key];
+            if (!closure.DirectCalls) continue;
+            if (group.All(binding => StaticBindings.ContainsKey(binding.Key)))
+                foreach (var binding in group) StaticBindings[binding.Key] = NullableClosureCaptureType;
+            else
+                TypedClosures[group.Key] = closure with { DirectCalls = false };
+        }
+    }
 
     void PlanReturnedClosures(Compiler c)
     {
@@ -91,6 +109,7 @@ internal sealed partial class MlirCapturePlan
 
             var calls = new List<int>();
             var bindings = new List<int>();
+            bool immediateCall = false;
             bool CollectUses(int reference)
             {
                 int call = Parents.at(reference);
@@ -98,6 +117,7 @@ internal sealed partial class MlirCapturePlan
                 int consumer = Parents.at(call);
                 if (DirectCall(consumer, call))
                 {
+                    immediateCall = true;
                     calls.Add(consumer);
                     return true;
                 }
@@ -117,10 +137,11 @@ internal sealed partial class MlirCapturePlan
             }
             if (!names[factory.symbol].All(CollectUses) || calls.Count == 0) continue;
 
-            ReturnedClosureFactories.Add(factory.symbol);
-            ReturnedClosureBindings.UnionWith(bindings);
-            ReturnedClosureCalls.UnionWith(calls);
-            TypedClosures.Add(closure.symbol, new(expression, captureRead, parameter.symbol, NullableCapture: true));
+            ReturnedClosureFactories.Add(factory.symbol, closure.symbol);
+            foreach (int binding in bindings) ReturnedClosureBindings.Add(binding, closure.symbol);
+            foreach (int call in calls) ReturnedClosureCalls.Add(call, closure.symbol);
+            TypedClosures.Add(closure.symbol, new(expression, captureRead, parameter.symbol, NullableCapture: true,
+                DirectCalls: capture != 0 && !immediateCall));
             if (capture != 0) Captured.Remove(capture);
         }
     }

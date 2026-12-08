@@ -3,7 +3,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirFrontend
 {
     const string NumberDelegateListType = "!tsnet.clr_number_delegate_list";
-    const string NumberUnaryDelegateType = "!tsnet.clr_number_unary_delegate";
+    const string NumberUnaryDelegateType = MlirCapturePlan.UnaryClosureType;
     const string NumberPromiseType = "!tsnet.clr_number_promise";
     const string NumberPromiseListType = "!tsnet.clr_number_promise_list";
     const string NumberArrayPromiseType = "!tsnet.clr_number_array_promise";
@@ -14,19 +14,26 @@ internal sealed partial class MlirFrontend
         const string NumberDelegateType = "!tsnet.clr_number_delegate";
 
         static string CaptureStorage(bool nullable) => nullable ? "!tsnet.number" : "f64";
-        static string CaptureType(bool nullable) => $"!tsnet.clr_record<{{captured = {CaptureStorage(nullable)}}}>";
+        static string CaptureType(bool nullable) => nullable ? MlirCapturePlan.NullableClosureCaptureType :
+            "!tsnet.clr_record<{captured = f64}>";
 
         Value CreateTypedClosure(Node fn, int captureRead, string type, bool nullableCapture = false)
         {
             string callee = owner.FunctionName(fn);
             if (captureRead == 0)
                 return Instruction($"\"tsnet.clr_number_delegate\"() {{callee = @{callee}}} : () -> {type}", type);
+            var record = CreateClosureCapture(captureRead, nullableCapture);
+            return Instruction($"\"tsnet.clr_number_delegate\"({record.Name}) {{callee = @{callee}}} : ({record.Type}) -> {type}", type);
+        }
+
+        Value CreateClosureCapture(int captureRead, bool nullableCapture)
+        {
             var captured = Expression(captureRead);
             captured = nullableCapture ? Pack(captured) : NumericValue(captured, N(captureRead));
             string recordType = CaptureType(nullableCapture);
             var record = Instruction($"\"tsnet.clr_record_new\"() : () -> {recordType}", recordType);
             Line($"\"tsnet.clr_record_write\"({record.Name}, {captured.Name}) {{field = \"captured\"}} : ({recordType}, {captured.Type}) -> ()");
-            return Instruction($"\"tsnet.clr_number_delegate\"({record.Name}) {{callee = @{callee}}} : ({recordType}) -> {type}", type);
+            return record;
         }
 
         internal void EmitTypedClosure(MlirCapturePlan.TypedClosure closure)
@@ -53,13 +60,15 @@ internal sealed partial class MlirFrontend
             return Unpack(Instruction($"\"tsnet.clr_number_delegate_call\"({callback.Name}) : ({NumberDelegateType}) -> !tsnet.number", "!tsnet.number"));
         }
 
-        Value CallReturnedClosure(Node call)
+        Value CallReturnedClosure(Node call, int closure)
         {
             var callback = Expression(call.left);
             var first = call.children == 0 ? Constant(0) with { Defined = Boolean(false).Name } : Expression(call.children);
             for (int ignored = call.children == 0 ? 0 : N(call.children).next; ignored != 0; ignored = N(ignored).next)
                 Expression(ignored);
             var argument = Pack(Convert(first, "f64", call));
+            if (owner.captures.TypedClosures[closure].DirectCalls)
+                return Unpack(Call(owner.FunctionName(owner.functions[closure]), "!tsnet.number", callback, argument));
             return Unpack(Instruction($"\"tsnet.clr_number_delegate_call\"({callback.Name}, {argument.Name}) : " +
                 $"({NumberUnaryDelegateType}, !tsnet.number) -> !tsnet.number", "!tsnet.number"));
         }
