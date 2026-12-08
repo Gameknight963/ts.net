@@ -115,7 +115,10 @@ internal sealed partial class MlirFrontend
             var argument = Expression(id);
             if (allowRegExpSearch && argument.Type is MlirCapturePlan.RegExpStorage or MlirCapturePlan.StringOrRegExpStorage)
                 return argument;
-            if (argument.Type != "!tsnet.string" && !argument.Missing && argument.Addition == null)
+            if (argument.Addition is {} addition)
+                return Merge(addition.IsString, () => Concat(addition.Left, addition.Right, addition.Source),
+                    () => Text("NaN"), source);
+            if (argument.Type != "!tsnet.string" && !argument.Missing)
                 throw RejectTyped(source, "This argument needs string coercion through the compatibility path");
             var value = Convert(argument, "!tsnet.string", source);
             if (value.Defined == null) return value;
