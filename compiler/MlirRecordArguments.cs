@@ -44,7 +44,8 @@ internal sealed partial class MlirPlainClasses
             if (group.Count() != 1) continue;
             var (id, source) = group.Single();
             var node = source.Source;
-            if (!CouldBeRecord(source.Storage) || node.kind != NodeKind.Variable ||
+            if (!CouldBeRecord(source.Storage) || node.kind != NodeKind.Variable || captures.RegExpBindings.Contains(node.symbol) ||
+                captures.TypedCallbackBindings.ContainsKey(node.symbol) ||
                 source.Scope == 0 && !flatModule.Contains(id) ||
                 source.Scope != 0 && captures.Captured.Contains(node.symbol) ||
                 Instances.ContainsKey(node.symbol) || LocalInstances.ContainsKey(node.symbol))
@@ -120,30 +121,12 @@ internal sealed partial class MlirPlainClasses
             node.right == 0 && node.third == 0 && node.fourth == 0 && node.children == 0;
 
         var argumentInputs = new List<(RecordBinding Binding, int Syntax)>();
-        var directCalls = new Dictionary<int, int[][]>();
-        foreach (var (symbol, function) in captures.RootFunctions)
+        var directCalls = FindRootCallSites(c, captures, names, functionValues, incoming).ToArray();
+        foreach (var (function, callIds, sites) in directCalls)
         {
-            if (function.right != 0 || function.fourth != 0 || function.internal_continuation ||
-                captures.Captured.Contains(symbol) || captures.WrittenFunctions.Contains(symbol) ||
-                functionValues.Contains(symbol)) continue;
+            int symbol = function.symbol;
             var parameters = Nodes(function.children).Select(N).ToArray();
-            if (!parameters.All(OrdinaryForwardingParameter)) continue;
-            var sites = new List<int[]>();
-            var callIds = new List<int>();
-            foreach (int name in names[symbol])
-            {
-                int id = captures.Parents.at(name);
-                var call = id != 0 ? N(id) : default;
-                if (incoming[name] != 1 || id == 0 || incoming[id] > 1 || call.kind != NodeKind.Call ||
-                    call.left != name || call.right != 0 || call.third != 0 || call.fourth != 0) break;
-                var arguments = Nodes(call.children).ToArray();
-                if (arguments.Length != parameters.Length || arguments.Any(arg => N(arg).kind == NodeKind.Spread)) break;
-                sites.Add(arguments);
-                callIds.Add(id);
-            }
-            if (sites.Count == 0 || sites.Count != names[symbol].Count()) continue;
-            directCalls.Add(symbol, sites.ToArray());
-            int expression = CouldBeRecord(function) ? SoleReturn(function) : 0;
+            int expression = CouldBeRecord(function) && !captures.RegExpReturns.Contains(symbol) ? SoleReturn(function) : 0;
             if (expression != 0)
             {
                 var result = new RecordBinding(result: symbol);
@@ -312,23 +295,6 @@ internal sealed partial class MlirPlainClasses
             RecordComparisons.UnionWith(binding.Comparisons);
         }
 
-        foreach (var group in pending)
-        {
-            var signature = group.Targets[0];
-            captures.TypedCallbackBindings.Add(group.Parameter, signature);
-            foreach (int call in group.Calls)
-            {
-                captures.TypedCallbackCalls.Add(call, signature);
-                if (group.Targets.Length == 1) captures.DirectCallbackCalls.Add(call);
-            }
-            foreach (var target in group.Targets) captures.TypedCallbackTargets.Add(target.symbol);
-            foreach (var (symbol, binding) in group.Bindings)
-            {
-                captures.TypedCallbackBindings.Add(symbol, signature);
-                if (binding.Scope != 0) continue;
-                captures.StaticCallbacks.Add(symbol);
-                captures.Captured.Remove(symbol);
-            }
-        }
+        foreach (var group in pending) group.Select(captures);
     }
 }

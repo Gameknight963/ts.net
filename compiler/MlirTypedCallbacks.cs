@@ -13,32 +13,84 @@ internal sealed partial class MlirCapturePlan
 
 internal sealed partial class MlirPlainClasses
 {
-    sealed record CallbackGroup(int Parameter, int[] Calls, Dictionary<int, MlirLexicalBinding> Bindings,
-        Node[] Targets);
+    internal sealed record CallbackGroup(int Parameter, int[] Calls, Dictionary<int, MlirLexicalBinding> Bindings, Node[] Targets)
+    {
+        internal void Select(MlirCapturePlan captures)
+        {
+            var signature = Targets[0];
+            captures.TypedCallbackBindings.Add(Parameter, signature);
+            foreach (int call in Calls)
+            {
+                captures.TypedCallbackCalls.Add(call, signature);
+                if (Targets.Length == 1) captures.DirectCallbackCalls.Add(call);
+            }
+            foreach (var target in Targets) captures.TypedCallbackTargets.Add(target.symbol);
+            foreach (var (symbol, binding) in Bindings)
+            {
+                captures.TypedCallbackBindings.Add(symbol, signature);
+                if (binding.Scope != 0) continue;
+                captures.StaticCallbacks.Add(symbol);
+                captures.Captured.Remove(symbol);
+            }
+        }
+    }
 
-    static List<CallbackGroup> FindCallbacks(Compiler c, MlirCapturePlan captures,
+    internal readonly record struct RootCallSites(Node Function, int[] Calls, int[][] Arguments);
+
+    internal static IEnumerable<RootCallSites> FindRootCallSites(Compiler c, MlirCapturePlan captures,
+        ILookup<int, int> names, ILookup<int, int> functionValues, int[] incoming)
+    {
+        Node N(int id) => get_node(id, c);
+        foreach (var (symbol, function) in captures.RootFunctions)
+        {
+            if (function.right != 0 || function.fourth != 0 || function.internal_continuation ||
+                captures.Captured.Contains(symbol) || captures.WrittenFunctions.Contains(symbol) ||
+                functionValues.Contains(symbol)) continue;
+            var parameters = CallbackNodes(c, function.children).ToArray();
+            if (!parameters.All(id => OrdinaryForwardingParameter(N(id)))) continue;
+            var sites = new List<int[]>();
+            var callIds = new List<int>();
+            foreach (int name in names[symbol])
+            {
+                int id = captures.Parents.at(name);
+                var call = id != 0 ? N(id) : default;
+                if (incoming[name] != 1 || id == 0 || incoming[id] > 1 || call.kind != NodeKind.Call ||
+                    call.left != name || call.right != 0 || call.third != 0 || call.fourth != 0) break;
+                var arguments = CallbackNodes(c, call.children).ToArray();
+                if (arguments.Length != parameters.Length || arguments.Any(arg => N(arg).kind == NodeKind.Spread)) break;
+                sites.Add(arguments);
+                callIds.Add(id);
+            }
+            if (sites.Count != 0 && sites.Count == names[symbol].Count())
+                yield return new(function, callIds.ToArray(), sites.ToArray());
+        }
+    }
+
+    static IEnumerable<int> CallbackNodes(Compiler c, int first)
+    {
+        for (int id = first; id != 0; id = get_node(id, c).next) yield return id;
+    }
+
+    internal static List<CallbackGroup> FindCallbacks(Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, int> functionValues, int[] incoming,
-        HashSet<int> moduleDeclarations, Dictionary<int, int[][]> directCalls)
+        HashSet<int> moduleDeclarations, IEnumerable<RootCallSites> directCalls, bool regexResults = false)
     {
         var groups = new List<CallbackGroup>();
         Node N(int id) => get_node(id, c);
-        IEnumerable<int> Nodes(int first)
-        {
-            for (int id = first; id != 0; id = N(id).next) yield return id;
-        }
+        IEnumerable<int> Nodes(int first) => CallbackNodes(c, first);
         bool ExactCall(int id, int target) => id != 0 && incoming[id] <= 1 && incoming[target] == 1 &&
             N(id) is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } call && call.left == target;
         var declarations = captures.Declarations.ToLookup(p => p.Value.Storage.symbol);
 
-        foreach (var (symbol, sites) in directCalls)
+        foreach (var (helper, _, sites) in directCalls)
         {
-            var helper = captures.RootFunctions[symbol];
             int ordinal = -1;
             foreach (int entry in Nodes(helper.children))
             {
                 ordinal++;
                 int parameter = N(entry).symbol;
-                if (captures.Captured.Contains(parameter) || declarations[parameter].Count() != 1) continue;
+                if (captures.Captured.Contains(parameter) || captures.TypedCallbackBindings.ContainsKey(parameter) ||
+                    declarations[parameter].Count() != 1) continue;
                 var uses = names[parameter].ToArray();
                 if (uses.Length == 0) continue;
                 var calls = uses.Select(captures.Parents.at).ToArray();
@@ -82,7 +134,8 @@ internal sealed partial class MlirPlainClasses
                     var target = N(functionValue.left);
                     if (target.kind != NodeKind.Function || target.symbol != functionValue.symbol || target.left == 0 ||
                         target.right != 0 || target.third != 0 || target.fourth != 0 || target.internal_continuation ||
-                        captures.TypedClosures.ContainsKey(target.symbol) || captures.LoopClosureSnapshots.ContainsKey(target.symbol))
+                        captures.TypedCallbackTargets.Contains(target.symbol) || captures.TypedClosures.ContainsKey(target.symbol) ||
+                        captures.LoopClosureSnapshots.ContainsKey(target.symbol))
                         return false;
                     var parameters = Nodes(target.children).Select(N).ToArray();
                     if (parameters.Length > 16 || parameters.Any(p => p.constant || !OrdinaryForwardingParameter(p)))
@@ -93,6 +146,7 @@ internal sealed partial class MlirPlainClasses
                     if (types.Any(type => type is not (TypeKind.Shape or TypeKind.Number or TypeKind.Boolean or TypeKind.String)) ||
                         output is not (TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Shape))
                         return false;
+                    if (regexResults && (output != TypeKind.Shape || types.Contains(TypeKind.Shape))) return false;
                     if (signature == null)
                     {
                         signature = types;

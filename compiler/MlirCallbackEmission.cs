@@ -26,8 +26,13 @@ internal sealed partial class MlirFrontend
             var callback = Expression(call.left);
             var inputs = EvaluateArguments(call.children);
             var parameters = owner.Parameters(target).ToArray();
-            for (int i = 0; i < inputs.Length; i++) inputs[i] = DirectArgument(inputs[i], parameters[i], call);
             string result = owner.AbiType(target);
+            for (int i = 0; i < inputs.Length; i++)
+            {
+                if (result == MlirCapturePlan.RegExpStorage && !inputs[i].Missing && inputs[i].Type != owner.StorageType(parameters[i]))
+                    throw RejectTyped(call, "A regex callback argument needs general value storage");
+                inputs[i] = DirectArgument(inputs[i], parameters[i], call);
+            }
             if (direct) return Unpack(Call(owner.FunctionName(target), result, inputs));
             var operands = new Value[inputs.Length + 1];
             operands[0] = callback;

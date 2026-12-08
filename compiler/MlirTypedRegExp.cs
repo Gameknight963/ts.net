@@ -66,6 +66,11 @@ internal sealed partial class MlirCapturePlan
         var unionReads = new Dictionary<int, bool>();
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(EnclosingFunction);
         var closureCalls = PlainClasses.Calls.ToLookup(call => call.Value, call => call.Key);
+        var callbackTargets = MlirPlainClasses.FindCallbacks(c, this, names, functionValues, incoming, module,
+                MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming), regexResults: true)
+            .SelectMany(group => group.Targets.Select(target => (target.symbol, group)))
+            .ToLookup(entry => entry.symbol, entry => entry.group);
+        var selectedCallbacks = new HashSet<MlirPlainClasses.CallbackGroup>();
         var reads = new Dictionary<int, RegExpMember>();
         var tests = new HashSet<int>();
         var execs = new HashSet<int>();
@@ -166,11 +171,13 @@ internal sealed partial class MlirCapturePlan
         foreach (var argument in methodArguments)
             if (!BindKnownArgument(argument.Call, argument.Value, argument.Layout)) return;
         if (pending.Count != 0 || recordWork.Count != 0) return;
-        if (!requiredValues.IsSubsetOf(values) || recordArguments.Any(argument =>
+        if (!requiredValues.IsSubsetOf(values) || selectedCallbacks.Any(group =>
+            group.Targets.Any(target => !functionResults.Contains(target.symbol))) || recordArguments.Any(argument =>
             !recordValues.TryGetValue(argument.Id, out var actual) ||
             !MlirPlainClasses.SameFieldLayout(argument.Layout, actual)) || !PlanMatches()) return;
         RegExpBindings.UnionWith(bindings);
         RegExpReturns.UnionWith(functionResults);
+        foreach (var group in selectedCallbacks) group.Select(this);
         StringOrRegExpParameters.UnionWith(unionParameters);
         foreach (var (id, text) in unionReads) StringOrRegExpReads.Add(id, text);
         RegExpConstructions.UnionWith(origins);
@@ -369,6 +376,14 @@ internal sealed partial class MlirCapturePlan
             if (PlainClasses.ClosureMethods.ContainsKey(function.symbol))
             {
                 foreach (int call in closureCalls[function.symbol]) pending.Enqueue(call);
+                return true;
+            }
+            if (callbackTargets.Contains(function.symbol))
+            {
+                if (callbackTargets[function.symbol].Count() != 1) return false;
+                var group = callbackTargets[function.symbol].Single();
+                if (selectedCallbacks.Add(group))
+                    foreach (int call in group.Calls) pending.Enqueue(call);
                 return true;
             }
             int initializer = Parent(owner);
