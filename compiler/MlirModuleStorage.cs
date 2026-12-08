@@ -67,7 +67,8 @@ internal sealed partial class MlirCapturePlan
                 if (context.kind == NodeKind.Function) break;
                 if (context.kind is NodeKind.Property or NodeKind.Index) bindingTarget = false;
                 bool target = bindingTarget && context.left == child;
-                if (context.kind == NodeKind.Destructure ||
+                // The pattern can write a binding. Its source expression only reads it.
+                if (context.kind == NodeKind.Destructure && context.left != child ||
                     target && context.kind is (NodeKind.ForOf or NodeKind.ForIn) ||
                     target && (context.kind is NodeKind.Assign or NodeKind.Update) && Bindings[name.symbol].Storage.constant)
                 {
