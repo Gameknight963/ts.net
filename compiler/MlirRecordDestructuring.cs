@@ -33,7 +33,7 @@ internal sealed partial class MlirPlainClasses
                 !captures.Declarations.TryGetValue(child, out var binding) || binding.IsVar || binding.IsParameter ||
                 declarations[bind.symbol].Count() != 1 || captures.TypedArrayBindings.ContainsKey(bind.symbol) ||
                 captures.StaticBindings.ContainsKey(bind.symbol) ||
-                !names[bind.symbol].All(read => incoming[read] == 1 && captures.OwnedArrayUse(read, field.Storage, c)))
+                !names[bind.symbol].All(read => incoming[read] == 1 && captures.OwnedArrayUse(read, c)))
                 return null;
             bool module = binding.Scope == 0;
             if (module ? !IsModuleStatement(id, c, captures) : captures.Captured.Contains(bind.symbol)) return null;

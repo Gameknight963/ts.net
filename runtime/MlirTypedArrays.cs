@@ -18,6 +18,7 @@ public static partial class Js
         return (int)length;
     }
 
+    public static byte[] MlirNewUint8Array(double length) => new byte[OwnedTypedArrayLength(length, sizeof(byte))];
     public static ushort[] MlirNewUint16Array(double length) => new ushort[OwnedTypedArrayLength(length, sizeof(ushort))];
     public static int[] MlirNewInt32Array(double length) => new int[OwnedTypedArrayLength(length, sizeof(int))];
 
@@ -48,6 +49,13 @@ public static partial class Js
     {
         int index = unchecked((int)key);
         return (uint)index < (uint)values.Length && index == key ? values[index] : null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void MlirWriteUint8Array(byte[] values, double key, double value)
+    {
+        int index = BytePosition(values, key);
+        if (index >= 0) values[index] = unchecked((byte)ToInt32(value));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

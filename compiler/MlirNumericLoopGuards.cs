@@ -12,7 +12,7 @@ internal sealed partial class MlirFrontend
         {
             if (loop.kind != NodeKind.For || loop.right == 0 || protectedScope != null ||
                 function is { right: not 0 } or { internal_continuation: true } ||
-                owner.captures.OwnedIntegerConstructions.Count == 0) return 0;
+                owner.captures.OwnedIntegerConstructions.Count == 0 && !owner.captures.HasOwnedByteArrays) return 0;
             var test = N(loop.right);
             if (!EagerBinary(test, loop.right) || owner.Op(test) is not ("<" or "<=" or ">" or ">=")) return 0;
             int left = Candidate(test.left);

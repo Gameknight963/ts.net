@@ -314,7 +314,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_probe_byte_read_buffer(!tsnet.value) -> memref<?xi8>");
         module.AppendLine("  func.func private @__tsnet_has_byte_read_buffer(memref<?xi8>) -> i1");
         module.AppendLine("  func.func private @__tsnet_read_byte_number(memref<?xi8>, f64) -> !tsnet.number");
-        if (captures.Uint8ArrayLiterals.Count != 0)
+        if (captures.HasOwnedByteArrays)
         {
             module.AppendLine("  func.func private @__tsnet_uint8_literal(!tsnet.string) -> !tsnet.uint8_array");
             module.AppendLine("  func.func private @__tsnet_uint8_read(!tsnet.uint8_array, f64) -> !tsnet.number");

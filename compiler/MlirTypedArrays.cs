@@ -240,8 +240,6 @@ internal sealed partial class MlirFrontend
         void TypedArrayWrite(Reference reference, Value value, Node node)
         {
             if (!reference.Numeric) throw RejectTyped(node, "Array length assignment requires the compatibility path");
-            if (reference.Receiver.Type == MlirCapturePlan.Uint8ArrayStorage)
-                throw RejectTyped(node, "Writes to this byte array require the compatibility path");
             if (reference.Receiver.Type == RegExpArrayStorage)
             {
                 Expect(value, MlirCapturePlan.RegExpStorage, node);
