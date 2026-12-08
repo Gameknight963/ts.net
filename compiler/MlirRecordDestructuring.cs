@@ -1,0 +1,75 @@
+using static Tsnet.Compiler.CompilerFunctions;
+
+namespace Tsnet.Compiler;
+
+internal sealed partial class MlirPlainClasses
+{
+    internal sealed record RecordPatternField(int Symbol, Field Field, bool Module);
+    internal readonly Dictionary<int, RecordPatternField[]> RecordPatterns = [];
+
+    static bool CanDestructureRecord(int id, int source, Node pattern, Compiler c, MlirCapturePlan captures)
+    {
+        if (pattern is not { kind: NodeKind.Destructure, constant: true, children: not 0, right: 0, third: 0, fourth: 0 } ||
+            pattern.left != source) return false;
+        int parent = captures.Parents.at(id);
+        if (parent != 0 && get_node(parent, c).kind is NodeKind.ForOf or NodeKind.ForIn && get_node(parent, c).left == id)
+            return false;
+        return true;
+    }
+
+    static RecordPatternField[] MatchRecordPattern(int id, Dictionary<int, Field> fields, Compiler c,
+        MlirCapturePlan captures, ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
+        int[] incoming)
+    {
+        var pattern = get_node(id, c);
+        var matches = new List<RecordPatternField>();
+        for (int child = pattern.children; child != 0; child = get_node(child, c).next)
+        {
+            var bind = get_node(child, c);
+            if (bind is not { kind: NodeKind.Binding, symbol: not 0, third: not 0, left: 0, right: 0,
+                    fourth: 0, children: 0, constant: false } ||
+                get_node(bind.third, c) is not { kind: NodeKind.String, token: not 0, left: 0, right: 0, third: 0, fourth: 0, children: 0 } key ||
+                !fields.TryGetValue(get_token(key.token, c).text, out var field) || !MlirCapturePlan.OwnedIntegerStorage(field.Storage) ||
+                !captures.Declarations.TryGetValue(child, out var binding) || binding.IsVar || binding.IsParameter ||
+                declarations[bind.symbol].Count() != 1 || captures.TypedArrayBindings.ContainsKey(bind.symbol) ||
+                captures.StaticBindings.ContainsKey(bind.symbol) ||
+                !names[bind.symbol].All(read => incoming[read] == 1 && captures.OwnedArrayUse(read, field.Storage, c)))
+                return null;
+            bool module = binding.Scope == 0;
+            if (module ? !IsModuleStatement(id, c, captures) : captures.Captured.Contains(bind.symbol)) return null;
+            matches.Add(new(bind.symbol, field, module));
+        }
+        return matches.ToArray();
+    }
+
+    static bool IsModuleStatement(int id, Compiler c, MlirCapturePlan captures)
+    {
+        int root = id;
+        for (int parent = captures.Parents.at(root); parent != 0; parent = captures.Parents.at(root))
+        {
+            if (get_node(parent, c) is not { kind: NodeKind.Block, name: 0 }) return false;
+            root = parent;
+        }
+        for (int statement = c.statements; statement != 0; statement = get_node(statement, c).next)
+            if (statement == root) return true;
+        return false;
+    }
+}
+
+internal sealed partial class MlirFrontend
+{
+    sealed partial class Body
+    {
+        bool TryRecordPattern(int id, Node pattern)
+        {
+            if (!owner.captures.PlainClasses.RecordPatterns.TryGetValue(id, out var fields)) return false;
+            var source = Expression(pattern.left);
+            foreach (var field in fields)
+            {
+                Store(field.Symbol, ReadClrField(source, field.Field), initialize: true);
+                initialized.Add(field.Symbol);
+            }
+            return true;
+        }
+    }
+}

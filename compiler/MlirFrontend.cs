@@ -1966,7 +1966,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 {
                     var descriptor = owner.captures.Declarations[child];
                     if (descriptor.IsParameter) parameterSymbols.Add(binding.symbol);
-                    Slot(descriptor.Storage, descriptor.IsVar);
+                    if (owner.StaticBindingType(binding.symbol) == null) Slot(descriptor.Storage, descriptor.IsVar);
                 }
                 if (binding.right != 0) CollectPattern(binding.right);
             }
@@ -3311,7 +3311,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.ForOf: case NodeKind.ForIn:
                     IterationStatement(id, n); break;
                 case NodeKind.Destructure:
-                    BindingPattern(id, Convert(Expression(n.left), "!tsnet.value", n)); break;
+                    if (!TryRecordPattern(id, n)) BindingPattern(id, Convert(Expression(n.left), "!tsnet.value", n));
+                    break;
                 case NodeKind.Label:
                 {
                     string done = Label(); loops.Add(id, (done, null));

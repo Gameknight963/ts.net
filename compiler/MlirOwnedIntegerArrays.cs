@@ -20,6 +20,22 @@ internal sealed partial class MlirCapturePlan
         return OwnedIntegerStorage(storage) ? storage : null;
     }
 
+    internal bool OwnedArrayUse(int read, string storage, Compiler c, bool allowRecordField = false)
+    {
+        int id = Parents.at(read);
+        if (id == 0) return false;
+        var use = get_node(id, c);
+        if (use.left != read) return false;
+        if (allowRecordField && use.kind == NodeKind.Property &&
+            get_node(Parents.at(id), c).kind == NodeKind.Object) return true;
+        if (use.kind == NodeKind.Expression) return true;
+        if (use.third != 0 || use.fourth != 0 || use.children != 0) return false;
+        if (use.kind == NodeKind.Property && use.right == 0 && is_text(use.name, "length", c))
+            return MlirPlainClasses.ReadOnlyUse(id, c, Parents);
+        return use.kind == NodeKind.Index && use.right != 0 &&
+            (storage != Uint8ArrayStorage || MlirPlainClasses.ReadOnlyUse(id, c, Parents));
+    }
+
     void PlanOwnedIntegerArrays(Compiler c)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
@@ -83,25 +99,12 @@ internal sealed partial class MlirCapturePlan
                 foreach (var arguments in site.group.Arguments)
                     if (!Require(arguments[position], storage)) return;
             }
-            else if (!ArrayUse(id, parent, use, storage)) return;
+            else if (!OwnedArrayUse(id, storage, c, allowRecordField: true)) return;
         }
         if (required.Any(entry => values.GetValueOrDefault(entry.Key) != entry.Value)) return;
         foreach (var (symbol, storage) in bindings) TypedArrayBindings.Add(symbol, storage);
         foreach (var (id, storage) in constructors) OwnedIntegerConstructions.Add(id, storage);
         foreach (var (id, bytes) in byteLiterals) Uint8ArrayLiterals.TryAdd(id, bytes);
-
-        bool ArrayUse(int id, int parent, Node use, string storage)
-        {
-            if (use.left != id) return false;
-            // Record lowering must carry this exact storage or reject the typed program.
-            if (use.kind == NodeKind.Property && N(Parents.at(parent)).kind == NodeKind.Object) return true;
-            if (use.kind == NodeKind.Expression) return true;
-            if (use.third != 0 || use.fourth != 0 || use.children != 0) return false;
-            if (use.kind == NodeKind.Property && use.right == 0 && is_text(use.name, "length", c))
-                return MlirPlainClasses.ReadOnlyUse(parent, c, Parents);
-            return use.kind == NodeKind.Index && use.right != 0 &&
-                (storage != Uint8ArrayStorage || MlirPlainClasses.ReadOnlyUse(parent, c, Parents));
-        }
 
         bool Queue(int id, string storage)
         {

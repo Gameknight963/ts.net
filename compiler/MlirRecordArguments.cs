@@ -16,6 +16,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly List<RecordBinding> Connected = [];
         internal readonly Dictionary<int, Field[]> Literals = list?.Records ?? [];
         internal readonly List<int> Reads = [];
+        internal readonly List<int> Patterns = [];
         internal readonly HashSet<int> Missing = [];
         internal readonly HashSet<int> Comparisons = [];
         internal bool Unsupported;
@@ -39,7 +40,8 @@ internal sealed partial class MlirPlainClasses
         }
         var flatModule = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
         var bindings = new Dictionary<int, RecordBinding>();
-        foreach (var group in captures.Declarations.GroupBy(d => d.Value.Storage.symbol))
+        var declarations = captures.Declarations.ToLookup(d => d.Value.Storage.symbol);
+        foreach (var group in declarations)
         {
             if (group.Count() != 1) continue;
             var (id, source) = group.Single();
@@ -239,6 +241,11 @@ internal sealed partial class MlirPlainClasses
                 binding.Reads.Add(id);
                 return;
             }
+            if (functionReturns != null && CanDestructureRecord(id, reference, access, c, captures))
+            {
+                binding.Patterns.Add(id);
+                return;
+            }
             if (access.kind == NodeKind.Binary && (access.left == reference || access.right == reference) &&
                 access.left != 0 && access.right != 0 && access.third == 0 && access.fourth == 0)
             {
@@ -259,6 +266,7 @@ internal sealed partial class MlirPlainClasses
         var visited = new HashSet<RecordBinding>();
         var valid = new Dictionary<RecordBinding, RecordBinding>();
         var layouts = new Dictionary<RecordBinding, Field[]>();
+        var patterns = new Dictionary<RecordBinding, Dictionary<int, RecordPatternField[]>>();
         foreach (var root in bindings.Values.Concat(results.Values).Concat(listOrigins))
         {
             if (!visited.Add(root)) continue;
@@ -277,6 +285,22 @@ internal sealed partial class MlirPlainClasses
                 continue;
             if (component.SelectMany(binding => binding.Reads).Any(id => !fields.ContainsKey(N(id).name) || Reads.ContainsKey(id)))
                 continue;
+            if (component.Any(binding => binding.Patterns.Count != 0))
+            {
+                if (component.Any(binding => binding.List != null || binding.Missing.Count != 0)) continue;
+                var selectedPatterns = new Dictionary<int, RecordPatternField[]>();
+                foreach (int pattern in component.SelectMany(binding => binding.Patterns))
+                {
+                    if (MatchRecordPattern(pattern, fields, c, captures, names, declarations, incoming) is not {} fieldsToBind)
+                    {
+                        selectedPatterns = null;
+                        break;
+                    }
+                    selectedPatterns.Add(pattern, fieldsToBind);
+                }
+                if (selectedPatterns == null) continue;
+                patterns.Add(root, selectedPatterns);
+            }
 
             layouts.Add(root, layout);
             foreach (var binding in component) valid.Add(binding, root);
@@ -320,5 +344,20 @@ internal sealed partial class MlirPlainClasses
         }
 
         foreach (var group in pending) group.Select(captures);
+        foreach (var (root, recordPatterns) in patterns)
+        {
+            if (!layouts.ContainsKey(root)) continue;
+            foreach (var (pattern, fields) in recordPatterns)
+            {
+                RecordPatterns.Add(pattern, fields);
+                foreach (var field in fields)
+                {
+                    captures.TypedArrayBindings.Add(field.Symbol, field.Field.Storage);
+                    if (!field.Module) continue;
+                    captures.StaticBindings.Add(field.Symbol, field.Field.Storage);
+                    captures.Captured.Remove(field.Symbol);
+                }
+            }
+        }
     }
 }
