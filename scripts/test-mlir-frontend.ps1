@@ -628,8 +628,9 @@ try {
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func.call @__tsnet_math_min\(' -or
                 $typedOutput -notmatch 'func.call @__tsnet_math_max\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_math_ceil\(' -or
                 $typedOutput -match 'func.call @__tsnet_(builtin|property_get|method_)'){
-                throw 'Expected Math.min and Math.max to use direct numeric calls'
+                throw 'Expected Math methods to use direct numeric calls'
             }
         }
         if($fixture -eq 'mlir-typed-regexp-arrays'){

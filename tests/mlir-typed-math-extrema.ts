@@ -19,3 +19,5 @@ const values: number[] = [6];
 console.log(Math.min(values[0], 7), Math.max(values[2], 7));
 // @ts-expect-error The runtime still coerces explicit undefined.
 console.log(Math.min(void mark("void operand", 0), mark("after void", 2)));
+console.log(Math.ceil(mark("ceil", 1.5)), Math.ceil(-1.5), 1 / Math.ceil(-0.1), 1 / Math.ceil(-0));
+console.log(Math.ceil(values[2]), Math.ceil(1 / 0), Math.ceil(-1 / 0));
