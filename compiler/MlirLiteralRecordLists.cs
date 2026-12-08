@@ -7,6 +7,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field[]> RecordLiterals = [];
     internal readonly HashSet<int> NullableListReads = [];
     internal readonly HashSet<int> ModuleLists = [];
+    internal readonly Dictionary<int, int> FixedRecordArrays = [];
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices);
     readonly List<RecordList> literalLists = [];
@@ -173,6 +174,7 @@ internal sealed partial class MlirPlainClasses
         {
             ModuleLists.Add(list.Symbol);
             captures.Captured.Remove(list.Symbol);
+            if (list.Pushes.Count == 0) FixedRecordArrays.Add(list.Literal, list.Records.Count);
         }
         ListLiterals.Add(list.Literal, layout);
         ListLengths.UnionWith(list.Lengths);

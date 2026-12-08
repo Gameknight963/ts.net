@@ -434,7 +434,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.NumberResolverParameters.Contains(node.symbol)) return NumberResolverType;
         if (captures.PlainClasses.Receivers.TryGetValue(node.symbol, out var fields)) return PlainClassType(fields);
         if (captures.PlainClasses.LocalInstances.TryGetValue(node.symbol, out fields)) return PlainClassType(fields);
-        if (captures.PlainClasses.Lists.TryGetValue(node.symbol, out fields)) return PlainClassType(fields, list: true);
+        if (captures.PlainClasses.Lists.TryGetValue(node.symbol, out fields)) return RecordCollectionType(node.symbol, fields);
         return get_type(node.type, compiler).kind switch
         {
             TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => generalStrings ? "!tsnet.value" : "!tsnet.string",
@@ -2651,7 +2651,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.NumberPromiseListLiterals.Contains(id)) return CreateClrList(id, n, NumberPromiseListType);
                     if (owner.captures.ClosureListLiterals.Contains(id)) return CreateClrList(id, n, NumberDelegateListType);
                     if (owner.captures.PlainClasses.ListLiterals.TryGetValue(id, out var listFields))
-                        return CreateClrList(id, n, owner.PlainClassType(listFields, list: true));
+                        return owner.captures.PlainClasses.FixedRecordArrays.TryGetValue(id, out int count)
+                            ? CreateFixedRecordArray(n, owner.PlainClassType(listFields), count)
+                            : CreateClrList(id, n, owner.PlainClassType(listFields, list: true));
                     if (owner.captures.NumericArrayLiterals.Contains(id)) return NumericArrayLiteral(n);
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
                 case NodeKind.Index:
@@ -2939,7 +2941,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         ? forwarded : EmitDirectCall(n, callee);
                 }
                 case NodeKind.Property:
-                    if (owner.captures.PlainClasses.ListLengths.Contains(id) || owner.captures.ClosureListLengths.Contains(id) ||
+                    if (owner.captures.PlainClasses.ListLengths.Contains(id)) return RecordCollectionLength(n);
+                    if (owner.captures.ClosureListLengths.Contains(id) ||
                         owner.captures.NumberPromiseListLengths.Contains(id))
                         return ClrListCount(Expression(n.left));
                     if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var field))

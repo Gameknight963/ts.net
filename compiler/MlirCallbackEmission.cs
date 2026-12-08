@@ -9,7 +9,7 @@ internal sealed partial class MlirFrontend
     {
         if (captures.StaticCallbacks.Contains(symbol)) return CallbackType(captures.TypedCallbackBindings[symbol]);
         if (captures.PlainClasses.ModuleLists.Contains(symbol))
-            return PlainClassType(captures.PlainClasses.Lists[symbol], list: true);
+            return RecordCollectionType(symbol, captures.PlainClasses.Lists[symbol]);
         return captures.StaticBindings.GetValueOrDefault(symbol);
     }
 
