@@ -292,7 +292,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
             if (!type || field.getName().strref().empty() || field.getName().strref().contains('\0')) return false;
             auto value = type.getValue();
             return value.isF64() || value.isSignlessInteger(1) ||
-                mlir::isa<NumberType, StringType, OptionalBooleanType, OptionalStringType, ClrNumberResolverType, ClrRecordType>(value);
+                mlir::isa<NumberType, StringType, OptionalBooleanType, OptionalStringType, ClrNumberResolverType, RegExpType, ClrRecordType>(value);
         })) {
             parser.emitError(parser.getNameLoc(), "CLR record requires supported named fields");
             return {};

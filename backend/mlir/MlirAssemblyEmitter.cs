@@ -155,11 +155,17 @@ internal static partial class MlirAssemblyEmitter
         int genericAction = 0, numberResolver = 0, numberExecutor = 0, numberResolverInvoke = 0;
         int ActionType() => genericAction != 0 ? genericAction : genericAction = plan.Ref("System.Runtime", "System", "Action`1");
         int NumberResolver() => numberResolver != 0 ? numberResolver : numberResolver = plan.GenericType(ActionType(), -10);
+        int regexp = 0, regexpMatch = 0;
+        int RegExpType() => regexp != 0 ? regexp : regexp = plan.Ref("Tsnet.Runtime", "", "TypedRegExp");
         var clrRecords = new ClrRecordStorage(plan, obj,
-            kind => kind == Kind.ClrNumberResolver ? NumberResolver() : new Storage(kind).IlType);
+            kind => kind switch
+            {
+                Kind.ClrNumberResolver => NumberResolver(),
+                Kind.RegExp => RegExpType(),
+                _ => new Storage(kind).IlType
+            });
         int numberDelegate = 0, unaryNumberDelegate = 0, numberArrayDelegate = 0, numberDelegateInvoke = 0, unaryNumberDelegateInvoke = 0;
         int genericPromise = 0, numberPromise = 0, numberArrayPromise = 0, numericArray = 0, stringArray = 0, numericMap = 0, numericSet = 0;
-        int regexp = 0, regexpMatch = 0;
         int PromiseType() => genericPromise != 0 ? genericPromise : genericPromise = plan.Ref("Tsnet.Runtime", "", "TypedPromise`1");
         int NumberPromise() => numberPromise != 0 ? numberPromise : numberPromise = plan.GenericType(PromiseType(), -10);
         int NumericArray() => numericArray != 0 ? numericArray : numericArray = plan.Ref("Tsnet.Runtime", "", "TypedNumberArray");
@@ -222,7 +228,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.StringArray => stringArray != 0 ? stringArray : stringArray = plan.Ref("Tsnet.Runtime", "", "TypedStringArray"),
             Kind.NumericMap => numericMap != 0 ? numericMap : numericMap = plan.Ref("Tsnet.Runtime", "", "TypedNumberMap"),
             Kind.NumericSet => numericSet != 0 ? numericSet : numericSet = plan.Ref("Tsnet.Runtime", "", "TypedNumberSet"),
-            Kind.RegExp => regexp != 0 ? regexp : regexp = plan.Ref("Tsnet.Runtime", "", "TypedRegExp"),
+            Kind.RegExp => RegExpType(),
             Kind.RegExpMatch => regexpMatch != 0 ? regexpMatch : regexpMatch = plan.Ref("Tsnet.Runtime", "", "TypedRegExpMatch", valueType: true),
             Kind.Array when storage.Element == Kind.ByteReadBuffer => plan.ArrayType(-13),
             Kind.Array when storage.Element == Kind.Uint32Array => plan.ArrayType(plan.ArrayType(-18)),

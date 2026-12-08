@@ -57,12 +57,29 @@ internal sealed partial class MlirCapturePlan
         var execs = new HashSet<int>();
         var writes = new HashSet<int>();
         var pending = new Queue<int>(origins);
-        while (pending.TryDequeue(out int id))
+        var recordWork = new Queue<int>();
+        var recordValues = new Dictionary<int, MlirPlainClasses.Field[]>();
+        var recordBindings = new Dictionary<int, MlirPlainClasses.Field[]>();
+        var recordLiterals = new Dictionary<int, MlirPlainClasses.Field[]>();
+        var recordReads = new Dictionary<int, MlirPlainClasses.Field>();
+        var recordArguments = new List<(int Id, MlirPlainClasses.Field[] Layout)>();
+        while (pending.Count != 0 || recordWork.Count != 0)
         {
+            if (recordWork.TryDequeue(out int record))
+            {
+                if (!UseRecord(record, recordValues[record])) return;
+                continue;
+            }
+            int id = pending.Dequeue();
             if (!values.Add(id)) continue;
             if (incoming[id] != 1) return;
             int parent = Parent(id);
             var use = N(parent);
+            if (use.kind == NodeKind.Property && use.left == id && N(Parent(parent)).kind == NodeKind.Object)
+            {
+                if (!AddRecordLiteral(Parent(parent))) return;
+                continue;
+            }
             if (use is { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } && use.left == id)
             {
                 if (!Declarations.TryGetValue(parent, out var binding) || binding.IsVar || binding.IsParameter ||
@@ -101,17 +118,30 @@ internal sealed partial class MlirCapturePlan
             }
             else return;
         }
-        if (!requiredArguments.IsSubsetOf(values) || !PlanMatches()) return;
+        if (!requiredArguments.IsSubsetOf(values) || recordArguments.Any(argument =>
+            !recordValues.TryGetValue(argument.Id, out var actual) ||
+            !MlirPlainClasses.SameFieldLayout(argument.Layout, actual)) || !PlanMatches()) return;
         RegExpBindings.UnionWith(bindings);
         RegExpConstructions.UnionWith(origins);
         foreach (var (id, member) in reads) RegExpReads.Add(id, member);
         RegExpTests.UnionWith(tests);
         RegExpExecs.UnionWith(execs);
         RegExpWrites.UnionWith(writes);
+        foreach (var (id, layout) in recordLiterals) PlainClasses.RecordLiterals.Add(id, layout);
+        foreach (var (id, field) in recordReads) PlainClasses.Reads.Add(id, field);
+        foreach (var (symbol, layout) in recordBindings)
+        {
+            if (module.Contains(declarations[symbol].Single().Key))
+            {
+                PlainClasses.Instances.Add(symbol, layout);
+                Captured.Remove(symbol);
+            }
+            else PlainClasses.LocalInstances.Add(symbol, layout);
+        }
 
         bool Bind(int symbol, bool staticBinding)
         {
-            if (declarations[symbol].Count() != 1 || !staticBinding && Captured.Contains(symbol)) return false;
+            if (declarations[symbol].Count() != 1 || !staticBinding && Captured.Contains(symbol) || recordBindings.ContainsKey(symbol)) return false;
             if (bindings.Add(symbol))
                 foreach (int read in names[symbol]) pending.Enqueue(read);
             return true;
@@ -119,24 +149,110 @@ internal sealed partial class MlirCapturePlan
 
         bool BindParameter(Node call, int argument)
         {
+            if (!ClosedParameter(call, argument, out int symbol, out var supplied)) return false;
+            requiredArguments.UnionWith(supplied);
+            return Bind(symbol, staticBinding: false);
+        }
+
+        bool ClosedParameter(Node call, int argument, out int symbol, out List<int> supplied)
+        {
+            symbol = 0;
+            supplied = [];
             if (N(call.left) is not { kind: NodeKind.Name } target ||
                 !RootFunctions.TryGetValue(target.symbol, out var function) ||
                 function.right != 0 || function.fourth != 0 || function.internal_continuation ||
                 Captured.Contains(target.symbol) || functionValues.Contains(target.symbol) ||
                 declarations.Contains(target.symbol)) return false;
-            int position = List(call.children).TakeWhile(id => id != argument).Count();
+            int position = Array.IndexOf(List(call.children).ToArray(), argument);
             var parameters = List(function.children).ToArray();
-            if (position >= parameters.Length || !OrdinaryForwardingParameter(N(parameters[position]))) return false;
+            if (position < 0 || position >= parameters.Length || !OrdinaryForwardingParameter(N(parameters[position]))) return false;
             foreach (int read in names[target.symbol])
             {
                 var invocation = N(Parent(read));
                 if (invocation is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } || invocation.left != read ||
                     incoming[read] != 1 || List(invocation.children).Any(id => N(id).kind == NodeKind.Spread)) return false;
-                int supplied = List(invocation.children).Skip(position).FirstOrDefault();
-                if (supplied == 0) return false;
-                requiredArguments.Add(supplied);
+                int actual = List(invocation.children).Skip(position).FirstOrDefault();
+                if (actual == 0) return false;
+                supplied.Add(actual);
             }
-            return Bind(N(parameters[position]).symbol, staticBinding: false);
+            symbol = N(parameters[position]).symbol;
+            return supplied.Count != 0;
+        }
+
+        bool AddRecordLiteral(int id)
+        {
+            // Plan the whole enclosing literal so sibling fields retain their
+            // original initialization order and share one object allocation.
+            while (N(Parent(id)) is { kind: NodeKind.Property } field && field.left == id &&
+                N(Parent(Parent(id))).kind == NodeKind.Object) id = Parent(Parent(id));
+            if (recordLiterals.ContainsKey(id)) return true;
+            var layout = MlirPlainClasses.LiteralFields(id, c, allowNested: true, leafStorage: RegexLeaf);
+            return layout != null && AddLiteralFields(id, layout) && QueueRecord(id, layout);
+        }
+
+        string RegexLeaf(int id)
+        {
+            var leaf = N(id);
+            return Constructor(id) ||
+                (leaf.kind is NodeKind.Name or NodeKind.Property &&
+                 get_type(leaf.type, c).kind is TypeKind.Any or TypeKind.Unknown or TypeKind.Shape)
+                ? RegExpStorage : null;
+        }
+
+        bool AddLiteralFields(int id, MlirPlainClasses.Field[] layout)
+        {
+            if (incoming[id] != 1 || !recordLiterals.TryAdd(id, layout)) return false;
+            foreach (var field in layout)
+            {
+                if (field.Nested != null)
+                {
+                    if (!AddLiteralFields(field.Initializer, field.Nested)) return false;
+                }
+                else if (field.Storage == RegExpStorage) requiredArguments.Add(field.Initializer);
+            }
+            return true;
+        }
+
+        bool QueueRecord(int id, MlirPlainClasses.Field[] layout)
+        {
+            if (!recordValues.TryAdd(id, layout)) return MlirPlainClasses.SameFieldLayout(recordValues[id], layout);
+            recordWork.Enqueue(id);
+            return true;
+        }
+
+        bool BindRecord(int symbol, MlirPlainClasses.Field[] layout)
+        {
+            if (declarations[symbol].Count() != 1 || bindings.Contains(symbol)) return false;
+            var (declaration, binding) = declarations[symbol].Single();
+            if (binding.Scope == 0 ? !module.Contains(declaration) : Captured.Contains(symbol)) return false;
+            if (!recordBindings.TryAdd(symbol, layout)) return MlirPlainClasses.SameFieldLayout(recordBindings[symbol], layout);
+            foreach (int read in names[symbol])
+                if (!QueueRecord(read, layout)) return false;
+            return true;
+        }
+
+        bool UseRecord(int id, MlirPlainClasses.Field[] layout)
+        {
+            if (incoming[id] != 1) return false;
+            int parent = Parent(id);
+            var consumer = N(parent);
+            if (consumer is { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } &&
+                consumer.left == id && Declarations.TryGetValue(parent, out var declaration) &&
+                !declaration.IsVar && !declaration.IsParameter) return BindRecord(consumer.symbol, layout);
+            if (consumer.kind == NodeKind.Call && consumer.left != id)
+            {
+                if (!ClosedParameter(consumer, id, out int symbol, out var actuals) || !BindRecord(symbol, layout)) return false;
+                foreach (int actual in actuals) recordArguments.Add((actual, layout));
+                return true;
+            }
+            if (consumer is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } ||
+                consumer.left != id || incoming[parent] != 1 ||
+                layout.FirstOrDefault(field => field.Name == consumer.name) is not { } field) return false;
+            if (!recordReads.TryAdd(parent, field)) return false;
+            if (field.Nested != null) return QueueRecord(parent, field.Nested);
+            if (field.Storage != RegExpStorage) return MlirPlainClasses.ReadOnlyUse(parent, c, Parents);
+            pending.Enqueue(parent);
+            return true;
         }
 
         bool PlanMatches()
