@@ -5,6 +5,8 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirPlainClasses
 {
     internal readonly Dictionary<int, Field[]> RecordLiterals = [];
+    internal readonly record struct LiteralInitializer(Field Field, int SpreadSource = 0, Field[] SpreadFields = null);
+    internal readonly Dictionary<int, LiteralInitializer[]> RecordInitializers = [];
     internal readonly HashSet<int> NullableListReads = [];
     internal readonly HashSet<int> ModuleLists = [];
     internal readonly Dictionary<int, int> FixedRecordArrays = [];
@@ -37,14 +39,16 @@ internal sealed partial class MlirPlainClasses
     }
 
     internal static bool SameFieldLayout(Field[] left, Field[] right) =>
-        left.Length == right.Length && left.All(field => right.Any(other => field.Name == other.Name &&
-            field.Storage == other.Storage && field.MethodSymbol == other.MethodSymbol &&
-            field.StoredClosure == other.StoredClosure && (field.Nested == null ? other.Nested == null :
-                other.Nested != null && SameFieldLayout(field.Nested, other.Nested))));
+        left.Length == right.Length && left.All(field => right.Any(other => SameField(field, other)));
+
+    static bool SameField(Field field, Field other) =>
+        field.Name == other.Name && field.Storage == other.Storage && field.MethodSymbol == other.MethodSymbol &&
+        field.StoredClosure == other.StoredClosure && (field.Nested == null ? other.Nested == null :
+            other.Nested != null && SameFieldLayout(field.Nested, other.Nested));
 
     internal static Field[] LiteralFields(int id, Compiler c, bool allowNested = false, int budget = 16,
         Func<int, string> leafStorage = null, Func<int, int> literalMethod = null, Func<int, int> storedClosure = null,
-        Func<int, int, Field[]> recordReference = null)
+        Func<int, int, Field[]> recordReference = null, Dictionary<int, LiteralInitializer[]> initializers = null)
     {
         if (budget == 0) return null;
         Node N(int entry) => get_node(entry, c);
@@ -53,13 +57,26 @@ internal sealed partial class MlirPlainClasses
         if (node.kind != NodeKind.Object || node.constant || node.left != 0 || node.right != 0 ||
             node.third != 0 || node.fourth != 0 || node.children == 0) return null;
         var fields = new List<Field>();
-        var fieldNames = new HashSet<int>();
+        var fieldIndices = new Dictionary<int, int>();
+        List<LiteralInitializer> ordered = null;
         for (int child = node.children; child != 0; child = N(child).next)
         {
             var field = N(child);
+            if (field.kind == NodeKind.Spread)
+            {
+                if (initializers == null || field is not { left: not 0, right: 0, third: 0, fourth: 0, children: 0, constant: false } ||
+                    !is_text(get_token(field.token, c).text, "...", c)) return null;
+                var source = recordReference?.Invoke(field.left, budget - 1);
+                if (source == null || source.Any(item => item.MethodSymbol != 0)) return null;
+                ordered ??= fields.Select(item => new LiteralInitializer(item)).ToList();
+                ordered.Add(new(null, field.left, source));
+                foreach (var item in source)
+                    if (!Include(item)) return null;
+                continue;
+            }
             if (field.kind != NodeKind.Property || field.name == 0 || field.left == 0 ||
                 field.right != 0 || field.third != 0 || field.fourth != 0 || field.children != 0 ||
-                field.constant || is_text(field.name, "__proto__", c) || !fieldNames.Add(field.name))
+                field.constant || is_text(field.name, "__proto__", c))
                 return null;
             int size = text_size(field.name, c);
             if (size == 0 || Enumerable.Range(0, size).Any(offset => text_byte(field.name, offset, c) == 0))
@@ -67,7 +84,7 @@ internal sealed partial class MlirPlainClasses
             int closure = storedClosure?.Invoke(field.left) ?? 0;
             if (closure != 0)
             {
-                fields.Add(new(field.name, field.left, null, StoredClosure: closure));
+                if (!IncludeInitializer(new(field.name, field.left, null, StoredClosure: closure))) return null;
                 continue;
             }
             var value = N(field.left);
@@ -83,15 +100,35 @@ internal sealed partial class MlirPlainClasses
                 nested = value.kind == NodeKind.Object
                     ? LiteralFields(field.left, c, allowNested: true, budget: budget - 1,
                         leafStorage: leafStorage, literalMethod: literalMethod, storedClosure: storedClosure,
-                        recordReference: recordReference)
+                        recordReference: recordReference, initializers: initializers)
                     : recordReference?.Invoke(field.left, budget - 1);
             if (nested == null) storage ??= leafStorage?.Invoke(field.left);
             int method = storage == null && nested == null && value.kind == NodeKind.FunctionValue
                 ? literalMethod?.Invoke(field.left) ?? 0 : 0;
             if (storage == null && nested == null && method == 0) return null;
-            fields.Add(new(field.name, field.left, storage, nested, MethodSymbol: method));
+            if (!IncludeInitializer(new(field.name, field.left, storage, nested, MethodSymbol: method))) return null;
         }
+        if (ordered != null) initializers[id] = ordered.ToArray();
         return fields.ToArray();
+
+        bool IncludeInitializer(Field field)
+        {
+            ordered?.Add(new(field));
+            return Include(field);
+        }
+
+        bool Include(Field field)
+        {
+            if (fieldIndices.TryAdd(field.Name, fields.Count))
+            {
+                fields.Add(field);
+                return true;
+            }
+            int index = fieldIndices[field.Name];
+            if (ordered == null || !SameField(fields[index], field)) return false;
+            fields[index] = field;
+            return true;
+        }
     }
 
     internal void SelectLiteralLists(Compiler c, MlirCapturePlan captures)

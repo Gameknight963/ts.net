@@ -119,19 +119,35 @@ internal sealed partial class MlirFrontend
             return instance;
         }
 
-        Value ConstructLiteralRecord(Node node, MlirPlainClasses.Field[] fields)
+        Value ConstructLiteralRecord(int id, Node node, MlirPlainClasses.Field[] fields)
         {
             string type = owner.PlainClassType(fields);
             var instance = Instruction($"\"tsnet.clr_record_new\"() : () -> {type}", type);
-            foreach (var field in fields)
+            if (owner.captures.PlainClasses.RecordInitializers.TryGetValue(id, out var ordered))
             {
-                if (field.MethodSymbol != 0) continue;
+                foreach (var step in ordered)
+                {
+                    if (step.SpreadSource == 0) Initialize(step.Field);
+                    else
+                    {
+                        var source = Expression(step.SpreadSource);
+                        foreach (var field in step.SpreadFields)
+                            WriteClrField(instance, field, ReadClrField(source, field), node);
+                    }
+                }
+            }
+            else
+                foreach (var field in fields) Initialize(field);
+            return instance;
+
+            void Initialize(MlirPlainClasses.Field field)
+            {
+                if (field.MethodSymbol != 0) return;
                 var value = Expression(field.Initializer);
                 // The planner accepts string literals and conditionals with a string literal on every path.
                 if (field.Storage == "!tsnet.string") value = value with { Defined = null };
                 WriteClrField(instance, field, value, node);
             }
-            return instance;
         }
 
         Value MissingRecord(string type) =>

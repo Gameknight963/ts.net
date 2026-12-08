@@ -90,6 +90,7 @@ internal sealed partial class MlirCapturePlan
         var recordValues = new Dictionary<int, MlirPlainClasses.Field[]>();
         var recordBindings = new Dictionary<int, MlirPlainClasses.Field[]>();
         var recordLiterals = new Dictionary<int, MlirPlainClasses.Field[]>();
+        var recordInitializers = new Dictionary<int, MlirPlainClasses.LiteralInitializer[]>();
         var recordReads = new Dictionary<int, MlirPlainClasses.Field>();
         var recordWrites = new Dictionary<int, MlirPlainClasses.Field>();
         var recordAssignments = new HashSet<int>();
@@ -289,6 +290,7 @@ internal sealed partial class MlirCapturePlan
         RegExpExecs.UnionWith(execs);
         RegExpWrites.UnionWith(writes);
         foreach (var (id, layout) in recordLiterals) PlainClasses.RecordLiterals.Add(id, layout);
+        foreach (var (id, initializers) in recordInitializers) PlainClasses.RecordInitializers.Add(id, initializers);
         foreach (var (id, field) in recordReads) PlainClasses.Reads.Add(id, field);
         foreach (var (id, field) in recordWrites) PlainClasses.Writes.Add(id, field);
         PlainClasses.Methods.UnionWith(recordMethods);
@@ -692,11 +694,12 @@ internal sealed partial class MlirCapturePlan
                 N(Parent(Parent(id))).kind == NodeKind.Object) id = Parent(Parent(id));
             if (recordLiterals.ContainsKey(id)) return true;
             var literals = new Dictionary<int, MlirPlainClasses.Field[]>();
+            var initializers = new Dictionary<int, MlirPlainClasses.LiteralInitializer[]>();
             var visiting = new HashSet<int>();
             if (DescribeRecord(id, 16) == null) return false;
             foreach (var (literal, layout) in literals)
                 if (!recordLiterals.ContainsKey(literal) &&
-                    (!AddLiteralFields(literal, layout) || !QueueRecord(literal, layout))) return false;
+                    (!AddLiteralFields(literal, layout, initializers) || !QueueRecord(literal, layout))) return false;
             return true;
 
             MlirPlainClasses.Field[] DescribeRecord(int value, int budget)
@@ -713,7 +716,7 @@ internal sealed partial class MlirCapturePlan
                     {
                         var layout = MlirPlainClasses.LiteralFields(value, c, allowNested: true, budget: budget,
                             leafStorage: RegexLeaf, literalMethod: LiteralMethod, storedClosure: storedClosures.GetValueOrDefault,
-                            recordReference: DescribeRecord);
+                            recordReference: DescribeRecord, initializers: initializers);
                         if (layout != null) literals.Add(value, layout);
                         return layout;
                     }
@@ -755,15 +758,28 @@ internal sealed partial class MlirCapturePlan
                 ? RegExpStorage : null;
         }
 
-        bool AddLiteralFields(int id, MlirPlainClasses.Field[] layout)
+        bool AddLiteralFields(int id, MlirPlainClasses.Field[] layout,
+            Dictionary<int, MlirPlainClasses.LiteralInitializer[]> initializers)
         {
             if (incoming[id] != 1 || !recordLiterals.TryAdd(id, layout)) return false;
-            foreach (var field in layout)
+            if (initializers.TryGetValue(id, out var ordered))
+            {
+                recordInitializers.Add(id, ordered);
+                foreach (var step in ordered)
+                {
+                    if (step.SpreadSource != 0) requiredRecords.Add((step.SpreadSource, step.SpreadFields));
+                    else if (!AddField(step.Field)) return false;
+                }
+            }
+            else
+                foreach (var field in layout)
+                    if (!AddField(field)) return false;
+            return true;
+
+            bool AddField(MlirPlainClasses.Field field)
             {
                 if (field.Nested != null && N(field.Initializer).kind == NodeKind.Object)
-                {
-                    if (!AddLiteralFields(field.Initializer, field.Nested)) return false;
-                }
+                    return AddLiteralFields(field.Initializer, field.Nested, initializers);
                 else if (field.Nested != null) requiredRecords.Add((field.Initializer, field.Nested));
                 else if (field.MethodSymbol != 0) recordMethods.Add(field.MethodSymbol);
                 else if (field.Storage == RegExpStorage)
@@ -771,8 +787,8 @@ internal sealed partial class MlirCapturePlan
                     requiredValues.Add(field.Initializer);
                     needsPresent.Add(field.Initializer);
                 }
+                return true;
             }
-            return true;
         }
 
         bool QueueRecord(int id, MlirPlainClasses.Field[] layout)
@@ -799,7 +815,8 @@ internal sealed partial class MlirCapturePlan
             if (incoming[id] != 1) return false;
             int parent = Parent(id);
             var consumer = N(parent);
-            if (consumer.kind == NodeKind.Property && consumer.left == id && N(Parent(parent)).kind == NodeKind.Object)
+            if (consumer.kind is NodeKind.Property or NodeKind.Spread && consumer.left == id &&
+                N(Parent(parent)).kind == NodeKind.Object)
                 return AddRecordLiteral(Parent(parent));
             if (consumer.kind == NodeKind.Expression && consumer.left == id) return true;
             if (consumer.right == id && OrdinaryRecordAssignment(consumer))

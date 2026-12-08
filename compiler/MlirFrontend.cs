@@ -2710,7 +2710,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.ClosureObjects.TryGetValue(id, out var closure))
                         return ConstructClosureObject(n, closure);
                     if (owner.captures.PlainClasses.RecordLiterals.TryGetValue(id, out var fields))
-                        return ConstructLiteralRecord(n, fields);
+                        return ConstructLiteralRecord(id, n, fields);
                     return ObjectLiteral(n);
                 case NodeKind.ObjectKeysFunction:
                 case NodeKind.ObjectValuesFunction:
