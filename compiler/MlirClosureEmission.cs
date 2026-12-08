@@ -56,6 +56,12 @@ internal sealed partial class MlirFrontend
 
         Value CallTypedClosure(Node index)
         {
+            if (owner.captures.StoredClosureLists.Contains(N(index.left).symbol))
+            {
+                var array = Expression(index.left);
+                var key = Pack(Convert(Expression(index.right), "f64", index));
+                return Call("__tsnet_call_stored_closure", "f64", array, key);
+            }
             var callback = ReadClrList(index, NumberDelegateType);
             return Unpack(Instruction($"\"tsnet.clr_number_delegate_call\"({callback.Name}) : ({NumberDelegateType}) -> !tsnet.number", "!tsnet.number"));
         }

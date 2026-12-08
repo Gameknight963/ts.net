@@ -47,6 +47,15 @@ internal sealed partial class MlirFrontend
             if (binding.constant || IsVar(binding) || BitConverter.DoubleToInt64Bits(number(get_token(N(binding.left).token, C).text, C)) != 0)
                 return false;
 
+            if (invoke && owner.captures.StoredClosureLists.Contains(source.symbol) &&
+                owner.captures.ClosureListCalls.Contains(update.right))
+            {
+                var typedArray = Expression(length.left);
+                var sumBefore = Pack(Expression(update.left));
+                var sumAfter = Unpack(Call("__tsnet_sum_stored_closures", "!tsnet.number", typedArray, sumBefore));
+                Store(total.symbol, sumAfter);
+                return true;
+            }
             var array = Convert(Expression(length.left), "!tsnet.value", source);
             var initial = NumericValue(Expression(update.left), total);
             var sum = Unpack(Call("__tsnet_try_sum_pure_array", "!tsnet.number", array, initial, Boolean(invoke)));

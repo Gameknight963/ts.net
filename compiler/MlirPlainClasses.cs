@@ -22,7 +22,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field> Reads = [];
     internal readonly Dictionary<int, int> Calls = [];
 
-    static bool ReadOnlyUse(int id, Compiler c, Vector<int> parents)
+    internal static bool ReadOnlyUse(int id, Compiler c, Vector<int> parents)
     {
         for (int child = id, outer = parents.at(child); outer != 0; child = outer, outer = parents.at(child))
         {

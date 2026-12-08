@@ -104,6 +104,8 @@ internal static partial class MlirAssemblyEmitter
             {
                 "Create" => Signature(Kind.NumericArray, Kind.Number),
                 "Length" => Signature(Kind.Double, Kind.NumericArray),
+                "CallStoredClosure" => Signature(Kind.Double, Kind.NumericArray, Kind.Number),
+                "SumStoredClosures" => Signature(Kind.Number, Kind.NumericArray, Kind.Number),
                 "Read" => Signature(Kind.Number, Kind.NumericArray, Kind.Number),
                 "Write" => Signature(Kind.Void, Kind.NumericArray, Kind.Number, Kind.Number),
                 "TryGetDenseWriteBuffer" => function.Output == new Storage(Kind.Array, Element: Kind.Double) &&

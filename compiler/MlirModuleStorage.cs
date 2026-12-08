@@ -4,6 +4,19 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
+    internal static IEnumerable<int> ModuleVariableDeclarations(int first, Compiler c)
+    {
+        for (int id = first; id != 0; id = get_node(id, c).next)
+        {
+            var node = get_node(id, c);
+            if (node.kind == NodeKind.Block && node.name == 0)
+            {
+                foreach (int child in ModuleVariableDeclarations(node.children, c)) yield return child;
+            }
+            else if (node.kind == NodeKind.Variable) yield return id;
+        }
+    }
+
     void PlanStaticBindings(Compiler compiler)
     {
         Node N(int id) => get_node(id, compiler);

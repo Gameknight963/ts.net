@@ -12,19 +12,7 @@ internal sealed partial class MlirPlainClasses
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices);
     readonly List<RecordList> literalLists = [];
 
-    static IEnumerable<int> RecordModuleDeclarations(int first, Compiler c)
-    {
-        for (int id = first; id != 0; id = get_node(id, c).next)
-        {
-            var node = get_node(id, c);
-            if (node.kind == NodeKind.Block && node.name == 0)
-            {
-                foreach (int child in RecordModuleDeclarations(node.children, c)) yield return child;
-            }
-            else if (node.kind == NodeKind.Variable) yield return id;
-        }
-    }
-    static int[] RecordIncomingEdges(Compiler c)
+    internal static int[] RecordIncomingEdges(Compiler c)
     {
         var incoming = new int[c.node_store.count() + 1];
         for (int id = 1; id < incoming.Length; id++)
@@ -89,7 +77,7 @@ internal sealed partial class MlirPlainClasses
             !binding.IsVar && !binding.IsParameter && declarations[binding.Storage.symbol].Count() == 1;
         bool LocalConstant(MlirLexicalBinding binding) => ConstantBinding(binding) &&
             binding.Scope > 0 && !captures.Captured.Contains(binding.Storage.symbol);
-        var module = RecordModuleDeclarations(c.statements, c).ToHashSet();
+        var module = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
         var candidates = captures.Declarations.Where(entry =>
             entry.Value.Scope == 0 ? module.Contains(entry.Key) && ConstantBinding(entry.Value) : LocalConstant(entry.Value))
             .Select(entry => entry.Value).Where(binding =>

@@ -27,6 +27,22 @@ public sealed class TypedNumberArray
 
     public static double Length(TypedNumberArray array) => array.elements.Length;
 
+    // Only closed arrays with one defined result for each pushed closure use these calls.
+    public static double CallStoredClosure(TypedNumberArray array, double? index) =>
+        Read(array, index) ?? throw Js.MakeThrown(new JsCaughtError("TypeError", "Array element is not callable"));
+
+    public static double? SumStoredClosures(TypedNumberArray array, double? initial)
+    {
+        uint length = array.elements.Length;
+        if (length == 0) return initial;
+        double sum = Js.NumberValue(initial);
+        var buffer = array.elements.Dense;
+        int denseCount = (int)Math.Min((uint)buffer.Length, length);
+        foreach (double result in buffer.AsSpan(0, denseCount)) sum += result;
+        for (uint i = (uint)denseCount; i < length; i++) sum += array.elements.Get(i);
+        return sum;
+    }
+
     public static double Push(TypedNumberArray array, double? value)
     {
         uint index = array.elements.Length;

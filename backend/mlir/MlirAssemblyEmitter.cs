@@ -353,7 +353,10 @@ internal static partial class MlirAssemblyEmitter
         {
             if (!byName.TryGetValue(entryFunction, out var body) || body.Inputs.Length != 0 || body.Output.Kind != Kind.Void || body.Source.Blocks.IsEmpty)
                 throw Unsupported("Entry function must be a defined void function without parameters");
-            bool typedThrowEntry = noDynamic && makeThrownError != 0;
+            bool typedThrowEntry = noDynamic && (makeThrownError != 0 ||
+                functions.Any(function => function.Source.Blocks.IsEmpty && bindings != null &&
+                    bindings.TryGetValue(function.Name, out var binding) &&
+                    binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedNumberArray", Method: "CallStoredClosure" }));
             if (useRuntimeEntry || typedPromiseEntry || typedThrowEntry)
             {
                 int action = plan.Ref("System.Runtime", "System", "Action");

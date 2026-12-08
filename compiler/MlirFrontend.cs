@@ -79,13 +79,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             var node = get_node(id, compiler);
             if (node.kind == NodeKind.FunctionValue && !captures.PlainClasses.Methods.Contains(node.symbol) &&
                 !captures.PlainClasses.ErasedFunctions.Contains(node.symbol) && !captures.TypedClosures.ContainsKey(node.symbol) &&
-                !captures.TypedCallbackTargets.Contains(node.symbol) &&
+                !captures.TypedCallbackTargets.Contains(node.symbol) && !captures.StoredClosureResults.ContainsKey(node.symbol) &&
                 !captures.NumberPromiseHandlers.Contains(node.symbol) && !captures.NumberPromiseExecutors.ContainsKey(node.symbol)) adapters.Add(node.symbol);
         }
         for (int id = compiler.functions; id != 0; id = get_node(id, compiler).next)
         {
             Node f = get_node(id, compiler);
-            if (captures.PlainClasses.ErasedFunctions.Contains(f.symbol)) continue;
+            if (captures.PlainClasses.ErasedFunctions.Contains(f.symbol) || captures.StoredClosureResults.ContainsKey(f.symbol)) continue;
             if (f.left == 0 || !SupportedType(f.type) || f.constant && f.third == 0 && f.right == 0)
                 throw Error(f, "Unsupported function form or value type");
             if (f.right != 0)
@@ -143,6 +143,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_write_uint32_array({Uint32ArrayStorage}, f64, f64)");
         module.AppendLine($"  func.func private @__tsnet_new_numeric_array(!tsnet.number) -> {NumericArrayStorage}");
         module.AppendLine($"  func.func private @__tsnet_numeric_array_length({NumericArrayStorage}) -> f64");
+        if (captures.StoredClosureLists.Count != 0)
+        {
+            module.AppendLine($"  func.func private @__tsnet_call_stored_closure({NumericArrayStorage}, !tsnet.number) -> f64");
+            module.AppendLine($"  func.func private @__tsnet_sum_stored_closures({NumericArrayStorage}, !tsnet.number) -> !tsnet.number");
+        }
         module.AppendLine($"  func.func private @__tsnet_read_numeric_array({NumericArrayStorage}, !tsnet.number) -> !tsnet.number");
         module.AppendLine($"  func.func private @__tsnet_write_numeric_array({NumericArrayStorage}, !tsnet.number, !tsnet.number)");
         module.AppendLine($"  func.func private @__tsnet_probe_dense_numeric_write({NumericArrayStorage}, i32) -> memref<?xf64>");
@@ -542,6 +547,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_string_dispatch_length"] = new("Tsnet.Runtime", "", "Js", "MlirStringDispatchLength"),
             ["__tsnet_array"] = new("Tsnet.Runtime", "", "Js", "MlirArray"),
             ["__tsnet_numeric_array_literal"] = new("Tsnet.Runtime", "", "Js", "MlirNumericArrayLiteral"),
+            ["__tsnet_call_stored_closure"] = new("Tsnet.Runtime", "", "TypedNumberArray", "CallStoredClosure"),
+            ["__tsnet_sum_stored_closures"] = new("Tsnet.Runtime", "", "TypedNumberArray", "SumStoredClosures"),
             ["__tsnet_append_literal_number"] = new("Tsnet.Runtime", "", "Js", "MlirAppendLiteralNumber"),
             ["__tsnet_object"] = new("Tsnet.Runtime", "", "Js", "MlirObject"),
             ["__tsnet_object_fields"] = new("Tsnet.Runtime", "", "Js", "MlirObjectFields"),
@@ -1802,6 +1809,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value FunctionValue(Node node)
         {
+            if (owner.captures.StoredClosureResults.TryGetValue(node.symbol, out int expression))
+                return Expression(expression);
             if (!owner.functions.TryGetValue(node.symbol, out var fn) || node.left != get_symbol(node.symbol, C).function ||
                 node.right != 0 || node.third != 0 || node.fourth != 0 || node.children != 0 || node.constant)
                 throw Error(node, "Unsupported function value form");

@@ -37,7 +37,7 @@ internal sealed partial class MlirPlainClasses
         {
             for (int id = first; id != 0; id = N(id).next) yield return id;
         }
-        var flatModule = RecordModuleDeclarations(c.statements, c).ToHashSet();
+        var flatModule = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
         var bindings = new Dictionary<int, RecordBinding>();
         foreach (var group in captures.Declarations.GroupBy(d => d.Value.Storage.symbol))
         {
