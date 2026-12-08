@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text;
 
 public sealed class TypedNumberArray
 {
@@ -26,6 +28,94 @@ public sealed class TypedNumberArray
     }
 
     public static double Length(TypedNumberArray array) => array.elements.Length;
+
+    public static string Join(TypedNumberArray array, string separator)
+    {
+        uint length = array.elements.Length;
+        if (length == 0) return "";
+        long separators = (long)(length - 1) * separator.Length;
+        if (separators > int.MaxValue) throw new ArgumentOutOfRangeException(nameof(separator), "String is too long");
+        double[] dense = array.elements.Dense;
+        if (array.filledLength == 0 && length <= dense.Length &&
+            TryJoinDenseIntegers(dense, (int)length, separator, separators) is {} result)
+            return result;
+
+        var builder = new StringBuilder();
+        for (uint index = 0; index < length; index++)
+        {
+            if (index != 0) builder.Append(separator);
+            if (Read(array, index) is double number) builder.Append(Js.MlirNumberText(number));
+        }
+        return builder.ToString();
+    }
+
+    static string TryJoinDenseIntegers(double[] dense, int length, string separator, long total)
+    {
+        var cached = SmallIntegerText.Values;
+        foreach (double value in dense.AsSpan(0, length))
+        {
+            int integer = unchecked((int)value);
+            if (value == integer)
+            {
+                if ((uint)integer < (uint)cached.Length)
+                {
+                    total += cached[integer].Length;
+                    continue;
+                }
+                total++;
+                uint magnitude = (uint)(integer < 0 ? -(long)integer : integer);
+                if (integer < 0) total++;
+                while (magnitude >= 10)
+                {
+                    magnitude /= 10;
+                    total++;
+                }
+            }
+            else if (NumberArrayMissing.Decode(value).HasValue) return null;
+        }
+        if (total > int.MaxValue) throw new ArgumentOutOfRangeException(nameof(separator), "String is too long");
+        return string.Create((int)total, (dense, length, separator, cached), static (output, state) =>
+        {
+            int offset = 0;
+            var delimiter = state.separator.AsSpan();
+            for (int index = 0; index < state.length; index++)
+            {
+                if (index != 0)
+                {
+                    if (delimiter.Length == 1) output[offset++] = delimiter[0];
+                    else
+                    {
+                        delimiter.CopyTo(output[offset..]);
+                        offset += delimiter.Length;
+                    }
+                }
+                double value = state.dense[index];
+                int integer = unchecked((int)value);
+                if (value != integer) continue;
+                if ((uint)integer < (uint)state.cached.Length)
+                {
+                    var text = state.cached[integer];
+                    text.AsSpan().CopyTo(output[offset..]);
+                    offset += text.Length;
+                    continue;
+                }
+                integer.TryFormat(output[offset..], out int written, provider: CultureInfo.InvariantCulture);
+                offset += written;
+            }
+        });
+    }
+
+    static class SmallIntegerText
+    {
+        internal static readonly string[] Values = Create();
+
+        static string[] Create()
+        {
+            var values = new string[256];
+            for (int i = 0; i < values.Length; i++) values[i] = i.ToString(CultureInfo.InvariantCulture);
+            return values;
+        }
+    }
 
     // Only closed arrays with one defined result for each pushed closure use these calls.
     public static double CallStoredClosure(TypedNumberArray array, double? index) =>

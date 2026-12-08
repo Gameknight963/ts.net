@@ -58,6 +58,9 @@ public static partial class Js
             return char.ConvertToUtf32(first, text[index + 1]);
         return first;
     }
+    public static double MlirReadCharCode(string text, double? position) =>
+        CharacterNumber(text, position.GetValueOrDefault(), CharacterKind.CharCodeAt).GetValueOrDefault();
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static double? CharacterNumericResult(CharacterFunction method, object receiver, double position)
     {

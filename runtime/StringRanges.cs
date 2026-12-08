@@ -58,6 +58,9 @@ public static partial class Js
         int count = end > start ? end - start : 0;
         return count == 1 ? Iteration.CodeUnit(text[start]) : text.Substring(start, count);
     }
+    public static string MlirSliceText(string text, double? first, double? last) =>
+        StringRange(text, first.GetValueOrDefault(), last ?? text.Length, false);
+
     static string StringRangePrimitive(StringRangeFunction method, object receiver, double? first, double? last)
     {
         string text = AtString(receiver);

@@ -15,6 +15,18 @@ public static partial class Js
             filled += count;
         }
     }
+    public static string MlirRepeatText(string text, double? count) => RepeatText(text, count.GetValueOrDefault());
+
+    static string RepeatText(string text, double count)
+    {
+        count = CharacterPosition(count);
+        if (count < 0 || double.IsPositiveInfinity(count)) throw new ArgumentOutOfRangeException("arguments", "Invalid repeat count");
+        if (count == 0 || text.Length == 0) return "";
+        double size = text.Length * count;
+        if (size > int.MaxValue) throw new ArgumentOutOfRangeException("arguments", "String is too long");
+        return string.Create((int)size, text, static (buffer, pattern) => FillRepeated(buffer, pattern));
+    }
+
     sealed class StringFormattingFunction(string name, StringFormattingKind kind) : JsFunction((FunctionBody)(static _ => throw new InvalidOperationException("String method requires a receiver")), null, name, kind <= StringFormattingKind.TrimEnd ? 0 : 1)
     {
         public override object InvokeWithReceiver(object receiver, object[] arguments)
@@ -28,15 +40,8 @@ public static partial class Js
                 return text.Substring(first, end - first);
             }
             double count = Number(FunctionArgument(arguments, 0));
+            if (kind == StringFormattingKind.Repeat) return RepeatText(text, count);
             count = double.IsNaN(count) ? 0 : Math.Truncate(count);
-            if (kind == StringFormattingKind.Repeat)
-            {
-                if (count < 0 || double.IsPositiveInfinity(count)) throw new ArgumentOutOfRangeException(nameof(arguments), "Invalid repeat count");
-                if (count == 0 || text.Length == 0) return "";
-                double size = text.Length * count;
-                if (size > int.MaxValue) throw new ArgumentOutOfRangeException(nameof(arguments), "String is too long");
-                return string.Create((int)size, text, static (buffer, pattern) => FillRepeated(buffer, pattern));
-            }
             if (count <= text.Length) return text;
             object filler = FunctionArgument(arguments, 1);
             string fill = IsUndefined(filler) ? " " : StringValue(filler);

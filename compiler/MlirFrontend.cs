@@ -157,6 +157,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_fill_numeric_array({NumericArrayStorage}, !tsnet.number) -> {NumericArrayStorage}");
         module.AppendLine($"  func.func private @__tsnet_push_numeric_array({NumericArrayStorage}, !tsnet.number) -> f64");
         module.AppendLine($"  func.func private @__tsnet_pop_numeric_array({NumericArrayStorage}) -> !tsnet.number");
+        module.AppendLine($"  func.func private @__tsnet_join_numeric_array({NumericArrayStorage}, !tsnet.string) -> !tsnet.string");
         module.AppendLine($"  func.func private @__tsnet_copy_within_numeric_array({NumericArrayStorage}, !tsnet.number, !tsnet.number, !tsnet.number) -> {NumericArrayStorage}");
         module.AppendLine("  func.func private @__tsnet_check_numeric_array_length(f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_debugger()");
@@ -376,6 +377,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_frame_write_number_slot(%frame: !tsnet.value, %symbol: i32, %slot: i32, %value: !tsnet.number, %initialize: i1)");
         DeclareCollectionVisitors();
         DeclareCollectionMethods();
+        DeclareTypedStringMethods();
         module.AppendLine("  func.func private @__tsnet_add(%left: !tsnet.value, %right: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_numeric_binary(%left: !tsnet.value, %right: !tsnet.value, %op: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_equal(%left: !tsnet.value, %right: !tsnet.value) -> i1");
@@ -800,6 +802,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_boolean_text"] = new("Tsnet.Runtime", "", "Js", "MlirBooleanText")
         };
         BindNumericMaps(bindings);
+        BindTypedStringMethods(bindings);
+        bindings.Add("__tsnet_join_numeric_array", new("Tsnet.Runtime", "", "TypedNumberArray", "Join"));
         bindings.Add("__tsnet_uint8_literal", new("System.Runtime", "System", "Convert", "FromHexString"));
         bindings.Add("__tsnet_uint8_read", new("Tsnet.Runtime", "", "Js", "MlirReadByteNumber"));
         bindings.Add("__tsnet_uint8_read_int", new("Tsnet.Runtime", "", "Js", "MlirReadByteOrZero"));
@@ -2834,6 +2838,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.ClosureListCalls.Contains(id)) return CallTypedClosure(N(n.left));
                     if (owner.captures.NumericArrayConstructions.Contains(id)) return NumericArrayConstructor(n);
                     if (TryNumericArrayMethodCall(n, out var arrayResult)) return arrayResult;
+                    if (TryTypedStringMethod(n, out var stringResult)) return stringResult;
                     int fillReceiver = owner.NoDynamic ? MlirCapturePlan.FillReceiver(n, C) : 0;
                     if (fillReceiver != 0 && IsNumericArrayExpression(fillReceiver))
                     {

@@ -218,9 +218,28 @@ internal sealed partial class MlirFrontend
             if (target.kind != NodeKind.Property || target.left == 0 || target.right != 0 || target.third != 0 ||
                 target.fourth != 0 || !IsNumericArrayExpression(target.left)) return false;
             string method = owner.Text(target.name);
-            if (method is not ("push" or "pop" or "copyWithin")) return false;
+            if (method is not ("push" or "pop" or "copyWithin" or "join")) return false;
 
             var array = Expression(target.left);
+            if (method == "join")
+            {
+                var separator = Text(",");
+                for (int argument = call.children; argument != 0; argument = N(argument).next)
+                {
+                    var source = N(argument);
+                    if (source.kind == NodeKind.Spread)
+                        throw RejectTyped(source, "Spread array arguments require the compatibility path");
+                    if (source.kind == NodeKind.Undefined) continue;
+                    var value = Expression(argument);
+                    if (argument != call.children || value.Missing) continue;
+                    if (value.Type != "!tsnet.string")
+                        throw RejectTyped(source, "Array join requires a string separator");
+                    separator = value.Defined == null ? value :
+                        Instruction($"arith.select {value.Defined}, {value.Name}, {separator.Name} : !tsnet.string", "!tsnet.string");
+                }
+                result = Call("__tsnet_join_numeric_array", "!tsnet.string", array, separator);
+                return true;
+            }
             var values = new List<Value>();
             for (int argument = call.children; argument != 0; argument = N(argument).next)
             {

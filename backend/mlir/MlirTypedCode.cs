@@ -115,6 +115,7 @@ internal static partial class MlirAssemblyEmitter
                 "Fill" => Signature(Kind.NumericArray, Kind.NumericArray, Kind.Number),
                 "Push" => Signature(Kind.Double, Kind.NumericArray, Kind.Number),
                 "Pop" => Signature(Kind.Number, Kind.NumericArray),
+                "Join" => Signature(Kind.String, Kind.NumericArray, Kind.String),
                 "CopyWithin" => Signature(Kind.NumericArray, Kind.NumericArray, Kind.Number, Kind.Number, Kind.Number),
                 "CheckPushLength" => Signature(Kind.Double, Kind.Double),
                 _ => false
@@ -160,6 +161,9 @@ internal static partial class MlirAssemblyEmitter
                 function.Inputs.SequenceEqual([new Storage(Kind.Array, Element: Kind.Double)]),
             "Remainder" or "Power" => Signature(Kind.Double, Kind.Double, Kind.Double),
             "MlirRequireString" => Signature(Kind.String, Kind.String, Kind.Boolean),
+            "MlirRepeatText" => Signature(Kind.String, Kind.String, Kind.Number),
+            "MlirSliceText" => Signature(Kind.String, Kind.String, Kind.Number, Kind.Number),
+            "MlirReadCharCode" => Signature(Kind.Double, Kind.String, Kind.Number),
             "MlirStringDispatchLength" => Signature(Kind.Int32, Kind.String),
             "CheckInitialized" => Signature(Kind.Void, Kind.Boolean),
             "MlirNumberText" => Signature(Kind.String, Kind.Double),
