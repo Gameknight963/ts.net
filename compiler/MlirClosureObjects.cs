@@ -1,0 +1,201 @@
+using static Tsnet.Compiler.CompilerFunctions;
+
+namespace Tsnet.Compiler;
+
+internal sealed partial class MlirPlainClasses
+{
+    internal sealed record ClosureObject(int Self, Dictionary<int, Field> State, Field[] Layout);
+    internal readonly Dictionary<int, ClosureObject> ClosureObjects = [];
+    internal readonly Dictionary<int, ClosureObject> ClosureMethods = [];
+
+    internal void SelectClosureObjects(Compiler c, MlirCapturePlan captures)
+    {
+        Node N(int id) => get_node(id, c);
+        int Parent(int id) => captures.Parents.at(id);
+        IEnumerable<int> List(int first)
+        {
+            for (int id = first; id != 0; id = N(id).next) yield return id;
+        }
+        var candidates = captures.RootFunctions.Values.Where(fn =>
+                fn.left != 0 && fn.right == 0 && fn.fourth == 0 && !fn.internal_continuation &&
+                !captures.Captured.Contains(fn.symbol) && !captures.WrittenFunctions.Contains(fn.symbol) &&
+                !RecordResults.ContainsKey(fn.symbol) && get_type(fn.type, c).kind == TypeKind.Shape &&
+                N(fn.left).kind == NodeKind.Block)
+            .Select(fn => (Factory: fn, Statements: List(N(fn.left).children).ToArray()))
+            .Where(candidate => candidate.Statements.Length >= 2 &&
+                N(candidate.Statements[^2]) is { kind: NodeKind.Variable, left: not 0, constant: true } binding &&
+                N(binding.left).kind == NodeKind.Object && N(candidate.Statements[^1]).kind == NodeKind.Return)
+            .ToArray();
+        if (candidates.Length == 0) return;
+
+        var nodes = Enumerable.Range(1, c.node_store.count());
+        var names = nodes.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        var functionValues = nodes.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
+        var declarations = captures.Declarations.ToLookup(entry => entry.Value.Storage.symbol);
+        var module = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
+        var incoming = RecordIncomingEdges(c);
+        int Owner(int id)
+        {
+            while (id != 0 && N(id).kind != NodeKind.Function) id = Parent(id);
+            return id;
+        }
+        var returns = nodes.Where(id => N(id).kind == NodeKind.Return).ToLookup(Owner);
+        int FunctionId(Node fn) => get_symbol(fn.symbol, c).function;
+        bool Declaration(int id) => N(id) is { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } n &&
+            captures.Declarations.TryGetValue(id, out var binding) && !binding.IsVar && !binding.IsParameter &&
+            declarations[n.symbol].Count() == 1;
+        string ScalarStorage(Node node) => get_type(node.type, c).kind switch
+        {
+            TypeKind.Number => "!tsnet.number",
+            TypeKind.Boolean => "!tsnet.optional_boolean",
+            TypeKind.String => "!tsnet.string",
+            _ => null
+        };
+        bool PlainCall(int id, int target, Node function) =>
+            N(id) is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } call && call.left == target &&
+            incoming[id] <= 1 && List(call.children).All(arg => N(arg).kind != NodeKind.Spread) &&
+            List(call.children).Count() == List(function.children).Count();
+
+        foreach (var (factory, statements) in candidates) Select(factory, statements);
+
+        void Select(Node factory, int[] statements)
+        {
+            int factoryId = FunctionId(factory);
+            if (functionValues.Contains(factory.symbol) || declarations.Contains(factory.symbol)) return;
+            int objectBinding = statements[^2];
+            int result = statements[^1];
+            var variable = N(objectBinding);
+            var literal = N(variable.left);
+            if (!Declaration(objectBinding) || !variable.constant || literal.kind != NodeKind.Object ||
+                literal.right != 0 || literal.children == 0 || incoming[variable.left] != 1 ||
+                N(result) is not { kind: NodeKind.Return, left: not 0 } exit ||
+                N(exit.left) is not { kind: NodeKind.Name } returned || returned.symbol != variable.symbol ||
+                RecordLiterals.ContainsKey(variable.left) || LocalInstances.ContainsKey(variable.symbol) ||
+                !statements.Take(statements.Length - 2).All(Declaration))
+                return;
+            var parameters = List(factory.children).ToArray();
+            if (!parameters.All(id => OrdinaryForwardingParameter(N(id)) && declarations[N(id).symbol].Count() == 1))
+                return;
+
+            var methods = new Dictionary<int, Node>();
+            var methodIds = new HashSet<int>();
+            foreach (int id in List(literal.children))
+            {
+                var property = N(id);
+                if (property is not { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0, fourth: 0,
+                    children: 0, constant: false } || is_text(property.name, "__proto__", c)) return;
+                var value = N(property.left);
+                if (value is not { kind: NodeKind.FunctionValue, left: not 0, right: 0, third: 0, fourth: 0,
+                    children: 0, constant: false } || incoming[property.left] != 1 ||
+                    functionValues[value.symbol].Count() != 1 || names.Contains(value.symbol) ||
+                    FunctionId(value) != value.left || Parent(value.left) != property.left) return;
+                var method = N(value.left);
+                if (method is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0,
+                    internal_continuation: false } || Methods.Contains(method.symbol) ||
+                    !List(method.children).All(p => OrdinaryForwardingParameter(N(p))) ||
+                    !methods.TryAdd(property.name, method) || !methodIds.Add(value.left)) return;
+            }
+
+            var selfReturns = new HashSet<int>();
+            foreach (int read in names[variable.symbol])
+            {
+                if (read == exit.left) continue;
+                int parent = Parent(read);
+                int method = Owner(read);
+                if (incoming[read] != 1 || parent == 0 || N(parent) is not { kind: NodeKind.Return } statement ||
+                    statement.left != read || !methodIds.Contains(method)) return;
+                selfReturns.Add(method);
+            }
+            foreach (int id in selfReturns)
+            {
+                // The final return is required so fallthrough cannot produce
+                // undefined under a CLR record return signature.
+                int body = N(id).left;
+                var last = N(body).kind == NodeKind.Block ? N(List(N(body).children).LastOrDefault()) : N(body);
+                if (last.kind != NodeKind.Return || returns[id].Any(r =>
+                    N(r).left == 0 || N(N(r).left) is not { kind: NodeKind.Name } name || name.symbol != variable.symbol)) return;
+            }
+            var state = new Dictionary<int, Field>();
+            var fieldNames = new HashSet<int>();
+            foreach (int id in parameters.Concat(statements.Take(statements.Length - 2)))
+            {
+                var binding = N(id);
+                var references = names[binding.symbol].Where(read => Owner(read) != factoryId).ToArray();
+                if (references.Length == 0) continue;
+                string storage = ScalarStorage(binding);
+                if (storage == null || !references.All(read => methodIds.Contains(Owner(read)) && incoming[read] == 1) ||
+                    binding.constant && references.Any(read => N(Parent(read)).left == read &&
+                        N(Parent(read)).kind is NodeKind.Assign or NodeKind.Update) ||
+                    !fieldNames.Add(binding.name)) return;
+                state.Add(binding.symbol, new(binding.name, 0, storage));
+            }
+            if (state.Count == 0) return;
+
+            var uses = new Queue<int>();
+            foreach (int name in names[factory.symbol])
+            {
+                int call = Parent(name);
+                if (call == 0 || incoming[name] != 1 || !PlainCall(call, name, factory)) return;
+                uses.Enqueue(call);
+            }
+            if (uses.Count == 0) return;
+            var aliases = new Dictionary<int, bool>();
+            var calls = new Dictionary<int, int>();
+            var values = new HashSet<int>();
+            var comparisons = new HashSet<int>();
+            while (uses.TryDequeue(out int use))
+            {
+                if (!values.Add(use)) return;
+                int parent = Parent(use);
+                var consumer = N(parent);
+                if (incoming[use] != 1) return;
+                if (consumer.kind == NodeKind.Binary && (consumer.left == use || consumer.right == use) &&
+                    (is_text(get_token(consumer.token, c).text, "===", c) || is_text(get_token(consumer.token, c).text, "!==", c)))
+                {
+                    comparisons.Add(parent);
+                    continue;
+                }
+                if (consumer.left != use) return;
+                if (consumer.kind == NodeKind.Expression) continue;
+                if (consumer is { kind: NodeKind.Variable, constant: true } && Declaration(parent))
+                {
+                    int symbol = consumer.symbol;
+                    var binding = captures.Declarations[parent];
+                    bool moduleBinding = module.Contains(parent);
+                    if ((!moduleBinding && (binding.Scope == 0 || captures.Captured.Contains(symbol))) ||
+                        Instances.ContainsKey(symbol) || LocalInstances.ContainsKey(symbol) ||
+                        !aliases.TryAdd(symbol, moduleBinding)) return;
+                    foreach (int reference in names[symbol]) uses.Enqueue(reference);
+                    continue;
+                }
+                if (consumer is not { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                    incoming[parent] != 1 || !methods.TryGetValue(consumer.name, out var method)) return;
+                int invocation = Parent(parent);
+                if (invocation == 0 || !PlainCall(invocation, parent, method) ||
+                    Calls.ContainsKey(invocation) || !calls.TryAdd(invocation, method.symbol)) return;
+                if (selfReturns.Contains(FunctionId(method))) uses.Enqueue(invocation);
+            }
+            if (calls.Count == 0 || comparisons.Any(id => !values.Contains(N(id).left) || !values.Contains(N(id).right))) return;
+
+            var layout = state.Values.ToArray();
+            var closure = new ClosureObject(variable.symbol, state, layout);
+            ClosureObjects.Add(variable.left, closure);
+            LocalInstances.Add(variable.symbol, layout);
+            RecordResults.Add(factory.symbol, layout);
+            foreach (var method in methods.Values)
+            {
+                Methods.Add(method.symbol);
+                ClosureMethods.Add(method.symbol, closure);
+                if (selfReturns.Contains(FunctionId(method))) RecordResults.Add(method.symbol, layout);
+            }
+            foreach (var (symbol, moduleBinding) in aliases)
+                (moduleBinding ? Instances : LocalInstances).Add(symbol, layout);
+            foreach (var (call, method) in calls) Calls.Add(call, method);
+            RecordComparisons.UnionWith(comparisons);
+            captures.Captured.Remove(variable.symbol);
+            captures.Captured.ExceptWith(state.Keys);
+            captures.Captured.ExceptWith(aliases.Keys);
+        }
+    }
+}

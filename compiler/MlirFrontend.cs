@@ -1971,6 +1971,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 owner.module.Append(IsVoidPromiseCallback || owner.captures.PlainClasses.Methods.Contains(f.symbol) ? "  func.func private @" : "  func.func @")
                     .Append(owner.FunctionName(f)).Append('(')
                     .Append(string.Join(", ", ExecutorCaptureParameters().Concat(owner.captures.Enabled ? ["%parent_environment: !tsnet.value"] : [])
+                        .Concat(ClosureParameters())
                         .Concat(owner.Parameters(f).Select(p => $"%a{p.symbol}: {owner.ParameterType(p)}"))))
                     .Append(')');
                 if (!IsVoidPromiseCallback) owner.module.Append(" -> ").Append(owner.AbiType(f));
@@ -2108,6 +2109,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         void Ready(Node node)
         {
+            if (ClosureMethod?.State.ContainsKey(node.symbol) == true) return;
             if (Captured(node.symbol) || owner.StaticBindingType(node.symbol) != null ||
                 switchBindings.ContainsKey(node.symbol)) return;
             if (!slots.ContainsKey(node.symbol) || !initialized.Contains(node.symbol))
@@ -2115,6 +2117,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value Read(Node node)
         {
+            if (ClosureMethod is { } closure)
+            {
+                var receiver = ClosureReceiver(closure);
+                if (node.symbol == closure.Self) return receiver;
+                if (closure.State.TryGetValue(node.symbol, out var field)) return ReadClrField(receiver, field);
+            }
             if (owner.captures.PlainClasses.Instances.TryGetValue(node.symbol, out var fields))
             {
                 string classType = owner.PlainClassType(fields);
@@ -2151,6 +2159,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             var binding = Binding(symbol);
             string type = owner.StorageType(binding); value = Convert(value, type, binding);
+            if (ClosureMethod is { } closure && closure.State.TryGetValue(symbol, out var field))
+            {
+                WriteClrField(ClosureReceiver(closure), field, value, binding);
+                return value;
+            }
             if (owner.StaticBindingType(symbol) is { } staticType)
             {
                 if (staticType == "!tsnet.string" && value.Defined != null)
@@ -2668,6 +2681,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.BuiltinNamespace: return Builtin(n);
                 case NodeKind.BuiltinError: return Call("__tsnet_error_constructor", "!tsnet.value", Text(owner.Op(n)));
                 case NodeKind.Object:
+                    if (owner.captures.PlainClasses.ClosureObjects.TryGetValue(id, out var closure))
+                        return ConstructClosureObject(n, closure);
                     if (owner.captures.PlainClasses.RecordLiterals.TryGetValue(id, out var fields))
                         return ConstructLiteralRecord(n, fields);
                     return ObjectLiteral(n);
@@ -2862,7 +2877,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         var member = N(n.left);
                         var receiver = Expression(member.left);
                         RequireClassReadReceiver(member.left, receiver, member.name);
-                        if (targetMethod.fourth != 0) arguments.Add(receiver);
+                        if (targetMethod.fourth != 0 || owner.captures.PlainClasses.ClosureMethods.ContainsKey(typedMethod)) arguments.Add(receiver);
                         int argument = n.children;
                         foreach (var parameter in owner.SourceParameters(targetMethod))
                         {
@@ -3028,8 +3043,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         RequireClassReadReceiver(n.left, receiver, n.name);
                         if (owner.captures.PlainClasses.ConstantFieldReads.TryGetValue(id, out int initializer))
                             return Expression(initializer);
-                        string storage = owner.ClrFieldType(field);
-                        return Unpack(Instruction($"\"tsnet.clr_record_read\"({receiver.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({receiver.Type}) -> {storage}", storage));
+                        return ReadClrField(receiver, field);
                     }
                     if (owner.Text(n.name) == "length" && n.fourth == 0 && get_type(N(n.left).type, C).kind == TypeKind.String)
                     {

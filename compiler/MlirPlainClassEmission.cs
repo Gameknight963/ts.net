@@ -21,6 +21,30 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
+        MlirPlainClasses.ClosureObject ClosureMethod =>
+            function is { } fn ? owner.captures.PlainClasses.ClosureMethods.GetValueOrDefault(fn.symbol) : null;
+
+        Value ClosureReceiver(MlirPlainClasses.ClosureObject closure) =>
+            new("%closure", owner.PlainClassType(closure.Layout));
+
+        IEnumerable<string> ClosureParameters() => ClosureMethod is { } closure
+            ? [$"%closure: {owner.PlainClassType(closure.Layout)}"] : [];
+
+        Value ConstructClosureObject(Node node, MlirPlainClasses.ClosureObject closure)
+        {
+            string type = owner.PlainClassType(closure.Layout);
+            var instance = Instruction($"\"tsnet.clr_record_new\"() : () -> {type}", type);
+            foreach (var (symbol, field) in closure.State)
+                WriteClrField(instance, field, Read(Binding(symbol)), node);
+            return instance;
+        }
+
+        Value ReadClrField(Value receiver, MlirPlainClasses.Field field)
+        {
+            string storage = owner.ClrFieldType(field);
+            return Unpack(Instruction($"\"tsnet.clr_record_read\"({receiver.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({receiver.Type}) -> {storage}", storage));
+        }
+
         static string ClassParameterSlot(int classSymbol, int parameter) => $"{classSymbol}.{parameter}";
 
         void InitializePlainClass(int declaration, int classSymbol)
