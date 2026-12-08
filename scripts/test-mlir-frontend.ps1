@@ -419,7 +419,7 @@ try {
         $diagnostic | Set-Content (Join-Path $destination "$($case.Key)-diagnostic.txt")
         Write-Host "PASS rejected $($case.Key), preserved output"
     }
-    foreach($fixture in @('mlir-typed-module-constants','mlir-typed-module-writes','mlir-typed-console','mlir-typed-undefined','mlir-typed-switch-catch','csharp-backend-switch','mlir-typed-uint32-arrays','mlir-typed-uint32-missing-key','mlir-typed-number-arrays','mlir-typed-classes','mlir-typed-class-arrays','mlir-typed-class-escape','mlir-typed-closure-arrays','mlir-typed-closure-escape','mlir-typed-promise-chains','mlir-typed-promise-rejection','mlir-typed-promise-executors','mlir-typed-promise-all','mlir-typed-promise-all-rejection','mlir-typed-promise-resolver-escape')){
+    foreach($fixture in @('mlir-typed-module-constants','mlir-typed-module-writes','mlir-typed-console','mlir-typed-undefined','mlir-typed-switch-catch','csharp-backend-switch','mlir-typed-uint32-arrays','mlir-typed-uint32-missing-key','mlir-typed-number-arrays','mlir-typed-classes','mlir-typed-class-arrays','mlir-typed-class-escape','mlir-typed-closure-arrays','mlir-typed-closure-escape','mlir-typed-promise-chains','mlir-typed-promise-rejection','mlir-typed-promise-executors','mlir-typed-promise-all','mlir-typed-promise-all-rejection','mlir-typed-promise-resolver-escape','mlir-typed-returned-closures','mlir-typed-returned-closure-escape')){
         $directory=Join-Path $destination $fixture
         [IO.Directory]::CreateDirectory($directory) | Out-Null
         $source="tests/$fixture.ts"
@@ -433,7 +433,7 @@ try {
             if($LASTEXITCODE -ne $expectedExit){throw "Unexpected Node exit status: $fixture"}
         } finally { $ErrorActionPreference=$previous }
         $options=@('--no-dynamic')
-        if($fixture -in @('mlir-typed-class-escape', 'mlir-typed-uint32-missing-key', 'mlir-typed-closure-escape', 'mlir-typed-promise-resolver-escape')){
+        if($fixture -in @('mlir-typed-class-escape', 'mlir-typed-uint32-missing-key', 'mlir-typed-closure-escape', 'mlir-typed-promise-resolver-escape', 'mlir-typed-returned-closure-escape')){
             $previous=$ErrorActionPreference
             $rejectedAssembly="$directory/Rejected.dll"
             $rejectedDump="$directory/Rejected.mlir"

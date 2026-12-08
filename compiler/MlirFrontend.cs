@@ -380,7 +380,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (captures.TypedClosures.TryGetValue(f.symbol, out var typedClosure))
                 new Body(this, f).EmitTypedClosure(typedClosure);
             else if (captures.NumberPromiseHandlers.Contains(f.symbol) && captures.LoopClosureSnapshots.TryGetValue(f.symbol, out var promiseSnapshot))
-                new Body(this, f).EmitTypedClosure(new(promiseSnapshot.Expression, promiseSnapshot.CounterRead), promiseSnapshot.Parameter);
+                new Body(this, f).EmitTypedClosure(new(promiseSnapshot.Expression, promiseSnapshot.CounterRead, promiseSnapshot.Parameter));
             else if (!captures.LoopClosureSnapshots.TryGetValue(f.symbol, out var snapshot)) new Body(this, f).Emit();
             else if (snapshot.Parameter != 0) new Body(this, f).EmitNumericCapture(snapshot);
         new Body(this, null).Emit();
@@ -416,6 +416,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     string StorageType(Node node)
     {
         if (captures.TypedArrayBindings.TryGetValue(node.symbol, out var arrayType)) return arrayType;
+        if (captures.ReturnedClosureBindings.Contains(node.symbol) ||
+            node.kind == NodeKind.Function && captures.ReturnedClosureFactories.Contains(node.symbol)) return NumberUnaryDelegateType;
         if (captures.ClosureLists.Contains(node.symbol)) return NumberDelegateListType;
         if (captures.NumberPromiseBindings.Contains(node.symbol)) return NumberPromiseType;
         if (node.kind == NodeKind.Function && captures.NumberPromiseReturns.Contains(node.symbol)) return NumberPromiseType;
@@ -1798,7 +1800,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 node.right != 0 || node.third != 0 || node.fourth != 0 || node.children != 0 || node.constant)
                 throw Error(node, "Unsupported function value form");
             if (owner.captures.TypedClosures.TryGetValue(fn.symbol, out var typedClosure))
-                return CreateTypedClosure(fn, typedClosure.CaptureRead, NumberDelegateType);
+                return CreateTypedClosure(fn, typedClosure.CaptureRead,
+                    typedClosure.Parameter == 0 ? NumberDelegateType : NumberUnaryDelegateType, typedClosure.NullableCapture);
             if (owner.captures.LoopClosureSnapshots.TryGetValue(fn.symbol, out var snapshot)) {
                 string source = C.function_sources.TryGetValue(node.left, out int text) ? owner.LiteralBytes(text) : "";
                 int name = get_symbol(fn.symbol, C).name;
@@ -2735,6 +2738,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.ReturnedClosureCalls.Contains(id)) return CallReturnedClosure(n);
                     if (owner.captures.NumberResolverCalls.Contains(id)) return CallPromiseResolver(n);
                     if (owner.captures.NumberPromiseResolves.Contains(id))
                         return Call("__tsnet_typed_promise_resolve", NumberPromiseType, Pack(Convert(Expression(n.children), "f64", n)));

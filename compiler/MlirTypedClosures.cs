@@ -4,7 +4,7 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
-    internal sealed record TypedClosure(int Expression, int CaptureRead);
+    internal sealed record TypedClosure(int Expression, int CaptureRead, int Parameter = 0, bool NullableCapture = false);
     internal readonly Dictionary<int, TypedClosure> TypedClosures = [];
     internal readonly HashSet<int> ClosureLists = [];
     internal readonly HashSet<int> ClosureListLiterals = [];

@@ -234,6 +234,7 @@ internal sealed partial class MlirCapturePlan
         if (typedModuleStorage)
         {
             result.PlanTypedArrays(c);
+            result.PlanReturnedClosures(c);
             result.PlanStaticBindings(c);
             result.PlainClasses.Select(c, result);
             result.PlanTypedClosures(c);

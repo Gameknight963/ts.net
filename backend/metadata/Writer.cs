@@ -182,6 +182,7 @@ sealed class AssemblyPlan
             case -16: encoder.Int64(); break;
             case -17: encoder.GenericTypeParameter(0); break;
             case -18: encoder.UInt32(); break;
+            case -19: encoder.GenericTypeParameter(1); break;
             default: encoder.Type(Handle(type), isValueType: externalValueTypes.Contains(type)); break;
         }
     }

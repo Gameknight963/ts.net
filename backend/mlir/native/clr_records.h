@@ -38,7 +38,8 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberDelegateType)
     static constexpr llvm::StringLiteral name = "tsnet.clr_number_delegate";
 };
-class ClrNumberUnaryDelegateType : public mlir::Type::TypeBase<ClrNumberUnaryDelegateType, mlir::Type, mlir::TypeStorage> {
+class ClrNumberUnaryDelegateType : public mlir::Type::TypeBase<ClrNumberUnaryDelegateType, mlir::Type, mlir::TypeStorage,
+    mlir::MemRefElementTypeInterface::Trait> {
 public:
     using Base::Base;
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberUnaryDelegateType)
@@ -103,7 +104,7 @@ public:
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { static const llvm::StringRef names[] = {"callee"}; return names; }
     mlir::LogicalResult verify();
 };
-class ClrNumberDelegateCallOp : public RecordOp<ClrNumberDelegateCallOp, mlir::OpTrait::OneOperand, mlir::OpTrait::OneResult> {
+class ClrNumberDelegateCallOp : public RecordOp<ClrNumberDelegateCallOp, mlir::OpTrait::VariadicOperands, mlir::OpTrait::OneResult> {
 public:
     using Op::Op;
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberDelegateCallOp)

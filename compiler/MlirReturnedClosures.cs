@@ -1,0 +1,127 @@
+using static Tsnet.Compiler.CompilerFunctions;
+
+namespace Tsnet.Compiler;
+
+internal sealed partial class MlirCapturePlan
+{
+    internal readonly HashSet<int> ReturnedClosureFactories = [];
+    internal readonly HashSet<int> ReturnedClosureBindings = [];
+    internal readonly HashSet<int> ReturnedClosureCalls = [];
+
+    void PlanReturnedClosures(Compiler c)
+    {
+        Node N(int id) => get_node(id, c);
+        int SoleReturn(Node function)
+        {
+            if (function.left == 0 || function.right != 0 || function.fourth != 0 ||
+                function.internal_continuation) return 0;
+            var block = N(function.left);
+            if (block.kind == NodeKind.Block && block.children == 0) return 0;
+            var statement = block.kind == NodeKind.Block ? N(block.children) : block;
+            return statement.kind == NodeKind.Return && statement.next == 0 ? statement.left : 0;
+        }
+
+        var factories = RootFunctions.Values.Where(fn => !Captured.Contains(fn.symbol) && !WrittenFunctions.Contains(fn.symbol))
+            .Select(fn => (Function: fn, Result: SoleReturn(fn)))
+            .Where(candidate => candidate.Result != 0 && N(candidate.Result).kind == NodeKind.FunctionValue)
+            .ToArray();
+        if (factories.Length == 0) return;
+        var ids = Enumerable.Range(1, c.node_store.count());
+        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        if (names.Any(group => group.Any(id => is_text(N(id).name, "eval", c)))) return;
+        var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
+        var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
+
+        bool NumericParameter(Node parameter) =>
+            parameter.kind == NodeKind.Variable && parameter.type != 0 && OrdinaryForwardingParameter(parameter) &&
+            get_type(parameter.type, c).kind == TypeKind.Number;
+
+        bool DirectCall(int call, int target)
+        {
+            if (call == 0) return false;
+            var node = N(call);
+            if (node.kind != NodeKind.Call || node.left != target || node.right != 0 || node.third != 0 || node.fourth != 0)
+                return false;
+            for (int argument = node.children; argument != 0; argument = N(argument).next)
+                if (N(argument).kind == NodeKind.Spread) return false;
+            return true;
+        }
+
+        foreach (var (factory, creation) in factories)
+        {
+            var value = N(creation);
+            if (value.symbol == 0 || value.left == 0 || value.constant ||
+                value.right != 0 || value.third != 0 || value.fourth != 0 || value.children != 0 ||
+                functionValues[value.symbol].Count() != 1 || names.Contains(value.symbol) ||
+                value.left != get_symbol(value.symbol, c).function) continue;
+
+            var closure = N(value.left);
+            int expression = SoleReturn(closure);
+            if (closure.children == 0) continue;
+            var parameter = N(closure.children);
+            if (expression == 0 || closure.kind != NodeKind.Function || closure.symbol != value.symbol || closure.type == 0 ||
+                get_type(closure.type, c).kind != TypeKind.Number || !NumericParameter(parameter) || parameter.next != 0)
+                continue;
+
+            var factoryParameters = new HashSet<int>();
+            bool validParameters = true;
+            for (int id = factory.children; id != 0; id = N(id).next)
+            {
+                var input = N(id);
+                if (!NumericParameter(input) || !factoryParameters.Add(input.symbol) || declarations[input.symbol].Count() != 1)
+                {
+                    validParameters = false;
+                    break;
+                }
+            }
+            if (!validParameters) continue;
+
+            int capture = 0, captureRead = 0, budget = 64;
+            bool AllowedRead(int id)
+            {
+                var name = N(id);
+                if (name.kind != NodeKind.Name) return false;
+                if (name.symbol == parameter.symbol) return true;
+                if (!factoryParameters.Contains(name.symbol) || capture != 0 && name.symbol != capture) return false;
+                capture = name.symbol;
+                captureRead = id;
+                return true;
+            }
+            if (!scalar_numeric_expression(expression, AllowedRead, c, ref budget)) continue;
+
+            var calls = new List<int>();
+            var bindings = new List<int>();
+            bool CollectUses(int reference)
+            {
+                int call = Parents.at(reference);
+                if (!DirectCall(call, reference)) return false;
+                int consumer = Parents.at(call);
+                if (DirectCall(consumer, call))
+                {
+                    calls.Add(consumer);
+                    return true;
+                }
+                if (!Declarations.TryGetValue(consumer, out var binding) || binding.IsVar || binding.IsParameter ||
+                    binding.Source.kind != NodeKind.Variable || !binding.Source.constant ||
+                    binding.Source.left != call || binding.Source.fourth != 0 ||
+                    declarations[binding.Storage.symbol].Count() != 1 ||
+                    binding.Scope != 0 && Captured.Contains(binding.Storage.symbol)) return false;
+                foreach (int read in names[binding.Storage.symbol])
+                {
+                    int invocation = Parents.at(read);
+                    if (!DirectCall(invocation, read)) return false;
+                    calls.Add(invocation);
+                }
+                bindings.Add(binding.Storage.symbol);
+                return true;
+            }
+            if (!names[factory.symbol].All(CollectUses) || calls.Count == 0) continue;
+
+            ReturnedClosureFactories.Add(factory.symbol);
+            ReturnedClosureBindings.UnionWith(bindings);
+            ReturnedClosureCalls.UnionWith(calls);
+            TypedClosures.Add(closure.symbol, new(expression, captureRead, parameter.symbol, NullableCapture: true));
+            if (capture != 0) Captured.Remove(capture);
+        }
+    }
+}

@@ -355,10 +355,13 @@ mlir::LogicalResult ClrNumberResolveOp::verify() {
 }
 mlir::LogicalResult ClrNumberDelegateCallOp::verify() {
     auto *op = getOperation();
-    if (!op->getAttrs().empty() || !mlir::isa<ClrNumberDelegateType>(op->getOperand(0).getType()) ||
-        !mlir::isa<NumberType>(op->getResult(0).getType()))
-        return emitOpError("requires a number delegate and a number result");
-    return mlir::success();
+    if (op->getAttrs().empty() && mlir::isa<NumberType>(op->getResult(0).getType())) {
+        if (op->getNumOperands() == 1 && mlir::isa<ClrNumberDelegateType>(op->getOperand(0).getType()))
+            return mlir::success();
+        if (op->getNumOperands() == 2 && mlir::isa<ClrNumberUnaryDelegateType>(op->getOperand(0).getType()) &&
+            mlir::isa<NumberType>(op->getOperand(1).getType())) return mlir::success();
+    }
+    return emitOpError("requires a number delegate and matching numeric arguments and result");
 }
 mlir::LogicalResult ClrRecordCastOp::verify() {
     auto *op = getOperation();
@@ -550,7 +553,7 @@ mlir::LogicalResult LocalOp::verify() {
     auto element = type.getElementType();
     if (!element.isF64() && !element.isSignlessInteger(1) &&
         !mlir::isa<StringType, ValueType, Uint32ArrayType, NumericArrayType, ClrRecordType, ClrRecordListType,
-            ClrNumberDelegateListType, ClrNumberPromiseType, ClrNumberResolverType,
+            ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
             ClrNumberPromiseListType, ClrNumberArrayPromiseType>(element))
         return emitOpError("requires a supported local element type");
     if (!getOperation()->getAttrs().empty()) return emitOpError("does not support attributes");
