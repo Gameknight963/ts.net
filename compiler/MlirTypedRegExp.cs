@@ -91,6 +91,8 @@ internal sealed partial class MlirCapturePlan
         var recordBindings = new Dictionary<int, MlirPlainClasses.Field[]>();
         var recordLiterals = new Dictionary<int, MlirPlainClasses.Field[]>();
         var recordReads = new Dictionary<int, MlirPlainClasses.Field>();
+        var recordWrites = new Dictionary<int, MlirPlainClasses.Field>();
+        var recordAssignments = new HashSet<int>();
         var requiredRecords = new List<(int Id, MlirPlainClasses.Field[] Layout)>();
         var recordMethods = new HashSet<int>();
         var recordMethodCalls = new Dictionary<int, int>();
@@ -249,7 +251,7 @@ internal sealed partial class MlirCapturePlan
                 foreach (int site in sites) regexFlow.Add((get_symbol(method, c).function, site));
         var missing = Reachable(arrayReads, regexFlow);
         if (needsPresent.Overlaps(missing)) return;
-        if (!requiredValues.IsSubsetOf(values) || selectedCallbacks.Any(group =>
+        if (!recordAssignments.IsSubsetOf(recordWrites.Keys) || !requiredValues.IsSubsetOf(values) || selectedCallbacks.Any(group =>
             group.Targets.Any(target => !functionResults.Contains(target.symbol))) || requiredRecords.Any(record =>
             !recordValues.TryGetValue(record.Id, out var actual) ||
             !MlirPlainClasses.SameFieldLayout(record.Layout, actual)) || !PlanClosureLayouts(out var closures) || !PlanMatches()) return;
@@ -288,6 +290,7 @@ internal sealed partial class MlirCapturePlan
         RegExpWrites.UnionWith(writes);
         foreach (var (id, layout) in recordLiterals) PlainClasses.RecordLiterals.Add(id, layout);
         foreach (var (id, field) in recordReads) PlainClasses.Reads.Add(id, field);
+        foreach (var (id, field) in recordWrites) PlainClasses.Writes.Add(id, field);
         PlainClasses.Methods.UnionWith(recordMethods);
         foreach (var (call, method) in recordMethodCalls) PlainClasses.Calls.Add(call, method);
         foreach (var (symbol, layout) in recordBindings)
@@ -798,6 +801,12 @@ internal sealed partial class MlirCapturePlan
             var consumer = N(parent);
             if (consumer.kind == NodeKind.Property && consumer.left == id && N(Parent(parent)).kind == NodeKind.Object)
                 return AddRecordLiteral(Parent(parent));
+            if (consumer.kind == NodeKind.Expression && consumer.left == id) return true;
+            if (consumer.right == id && OrdinaryRecordAssignment(consumer))
+            {
+                recordAssignments.Add(parent);
+                return QueueRecord(parent, layout);
+            }
             if (consumer is { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } &&
                 consumer.left == id && Declarations.TryGetValue(parent, out var declaration) &&
                 !declaration.IsVar && !declaration.IsParameter) return BindRecord(consumer.symbol, layout);
@@ -806,6 +815,15 @@ internal sealed partial class MlirCapturePlan
             if (consumer is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } ||
                 consumer.left != id || incoming[parent] != 1 ||
                 layout.FirstOrDefault(field => field.Name == consumer.name) is not { } field) return false;
+            int write = Parent(parent);
+            var assignment = N(write);
+            if (assignment.left == parent && OrdinaryRecordAssignment(assignment))
+            {
+                if (field.Nested == null || incoming[write] != 1 || PlainClasses.Writes.ContainsKey(write) ||
+                    !recordWrites.TryAdd(write, field)) return false;
+                requiredRecords.Add((assignment.right, field.Nested));
+                return N(assignment.right).kind != NodeKind.Object || AddRecordLiteral(assignment.right);
+            }
             if (field.MethodSymbol != 0) return UseRecordMethod(parent, field.MethodSymbol);
             if (!recordReads.TryAdd(parent, field)) return false;
             if (field.StoredClosure != 0) return UseStoredClosure(parent, field.StoredClosure);
@@ -814,6 +832,10 @@ internal sealed partial class MlirCapturePlan
             pending.Enqueue(parent);
             return true;
         }
+
+        bool OrdinaryRecordAssignment(Node node) =>
+            node is { kind: NodeKind.Assign, right: not 0, third: 0, fourth: 0, children: 0 } && Op(node, "=") &&
+            N(node.left) is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 };
 
         bool UseStoredClosure(int property, int method)
         {
