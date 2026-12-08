@@ -41,6 +41,19 @@ function argument(value: string): string {
     return value;
 }
 
+function count(initial: number = 2) {
+    let value: number = initial;
+    const counter = {
+        add(amount: number = 1) {
+            value += amount;
+            return counter;
+        },
+        read(): number { return value; },
+    };
+    return counter;
+}
+
 console.log(work());
 const shared = reverse(argument("a"), argument("!"));
 console.log(shared.append(argument("x")).append(argument("y")).read());
+console.log(count().add().add(3).read());

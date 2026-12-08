@@ -52,10 +52,19 @@ internal sealed partial class MlirPlainClasses
             TypeKind.String => "!tsnet.string",
             _ => null
         };
-        bool PlainCall(int id, int target, Node function) =>
-            N(id) is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } call && call.left == target &&
-            incoming[id] <= 1 && List(call.children).All(arg => N(arg).kind != NodeKind.Spread) &&
-            List(call.children).Count() == List(function.children).Count();
+        bool PlainParameter(int id) => OrdinaryForwardingParameter(N(id) with { left = 0 });
+        bool PlainCall(int id, int target, Node function)
+        {
+            if (N(id) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } call ||
+                call.left != target || incoming[id] > 1) return false;
+            int parameter = function.children;
+            foreach (int arg in List(call.children))
+            {
+                if (parameter == 0 || N(arg).kind == NodeKind.Spread) return false;
+                parameter = N(parameter).next;
+            }
+            return List(parameter).All(id => N(id).left != 0 || N(id).constant);
+        }
 
         foreach (var (factory, statements) in candidates) Select(factory, statements);
 
@@ -75,7 +84,7 @@ internal sealed partial class MlirPlainClasses
                 !statements.Take(statements.Length - 2).All(Declaration))
                 return;
             var parameters = List(factory.children).ToArray();
-            if (!parameters.All(id => OrdinaryForwardingParameter(N(id)) && declarations[N(id).symbol].Count() == 1))
+            if (!parameters.All(id => PlainParameter(id) && declarations[N(id).symbol].Count() == 1))
                 return;
 
             var methods = new Dictionary<int, Node>();
@@ -93,7 +102,7 @@ internal sealed partial class MlirPlainClasses
                 var method = N(value.left);
                 if (method is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0,
                     internal_continuation: false } || Methods.Contains(method.symbol) ||
-                    !List(method.children).All(p => OrdinaryForwardingParameter(N(p))) ||
+                    !List(method.children).All(PlainParameter) ||
                     !methods.TryAdd(property.name, method) || !methodIds.Add(value.left)) return;
             }
 

@@ -2881,8 +2881,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         int argument = n.children;
                         foreach (var parameter in owner.SourceParameters(targetMethod))
                         {
-                            arguments.Add(DirectArgument(Expression(argument), parameter, n));
-                            argument = N(argument).next;
+                            arguments.Add(DirectArgument(argument != 0 ? Expression(argument) : Undefined(), parameter, n));
+                            if (argument != 0) argument = N(argument).next;
                         }
                         return Unpack(Call(owner.FunctionName(targetMethod), owner.AbiType(targetMethod), arguments.ToArray()));
                     }
