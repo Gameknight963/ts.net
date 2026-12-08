@@ -28,16 +28,17 @@ internal sealed partial class MlirPlainClasses
         return incoming;
     }
 
+    static bool DefinedStringLiteral(int id, Compiler c, int budget = 16)
+    {
+        if (budget == 0 || id == 0) return false;
+        var value = get_node(id, c);
+        return value.kind == NodeKind.String || value.kind == NodeKind.Conditional &&
+            DefinedStringLiteral(value.right, c, budget - 1) && DefinedStringLiteral(value.third, c, budget - 1);
+    }
+
     static Field[] LiteralFields(int id, Compiler c)
     {
         Node N(int entry) => get_node(entry, c);
-        bool StringValue(int entry, int budget = 16)
-        {
-            if (budget == 0 || entry == 0) return false;
-            var value = N(entry);
-            return value.kind == NodeKind.String || value.kind == NodeKind.Conditional &&
-                StringValue(value.right, budget - 1) && StringValue(value.third, budget - 1);
-        }
 
         var node = N(id);
         if (node.kind != NodeKind.Object || node.constant || node.left != 0 || node.right != 0 ||
@@ -59,7 +60,7 @@ internal sealed partial class MlirPlainClasses
             {
                 TypeKind.Number => "!tsnet.number",
                 TypeKind.Boolean => "!tsnet.optional_boolean",
-                TypeKind.String when StringValue(field.left) => "!tsnet.string",
+                TypeKind.String when DefinedStringLiteral(field.left, c) => "!tsnet.string",
                 _ => null
             };
             if (storage == null) return null;

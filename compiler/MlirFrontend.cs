@@ -137,6 +137,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_console_number_text(f64) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_log_value(%value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_check_initialized(i1)");
+        if (captures.PlainClasses.NullableListReads.Count != 0 && captures.PlainClasses.Writes.Count != 0)
+            module.AppendLine("  func.func private @__tsnet_require_field_receiver(i1, !tsnet.string)");
         module.AppendLine($"  func.func private @__tsnet_new_uint32_array(i32) -> {Uint32ArrayStorage}");
         module.AppendLine($"  func.func private @__tsnet_uint32_array_length({Uint32ArrayStorage}) -> f64");
         module.AppendLine($"  func.func private @__tsnet_read_uint32_array({Uint32ArrayStorage}, f64) -> !tsnet.number");
@@ -547,6 +549,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_string_dispatch_length"] = new("Tsnet.Runtime", "", "Js", "MlirStringDispatchLength"),
             ["__tsnet_array"] = new("Tsnet.Runtime", "", "Js", "MlirArray"),
             ["__tsnet_numeric_array_literal"] = new("Tsnet.Runtime", "", "Js", "MlirNumericArrayLiteral"),
+            ["__tsnet_require_field_receiver"] = new("Tsnet.Runtime", "", "Js", "RequireFieldReceiver"),
             ["__tsnet_call_stored_closure"] = new("Tsnet.Runtime", "", "TypedNumberArray", "CallStoredClosure"),
             ["__tsnet_sum_stored_closures"] = new("Tsnet.Runtime", "", "TypedNumberArray", "SumStoredClosures"),
             ["__tsnet_append_literal_number"] = new("Tsnet.Runtime", "", "Js", "MlirAppendLiteralNumber"),
@@ -2729,6 +2732,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return Merge(Condition(n.left), () => Expression(n.right), () => Expression(n.third), n);
                 case NodeKind.Assign: case NodeKind.Update:
                 {
+                    if (owner.captures.PlainClasses.Writes.TryGetValue(id, out var writtenField))
+                        return AssignClrField(n, writtenField);
                     var target = N(n.left);
                     if (target.kind is NodeKind.Property or NodeKind.Index) return PropertyWrite(n);
                     if (target.kind != NodeKind.Name) throw Error(n, "Unsupported assignment target");

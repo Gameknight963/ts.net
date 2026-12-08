@@ -147,6 +147,10 @@ public static partial class Js
     public static Exception MakeThrown(object value) => new JsThrownException(value);
     public static Exception MakeThrownError(string message, bool hasMessage) =>
         MakeThrown(new JsCaughtError("Error", message, hasMessage));
+    public static void RequireFieldReceiver(bool present, string name)
+    {
+        if (!present) throw MakeThrown(new JsCaughtError("TypeError", $"Cannot set properties of undefined (setting '{name}')"));
+    }
     public static object CaughtValue(Exception error)
     {
         if (error is JsThrownException thrown) return thrown.Value;

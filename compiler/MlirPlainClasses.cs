@@ -20,6 +20,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field[]> Receivers = [];
     internal readonly HashSet<int> Methods = [];
     internal readonly Dictionary<int, Field> Reads = [];
+    internal readonly Dictionary<int, Field> Writes = [];
     internal readonly Dictionary<int, int> Calls = [];
 
     internal static bool ReadOnlyUse(int id, Compiler c, Vector<int> parents)
@@ -307,6 +308,8 @@ internal sealed partial class MlirPlainClasses
                 }
             }
             var reads = new Dictionary<int, Field>();
+            var writes = new Dictionary<int, Field>();
+            var nullableIndices = new HashSet<int>();
             var calls = new Dictionary<int, int>();
             var privateReferences = new HashSet<int>();
             bool Use(int receiver, bool allowPrivate)
@@ -318,7 +321,29 @@ internal sealed partial class MlirPlainClasses
                     return false;
                 if (property.fourth == 0 && fields.TryGetValue(property.name, out var field))
                 {
-                    return ReadOnly(propertyId) && reads.TryAdd(propertyId, field);
+                    if (ReadOnly(propertyId)) return reads.TryAdd(propertyId, field);
+                    int writeId = Parent(propertyId);
+                    if (writeId == 0 || incoming[writeId] > 1 || property.third != 0 || property.children != 0)
+                        return false;
+                    var write = N(writeId);
+                    if (write.kind != NodeKind.Assign || write.left != propertyId || write.right == 0 ||
+                        write.third != 0 || write.fourth != 0 || write.children != 0 || !HasOp(write, "="))
+                        return false;
+                    var value = N(write.right);
+                    if (value.type == 0) return false;
+                    var kind = get_type(value.type, c).kind;
+                    bool fits = field.Storage switch
+                    {
+                        "f64" => kind == TypeKind.Number && HasDefinedNumber(write.right),
+                        "i1" => kind == TypeKind.Boolean && scalar_class_literal(write.right, kind, c),
+                        "!tsnet.number" => kind == TypeKind.Number,
+                        "!tsnet.optional_boolean" => kind == TypeKind.Boolean,
+                        "!tsnet.string" => kind == TypeKind.String && DefinedStringLiteral(write.right, c),
+                        _ => false
+                    };
+                    if (!fits) return false;
+                    if (N(receiver).kind == NodeKind.Index) nullableIndices.Add(receiver);
+                    return writes.TryAdd(writeId, field);
                 }
                 int functionId = property.fourth == 0 ? publicMethods.GetValueOrDefault(property.name) :
                     allowPrivate ? privateMethods.GetValueOrDefault(N(property.fourth).symbol) : 0;
@@ -332,6 +357,7 @@ internal sealed partial class MlirPlainClasses
                 return calls.TryAdd(callId, N(functionId).symbol);
             }
             var lists = new Dictionary<int, int>();
+            var moduleLists = new HashSet<int>();
             var lengths = new HashSet<int>();
             var pushes = new HashSet<int>();
             var indices = new HashSet<int>();
@@ -346,18 +372,21 @@ internal sealed partial class MlirPlainClasses
             foreach (var (listId, descriptor) in captures.Declarations)
             {
                 var variable = descriptor.Source;
+                bool moduleList = Binding(listId);
                 if (variable.kind != NodeKind.Variable || variable.left == 0 || N(variable.left).kind != NodeKind.Array ||
-                    !LocalConstant(listId)) continue;
+                    !variable.constant || variable.fourth != 0 || descriptor.IsVar || descriptor.IsParameter ||
+                    !moduleList && !LocalConstant(listId)) continue;
                 var type = get_type(variable.type, c);
                 if (type.kind != TypeKind.Array || type.element != N(klass.fourth).type) continue;
                 if (Lists.ContainsKey(variable.symbol) || !List(N(variable.left).children).All(IncludeItem)) return;
                 lists.Add(variable.symbol, variable.left);
+                if (moduleList) moduleLists.Add(variable.symbol);
                 foreach (int reference in names[variable.symbol])
                 {
                     int memberId = Parent(reference);
                     if (memberId == 0 || incoming[reference] != 1 || incoming[memberId] != 1) return;
                     var member = N(memberId);
-                    if (member.left != reference) return;
+                    if (member.left != reference || member.third != 0 || member.children != 0) return;
                     if (member.kind == NodeKind.Index && member.fourth == 0 && member.right != 0 &&
                         get_type(N(member.right).type, c).kind == TypeKind.Number)
                     {
@@ -371,8 +400,8 @@ internal sealed partial class MlirPlainClasses
                         else if (is_text(member.name, "push", c))
                         {
                             int callId = Parent(memberId);
-                            if (callId == 0 || N(callId).kind != NodeKind.Call || N(callId).left != memberId ||
-                                !List(N(callId).children).All(IncludeItem)) return;
+                            if (callId == 0 || N(callId) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } push ||
+                                push.left != memberId || !List(push.children).All(IncludeItem)) return;
                             pushes.Add(callId);
                         }
                         else return;
@@ -412,15 +441,19 @@ internal sealed partial class MlirPlainClasses
                 Lists.Add(symbol, layout);
                 ListLiterals.Add(literal, layout);
             }
+            ModuleLists.UnionWith(moduleLists);
+            captures.Captured.ExceptWith(moduleLists);
             ListLengths.UnionWith(lengths);
             ListPushes.UnionWith(pushes);
             foreach (int index in indices) ListReads.Add(index, layout);
+            NullableListReads.UnionWith(nullableIndices);
             foreach (var (method, receiver) in methodReceivers)
             {
                 Methods.Add(method);
                 Receivers.Add(receiver, layout);
             }
             foreach (var (read, field) in reads) Reads.Add(read, field);
+            foreach (var (write, field) in writes) Writes.Add(write, field);
             foreach (var (methodCall, method) in calls) Calls.Add(methodCall, method);
             captures.Captured.ExceptWith(instanceSymbols);
             captures.Captured.ExceptWith(brands);

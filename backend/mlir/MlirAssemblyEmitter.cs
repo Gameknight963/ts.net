@@ -356,7 +356,9 @@ internal static partial class MlirAssemblyEmitter
             bool typedThrowEntry = noDynamic && (makeThrownError != 0 ||
                 functions.Any(function => function.Source.Blocks.IsEmpty && bindings != null &&
                     bindings.TryGetValue(function.Name, out var binding) &&
-                    binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedNumberArray", Method: "CallStoredClosure" }));
+                    binding is { Assembly: "Tsnet.Runtime", Namespace: "" } &&
+                    binding is { Type: "TypedNumberArray", Method: "CallStoredClosure" } or
+                               { Type: "Js", Method: "RequireFieldReceiver" }));
             if (useRuntimeEntry || typedPromiseEntry || typedThrowEntry)
             {
                 int action = plan.Ref("System.Runtime", "System", "Action");

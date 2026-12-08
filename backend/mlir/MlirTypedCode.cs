@@ -132,6 +132,7 @@ internal static partial class MlirAssemblyEmitter
         return binding.Method switch
         {
             "ToInt32" => Signature(Kind.Int32, Kind.Double),
+            "RequireFieldReceiver" => Signature(Kind.Void, Kind.Boolean, Kind.String),
             "LoopLimit" => Signature(Kind.Int32, Kind.Double),
             "CanonicalNumber" => Signature(Kind.Double, Kind.Double),
             "MlirHasPackedNumberBuffer" => function.Output == new Storage(Kind.Boolean) &&

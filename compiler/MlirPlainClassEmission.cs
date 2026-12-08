@@ -59,9 +59,12 @@ internal sealed partial class MlirFrontend
         {
             var left = Expression(node.left);
             var right = Expression(node.right);
-            var equal = Instruction($"\"tsnet.clr_record_equal\"({left.Name}, {right.Name}) : ({left.Type}, {right.Type}) -> i1", "i1");
+            var equal = RecordsEqual(left, right);
             return negate ? Not(equal) : equal;
         }
+
+        Value RecordsEqual(Value left, Value right) =>
+            Instruction($"\"tsnet.clr_record_equal\"({left.Name}, {right.Name}) : ({left.Type}, {right.Type}) -> i1", "i1");
 
         void WriteClrField(Value instance, MlirPlainClasses.Field field, Value value, Node node)
         {
@@ -73,6 +76,27 @@ internal sealed partial class MlirFrontend
                 _ => Expect(value, field.Storage, node)
             };
             Line($"\"tsnet.clr_record_write\"({instance.Name}, {value.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({instance.Type}, {field.Storage}) -> ()");
+        }
+
+        Value AssignClrField(Node node, MlirPlainClasses.Field field)
+        {
+            int target = N(node.left).left;
+            var receiver = Expression(target);
+            var value = Expression(node.right);
+            if (field.Storage is "f64" or "i1" or "!tsnet.string")
+            {
+                if (value.Type != field.Storage)
+                    throw RejectTyped(node, "The field assignment needs a different value representation");
+                // The planner proved that this scalar is present on every path.
+                value = value with { Defined = null };
+            }
+            if (owner.captures.PlainClasses.NullableListReads.Contains(target))
+            {
+                var missing = RecordsEqual(receiver, MissingRecord(receiver.Type));
+                Effect("__tsnet_require_field_receiver", Not(missing), Literal(field.Name));
+            }
+            WriteClrField(receiver, field, value, node);
+            return value;
         }
 
         Value CreateClrList(int literal, Node node, string type)
