@@ -78,6 +78,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             var node = get_node(id, compiler);
             if (node.kind == NodeKind.FunctionValue && !captures.PlainClasses.Methods.Contains(node.symbol) &&
                 !captures.PlainClasses.ErasedFunctions.Contains(node.symbol) && !captures.TypedClosures.ContainsKey(node.symbol) &&
+                !captures.TypedCallbackTargets.Contains(node.symbol) &&
                 !captures.NumberPromiseHandlers.Contains(node.symbol) && !captures.NumberPromiseExecutors.ContainsKey(node.symbol)) adapters.Add(node.symbol);
         }
         for (int id = compiler.functions; id != 0; id = get_node(id, compiler).next)
@@ -415,6 +416,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
     string StorageType(Node node)
     {
+        if (captures.TypedCallbackBindings.TryGetValue(node.symbol, out var callback)) return CallbackType(callback);
         if (captures.TypedArrayBindings.TryGetValue(node.symbol, out var arrayType)) return arrayType;
         if (captures.ReturnedClosureBindings.TryGetValue(node.symbol, out int closure) ||
             node.kind == NodeKind.Function && captures.ReturnedClosureFactories.TryGetValue(node.symbol, out closure))
@@ -1800,6 +1802,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (!owner.functions.TryGetValue(node.symbol, out var fn) || node.left != get_symbol(node.symbol, C).function ||
                 node.right != 0 || node.third != 0 || node.fourth != 0 || node.children != 0 || node.constant)
                 throw Error(node, "Unsupported function value form");
+            if (owner.captures.TypedCallbackTargets.Contains(fn.symbol)) return CreateTypedCallback(fn);
             if (owner.captures.TypedClosures.TryGetValue(fn.symbol, out var typedClosure))
                 return typedClosure.DirectCalls ? CreateClosureCapture(typedClosure.CaptureRead, nullableCapture: true) :
                     CreateTypedClosure(fn, typedClosure.CaptureRead,
@@ -1857,7 +1860,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 case NodeKind.Block: for (int child = n.children; child != 0; child = N(child).next) Collect(child); break;
                 case NodeKind.Variable:
-                    if (!owner.captures.StaticBindings.ContainsKey(n.symbol) &&
+                    if (owner.StaticBindingType(n.symbol) == null &&
                         !owner.captures.PlainClasses.Instances.ContainsKey(n.symbol) &&
                         !owner.captures.PlainClasses.ClassDeclarations.ContainsKey(id)) Slot(n);
                     break;
@@ -2029,7 +2032,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     foreach (var global in owner.captures.RootFunctions.Values)
                         Store(global.symbol, CreateFunction(global, get_symbol(global.symbol, C).function, Environment()), initialize: true);
                 }
-                foreach (int symbol in owner.captures.StaticBindings.Keys.Concat(owner.captures.PlainClasses.Instances.Keys)
+                foreach (int symbol in owner.captures.StaticBindings.Keys.Concat(owner.captures.StaticCallbacks)
+                    .Concat(owner.captures.PlainClasses.Instances.Keys)
                     .Concat(owner.captures.PlainClasses.ClassDeclarations.Values))
                     Line($"\"tsnet.static_reset\"() {{slot = \"{symbol}\"}} : () -> ()");
                 InitializeVars();
@@ -2058,7 +2062,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         void Ready(Node node)
         {
-            if (Captured(node.symbol) || owner.captures.StaticBindings.ContainsKey(node.symbol) ||
+            if (Captured(node.symbol) || owner.StaticBindingType(node.symbol) != null ||
                 switchBindings.ContainsKey(node.symbol)) return;
             if (!slots.ContainsKey(node.symbol) || !initialized.Contains(node.symbol))
                 throw Error(node, "Binding is captured, global, uninitialized or used before its declaration");
@@ -2070,7 +2074,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 string classType = owner.PlainClassType(fields);
                 return Instruction($"\"tsnet.static_read\"() {{slot = \"{node.symbol}\"}} : () -> {classType}", classType);
             }
-            if (owner.captures.StaticBindings.TryGetValue(node.symbol, out var staticType))
+            if (owner.StaticBindingType(node.symbol) is { } staticType)
                 return Unpack(Instruction($"\"tsnet.static_read\"() {{slot = \"{node.symbol}\"}} : () -> {staticType}", staticType));
             if (packedValues.TryGetValue(node.symbol, out var packed)) return packed;
             if (stableCaptureValues.TryGetValue(node.symbol, out var stable)) return ProducerResult(stable, Binding(node.symbol));
@@ -2101,7 +2105,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             var binding = Binding(symbol);
             string type = owner.StorageType(binding); value = Convert(value, type, binding);
-            if (owner.captures.StaticBindings.TryGetValue(symbol, out var staticType))
+            if (owner.StaticBindingType(symbol) is { } staticType)
             {
                 if (staticType == "!tsnet.string" && value.Defined != null)
                     value = ProveString(value, Defined(value));
@@ -2744,6 +2748,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.TypedCallbackCalls.TryGetValue(id, out var callback))
+                        return InvokeTypedCallback(n, callback, owner.captures.DirectCallbackCalls.Contains(id));
                     if (owner.captures.ReturnedClosureCalls.TryGetValue(id, out int returnedClosure))
                         return CallReturnedClosure(n, returnedClosure);
                     if (owner.captures.NumberResolverCalls.Contains(id)) return CallPromiseResolver(n);
