@@ -5,22 +5,24 @@ using System.Text.RegularExpressions;
 
 public static partial class Js
 {
-    static void AppendReplacement(StringBuilder result, string template, string text, string match, int position, Match captures = null, JsRegExp regex = null)
+    static void AppendReplacement(StringBuilder result, string template, string text, int position, int matchLength,
+        Match captures = null, string[] names = null, int[] indices = null, int[][] duplicateIndices = null)
     {
         int literal = 0;
         for (int index = 0; index + 1 < template.Length; index++)
         {
             if (template[index] != '$') continue;
             char token = template[index + 1];
-            if (captures != null && regex.NamedGroups.Length != 0 && token == '<')
+            if (names is { Length: > 0 } && token == '<')
             {
                 int end = template.IndexOf('>', index + 2);
                 if (end >= 0)
                 {
                     result.Append(template, literal, index - literal);
                     string name = template[(index + 2)..end];
-                    int captureIndex = Array.IndexOf(regex.NamedGroups, name);
-                    if (captureIndex >= 0) result.Append(RegExpCaptureText(text, captures.Groups[RegExpNamedCaptureNumber(regex, captures, captureIndex)]));
+                    int captureIndex = Array.IndexOf(names, name);
+                    if (captureIndex >= 0)
+                        result.Append(RegExpCaptureText(text, captures.Groups[RegExpNamedCaptureNumber(captures, captureIndex, indices, duplicateIndices)]));
                     index = end; literal = end + 1; continue;
                 }
             }
@@ -44,13 +46,34 @@ public static partial class Js
             switch (token)
             {
                 case '$': result.Append('$'); break;
-                case '&': result.Append(match); break;
+                case '&': result.Append(text, position, matchLength); break;
                 case '`': result.Append(text, 0, position); break;
-                case '\'': result.Append(text, position + match.Length, text.Length - position - match.Length); break;
+                case '\'': result.Append(text, position + matchLength, text.Length - position - matchLength); break;
             }
             index++; literal = index + 1;
         }
         result.Append(template, literal, template.Length - literal);
+    }
+
+    internal struct RegExpReplacementMatches(Regex engine, string text, string input, double lastIndex, bool global, bool sticky, bool unicode)
+    {
+        int position = RegExpMatchStart(text, lastIndex, sticky, unicode);
+
+        internal Match Next()
+        {
+            if (position < 0 || position > text.Length) return null;
+            var match = engine.Match(input, position);
+            if (!match.Success || sticky && match.Index != position) return null;
+            position = !global ? -1 : match.Length == 0 ? RegExpAdvanceIndex(text, match.Index, unicode) : match.Index + match.Length;
+            return match;
+        }
+    }
+
+    internal static void AppendRegExpReplacement(StringBuilder result, string template, string text, Match match,
+        int copied, string[] names, int[] indices, int[][] duplicateIndices)
+    {
+        result.Append(text, copied, match.Index - copied);
+        AppendReplacement(result, template, text, match.Index, match.Length, match, names, indices, duplicateIndices);
     }
     static object ReplaceRegExp(string text, JsRegExp regex, object replacement, bool all)
     {
@@ -67,40 +90,31 @@ public static partial class Js
             return replaced;
         }
         double start = Number(regex.LastIndex);
-        start = double.IsNaN(start) || start <= 0 ? 0 : Math.Truncate(start);
-        if (!sticky) start = 0;
-        if (start <= text.Length) start = RegExpStartIndex(text, (int)start, (regex.Flags.Contains('u') || regex.Flags.Contains('v')));
         string matchingText = RegExpInput(regex, text);
         var matches = new List<Match>();
-        if (start <= text.Length)
+        var scan = new RegExpReplacementMatches(regex.Engine, text, matchingText, start, global, sticky,
+            regex.Flags.Contains('u') || regex.Flags.Contains('v'));
+        while (scan.Next() is { } match)
         {
-            Match match = regex.Engine.Match(matchingText, (int)start);
-            while (match.Success && (!sticky || match.Index == start))
-            {
-                matches.Add(match);
-                start = match.Index + match.Length;
-                if (sticky || global) regex.LastIndex = start;
-                if (!global) break;
-                if (match.Length == 0) start = RegExpAdvanceIndex(text, (int)start, (regex.Flags.Contains('u') || regex.Flags.Contains('v')));
-                if (start > text.Length) break;
-                match = regex.Engine.Match(matchingText, (int)start);
-            }
+            matches.Add(match);
+            if (sticky || global) regex.LastIndex = (double)(match.Index + match.Length);
         }
         if (global || sticky && matches.Count == 0) regex.LastIndex = 0d;
         if (matches.Count == 0) return text;
         var result = new StringBuilder(text.Length); int copied = 0;
         foreach (Match match in matches)
         {
-            result.Append(text, copied, match.Index - copied);
             if (function != null)
             {
+                result.Append(text, copied, match.Index - copied);
                 var args = new object[match.Groups.Count + 2 + (regex.NamedGroups.Length == 0 ? 0 : 1)];
                 for (int i = 0; i < match.Groups.Count; i++) args[i] = match.Groups[i].Success ? RegExpCaptureText(text, match.Groups[i]) : Undefined;
                 args[match.Groups.Count] = (double)match.Index; args[match.Groups.Count + 1] = text;
                 if (regex.NamedGroups.Length != 0) args[^1] = RegExpNamedGroups(regex, match, text: text);
                 result.Append(StringValue(function.InvokeWithReceiver(Undefined, args)));
             }
-            else AppendReplacement(result, template, text, RegExpCaptureText(text, match), match.Index, match, regex);
+            else AppendRegExpReplacement(result, template, text, match, copied,
+                regex.NamedGroups, regex.NamedCaptureIndices, regex.DuplicateCaptureIndices);
             copied = match.Index + match.Length;
         }
         result.Append(text, copied, text.Length - copied); return result.ToString();
@@ -119,7 +133,7 @@ public static partial class Js
             result.Append(text, copied, position - copied);
             if (function != null)
                 result.Append(StringValue(function.InvokeWithReceiver(Undefined, new object[] { search, (double)position, text })));
-            else AppendReplacement(result, template, text, search, position);
+            else AppendReplacement(result, template, text, position, search.Length);
             copied = position + search.Length;
             if (!all || search.Length == 0 && position == text.Length) break;
             position = text.IndexOf(search, position + Math.Max(search.Length, 1), StringComparison.Ordinal);

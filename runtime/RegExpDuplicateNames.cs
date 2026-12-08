@@ -79,11 +79,14 @@ public static partial class Js
         }
         return result;
     }
-    static int RegExpNamedCaptureNumber(JsRegExp regex, Match match, int index)
+    static int RegExpNamedCaptureNumber(JsRegExp regex, Match match, int index) =>
+        RegExpNamedCaptureNumber(match, index, regex.NamedCaptureIndices, regex.DuplicateCaptureIndices);
+
+    static int RegExpNamedCaptureNumber(Match match, int index, int[] indices, int[][] duplicateIndices)
     {
-        var candidates = regex.DuplicateCaptureIndices?[index];
+        var candidates = duplicateIndices?[index];
         if (candidates != null)
             foreach (int number in candidates) if (match.Groups[number].Success) return number;
-        return regex.NamedCaptureIndices[index];
+        return indices[index];
     }
 }

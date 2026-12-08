@@ -104,6 +104,7 @@ internal static partial class MlirAssemblyEmitter
                 "WriteLastIndex" => Signature(Kind.Void, Kind.RegExp, Kind.Number),
                 "Test" => Signature(Kind.Boolean, Kind.RegExp, Kind.String),
                 "Exec" => Signature(Kind.RegExpMatch, Kind.RegExp, Kind.String),
+                "Replace" => Signature(Kind.String, Kind.String, Kind.RegExp, Kind.String),
                 _ => false
             };
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedRegExpMatch" })

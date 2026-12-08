@@ -1,0 +1,35 @@
+export {};
+
+const plain = /(a)?b/i;
+plain.lastIndex = 9;
+console.log("Aba".replace(plain, "[$1,$&,$<unknown>]"), plain.lastIndex);
+console.log("zzz".replace(plain, "unused"), plain.lastIndex);
+console.log("b".replace(plain, "[$1,$11,$$]"));
+
+const global = /(?<x>a)|(?<x>b)/gi;
+global.lastIndex = 7;
+console.log("aBA".replace(global, "[$<x>,$<missing>]"), global.lastIndex);
+
+const sticky = /a/y;
+sticky.lastIndex = 1;
+console.log("ba".replace(sticky, "!"), sticky.lastIndex);
+console.log("ba".replace(sticky, "?"), sticky.lastIndex);
+
+const both = /a/gy;
+both.lastIndex = 1;
+console.log("ba".replace(both, "?"), both.lastIndex);
+console.log("aab".replace(both, "?"), both.lastIndex);
+
+const utf16 = "😀".replace(/(?:)/g, "!");
+const codePoint = "😀".replace(/(?:)/gu, "!");
+console.log(utf16.length, utf16.charCodeAt(2), codePoint.length, codePoint.charCodeAt(2));
+
+function input(label: string, value: string): string {
+    console.log(label);
+    return value;
+}
+function search(label: string): RegExp {
+    console.log(label);
+    return /a/;
+}
+console.log(input("receiver", "aba").replace(search("search"), input("replacement", "!")));

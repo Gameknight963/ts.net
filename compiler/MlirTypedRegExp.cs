@@ -102,6 +102,7 @@ internal sealed partial class MlirCapturePlan
             }
             if (use.kind == NodeKind.Call && use.left != id)
             {
+                if (StringReplaceSearch(use, id)) continue;
                 if (!BindParameter(parent, id)) return;
                 continue;
             }
@@ -179,6 +180,15 @@ internal sealed partial class MlirCapturePlan
             if (supplied.Any(StringArgument)) return BindUnionParameter(symbol, supplied);
             requiredValues.UnionWith(supplied);
             return Bind(symbol, staticBinding: false);
+        }
+
+        bool StringReplaceSearch(Node call, int argument)
+        {
+            if (call.children != argument || call.right != 0 || call.third != 0 || call.fourth != 0 ||
+                List(call.children).Any(id => N(id).kind == NodeKind.Spread)) return false;
+            var method = N(call.left);
+            return method is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                is_text(method.name, "replace", c) && N(method.left).kind != NodeKind.Undefined && Scalar(method.left, TypeKind.String);
         }
 
         bool StringArgument(int id) => N(id) is { kind: not NodeKind.Undefined, type: not 0 } value &&

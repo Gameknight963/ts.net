@@ -14,6 +14,8 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_read_char_code(!tsnet.string, !tsnet.number) -> f64
           func.func private @__tsnet_replace_text(!tsnet.string, !tsnet.string, !tsnet.string) -> !tsnet.string
         """);
+        if (captures.RegExpConstructions.Count != 0)
+            module.AppendLine("  func.func private @__tsnet_replace_regexp(!tsnet.string, !tsnet.regexp, !tsnet.string) -> !tsnet.string");
     }
 
     static void BindTypedStringMethods(Dictionary<string, MlirExternalBinding> bindings)
@@ -22,6 +24,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_slice_text", new("Tsnet.Runtime", "", "Js", "MlirSliceText"));
         bindings.Add("__tsnet_read_char_code", new("Tsnet.Runtime", "", "Js", "MlirReadCharCode"));
         bindings.Add("__tsnet_replace_text", new("Tsnet.Runtime", "", "Js", "MlirReplaceText"));
+        bindings.Add("__tsnet_replace_regexp", new("Tsnet.Runtime", "", "TypedRegExp", "Replace"));
     }
 
     sealed partial class Body
@@ -44,7 +47,7 @@ internal sealed partial class MlirFrontend
                     Effect("__tsnet_require_property_receiver", Defined(receiver), Literal(target.name));
                 int search = call.children;
                 int template = search == 0 ? 0 : N(search).next;
-                var needle = StringOperandOr(search, "undefined");
+                var needle = StringOperandOr(search, "undefined", allowRegExp: true);
                 var replacement = StringOperandOr(template, "undefined");
                 for (int id = template == 0 ? 0 : N(template).next; id != 0; id = N(id).next)
                 {
@@ -54,7 +57,8 @@ internal sealed partial class MlirFrontend
                     int expression = extra.kind == NodeKind.Undefined ? extra.left : id;
                     if (expression != 0) Expression(expression);
                 }
-                result = Call("__tsnet_replace_text", "!tsnet.string", receiver, needle, replacement);
+                string helper = needle.Type == MlirCapturePlan.RegExpStorage ? "__tsnet_replace_regexp" : "__tsnet_replace_text";
+                result = Call(helper, "!tsnet.string", receiver, needle, replacement);
                 return true;
             }
             if (receiver.Defined != null)
@@ -89,7 +93,7 @@ internal sealed partial class MlirFrontend
             return true;
         }
 
-        Value StringOperandOr(int id, string missing)
+        Value StringOperandOr(int id, string missing, bool allowRegExp = false)
         {
             if (id == 0) return Text(missing);
             var source = N(id);
@@ -101,6 +105,7 @@ internal sealed partial class MlirFrontend
                 return Text(missing);
             }
             var argument = Expression(id);
+            if (allowRegExp && argument.Type == MlirCapturePlan.RegExpStorage) return argument;
             if (argument.Type != "!tsnet.string" && !argument.Missing && argument.Addition == null)
                 throw RejectTyped(source, "This argument needs string coercion through the compatibility path");
             var value = Convert(argument, "!tsnet.string", source);
