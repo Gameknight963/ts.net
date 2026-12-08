@@ -40,10 +40,16 @@ internal sealed partial class MlirFrontend
         {
             string recordType = CaptureType(closure.NullableCapture), storage = CaptureStorage(closure.NullableCapture);
             var parameters = new List<string>();
-            if (closure.CaptureRead != 0) parameters.Add($"%capture: {recordType}");
+            if (closure.CaptureRead != 0)
+                parameters.Add($"%capture: {(closure.ByteCaptureConstants != null ? MlirCapturePlan.Uint8ArrayStorage : recordType)}");
             if (closure.Parameter != 0) parameters.Add("%argument: !tsnet.number");
             owner.module.AppendLine($"  func.func private @{owner.FunctionName(function.Value)}({string.Join(", ", parameters)}) -> !tsnet.number {{");
-            if (closure.CaptureRead != 0)
+            if (closure.ByteCaptureConstants is {} constants)
+            {
+                packedValues.Add(N(closure.CaptureRead).symbol, new("%capture", MlirCapturePlan.Uint8ArrayStorage));
+                foreach (var (symbol, literal) in constants) packedValues.Add(symbol, Expression(literal));
+            }
+            else if (closure.CaptureRead != 0)
             {
                 var captured = Instruction($"\"tsnet.clr_record_read\"(%capture) {{field = \"captured\"}} : ({recordType}) -> {storage}", storage);
                 packedValues.Add(N(closure.CaptureRead).symbol, Unpack(captured));

@@ -11,6 +11,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, int> ReturnedClosureCalls = [];
 
     internal string ReturnedClosureType(int closure) =>
+        TypedClosures[closure].ByteCaptureConstants != null ? Uint8ArrayStorage :
         TypedClosures[closure].DirectCalls ? NullableClosureCaptureType : UnaryClosureType;
 
     void FinalizeReturnedClosures()
@@ -18,6 +19,7 @@ internal sealed partial class MlirCapturePlan
         foreach (var group in ReturnedClosureBindings.GroupBy(binding => binding.Value))
         {
             var closure = TypedClosures[group.Key];
+            if (closure.ByteCaptureConstants != null) continue;
             if (!closure.DirectCalls) continue;
             if (group.All(binding => StaticBindings.ContainsKey(binding.Key)))
                 foreach (var binding in group) StaticBindings[binding.Key] = NullableClosureCaptureType;
@@ -40,7 +42,7 @@ internal sealed partial class MlirCapturePlan
         }
 
         var factories = RootFunctions.Values.Where(fn => !Captured.Contains(fn.symbol) && !WrittenFunctions.Contains(fn.symbol))
-            .Select(fn => (Function: fn, Result: SoleReturn(fn)))
+            .Select(fn => (Function: fn, Result: ClosureFactoryReturn(fn, c)))
             .Where(candidate => candidate.Result != 0 && N(candidate.Result).kind == NodeKind.FunctionValue)
             .ToArray();
         if (factories.Length == 0) return;
@@ -82,8 +84,12 @@ internal sealed partial class MlirCapturePlan
                 continue;
 
             var factoryParameters = new HashSet<int>();
+            bool byteCapture = factory.children != 0 && N(factory.children) is { next: 0 } inputParameter &&
+                OrdinaryForwardingParameter(inputParameter) && !NumericParameter(inputParameter) &&
+                declarations[inputParameter.symbol].Count() == 1;
+            if (!byteCapture && SoleReturn(factory) != creation) continue;
             bool validParameters = true;
-            for (int id = factory.children; id != 0; id = N(id).next)
+            for (int id = factory.children; !byteCapture && id != 0; id = N(id).next)
             {
                 var input = N(id);
                 if (!NumericParameter(input) || !factoryParameters.Add(input.symbol) || declarations[input.symbol].Count() != 1)
@@ -95,6 +101,15 @@ internal sealed partial class MlirCapturePlan
             if (!validParameters) continue;
 
             int capture = 0, captureRead = 0, budget = 64;
+            Dictionary<int, int> constants = null;
+            if (byteCapture)
+            {
+                capture = N(factory.children).symbol;
+                constants = [];
+                if (ClosureFactoryReturn(factory, c, constants) != creation ||
+                    !ByteCaptureExpression(expression, capture, parameter.symbol, constants, c, out captureRead))
+                    continue;
+            }
             bool AllowedRead(int id)
             {
                 var name = N(id);
@@ -105,15 +120,22 @@ internal sealed partial class MlirCapturePlan
                 captureRead = id;
                 return true;
             }
-            if (!scalar_numeric_expression(expression, AllowedRead, c, ref budget)) continue;
+            if (!byteCapture && !scalar_numeric_expression(expression, AllowedRead, c, ref budget)) continue;
 
             var calls = new List<int>();
             var bindings = new List<int>();
+            var literals = new Dictionary<int, string>();
             bool immediateCall = false;
             bool CollectUses(int reference)
             {
                 int call = Parents.at(reference);
                 if (!DirectCall(call, reference)) return false;
+                if (byteCapture)
+                {
+                    int input = N(call).children;
+                    if (!TryEncodeByteLiteral(input, c, out string hex)) return false;
+                    literals[input] = hex;
+                }
                 int consumer = Parents.at(call);
                 if (DirectCall(consumer, call))
                 {
@@ -141,8 +163,14 @@ internal sealed partial class MlirCapturePlan
             foreach (int binding in bindings) ReturnedClosureBindings.Add(binding, closure.symbol);
             foreach (int call in calls) ReturnedClosureCalls.Add(call, closure.symbol);
             TypedClosures.Add(closure.symbol, new(expression, captureRead, parameter.symbol, NullableCapture: true,
-                DirectCalls: capture != 0 && !immediateCall));
+                DirectCalls: byteCapture || capture != 0 && !immediateCall, ByteCaptureConstants: constants));
             if (capture != 0) Captured.Remove(capture);
+            if (byteCapture)
+            {
+                Uint8ArrayParameters.Add(capture);
+                foreach (int symbol in constants.Keys) Captured.Remove(symbol);
+                foreach (var (literal, hex) in literals) Uint8ArrayLiterals[literal] = hex;
+            }
         }
     }
 }

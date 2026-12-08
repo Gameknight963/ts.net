@@ -55,6 +55,7 @@ Object clrRecordType(mlir::DictionaryAttr fields, const char *kind) {
 Object type(mlir::Type t) {
     if (mlir::isa<tsnet::StringType>(t)) return Object{{"kind", "string"}};
     if (mlir::isa<tsnet::ValueType>(t)) return Object{{"kind", "value"}};
+    if (mlir::isa<tsnet::Uint8ArrayType>(t)) return Object{{"kind", "uint8_array"}};
     if (mlir::isa<tsnet::Uint32ArrayType>(t)) return Object{{"kind", "uint32_array"}};
     if (mlir::isa<tsnet::NumericArrayType>(t)) return Object{{"kind", "numeric_array"}};
     if (mlir::isa<tsnet::NumericMapType>(t)) return Object{{"kind", "numeric_map"}};

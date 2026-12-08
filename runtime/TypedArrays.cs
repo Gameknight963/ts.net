@@ -260,8 +260,22 @@ public static partial class Js
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double? MlirReadByteNumber(byte[] bytes, double index)
     {
+        int position = BytePosition(bytes, index);
+        return position >= 0 ? bytes[position] : null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MlirReadByteOrZero(byte[] bytes, double index)
+    {
+        int position = BytePosition(bytes, index);
+        return position >= 0 ? bytes[position] : 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static int BytePosition(byte[] bytes, double index)
+    {
         int position = unchecked((int)index);
-        return index == position && (uint)position < (uint)bytes.Length ? bytes[position] : null;
+        return index == position && (uint)position < (uint)bytes.Length ? position : -1;
     }
     public static int MlirByteWindowPosition(byte[] bytes, double index, bool present, int first, int last)
     {

@@ -308,6 +308,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_probe_byte_read_buffer(!tsnet.value) -> memref<?xi8>");
         module.AppendLine("  func.func private @__tsnet_has_byte_read_buffer(memref<?xi8>) -> i1");
         module.AppendLine("  func.func private @__tsnet_read_byte_number(memref<?xi8>, f64) -> !tsnet.number");
+        module.AppendLine("  func.func private @__tsnet_uint8_literal(!tsnet.string) -> !tsnet.uint8_array");
+        module.AppendLine("  func.func private @__tsnet_uint8_read(!tsnet.uint8_array, f64) -> !tsnet.number");
+        module.AppendLine("  func.func private @__tsnet_uint8_read_int(!tsnet.uint8_array, f64) -> i32");
         module.AppendLine("  func.func private @__tsnet_byte_window_position(memref<?xi8>, f64, i1, i32, i32) -> i32");
         module.AppendLine("  func.func private @__tsnet_read_byte_at(memref<?xi8>, i32) -> i32");
         module.AppendLine("  func.func private @__tsnet_probe_int32_write_buffer(!tsnet.value, i32) -> memref<?xi8>");
@@ -432,6 +435,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.TypedCallbackBindings.TryGetValue(node.symbol, out var callback)) return CallbackType(callback);
         if (captures.TypedArrayBindings.TryGetValue(node.symbol, out var arrayType)) return arrayType;
         if (captures.NumericMapBindings.Contains(node.symbol)) return NumericMapStorage;
+        if (captures.Uint8ArrayParameters.Contains(node.symbol)) return MlirCapturePlan.Uint8ArrayStorage;
         if (captures.ReturnedClosureBindings.TryGetValue(node.symbol, out int closure) ||
             node.kind == NodeKind.Function && captures.ReturnedClosureFactories.TryGetValue(node.symbol, out closure))
             return captures.ReturnedClosureType(closure);
@@ -791,6 +795,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_boolean_text"] = new("Tsnet.Runtime", "", "Js", "MlirBooleanText")
         };
         BindNumericMaps(bindings);
+        bindings.Add("__tsnet_uint8_literal", new("System.Runtime", "System", "Convert", "FromHexString"));
+        bindings.Add("__tsnet_uint8_read", new("Tsnet.Runtime", "", "Js", "MlirReadByteNumber"));
+        bindings.Add("__tsnet_uint8_read_int", new("Tsnet.Runtime", "", "Js", "MlirReadByteOrZero"));
         string assemblyName = Path.GetFileNameWithoutExtension(path);
         (string Source, byte[] Assembly) CompileCandidate(bool typed, bool general = false, string reason = null)
         {
@@ -830,7 +837,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
-    readonly record struct Value(string Name, string Type, string Defined = null, bool Missing = false, StringOrNaN Addition = null);
+    readonly record struct Value(string Name, string Type, string Defined = null, bool Missing = false,
+        StringOrNaN Addition = null, string Int32Source = null);
     // Primitive '+' with an optional string has exactly two result domains:
     // concatenation when a string operand is present, otherwise numeric NaN.
     // Capture operand SSA values once; each consumer chooses a projection.
@@ -1824,7 +1832,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 throw Error(node, "Unsupported function value form");
             if (owner.captures.TypedCallbackTargets.Contains(fn.symbol)) return CreateTypedCallback(fn);
             if (owner.captures.TypedClosures.TryGetValue(fn.symbol, out var typedClosure))
-                return typedClosure.DirectCalls ? CreateClosureCapture(typedClosure.CaptureRead, nullableCapture: true) :
+                return typedClosure.ByteCaptureConstants != null ? Expression(typedClosure.CaptureRead) :
+                    typedClosure.DirectCalls ? CreateClosureCapture(typedClosure.CaptureRead, nullableCapture: true) :
                     CreateTypedClosure(fn, typedClosure.CaptureRead,
                     typedClosure.Parameter == 0 ? NumberDelegateType : NumberUnaryDelegateType, typedClosure.NullableCapture);
             if (owner.captures.LoopClosureSnapshots.TryGetValue(fn.symbol, out var snapshot)) {
@@ -2459,8 +2468,20 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             string helper = value.Type switch { "f64" => "__tsnet_number_text", "i1" => "__tsnet_boolean_text", _ => throw Error(node, "Unsupported string coercion") };
             return Instruction($"func.call @{helper}({value.Name}) : ({value.Type}) -> !tsnet.string", "!tsnet.string");
         }
-        Value ToInt32(Value value) => Instruction($"func.call @__tsnet_int32({value.Name}) : (f64) -> i32", "i32");
-        Value FromInt32(Value value, bool unsigned) => Instruction($"arith.{(unsigned ? "uitofp" : "sitofp")} {value.Name} : i32 to f64", "f64");
+        Value ToInt32(Value value) => value.Int32Source != null
+            ? new(value.Int32Source, "i32")
+            : Instruction($"func.call @__tsnet_int32({value.Name}) : (f64) -> i32", "i32");
+        Value FromInt32(Value value, bool unsigned) =>
+            Instruction($"arith.{(unsigned ? "uitofp" : "sitofp")} {value.Name} : i32 to f64", "f64") with { Int32Source = value.Name };
+        bool IsTypedByteRead(Node node) => node.kind == NodeKind.Index &&
+            N(node.left) is { kind: NodeKind.Name } array && owner.captures.Uint8ArrayParameters.Contains(array.symbol);
+        Value ReadTypedByte(Node node, bool integer = false)
+        {
+            var array = Expression(node.left);
+            var index = NumericValue(Expression(node.right), node);
+            return integer ? FromInt32(Call("__tsnet_uint8_read_int", "i32", array, index), false)
+                : Unpack(Call("__tsnet_uint8_read", "!tsnet.number", array, index));
+        }
         bool EagerBinary(Node node, int id) => node.kind == NodeKind.Binary && owner.Op(node) is not ("&&" or "||") &&
             !owner.captures.PlainClasses.RecordComparisons.Contains(id);
         Value Expression(int id) => EagerBinary(N(id), id) ? BinaryExpression(id) : ExpressionCore(id);
@@ -2475,7 +2496,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 {
                     pending.Push((node, null)); current = node.left; continue;
                 }
-                var value = ExpressionCore(current);
+                var value = pending.TryPeek(out var parent) &&
+                    owner.Op(parent.Node) is ("&" or "|" or "^" or "<<" or ">>" or ">>>") && IsTypedByteRead(node)
+                    ? ReadTypedByte(node, integer: true) : ExpressionCore(current);
                 while (true)
                 {
                     if (!pending.TryPop(out var frame)) return value;
@@ -2651,6 +2674,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return RuntimeMethodCall(BuiltinReference(n), n.children, n);
                 case NodeKind.Construct:
                 {
+                    if (owner.captures.Uint8ArrayLiterals.TryGetValue(id, out string bytes))
+                        return Call("__tsnet_uint8_literal", MlirCapturePlan.Uint8ArrayStorage, Text(bytes));
                     if (owner.captures.NumericMapConstructions.Contains(id))
                         return Call("__tsnet_typed_map_new", NumericMapStorage);
                     if (owner.captures.NumberPromiseConstructors.Contains(id)) return NewTypedPromise(n);
@@ -2676,6 +2701,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.NumericArrayLiterals.Contains(id)) return NumericArrayLiteral(n);
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
                 case NodeKind.Index:
+                    if (IsTypedByteRead(n)) return ReadTypedByte(n);
                     if (owner.captures.PlainClasses.ListReads.TryGetValue(id, out var elementFields))
                         return ReadTypedClassList(id, n, owner.PlainClassType(elementFields),
                             owner.captures.PlainClasses.NullableListReads.Contains(id));
@@ -2704,7 +2730,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     // the arithmetic path below.
                     if (op is "+" or "-" or "~")
                     {
-                        var value = Expression(n.left);
+                        var value = op == "~" && IsTypedByteRead(N(n.left))
+                            ? ReadTypedByte(N(n.left), integer: true) : Expression(n.left);
                         if (value.Type != "f64")
                         {
                             value = Convert(value, "!tsnet.value", n);

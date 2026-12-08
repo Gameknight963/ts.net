@@ -186,6 +186,7 @@ sealed class AssemblyPlan
             case -17: encoder.GenericTypeParameter(0); break;
             case -18: encoder.UInt32(); break;
             case -19: encoder.GenericTypeParameter(1); break;
+            case -20: encoder.Byte(); break;
             case <= FirstTypeParameter and >= FirstTypeParameter - 16:
                 encoder.GenericTypeParameter(FirstTypeParameter - type); break;
             default: encoder.Type(Handle(type), isValueType: externalValueTypes.Contains(type)); break;

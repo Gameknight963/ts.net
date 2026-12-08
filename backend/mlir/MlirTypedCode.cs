@@ -83,7 +83,7 @@ internal static partial class MlirAssemblyEmitter
             foreach (var part in type.Inputs.Concat(type.Outputs)) CheckType(part, function, source);
             return;
         }
-        if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint32_array" or "numeric_array" or
+        if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "uint32_array" or "numeric_array" or
             "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" or
             "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or
             "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" ||
@@ -94,6 +94,8 @@ internal static partial class MlirAssemblyEmitter
 
     static bool IsTypedExternal(Function function, MlirExternalBinding binding)
     {
+        if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "Convert", Method: "FromHexString" })
+            return Signature(Kind.ByteReadBuffer, Kind.String);
         if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "String", Method: "Concat" })
             return Signature(Kind.String, Kind.String, Kind.String);
         if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "String", Method: "Join" })
@@ -147,6 +149,8 @@ internal static partial class MlirAssemblyEmitter
         return binding.Method switch
         {
             "ToInt32" => Signature(Kind.Int32, Kind.Double),
+            "MlirReadByteNumber" => Signature(Kind.Number, Kind.ByteReadBuffer, Kind.Double),
+            "MlirReadByteOrZero" => Signature(Kind.Int32, Kind.ByteReadBuffer, Kind.Double),
             "RequireFieldReceiver" => Signature(Kind.Void, Kind.Boolean, Kind.String),
             "LoopLimit" => Signature(Kind.Int32, Kind.Double),
             "CanonicalNumber" => Signature(Kind.Double, Kind.Double),
