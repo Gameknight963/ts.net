@@ -225,7 +225,7 @@ internal sealed partial class MlirPlainClasses
                     string storage = get_type(param.type, c).kind switch
                     {
                         TypeKind.Number => "!tsnet.number", TypeKind.Boolean => "!tsnet.optional_boolean",
-                        TypeKind.String => "!tsnet.string", _ => null
+                        TypeKind.String => "!tsnet.optional_string", _ => null
                     };
                     if (param.kind != NodeKind.Variable || param.constant || param.left != 0 || param.right != 0 ||
                         param.third != 0 || storage == null || !parameters.TryAdd(param.symbol, (argumentCount++, storage)))
@@ -248,7 +248,8 @@ internal sealed partial class MlirPlainClasses
                         return;
                     string storage = field.Storage switch
                     {
-                        "f64" => "!tsnet.number", "i1" => "!tsnet.optional_boolean", _ => field.Storage
+                        "f64" => "!tsnet.number", "i1" => "!tsnet.optional_boolean",
+                        "!tsnet.string" => "!tsnet.optional_string", _ => field.Storage
                     };
                     if (storage != parameter.Storage) return;
                     fields[left.name] = field with { Storage = storage };
@@ -383,6 +384,7 @@ internal sealed partial class MlirPlainClasses
                         "i1" => kind == TypeKind.Boolean && scalar_class_literal(write.right, kind, c),
                         "!tsnet.number" => kind == TypeKind.Number,
                         "!tsnet.optional_boolean" => kind == TypeKind.Boolean,
+                        "!tsnet.optional_string" => kind == TypeKind.String || value.kind == NodeKind.Undefined,
                         "!tsnet.string" => kind == TypeKind.String && DefinedStringLiteral(write.right, c),
                         _ => false
                     };

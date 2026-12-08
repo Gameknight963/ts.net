@@ -32,6 +32,7 @@ void registerRegExpMatchViews();
 void registerIntegerResults();
 void registerConstantCaptureArguments();
 void registerRemoveScalarRepacks();
+void registerDropUnusedStringProofs();
 void registerIncrementNumberIndices();
 void registerMoveNumberIndices();
 void registerScalarSpreads();
@@ -68,6 +69,7 @@ tsnet_mlir_session *tsnet_mlir_create(void) {
             registerIntegerResults();
             registerConstantCaptureArguments();
             registerRemoveScalarRepacks();
+            registerDropUnusedStringProofs();
             registerIncrementNumberIndices();
             registerMoveNumberIndices();
             registerScalarSpreads();

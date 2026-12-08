@@ -58,6 +58,7 @@ internal static partial class MlirAssemblyEmitter
             "tsnet.string_constant" or "tsnet.string_equal" or "tsnet.string_compare" or "tsnet.string_length" or
             "tsnet.proven_string" or "tsnet.proven_number" or "tsnet.number_pack" or "tsnet.number_payload" or "tsnet.number_defined" or
             "tsnet.boolean_pack" or "tsnet.boolean_payload" or "tsnet.boolean_defined" or
+            "tsnet.string_pack" or "tsnet.string_payload" or "tsnet.string_defined" or
             "tsnet.clr_record_new" or "tsnet.clr_record_missing" or "tsnet.clr_record_equal" or
             "tsnet.clr_record_read" or "tsnet.clr_record_write" or
             "tsnet.clr_list_new" or "tsnet.clr_list_append" or "tsnet.clr_list_read" or
@@ -86,7 +87,7 @@ internal static partial class MlirAssemblyEmitter
         if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "uint32_array" or "numeric_array" or
             "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" or
             "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or
-            "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" ||
+            "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "string_array" or "optional_string" ||
             type.Kind == "opaque" && Text(type.NamespaceHex) == "poc" && Text(type.DataHex) == "string")
             return;
         throw Disabled(function, source, $"storage type '{type.Kind}'");
@@ -118,6 +119,18 @@ internal static partial class MlirAssemblyEmitter
                 "Join" => Signature(Kind.String, Kind.NumericArray, Kind.String),
                 "CopyWithin" => Signature(Kind.NumericArray, Kind.NumericArray, Kind.Number, Kind.Number, Kind.Number),
                 "CheckPushLength" => Signature(Kind.Double, Kind.Double),
+                _ => false
+            };
+        if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedStringArray" })
+            return binding.Method switch
+            {
+                "Create" => Signature(Kind.StringArray, Kind.Number),
+                "Length" => Signature(Kind.Double, Kind.StringArray),
+                "Read" => Signature(Kind.OptionalString, Kind.StringArray, Kind.Number),
+                "Write" => Signature(Kind.Void, Kind.StringArray, Kind.Number, Kind.OptionalString),
+                "Push" => Signature(Kind.Double, Kind.StringArray, Kind.OptionalString),
+                "Pop" => Signature(Kind.OptionalString, Kind.StringArray),
+                "Join" => Signature(Kind.String, Kind.StringArray, Kind.String),
                 _ => false
             };
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedNumberMap" })

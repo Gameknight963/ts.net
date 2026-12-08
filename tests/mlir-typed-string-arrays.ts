@@ -1,0 +1,79 @@
+export {};
+
+class Item {
+    name: string = "";
+    constructor(name: string) { this.name = name; }
+}
+
+const words: string[] = new Array<string>(3);
+words[0] = "zero";
+words[1] = "";
+function read(index: number): string { return words[index]; }
+console.log(words.length, read(0), read(1), read(2));
+function forward(value: string): string { return value; }
+const stored = words[2];
+function held(): string { return stored; }
+console.log(forward(words[2]), held(), forward(""));
+console.log(words.join("|"));
+
+const missing = new Item(words[2]);
+const found = new Item(words[1]);
+console.log(missing.name, found.name.length);
+try { console.log(missing.name.length); } catch { console.log("missing name"); }
+
+const alias = words;
+function effect(): string {
+    console.log("evaluated");
+    return "next";
+}
+// @ts-expect-error The stored undefined remains distinct from an empty string.
+alias[0] = void effect();
+alias[1.5] = "fraction";
+alias[-1] = "negative";
+const keys: number[] = [];
+alias[keys[0]] = "undefined key";
+console.log(alias[1.5], alias[-1], words[keys[0]], words.join("|"));
+function countCharacters(limit: number): number {
+    let total = 0;
+    for (let i = 0; i < limit; i++) total += (alias[(i - 1) | 0] ?? "").length;
+    return total;
+}
+console.log(countCharacters(3));
+console.log(words.push(effect(), "tail"), words.pop(), alias.length);
+
+const direct: string[] = ["one", "two"];
+console.log(direct.join(), new Array<string>(effect(), "last").join());
+const sparse: string[] = new Array<string>(4294967294);
+try { sparse.push("end", "property", "second property"); }
+catch { console.log(sparse.length, sparse[4294967294], sparse[4294967295], sparse[4294967296]); }
+try { const invalid = new Array<string>(-1); console.log(invalid.length); }
+catch { console.log("invalid length"); }
+
+let changing: Item[] = [];
+let retained: Item[] = [];
+function replaceList(): string {
+    retained = changing;
+    changing = [new Item("replacement")];
+    return "appended";
+}
+function appendWhileReplacing(): number {
+    changing = [];
+    for (let i = 0; i < 2; i++) changing.push(new Item(replaceList()));
+    return retained.length + changing.length;
+}
+console.log(appendWhileReplacing());
+
+function noAppend(): number {
+    const items: Item[] = [];
+    for (let i = 0; i < 0; i++) items.push(new Item(late[i]));
+    return items.length;
+}
+function appendBeforeNames(): number {
+    const items: Item[] = [];
+    for (let i = 0; i < 1; i++) items.push(new Item(late[i]));
+    return items.length;
+}
+console.log(noAppend());
+try { appendBeforeNames(); } catch { console.log("names not initialized"); }
+const late: string[] = ["defined"];
+console.log(appendBeforeNames());

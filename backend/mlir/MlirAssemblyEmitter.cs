@@ -23,7 +23,7 @@ internal static partial class MlirAssemblyEmitter
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ByteReadBuffer, String, Value, Number, OptionalBoolean, OptionalString,
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList,
-        ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, NumericArray, NumericMap, Void }
+        ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, NumericArray, StringArray, NumericMap, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, RecordLayout? Layout = null,
         DelegateSignature? Signature = null)
     {
@@ -33,7 +33,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.Int64 or Kind.Index => -16,
             Kind.ByteReadBuffer => -13,
             Kind.Array => Element switch { Kind.Boolean => -14, Kind.String => -15, Kind.Value => -7, _ => -12 },
-            Kind.String => -4, Kind.Value or Kind.OptionalString => -5, Kind.Number => -10, Kind.OptionalBoolean => -11, _ => -1
+            Kind.String or Kind.OptionalString => -4, Kind.Value => -5, Kind.Number => -10, Kind.OptionalBoolean => -11, _ => -1
         };
     }
     sealed class DelegateSignature(Storage[] parameters, Storage result) : IEquatable<DelegateSignature>
@@ -74,6 +74,7 @@ internal static partial class MlirAssemblyEmitter
         "uint8_array" => new(Kind.ByteReadBuffer),
         "uint32_array" => new(Kind.Uint32Array),
         "numeric_array" => new(Kind.NumericArray),
+        "string_array" => new(Kind.StringArray),
         "numeric_map" => new(Kind.NumericMap),
         "clr_delegate" when !t.Inputs.IsDefault && t.Inputs.Length <= 16 && !t.Outputs.IsDefault && t.Outputs.Length <= 1 =>
             new(Kind.ClrDelegate, Signature: new(t.Inputs.Select(Type).ToArray(),
@@ -107,7 +108,7 @@ internal static partial class MlirAssemblyEmitter
         var element = Type(type.Element);
         if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrDelegate or
             Kind.ClrNumberDelegateList or Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or
-            Kind.ClrNumberArrayPromise or Kind.ByteReadBuffer or Kind.Uint32Array or Kind.NumericArray or Kind.NumericMap))
+            Kind.ClrNumberArrayPromise or Kind.ByteReadBuffer or Kind.Uint32Array or Kind.NumericArray or Kind.StringArray or Kind.NumericMap))
             throw Unsupported("Unsupported memref element type");
         return new(Kind.Array, type.Shape[0], element.Kind, element.Layout, element.Signature);
     }
@@ -154,7 +155,7 @@ internal static partial class MlirAssemblyEmitter
         var clrRecords = new ClrRecordStorage(plan, obj,
             kind => kind == Kind.ClrNumberResolver ? NumberResolver() : new Storage(kind).IlType);
         int numberDelegate = 0, unaryNumberDelegate = 0, numberArrayDelegate = 0, numberDelegateInvoke = 0, unaryNumberDelegateInvoke = 0;
-        int genericPromise = 0, numberPromise = 0, numberArrayPromise = 0, numericArray = 0, numericMap = 0;
+        int genericPromise = 0, numberPromise = 0, numberArrayPromise = 0, numericArray = 0, stringArray = 0, numericMap = 0;
         int PromiseType() => genericPromise != 0 ? genericPromise : genericPromise = plan.Ref("Tsnet.Runtime", "", "TypedPromise`1");
         int NumberPromise() => numberPromise != 0 ? numberPromise : numberPromise = plan.GenericType(PromiseType(), -10);
         int NumericArray() => numericArray != 0 ? numericArray : numericArray = plan.Ref("Tsnet.Runtime", "", "TypedNumberArray");
@@ -214,10 +215,11 @@ internal static partial class MlirAssemblyEmitter
             Kind.ClrRecordList or Kind.ClrNumberDelegateList or Kind.ClrNumberPromiseList => ClrList(storage).Type,
             Kind.Uint32Array => plan.ArrayType(-18),
             Kind.NumericArray => NumericArray(),
+            Kind.StringArray => stringArray != 0 ? stringArray : stringArray = plan.Ref("Tsnet.Runtime", "", "TypedStringArray"),
             Kind.NumericMap => numericMap != 0 ? numericMap : numericMap = plan.Ref("Tsnet.Runtime", "", "TypedNumberMap"),
             Kind.Array when storage.Element == Kind.ByteReadBuffer => plan.ArrayType(-13),
             Kind.Array when storage.Element == Kind.Uint32Array => plan.ArrayType(plan.ArrayType(-18)),
-            Kind.Array when storage.Element == Kind.NumericArray => plan.ArrayType(IlType(new(Kind.NumericArray))),
+            Kind.Array when storage.Element is Kind.NumericArray or Kind.StringArray => plan.ArrayType(IlType(new(storage.Element))),
             Kind.Array when storage.Element == Kind.NumericMap => plan.ArrayType(IlType(new(Kind.NumericMap))),
             Kind.Array when storage.Element is Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberArrayPromise =>
                 plan.ArrayType(IlType(new(storage.Element))),
@@ -287,9 +289,9 @@ internal static partial class MlirAssemblyEmitter
                 "tsnet.boolean_pack" => plan.Method(6, js, "MlirBooleanPack", -11, [-2, -2]),
                 "tsnet.boolean_payload" => plan.Method(6, js, "MlirBooleanPayload", -2, [-11]),
                 "tsnet.boolean_defined" => plan.Method(6, js, "MlirBooleanDefined", -2, [-11]),
-                "tsnet.string_pack" => plan.Method(6, js, "MlirStringPack", -5, [-4, -2]),
-                "tsnet.string_payload" => plan.Method(6, js, "MlirStringPayload", -4, [-5]),
-                "tsnet.string_defined" => plan.Method(6, js, "MlirStringDefined", -2, [-5]),
+                "tsnet.string_pack" => plan.Method(6, js, "MlirPackNullableString", -4, [-4, -2]),
+                "tsnet.string_payload" => plan.Method(6, js, "MlirNullableStringPayload", -4, [-4]),
+                "tsnet.string_defined" => plan.Method(6, js, "MlirNullableStringDefined", -2, [-4]),
                 _ => throw Unsupported("Unknown number ABI operation")
             };
             numberAbi.Add(name, method); return method;
@@ -313,7 +315,7 @@ internal static partial class MlirAssemblyEmitter
         var classStorage = new ClassStorageEmitter(plan, program, jsRuntime, text);
         var objectStorage = new ObjectStorageEmitter(plan, program, jsRuntime);
         var frameSlots = new FrameSlots(plan, jsRuntime, functions, bindings);
-        int indexGetInt32 = 0, indexGetInt32Number = 0, indexSetInt32 = 0;
+        int indexGetInt32 = 0, indexGetInt32Number = 0, indexSetInt32 = 0, stringArrayReadAt = 0;
         int uint32StoreConversion = 0;
         int recordNumberRead = 0, recordNumberProbe = 0, invokeNumber1 = 0, equalsString = 0;
         foreach (var f in functions)
@@ -567,8 +569,13 @@ internal static partial class MlirAssemblyEmitter
                     callee.Output != new Storage(store ? Kind.Void : readNumber ? Kind.Number : Kind.Value) ||
                     callee.Inputs.Length != (store ? 3 : 2) || callee.Inputs[0] != new Storage(Kind.Value) ||
                     callee.Inputs[1] != new Storage(Kind.Number) ||
-                    (store && callee.Inputs[2] != new Storage(Kind.Number)) ||
-                    !definitions.TryGetValue(call.Operands[1], out var pack) || pack.Name != "tsnet.number_pack" ||
+                    (store && callee.Inputs[2] != new Storage(Kind.Number))) return false;
+                return TryPackedSignedIndex(call.Operands[1], out index);
+            }
+            bool TryPackedSignedIndex(int id, out int index)
+            {
+                index = 0;
+                if (!definitions.TryGetValue(id, out var pack) || pack.Name != "tsnet.number_pack" ||
                     pack.Operands.Length != 2 || f.Values[pack.Operands[1]].Type != new Storage(Kind.Boolean) ||
                     !definitions.TryGetValue(pack.Operands[1], out var presence) || presence.Name != "arith.constant" ||
                     presence.Attributes.Length != 1 || Text(presence.Attributes[0].NameHex) != "value" ||
@@ -578,6 +585,20 @@ internal static partial class MlirAssemblyEmitter
                     convert.Operands.Length != 1 || f.Values[convert.Operands[0]].Type != new Storage(Kind.Int32))
                     return false;
                 index = convert.Operands[0];
+                return true;
+            }
+            bool TryEmitStringArrayRead(Function callee, MlirOperation call)
+            {
+                if (callee.Inputs is not [{ Kind: Kind.StringArray }, { Kind: Kind.Number }] ||
+                    callee.Output.Kind != Kind.OptionalString ||
+                    !Binds(callee, new("Tsnet.Runtime", "", "TypedStringArray", "Read")) ||
+                    !TryPackedSignedIndex(call.Operands[1], out int index)) return false;
+                if (stringArrayReadAt == 0)
+                {
+                    int array = IlType(new(Kind.StringArray));
+                    stringArrayReadAt = plan.Method(6, array, "ReadAt", -4, [array, -6]);
+                }
+                Load(call.Operands[0]); Load(index); Ins(0x28, stringArrayReadAt);
                 return true;
             }
             void EnsureFunctionFactory()
@@ -1028,7 +1049,7 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.ClrDelegate => DelegateType(Result().Signature!),
                                 Kind.ByteReadBuffer => plan.ArrayType(-20),
                                 Kind.Uint32Array => plan.ArrayType(-18),
-                                Kind.NumericArray or Kind.NumericMap => IlType(new(Result().Element)),
+                                Kind.NumericArray or Kind.StringArray or Kind.NumericMap => IlType(new(Result().Element)),
                                 Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberArrayPromise => IlType(new(Result().Element)),
                                 Kind.ClrNumberResolver => NumberResolver(),
                                 _ => number
@@ -1073,7 +1094,7 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.Boolean => store ? 0x9c : 0x91,
                                 Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrNumberDelegateList or Kind.ClrDelegate or
                                     Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrNumberArrayPromise or
-                                    Kind.ByteReadBuffer or Kind.Uint32Array or Kind.NumericArray or Kind.NumericMap => store ? 0xa2 : 0x9a,
+                                    Kind.ByteReadBuffer or Kind.Uint32Array or Kind.NumericArray or Kind.StringArray or Kind.NumericMap => store ? 0xa2 : 0x9a,
                                 _ => store ? 0xa1 : 0x99
                             });
                             break;
@@ -1103,6 +1124,7 @@ internal static partial class MlirAssemblyEmitter
                             if (TryEmitKnownEquality(callee, op)) break;
                             if (TryEmitInt32Conversion(callee, op)) break;
                             if (TryEmitUint32Store(callee, op)) break;
+                            if (TryEmitStringArrayRead(callee, op)) break;
                             if (callee.Inputs.Length == 2 && callee.Inputs[0].Kind == Kind.CollectionView &&
                                 callee.Inputs[1].Kind == Kind.Int32 && callee.Output.Kind == Kind.CollectionBlock &&
                                 Binds(callee, CollectionViewBlockBinding))
@@ -1185,7 +1207,7 @@ internal static partial class MlirAssemblyEmitter
                                 if (check) break;
                             }
                             var type = read ? Result() : f.Values[op.Operands[0]].Type;
-                            if (type.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.ClrRecord or Kind.ClrRecordList or Kind.Number or Kind.OptionalBoolean or Kind.ByteReadBuffer or Kind.Uint32Array or Kind.NumericArray or Kind.ClrNumberUnaryDelegate or Kind.ClrDelegate) &&
+                            if (type.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.ClrRecord or Kind.ClrRecordList or Kind.Number or Kind.OptionalBoolean or Kind.OptionalString or Kind.ByteReadBuffer or Kind.Uint32Array or Kind.NumericArray or Kind.StringArray or Kind.ClrNumberUnaryDelegate or Kind.ClrDelegate) &&
                                 type is not { Kind: Kind.Array, Element: Kind.ClrRecord, Length: >= 0 })
                                 throw Unsupported("Unsupported static field type " + type.Kind);
                             if (!staticValues.TryGetValue(name, out var value))

@@ -19,13 +19,8 @@ public sealed class TypedNumberArray
         elements = new NumberArrayStorage((int)Math.Min(length, int.MaxValue)) { Length = length };
     }
 
-    public static TypedNumberArray Create(double? length)
-    {
-        if (length is not double size) return new TypedNumberArray(1);
-        if (!double.IsFinite(size) || size < 0 || size > uint.MaxValue || Math.Truncate(size) != size)
-            throw new InvalidOperationException("Invalid array length");
-        return new TypedNumberArray((uint)size);
-    }
+    public static TypedNumberArray Create(double? length) =>
+        new(length is double size ? JsArray.CheckedLength(size) : 1);
 
     public static double Length(TypedNumberArray array) => array.elements.Length;
 
@@ -210,17 +205,11 @@ public sealed class TypedNumberArray
         return count <= buffer.Length ? buffer : null;
     }
 
-    static bool TryIndex(double key, out uint index)
-    {
-        index = unchecked((uint)key);
-        return index != uint.MaxValue && index == key;
-    }
-
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double? Read(TypedNumberArray array, double? key)
     {
         if (key is not double number) return array.undefinedProperty;
-        if (!TryIndex(number, out uint index)) return array.numericProperties?.GetValueOrDefault(number);
+        if (!JsArray.Index(number, out uint index)) return array.numericProperties?.GetValueOrDefault(number);
         double value = array.elements.Get(index);
         if (BitConverter.DoubleToInt64Bits(value) == NumberArrayMissing.MissingBits && index < array.filledLength)
             return array.filledValue;
@@ -235,7 +224,7 @@ public sealed class TypedNumberArray
             array.undefinedProperty = value;
             return;
         }
-        if (!TryIndex(number, out uint index))
+        if (!JsArray.Index(number, out uint index))
         {
             (array.numericProperties ??= [])[number] = value;
             return;

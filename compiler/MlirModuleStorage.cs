@@ -45,7 +45,7 @@ internal sealed partial class MlirCapturePlan
             {
                 TypeKind.Number => literalConstant ? "f64" : "!tsnet.number",
                 TypeKind.Boolean => literalConstant ? "i1" : "!tsnet.optional_boolean",
-                TypeKind.String => "!tsnet.string",
+                TypeKind.String => literalConstant ? "!tsnet.string" : "!tsnet.optional_string",
                 _ => TypedArrayBindings.GetValueOrDefault(node.symbol)
             };
             if (type != null) StaticBindings.Add(node.symbol, type);

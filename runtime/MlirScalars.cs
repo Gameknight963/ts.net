@@ -29,6 +29,17 @@ public static partial class Js
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static object MlirBoxOptionalString(object value) => value;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static string MlirPackNullableString(string value, bool defined) => defined ? value : null;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static string MlirNullableStringPayload(string value) => value ?? "";
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool MlirNullableStringDefined(string value) => value != null;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static object MlirBoxNullableString(string value) => (object)value ?? Undefined;
+    public static string MlirCheckedNullableString(object value) => value is string text ? text :
+        ReferenceEquals(value, Undefined) ? null : throw new InvalidCastException("Expected string or undefined");
+
     // Keep this an ordinary, potentially throwing call in MLIR. In particular,
     // evaluating an unused .length on undefined must still throw.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

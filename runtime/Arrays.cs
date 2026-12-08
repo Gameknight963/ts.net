@@ -189,6 +189,20 @@ public partial class JsArray : TsObject
             throw new InvalidOperationException("Invalid array length");
         Resize((uint)length);
     }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool Index(double key, out uint index)
+    {
+        index = unchecked((uint)key);
+        return index != uint.MaxValue && index == key;
+    }
+
+    internal static uint CheckedLength(double size)
+    {
+        if (!double.IsFinite(size) || size < 0 || size > uint.MaxValue || Math.Truncate(size) != size)
+            throw new InvalidOperationException("Invalid array length");
+        return (uint)size;
+    }
+
     internal static bool Index(string key, out uint index)
     {
         index = 0;

@@ -28,13 +28,23 @@ internal sealed partial class MlirFrontend
             return values.ToArray();
         }
 
-        Value ConstructPlainClass(Node node, MlirPlainClasses.Construction plan)
+        Value ConstructPlainClass(Node node, MlirPlainClasses.Construction plan, bool classChecked = false)
         {
-            Line($"\"tsnet.static_check\"() {{slot = \"{plan.ClassSymbol}\"}} : () -> ()");
-            var arguments = EvaluateArguments(node.children);
+            if (!classChecked) Line($"\"tsnet.static_check\"() {{slot = \"{plan.ClassSymbol}\"}} : () -> ()");
+            var arguments = new List<Value>();
+            for (int argument = node.children; argument != 0; argument = N(argument).next)
+            {
+                int position = arguments.Count;
+                bool optionalString = N(argument).kind == NodeKind.Undefined &&
+                    plan.Assignments.Any(assignment => assignment.Argument == position &&
+                        plan.Fields.Any(field => field.Name == assignment.Field && field.Storage == "!tsnet.optional_string"));
+                arguments.Add(optionalString ? StringOperand(argument) : Expression(argument));
+            }
             string type = owner.PlainClassType(plan.Fields);
             var instance = Instruction($"\"tsnet.clr_record_new\"() : () -> {type}", type);
-            foreach (var field in plan.Fields) WriteClrField(instance, field, Expression(field.Initializer), node);
+            foreach (var field in plan.Fields)
+                if (field.Nested != null || !plan.Assignments.Any(assignment => assignment.Field == field.Name))
+                    WriteClrField(instance, field, Expression(field.Initializer), node);
             foreach (var assignment in plan.Assignments)
                 WriteClrField(instance, plan.Fields.First(field => field.Name == assignment.Field),
                     arguments[assignment.Argument], node);
@@ -83,6 +93,7 @@ internal sealed partial class MlirFrontend
             {
                 "!tsnet.number" => Pack(Convert(value, "f64", node)),
                 "!tsnet.optional_boolean" => Pack(Convert(value, "i1", node)),
+                "!tsnet.optional_string" => Pack(Convert(value, "!tsnet.string", node)),
                 "!tsnet.string" when value.Defined != null => ProveString(value, Defined(value)),
                 _ => Expect(value, storage, node)
             };
@@ -93,7 +104,7 @@ internal sealed partial class MlirFrontend
         {
             int target = N(node.left).left;
             var receiver = Expression(target);
-            var value = Expression(node.right);
+            var value = field.Storage == "!tsnet.optional_string" ? StringOperand(node.right) : Expression(node.right);
             if (field.Storage is "f64" or "i1" or "!tsnet.string")
             {
                 if (value.Type != field.Storage)

@@ -1,0 +1,80 @@
+using Tsnet.Mlir;
+
+namespace Tsnet.Compiler;
+
+using static CompilerFunctions;
+
+internal sealed partial class MlirFrontend
+{
+    void DeclareStringArrays()
+    {
+        if (!NoDynamic) return;
+        module.AppendLine("""
+          func.func private @__tsnet_new_string_array(!tsnet.number) -> !tsnet.string_array
+          func.func private @__tsnet_string_array_length(!tsnet.string_array) -> f64
+          func.func private @__tsnet_read_string_array(!tsnet.string_array, !tsnet.number) -> !tsnet.optional_string
+          func.func private @__tsnet_write_string_array(!tsnet.string_array, !tsnet.number, !tsnet.optional_string)
+          func.func private @__tsnet_push_string_array(!tsnet.string_array, !tsnet.optional_string) -> f64
+          func.func private @__tsnet_pop_string_array(!tsnet.string_array) -> !tsnet.optional_string
+          func.func private @__tsnet_join_string_array(!tsnet.string_array, !tsnet.string) -> !tsnet.string
+        """);
+    }
+
+    static void BindStringArrays(Dictionary<string, MlirExternalBinding> bindings)
+    {
+        foreach (var (symbol, method) in new (string, string)[]
+        {
+            ("new_string_array", "Create"), ("string_array_length", "Length"), ("read_string_array", "Read"),
+            ("write_string_array", "Write"), ("push_string_array", "Push"), ("pop_string_array", "Pop"),
+            ("join_string_array", "Join")
+        })
+            bindings.Add($"__tsnet_{symbol}", new("Tsnet.Runtime", "", "TypedStringArray", method));
+    }
+
+    sealed partial class Body
+    {
+        bool IsStringArrayConstruction(int id, Node node) => owner.captures.StringArrayConstructions.Contains(id) ||
+            owner.NoDynamic && node.kind is (NodeKind.Construct or NodeKind.Call) &&
+            node.left != 0 && N(node.left) is { kind: NodeKind.BuiltinNamespace } target && owner.Op(target) == "Array" &&
+            MlirCapturePlan.HasStringArrayElements(node, C) && MlirCapturePlan.StringArrayArguments(node.children, C);
+
+        Value StringOperand(int id)
+        {
+            var source = N(id);
+            if (source.kind != NodeKind.Undefined) return Convert(Expression(id), "!tsnet.string", source);
+            if (source.left != 0) Expression(source.left);
+            return Text("") with { Defined = Boolean(false).Name };
+        }
+
+        Value NewStringArray(Value length) => Call("__tsnet_new_string_array", StringArrayStorage, Pack(length));
+
+        Value StringArrayLiteral(Node node)
+        {
+            int length = 0;
+            for (int item = node.children; item != 0; item = N(item).next) length++;
+            var array = NewStringArray(Constant(length));
+            int index = 0;
+            for (int item = node.children; item != 0; item = N(item).next, index++)
+            {
+                if (N(item) is { kind: NodeKind.Undefined, constant: true }) continue;
+                Effect("__tsnet_write_string_array", array, Pack(Constant(index)), Pack(StringOperand(item)));
+            }
+            return array;
+        }
+
+        Value StringArrayConstructor(Node node)
+        {
+            if (node.children == 0) return NewStringArray(Constant(0));
+            var first = N(node.children);
+            if (first.next == 0 && first.type != 0 && get_type(first.type, C).kind == TypeKind.Number)
+                return NewStringArray(Convert(Expression(node.children), "f64", first));
+
+            var values = new List<Value>();
+            for (int item = node.children; item != 0; item = N(item).next) values.Add(Pack(StringOperand(item)));
+            var array = NewStringArray(Constant(values.Count));
+            for (int index = 0; index < values.Count; index++)
+                Effect("__tsnet_write_string_array", array, Pack(Constant(index)), values[index]);
+            return array;
+        }
+    }
+}

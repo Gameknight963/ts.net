@@ -162,6 +162,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_pop_numeric_array({NumericArrayStorage}) -> !tsnet.number");
         module.AppendLine($"  func.func private @__tsnet_join_numeric_array({NumericArrayStorage}, !tsnet.string) -> !tsnet.string");
         module.AppendLine($"  func.func private @__tsnet_copy_within_numeric_array({NumericArrayStorage}, !tsnet.number, !tsnet.number, !tsnet.number) -> {NumericArrayStorage}");
+        DeclareStringArrays();
         module.AppendLine("  func.func private @__tsnet_check_numeric_array_length(f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_debugger()");
         module.AppendLine("  func.func private @__tsnet_box_number(%value: f64) -> !tsnet.value");
@@ -478,9 +479,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         "f64" or "!tsnet.number" => "number", "i1" or "!tsnet.optional_boolean" => "boolean",
         "!tsnet.string" or "!tsnet.optional_string" => "string", _ => throw new InvalidOperationException("Not a scalar representation")
     };
-    bool ReturnsClrString(Node function) => NoDynamic && function.kind == NodeKind.Function && StorageType(function) == "!tsnet.string";
-    string AbiType(Node node) => ReturnsClrString(node) ? "!tsnet.string" : Abi(StorageType(node));
-    string ParameterType(Node node) => StorageType(node) == "!tsnet.string" && !node.constant && node.left == 0 ? "!tsnet.string" : AbiType(node);
+    string AbiType(Node node) => Abi(StorageType(node));
+    string ParameterType(Node node) => AbiType(node);
     int ReceiverSymbol(Node function) => function.fourth == 0 ? 0 : get_node(function.fourth, compiler).symbol;
     bool UsesArguments(Node function) => function.fourth != 0 && Text(get_node(function.fourth, compiler).name) == "arguments receiver";
     bool ReceiverParameter(Node function, Node parameter) => ReceiverSymbol(function) != 0 && parameter.symbol == ReceiverSymbol(function);
@@ -562,7 +562,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_box_number"] = new("Tsnet.Runtime", "", "Js", "MlirBoxNumber"),
             ["__tsnet_box_nullable"] = new("Tsnet.Runtime", "", "Js", "BoxNumber"),
             ["__tsnet_box_optional_boolean"] = new("Tsnet.Runtime", "", "Js", "BoxBoolean"),
-            ["__tsnet_box_optional_string"] = new("Tsnet.Runtime", "", "Js", "MlirBoxOptionalString"),
+            ["__tsnet_box_optional_string"] = new("Tsnet.Runtime", "", "Js", "MlirBoxNullableString"),
             ["__tsnet_require_string"] = new("Tsnet.Runtime", "", "Js", "MlirRequireString"),
             ["__tsnet_string_dispatch_length"] = new("Tsnet.Runtime", "", "Js", "MlirStringDispatchLength"),
             ["__tsnet_array"] = new("Tsnet.Runtime", "", "Js", "MlirArray"),
@@ -728,7 +728,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_index_set_number_key"] = new("Tsnet.Runtime", "", "Js", "IndexSetNumberKeyValue"),
             ["__tsnet_checked_number"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedNumber"),
             ["__tsnet_checked_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedBoolean"),
-            ["__tsnet_checked_string"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedString"),
+            ["__tsnet_checked_string"] = new("Tsnet.Runtime", "", "Js", "MlirCheckedNullableString"),
             ["__tsnet_assert_string"] = new("Tsnet.Runtime", "", "Js", "MlirAssertString"),
             ["__tsnet_call_arguments"] = new("Tsnet.Runtime", "", "Js", "CallMethodArguments"),
             ["__tsnet_call0"] = new("Tsnet.Runtime", "", "Js", "CallMethod0"),
@@ -806,6 +806,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_boolean_text"] = new("Tsnet.Runtime", "", "Js", "MlirBooleanText")
         };
         BindNumericMaps(bindings);
+        BindStringArrays(bindings);
         BindTypedStringMethods(bindings);
         bindings.Add("__tsnet_join_numeric_array", new("Tsnet.Runtime", "", "TypedNumberArray", "Join"));
         bindings.Add("__tsnet_uint8_literal", new("System.Runtime", "System", "Convert", "FromHexString"));
@@ -819,7 +820,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             string lowered = new MlirFrontend(compiler, generalStrings: general, noDynamic: typed).Lower();
             if (reason != null)
                 lowered = "// General string storage fallback: " + reason.Replace('\r', ' ').Replace('\n', ' ') + "\n" + lowered;
-            return (lowered, session.CompileAssembly(lowered, assemblyName, bindings, pipeline: pipeline,
+            string candidatePipeline = typed && pipeline == MlirSession.DefaultPipeline
+                ? pipeline[..^1] + ",tsnet-drop-unused-string-proofs)" : pipeline;
+            return (lowered, session.CompileAssembly(lowered, assemblyName, bindings, pipeline: candidatePipeline,
                 entryFunction: "__tsnet_body", useRuntimeEntry: !typed, noDynamic: typed));
         }
 
@@ -1486,7 +1489,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             var target = N(node.left); var reference = PropertyReference(target);
             string op = owner.Op(node);
             Value value;
-            if (node.kind == NodeKind.Assign && op == "=") value = Expression(node.right);
+            if (node.kind == NodeKind.Assign && op == "=")
+                value = reference.Receiver.Type == StringArrayStorage ? StringOperand(node.right) : Expression(node.right);
             else
             {
                 var old = PropertyRead(reference, target);
@@ -1780,12 +1784,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 var value = Call(p.third != 0 ? "__tsnet_function_rest" : "__tsnet_function_argument", "!tsnet.value", new("%arguments", "!tsnet.value"), Integer(index++));
                 string type = owner.ParameterType(p);
-                if (type == "!tsnet.string")
-                {
-                    value = Unpack(Call("__tsnet_checked_string", "!tsnet.optional_string", value));
-                    value = ProveString(value, Defined(value));
-                }
-                else if (type != "!tsnet.value") value = Call("__tsnet_checked_" + ScalarTag(type), type, value);
+                if (type != "!tsnet.value") value = Call("__tsnet_checked_" + ScalarTag(type), type, value);
                 args.Add(value);
             }
             string resultType = owner.AbiType(fn);
@@ -2059,7 +2058,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 // Inlining can then expose those separate values to stock
                 // constant propagation, including functions with many returns.
                 var returned = new Value("%v" + nextValue++, owner.StorageType(fn));
-                if (Paired(returned.Type) && !owner.ReturnsClrString(fn))
+                if (Paired(returned.Type))
                     returned = returned with { Defined = "%v" + nextValue++ };
                 owner.module.Append("  ^").Append(returnLabel).Append('(').Append(returned.Name).Append(": ").Append(returned.Type);
                 if (returned.Defined != null) owner.module.Append(", ").Append(returned.Defined).Append(": i1");
@@ -2186,9 +2185,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 protectedScope.Returns = true;
                 YieldCompletion(Integer(1), Convert(value, "!tsnet.value", fn)); return;
             }
-            bool clrString = owner.ReturnsClrString(fn);
-            if (clrString && value.Defined != null) value = ProveString(value, Defined(value));
-            string arguments = Paired(value.Type) && !clrString
+            string arguments = Paired(value.Type)
                 ? $"{value.Name}, {Defined(value).Name} : {value.Type}, i1"
                 : $"{value.Name} : {value.Type}";
             Line($"cf.br ^{returnLabel}({arguments})"); terminated = true;
@@ -2565,6 +2562,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value ExpressionCore(int id)
         {
+            if (classAppendReferences != null && classAppendReferences.TryGetValue(id, out var appendReference)) return appendReference;
             if (classArrayProjections.TryGetValue(id, out var projected)) return projected;
             if (packedReads.TryGetValue(id, out var read))
                 return read.Column.Type == read.Element ? read.Column :
@@ -2695,8 +2693,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return Call("__tsnet_typed_map_new", NumericMapStorage);
                     if (owner.captures.NumberPromiseConstructors.Contains(id)) return NewTypedPromise(n);
                     if (owner.captures.PlainClasses.Constructions.TryGetValue(id, out var constructionPlan))
-                        return ConstructPlainClass(n, constructionPlan);
+                        return ConstructPlainClass(n, constructionPlan, id == checkedClassConstruction);
                     if (owner.captures.NumericArrayConstructions.Contains(id)) return NumericArrayConstructor(n);
+                    if (IsStringArrayConstruction(id, n)) return StringArrayConstructor(n);
                     if (owner.captures.Uint32Constructions.TryGetValue(id, out int length))
                         return Call("__tsnet_new_uint32_array", Uint32ArrayStorage, Integer(length));
                     var target = Convert(Expression(n.left), "!tsnet.value", n);
@@ -2714,6 +2713,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             ? CreateFixedRecordArray(n, owner.PlainClassType(listFields), count)
                             : CreateClrList(id, n, owner.PlainClassType(listFields, list: true));
                     if (owner.captures.NumericArrayLiterals.Contains(id)) return NumericArrayLiteral(n);
+                    if (owner.captures.StringArrayLiterals.Contains(id)) return StringArrayLiteral(n);
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
                 case NodeKind.Index:
                     if (IsTypedByteRead(n)) return ReadTypedByte(n);
@@ -2841,7 +2841,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return PushClrList(n);
                     if (owner.captures.ClosureListCalls.Contains(id)) return CallTypedClosure(N(n.left));
                     if (owner.captures.NumericArrayConstructions.Contains(id)) return NumericArrayConstructor(n);
-                    if (TryNumericArrayMethodCall(n, out var arrayResult)) return arrayResult;
+                    if (IsStringArrayConstruction(id, n)) return StringArrayConstructor(n);
+                    if (TryTypedArrayMethodCall(n, out var arrayResult)) return arrayResult;
                     if (TryTypedStringMethod(n, out var stringResult)) return stringResult;
                     int fillReceiver = owner.NoDynamic ? MlirCapturePlan.FillReceiver(n, C) : 0;
                     if (fillReceiver != 0 && IsNumericArrayExpression(fillReceiver))
@@ -3087,7 +3088,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value DirectArgument(Value argument, Node parameter, Node call)
         {
             argument = Convert(argument, owner.StorageType(parameter), call);
-            if (owner.ParameterType(parameter) == "!tsnet.string") return ProveString(argument, Defined(argument));
             return Paired(argument.Type) ? Pack(argument) : argument;
         }
         void Statement(int id)
@@ -3258,8 +3258,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         owner.integerLoops.TryGetValue(id, out var induction)) {
                         var limit = N(induction.Limit);
                         if (limit.kind == NodeKind.Number) {
-                            var bound = Integer((int)number(get_token(limit.token, C).text, C));
-                            EmitIntegerLoop(n, induction.Symbol, bound, check, body, increment, done, before);
+                            int count = (int)number(get_token(limit.token, C).text, C);
+                            var bound = Integer(count);
+                            PrepareClassAppendLoop(n, induction.Symbol, count);
+                            try { EmitIntegerLoop(n, induction.Symbol, bound, check, body, increment, done, before); }
+                            finally { classAppendReferences = null; checkedClassConstruction = 0; }
                             emitted = true;
                         } else if (initialized.Contains(limit.symbol)) {
                             EmitGuardedIntegerLoop(id, n, induction.Symbol, induction.Limit, done, increment, before);

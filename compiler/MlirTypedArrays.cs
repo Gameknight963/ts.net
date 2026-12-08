@@ -6,10 +6,33 @@ internal sealed partial class MlirCapturePlan
 {
     internal const string Uint32ArrayStorage = "!tsnet.uint32_array";
     internal const string NumericArrayStorage = "!tsnet.numeric_array";
+    internal const string StringArrayStorage = "!tsnet.string_array";
     internal readonly Dictionary<int, string> TypedArrayBindings = [];
     internal readonly Dictionary<int, int> Uint32Constructions = [];
     internal readonly HashSet<int> NumericArrayConstructions = [];
     internal readonly HashSet<int> NumericArrayLiterals = [];
+    internal readonly HashSet<int> StringArrayConstructions = [];
+    internal readonly HashSet<int> StringArrayLiterals = [];
+
+    internal static bool HasStringArrayElements(Node node, Compiler c)
+    {
+        if (node.type == 0) return false;
+        var type = get_type(node.type, c);
+        return type.kind == TypeKind.Array && type.element != 0 && get_type(type.element, c).kind == TypeKind.String;
+    }
+
+    internal static bool StringArrayArguments(int argument, Compiler c)
+    {
+        if (argument != 0 && get_node(argument, c) is { next: 0, type: not 0 } first &&
+            first.kind != NodeKind.Spread && get_type(first.type, c).kind == TypeKind.Number) return true;
+        for (; argument != 0; argument = get_node(argument, c).next)
+        {
+            var value = get_node(argument, c);
+            if (value.kind == NodeKind.Spread || value.kind != NodeKind.Undefined &&
+                (value.type == 0 || get_type(value.type, c).kind != TypeKind.String)) return false;
+        }
+        return true;
+    }
 
     internal static int FillReceiver(Node call, Compiler compiler)
     {
@@ -71,32 +94,36 @@ internal sealed partial class MlirCapturePlan
                 continue;
             }
             var type = get_type(declaration.type, compiler);
-            bool numeric = type.kind == TypeKind.Array && type.element != 0 &&
-                get_type(type.element, compiler).kind == TypeKind.Number;
-            if (numeric && initializer.kind == NodeKind.Array)
+            TypeKind element = type.kind == TypeKind.Array && type.element != 0
+                ? get_type(type.element, compiler).kind : TypeKind.Any;
+            bool numeric = element == TypeKind.Number;
+            bool strings = !numericMethod && element == TypeKind.String;
+            string storage = numeric ? NumericArrayStorage : StringArrayStorage;
+            if ((numeric || strings) && initializer.kind == NodeKind.Array)
             {
                 bool spread = false;
                 for (int item = initializer.children; item != 0; item = get_node(item, compiler).next)
                     if (get_node(item, compiler).kind == NodeKind.Spread) { spread = true; break; }
                 if (spread) continue;
-                NumericArrayLiterals.Add(expression);
-                Record(declaration.symbol, NumericArrayStorage);
+                (numeric ? NumericArrayLiterals : StringArrayLiterals).Add(expression);
+                Record(declaration.symbol, storage);
                 continue;
             }
-            if (numeric && initializer.kind is (NodeKind.Construct or NodeKind.Call) && initializer.left != 0)
+            if ((numeric || strings) && initializer.kind is (NodeKind.Construct or NodeKind.Call) && initializer.left != 0)
             {
                 var target = get_node(initializer.left, compiler);
                 if (target.kind == NodeKind.BuiltinNamespace &&
                     is_text(get_token(target.token, compiler).text, "Array", compiler))
                 {
-                    if (initializer.children != 0)
+                    if (numeric && initializer.children != 0)
                     {
                         var size = get_node(initializer.children, compiler);
                         if (size.kind == NodeKind.Spread || size.next != 0 || size.kind != NodeKind.Undefined &&
                             get_type(size.type, compiler).kind != TypeKind.Number) continue;
                     }
-                    NumericArrayConstructions.Add(expression);
-                    Record(declaration.symbol, NumericArrayStorage);
+                    if (strings && !StringArrayArguments(initializer.children, compiler)) continue;
+                    (numeric ? NumericArrayConstructions : StringArrayConstructions).Add(expression);
+                    Record(declaration.symbol, storage);
                     continue;
                 }
             }
@@ -131,7 +158,8 @@ internal sealed partial class MlirFrontend
 {
     const string Uint32ArrayStorage = MlirCapturePlan.Uint32ArrayStorage;
     const string NumericArrayStorage = MlirCapturePlan.NumericArrayStorage;
-    static bool IsTypedArray(string storage) => storage is Uint32ArrayStorage or NumericArrayStorage;
+    const string StringArrayStorage = MlirCapturePlan.StringArrayStorage;
+    static bool IsTypedArray(string storage) => storage is Uint32ArrayStorage or NumericArrayStorage or StringArrayStorage;
 
     sealed partial class Body
     {
@@ -165,7 +193,14 @@ internal sealed partial class MlirFrontend
         {
             if (node.kind == NodeKind.Index)
             {
-                var key = Expression(node.right);
+                var source = N(node.right);
+                Value key;
+                if (array.Type == StringArrayStorage && source.kind == NodeKind.Undefined)
+                {
+                    if (source.left != 0) Expression(source.left);
+                    key = Constant(0) with { Defined = Boolean(false).Name };
+                }
+                else key = Expression(node.right);
                 if (key.Type != "f64" && !key.Missing)
                     throw RejectTyped(node, "This array requires a numeric index");
                 return new(array, Convert(key, "f64", node), true);
@@ -177,6 +212,10 @@ internal sealed partial class MlirFrontend
 
         Value TypedArrayRead(Reference reference, Node node)
         {
+            if (reference.Receiver.Type == StringArrayStorage)
+                return reference.Numeric
+                    ? Unpack(Call("__tsnet_read_string_array", "!tsnet.optional_string", reference.Receiver, Pack(reference.Key)))
+                    : Call("__tsnet_string_array_length", "f64", reference.Receiver);
             if (reference.Receiver.Type == NumericArrayStorage)
                 return reference.Numeric
                     ? Unpack(Call("__tsnet_read_numeric_array", "!tsnet.number", reference.Receiver, Pack(reference.Key)))
@@ -189,6 +228,11 @@ internal sealed partial class MlirFrontend
         void TypedArrayWrite(Reference reference, Value value, Node node)
         {
             if (!reference.Numeric) throw RejectTyped(node, "Array length assignment requires the compatibility path");
+            if (reference.Receiver.Type == StringArrayStorage)
+            {
+                Effect("__tsnet_write_string_array", reference.Receiver, Pack(reference.Key), Pack(Convert(value, "!tsnet.string", node)));
+                return;
+            }
             var scalar = Convert(value, "f64", node);
             if (reference.Receiver.Type == NumericArrayStorage)
             {
@@ -211,16 +255,23 @@ internal sealed partial class MlirFrontend
                 node.kind == NodeKind.Name && owner.captures.TypedArrayBindings.GetValueOrDefault(node.symbol) == NumericArrayStorage;
         }
 
-        bool TryNumericArrayMethodCall(Node call, out Value result)
+        bool TryTypedArrayMethodCall(Node call, out Value result)
         {
             result = default;
             var target = N(call.left);
             if (target.kind != NodeKind.Property || target.left == 0 || target.right != 0 || target.third != 0 ||
-                target.fourth != 0 || !IsNumericArrayExpression(target.left)) return false;
+                target.fourth != 0) return false;
+            var sourceArray = N(target.left);
+            bool strings = IsStringArrayConstruction(target.left, sourceArray) ||
+                owner.captures.StringArrayLiterals.Contains(target.left) || sourceArray.kind == NodeKind.Name &&
+                owner.captures.TypedArrayBindings.GetValueOrDefault(sourceArray.symbol) == StringArrayStorage;
+            if (!strings && !IsNumericArrayExpression(target.left)) return false;
             string method = owner.Text(target.name);
             if (method is not ("push" or "pop" or "copyWithin" or "join")) return false;
+            if (strings && method == "copyWithin") return false;
 
             var array = Expression(target.left);
+            string family = strings ? "string" : "numeric";
             if (method == "join")
             {
                 var separator = Text(",");
@@ -229,7 +280,11 @@ internal sealed partial class MlirFrontend
                     var source = N(argument);
                     if (source.kind == NodeKind.Spread)
                         throw RejectTyped(source, "Spread array arguments require the compatibility path");
-                    if (source.kind == NodeKind.Undefined) continue;
+                    if (source.kind == NodeKind.Undefined)
+                    {
+                        if (source.left != 0) Expression(source.left);
+                        continue;
+                    }
                     var value = Expression(argument);
                     if (argument != call.children || value.Missing) continue;
                     if (value.Type != "!tsnet.string")
@@ -237,7 +292,7 @@ internal sealed partial class MlirFrontend
                     separator = value.Defined == null ? value :
                         Instruction($"arith.select {value.Defined}, {value.Name}, {separator.Name} : !tsnet.string", "!tsnet.string");
                 }
-                result = Call("__tsnet_join_numeric_array", "!tsnet.string", array, separator);
+                result = Call($"__tsnet_join_{family}_array", "!tsnet.string", array, separator);
                 return true;
             }
             var values = new List<Value>();
@@ -245,13 +300,13 @@ internal sealed partial class MlirFrontend
             {
                 var node = N(argument);
                 if (node.kind == NodeKind.Spread) throw RejectTyped(node, "Spread array arguments require the compatibility path");
-                var value = Expression(argument);
+                var value = strings && method == "push" ? StringOperand(argument) : Expression(argument);
                 if (method == "push" || method == "copyWithin" && values.Count < 3)
-                    values.Add(Pack(Convert(value, "f64", node)));
+                    values.Add(Pack(Convert(value, strings ? "!tsnet.string" : "f64", node)));
             }
 
             if (method == "pop")
-                result = Unpack(Call("__tsnet_pop_numeric_array", "!tsnet.number", array));
+                result = Unpack(Call($"__tsnet_pop_{family}_array", strings ? "!tsnet.optional_string" : "!tsnet.number", array));
             else if (method == "copyWithin")
             {
                 if (values.Count < 3)
@@ -262,15 +317,15 @@ internal sealed partial class MlirFrontend
                 result = Call("__tsnet_copy_within_numeric_array", NumericArrayStorage, array, values[0], values[1], values[2]);
             }
             else if (values.Count == 1)
-                result = Call("__tsnet_push_numeric_array", "f64", array, values[0]);
+                result = Call($"__tsnet_push_{family}_array", "f64", array, values[0]);
             else
             {
-                var length = Call("__tsnet_numeric_array_length", "f64", array);
+                var length = Call($"__tsnet_{family}_array_length", "f64", array);
                 for (int i = 0; i < values.Count; i++)
                 {
                     var offset = Constant(i);
                     var index = Instruction($"arith.addf {length.Name}, {offset.Name} : f64", "f64");
-                    Effect("__tsnet_write_numeric_array", array, Pack(index), values[i]);
+                    Effect($"__tsnet_write_{family}_array", array, Pack(index), values[i]);
                 }
                 if (values.Count != 0)
                 {
