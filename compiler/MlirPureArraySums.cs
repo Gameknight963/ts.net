@@ -18,7 +18,7 @@ internal sealed partial class MlirFrontend
             if (length.kind != NodeKind.Property || length.left == 0 || length.right != 0 || length.third != 0 || length.fourth != 0 ||
                 length.children != 0 || !is_text(length.name, text_length, C)) return false;
             var source = N(length.left);
-            if (owner.captures.PlainClasses.Lists.ContainsKey(source.symbol) || owner.captures.ClosureLists.Contains(source.symbol)) return false;
+            if (owner.captures.PlainClasses.Lists.ContainsKey(source.symbol)) return false;
             if (source.kind != NodeKind.Name || get_type(source.type, C).kind != TypeKind.Array ||
                 !owner.captures.Bindings.TryGetValue(source.symbol, out var arrayBinding) || !arrayBinding.Storage.constant) return false;
 

@@ -7,10 +7,6 @@ internal sealed partial class MlirCapturePlan
     internal sealed record TypedClosure(int Expression, int CaptureRead, int Parameter = 0, bool NullableCapture = false,
         bool DirectCalls = false, Dictionary<int, int> ByteCaptureConstants = null);
     internal readonly Dictionary<int, TypedClosure> TypedClosures = [];
-    internal readonly HashSet<int> ClosureLists = [];
-    internal readonly HashSet<int> ClosureListLiterals = [];
-    internal readonly HashSet<int> ClosureListLengths = [];
-    internal readonly HashSet<int> ClosureListPushes = [];
     internal readonly HashSet<int> ClosureListCalls = [];
     internal readonly HashSet<int> StoredClosureLists = [];
     internal readonly Dictionary<int, int> StoredClosureResults = [];
@@ -77,8 +73,6 @@ internal sealed partial class MlirCapturePlan
             if (declarations[symbol].Count() != 1 || TypedArrayBindings.ContainsKey(symbol)) continue;
             var selected = new Dictionary<int, TypedClosure>();
             if (!CollectItems(N(literal).children, selected)) continue;
-            var lengths = new List<int>();
-            var pushes = new List<int>();
             var calls = new List<int>();
             bool SupportedUse(int reference)
             {
@@ -97,33 +91,23 @@ internal sealed partial class MlirCapturePlan
                     return true;
                 }
                 if (member.kind != NodeKind.Property || member.right != 0) return false;
-                if (is_text(member.name, "push", c) && directCall && CollectItems(call.children, selected))
-                {
-                    pushes.Add(callId);
-                    return true;
-                }
-                if (!is_text(member.name, "length", c) || directCall || !MlirPlainClasses.ReadOnlyUse(memberId, c, Parents))
-                    return false;
-                lengths.Add(memberId);
-                return true;
+                if (is_text(member.name, "push", c))
+                    return directCall && CollectItems(call.children, selected);
+                return is_text(member.name, "length", c) && !directCall && MlirPlainClasses.ReadOnlyUse(memberId, c, Parents);
             }
             if (!names[symbol].All(SupportedUse) || selected.Count == 0) continue;
+            // Every function is used only through an indexed call, and its
+            // result depends only on literals or a fixed snapshot.
             ClosureListCalls.UnionWith(calls);
+            StoredClosureLists.Add(symbol);
+            TypedArrayBindings.Add(symbol, NumericArrayStorage);
+            NumericArrayLiterals.Add(literal);
+            foreach (var (function, closure) in selected) StoredClosureResults.Add(function, closure.Expression);
             if (binding.Scope == 0)
             {
-                StoredClosureLists.Add(symbol);
                 StaticBindings.Add(symbol, NumericArrayStorage);
-                TypedArrayBindings.Add(symbol, NumericArrayStorage);
                 Captured.Remove(symbol);
-                NumericArrayLiterals.Add(literal);
-                foreach (var (function, closure) in selected) StoredClosureResults.Add(function, closure.Expression);
-                continue;
             }
-            ClosureLists.Add(symbol);
-            ClosureListLiterals.Add(literal);
-            ClosureListLengths.UnionWith(lengths);
-            ClosureListPushes.UnionWith(pushes);
-            foreach (var (function, closure) in selected) TypedClosures.Add(function, closure);
         }
     }
 }

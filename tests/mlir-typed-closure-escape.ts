@@ -14,3 +14,10 @@ function run(): number {
 }
 
 console.log(run());
+
+function compareCallbacks(): boolean {
+    const callbacks: (() => number)[] = [];
+    for (let i = 0; i < 2; i++) callbacks.push(() => i * 0);
+    return callbacks[0] === callbacks[0] && callbacks[0] !== callbacks[1];
+}
+console.log(compareCallbacks());

@@ -28,7 +28,19 @@ function run(): number {
     } catch {
         console.log("outside the array");
     }
+    console.log(callbacks.push(() => -0, () => 0 / 0));
+    console.log(1 / callbacks[8]());
+    console.log(callbacks[9]());
     return callbacks.length;
 }
 
 console.log(run());
+
+function sumEmpty(): number {
+    const callbacks: (() => number)[] = [];
+    for (let i = 0; i < 0; i++) callbacks.push(() => i);
+    let sum = -0;
+    for (let i = 0; i < callbacks.length; i++) sum += callbacks[i]();
+    return sum;
+}
+console.log(1 / sumEmpty());

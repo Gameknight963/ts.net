@@ -449,7 +449,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.ReturnedClosureBindings.TryGetValue(node.symbol, out int closure) ||
             node.kind == NodeKind.Function && captures.ReturnedClosureFactories.TryGetValue(node.symbol, out closure))
             return captures.ReturnedClosureType(closure);
-        if (captures.ClosureLists.Contains(node.symbol)) return NumberDelegateListType;
         if (captures.NumberPromiseBindings.Contains(node.symbol)) return NumberPromiseType;
         if (node.kind == NodeKind.Function && captures.NumberPromiseReturns.Contains(node.symbol)) return NumberPromiseType;
         if (captures.NumberArrayPromiseBindings.Contains(node.symbol)) return NumberArrayPromiseType;
@@ -2706,7 +2705,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Array:
                     if (owner.captures.NumberPromiseListLiterals.Contains(id)) return CreateClrList(id, n, NumberPromiseListType);
-                    if (owner.captures.ClosureListLiterals.Contains(id)) return CreateClrList(id, n, NumberDelegateListType);
                     if (owner.captures.PlainClasses.ListLiterals.TryGetValue(id, out var listFields))
                         return owner.captures.PlainClasses.FixedRecordArrays.TryGetValue(id, out int count)
                             ? CreateFixedRecordArray(n, owner.PlainClassType(listFields), count)
@@ -2837,10 +2835,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.NumberPromiseDiscardedThens.Contains(id)) return DiscardTypedPromiseThen(n);
                     if (owner.captures.NumberPromiseThens.Contains(id) || owner.captures.NumberArrayPromiseThens.Contains(id))
                         return ThenTypedPromise(n);
-                    if (owner.captures.PlainClasses.ListPushes.Contains(id) || owner.captures.ClosureListPushes.Contains(id) ||
+                    if (owner.captures.PlainClasses.ListPushes.Contains(id) ||
                         owner.captures.NumberPromiseListPushes.Contains(id))
                         return PushClrList(n);
-                    if (owner.captures.ClosureListCalls.Contains(id)) return CallTypedClosure(N(n.left));
+                    if (owner.captures.ClosureListCalls.Contains(id)) return CallStoredClosure(N(n.left));
                     if (owner.captures.NumericArrayConstructions.Contains(id)) return NumericArrayConstructor(n);
                     if (IsStringArrayConstruction(id, n)) return StringArrayConstructor(n);
                     if (TryTypedArrayMethodCall(n, out var arrayResult)) return arrayResult;
@@ -3018,8 +3016,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return Call(TypedCollectionPrefix(collection.Type) + "size", "f64", collection);
                     }
                     if (owner.captures.PlainClasses.ListLengths.Contains(id)) return RecordCollectionLength(n);
-                    if (owner.captures.ClosureListLengths.Contains(id) ||
-                        owner.captures.NumberPromiseListLengths.Contains(id))
+                    if (owner.captures.NumberPromiseListLengths.Contains(id))
                         return ClrListCount(Expression(n.left));
                     if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var field))
                     {

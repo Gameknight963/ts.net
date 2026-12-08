@@ -29,8 +29,7 @@ internal sealed partial class MlirFrontend
 
         void Plan(int literal, int loopId, int symbol)
         {
-            if (!(captures.PlainClasses.ListLiterals.ContainsKey(literal) ||
-                captures.ClosureListLiterals.Contains(literal) || captures.NumberPromiseListLiterals.Contains(literal)) ||
+            if (!(captures.PlainClasses.ListLiterals.ContainsKey(literal) || captures.NumberPromiseListLiterals.Contains(literal)) ||
                 N(literal).children != 0 ||
                 !(integerLoops.ContainsKey(loopId) || captures.SnapshotLoopCounters.ContainsKey(loopId)))
                 return;
@@ -50,8 +49,7 @@ internal sealed partial class MlirFrontend
             var statement = body.kind == NodeKind.Block ? N(body.children) : body;
             int callId = statement.left;
             if (statement.kind != NodeKind.Expression || statement.next != 0 ||
-                !(captures.PlainClasses.ListPushes.Contains(callId) || captures.ClosureListPushes.Contains(callId) ||
-                  captures.NumberPromiseListPushes.Contains(callId))) return;
+                !(captures.PlainClasses.ListPushes.Contains(callId) || captures.NumberPromiseListPushes.Contains(callId))) return;
             var call = N(callId);
             var receiver = N(N(call.left).left);
             if (receiver.kind != NodeKind.Name || receiver.symbol != symbol) return;
