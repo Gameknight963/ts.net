@@ -30,12 +30,14 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field> Writes = [];
     internal readonly Dictionary<int, int> Calls = [];
 
-    internal static bool ReadOnlyUse(int id, Compiler c, Vector<int> parents)
+    internal static bool ReadOnlyUse(int id, Compiler c, Vector<int> parents, bool stopAtOuterProperty = false)
     {
         for (int child = id, outer = parents.at(child); outer != 0; child = outer, outer = parents.at(child))
         {
             var node = get_node(outer, c);
             if (node.kind == NodeKind.Function) break;
+            // A receiver or key is evaluated even when the outer access is a write.
+            if (stopAtOuterProperty && node.kind is NodeKind.Property or NodeKind.Index) break;
             if (node.kind == NodeKind.Destructure || node.left == child &&
                 (node.kind is NodeKind.Assign or NodeKind.Update or NodeKind.ForIn or NodeKind.ForOf ||
                  node.kind == NodeKind.Unary && is_text(get_token(node.token, c).text, "delete", c))) return false;

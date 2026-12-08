@@ -1,0 +1,105 @@
+using static Tsnet.Compiler.CompilerFunctions;
+
+namespace Tsnet.Compiler;
+
+internal sealed partial class MlirCapturePlan
+{
+    static bool PlainArrayAssignment(Node node, Compiler c) =>
+        node is { kind: NodeKind.Assign, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+        is_text(get_token(node.token, c).text, "=", c);
+
+    bool OwnedArrayReadsAreAssigned(int declaration, bool initializer, HashSet<int> reads, HashSet<int> writes, Compiler c)
+    {
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        int block = Parents.at(declaration);
+        while (N(block) is { kind: NodeKind.Block, name: 0 }) block = Parents.at(block);
+        if (N(block).kind != NodeKind.Block) return false;
+        if (!reads.Concat(writes).All(InBlock)) return false;
+
+        bool declared = false;
+        bool assigned = false;
+        return Walk(block, ref assigned);
+
+        bool InBlock(int id)
+        {
+            for (int parent = Parents.at(id); parent != 0; parent = Parents.at(parent))
+            {
+                if (parent == block) return true;
+                if (N(parent).kind == NodeKind.Function) return false;
+            }
+            return false;
+        }
+
+        bool Walk(int id, ref bool assigned)
+        {
+            if (id == 0) return true;
+            var node = N(id);
+            if (id == declaration)
+            {
+                if (!ReadsAreAssigned(node.left, assigned)) return false;
+                declared = true;
+                assigned = initializer;
+                return true;
+            }
+            if (node.kind == NodeKind.Block)
+            {
+                for (int child = node.children; child != 0; child = N(child).next)
+                    if (!Walk(child, ref assigned)) return false;
+                return true;
+            }
+            if (node.kind == NodeKind.If)
+            {
+                if (!ReadsAreAssigned(node.left, assigned)) return false;
+                var yes = assigned;
+                var no = assigned;
+                if (!Walk(node.right, ref yes) || !Walk(node.third, ref no)) return false;
+                assigned = yes && no;
+                return true;
+            }
+            if (node.kind == NodeKind.Expression && writes.Contains(node.left))
+            {
+                if (!declared || !ReadsAreAssigned(N(node.left).right, assigned)) return false;
+                assigned = true;
+                return true;
+            }
+            // Loops, protected regions and compound expressions may execute
+            // selectively. A write inside them does not prove a later read.
+            return ReadsAreAssigned(id, assigned);
+        }
+
+        bool ReadsAreAssigned(int id, bool assigned)
+        {
+            if (assigned || id == 0) return true;
+            var pending = new Stack<int>();
+            pending.Push(id);
+            while (pending.TryPop(out int current))
+            {
+                if (current == 0) continue;
+                if (reads.Contains(current) || !declared && writes.Contains(current)) return false;
+                var node = N(current);
+                if (node.kind is NodeKind.Function or NodeKind.FunctionValue or NodeKind.Break or NodeKind.Continue) continue;
+                pending.Push(node.left);
+                pending.Push(node.right);
+                pending.Push(node.third);
+                pending.Push(node.fourth);
+                for (int child = node.children; child != 0; child = N(child).next) pending.Push(child);
+            }
+            return true;
+        }
+    }
+}
+
+internal sealed partial class MlirPlainClasses
+{
+    internal static bool AlwaysReturnsOrThrows(int id, Compiler c)
+    {
+        if (id == 0) return false;
+        var node = get_node(id, c);
+        if (node.kind is NodeKind.Return or NodeKind.Throw) return true;
+        if (node.kind == NodeKind.If) return AlwaysReturnsOrThrows(node.right, c) && AlwaysReturnsOrThrows(node.third, c);
+        if (node.kind != NodeKind.Block) return false;
+        int last = node.children;
+        while (last != 0 && get_node(last, c).next != 0) last = get_node(last, c).next;
+        return AlwaysReturnsOrThrows(last, c);
+    }
+}

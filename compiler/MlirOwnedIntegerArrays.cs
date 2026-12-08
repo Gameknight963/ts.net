@@ -9,6 +9,9 @@ internal sealed partial class MlirCapturePlan
     internal const string Int32ArrayStorage = "!tsnet.int32_array";
     internal readonly Dictionary<int, string> OwnedIntegerConstructions = [];
     internal readonly HashSet<int> OwnedArrayConstructorAliases = [];
+    internal readonly HashSet<int> UninitializedOwnedArrays = [];
+    internal readonly Dictionary<int, string> OwnedArrayReturns = [];
+    readonly Dictionary<int, string> ownedArrayCalls = [];
 
     internal static bool OwnedIntegerStorage(string storage) =>
         storage is Uint8ArrayStorage or Uint16ArrayStorage or Int32ArrayStorage;
@@ -17,7 +20,8 @@ internal sealed partial class MlirCapturePlan
     {
         var node = get_node(id, c);
         string storage = node.kind == NodeKind.Name ? TypedArrayBindings.GetValueOrDefault(node.symbol) :
-            Uint8ArrayLiterals.ContainsKey(id) ? Uint8ArrayStorage : OwnedIntegerConstructions.GetValueOrDefault(id);
+            Uint8ArrayLiterals.ContainsKey(id) ? Uint8ArrayStorage :
+            OwnedIntegerConstructions.GetValueOrDefault(id) ?? ownedArrayCalls.GetValueOrDefault(id);
         return OwnedIntegerStorage(storage) ? storage : null;
     }
 
@@ -32,9 +36,9 @@ internal sealed partial class MlirCapturePlan
         if (use.kind == NodeKind.Expression) return true;
         if (use.third != 0 || use.fourth != 0 || use.children != 0) return false;
         if (use.kind == NodeKind.Property && use.right == 0 && is_text(use.name, "length", c))
-            return MlirPlainClasses.ReadOnlyUse(id, c, Parents);
+            return MlirPlainClasses.ReadOnlyUse(id, c, Parents, stopAtOuterProperty: true);
         return use.kind == NodeKind.Index && use.right != 0 &&
-            (storage != Uint8ArrayStorage || MlirPlainClasses.ReadOnlyUse(id, c, Parents));
+            (storage != Uint8ArrayStorage || MlirPlainClasses.ReadOnlyUse(id, c, Parents, stopAtOuterProperty: true));
     }
 
     void PlanOwnedIntegerArrays(Compiler c)
@@ -92,9 +96,14 @@ internal sealed partial class MlirCapturePlan
             if (TryEncodeByteLiteral(id, c, out string hex)) byteLiterals.Add(id, hex);
 
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
-        var calls = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming)
+        var functions = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming)
+            .ToDictionary(group => group.Function.symbol);
+        var calls = functions.Values
             .SelectMany(group => group.Calls.Select((call, index) => (call, index, group)))
             .ToDictionary(site => site.call);
+        var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(FunctionOwner);
+        var returned = new Dictionary<int, string>();
+        var uninitialized = new HashSet<int>();
         var values = new Dictionary<int, string>();
         var bindings = new Dictionary<int, string>();
         var required = new Dictionary<int, string>();
@@ -108,11 +117,20 @@ internal sealed partial class MlirCapturePlan
             string storage = values[id];
             int parent = Parents.at(id);
             var use = N(parent);
-            if (use is { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } &&
+            if (use is { kind: NodeKind.Variable, right: 0, third: 0, fourth: 0 } &&
                 use.left == id && Declarations.TryGetValue(parent, out var declaration) &&
                 !declaration.IsVar && !declaration.IsParameter)
             {
                 if (!Bind(use.symbol, storage)) return;
+            }
+            else if (use.kind == NodeKind.Assign && use.right == id && N(use.left) is { kind: NodeKind.Name } target &&
+                PlainArrayAssignment(use, c))
+            {
+                if (!Bind(target.symbol, storage) || !Queue(parent, storage)) return;
+            }
+            else if (use.kind == NodeKind.Return && use.left == id)
+            {
+                if (!BindReturn(parent, storage)) return;
             }
             else if (use.kind == NodeKind.Call && use.left != id && calls.TryGetValue(parent, out var site))
             {
@@ -130,6 +148,12 @@ internal sealed partial class MlirCapturePlan
         foreach (var (symbol, storage) in bindings) TypedArrayBindings.Add(symbol, storage);
         foreach (var (id, storage) in constructors) OwnedIntegerConstructions.Add(id, storage);
         foreach (var (id, bytes) in byteLiterals) Uint8ArrayLiterals.TryAdd(id, bytes);
+        foreach (var (symbol, storage) in returned)
+        {
+            OwnedArrayReturns.Add(symbol, storage);
+            foreach (int call in functions[symbol].Calls) ownedArrayCalls.Add(call, storage);
+        }
+        UninitializedOwnedArrays.UnionWith(uninitialized);
         OwnedArrayConstructorAliases.UnionWith(aliases);
         Captured.ExceptWith(aliases);
 
@@ -167,7 +191,60 @@ internal sealed partial class MlirCapturePlan
             var (id, binding) = declarations[symbol].Single();
             if (binding.Scope == 0 ? !module.Contains(id) : Captured.Contains(symbol)) return false;
             if (!bindings.TryAdd(symbol, storage)) return bindings[symbol] == storage;
-            return names[symbol].All(read => Queue(read, storage));
+            if (binding.Storage.constant || binding.IsParameter)
+                return names[symbol].All(read => Queue(read, storage));
+            if (binding.Scope <= 0 || binding.IsVar || binding.Source is not
+                { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 }) return false;
+
+            int initializer = binding.Source.left;
+            if (N(initializer) is { kind: NodeKind.Undefined, constant: true, left: 0 } missing &&
+                is_text(get_token(missing.token, c).text, "undefined", c))
+                uninitialized.Add(symbol);
+            else if (!Require(initializer, storage)) return false;
+
+            var reads = new HashSet<int>();
+            var writes = new HashSet<int>();
+            foreach (int reference in names[symbol])
+            {
+                if (incoming[reference] != 1) return false;
+                int parent = Parents.at(reference);
+                var use = N(parent);
+                if (use.left == reference && PlainArrayAssignment(use, c))
+                {
+                    if (!Require(use.right, storage)) return false;
+                    writes.Add(parent);
+                }
+                else
+                {
+                    if (!Queue(reference, storage)) return false;
+                    reads.Add(reference);
+                }
+            }
+            return OwnedArrayReadsAreAssigned(id, !uninitialized.Contains(symbol), reads, writes, c);
+        }
+
+        int FunctionOwner(int id)
+        {
+            while (id != 0 && N(id).kind != NodeKind.Function) id = Parents.at(id);
+            return id;
+        }
+
+        bool BindReturn(int id, string storage)
+        {
+            int owner = FunctionOwner(id);
+            if (owner == 0) return false;
+            int symbol = N(owner).symbol;
+            if (!functions.TryGetValue(symbol, out var sites)) return false;
+            if (!returned.TryAdd(symbol, storage)) return returned[symbol] == storage;
+            if (!MlirPlainClasses.AlwaysReturnsOrThrows(N(owner).left, c)) return false;
+            foreach (int statement in returns[owner])
+            {
+                int expression = N(statement).left;
+                if (expression == 0 || !Require(expression, storage)) return false;
+                for (int parent = Parents.at(statement); parent != owner; parent = Parents.at(parent))
+                    if (N(parent).kind == NodeKind.Try) return false;
+            }
+            return sites.Calls.All(call => Queue(call, storage));
         }
     }
 }

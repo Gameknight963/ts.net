@@ -645,7 +645,7 @@ internal sealed partial class MlirCapturePlan
         bool ReturnedValues(int owner, out int[] expressions)
         {
             expressions = [];
-            if (!ExitsFunction(N(owner).left)) return false;
+            if (!MlirPlainClasses.AlwaysReturnsOrThrows(N(owner).left, c)) return false;
 
             var resultExpressions = new List<int>();
             foreach (int site in returns[owner])
@@ -658,18 +658,6 @@ internal sealed partial class MlirCapturePlan
             }
             expressions = resultExpressions.ToArray();
             return true;
-        }
-
-        bool ExitsFunction(int id)
-        {
-            var node = N(id);
-            return node.kind switch
-            {
-                NodeKind.Return or NodeKind.Throw => true,
-                NodeKind.Block => ExitsFunction(List(node.children).LastOrDefault()),
-                NodeKind.If => ExitsFunction(node.right) && ExitsFunction(node.third),
-                _ => false
-            };
         }
 
         bool BindReturn(int id)

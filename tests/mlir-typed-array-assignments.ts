@@ -1,0 +1,33 @@
+export {};
+
+function select(seed: Uint16Array, flag: boolean): Uint16Array {
+    let output: Uint16Array;
+    if (flag) {
+        output = seed;
+        output[0] = 257;
+    } else {
+        output = new Uint16Array(3);
+        output[0] = 65537;
+    }
+    return output;
+}
+
+function create(flag: boolean): Int32Array {
+    if (flag) return new Int32Array(2);
+    return new Int32Array(3);
+}
+
+function incrementAt(input: Uint8Array, words: Uint16Array): number {
+    ++words[input[0] - 1];
+    return words[0];
+}
+
+const seed = new Uint16Array(2);
+const fresh = select(seed, false);
+const shared = select(seed, true);
+seed[1] = 9;
+console.log(fresh[0], fresh.length, shared[0], shared[1], shared.length);
+const signed = create(false);
+signed[1] = 4294967295;
+console.log(create(true).length, signed.length, signed[1]);
+console.log(incrementAt(new Uint8Array([1]), shared));

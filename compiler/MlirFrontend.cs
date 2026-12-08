@@ -452,6 +452,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             return PlainClassType(list, list: true);
         if (node.kind == NodeKind.Function && captures.PlainClasses.RecordResults.TryGetValue(node.symbol, out var record))
             return PlainClassType(record);
+        if (node.kind == NodeKind.Function && captures.OwnedArrayReturns.TryGetValue(node.symbol, out var arrayResult))
+            return arrayResult;
         if (captures.TypedCallbackBindings.TryGetValue(node.symbol, out var callback)) return CallbackType(callback);
         if (captures.TypedArrayBindings.TryGetValue(node.symbol, out var arrayType)) return arrayType;
         if (captures.NumericCollectionBindings.TryGetValue(node.symbol, out string collection)) return collection;
@@ -3236,6 +3238,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     {
                         var instance = Expression(n.left);
                         Line($"\"tsnet.static_initialize\"({instance.Name}) {{slot = \"{n.symbol}\"}} : ({instance.Type}) -> ()");
+                        break;
+                    }
+                    if (owner.captures.UninitializedOwnedArrays.Contains(n.symbol))
+                    {
+                        initialized.Add(n.symbol);
                         break;
                     }
                     if (IsVar(n) && MissingInitializer(n)) break;
