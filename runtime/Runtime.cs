@@ -73,6 +73,11 @@ public static partial class Js
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         finally { consoleGroupDepth = 0; ClearHostEvents(); ClearTimers(); promiseJobs?.Clear(); unhandledPromises?.Clear(); ClearKeptWeakTargets(); ClearModuleEvaluations(); ClearObjectUrls(); }
     }
+    public static int RunTyped(Action entry)
+    {
+        try { entry(); return 0; }
+        catch (JsThrownException error) { Console.Error.WriteLine(error); return 1; }
+    }
     private sealed class UndefinedValue { }
     public static readonly object Undefined = new UndefinedValue();
     static readonly object BoxedTrue = true;

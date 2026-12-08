@@ -99,8 +99,8 @@ mlir::LogicalResult TryCatchOp::verify() {
             if (block.empty() || !block.back().hasTrait<mlir::OpTrait::IsTerminator>())
                 return emitOpError("protected blocks require terminators");
             auto *end = block.getTerminator();
-            if (mlir::isa<LeaveProtectedOp>(end)) continue;
-            if (end->getNumSuccessors() == 0) return emitOpError("protected exits must use tsnet.leave_protected");
+            if (mlir::isa<LeaveProtectedOp, ThrowOp>(end)) continue;
+            if (end->getNumSuccessors() == 0) return emitOpError("protected exits must leave or throw");
             for (auto *successor : end->getSuccessors())
                 if (successor->getParent() != &region) return emitOpError("branch leaves protected region");
         }
@@ -114,9 +114,15 @@ mlir::LogicalResult LeaveProtectedOp::verify() {
     return mlir::success();
 }
 mlir::LogicalResult ThrowOp::verify() {
-    if (!getOperation()->getAttrs().empty() || !mlir::isa<ValueType>(getOperation()->getOperand(0).getType()))
-        return emitOpError("requires one value operand and no attributes");
-    return mlir::success();
+    auto *op = getOperation();
+    if (op->getAttrs().empty()) {
+        if (op->getNumOperands() == 1 && mlir::isa<ValueType>(op->getOperand(0).getType()))
+            return mlir::success();
+        if (op->getNumOperands() == 2 && mlir::isa<StringType>(op->getOperand(0).getType()) &&
+            op->getOperand(1).getType().isSignlessInteger(1))
+            return mlir::success();
+    }
+    return emitOpError("requires a value, or an Error message and presence flag, without attributes");
 }
 mlir::LogicalResult MakeFunctionOp::verify() {
     auto *op = getOperation();

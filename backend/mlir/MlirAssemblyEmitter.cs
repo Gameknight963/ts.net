@@ -224,7 +224,7 @@ internal static partial class MlirAssemblyEmitter
                 plan.ArrayType(ClrList(new(storage.Element, Layout: storage.Layout)).Type),
             _ => storage.IlType
         };
-        int makeThrown = 0;
+        int makeThrown = 0, makeThrownError = 0;
         var stringQueries = new Dictionary<string, int>();
         var functionBodies = new Dictionary<int, int>();
         int functionBodyType = 0, functionBodyConstructor = 0, createFunction = 0;
@@ -353,12 +353,13 @@ internal static partial class MlirAssemblyEmitter
         {
             if (!byName.TryGetValue(entryFunction, out var body) || body.Inputs.Length != 0 || body.Output.Kind != Kind.Void || body.Source.Blocks.IsEmpty)
                 throw Unsupported("Entry function must be a defined void function without parameters");
-            if (useRuntimeEntry || typedPromiseEntry)
+            bool typedThrowEntry = noDynamic && makeThrownError != 0;
+            if (useRuntimeEntry || typedPromiseEntry || typedThrowEntry)
             {
                 int action = plan.Ref("System.Runtime", "System", "Action");
                 int constructor = plan.Method(6, action, ".ctor", -1, [-5, -9], flags: 1);
                 int js = plan.Ref("Tsnet.Runtime", "", typedPromiseEntry ? "TypedPromiseRuntime" : "Js");
-                int run = plan.Method(6, js, "Run", -6, [action]);
+                int run = plan.Method(6, js, typedThrowEntry && !typedPromiseEntry ? "RunTyped" : "Run", -6, [action]);
                 plan.Instruction(entry, 0x14);
                 plan.Instruction(entry, 0xfe06, body.Method);
                 plan.Instruction(entry, 0x73, constructor);
@@ -786,9 +787,22 @@ internal static partial class MlirAssemblyEmitter
                             Load(op.Operands[1]); Store(protectedOp.Results[1].Id);
                             Ins(0xdd, continuation); break;
                         case "tsnet.throw":
-                            Arity(1, 0); Expect(op.Operands[0], new(Kind.Value));
-                            if (makeThrown == 0) makeThrown = plan.Method(6, jsRuntime, "MakeThrown", exception, [-5]);
-                            Load(op.Operands[0]); Ins(0x28, makeThrown); Ins(0x7a); break;
+                            if (op.Operands.Length == 2)
+                            {
+                                Arity(2, 0);
+                                Expect(op.Operands[0], new(Kind.String));
+                                Expect(op.Operands[1], new(Kind.Boolean));
+                                if (makeThrownError == 0)
+                                    makeThrownError = plan.Method(6, jsRuntime, "MakeThrownError", exception, [-4, -2]);
+                                Load(op.Operands[0]); Load(op.Operands[1]); Ins(0x28, makeThrownError);
+                            }
+                            else
+                            {
+                                Arity(1, 0); Expect(op.Operands[0], new(Kind.Value));
+                                if (makeThrown == 0) makeThrown = plan.Method(6, jsRuntime, "MakeThrown", exception, [-5]);
+                                Load(op.Operands[0]); Ins(0x28, makeThrown);
+                            }
+                            Ins(0x7a); break;
                         case "arith.constant":
                         {
                             Arity(0, 1); var attr = Take("value"); var storage = Result();

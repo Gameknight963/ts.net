@@ -145,6 +145,8 @@ public static partial class Js
             : throw new InvalidOperationException("Right operand of instanceof is not callable");
     }
     public static Exception MakeThrown(object value) => new JsThrownException(value);
+    public static Exception MakeThrownError(string message, bool hasMessage) =>
+        MakeThrown(new JsCaughtError("Error", message, hasMessage));
     public static object CaughtValue(Exception error)
     {
         if (error is JsThrownException thrown) return thrown.Value;

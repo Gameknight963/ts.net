@@ -82,7 +82,7 @@ public:
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
 };
-class ThrowOp : public mlir::Op<ThrowOp, mlir::OpTrait::OneOperand,
+class ThrowOp : public mlir::Op<ThrowOp, mlir::OpTrait::VariadicOperands,
     mlir::OpTrait::ZeroResults, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors,
     mlir::OpTrait::IsTerminator> {
 public:

@@ -3109,6 +3109,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     EmitReturn(n.left == 0 ? Undefined() : Expression(n.left), function.Value); break;
                 case NodeKind.Throw:
                 {
+                    if (TryThrowError(n)) break;
                     var thrown = Convert(Expression(n.left), "!tsnet.value", n);
                     Operation($"\"tsnet.throw\"({thrown.Name}) : (!tsnet.value) -> ()"); terminated = true; break;
                 }
