@@ -7,6 +7,9 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field[]> RecordLiterals = [];
     internal readonly HashSet<int> NullableListReads = [];
     internal readonly HashSet<int> ModuleLists = [];
+    sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
+        HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices);
+    readonly List<RecordList> literalLists = [];
 
     static IEnumerable<int> RecordModuleDeclarations(int first, Compiler c)
     {
@@ -113,8 +116,6 @@ internal sealed partial class MlirPlainClasses
             var lengths = new HashSet<int>();
             var pushes = new HashSet<int>();
             var indices = new List<int>();
-            var reads = new Dictionary<int, Field>();
-            var aliases = new HashSet<int>();
 
             bool IncludeItems(int first)
             {
@@ -161,38 +162,22 @@ internal sealed partial class MlirPlainClasses
             // Fixed numeric records already have a lowering that can eliminate
             // list storage and checked index conversions.
             if (binding.Scope > 0 && pushes.Count == 0 && layout.All(field => field.Storage == "!tsnet.number")) return;
-            if (!indices.All(UseElement)) return;
-
-            bool UseElement(int value)
-            {
-                int id = Parent(value);
-                if (id == 0 || incoming[value] != 1 || incoming[id] != 1) return false;
-                var consumer = N(id);
-                if (consumer.kind == NodeKind.Property && consumer.left == value &&
-                    consumer.right == 0 && consumer.third == 0 && consumer.fourth == 0 &&
-                    fieldsByName.TryGetValue(consumer.name, out var field) && ReadOnly(id))
-                    return reads.TryAdd(id, field);
-                if (!captures.Declarations.TryGetValue(id, out var local) ||
-                    !LocalConstant(local) || local.Source.left != value ||
-                    LocalInstances.ContainsKey(local.Storage.symbol) || !aliases.Add(local.Storage.symbol))
-                    return false;
-                return names[local.Storage.symbol].All(UseElement);
-            }
-
-            Lists.Add(list, layout);
-            if (binding.Scope == 0)
-            {
-                ModuleLists.Add(list);
-                captures.Captured.Remove(list);
-            }
-            ListLiterals.Add(literal, layout);
-            ListLengths.UnionWith(lengths);
-            ListPushes.UnionWith(pushes);
-            foreach (var (id, fields) in records) RecordLiterals.Add(id, fields);
-            foreach (int id in indices) ListReads.Add(id, layout);
-            NullableListReads.UnionWith(indices);
-            foreach (int symbol in aliases) LocalInstances.Add(symbol, layout);
-            foreach (var (id, field) in reads) Reads.Add(id, field);
+            literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices));
         }
+    }
+
+    void SelectRecordList(RecordList list, Field[] layout, MlirCapturePlan captures)
+    {
+        Lists.Add(list.Symbol, layout);
+        if (list.Module)
+        {
+            ModuleLists.Add(list.Symbol);
+            captures.Captured.Remove(list.Symbol);
+        }
+        ListLiterals.Add(list.Literal, layout);
+        ListLengths.UnionWith(list.Lengths);
+        ListPushes.UnionWith(list.Pushes);
+        foreach (int id in list.Indices) ListReads.Add(id, layout);
+        NullableListReads.UnionWith(list.Indices);
     }
 }

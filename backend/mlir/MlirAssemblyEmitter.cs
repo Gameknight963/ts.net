@@ -1205,6 +1205,23 @@ internal static partial class MlirAssemblyEmitter
                             Arity(0, 1);
                             Ins(0x73, clrRecords.Record(Result().Layout!).Constructor);
                             break;
+                        case "tsnet.clr_record_missing":
+                            Arity(0, 1);
+                            if (Result().Kind != Kind.ClrRecord) throw Unsupported("Expected CLR record type");
+                            Ins(0x14);
+                            break;
+                        case "tsnet.clr_record_equal":
+                        {
+                            Arity(2, 1);
+                            var type = f.Values[op.Operands[0]].Type;
+                            if (type.Kind != Kind.ClrRecord) throw Unsupported("Expected CLR record operands");
+                            Expect(op.Operands[1], type);
+                            Expect(op.Results[0].Id, new(Kind.Boolean));
+                            Load(op.Operands[0]);
+                            Load(op.Operands[1]);
+                            Ins(0xfe01);
+                            break;
+                        }
                         case "tsnet.clr_record_read": case "tsnet.clr_record_write":
                         {
                             bool write = op.Name == "tsnet.clr_record_write";

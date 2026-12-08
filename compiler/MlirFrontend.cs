@@ -417,6 +417,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
     string StorageType(Node node)
     {
+        if (node.kind == NodeKind.Function && captures.PlainClasses.RecordResults.TryGetValue(node.symbol, out var record))
+            return PlainClassType(record);
         if (captures.TypedCallbackBindings.TryGetValue(node.symbol, out var callback)) return CallbackType(callback);
         if (captures.TypedArrayBindings.TryGetValue(node.symbol, out var arrayType)) return arrayType;
         if (captures.ReturnedClosureBindings.TryGetValue(node.symbol, out int closure) ||
@@ -2442,8 +2444,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value ToInt32(Value value) => Instruction($"func.call @__tsnet_int32({value.Name}) : (f64) -> i32", "i32");
         Value FromInt32(Value value, bool unsigned) => Instruction($"arith.{(unsigned ? "uitofp" : "sitofp")} {value.Name} : i32 to f64", "f64");
-        bool EagerBinary(Node node) => node.kind == NodeKind.Binary && owner.Op(node) is not ("&&" or "||");
-        Value Expression(int id) => EagerBinary(N(id)) ? BinaryExpression(id) : ExpressionCore(id);
+        bool EagerBinary(Node node, int id) => node.kind == NodeKind.Binary && owner.Op(node) is not ("&&" or "||") &&
+            !owner.captures.PlainClasses.RecordComparisons.Contains(id);
+        Value Expression(int id) => EagerBinary(N(id), id) ? BinaryExpression(id) : ExpressionCore(id);
         Value BinaryExpression(int root)
         {
             var pending = new Stack<(Node Node, Value? Left)>();
@@ -2451,7 +2454,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             while (true)
             {
                 var node = N(current);
-                if (EagerBinary(node))
+                if (EagerBinary(node, current))
                 {
                     pending.Push((node, null)); current = node.left; continue;
                 }
@@ -2516,6 +2519,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 case NodeKind.Undefined:
                     if (n.left != 0) Expression(n.left);
+                    if (owner.captures.PlainClasses.MissingRecords.TryGetValue(id, out var missingRecord))
+                        return MissingRecord(owner.PlainClassType(missingRecord));
                     return Undefined();
                 case NodeKind.Null:
                     return Instruction("func.call @__tsnet_null() : () -> !tsnet.value", "!tsnet.value");
@@ -2697,6 +2702,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Binary:
                 {
                     string op = owner.Op(n);
+                    if (owner.captures.PlainClasses.RecordComparisons.Contains(id))
+                        return CompareRecords(n, op == "!==");
                     if (op is "&&" or "||")
                     {
                         var value = Expression(n.left);

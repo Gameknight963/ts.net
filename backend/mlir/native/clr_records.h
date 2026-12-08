@@ -174,6 +174,22 @@ public:
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
 };
+class ClrRecordMissingOp : public RecordOp<ClrRecordMissingOp, mlir::OpTrait::ZeroOperands, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrRecordMissingOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_record_missing"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
+class ClrRecordEqualOp : public RecordOp<ClrRecordEqualOp, mlir::OpTrait::NOperands<2>::Impl, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrRecordEqualOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_record_equal"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
 class ClrRecordReadOp : public RecordOp<ClrRecordReadOp, mlir::OpTrait::OneOperand, mlir::OpTrait::OneResult> {
 public:
     using Op::Op;

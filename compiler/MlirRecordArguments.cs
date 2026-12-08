@@ -4,12 +4,20 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
-    sealed class RecordBinding(MlirLexicalBinding lexical)
+    internal readonly Dictionary<int, Field[]> RecordResults = [];
+    internal readonly Dictionary<int, Field[]> MissingRecords = [];
+    internal readonly HashSet<int> RecordComparisons = [];
+
+    sealed class RecordBinding(MlirLexicalBinding lexical = null, int result = 0, RecordList list = null)
     {
         internal readonly MlirLexicalBinding Lexical = lexical;
+        internal readonly int Result = result;
+        internal readonly RecordList List = list;
         internal readonly List<RecordBinding> Connected = [];
-        internal readonly Dictionary<int, Field[]> Literals = [];
+        internal readonly Dictionary<int, Field[]> Literals = list?.Records ?? [];
         internal readonly List<int> Reads = [];
+        internal readonly HashSet<int> Missing = [];
+        internal readonly HashSet<int> Comparisons = [];
         internal bool Unsupported;
     }
 
@@ -17,6 +25,14 @@ internal sealed partial class MlirPlainClasses
     {
         Node N(int id) => get_node(id, c);
         bool Shape(Node node) => node.type != 0 && get_type(node.type, c).kind == TypeKind.Shape;
+        bool CouldBeRecord(Node node) => node.type != 0 && get_type(node.type, c).kind is TypeKind.Shape or TypeKind.Any;
+        int SoleReturn(Node function)
+        {
+            if (function.left == 0) return 0;
+            var body = N(function.left);
+            var statement = body.kind == NodeKind.Block && body.children != 0 ? N(body.children) : body;
+            return statement.kind == NodeKind.Return && statement.next == 0 ? statement.left : 0;
+        }
         IEnumerable<int> Nodes(int first)
         {
             for (int id = first; id != 0; id = N(id).next) yield return id;
@@ -28,19 +44,19 @@ internal sealed partial class MlirPlainClasses
             if (group.Count() != 1) continue;
             var (id, source) = group.Single();
             var node = source.Source;
-            if (!Shape(source.Storage) || node.kind != NodeKind.Variable ||
+            if (!CouldBeRecord(source.Storage) || node.kind != NodeKind.Variable ||
                 source.Scope == 0 && !flatModule.Contains(id) ||
                 source.Scope != 0 && captures.Captured.Contains(node.symbol) ||
                 Instances.ContainsKey(node.symbol) || LocalInstances.ContainsKey(node.symbol))
                 continue;
 
             if (source.IsParameter
-                ? !OrdinaryForwardingParameter(node) || node.constant
+                ? !Shape(source.Storage) || !OrdinaryForwardingParameter(node) || node.constant
                 : source.IsVar || !node.constant || node.fourth != 0 || node.left == 0 ||
-                    N(node.left).kind is not (NodeKind.Object or NodeKind.Name)) continue;
+                    N(node.left).kind is not (NodeKind.Object or NodeKind.Name or NodeKind.Call or NodeKind.Conditional or NodeKind.Index)) continue;
             bindings.Add(node.symbol, new(source));
         }
-        if (bindings.Count == 0 && captures.RootFunctions.Count == 0) return;
+        if (bindings.Count == 0 && captures.RootFunctions.Count == 0 && literalLists.Count == 0) return;
 
         var ids = Enumerable.Range(1, c.node_store.count());
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
@@ -49,29 +65,61 @@ internal sealed partial class MlirPlainClasses
         var incoming = RecordIncomingEdges(c);
         var consumed = new HashSet<int>();
         var suppliedParameters = new HashSet<int>();
-
-        void AddInput(RecordBinding binding, int id)
+        var results = new Dictionary<int, RecordBinding>();
+        var resultCalls = new Dictionary<int, RecordBinding>();
+        var returned = new Dictionary<RecordBinding, int>();
+        var elementOrigins = new Dictionary<int, RecordBinding>();
+        var listOrigins = new List<RecordBinding>();
+        foreach (var list in literalLists)
         {
-            if (incoming[id] != 1 || !consumed.Add(id))
+            var origin = new RecordBinding(list: list);
+            listOrigins.Add(origin);
+            foreach (int index in list.Indices) elementOrigins.Add(index, origin);
+        }
+
+        RecordBinding Origin(int id)
+        {
+            var node = N(id);
+            return node.kind switch
+            {
+                NodeKind.Name => bindings.GetValueOrDefault(node.symbol),
+                NodeKind.Index => elementOrigins.GetValueOrDefault(id),
+                _ => resultCalls.GetValueOrDefault(id)
+            };
+        }
+
+        void Connect(RecordBinding first, RecordBinding second)
+        {
+            if (first == second) return;
+            first.Connected.Add(second);
+            second.Connected.Add(first);
+        }
+
+        void AddInput(RecordBinding binding, int id, int budget = 64)
+        {
+            if (id == 0 || budget == 0 || incoming[id] != 1 || !consumed.Add(id))
             {
                 binding.Unsupported = true;
                 return;
             }
             var node = N(id);
-            if (node.kind == NodeKind.Name && bindings.TryGetValue(node.symbol, out var input))
-            {
-                binding.Connected.Add(input);
-                input.Connected.Add(binding);
-            }
+            if (Origin(id) is { } input) Connect(binding, input);
             else if (LiteralFields(id, c) is { } fields && !RecordLiterals.ContainsKey(id))
                 binding.Literals.Add(id, fields);
+            else if (node.kind == NodeKind.Conditional)
+            {
+                AddInput(binding, node.right, budget - 1);
+                AddInput(binding, node.third, budget - 1);
+            }
+            else if (IsMissing(node)) binding.Missing.Add(id);
             else
                 binding.Unsupported = true;
         }
 
-        foreach (var binding in bindings.Values)
-            if (!binding.Lexical.IsParameter) AddInput(binding, binding.Lexical.Source.left);
+        static bool IsMissing(Node node) => node.kind == NodeKind.Undefined &&
+            node.right == 0 && node.third == 0 && node.fourth == 0 && node.children == 0;
 
+        var argumentInputs = new List<(RecordBinding Binding, int Syntax)>();
         var directCalls = new Dictionary<int, int[][]>();
         foreach (var (symbol, function) in captures.RootFunctions)
         {
@@ -79,8 +127,9 @@ internal sealed partial class MlirPlainClasses
                 captures.Captured.Contains(symbol) || captures.WrittenFunctions.Contains(symbol) ||
                 functionValues.Contains(symbol)) continue;
             var parameters = Nodes(function.children).Select(N).ToArray();
-            if (parameters.Length == 0 || !parameters.All(OrdinaryForwardingParameter)) continue;
+            if (!parameters.All(OrdinaryForwardingParameter)) continue;
             var sites = new List<int[]>();
+            var callIds = new List<int>();
             foreach (int name in names[symbol])
             {
                 int id = captures.Parents.at(name);
@@ -90,15 +139,24 @@ internal sealed partial class MlirPlainClasses
                 var arguments = Nodes(call.children).ToArray();
                 if (arguments.Length != parameters.Length || arguments.Any(arg => N(arg).kind == NodeKind.Spread)) break;
                 sites.Add(arguments);
+                callIds.Add(id);
             }
             if (sites.Count == 0 || sites.Count != names[symbol].Count()) continue;
             directCalls.Add(symbol, sites.ToArray());
+            int expression = CouldBeRecord(function) ? SoleReturn(function) : 0;
+            if (expression != 0)
+            {
+                var result = new RecordBinding(result: symbol);
+                results.Add(symbol, result);
+                returned.Add(result, expression);
+                foreach (int call in callIds) resultCalls.Add(call, result);
+            }
             for (int i = 0; i < parameters.Length; i++)
             {
                 int parameter = parameters[i].symbol;
                 if (!bindings.TryGetValue(parameter, out var binding) || !binding.Lexical.IsParameter) continue;
                 suppliedParameters.Add(parameter);
-                foreach (var arguments in sites) AddInput(binding, arguments[i]);
+                foreach (var arguments in sites) argumentInputs.Add((binding, arguments[i]));
             }
         }
 
@@ -111,6 +169,22 @@ internal sealed partial class MlirPlainClasses
                 continue;
             var actuals = group.Calls.Select(call => Nodes(N(call).children).ToArray()).ToArray();
             var records = new List<RecordBinding>();
+            if (CouldBeRecord(group.Targets[0]))
+            {
+                var returns = group.Targets.Select(SoleReturn).ToArray();
+                if (returns.Contains(0)) continue;
+                var representative = new RecordBinding(result: group.Targets[0].symbol);
+                for (int i = 0; i < group.Targets.Length; i++)
+                {
+                    int symbol = group.Targets[i].symbol;
+                    var result = i == 0 ? representative : new RecordBinding(result: symbol);
+                    results.Add(symbol, result);
+                    returned.Add(result, returns[i]);
+                    records.Add(result);
+                    Connect(representative, result);
+                }
+                foreach (int call in group.Calls) resultCalls.Add(call, representative);
+            }
             for (int i = 0; i < parameters[0].Length; i++)
             {
                 if (!Shape(parameters[0][i])) continue;
@@ -121,35 +195,64 @@ internal sealed partial class MlirPlainClasses
                     var binding = bindings[symbol];
                     suppliedParameters.Add(symbol);
                     records.Add(binding);
-                    if (binding == representative) continue;
-                    representative.Connected.Add(binding);
-                    binding.Connected.Add(representative);
+                    Connect(representative, binding);
                 }
-                foreach (var arguments in actuals) AddInput(representative, arguments[i]);
+                foreach (var arguments in actuals) argumentInputs.Add((representative, arguments[i]));
             }
             callbackRecords.Add(group, records.ToArray());
         }
 
+        foreach (var (result, expression) in returned) AddInput(result, expression);
+        foreach (var binding in bindings.Values)
+            if (!binding.Lexical.IsParameter) AddInput(binding, binding.Lexical.Source.left);
+        foreach (var (binding, expression) in argumentInputs) AddInput(binding, expression);
+
         foreach (var (symbol, binding) in bindings)
         {
             if (binding.Lexical.IsParameter && !suppliedParameters.Contains(symbol)) binding.Unsupported = true;
-            foreach (int reference in names[symbol])
+            foreach (int reference in names[symbol]) AddUse(binding, reference);
+        }
+        foreach (var (call, result) in resultCalls) AddUse(result, call);
+        foreach (var (index, list) in elementOrigins) AddUse(list, index);
+
+        void AddUse(RecordBinding binding, int reference)
+        {
+            if (consumed.Contains(reference)) return;
+            int id = captures.Parents.at(reference);
+            var access = id != 0 ? N(id) : default;
+            if (id == 0 || incoming[reference] != 1 || incoming[id] > 1)
             {
-                if (consumed.Contains(reference)) continue;
-                int id = captures.Parents.at(reference);
-                var access = id != 0 ? N(id) : default;
-                if (id != 0 && incoming[reference] == 1 && incoming[id] <= 1 &&
-                    access.kind == NodeKind.Property && access.left == reference &&
-                    access.right == 0 && access.third == 0 && access.fourth == 0 &&
-                    ReadOnlyUse(id, c, captures.Parents)) binding.Reads.Add(id);
-                else binding.Unsupported = true;
+                binding.Unsupported = true;
+                return;
             }
+            if (access.kind == NodeKind.Property && access.left == reference &&
+                access.right == 0 && access.third == 0 && access.fourth == 0 &&
+                ReadOnlyUse(id, c, captures.Parents))
+            {
+                binding.Reads.Add(id);
+                return;
+            }
+            if (access.kind == NodeKind.Binary && (access.left == reference || access.right == reference) &&
+                access.left != 0 && access.right != 0 && access.third == 0 && access.fourth == 0)
+            {
+                int op = get_token(access.token, c).text;
+                int other = access.left == reference ? access.right : access.left;
+                if (incoming[other] == 1 && (is_text(op, "===", c) || is_text(op, "!==", c)))
+                {
+                    if (IsMissing(N(other))) binding.Missing.Add(other);
+                    else if (Origin(other) is { } counterpart) Connect(binding, counterpart);
+                    else { binding.Unsupported = true; return; }
+                    binding.Comparisons.Add(id);
+                    return;
+                }
+            }
+            binding.Unsupported = true;
         }
 
         var visited = new HashSet<RecordBinding>();
         var valid = new Dictionary<RecordBinding, RecordBinding>();
         var layouts = new Dictionary<RecordBinding, Field[]>();
-        foreach (var root in bindings.Values)
+        foreach (var root in bindings.Values.Concat(results.Values).Concat(listOrigins))
         {
             if (!visited.Add(root)) continue;
             var component = new List<RecordBinding> { root };
@@ -194,15 +297,19 @@ internal sealed partial class MlirPlainClasses
         foreach (var (binding, root) in valid)
         {
             if (!layouts.TryGetValue(root, out var layout)) continue;
-            int symbol = binding.Lexical.Storage.symbol;
-            if (binding.Lexical.Scope == 0)
+            if (binding.List is { } list) SelectRecordList(list, layout, captures);
+            else if (binding.Result != 0) RecordResults.Add(binding.Result, layout);
+            else if (binding.Lexical.Scope == 0)
             {
+                int symbol = binding.Lexical.Storage.symbol;
                 Instances.Add(symbol, layout);
                 captures.Captured.Remove(symbol);
             }
-            else LocalInstances.Add(symbol, layout);
+            else LocalInstances.Add(binding.Lexical.Storage.symbol, layout);
             foreach (int read in binding.Reads) Reads.Add(read, layout.First(field => field.Name == N(read).name));
             foreach (var (literal, sourceOrder) in binding.Literals) RecordLiterals.Add(literal, sourceOrder);
+            foreach (int missing in binding.Missing) MissingRecords.TryAdd(missing, layout);
+            RecordComparisons.UnionWith(binding.Comparisons);
         }
 
         foreach (var group in pending)

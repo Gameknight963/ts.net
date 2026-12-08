@@ -38,6 +38,17 @@ internal sealed partial class MlirFrontend
             return instance;
         }
 
+        Value MissingRecord(string type) =>
+            Instruction($"\"tsnet.clr_record_missing\"() : () -> {type}", type);
+
+        Value CompareRecords(Node node, bool negate)
+        {
+            var left = Expression(node.left);
+            var right = Expression(node.right);
+            var equal = Instruction($"\"tsnet.clr_record_equal\"({left.Name}, {right.Name}) : ({left.Type}, {right.Type}) -> i1", "i1");
+            return negate ? Not(equal) : equal;
+        }
+
         void WriteClrField(Value instance, MlirPlainClasses.Field field, Value value, Node node)
         {
             value = field.Storage switch

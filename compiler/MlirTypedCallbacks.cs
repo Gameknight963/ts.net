@@ -89,8 +89,9 @@ internal sealed partial class MlirPlainClasses
                         return false;
                     var types = parameters.Select(p => get_type(p.type, c).kind).ToArray();
                     var output = get_type(target.type, c).kind;
+                    if (output == TypeKind.Any) output = TypeKind.Shape; // The record-flow proof validates the erased result.
                     if (types.Any(type => type is not (TypeKind.Shape or TypeKind.Number or TypeKind.Boolean or TypeKind.String)) ||
-                        output is not (TypeKind.Number or TypeKind.Boolean or TypeKind.String))
+                        output is not (TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Shape))
                         return false;
                     if (signature == null)
                     {

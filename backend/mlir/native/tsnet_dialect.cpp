@@ -19,7 +19,7 @@ struct Inliner : mlir::DialectInlinerInterface {
         return mlir::isa<MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
             NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
             BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp, ProvenNumberOp,
-            ClrRecordCastOp, ClrRecordNewOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
+            ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
             ClrListAppendOp, ClrListReadOp, ClrListCountOp,
             ClrDelegateOp, ClrDelegateCallOp, ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp,
             StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>(op);
@@ -37,7 +37,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addTypes<Uint32ArrayType, NumericArrayType>();
     addOperations<StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
     addOperations<TryCatchOp, LeaveProtectedOp>();
-    addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
+    addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
         ClrListAppendOp, ClrListReadOp, ClrListCountOp>();
     addOperations<ClrDelegateOp, ClrDelegateCallOp, ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp>();
     addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
@@ -420,6 +420,20 @@ mlir::LogicalResult ClrRecordCastOp::verify() {
 mlir::LogicalResult ClrRecordNewOp::verify() {
     if (!getOperation()->getAttrs().empty() || !mlir::isa<ClrRecordType>(getOperation()->getResult(0).getType()))
         return emitOpError("requires a CLR record result");
+    return mlir::success();
+}
+mlir::LogicalResult ClrRecordMissingOp::verify() {
+    auto *op = getOperation();
+    if (!op->getAttrs().empty() || !mlir::isa<ClrRecordType>(op->getResult(0).getType()))
+        return emitOpError("requires a CLR record result");
+    return mlir::success();
+}
+mlir::LogicalResult ClrRecordEqualOp::verify() {
+    auto *op = getOperation();
+    if (!op->getAttrs().empty() || !mlir::isa<ClrRecordType>(op->getOperand(0).getType()) ||
+        op->getOperand(0).getType() != op->getOperand(1).getType() ||
+        !op->getResult(0).getType().isSignlessInteger(1))
+        return emitOpError("requires a pair of matching CLR record types and a boolean result");
     return mlir::success();
 }
 mlir::LogicalResult ClrRecordReadOp::verify() {
