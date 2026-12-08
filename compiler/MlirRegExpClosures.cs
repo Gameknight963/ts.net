@@ -7,7 +7,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, int> RegExpClosureCalls = [];
 
     sealed record RegExpClosure(Node Factory, Node Function, int Creation,
-        int[] State, int[] Bindings, int[] Calls);
+        int[] State, int[] Bindings, int[] Calls, int[] StoredValues);
 
     Dictionary<int, RegExpClosure> FindRegExpClosures(Compiler c,
         MlirPlainClasses.RootCallSites[] roots, ILookup<int, int> names, ILookup<int, int> functionValues,
@@ -54,6 +54,7 @@ internal sealed partial class MlirCapturePlan
 
             var calls = new HashSet<int>();
             var bindings = new HashSet<int>();
+            var storedValues = new HashSet<int>();
             var uses = new Queue<int>(sites);
             bool closed = true;
             while (uses.TryDequeue(out int id))
@@ -68,6 +69,8 @@ internal sealed partial class MlirCapturePlan
                         !calls.Add(parent)) { closed = false; break; }
                     continue;
                 }
+                if (consumer.kind == NodeKind.Property && N(Parent(parent)).kind == NodeKind.Object &&
+                    incoming[parent] == 1 && storedValues.Add(id)) continue;
                 if (!ImmutableLocal(parent) || !bindings.Add(parent) ||
                     PlainClasses.Instances.ContainsKey(consumer.symbol) || PlainClasses.LocalInstances.ContainsKey(consumer.symbol))
                 { closed = false; break; }
@@ -76,8 +79,9 @@ internal sealed partial class MlirCapturePlan
                     !names[consumer.symbol].All(read => Follows(parent, read)))) { closed = false; break; }
                 foreach (int read in names[consumer.symbol]) uses.Enqueue(read);
             }
-            if (closed && calls.Count != 0) closures.Add(function.symbol, new(factory, function, creation,
-                state, bindings.ToArray(), calls.ToArray()));
+            if (closed && (calls.Count != 0 || storedValues.Count != 0))
+                closures.Add(function.symbol, new(factory, function, creation,
+                    state, bindings.ToArray(), calls.ToArray(), storedValues.ToArray()));
 
             bool ValidCapture(int id)
             {

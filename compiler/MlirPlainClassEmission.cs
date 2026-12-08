@@ -17,6 +17,7 @@ internal sealed partial class MlirFrontend
     static string FixedRecordArrayType(int count, string element) => $"memref<{count}x{element}>";
 
     string ClrFieldType(MlirPlainClasses.Field field) =>
+        field.StoredClosure != 0 ? PlainClassType(captures.PlainClasses.ClosureMethods[field.StoredClosure].Layout) :
         field.CallbackSignature.symbol != 0 ? CallbackType(field.CallbackSignature) :
         field.Nested == null ? field.Storage : PlainClassType(field.Nested);
 

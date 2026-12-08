@@ -72,6 +72,9 @@ internal sealed partial class MlirCapturePlan
         var closureCalls = PlainClasses.Calls.ToLookup(call => call.Value, call => call.Key);
         var rootCalls = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming).ToArray();
         var returnedClosures = FindRegExpClosures(c, rootCalls, names, functionValues, declarations, module, incoming);
+        var storedClosures = returnedClosures.Values.SelectMany(closure =>
+            closure.StoredValues.Select(id => (Id: id, Method: closure.Function.symbol)))
+            .ToDictionary(value => value.Id, value => value.Method);
         var captureCandidates = returnedClosures.Values.SelectMany(closure => closure.State).Select(id => N(id).symbol).ToHashSet();
         var callbackTargets = MlirPlainClasses.FindCallbacks(c, this, names, functionValues, incoming, module,
                 rootCalls, regexResults: true, closureCaptures: captureCandidates)
@@ -92,6 +95,7 @@ internal sealed partial class MlirCapturePlan
         var recordMethods = new HashSet<int>();
         var recordMethodCalls = new Dictionary<int, int>();
         var recordMethodSites = new Dictionary<int, List<int>>();
+        var storedClosureSites = new Dictionary<int, List<int>>();
         var waitingArguments = new Queue<(int Call, int Value, MlirPlainClasses.Field[] Layout)>();
         var methodArguments = new List<(int Call, int Value, MlirPlainClasses.Field[] Layout)>();
         var arrayWork = new Queue<int>();
@@ -106,6 +110,8 @@ internal sealed partial class MlirCapturePlan
         var regexFlow = new List<(int From, int To)>();
         var needsPresent = new HashSet<int>();
         var undefinedComparisons = new Dictionary<int, int>();
+        foreach (int initializer in storedClosures.Keys)
+            if (!AddRecordLiteral(Parent(Parent(initializer)))) return;
         while (pending.Count != 0 || recordWork.Count != 0 || arrayWork.Count != 0 || waitingArguments.Count != 0)
         {
             if (arrayWork.TryDequeue(out int array))
@@ -270,6 +276,8 @@ internal sealed partial class MlirCapturePlan
                 Captured.Remove(symbol);
             }
             foreach (int call in closure.Calls) RegExpClosureCalls.Add(call, closure.Function.symbol);
+            if (storedClosureSites.TryGetValue(closure.Function.symbol, out var sites))
+                foreach (int call in sites) RegExpClosureCalls.Add(call, closure.Function.symbol);
         }
         StringOrRegExpParameters.UnionWith(unionParameters);
         foreach (var (id, text) in unionReads) StringOrRegExpReads.Add(id, text);
@@ -299,7 +307,11 @@ internal sealed partial class MlirCapturePlan
             var published = new HashSet<int>();
             foreach (var closure in returnedClosures.Values)
             {
-                if (!functionResults.Contains(closure.Function.symbol)) continue;
+                if (!functionResults.Contains(closure.Function.symbol))
+                {
+                    if (closure.StoredValues.Length != 0) return false;
+                    continue;
+                }
                 var state = new Dictionary<int, MlirPlainClasses.Field>();
                 foreach (int declaration in closure.State)
                 {
@@ -635,6 +647,8 @@ internal sealed partial class MlirCapturePlan
             if (returnedClosures.TryGetValue(function.symbol, out var closure))
             {
                 foreach (int call in closure.Calls) AddCall(call);
+                if (storedClosureSites.TryGetValue(function.symbol, out var sites))
+                    foreach (int call in sites) AddCall(call);
                 return true;
             }
             if (callbackTargets.Contains(function.symbol))
@@ -675,7 +689,7 @@ internal sealed partial class MlirCapturePlan
                 N(Parent(Parent(id))).kind == NodeKind.Object) id = Parent(Parent(id));
             if (recordLiterals.ContainsKey(id)) return true;
             var layout = MlirPlainClasses.LiteralFields(id, c, allowNested: true, leafStorage: RegexLeaf,
-                literalMethod: LiteralMethod);
+                literalMethod: LiteralMethod, storedClosure: storedClosures.GetValueOrDefault);
             return layout != null && AddLiteralFields(id, layout) && QueueRecord(id, layout);
         }
 
@@ -755,9 +769,30 @@ internal sealed partial class MlirCapturePlan
                 layout.FirstOrDefault(field => field.Name == consumer.name) is not { } field) return false;
             if (field.MethodSymbol != 0) return UseRecordMethod(parent, field.MethodSymbol);
             if (!recordReads.TryAdd(parent, field)) return false;
+            if (field.StoredClosure != 0) return UseStoredClosure(parent, field.StoredClosure);
             if (field.Nested != null) return QueueRecord(parent, field.Nested);
             if (field.Storage != RegExpStorage) return MlirPlainClasses.ReadOnlyUse(parent, c, Parents);
             pending.Enqueue(parent);
+            return true;
+        }
+
+        bool UseStoredClosure(int property, int method)
+        {
+            int invocation = Parent(property);
+            var call = N(invocation);
+            if (incoming[invocation] != 1 || call is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } ||
+                call.left != property || PlainClasses.Calls.ContainsKey(invocation)) return false;
+            var function = returnedClosures[method].Function;
+            var arguments = List(call.children).ToArray();
+            if (arguments.Length != List(function.children).Count() ||
+                arguments.Any(id => N(id).kind == NodeKind.Spread)) return false;
+            if (!storedClosureSites.TryGetValue(method, out var sites)) storedClosureSites.Add(method, sites = []);
+            sites.Add(invocation);
+            if (functionResults.Contains(method))
+            {
+                regexFlow.Add((get_symbol(method, c).function, invocation));
+                pending.Enqueue(invocation);
+            }
             return true;
         }
 

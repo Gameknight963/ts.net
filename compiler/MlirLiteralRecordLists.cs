@@ -38,11 +38,12 @@ internal sealed partial class MlirPlainClasses
 
     internal static bool SameFieldLayout(Field[] left, Field[] right) =>
         left.Length == right.Length && left.All(field => right.Any(other => field.Name == other.Name &&
-            field.Storage == other.Storage && field.MethodSymbol == other.MethodSymbol && (field.Nested == null ? other.Nested == null :
+            field.Storage == other.Storage && field.MethodSymbol == other.MethodSymbol &&
+            field.StoredClosure == other.StoredClosure && (field.Nested == null ? other.Nested == null :
                 other.Nested != null && SameFieldLayout(field.Nested, other.Nested))));
 
     internal static Field[] LiteralFields(int id, Compiler c, bool allowNested = false, int budget = 16,
-        Func<int, string> leafStorage = null, Func<int, int> literalMethod = null)
+        Func<int, string> leafStorage = null, Func<int, int> literalMethod = null, Func<int, int> storedClosure = null)
     {
         if (budget == 0) return null;
         Node N(int entry) => get_node(entry, c);
@@ -62,6 +63,12 @@ internal sealed partial class MlirPlainClasses
             int size = text_size(field.name, c);
             if (size == 0 || Enumerable.Range(0, size).Any(offset => text_byte(field.name, offset, c) == 0))
                 return null;
+            int closure = storedClosure?.Invoke(field.left) ?? 0;
+            if (closure != 0)
+            {
+                fields.Add(new(field.name, field.left, null, StoredClosure: closure));
+                continue;
+            }
             var value = N(field.left);
             string storage = value.type == 0 ? null : get_type(value.type, c).kind switch
             {
@@ -73,7 +80,7 @@ internal sealed partial class MlirPlainClasses
             storage ??= leafStorage?.Invoke(field.left);
             var nested = storage == null && allowNested && value.kind == NodeKind.Object
                 ? LiteralFields(field.left, c, allowNested: true, budget: budget - 1,
-                    leafStorage: leafStorage, literalMethod: literalMethod) : null;
+                    leafStorage: leafStorage, literalMethod: literalMethod, storedClosure: storedClosure) : null;
             int method = storage == null && nested == null && value.kind == NodeKind.FunctionValue
                 ? literalMethod?.Invoke(field.left) ?? 0 : 0;
             if (storage == null && nested == null && method == 0) return null;
