@@ -269,6 +269,12 @@ public static partial class Js
     {
         string text = IsUndefined(source) ? "" : StringValue(source);
         string requested = IsUndefined(flags) ? "" : StringValue(flags);
+        var compiled = CompileRegExpPattern(text, requested);
+        return new JsRegExp(text, compiled.Flags, compiled.Engine, compiled.Names) { AsciiEngine = compiled.AsciiEngine };
+    }
+
+    internal static (string Flags, Regex Engine, string[] Names, Lazy<Regex> AsciiEngine) CompileRegExpPattern(string text, string requested)
+    {
         var seen = new HashSet<char>();
         foreach (char flag in requested)
             if ("dgimsuvy".IndexOf(flag) < 0 || !seen.Add(flag)) throw MakeThrown(new JsCaughtError("SyntaxError", "Invalid regular-expression flags"));
@@ -280,12 +286,12 @@ public static partial class Js
         string canonical = ""; foreach (char flag in "dgimsuvy") if (seen.Contains(flag)) canonical += flag;
         if (unicode) {
             var compiled = UnicodeRegExpEngines.Compile(text, options, seen.Contains('s'), seen.Contains('v'));
-            return new JsRegExp(text, canonical, compiled.Engine, compiled.Names) { AsciiEngine = compiled.AsciiEngine };
+            return (canonical, compiled.Engine, compiled.Names, compiled.AsciiEngine);
         }
         var engine = RegExpEngine(text, options, seen.Contains('s'), false, out var names);
-        return new JsRegExp(text, canonical, engine, names);
+        return (canonical, engine, names, null);
     }
-    static string RegExpSource(string pattern)
+    internal static string RegExpSource(string pattern)
     {
         if (pattern.Length == 0) return "(?:)";
         var result = new StringBuilder(); int slashes = 0;
@@ -308,22 +314,41 @@ public static partial class Js
         string matchingText = RegExpInput(regex, text);
         bool global = regex.Flags.Contains('g'), sticky = regex.Flags.Contains('y');
         double position = Number(regex.LastIndex);
-        position = double.IsNaN(position) || position <= 0 ? 0 : Math.Truncate(position);
-        if (!global && !sticky) position = 0;
-        if (position > text.Length) { regex.LastIndex = 0d; return test ? BoxBoolean(false) : null; }
-        position = RegExpStartIndex(text, (int)position, (regex.Flags.Contains('u') || regex.Flags.Contains('v')));
+        bool unicode = regex.Flags.Contains('u') || regex.Flags.Contains('v');
         if (test)
         {
-            var engine = RegExpTestEngine(regex.Engine);
-            if (!global && !sticky) return BoxBoolean(engine.IsMatch(matchingText));
-            var matches = engine.EnumerateMatches(matchingText.AsSpan(), (int)position);
-            if (!matches.MoveNext() || sticky && matches.Current.Index != position) { regex.LastIndex = 0d; return BoxBoolean(false); }
-            regex.LastIndex = (double)(matches.Current.Index + matches.Current.Length); return BoxBoolean(true);
+            bool success = TestRegExp(regex.Engine, text, matchingText, position, global, sticky, unicode, out double? next);
+            if (next.HasValue) regex.LastIndex = next.Value;
+            return BoxBoolean(success);
         }
+        position = double.IsNaN(position) || position <= 0 ? 0 : Math.Truncate(position);
+        if (!global && !sticky) position = 0;
+        if (position > text.Length) { regex.LastIndex = 0d; return null; }
+        position = RegExpStartIndex(text, (int)position, unicode);
         Match match = regex.MatchEngine(matchingText).Match(matchingText, (int)position);
         if (!match.Success || sticky && match.Index != position) { if (global || sticky) regex.LastIndex = 0d; return null; }
         if (global || sticky) regex.LastIndex = (double)(match.Index + match.Length);
         return match;
+    }
+
+    internal static bool TestRegExp(Regex engine, string text, string matchingText,
+        double position, bool global, bool sticky, bool unicode, out double? next)
+    {
+        next = null;
+        if (!global && !sticky) return RegExpTestEngine(engine).IsMatch(matchingText);
+        position = double.IsNaN(position) || position <= 0 ? 0 : Math.Truncate(position);
+        if (position <= text.Length)
+        {
+            int start = RegExpStartIndex(text, (int)position, unicode);
+            var matches = RegExpTestEngine(engine).EnumerateMatches(matchingText.AsSpan(), start);
+            if (matches.MoveNext() && (!sticky || matches.Current.Index == start))
+            {
+                next = matches.Current.Index + matches.Current.Length;
+                return true;
+            }
+        }
+        next = 0;
+        return false;
     }
     static JsArray MaterializeRegExpMatch(JsRegExp regex, string text, Match match)
     {

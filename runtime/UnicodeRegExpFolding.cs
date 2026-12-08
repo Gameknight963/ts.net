@@ -318,6 +318,8 @@ public static partial class Js
     internal static bool RegExpNeedsFoldInput(System.Text.RegularExpressions.Regex engine) => UnicodeRegExpEngines.FoldsInput(engine);
     // Expanded character sets handle ordinary matching. Only backreferences need
     // canonical input, because the CLR compares their captured text directly.
-    static string RegExpInput(JsRegExp regex, string text) => regex.FoldInput ? UnicodeRegExpFolding.Text(text) : text;
+    internal static string FoldRegExpInput(string text) => UnicodeRegExpFolding.Text(text);
+
+    static string RegExpInput(JsRegExp regex, string text) => regex.FoldInput ? FoldRegExpInput(text) : text;
     static string RegExpCaptureText(string text, System.Text.RegularExpressions.Group group) => text.Substring(group.Index, group.Length);
 }

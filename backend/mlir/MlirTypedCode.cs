@@ -87,7 +87,7 @@ internal static partial class MlirAssemblyEmitter
         if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "uint32_array" or "numeric_array" or
             "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" or
             "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or
-            "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "string_array" or "optional_string" ||
+            "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "regexp" or "string_array" or "optional_string" ||
             type.Kind == "opaque" && Text(type.NamespaceHex) == "poc" && Text(type.DataHex) == "string")
             return;
         throw Disabled(function, source, $"storage type '{type.Kind}'");
@@ -95,6 +95,16 @@ internal static partial class MlirAssemblyEmitter
 
     static bool IsTypedExternal(Function function, MlirExternalBinding binding)
     {
+        if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedRegExp" })
+            return binding.Method switch
+            {
+                "Create" => Signature(Kind.RegExp, Kind.String, Kind.String),
+                "Source" => Signature(Kind.String, Kind.RegExp),
+                "ReadLastIndex" => Signature(Kind.Number, Kind.RegExp),
+                "WriteLastIndex" => Signature(Kind.Void, Kind.RegExp, Kind.Number),
+                "Test" => Signature(Kind.Boolean, Kind.RegExp, Kind.String),
+                _ => false
+            };
         if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "Convert", Method: "FromHexString" })
             return Signature(Kind.ByteReadBuffer, Kind.String);
         if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "String", Method: "Concat" })

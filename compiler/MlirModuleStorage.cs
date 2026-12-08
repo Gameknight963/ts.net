@@ -40,7 +40,8 @@ internal sealed partial class MlirCapturePlan
 
             var kind = get_type(node.type, compiler).kind;
             bool literalConstant = node.constant && scalar_class_literal(node.left, kind, compiler);
-            string type = NumericCollectionBindings.TryGetValue(node.symbol, out string collection) ? collection :
+            string type = RegExpBindings.Contains(node.symbol) ? RegExpStorage :
+                NumericCollectionBindings.TryGetValue(node.symbol, out string collection) ? collection :
                 ReturnedClosureBindings.TryGetValue(node.symbol, out int closure)
                 ? (TypedClosures[closure].ByteCaptureConstants != null ? Uint8ArrayStorage : UnaryClosureType) : kind switch
             {

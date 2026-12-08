@@ -381,6 +381,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         DeclareCollectionVisitors();
         DeclareCollectionMethods();
         DeclareTypedStringMethods();
+        DeclareTypedRegExp();
         module.AppendLine("  func.func private @__tsnet_add(%left: !tsnet.value, %right: !tsnet.value) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_numeric_binary(%left: !tsnet.value, %right: !tsnet.value, %op: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_equal(%left: !tsnet.value, %right: !tsnet.value) -> i1");
@@ -438,6 +439,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
     string StorageType(Node node)
     {
+        if (captures.RegExpBindings.Contains(node.symbol)) return MlirCapturePlan.RegExpStorage;
         if (captures.StringDefaultParameters.Contains(node.symbol)) return "!tsnet.string";
         if (node.kind == NodeKind.Function && captures.PlainClasses.ListResults.TryGetValue(node.symbol, out var list))
             return PlainClassType(list, list: true);
@@ -809,6 +811,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         BindNumericCollections(bindings);
         BindStringArrays(bindings);
         BindTypedStringMethods(bindings);
+        BindTypedRegExp(bindings);
         bindings.Add("__tsnet_join_numeric_array", new("Tsnet.Runtime", "", "TypedNumberArray", "Join"));
         bindings.Add("__tsnet_uint8_literal", new("System.Runtime", "System", "Convert", "FromHexString"));
         bindings.Add("__tsnet_uint8_read", new("Tsnet.Runtime", "", "Js", "MlirReadByteNumber"));
@@ -2707,6 +2710,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return RuntimeMethodCall(BuiltinReference(n), n.children, n);
                 case NodeKind.Construct:
                 {
+                    if (owner.captures.RegExpConstructions.Contains(id)) return ConstructTypedRegExp(n);
                     if (owner.captures.Uint8ArrayLiterals.TryGetValue(id, out string bytes))
                         return Call("__tsnet_uint8_literal", MlirCapturePlan.Uint8ArrayStorage, Text(bytes));
                     if (owner.captures.NumericCollectionConstructions.TryGetValue(id, out string collection))
@@ -2800,6 +2804,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return Merge(Condition(n.left), () => Expression(n.right), () => Expression(n.third), n);
                 case NodeKind.Assign: case NodeKind.Update:
                 {
+                    if (owner.captures.RegExpWrites.Contains(id)) return WriteTypedRegExp(n);
                     if (owner.captures.PlainClasses.Writes.TryGetValue(id, out var writtenField))
                         return AssignClrField(n, writtenField);
                     var target = N(n.left);
@@ -2841,6 +2846,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.RegExpTests.Contains(id)) return TestTypedRegExp(n);
                     if (owner.captures.NumericCollectionVisits.TryGetValue(id, out var visitor))
                         return TypedCollectionVisit(n, visitor);
                     if (owner.captures.NumericCollectionCalls.TryGetValue(id, out var typedCollectionMethod))
@@ -3032,6 +3038,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         ? forwarded : EmitDirectCall(n, callee);
                 }
                 case NodeKind.Property:
+                    if (owner.captures.RegExpReads.TryGetValue(id, out var regexMember)) return ReadTypedRegExp(n, regexMember);
                     if (owner.captures.NumericCollectionSizes.Contains(id))
                     {
                         var collection = Expression(n.left);
