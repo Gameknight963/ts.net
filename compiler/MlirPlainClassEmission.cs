@@ -21,6 +21,47 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
+        static string ClassParameterSlot(int classSymbol, int parameter) => $"{classSymbol}.{parameter}";
+
+        void InitializePlainClass(int declaration, int classSymbol)
+        {
+            if (owner.captures.PlainClasses.ClassFactoryArguments.TryGetValue(declaration, out var arguments))
+            {
+                var values = new Value[arguments.Length];
+                for (int i = 0; i < arguments.Length; i++)
+                {
+                    var argument = arguments[i];
+                    var source = N(argument.Expression);
+                    var value = argument.Storage == "!tsnet.optional_string" ? StringOperand(argument.Expression) :
+                        source.kind == NodeKind.Undefined ? MissingArgument(source, argument.Storage) : Expression(argument.Expression);
+                    var scalar = Convert(value, argument.Storage is "!tsnet.number" or "f64" ? "f64" :
+                        argument.Storage == "!tsnet.optional_boolean" ? "i1" : "!tsnet.string", source);
+                    values[i] = argument.Storage == "f64" ? scalar with { Defined = null } : Pack(scalar);
+                }
+                for (int i = 0; i < arguments.Length; i++)
+                {
+                    var value = values[i];
+                    string slot = ClassParameterSlot(classSymbol, arguments[i].Parameter);
+                    Line($"\"tsnet.static_initialize\"({value.Name}) {{slot = \"{slot}\"}} : ({value.Type}) -> ()");
+                }
+            }
+            Line($"\"tsnet.static_mark\"() {{slot = \"{classSymbol}\"}} : () -> ()");
+
+            Value MissingArgument(Node source, string storage)
+            {
+                if (source.left != 0) Expression(source.left);
+                var value = storage == "!tsnet.number" ? Constant(0) : Boolean(false);
+                return value with { Defined = Boolean(false).Name };
+            }
+        }
+
+        Value ReadClassParameter(int classSymbol, MlirPlainClasses.Field field)
+        {
+            string slot = ClassParameterSlot(classSymbol, field.FactoryParameter);
+            string storage = field.Storage;
+            return Unpack(Instruction($"\"tsnet.static_read\"() {{slot = \"{slot}\"}} : () -> {storage}", storage));
+        }
+
         Value[] EvaluateArguments(int first)
         {
             var values = new List<Value>();
@@ -44,7 +85,8 @@ internal sealed partial class MlirFrontend
             var instance = Instruction($"\"tsnet.clr_record_new\"() : () -> {type}", type);
             foreach (var field in plan.Fields)
                 if (field.Nested != null || !plan.Assignments.Any(assignment => assignment.Field == field.Name))
-                    WriteClrField(instance, field, Expression(field.Initializer), node);
+                    WriteClrField(instance, field, field.FactoryParameter == 0 ? Expression(field.Initializer) :
+                        ReadClassParameter(plan.ClassSymbol, field), node);
             foreach (var assignment in plan.Assignments)
                 WriteClrField(instance, plan.Fields.First(field => field.Name == assignment.Field),
                     arguments[assignment.Argument], node);

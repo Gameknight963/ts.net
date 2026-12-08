@@ -11,6 +11,7 @@ internal sealed partial class MlirFrontend
         bool IsBoundedClassIndex(int id)
         {
             if (classListLoop is not { } loop) return false;
+            while (owner.captures.PlainClasses.RecordAssertions.Contains(id)) id = N(id).left;
             var index = N(id);
             return index.kind == NodeKind.Index && index.left != 0 && index.right != 0 &&
                 N(index.left) is { kind: NodeKind.Name } receiver && receiver.symbol == loop.Symbol &&
@@ -53,13 +54,16 @@ internal sealed partial class MlirFrontend
                 var node = N(child);
                 if (node.kind is not (NodeKind.Block or NodeKind.Expression or NodeKind.Assign or
                     NodeKind.Binary or NodeKind.Unary or NodeKind.Conditional or NodeKind.Property or
-                    NodeKind.Index or NodeKind.Name or NodeKind.Number or NodeKind.String or NodeKind.Boolean))
+                    NodeKind.Index or NodeKind.Name or NodeKind.Number or NodeKind.String or NodeKind.Boolean) &&
+                    !(node.kind == NodeKind.Assert && classes.RecordAssertions.Contains(child)) &&
+                    !(node.kind == NodeKind.Call && classes.FieldGetters.Contains(classes.Calls.GetValueOrDefault(child))))
                     return false;
                 if (node.kind == NodeKind.Assign && !classes.Writes.ContainsKey(child) &&
                     (node.left == 0 || N(node.left).kind != NodeKind.Name || !LocalNumber(N(node.left).symbol)))
                     return false;
                 if (node.kind == NodeKind.Property && !classes.Reads.ContainsKey(child) &&
                     !classes.Writes.ContainsKey(owner.captures.Parents.at(child)) && !classes.ListLengths.Contains(child) &&
+                    !classes.FieldGetters.Contains(classes.Calls.GetValueOrDefault(owner.captures.Parents.at(child))) &&
                     !(node.left != 0 && N(node.left).type != 0 && is_text(node.name, text_length, C) &&
                       get_type(N(node.left).type, C).kind == TypeKind.String && node.fourth == 0))
                     return false;

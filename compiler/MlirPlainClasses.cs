@@ -4,11 +4,13 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
-    internal sealed record Field(int Name, int Initializer, string Storage, Field[] Nested = null);
+    internal sealed record Field(int Name, int Initializer, string Storage, Field[] Nested = null, int FactoryParameter = 0);
     internal sealed record Assignment(int Field, int Argument);
     internal sealed record Construction(int ClassSymbol, Field[] Fields, Assignment[] Assignments);
+    internal sealed record FactoryArgument(int Parameter, string Storage, int Expression);
     internal readonly HashSet<int> ErasedFunctions = [];
     internal readonly Dictionary<int, int> ClassDeclarations = [];
+    internal readonly Dictionary<int, FactoryArgument[]> ClassFactoryArguments = [];
     internal readonly Dictionary<int, Construction> Constructions = [];
     internal readonly Dictionary<int, Field[]> Instances = [];
     internal readonly Dictionary<int, Field[]> LocalInstances = [];
@@ -20,7 +22,9 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field[]> ListReads = [];
     internal readonly Dictionary<int, Field[]> Receivers = [];
     internal readonly HashSet<int> Methods = [];
+    internal readonly HashSet<int> FieldGetters = [];
     internal readonly Dictionary<int, Field> Reads = [];
+    internal readonly HashSet<int> RecordAssertions = [];
     internal readonly Dictionary<int, int> ConstantFieldReads = [];
     internal readonly Dictionary<int, Field> Writes = [];
     internal readonly Dictionary<int, int> Calls = [];
@@ -62,8 +66,21 @@ internal sealed partial class MlirPlainClasses
                 else yield return id;
         }
         var root = ModuleStatements(c.statements).Select((id, order) => (id, order)).ToDictionary(x => x.id, x => x.order);
+        int ReturnedClassDefinition(int functionId)
+        {
+            if (functionId == 0 || N(functionId) is not { kind: NodeKind.Function, left: not 0 } function) return 0;
+            var body = N(function.left);
+            var statement = body.kind == NodeKind.Block && body.children != 0 ? N(body.children) : body;
+            if (statement is not { kind: NodeKind.Return, left: not 0, next: 0 }) return 0;
+            var call = N(statement.left);
+            return call.kind == NodeKind.Call && HasOp(call, "class definition") ? statement.left : 0;
+        }
         var candidates = root.Keys.Where(id => N(id).kind == NodeKind.Variable && N(id).left != 0 &&
-            N(N(id).left).kind == NodeKind.Call && HasOp(N(N(id).left), "class definition")).ToArray();
+            N(N(id).left) is { kind: NodeKind.Call, left: not 0 } call &&
+            (HasOp(call, "class definition") ||
+             N(call.left) is { kind: NodeKind.Name, symbol: not 0 } target &&
+             captures.RootFunctions.ContainsKey(target.symbol) &&
+             ReturnedClassDefinition(get_symbol(target.symbol, c).function) != 0)).ToArray();
         if (candidates.Length == 0) return;
         var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
             .ToLookup(id => N(id).symbol);
@@ -144,7 +161,75 @@ internal sealed partial class MlirPlainClasses
         {
             var declaration = N(id);
             var call = N(declaration.left);
-            if (!Binding(id) || call.children != 0 || call.left == 0) return;
+            if (!Binding(id) || call.left == 0) return;
+            var classSites = new Dictionary<int, FactoryArgument[]>();
+            var factoryParameters = new Dictionary<int, string>();
+            var parameterReads = new HashSet<int>();
+            int returningFactory = 0;
+            if (HasOp(call, "class definition"))
+                classSites.Add(id, []);
+            else
+            {
+                int symbol = N(call.left).symbol;
+                returningFactory = get_symbol(symbol, c).function;
+                var function = N(returningFactory);
+                if (hasEval || declarations.Contains(symbol) || captures.Captured.Contains(symbol) ||
+                    captures.WrittenFunctions.Contains(symbol) || functionValues.Contains(symbol) ||
+                    function.right != 0 || function.third != 0 && !Marker(function.third, "function prototype") ||
+                    function.fourth != 0 || function.internal_continuation)
+                    return;
+                foreach (int parameter in List(function.children))
+                {
+                    var node = N(parameter);
+                    if (!OrdinaryForwardingParameter(node) || node.constant || node.type == 0) return;
+                    string storage = get_type(node.type, c).kind switch {
+                        TypeKind.Number => "!tsnet.number",
+                        TypeKind.Boolean => "!tsnet.optional_boolean",
+                        TypeKind.String => "!tsnet.optional_string",
+                        _ => null
+                    };
+                    if (storage == null || !factoryParameters.TryAdd(node.symbol, storage)) return;
+                }
+                foreach (int reference in names[symbol])
+                {
+                    int site = Parent(reference);
+                    int variable = site != 0 ? Parent(site) : 0;
+                    if (variable == 0 || !Binding(variable) || incoming[reference] != 1 || incoming[site] != 1 ||
+                        N(site) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } invocation || invocation.left != reference ||
+                        N(variable) is not { kind: NodeKind.Variable, constant: true, fourth: 0 } binding ||
+                        binding.left != site || captures.Declarations[variable].IsVar ||
+                        ClassDeclarations.ContainsKey(variable))
+                        return;
+                    var arguments = List(invocation.children).ToArray();
+                    if (arguments.Length != factoryParameters.Count) return;
+                    var capturesAtSite = new FactoryArgument[arguments.Length];
+                    int position = 0;
+                    foreach (int parameter in List(function.children))
+                    {
+                        var param = N(parameter);
+                        int argument = arguments[position];
+                        var value = N(argument);
+                        if (value.kind == NodeKind.Spread || value.kind != NodeKind.Undefined &&
+                            (value.type == 0 || get_type(value.type, c).kind != get_type(param.type, c).kind)) return;
+                        capturesAtSite[position++] = new(param.symbol, factoryParameters[param.symbol], argument);
+                    }
+                    if (!classSites.TryAdd(variable, capturesAtSite)) return;
+                }
+                if (classSites.Count == 0 || id != classSites.Keys.MinBy(site => root[site])) return;
+                var firstArguments = classSites[id];
+                for (int position = 0; position < firstArguments.Length; position++)
+                {
+                    var argument = firstArguments[position];
+                    if (argument.Storage != "!tsnet.number" ||
+                        !classSites.Values.All(arguments => HasDefinedNumber(arguments[position].Expression)))
+                        continue;
+                    factoryParameters[argument.Parameter] = "f64";
+                    foreach (var arguments in classSites.Values)
+                        arguments[position] = arguments[position] with { Storage = "f64" };
+                }
+                call = N(ReturnedClassDefinition(returningFactory));
+            }
+            if (call.children != 0) return;
             int factoryId = SoleFunction(call.left);
             if (factoryId == 0) return;
             var factory = N(factoryId);
@@ -197,6 +282,13 @@ internal sealed partial class MlirPlainClasses
                 }
                 if (field.third != 0 || field.name == 0) return;
                 var initializer = N(field.right);
+                if (initializer.kind == NodeKind.Name && factoryParameters.TryGetValue(initializer.symbol, out string capturedStorage))
+                {
+                    if (!IsFieldName(field.name) || incoming[field.right] != 1 || !parameterReads.Add(field.right) ||
+                        !fields.TryAdd(field.name, new(field.name, field.right, capturedStorage, FactoryParameter: initializer.symbol)))
+                        return;
+                    continue;
+                }
                 string storage = get_type(initializer.type, c).kind switch
                 {
                     TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => "!tsnet.string", _ => null
@@ -208,6 +300,7 @@ internal sealed partial class MlirPlainClasses
                 if (!fields.TryAdd(field.name, new(field.name, field.right, storage, nested))) return;
             }
             if (!initialBrands.SetEquals(brands)) return;
+            if (factoryParameters.Keys.Any(symbol => !names[symbol].All(parameterReads.Contains))) return;
             int constructorId = 0, argumentCount = 0;
             var assignments = new List<Assignment>();
             if (klass.right != 0)
@@ -287,8 +380,10 @@ internal sealed partial class MlirPlainClasses
             var instanceSymbols = new HashSet<int>();
             var localInstances = new HashSet<int>();
             var constructions = new HashSet<int>();
+            var constructionClasses = new Dictionary<int, int>();
             var boundConstructions = new HashSet<int>();
-            foreach (int reference in names[declaration.symbol])
+            foreach (int classSite in classSites.Keys)
+            foreach (int reference in names[N(classSite).symbol])
             {
                 int constructId = Parent(reference);
                 if (constructId == 0 || incoming[reference] != 1 || incoming[constructId] != 1) return;
@@ -298,6 +393,7 @@ internal sealed partial class MlirPlainClasses
                     construct.type != N(klass.fourth).type || List(construct.children).Count() != argumentCount ||
                     List(construct.children).Any(arg => N(arg).kind == NodeKind.Spread)) return;
                 constructions.Add(constructId);
+                constructionClasses.Add(constructId, N(classSite).symbol);
                 if (instanceId != 0 && N(instanceId).kind == NodeKind.Variable && N(instanceId).left == constructId)
                 {
                     var instance = N(instanceId);
@@ -320,6 +416,7 @@ internal sealed partial class MlirPlainClasses
                 }
             }
             var reads = new Dictionary<int, Field>();
+            var assertions = new HashSet<int>();
             var writes = new Dictionary<int, Field>();
             var nullableIndices = new HashSet<int>();
             var calls = new Dictionary<int, int>();
@@ -399,13 +496,28 @@ internal sealed partial class MlirPlainClasses
             }
             bool Use(int receiver, bool allowPrivate)
             {
+                int source = receiver;
                 int propertyId = Parent(receiver);
                 if (propertyId == 0 || incoming[receiver] != 1 || incoming[propertyId] != 1) return false;
                 var property = N(propertyId);
+                // The wrapper keeps the same checker type and cannot change
+                // the layout proved for the receiver underneath it.
+                while (property is { kind: NodeKind.Assert, right: 0, third: 0, fourth: 0, children: 0 } &&
+                    property.left == receiver && property.type == N(receiver).type)
+                {
+                    assertions.Add(propertyId);
+                    receiver = propertyId;
+                    propertyId = Parent(receiver);
+                    if (propertyId == 0 || incoming[propertyId] != 1) return false;
+                    property = N(propertyId);
+                }
                 if (property.kind != NodeKind.Property || property.left != receiver || property.right != 0 || property.name == 0)
                     return false;
                 if (property.fourth == 0 && fields.TryGetValue(property.name, out var field))
+                {
+                    MarkNullableReceiver();
                     return UseField(receiver, propertyId, field);
+                }
                 int functionId = property.fourth == 0 ? publicMethods.GetValueOrDefault(property.name) :
                     allowPrivate ? privateMethods.GetValueOrDefault(N(property.fourth).symbol) : 0;
                 int callId = Parent(propertyId);
@@ -417,8 +529,15 @@ internal sealed partial class MlirPlainClasses
                     List(invocation.children).Any(arg => N(arg).kind == NodeKind.Spread) ||
                     List(invocation.children).Count() != List(firstParameter).Count()) return false;
                 if (property.fourth != 0) privateReferences.Add(property.fourth);
-                if (N(receiver).kind == NodeKind.Index) nullableIndices.Add(receiver);
+                MarkNullableReceiver();
                 return calls.TryAdd(callId, N(functionId).symbol);
+
+                void MarkNullableReceiver()
+                {
+                    if (N(source).kind != NodeKind.Index) return;
+                    nullableIndices.Add(source);
+                    nullableIndices.Add(receiver);
+                }
             }
             var lists = new Dictionary<int, int>();
             var moduleLists = new HashSet<int>();
@@ -610,15 +729,25 @@ internal sealed partial class MlirPlainClasses
 
             var writtenFields = assignments.Select(assignment => assignment.Field)
                 .Concat(writes.Values.Select(field => field.Name)).ToHashSet();
-            var constantFields = fields.Values.Where(field => field.Nested == null && !writtenFields.Contains(field.Name))
+            var constantFields = fields.Values.Where(field => field.Nested == null && field.FactoryParameter == 0 &&
+                !writtenFields.Contains(field.Name))
                 .ToHashSet();
             Field[] layout = fields.Values.Where(field => !constantFields.Contains(field)).ToArray();
-            ClassDeclarations.Add(id, declaration.symbol);
+            foreach (var (classSite, arguments) in classSites)
+            {
+                int symbol = N(classSite).symbol;
+                ClassDeclarations.Add(classSite, symbol);
+                if (arguments.Length != 0) ClassFactoryArguments.Add(classSite, arguments);
+                captures.Captured.Remove(symbol);
+            }
+            captures.Captured.ExceptWith(factoryParameters.Keys);
+            if (returningFactory != 0) ErasedFunctions.Add(N(returningFactory).symbol);
             foreach (int fn in new[] { factoryId, fieldsId, staticsId })
                 ErasedFunctions.Add(N(fn).symbol);
             if (constructorId != 0) ErasedFunctions.Add(N(constructorId).symbol);
-            var constructionPlan = new Construction(declaration.symbol, layout, assignments.ToArray());
-            foreach (int construction in constructions) Constructions.Add(construction, constructionPlan);
+            var initialAssignments = assignments.ToArray();
+            foreach (var (construction, classSymbol) in constructionClasses)
+                Constructions.Add(construction, new(classSymbol, layout, initialAssignments));
             foreach (int symbol in instanceSymbols) Instances.Add(symbol, layout);
             foreach (int symbol in localInstances) LocalInstances.Add(symbol, layout);
             foreach (var (symbol, literal) in lists)
@@ -638,6 +767,16 @@ internal sealed partial class MlirPlainClasses
             {
                 Methods.Add(method);
                 if (receiver != 0) Receivers.Add(receiver, layout);
+                var function = N(get_symbol(method, c).function);
+                if (function.fourth == 0 || N(function.fourth).next != 0) continue;
+                var body = N(function.left);
+                var statement = body.kind == NodeKind.Block && body.children != 0 ? N(body.children) : body;
+                if (statement is { kind: NodeKind.Return, next: 0 } && reads.ContainsKey(statement.left))
+                {
+                    int target = N(statement.left).left;
+                    if (IsName(target, receiver) || N(target).kind == NodeKind.ResolveThis && IsName(N(target).left, receiver))
+                        FieldGetters.Add(method);
+                }
             }
             foreach (var (read, field) in reads)
             {
@@ -648,6 +787,7 @@ internal sealed partial class MlirPlainClasses
                 if (N(receiver).kind == NodeKind.Index) nullableIndices.Add(receiver);
             }
             NullableListReads.UnionWith(nullableIndices);
+            RecordAssertions.UnionWith(assertions);
             foreach (var (write, field) in writes) Writes.Add(write, field);
             foreach (var (syntax, payload) in payloadLiterals) RecordLiterals.Add(syntax, payload);
             foreach (var (symbol, entry) in payloadBindings)
@@ -662,7 +802,6 @@ internal sealed partial class MlirPlainClasses
             foreach (var (methodCall, method) in calls) Calls.Add(methodCall, method);
             captures.Captured.ExceptWith(instanceSymbols);
             captures.Captured.ExceptWith(brands);
-            captures.Captured.Remove(declaration.symbol);
         }
         foreach (int candidate in candidates) SelectClass(candidate);
     }

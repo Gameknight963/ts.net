@@ -140,8 +140,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_check_initialized(i1)");
         if (captures.PlainClasses.NullableListReads.Count != 0 && captures.PlainClasses.Writes.Count != 0)
             module.AppendLine("  func.func private @__tsnet_require_field_receiver(i1, !tsnet.string)");
-        if (captures.PlainClasses.NullableListReads.Count != 0 &&
-            (captures.PlainClasses.Calls.Count != 0 || captures.PlainClasses.ConstantFieldReads.Count != 0))
+        if (captures.PlainClasses.NullableListReads.Count != 0)
             module.AppendLine("  func.func private @__tsnet_require_property_receiver(i1, !tsnet.string)");
         module.AppendLine($"  func.func private @__tsnet_new_uint32_array(i32) -> {Uint32ArrayStorage}");
         module.AppendLine($"  func.func private @__tsnet_uint32_array_length({Uint32ArrayStorage}) -> f64");
@@ -2662,7 +2661,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var constructor = Call("__tsnet_super_constructor", "!tsnet.value", receiver);
                     return Call("__tsnet_super_call", "!tsnet.value", receiver, constructor, ArgumentArray(n.children));
                 }
-                case NodeKind.Assert: return Assertion(n);
+                case NodeKind.Assert: return owner.captures.PlainClasses.RecordAssertions.Contains(id) ? Expression(n.left) : Assertion(n);
                 case NodeKind.BuiltinNamespace: return Builtin(n);
                 case NodeKind.BuiltinError: return Call("__tsnet_error_constructor", "!tsnet.value", Text(owner.Op(n)));
                 case NodeKind.Object:
@@ -3025,11 +3024,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var field))
                     {
                         var receiver = Expression(n.left);
+                        RequireClassReadReceiver(n.left, receiver, n.name);
                         if (owner.captures.PlainClasses.ConstantFieldReads.TryGetValue(id, out int initializer))
-                        {
-                            RequireClassReadReceiver(n.left, receiver, n.name);
                             return Expression(initializer);
-                        }
                         string storage = owner.ClrFieldType(field);
                         return Unpack(Instruction($"\"tsnet.clr_record_read\"({receiver.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({receiver.Type}) -> {storage}", storage));
                     }
@@ -3109,7 +3106,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (terminated) return; // Declarations were already collected for hoisting.
             if (owner.captures.PlainClasses.ClassDeclarations.TryGetValue(id, out int classSymbol))
             {
-                Line($"\"tsnet.static_mark\"() {{slot = \"{classSymbol}\"}} : () -> ()");
+                InitializePlainClass(id, classSymbol);
                 return;
             }
             switch (n.kind)
