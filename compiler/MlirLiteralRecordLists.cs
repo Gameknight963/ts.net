@@ -43,7 +43,8 @@ internal sealed partial class MlirPlainClasses
                 other.Nested != null && SameFieldLayout(field.Nested, other.Nested))));
 
     internal static Field[] LiteralFields(int id, Compiler c, bool allowNested = false, int budget = 16,
-        Func<int, string> leafStorage = null, Func<int, int> literalMethod = null, Func<int, int> storedClosure = null)
+        Func<int, string> leafStorage = null, Func<int, int> literalMethod = null, Func<int, int> storedClosure = null,
+        Func<int, int, Field[]> recordReference = null)
     {
         if (budget == 0) return null;
         Node N(int entry) => get_node(entry, c);
@@ -77,10 +78,14 @@ internal sealed partial class MlirPlainClasses
                 TypeKind.String when DefinedStringLiteral(field.left, c) => "!tsnet.string",
                 _ => null
             };
-            storage ??= leafStorage?.Invoke(field.left);
-            var nested = storage == null && allowNested && value.kind == NodeKind.Object
-                ? LiteralFields(field.left, c, allowNested: true, budget: budget - 1,
-                    leafStorage: leafStorage, literalMethod: literalMethod, storedClosure: storedClosure) : null;
+            Field[] nested = null;
+            if (storage == null && allowNested)
+                nested = value.kind == NodeKind.Object
+                    ? LiteralFields(field.left, c, allowNested: true, budget: budget - 1,
+                        leafStorage: leafStorage, literalMethod: literalMethod, storedClosure: storedClosure,
+                        recordReference: recordReference)
+                    : recordReference?.Invoke(field.left, budget - 1);
+            if (nested == null) storage ??= leafStorage?.Invoke(field.left);
             int method = storage == null && nested == null && value.kind == NodeKind.FunctionValue
                 ? literalMethod?.Invoke(field.left) ?? 0 : 0;
             if (storage == null && nested == null && method == 0) return null;

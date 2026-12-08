@@ -91,7 +91,7 @@ internal sealed partial class MlirCapturePlan
         var recordBindings = new Dictionary<int, MlirPlainClasses.Field[]>();
         var recordLiterals = new Dictionary<int, MlirPlainClasses.Field[]>();
         var recordReads = new Dictionary<int, MlirPlainClasses.Field>();
-        var recordArguments = new List<(int Id, MlirPlainClasses.Field[] Layout)>();
+        var requiredRecords = new List<(int Id, MlirPlainClasses.Field[] Layout)>();
         var recordMethods = new HashSet<int>();
         var recordMethodCalls = new Dictionary<int, int>();
         var recordMethodSites = new Dictionary<int, List<int>>();
@@ -250,9 +250,9 @@ internal sealed partial class MlirCapturePlan
         var missing = Reachable(arrayReads, regexFlow);
         if (needsPresent.Overlaps(missing)) return;
         if (!requiredValues.IsSubsetOf(values) || selectedCallbacks.Any(group =>
-            group.Targets.Any(target => !functionResults.Contains(target.symbol))) || recordArguments.Any(argument =>
-            !recordValues.TryGetValue(argument.Id, out var actual) ||
-            !MlirPlainClasses.SameFieldLayout(argument.Layout, actual)) || !PlanClosureLayouts(out var closures) || !PlanMatches()) return;
+            group.Targets.Any(target => !functionResults.Contains(target.symbol))) || requiredRecords.Any(record =>
+            !recordValues.TryGetValue(record.Id, out var actual) ||
+            !MlirPlainClasses.SameFieldLayout(record.Layout, actual)) || !PlanClosureLayouts(out var closures) || !PlanMatches()) return;
         RegExpBindings.UnionWith(bindings);
         RegExpArrayLiterals.UnionWith(arrayLiterals);
         MissingRegExpValues.UnionWith(missing);
@@ -488,7 +488,7 @@ internal sealed partial class MlirCapturePlan
             if (layout != null)
             {
                 if (!BindRecord(symbol, layout)) return false;
-                foreach (int actual in supplied) recordArguments.Add((actual, layout));
+                foreach (int actual in supplied) requiredRecords.Add((actual, layout));
                 return true;
             }
             if (supplied.Any(StringArgument)) return BindUnionParameter(symbol, supplied);
@@ -688,9 +688,45 @@ internal sealed partial class MlirCapturePlan
             while (N(Parent(id)) is { kind: NodeKind.Property } field && field.left == id &&
                 N(Parent(Parent(id))).kind == NodeKind.Object) id = Parent(Parent(id));
             if (recordLiterals.ContainsKey(id)) return true;
-            var layout = MlirPlainClasses.LiteralFields(id, c, allowNested: true, leafStorage: RegexLeaf,
-                literalMethod: LiteralMethod, storedClosure: storedClosures.GetValueOrDefault);
-            return layout != null && AddLiteralFields(id, layout) && QueueRecord(id, layout);
+            var literals = new Dictionary<int, MlirPlainClasses.Field[]>();
+            var visiting = new HashSet<int>();
+            if (DescribeRecord(id, 16) == null) return false;
+            foreach (var (literal, layout) in literals)
+                if (!recordLiterals.ContainsKey(literal) &&
+                    (!AddLiteralFields(literal, layout) || !QueueRecord(literal, layout))) return false;
+            return true;
+
+            MlirPlainClasses.Field[] DescribeRecord(int value, int budget)
+            {
+                if (budget == 0 || value == 0 || incoming[value] != 1) return null;
+                if (recordValues.TryGetValue(value, out var existing) ||
+                    recordLiterals.TryGetValue(value, out existing) || literals.TryGetValue(value, out existing))
+                    return existing;
+                if (!visiting.Add(value)) return null;
+                try
+                {
+                    var node = N(value);
+                    if (node.kind == NodeKind.Object)
+                    {
+                        var layout = MlirPlainClasses.LiteralFields(value, c, allowNested: true, budget: budget,
+                            leafStorage: RegexLeaf, literalMethod: LiteralMethod, storedClosure: storedClosures.GetValueOrDefault,
+                            recordReference: DescribeRecord);
+                        if (layout != null) literals.Add(value, layout);
+                        return layout;
+                    }
+                    if (node.kind == NodeKind.Name && declarations[node.symbol].Count() == 1)
+                    {
+                        var binding = declarations[node.symbol].Single().Value;
+                        if (!binding.IsVar && !binding.IsParameter &&
+                            binding.Source is { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 })
+                            return DescribeRecord(binding.Source.left, budget - 1);
+                    }
+                    if (node is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 })
+                        return DescribeRecord(node.left, budget - 1)?.FirstOrDefault(field => field.Name == node.name)?.Nested;
+                    return null;
+                }
+                finally { visiting.Remove(value); }
+            }
         }
 
         int LiteralMethod(int initializer)
@@ -721,10 +757,11 @@ internal sealed partial class MlirCapturePlan
             if (incoming[id] != 1 || !recordLiterals.TryAdd(id, layout)) return false;
             foreach (var field in layout)
             {
-                if (field.Nested != null)
+                if (field.Nested != null && N(field.Initializer).kind == NodeKind.Object)
                 {
                     if (!AddLiteralFields(field.Initializer, field.Nested)) return false;
                 }
+                else if (field.Nested != null) requiredRecords.Add((field.Initializer, field.Nested));
                 else if (field.MethodSymbol != 0) recordMethods.Add(field.MethodSymbol);
                 else if (field.Storage == RegExpStorage)
                 {
@@ -759,6 +796,8 @@ internal sealed partial class MlirCapturePlan
             if (incoming[id] != 1) return false;
             int parent = Parent(id);
             var consumer = N(parent);
+            if (consumer.kind == NodeKind.Property && consumer.left == id && N(Parent(parent)).kind == NodeKind.Object)
+                return AddRecordLiteral(Parent(parent));
             if (consumer is { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } &&
                 consumer.left == id && Declarations.TryGetValue(parent, out var declaration) &&
                 !declaration.IsVar && !declaration.IsParameter) return BindRecord(consumer.symbol, layout);
