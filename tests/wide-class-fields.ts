@@ -117,6 +117,8 @@ console.log('undefined keys', Object.keys(undefinedFields).join(','));
 console.log('after copying states', undefinedFields.f0, undefinedFields.f15, undefinedFields.f16, undefinedFields.flag);
 const nullText = new PrimitiveFields(NaN, null as any, false);
 console.log('nullable states', Number.isNaN(nullText.f16), nullText.text === null, nullText.flag);
+const numberText = new PrimitiveFields(0, 42 as any, false);
+console.log('non-string text', typeof numberText.text, numberText.text);
 function beforeEmpty(): EmptyLater {return new EmptyLater();}
 try {beforeEmpty();} catch (error) {console.log('empty tdz', (error as Error).name);}
 class EmptyLater {value = 19;}

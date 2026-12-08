@@ -1782,6 +1782,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 var value = Call(p.third != 0 ? "__tsnet_function_rest" : "__tsnet_function_argument", "!tsnet.value", new("%arguments", "!tsnet.value"), Integer(index++));
                 string type = owner.ParameterType(p);
+                // An erased caller can pass null or another value that the
+                // optional string ABI cannot carry through to the body.
+                if (!owner.NoDynamic && type == "!tsnet.optional_string")
+                    throw new MlirStringRepresentationException("Callable string parameters need general value storage");
                 if (type != "!tsnet.value") value = Call("__tsnet_checked_" + ScalarTag(type), type, value);
                 args.Add(value);
             }
