@@ -4,14 +4,17 @@ internal sealed partial class MlirFrontend
 {
     sealed partial class Body
     {
-        Value TypedMapVisit(Node call, CollectionAccumulator proof)
+        Value TypedCollectionVisit(Node call, CollectionAccumulator proof)
         {
             if (!initialized.Contains(proof.Target) && !switchBindings.ContainsKey(proof.Target))
-                throw RejectTyped(call, "Map callback may read a binding before initialization");
-            var map = Expression(N(call.left).left);
-            var count = Call("__tsnet_typed_map_slots", "i32", map);
-            var buffer = Call("__tsnet_typed_map_dense", "memref<?xf64>", map);
-            var dense = Call("__tsnet_has_packed_number_buffer", "i1", buffer);
+                throw RejectTyped(call, "Collection callback may read a binding before initialization");
+            var collection = Expression(N(call.left).left);
+            bool isMap = collection.Type == NumericMapStorage;
+            string prefix = TypedCollectionPrefix(collection.Type);
+            var count = Call(prefix + "slots", "i32", collection);
+            var buffer = isMap ? Call(prefix + "dense", "memref<?xf64>", collection) : default;
+            var dense = isMap ? Call("__tsnet_has_packed_number_buffer", "i1", buffer) :
+                Call(prefix + "is_dense", "i1", collection);
             var zero = Integer(0);
             var one = Integer(1);
             string densePath = Label(), sparsePath = Label(), end = Label();
@@ -25,8 +28,8 @@ internal sealed partial class MlirFrontend
 
             void EmitLoop(bool packed)
             {
-                var firstKey = packed && proof.Parameters.Count == 2
-                    ? Call("__tsnet_typed_map_first_key", "f64", map) : default;
+                bool readsKey = proof.Parameters.Count >= (isMap ? 2 : 1);
+                var firstKey = packed && readsKey ? Call(prefix + "first_key", "f64", collection) : default;
                 string loop = Label(), read = Label(), step = Label();
                 var slot = new Value("%v" + nextValue++, "i32");
                 Jump($"{loop}({zero.Name} : i32)");
@@ -37,13 +40,14 @@ internal sealed partial class MlirFrontend
                 if (!packed)
                 {
                     string visit = Label();
-                    var live = Call("__tsnet_typed_map_live", "i1", map, slot);
+                    var live = Call(prefix + "live", "i1", collection, slot);
                     Line($"cf.cond_br {live.Name}, ^{visit}, ^{step}");
                     Mark(visit);
                 }
                 var current = Read(Binding(proof.Target));
-                var value = proof.Parameters.Count >= 1 ? ReadValue() : default;
-                var key = proof.Parameters.Count == 2 ? ReadKey() : default;
+                var value = isMap && proof.Parameters.Count >= 1 ? ReadValue() : default;
+                var key = readsKey ? ReadKey() : default;
+                if (!isMap) value = key;
                 var right = proof.Update ? Constant(1) : VisitExpression(proof.Right, current, value, key);
                 var result = proof.Plain ? right : Arithmetic(proof.Opcode switch {
                     0x58 => "add", 0x59 => "sub", 0x5a => "mul", _ => "div"
@@ -56,13 +60,13 @@ internal sealed partial class MlirFrontend
 
                 Value ReadValue()
                 {
-                    if (!packed) return Unpack(Call("__tsnet_typed_map_value", "!tsnet.number", map, slot));
+                    if (!packed) return Unpack(Call(prefix + "value", "!tsnet.number", collection, slot));
                     var offset = Instruction($"arith.index_cast {slot.Name} : i32 to index", "index");
                     return Instruction($"memref.load {buffer.Name}[{offset.Name}] : memref<?xf64>", "f64");
                 }
                 Value ReadKey()
                 {
-                    if (!packed) return Unpack(Call("__tsnet_typed_map_key", "!tsnet.number", map, slot));
+                    if (!packed) return Unpack(Call(prefix + "key", "!tsnet.number", collection, slot));
                     var offset = Instruction($"arith.sitofp {slot.Name} : i32 to f64", "f64");
                     return Arithmetic("add", firstKey, offset);
                 }

@@ -87,7 +87,7 @@ internal static partial class MlirAssemblyEmitter
         if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "uint32_array" or "numeric_array" or
             "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" or
             "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or
-            "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "string_array" or "optional_string" ||
+            "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "string_array" or "optional_string" ||
             type.Kind == "opaque" && Text(type.NamespaceHex) == "poc" && Text(type.DataHex) == "string")
             return;
         throw Disabled(function, source, $"storage type '{type.Kind}'");
@@ -152,6 +152,22 @@ internal static partial class MlirAssemblyEmitter
                 "Has" or "Delete" => Signature(Kind.Boolean, Kind.NumericMap, Kind.Number),
                 "HasRaw" or "DeleteRaw" => Signature(Kind.Boolean, Kind.NumericMap, Kind.Double),
                 "Clear" => Signature(Kind.Void, Kind.NumericMap),
+                _ => false
+            };
+        if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedNumberSet" })
+            return binding.Method switch
+            {
+                "Create" => Signature(Kind.NumericSet),
+                "SlotCount" => Signature(Kind.Int32, Kind.NumericSet),
+                "FirstKey" or "Size" => Signature(Kind.Double, Kind.NumericSet),
+                "IsDense" => Signature(Kind.Boolean, Kind.NumericSet),
+                "IsLive" => Signature(Kind.Boolean, Kind.NumericSet, Kind.Int32),
+                "KeyAt" => Signature(Kind.Number, Kind.NumericSet, Kind.Int32),
+                "Add" => Signature(Kind.NumericSet, Kind.NumericSet, Kind.Number),
+                "AddRaw" => Signature(Kind.NumericSet, Kind.NumericSet, Kind.Double),
+                "Has" or "Delete" => Signature(Kind.Boolean, Kind.NumericSet, Kind.Number),
+                "HasRaw" or "DeleteRaw" => Signature(Kind.Boolean, Kind.NumericSet, Kind.Double),
+                "Clear" => Signature(Kind.Void, Kind.NumericSet),
                 _ => false
             };
         if (IsTypedPromiseBinding(binding))

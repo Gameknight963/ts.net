@@ -5,22 +5,29 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal const string NumericMapStorage = "!tsnet.numeric_map";
-    internal enum MapMethod { Set, Get, Has, Delete, Clear }
-    internal readonly HashSet<int> NumericMapBindings = [];
-    internal readonly HashSet<int> NumericMapConstructions = [];
+    internal const string NumericSetStorage = "!tsnet.numeric_set";
+    internal enum CollectionMethod { Insert, Get, Has, Delete, Clear }
+    internal readonly Dictionary<int, string> NumericCollectionBindings = [];
+    internal readonly Dictionary<int, string> NumericCollectionConstructions = [];
     internal readonly HashSet<int> OrderedMapConstructions = [];
-    internal readonly HashSet<int> NumericMapSizes = [];
-    internal readonly Dictionary<int, MapMethod> NumericMapCalls = [];
-    internal readonly Dictionary<int, CollectionAccumulator> NumericMapVisits = [];
-    internal readonly HashSet<int> NumericMapVisitorFunctions = [];
+    internal readonly HashSet<int> NumericCollectionSizes = [];
+    internal readonly Dictionary<int, CollectionMethod> NumericCollectionCalls = [];
+    internal readonly Dictionary<int, CollectionAccumulator> NumericCollectionVisits = [];
+    internal readonly HashSet<int> NumericCollectionVisitorFunctions = [];
 
-    void PlanTypedMaps(Compiler c)
+    void PlanTypedCollections(Compiler c)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
-        bool EmptyMap(Node node) => node is { kind: NodeKind.Construct, left: not 0, right: 0, third: 0,
-            fourth: 0, children: 0 } && N(node.left) is { kind: NodeKind.BuiltinNamespace } target &&
-            is_text(get_token(target.token, c).text, "Map", c);
-        var candidates = Declarations.Where(entry => EmptyMap(N(entry.Value.Source.left))).ToArray();
+        string EmptyCollection(Node node)
+        {
+            if (node is not { kind: NodeKind.Construct, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                N(node.left) is not { kind: NodeKind.BuiltinNamespace } target) return null;
+            int name = get_token(target.token, c).text;
+            if (is_text(name, "Map", c)) return NumericMapStorage;
+            return is_text(name, "Set", c) ? NumericSetStorage : null;
+        }
+        var candidates = Declarations.Select(entry => (entry.Key, entry.Value, Type: EmptyCollection(N(entry.Value.Source.left))))
+            .Where(entry => entry.Type != null).ToArray();
         if (candidates.Length == 0) return;
         var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
             .ToLookup(id => N(id).symbol);
@@ -29,11 +36,12 @@ internal sealed partial class MlirCapturePlan
         ILookup<int, int> functionValues = null;
         var visitorFunctions = new Dictionary<int, int>();
 
-        foreach (var (declaration, binding) in candidates)
+        foreach (var (declaration, binding, type) in candidates)
         {
+            bool isMap = type == NumericMapStorage;
             var bindings = new HashSet<int>();
             var sizes = new HashSet<int>();
-            var calls = new Dictionary<int, MapMethod>();
+            var calls = new Dictionary<int, CollectionMethod>();
             var visits = new Dictionary<int, CollectionAccumulator>();
             var pending = new Queue<int>();
             if (!AddBinding(declaration)) continue;
@@ -41,16 +49,16 @@ internal sealed partial class MlirCapturePlan
             while (valid && pending.TryDequeue(out int symbol))
                 valid = names[symbol].All(Use);
             if (!valid) continue;
-            NumericMapBindings.UnionWith(bindings);
-            NumericMapConstructions.Add(binding.Source.left);
-            if (visits.Count != 0) OrderedMapConstructions.Add(binding.Source.left);
-            NumericMapSizes.UnionWith(sizes);
-            foreach (var (site, method) in calls) NumericMapCalls.Add(site, method);
+            foreach (int symbol in bindings) NumericCollectionBindings.Add(symbol, type);
+            NumericCollectionConstructions.Add(binding.Source.left, type);
+            if (isMap && visits.Count != 0) OrderedMapConstructions.Add(binding.Source.left);
+            NumericCollectionSizes.UnionWith(sizes);
+            foreach (var (site, method) in calls) NumericCollectionCalls.Add(site, method);
             foreach (var (site, proof) in visits)
             {
-                NumericMapVisits.Add(site, proof);
+                NumericCollectionVisits.Add(site, proof);
                 var callback = N(N(site).children);
-                NumericMapVisitorFunctions.Add(callback.symbol);
+                NumericCollectionVisitorFunctions.Add(callback.symbol);
                 visitorFunctions.Add(callback.left, proof.Target);
             }
 
@@ -108,13 +116,13 @@ internal sealed partial class MlirCapturePlan
                         visits.Add(callId, visitor);
                         return true;
                     }
-                    MapMethod? method = is_text(use.name, "set", c) ? MapMethod.Set :
-                        is_text(use.name, "get", c) ? MapMethod.Get :
-                        is_text(use.name, "has", c) ? MapMethod.Has :
-                        is_text(use.name, "delete", c) ? MapMethod.Delete :
-                        is_text(use.name, "clear", c) ? MapMethod.Clear : null;
+                    CollectionMethod? method = is_text(use.name, isMap ? "set" : "add", c) ? CollectionMethod.Insert :
+                        isMap && is_text(use.name, "get", c) ? CollectionMethod.Get :
+                        is_text(use.name, "has", c) ? CollectionMethod.Has :
+                        is_text(use.name, "delete", c) ? CollectionMethod.Delete :
+                        is_text(use.name, "clear", c) ? CollectionMethod.Clear : null;
                     if (method == null) return false;
-                    int arity = method == MapMethod.Set ? 2 : method == MapMethod.Clear ? 0 : 1;
+                    int arity = method == CollectionMethod.Insert && isMap ? 2 : method == CollectionMethod.Clear ? 0 : 1;
                     int argument = call.children;
                     for (int i = 0; i < arity; i++)
                     {
@@ -125,13 +133,13 @@ internal sealed partial class MlirCapturePlan
                         argument = node.next;
                     }
                     if (argument != 0) return false;
-                    if (method == MapMethod.Clear)
+                    if (method == CollectionMethod.Clear)
                     {
                         var statement = N(Parents.at(callId));
                         if (statement.kind != NodeKind.Expression || statement.left != callId) return false;
                     }
                     calls[callId] = method.Value;
-                    if (method != MapMethod.Set) return true;
+                    if (method != CollectionMethod.Insert) return true;
                     id = callId;
                 }
                 return false;

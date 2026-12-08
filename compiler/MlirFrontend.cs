@@ -79,14 +79,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             var node = get_node(id, compiler);
             if (node.kind == NodeKind.FunctionValue && !captures.PlainClasses.Methods.Contains(node.symbol) &&
-                !captures.PlainClasses.ErasedFunctions.Contains(node.symbol) && !captures.NumericMapVisitorFunctions.Contains(node.symbol) && !captures.TypedClosures.ContainsKey(node.symbol) &&
+                !captures.PlainClasses.ErasedFunctions.Contains(node.symbol) && !captures.NumericCollectionVisitorFunctions.Contains(node.symbol) && !captures.TypedClosures.ContainsKey(node.symbol) &&
                 !captures.TypedCallbackTargets.Contains(node.symbol) && !captures.StoredClosureResults.ContainsKey(node.symbol) &&
                 !captures.NumberPromiseHandlers.Contains(node.symbol) && !captures.NumberPromiseExecutors.ContainsKey(node.symbol)) adapters.Add(node.symbol);
         }
         for (int id = compiler.functions; id != 0; id = get_node(id, compiler).next)
         {
             Node f = get_node(id, compiler);
-            if (captures.PlainClasses.ErasedFunctions.Contains(f.symbol) || captures.NumericMapVisitorFunctions.Contains(f.symbol) || captures.StoredClosureResults.ContainsKey(f.symbol)) continue;
+            if (captures.PlainClasses.ErasedFunctions.Contains(f.symbol) || captures.NumericCollectionVisitorFunctions.Contains(f.symbol) || captures.StoredClosureResults.ContainsKey(f.symbol)) continue;
             if (f.left == 0 || !SupportedType(f.type) || f.constant && f.third == 0 && f.right == 0)
                 throw Error(f, "Unsupported function form or value type");
             if (f.right != 0)
@@ -445,7 +445,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             return PlainClassType(record);
         if (captures.TypedCallbackBindings.TryGetValue(node.symbol, out var callback)) return CallbackType(callback);
         if (captures.TypedArrayBindings.TryGetValue(node.symbol, out var arrayType)) return arrayType;
-        if (captures.NumericMapBindings.Contains(node.symbol)) return NumericMapStorage;
+        if (captures.NumericCollectionBindings.TryGetValue(node.symbol, out string collection)) return collection;
         if (captures.Uint8ArrayParameters.Contains(node.symbol)) return MlirCapturePlan.Uint8ArrayStorage;
         if (captures.ReturnedClosureBindings.TryGetValue(node.symbol, out int closure) ||
             node.kind == NodeKind.Function && captures.ReturnedClosureFactories.TryGetValue(node.symbol, out closure))
@@ -805,7 +805,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_number_text"] = new("Tsnet.Runtime", "", "Js", "MlirNumberText"),
             ["__tsnet_boolean_text"] = new("Tsnet.Runtime", "", "Js", "MlirBooleanText")
         };
-        BindNumericMaps(bindings);
+        BindNumericCollections(bindings);
         BindStringArrays(bindings);
         BindTypedStringMethods(bindings);
         bindings.Add("__tsnet_join_numeric_array", new("Tsnet.Runtime", "", "TypedNumberArray", "Join"));
@@ -2689,8 +2689,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 {
                     if (owner.captures.Uint8ArrayLiterals.TryGetValue(id, out string bytes))
                         return Call("__tsnet_uint8_literal", MlirCapturePlan.Uint8ArrayStorage, Text(bytes));
-                    if (owner.captures.NumericMapConstructions.Contains(id))
-                        return Call(owner.captures.OrderedMapConstructions.Contains(id) ? "__tsnet_typed_map_new_ordered" : "__tsnet_typed_map_new", NumericMapStorage);
+                    if (owner.captures.NumericCollectionConstructions.TryGetValue(id, out string collection))
+                        return Call(TypedCollectionPrefix(collection) + (owner.captures.OrderedMapConstructions.Contains(id) ? "new_ordered" : "new"), collection);
                     if (owner.captures.NumberPromiseConstructors.Contains(id)) return NewTypedPromise(n);
                     if (owner.captures.PlainClasses.Constructions.TryGetValue(id, out var constructionPlan))
                         return ConstructPlainClass(n, constructionPlan, id == checkedClassConstruction);
@@ -2822,10 +2822,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
-                    if (owner.captures.NumericMapVisits.TryGetValue(id, out var mapVisitor))
-                        return TypedMapVisit(n, mapVisitor);
-                    if (owner.captures.NumericMapCalls.TryGetValue(id, out var mapMethod))
-                        return TypedMapCall(n, mapMethod);
+                    if (owner.captures.NumericCollectionVisits.TryGetValue(id, out var visitor))
+                        return TypedCollectionVisit(n, visitor);
+                    if (owner.captures.NumericCollectionCalls.TryGetValue(id, out var typedCollectionMethod))
+                        return TypedCollectionCall(n, typedCollectionMethod);
                     if (owner.captures.TypedCallbackCalls.TryGetValue(id, out var callback))
                         return InvokeTypedCallback(n, callback, owner.captures.DirectCallbackCalls.Contains(id));
                     if (owner.captures.ReturnedClosureCalls.TryGetValue(id, out int returnedClosure))
@@ -3013,8 +3013,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         ? forwarded : EmitDirectCall(n, callee);
                 }
                 case NodeKind.Property:
-                    if (owner.captures.NumericMapSizes.Contains(id))
-                        return Call("__tsnet_typed_map_size", "f64", Expression(n.left));
+                    if (owner.captures.NumericCollectionSizes.Contains(id))
+                    {
+                        var collection = Expression(n.left);
+                        return Call(TypedCollectionPrefix(collection.Type) + "size", "f64", collection);
+                    }
                     if (owner.captures.PlainClasses.ListLengths.Contains(id)) return RecordCollectionLength(n);
                     if (owner.captures.ClosureListLengths.Contains(id) ||
                         owner.captures.NumberPromiseListLengths.Contains(id))
