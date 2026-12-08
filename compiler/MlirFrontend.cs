@@ -424,6 +424,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
     string StorageType(Node node)
     {
+        if (node.kind == NodeKind.Function && captures.PlainClasses.ListResults.TryGetValue(node.symbol, out var list))
+            return PlainClassType(list, list: true);
         if (node.kind == NodeKind.Function && captures.PlainClasses.RecordResults.TryGetValue(node.symbol, out var record))
             return PlainClassType(record);
         if (captures.TypedCallbackBindings.TryGetValue(node.symbol, out var callback)) return CallbackType(callback);
@@ -2670,7 +2672,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
                 case NodeKind.Index:
                     if (owner.captures.PlainClasses.ListReads.TryGetValue(id, out var elementFields))
-                        return ReadClrList(n, owner.PlainClassType(elementFields),
+                        return ReadTypedClassList(id, n, owner.PlainClassType(elementFields),
                             owner.captures.PlainClasses.NullableListReads.Contains(id));
                     return PropertyRead(PropertyReference(n), n);
                 case NodeKind.HasProperty:
@@ -3176,7 +3178,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.For: case NodeKind.While: case NodeKind.Do:
                 {
-                    if (TryScalarFunctionLoop(id, n) || TryCollectionMethodLoop(id, n) || TryGuardedAppendLoop(id, n) ||
+                    if (TryTypedClassListLoop(id, n) || TryScalarFunctionLoop(id, n) || TryCollectionMethodLoop(id, n) || TryGuardedAppendLoop(id, n) ||
                         TryPureArraySum(id, n) || TryClassArrayStringLoop(id, n) || TryClassArrayProjectionLoop(id, n)) break;
                     var outerEnvironment = (environment, environmentSlot);
                     bool capturedLoop = n.kind == NodeKind.For && EnterScope(id);

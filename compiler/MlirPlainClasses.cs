@@ -14,6 +14,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field[]> LocalInstances = [];
     internal readonly Dictionary<int, Field[]> Lists = [];
     internal readonly Dictionary<int, Field[]> ListLiterals = [];
+    internal readonly Dictionary<int, Field[]> ListResults = [];
     internal readonly HashSet<int> ListLengths = [];
     internal readonly HashSet<int> ListPushes = [];
     internal readonly Dictionary<int, Field[]> ListReads = [];
@@ -358,6 +359,9 @@ internal sealed partial class MlirPlainClasses
             }
             var lists = new Dictionary<int, int>();
             var moduleLists = new HashSet<int>();
+            var aliases = new HashSet<int>();
+            var listResults = new HashSet<int>();
+            var listUses = new Queue<int>();
             var lengths = new HashSet<int>();
             var pushes = new HashSet<int>();
             var indices = new HashSet<int>();
@@ -381,33 +385,78 @@ internal sealed partial class MlirPlainClasses
                 if (Lists.ContainsKey(variable.symbol) || !List(N(variable.left).children).All(IncludeItem)) return;
                 lists.Add(variable.symbol, variable.left);
                 if (moduleList) moduleLists.Add(variable.symbol);
-                foreach (int reference in names[variable.symbol])
+                foreach (int reference in names[variable.symbol]) listUses.Enqueue(reference);
+            }
+            while (listUses.TryDequeue(out int reference))
+            {
+                int memberId = Parent(reference);
+                if (memberId == 0 || incoming[reference] != 1 || incoming[memberId] > 1) return;
+                var member = N(memberId);
+                if (member.left != reference || member.third != 0 || member.children != 0) return;
+                if (member.kind == NodeKind.Index && member.fourth == 0 && member.right != 0 &&
+                    get_type(N(member.right).type, c).kind == TypeKind.Number)
                 {
-                    int memberId = Parent(reference);
-                    if (memberId == 0 || incoming[reference] != 1 || incoming[memberId] != 1) return;
-                    var member = N(memberId);
-                    if (member.left != reference || member.third != 0 || member.children != 0) return;
-                    if (member.kind == NodeKind.Index && member.fourth == 0 && member.right != 0 &&
-                        get_type(N(member.right).type, c).kind == TypeKind.Number)
+                    if (!Use(memberId, false)) return;
+                    indices.Add(memberId);
+                }
+                else if (member.kind == NodeKind.Property && member.right == 0 && member.fourth == 0)
+                {
+                    if (is_text(member.name, "length", c) && ReadOnly(memberId))
+                        lengths.Add(memberId);
+                    else if (is_text(member.name, "push", c))
                     {
-                        if (!Use(memberId, false)) return;
-                        indices.Add(memberId);
-                    }
-                    else if (member.kind == NodeKind.Property && member.right == 0 && member.fourth == 0)
-                    {
-                        if (is_text(member.name, "length", c) && ReadOnly(memberId))
-                            lengths.Add(memberId);
-                        else if (is_text(member.name, "push", c))
-                        {
-                            int callId = Parent(memberId);
-                            if (callId == 0 || N(callId) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } push ||
-                                push.left != memberId || !List(push.children).All(IncludeItem)) return;
-                            pushes.Add(callId);
-                        }
-                        else return;
+                        int callId = Parent(memberId);
+                        if (callId == 0 || N(callId) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } push ||
+                            push.left != memberId || !List(push.children).All(IncludeItem)) return;
+                        pushes.Add(callId);
                     }
                     else return;
                 }
+                else if (member.kind == NodeKind.Variable && member.constant && member.fourth == 0 &&
+                    (Binding(memberId) || LocalConstant(memberId)))
+                {
+                    if (!aliases.Add(member.symbol) || lists.ContainsKey(member.symbol) || Lists.ContainsKey(member.symbol)) return;
+                    if (Binding(memberId)) moduleLists.Add(member.symbol);
+                    foreach (int alias in names[member.symbol]) listUses.Enqueue(alias);
+                }
+                else if (member.kind != NodeKind.Return || !FollowListReturn(memberId)) return;
+            }
+
+            bool FollowListReturn(int returnId)
+            {
+                int owner = Parent(returnId);
+                if (owner == 0) return false;
+                var body = N(owner);
+                int bodyId = returnId;
+                if (body.kind == NodeKind.Block)
+                {
+                    if (body.children != returnId || N(returnId).next != 0) return false;
+                    bodyId = owner;
+                    owner = Parent(owner);
+                    if (owner == 0) return false;
+                }
+                var function = N(owner);
+                int symbol = function.symbol;
+                if (hasEval || function.kind != NodeKind.Function || function.left != bodyId ||
+                    !captures.RootFunctions.ContainsKey(symbol) || get_symbol(symbol, c).function != owner ||
+                    declarations.Contains(symbol) ||
+                    function.right != 0 || function.fourth != 0 || function.internal_continuation ||
+                    get_type(function.type, c).kind != TypeKind.Array || captures.Captured.Contains(symbol) ||
+                    captures.WrittenFunctions.Contains(symbol) || functionValues.Contains(symbol) ||
+                    ListResults.ContainsKey(symbol) || !listResults.Add(symbol))
+                    return false;
+                int count = List(function.children).Count();
+                if (!List(function.children).All(id => OrdinaryForwardingParameter(N(id)))) return false;
+                foreach (int name in names[symbol])
+                {
+                    int callId = Parent(name);
+                    if (callId == 0 || incoming[name] != 1 || incoming[callId] > 1 ||
+                        N(callId) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } call ||
+                        call.left != name || List(call.children).Count() != count ||
+                        List(call.children).Any(arg => N(arg).kind == NodeKind.Spread)) return false;
+                    listUses.Enqueue(callId);
+                }
+                return true;
             }
             if (constructions.Count == 0 && lists.Count == 0) return;
             foreach (int construction in constructions)
@@ -441,6 +490,8 @@ internal sealed partial class MlirPlainClasses
                 Lists.Add(symbol, layout);
                 ListLiterals.Add(literal, layout);
             }
+            foreach (int alias in aliases) Lists.Add(alias, layout);
+            foreach (int function in listResults) ListResults.Add(function, layout);
             ModuleLists.UnionWith(moduleLists);
             captures.Captured.ExceptWith(moduleLists);
             ListLengths.UnionWith(lengths);

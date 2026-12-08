@@ -90,7 +90,7 @@ internal sealed partial class MlirFrontend
                 // The planner proved that this scalar is present on every path.
                 value = value with { Defined = null };
             }
-            if (owner.captures.PlainClasses.NullableListReads.Contains(target))
+            if (owner.captures.PlainClasses.NullableListReads.Contains(target) && !IsBoundedClassIndex(target))
             {
                 var missing = RecordsEqual(receiver, MissingRecord(receiver.Type));
                 Effect("__tsnet_require_field_receiver", Not(missing), Literal(field.Name));
@@ -125,14 +125,28 @@ internal sealed partial class MlirFrontend
         void AppendClrList(Value list, Value instance) =>
             Line($"\"tsnet.clr_list_append\"({list.Name}, {instance.Name}) : ({list.Type}, {instance.Type}) -> ()");
 
-        Value ClrListCount(Value list) => FromInt32(Instruction(
-            $"\"tsnet.clr_list_count\"({list.Name}) : ({list.Type}) -> i32", "i32"), false);
+        Value ClrListSize(Value list) => Instruction(
+            $"\"tsnet.clr_list_count\"({list.Name}) : ({list.Type}) -> i32", "i32");
+
+        Value ClrListCount(Value list) => FromInt32(ClrListSize(list), false);
 
         Value RecordCollectionLength(Node node)
         {
+            if (classListLoop is { } loop && N(node.left) is { kind: NodeKind.Name } receiver &&
+                receiver.symbol == loop.Symbol) return FromInt32(loop.Count, false);
             var array = Expression(node.left);
             int count = owner.FixedRecordLength(N(node.left).symbol);
             return count != 0 ? Constant(count) : ClrListCount(array);
+        }
+
+        Value ReadTypedClassList(int id, Node node, string type, bool nullOnMissing)
+        {
+            if (IsBoundedClassIndex(id) && classListLoop is { } loop)
+            {
+                var index = ToInt32(Expression(node.right));
+                return Instruction($"\"tsnet.clr_list_read\"({loop.Array.Name}, {index.Name}) : ({loop.Array.Type}, i32) -> {type}", type);
+            }
+            return ReadClrList(node, type, nullOnMissing);
         }
 
         Value PushClrList(Node node)
