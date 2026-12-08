@@ -197,6 +197,12 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(RegExpMatchType)
     static constexpr llvm::StringLiteral name = "tsnet.regexp_match";
 };
+class StringOrRegExpType : public mlir::Type::TypeBase<StringOrRegExpType, mlir::Type, mlir::TypeStorage> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(StringOrRegExpType)
+    static constexpr llvm::StringLiteral name = "tsnet.string_or_regexp";
+};
 class StringArrayType : public mlir::Type::TypeBase<StringArrayType, mlir::Type,
     mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
 public:

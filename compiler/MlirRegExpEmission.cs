@@ -21,6 +21,14 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_match_capture(!tsnet.regexp_match, !tsnet.number) -> !tsnet.optional_string
           func.func private @__tsnet_match_capture_length(!tsnet.regexp_match, !tsnet.number) -> f64
         """);
+        if (captures.StringOrRegExpParameters.Count != 0)
+            module.AppendLine("""
+              func.func private @__tsnet_union_string(!tsnet.string) -> !tsnet.string_or_regexp
+              func.func private @__tsnet_union_regexp(!tsnet.regexp) -> !tsnet.string_or_regexp
+              func.func private @__tsnet_union_typeof(!tsnet.string_or_regexp) -> !tsnet.string
+              func.func private @__tsnet_union_as_string(!tsnet.string_or_regexp) -> !tsnet.string
+              func.func private @__tsnet_union_as_regexp(!tsnet.string_or_regexp) -> !tsnet.regexp
+            """);
     }
 
     static void BindTypedRegExp(Dictionary<string, MlirExternalBinding> bindings)
@@ -37,10 +45,27 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_match_input", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Input"));
         bindings.Add("__tsnet_match_capture", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Capture"));
         bindings.Add("__tsnet_match_capture_length", new("Tsnet.Runtime", "", "TypedRegExpMatch", "CaptureLength"));
+        bindings.Add("__tsnet_union_string", new("Tsnet.Runtime", "", "StringOrRegExp", "FromString"));
+        bindings.Add("__tsnet_union_regexp", new("Tsnet.Runtime", "", "StringOrRegExp", "FromRegExp"));
+        bindings.Add("__tsnet_union_typeof", new("Tsnet.Runtime", "", "StringOrRegExp", "TypeOf"));
+        bindings.Add("__tsnet_union_as_string", new("Tsnet.Runtime", "", "StringOrRegExp", "AsString"));
+        bindings.Add("__tsnet_union_as_regexp", new("Tsnet.Runtime", "", "StringOrRegExp", "AsRegExp"));
     }
 
     sealed partial class Body
     {
+        Value PackStringOrRegExp(Value argument, Node call)
+        {
+            const string union = MlirCapturePlan.StringOrRegExpStorage;
+            if (argument.Type == MlirCapturePlan.RegExpStorage)
+                return Call("__tsnet_union_regexp", union, argument);
+            if (argument.Type != "!tsnet.string" && argument.Addition == null)
+                throw RejectTyped(call, "The call needs a string or a proven regex");
+            var text = Convert(argument, "!tsnet.string", call);
+            if (text.Defined != null) text = ProveString(text, Defined(text));
+            return Call("__tsnet_union_string", union, text);
+        }
+
         Value ConstructTypedRegExp(Node node)
         {
             var pattern = StringOperandOr(node.children, "");

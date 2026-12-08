@@ -87,7 +87,7 @@ internal static partial class MlirAssemblyEmitter
         if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "uint32_array" or "numeric_array" or
             "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" or
             "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or
-            "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "regexp" or "regexp_match" or "string_array" or "optional_string" ||
+            "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "regexp" or "regexp_match" or "string_or_regexp" or "string_array" or "optional_string" ||
             type.Kind == "opaque" && Text(type.NamespaceHex) == "poc" && Text(type.DataHex) == "string")
             return;
         throw Disabled(function, source, $"storage type '{type.Kind}'");
@@ -114,6 +114,15 @@ internal static partial class MlirAssemblyEmitter
                 "Input" => Signature(Kind.String, Kind.RegExpMatch),
                 "Capture" => Signature(Kind.OptionalString, Kind.RegExpMatch, Kind.Number),
                 "CaptureLength" => Signature(Kind.Double, Kind.RegExpMatch, Kind.Number),
+                _ => false
+            };
+        if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "StringOrRegExp" })
+            return binding.Method switch
+            {
+                "FromString" => Signature(Kind.StringOrRegExp, Kind.String),
+                "FromRegExp" => Signature(Kind.StringOrRegExp, Kind.RegExp),
+                "TypeOf" or "AsString" => Signature(Kind.String, Kind.StringOrRegExp),
+                "AsRegExp" => Signature(Kind.RegExp, Kind.StringOrRegExp),
                 _ => false
             };
         if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "Convert", Method: "FromHexString" })

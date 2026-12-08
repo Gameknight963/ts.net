@@ -439,6 +439,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     string StorageType(Node node)
     {
         if (captures.RegExpMatchBindings.Contains(node.symbol)) return MlirCapturePlan.RegExpMatchStorage;
+        if (captures.StringOrRegExpParameters.Contains(node.symbol)) return MlirCapturePlan.StringOrRegExpStorage;
         if (captures.RegExpBindings.Contains(node.symbol) || node.kind == NodeKind.Function && captures.RegExpReturns.Contains(node.symbol))
             return MlirCapturePlan.RegExpStorage;
         if (captures.StringDefaultParameters.Contains(node.symbol)) return "!tsnet.string";
@@ -1994,7 +1995,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             Line("%zero_index = arith.constant 0 : index");
             foreach (var slot in slots)
             {
-                if (Captured(slot.Key)) continue;
+                if (Captured(slot.Key) || owner.captures.StringOrRegExpParameters.Contains(slot.Key)) continue;
                 Line($"%s{slot.Key} = \"tsnet.local\"() : () -> memref<1x{owner.StorageType(slot.Value)}>");
                 if (Paired(owner.StorageType(slot.Value))) Line($"%d{slot.Key} = \"tsnet.local\"() : () -> memref<1xi1>");
             }
@@ -2011,7 +2012,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 {
                     using var parameterSource = AtSource(p.left != 0 ? N(p.left) : p);
                     var argument = Unpack(new($"%a{p.symbol}", owner.ParameterType(p)));
-                    if (owner.captures.PlainClasses.Receivers.ContainsKey(p.symbol))
+                    if (owner.captures.PlainClasses.Receivers.ContainsKey(p.symbol) ||
+                        owner.captures.StringOrRegExpParameters.Contains(p.symbol))
                     {
                         packedValues.Add(p.symbol, argument);
                         continue;
@@ -2650,6 +2652,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.TypeOf:
                 {
                     var value = Expression(n.left);
+                    if (value.Type == MlirCapturePlan.StringOrRegExpStorage)
+                        return Call("__tsnet_union_typeof", "!tsnet.string", value);
                     if (value.Addition is {} addition)
                     {
                         var text = Text("string"); var number = Text("number");
@@ -2665,7 +2669,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return Instruction($"\"tsnet.string_constant\"() {{value = \"{type}\"}} : () -> !tsnet.string", "!tsnet.string");
                 }
                 case NodeKind.Boolean: return Boolean(owner.Op(n) == "true");
-                case NodeKind.Name: return Read(n);
+                case NodeKind.Name:
+                {
+                    var value = Read(n);
+                    if (!owner.captures.StringOrRegExpReads.TryGetValue(id, out bool text)) return value;
+                    return text ? Call("__tsnet_union_as_string", "!tsnet.string", value) :
+                        Call("__tsnet_union_as_regexp", MlirCapturePlan.RegExpStorage, value);
+                }
                 case NodeKind.FunctionValue: return FunctionValue(n);
                 case NodeKind.ResolveThis:
                     if (owner.captures.PlainClasses.Receivers.ContainsKey(N(n.left).symbol))
@@ -3139,9 +3149,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             argument = Convert(argument, owner.StorageType(parameter), call);
             return Paired(argument.Type) ? Pack(argument) : argument;
         }
-        Value DirectSourceArgument(int id, Node parameter) =>
-            owner.captures.StringDefaultParameters.Contains(parameter.symbol) && (id == 0 || N(id).kind == NodeKind.Undefined)
-                ? StringOperand(id) : id == 0 ? Undefined() : Expression(id);
+        Value DirectSourceArgument(int id, Node parameter)
+        {
+            if (owner.captures.StringDefaultParameters.Contains(parameter.symbol) && (id == 0 || N(id).kind == NodeKind.Undefined))
+                return StringOperand(id);
+            var value = id == 0 ? Undefined() : Expression(id);
+            return owner.captures.StringOrRegExpParameters.Contains(parameter.symbol) ? PackStringOrRegExp(value, N(id)) : value;
+        }
         void Statement(int id)
         {
             if (id == 0) return;

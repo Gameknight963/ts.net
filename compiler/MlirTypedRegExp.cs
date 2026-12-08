@@ -6,10 +6,13 @@ internal sealed partial class MlirCapturePlan
 {
     internal const string RegExpStorage = "!tsnet.regexp";
     internal const string RegExpMatchStorage = "!tsnet.regexp_match";
+    internal const string StringOrRegExpStorage = "!tsnet.string_or_regexp";
     internal enum RegExpMember { Source, LastIndex }
     internal enum RegExpMatchMember { Capture, Index, Length, Input }
     internal readonly HashSet<int> RegExpBindings = [];
     internal readonly HashSet<int> RegExpReturns = [];
+    internal readonly HashSet<int> StringOrRegExpParameters = [];
+    internal readonly Dictionary<int, bool> StringOrRegExpReads = [];
     internal readonly HashSet<int> RegExpConstructions = [];
     internal readonly Dictionary<int, RegExpMember> RegExpReads = [];
     internal readonly HashSet<int> RegExpWrites = [];
@@ -59,6 +62,8 @@ internal sealed partial class MlirCapturePlan
         var bindings = new HashSet<int>();
         var requiredValues = new HashSet<int>();
         var functionResults = new HashSet<int>();
+        var unionParameters = new HashSet<int>();
+        var unionReads = new Dictionary<int, bool>();
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(EnclosingFunction);
         var closureCalls = PlainClasses.Calls.ToLookup(call => call.Value, call => call.Key);
         var reads = new Dictionary<int, RegExpMember>();
@@ -138,6 +143,8 @@ internal sealed partial class MlirCapturePlan
             !MlirPlainClasses.SameFieldLayout(argument.Layout, actual)) || !PlanMatches()) return;
         RegExpBindings.UnionWith(bindings);
         RegExpReturns.UnionWith(functionResults);
+        StringOrRegExpParameters.UnionWith(unionParameters);
+        foreach (var (id, text) in unionReads) StringOrRegExpReads.Add(id, text);
         RegExpConstructions.UnionWith(origins);
         foreach (var (id, member) in reads) RegExpReads.Add(id, member);
         RegExpTests.UnionWith(tests);
@@ -158,7 +165,8 @@ internal sealed partial class MlirCapturePlan
         bool Bind(int symbol, bool staticBinding)
         {
             if (declarations[symbol].Count() != 1 || !staticBinding && Captured.Contains(symbol) ||
-                recordBindings.ContainsKey(symbol) || PlainClasses.Instances.ContainsKey(symbol) || PlainClasses.LocalInstances.ContainsKey(symbol))
+                recordBindings.ContainsKey(symbol) || unionParameters.Contains(symbol) ||
+                PlainClasses.Instances.ContainsKey(symbol) || PlainClasses.LocalInstances.ContainsKey(symbol))
                 return false;
             if (bindings.Add(symbol))
                 foreach (int read in names[symbol]) pending.Enqueue(read);
@@ -168,8 +176,56 @@ internal sealed partial class MlirCapturePlan
         bool BindParameter(Node call, int argument)
         {
             if (!ClosedParameter(call, argument, out int symbol, out var supplied)) return false;
+            if (supplied.Any(StringArgument)) return BindUnionParameter(symbol, supplied);
             requiredValues.UnionWith(supplied);
             return Bind(symbol, staticBinding: false);
+        }
+
+        bool StringArgument(int id) => N(id) is { kind: not NodeKind.Undefined, type: not 0 } value &&
+            get_type(value.type, c).kind == TypeKind.String;
+
+        bool BindUnionParameter(int symbol, List<int> supplied)
+        {
+            if (declarations[symbol].Count() != 1 || Captured.Contains(symbol) || bindings.Contains(symbol) ||
+                recordBindings.ContainsKey(symbol) || PlainClasses.Instances.ContainsKey(symbol) ||
+                PlainClasses.LocalInstances.ContainsKey(symbol)) return false;
+            var parameter = declarations[symbol].Single().Value.Storage;
+            if (get_type(parameter.type, c).kind is not (TypeKind.Any or TypeKind.Unknown)) return false;
+            if (!unionParameters.Add(symbol)) return true;
+            requiredValues.UnionWith(supplied.Where(id => !StringArgument(id)));
+            foreach (int read in names[symbol])
+            {
+                if (incoming[read] != 1) return false;
+                var parent = N(Parent(read));
+                if (parent.kind == NodeKind.TypeOf && parent.left == read) continue;
+                if (!GuardedUnionArm(read, symbol, out bool text)) return false;
+                if (text && !MlirPlainClasses.ReadOnlyUse(read, c, Parents)) return false;
+                unionReads.Add(read, text);
+                if (!text) pending.Enqueue(read);
+            }
+            return true;
+        }
+
+        bool GuardedUnionArm(int read, int symbol, out bool text)
+        {
+            text = false;
+            for (int child = read, ancestor = Parent(read); ancestor != 0; child = ancestor, ancestor = Parent(ancestor))
+            {
+                var branch = N(ancestor);
+                if (branch.kind == NodeKind.Function) break;
+                if (branch.kind is not (NodeKind.If or NodeKind.Conditional) ||
+                    child != branch.right && child != branch.third) continue;
+                var test = N(branch.left);
+                if (test.kind != NodeKind.Binary || !Op(test, "===") && !Op(test, "!==")) continue;
+                var left = N(test.left);
+                var right = N(test.right);
+                if (right.kind == NodeKind.TypeOf) (left, right) = (right, left);
+                if (left.kind != NodeKind.TypeOf || right.kind != NodeKind.String || !Op(right, "string") ||
+                    N(left.left) is not { kind: NodeKind.Name } target || target.symbol != symbol) continue;
+                text = (child == branch.right) == Op(test, "===");
+                return true;
+            }
+            return false;
         }
 
         bool ClosedParameter(Node call, int argument, out int symbol, out List<int> supplied)
@@ -286,7 +342,7 @@ internal sealed partial class MlirCapturePlan
 
         bool BindRecord(int symbol, MlirPlainClasses.Field[] layout)
         {
-            if (declarations[symbol].Count() != 1 || bindings.Contains(symbol) || PlainClasses.Instances.ContainsKey(symbol) ||
+            if (declarations[symbol].Count() != 1 || bindings.Contains(symbol) || unionParameters.Contains(symbol) || PlainClasses.Instances.ContainsKey(symbol) ||
                 PlainClasses.LocalInstances.ContainsKey(symbol)) return false;
             var (declaration, binding) = declarations[symbol].Single();
             if (binding.Scope == 0 ? !module.Contains(declaration) : Captured.Contains(symbol)) return false;
