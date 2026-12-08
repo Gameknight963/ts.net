@@ -87,7 +87,7 @@ internal static partial class MlirAssemblyEmitter
         if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "uint32_array" or "numeric_array" or
             "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" or
             "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or
-            "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "regexp" or "regexp_match" or "string_or_regexp" or "string_array" or "optional_string" ||
+            "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "regexp" or "regexp_array" or "regexp_match" or "string_or_regexp" or "string_array" or "optional_string" ||
             type.Kind == "opaque" && Text(type.NamespaceHex) == "poc" && Text(type.DataHex) == "string")
             return;
         throw Disabled(function, source, $"storage type '{type.Kind}'");
@@ -99,12 +99,22 @@ internal static partial class MlirAssemblyEmitter
             return binding.Method switch
             {
                 "Create" => Signature(Kind.RegExp, Kind.String, Kind.String),
+                "Present" => Signature(Kind.Boolean, Kind.RegExp),
                 "Source" => Signature(Kind.String, Kind.RegExp),
                 "ReadLastIndex" => Signature(Kind.Number, Kind.RegExp),
                 "WriteLastIndex" => Signature(Kind.Void, Kind.RegExp, Kind.Number),
                 "Test" => Signature(Kind.Boolean, Kind.RegExp, Kind.String),
                 "Exec" => Signature(Kind.RegExpMatch, Kind.RegExp, Kind.String),
                 "Replace" => Signature(Kind.String, Kind.String, Kind.RegExp, Kind.String),
+                _ => false
+            };
+        if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedRegExpArray" })
+            return binding.Method switch
+            {
+                "Create" => Signature(Kind.RegExpArray, Kind.Int32),
+                "Length" => Signature(Kind.Double, Kind.RegExpArray),
+                "Read" => Signature(Kind.RegExp, Kind.RegExpArray, Kind.Number),
+                "Write" => Signature(Kind.Void, Kind.RegExpArray, Kind.Number, Kind.RegExp),
                 _ => false
             };
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedRegExpMatch" })

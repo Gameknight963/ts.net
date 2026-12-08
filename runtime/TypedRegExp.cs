@@ -35,6 +35,7 @@ public sealed class TypedRegExp
     }
 
     public static string Source(TypedRegExp regex) => Js.RegExpSource(regex.pattern);
+    public static bool Present(TypedRegExp regex) => regex != null;
     public static double? ReadLastIndex(TypedRegExp regex) => regex.lastIndex;
     public static void WriteLastIndex(TypedRegExp regex, double? value) => regex.lastIndex = value;
 

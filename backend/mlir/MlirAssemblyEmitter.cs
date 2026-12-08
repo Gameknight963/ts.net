@@ -23,7 +23,7 @@ internal static partial class MlirAssemblyEmitter
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ByteReadBuffer, String, Value, Number, OptionalBoolean, OptionalString,
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList,
-        ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, NumericArray, StringArray, NumericMap, NumericSet, RegExp, RegExpMatch, StringOrRegExp, Void }
+        ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, NumericArray, StringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, RecordLayout? Layout = null,
         DelegateSignature? Signature = null)
     {
@@ -78,6 +78,7 @@ internal static partial class MlirAssemblyEmitter
         "numeric_map" => new(Kind.NumericMap),
         "numeric_set" => new(Kind.NumericSet),
         "regexp" => new(Kind.RegExp),
+        "regexp_array" => new(Kind.RegExpArray),
         "regexp_match" => new(Kind.RegExpMatch),
         "string_or_regexp" => new(Kind.StringOrRegExp),
         "clr_delegate" when !t.Inputs.IsDefault && t.Inputs.Length <= 16 && !t.Outputs.IsDefault && t.Outputs.Length <= 1 =>
@@ -112,7 +113,7 @@ internal static partial class MlirAssemblyEmitter
         var element = Type(type.Element);
         if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrDelegate or
             Kind.ClrNumberDelegateList or Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or
-            Kind.ClrNumberArrayPromise or Kind.ByteReadBuffer or Kind.Uint32Array or Kind.NumericArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpMatch))
+            Kind.ClrNumberArrayPromise or Kind.ByteReadBuffer or Kind.Uint32Array or Kind.NumericArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch))
             throw Unsupported("Unsupported memref element type");
         return new(Kind.Array, type.Shape[0], element.Kind, element.Layout, element.Signature);
     }
@@ -156,7 +157,7 @@ internal static partial class MlirAssemblyEmitter
         int genericAction = 0, numberResolver = 0, numberExecutor = 0, numberResolverInvoke = 0;
         int ActionType() => genericAction != 0 ? genericAction : genericAction = plan.Ref("System.Runtime", "System", "Action`1");
         int NumberResolver() => numberResolver != 0 ? numberResolver : numberResolver = plan.GenericType(ActionType(), -10);
-        int regexp = 0, regexpMatch = 0, stringOrRegExp = 0;
+        int regexp = 0, regexpArray = 0, regexpMatch = 0, stringOrRegExp = 0;
         int RegExpType() => regexp != 0 ? regexp : regexp = plan.Ref("Tsnet.Runtime", "", "TypedRegExp");
         var clrRecords = new ClrRecordStorage(plan, obj,
             kind => kind switch
@@ -230,12 +231,13 @@ internal static partial class MlirAssemblyEmitter
             Kind.NumericMap => numericMap != 0 ? numericMap : numericMap = plan.Ref("Tsnet.Runtime", "", "TypedNumberMap"),
             Kind.NumericSet => numericSet != 0 ? numericSet : numericSet = plan.Ref("Tsnet.Runtime", "", "TypedNumberSet"),
             Kind.RegExp => RegExpType(),
+            Kind.RegExpArray => regexpArray != 0 ? regexpArray : regexpArray = plan.Ref("Tsnet.Runtime", "", "TypedRegExpArray"),
             Kind.RegExpMatch => regexpMatch != 0 ? regexpMatch : regexpMatch = plan.Ref("Tsnet.Runtime", "", "TypedRegExpMatch", valueType: true),
             Kind.StringOrRegExp => stringOrRegExp != 0 ? stringOrRegExp : stringOrRegExp = plan.Ref("Tsnet.Runtime", "", "StringOrRegExp", valueType: true),
             Kind.Array when storage.Element == Kind.ByteReadBuffer => plan.ArrayType(-13),
             Kind.Array when storage.Element == Kind.Uint32Array => plan.ArrayType(plan.ArrayType(-18)),
             Kind.Array when storage.Element is Kind.NumericArray or Kind.StringArray => plan.ArrayType(IlType(new(storage.Element))),
-            Kind.Array when storage.Element is Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpMatch => plan.ArrayType(IlType(new(storage.Element))),
+            Kind.Array when storage.Element is Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch => plan.ArrayType(IlType(new(storage.Element))),
             Kind.Array when storage.Element is Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberArrayPromise =>
                 plan.ArrayType(IlType(new(storage.Element))),
             Kind.Array when storage.Element == Kind.ClrNumberResolver => plan.ArrayType(NumberResolver()),
@@ -1066,7 +1068,7 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.ClrDelegate => DelegateType(Result().Signature!),
                                 Kind.ByteReadBuffer => plan.ArrayType(-20),
                                 Kind.Uint32Array => plan.ArrayType(-18),
-                                Kind.NumericArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpMatch => IlType(new(Result().Element)),
+                                Kind.NumericArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch => IlType(new(Result().Element)),
                                 Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberArrayPromise => IlType(new(Result().Element)),
                                 Kind.ClrNumberResolver => NumberResolver(),
                                 _ => number
@@ -1116,7 +1118,7 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.Boolean => store ? 0x9c : 0x91,
                                 Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrNumberDelegateList or Kind.ClrDelegate or
                                     Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrNumberArrayPromise or
-                                    Kind.ByteReadBuffer or Kind.Uint32Array or Kind.NumericArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp => store ? 0xa2 : 0x9a,
+                                    Kind.ByteReadBuffer or Kind.Uint32Array or Kind.NumericArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray => store ? 0xa2 : 0x9a,
                                 _ => store ? 0xa1 : 0x99
                             });
                             break;
@@ -1229,7 +1231,7 @@ internal static partial class MlirAssemblyEmitter
                                 if (check) break;
                             }
                             var type = read ? Result() : f.Values[op.Operands[0]].Type;
-                            if (type.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.ClrRecord or Kind.ClrRecordList or Kind.Number or Kind.OptionalBoolean or Kind.OptionalString or Kind.ByteReadBuffer or Kind.Uint32Array or Kind.NumericArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpMatch or Kind.ClrNumberUnaryDelegate or Kind.ClrDelegate) &&
+                            if (type.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.ClrRecord or Kind.ClrRecordList or Kind.Number or Kind.OptionalBoolean or Kind.OptionalString or Kind.ByteReadBuffer or Kind.Uint32Array or Kind.NumericArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch or Kind.ClrNumberUnaryDelegate or Kind.ClrDelegate) &&
                                 type is not { Kind: Kind.Array, Element: Kind.ClrRecord, Length: >= 0 })
                                 throw Unsupported("Unsupported static field type " + type.Kind);
                             if (!staticValues.TryGetValue(name, out var value))

@@ -138,7 +138,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_console_number_text(f64) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_log_value(%value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_check_initialized(i1)");
-        if (captures.PlainClasses.NullableListReads.Count != 0 && captures.PlainClasses.Writes.Count != 0)
+        if (captures.PlainClasses.NullableListReads.Count != 0 && captures.PlainClasses.Writes.Count != 0 ||
+            captures.MissingRegExpValues.Count != 0 && captures.RegExpWrites.Count != 0)
             module.AppendLine("  func.func private @__tsnet_require_field_receiver(i1, !tsnet.string)");
         module.AppendLine("  func.func private @__tsnet_require_property_receiver(i1, !tsnet.string)");
         module.AppendLine($"  func.func private @__tsnet_new_uint32_array(i32) -> {Uint32ArrayStorage}");
@@ -1688,6 +1689,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             => value.Defined == null ? result : Instruction($"arith.andi {value.Defined}, {result.Name} : i1", "i1");
         Value Truthy(Value value, Node node)
         {
+            if (value.Type == MlirCapturePlan.RegExpStorage) return RegExpPresent(value);
             if (value.Type == MlirCapturePlan.RegExpMatchStorage) return Call("__tsnet_match_present", "i1", value);
             if (value.Addition is {} addition)
                 return Merge(addition.IsString, () => Truthy(Concat(addition.Left, addition.Right, addition.Source), node), () => Boolean(false), node);
@@ -2522,7 +2524,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         bool EagerBinary(Node node, int id) => node.kind == NodeKind.Binary && owner.Op(node) is not ("&&" or "||") &&
             !owner.captures.PlainClasses.RecordComparisons.Contains(id) &&
-            !owner.captures.RegExpNullComparisons.ContainsKey(id) && !owner.captures.RegExpMissingCaptures.ContainsKey(id);
+            !owner.captures.RegExpNullComparisons.ContainsKey(id) && !owner.captures.RegExpMissingCaptures.ContainsKey(id) &&
+            !owner.captures.RegExpUndefinedComparisons.ContainsKey(id);
         Value Expression(int id) => EagerBinary(N(id), id) ? BinaryExpression(id) : ExpressionCore(id);
         Value BinaryExpression(int root)
         {
@@ -2745,6 +2748,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return ProducerResult(RuntimeConstruct(target, n.children, numericArray), n);
                 }
                 case NodeKind.Array:
+                    if (owner.captures.RegExpArrayLiterals.Contains(id)) return RegExpArrayLiteral(n);
                     if (owner.captures.NumberPromiseListLiterals.Contains(id)) return CreateClrList(id, n, NumberPromiseListType);
                     if (owner.captures.PlainClasses.ListLiterals.TryGetValue(id, out var listFields))
                         return owner.captures.PlainClasses.FixedRecordArrays.TryGetValue(id, out int count)
@@ -2804,6 +2808,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Binary:
                 {
                     string op = owner.Op(n);
+                    if (owner.captures.RegExpUndefinedComparisons.TryGetValue(id, out int regex))
+                    {
+                        var present = RegExpPresent(Expression(regex));
+                        return op == "!==" ? present : Not(present);
+                    }
                     if (owner.captures.RegExpNullComparisons.TryGetValue(id, out int match))
                     {
                         var present = Call("__tsnet_match_present", "i1", Expression(match));

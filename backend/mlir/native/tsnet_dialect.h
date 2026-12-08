@@ -190,6 +190,14 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(RegExpType)
     static constexpr llvm::StringLiteral name = "tsnet.regexp";
 };
+class RegExpArrayType : public mlir::Type::TypeBase<RegExpArrayType, mlir::Type,
+    mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    static constexpr llvm::StringLiteral name = "tsnet.regexp_array";
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(RegExpArrayType)
+};
+
 class RegExpMatchType : public mlir::Type::TypeBase<RegExpMatchType, mlir::Type,
     mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
 public:

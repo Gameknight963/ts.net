@@ -10,6 +10,7 @@ internal sealed partial class MlirFrontend
         module.AppendLine("""
           func.func private @__tsnet_regexp_create(!tsnet.string, !tsnet.string) -> !tsnet.regexp
           func.func private @__tsnet_regexp_source(!tsnet.regexp) -> !tsnet.string
+          func.func private @__tsnet_regexp_present(!tsnet.regexp) -> i1
           func.func private @__tsnet_regexp_last_index(!tsnet.regexp) -> !tsnet.number
           func.func private @__tsnet_regexp_set_last_index(!tsnet.regexp, !tsnet.number)
           func.func private @__tsnet_regexp_test(!tsnet.regexp, !tsnet.string) -> i1
@@ -21,6 +22,13 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_match_capture(!tsnet.regexp_match, !tsnet.number) -> !tsnet.optional_string
           func.func private @__tsnet_match_capture_length(!tsnet.regexp_match, !tsnet.number) -> f64
         """);
+        if (captures.RegExpArrayLiterals.Count != 0)
+            module.AppendLine("""
+              func.func private @__tsnet_regexp_array_create(i32) -> !tsnet.regexp_array
+              func.func private @__tsnet_regexp_array_length(!tsnet.regexp_array) -> f64
+              func.func private @__tsnet_regexp_array_read(!tsnet.regexp_array, !tsnet.number) -> !tsnet.regexp
+              func.func private @__tsnet_regexp_array_write(!tsnet.regexp_array, !tsnet.number, !tsnet.regexp)
+            """);
         if (captures.StringOrRegExpParameters.Count != 0)
             module.AppendLine("""
               func.func private @__tsnet_union_string(!tsnet.string) -> !tsnet.string_or_regexp
@@ -35,6 +43,11 @@ internal sealed partial class MlirFrontend
     {
         bindings.Add("__tsnet_regexp_create", new("Tsnet.Runtime", "", "TypedRegExp", "Create"));
         bindings.Add("__tsnet_regexp_source", new("Tsnet.Runtime", "", "TypedRegExp", "Source"));
+        bindings.Add("__tsnet_regexp_present", new("Tsnet.Runtime", "", "TypedRegExp", "Present"));
+        bindings.Add("__tsnet_regexp_array_create", new("Tsnet.Runtime", "", "TypedRegExpArray", "Create"));
+        bindings.Add("__tsnet_regexp_array_length", new("Tsnet.Runtime", "", "TypedRegExpArray", "Length"));
+        bindings.Add("__tsnet_regexp_array_read", new("Tsnet.Runtime", "", "TypedRegExpArray", "Read"));
+        bindings.Add("__tsnet_regexp_array_write", new("Tsnet.Runtime", "", "TypedRegExpArray", "Write"));
         bindings.Add("__tsnet_regexp_last_index", new("Tsnet.Runtime", "", "TypedRegExp", "ReadLastIndex"));
         bindings.Add("__tsnet_regexp_set_last_index", new("Tsnet.Runtime", "", "TypedRegExp", "WriteLastIndex"));
         bindings.Add("__tsnet_regexp_test", new("Tsnet.Runtime", "", "TypedRegExp", "Test"));
@@ -54,6 +67,27 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
+        Value RegExpArrayLiteral(Node node)
+        {
+            int length = 0;
+            for (int id = node.children; id != 0; id = N(id).next) length++;
+            var array = Call("__tsnet_regexp_array_create", RegExpArrayStorage, Integer(length));
+            int index = 0;
+            for (int id = node.children; id != 0; id = N(id).next, index++)
+                if (N(id) is not { kind: NodeKind.Undefined, constant: true, left: 0 })
+                    Effect("__tsnet_regexp_array_write", array, Pack(Constant(index)), Expression(id));
+            return array;
+        }
+
+        Value RegExpPresent(Value regex) => Call("__tsnet_regexp_present", "i1", regex);
+
+        void RequireRegExpReceiver(int id, Value regex, Node member, bool write = false)
+        {
+            if (!owner.captures.MissingRegExpValues.Contains(id)) return;
+            Effect(write ? "__tsnet_require_field_receiver" : "__tsnet_require_property_receiver",
+                RegExpPresent(regex), Literal(member.name));
+        }
+
         Value PackStringOrRegExp(Value argument, Node call)
         {
             const string union = MlirCapturePlan.StringOrRegExpStorage;
@@ -76,6 +110,7 @@ internal sealed partial class MlirFrontend
         Value ReadTypedRegExp(Node node, MlirCapturePlan.RegExpMember member)
         {
             var receiver = Expression(node.left);
+            RequireRegExpReceiver(node.left, receiver, node);
             return member == MlirCapturePlan.RegExpMember.Source
                 ? Call("__tsnet_regexp_source", "!tsnet.string", receiver)
                 : Unpack(Call("__tsnet_regexp_last_index", "!tsnet.number", receiver));
@@ -83,9 +118,11 @@ internal sealed partial class MlirFrontend
 
         Value WriteTypedRegExp(Node node)
         {
-            var receiver = Expression(N(node.left).left);
+            var member = N(node.left);
+            var receiver = Expression(member.left);
             var value = node.right != 0 && N(node.right).kind == NodeKind.Undefined
                 ? MissingRegExpIndex(N(node.right)) : Convert(Expression(node.right), "f64", node);
+            RequireRegExpReceiver(member.left, receiver, member, write: true);
             Effect("__tsnet_regexp_set_last_index", receiver, Pack(value));
             return value;
         }
@@ -98,7 +135,9 @@ internal sealed partial class MlirFrontend
 
         Value MatchTypedRegExp(Node node, bool exec)
         {
-            var receiver = Expression(N(node.left).left);
+            var member = N(node.left);
+            var receiver = Expression(member.left);
+            RequireRegExpReceiver(member.left, receiver, member);
             var text = StringOperandOr(node.children, "undefined");
             return exec ? Call("__tsnet_regexp_exec", MlirCapturePlan.RegExpMatchStorage, receiver, text)
                 : Call("__tsnet_regexp_test", "i1", receiver, text);

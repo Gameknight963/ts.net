@@ -62,6 +62,7 @@ Object type(mlir::Type t) {
     if (mlir::isa<tsnet::NumericMapType>(t)) return Object{{"kind", "numeric_map"}};
     if (mlir::isa<tsnet::NumericSetType>(t)) return Object{{"kind", "numeric_set"}};
     if (mlir::isa<tsnet::RegExpType>(t)) return Object{{"kind", "regexp"}};
+    if (mlir::isa<tsnet::RegExpArrayType>(t)) return Object{{"kind", "regexp_array"}};
     if (mlir::isa<tsnet::RegExpMatchType>(t)) return Object{{"kind", "regexp_match"}};
     if (mlir::isa<tsnet::StringOrRegExpType>(t)) return Object{{"kind", "string_or_regexp"}};
     if (mlir::isa<tsnet::NumberType>(t)) return Object{{"kind", "number"}};

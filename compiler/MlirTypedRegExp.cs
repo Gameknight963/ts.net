@@ -5,11 +5,15 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal const string RegExpStorage = "!tsnet.regexp";
+    internal const string RegExpArrayStorage = "!tsnet.regexp_array";
     internal const string RegExpMatchStorage = "!tsnet.regexp_match";
     internal const string StringOrRegExpStorage = "!tsnet.string_or_regexp";
     internal enum RegExpMember { Source, LastIndex }
     internal enum RegExpMatchMember { Capture, Index, Length, Input }
     internal readonly HashSet<int> RegExpBindings = [];
+    internal readonly HashSet<int> RegExpArrayLiterals = [];
+    internal readonly HashSet<int> MissingRegExpValues = [];
+    internal readonly Dictionary<int, int> RegExpUndefinedComparisons = [];
     internal readonly HashSet<int> RegExpReturns = [];
     internal readonly HashSet<int> StringOrRegExpParameters = [];
     internal readonly Dictionary<int, bool> StringOrRegExpReads = [];
@@ -87,8 +91,25 @@ internal sealed partial class MlirCapturePlan
         var recordMethodSites = new Dictionary<int, List<int>>();
         var waitingArguments = new Queue<(int Call, int Value, MlirPlainClasses.Field[] Layout)>();
         var methodArguments = new List<(int Call, int Value, MlirPlainClasses.Field[] Layout)>();
-        while (pending.Count != 0 || recordWork.Count != 0 || waitingArguments.Count != 0)
+        var arrayWork = new Queue<int>();
+        var arrayValues = new HashSet<int>();
+        var arrayBindings = new HashSet<int>();
+        var arrayLiterals = new HashSet<int>();
+        var arrayFlow = new List<(int From, int To)>();
+        var arrayReads = new HashSet<int>();
+        var mutableBindings = new HashSet<int>();
+        // Declaration and function nodes join values flowing through bindings and returns.
+        // Array reads are the only sources of a missing reference in this representation.
+        var regexFlow = new List<(int From, int To)>();
+        var needsPresent = new HashSet<int>();
+        var undefinedComparisons = new Dictionary<int, int>();
+        while (pending.Count != 0 || recordWork.Count != 0 || arrayWork.Count != 0 || waitingArguments.Count != 0)
         {
+            if (arrayWork.TryDequeue(out int array))
+            {
+                if (!PlanArrayValue(array)) return;
+                continue;
+            }
             if (recordWork.TryDequeue(out int record))
             {
                 if (!UseRecord(record, recordValues[record])) return;
@@ -120,15 +141,57 @@ internal sealed partial class MlirCapturePlan
                 if (!AddRecordLiteral(Parent(parent))) return;
                 continue;
             }
-            if (use is { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } && use.left == id)
+            if (use.kind == NodeKind.Array)
             {
-                if (!Declarations.TryGetValue(parent, out var binding) || binding.IsVar || binding.IsParameter ||
-                    binding.Scope == 0 && !module.Contains(parent) || !Bind(use.symbol, module.Contains(parent))) return;
+                arrayWork.Enqueue(parent);
                 continue;
             }
+            if (use is { kind: NodeKind.Variable, right: 0, third: 0, fourth: 0 } && use.left == id)
+            {
+                if (!Declarations.TryGetValue(parent, out var binding) || binding.IsVar || binding.IsParameter ||
+                    binding.Scope == 0 && !module.Contains(parent) ||
+                    !(use.constant ? Bind(use.symbol, module.Contains(parent)) : BindMutable(use.symbol))) return;
+                regexFlow.Add((id, parent));
+                continue;
+            }
+            if (use is { kind: NodeKind.Assign, third: 0, fourth: 0, children: 0 } && Op(use, "="))
+            {
+                if (use.left == id && mutableBindings.Contains(N(id).symbol))
+                {
+                    requiredValues.Add(use.right);
+                    continue;
+                }
+                if (use.right == id)
+                {
+                    var target = N(use.left);
+                    if (target.kind == NodeKind.Name)
+                    {
+                        if (!BindMutable(target.symbol)) return;
+                        regexFlow.Add((id, declarations[target.symbol].Single().Key));
+                        regexFlow.Add((id, parent));
+                        pending.Enqueue(parent);
+                        continue;
+                    }
+                    if (NumericArrayIndex(target))
+                    {
+                        arrayWork.Enqueue(target.left);
+                        regexFlow.Add((id, parent));
+                        pending.Enqueue(parent);
+                        continue;
+                    }
+                }
+            }
+            if (use.kind == NodeKind.Binary && (Op(use, "===") || Op(use, "!==")) &&
+                (use.left == id || use.right == id) &&
+                N(use.left == id ? use.right : use.left) is { kind: NodeKind.Undefined, left: 0, right: 0, third: 0, fourth: 0, children: 0 })
+            {
+                undefinedComparisons.Add(parent, id);
+                continue;
+            }
+            if (BooleanUse(id)) continue;
             if (use.kind == NodeKind.Call && use.left != id)
             {
-                if (StringReplaceSearch(use, id)) continue;
+                if (StringReplaceSearch(use, id)) { needsPresent.Add(id); continue; }
                 if (!BindArgument(parent, id)) return;
                 continue;
             }
@@ -170,12 +233,22 @@ internal sealed partial class MlirCapturePlan
         // the complete set before publishing any of the representations.
         foreach (var argument in methodArguments)
             if (!BindKnownArgument(argument.Call, argument.Value, argument.Layout)) return;
-        if (pending.Count != 0 || recordWork.Count != 0) return;
+        if (pending.Count != 0 || recordWork.Count != 0 || arrayWork.Count != 0) return;
+        if (!arrayValues.IsSubsetOf(Reachable(arrayLiterals, arrayFlow))) return;
+        foreach (var (method, sites) in recordMethodSites)
+            if (functionResults.Contains(method))
+                foreach (int site in sites) regexFlow.Add((get_symbol(method, c).function, site));
+        var missing = Reachable(arrayReads, regexFlow);
+        if (needsPresent.Overlaps(missing)) return;
         if (!requiredValues.IsSubsetOf(values) || selectedCallbacks.Any(group =>
             group.Targets.Any(target => !functionResults.Contains(target.symbol))) || recordArguments.Any(argument =>
             !recordValues.TryGetValue(argument.Id, out var actual) ||
             !MlirPlainClasses.SameFieldLayout(argument.Layout, actual)) || !PlanMatches()) return;
         RegExpBindings.UnionWith(bindings);
+        RegExpArrayLiterals.UnionWith(arrayLiterals);
+        MissingRegExpValues.UnionWith(missing);
+        foreach (int symbol in arrayBindings) TypedArrayBindings.Add(symbol, RegExpArrayStorage);
+        foreach (var (comparison, operand) in undefinedComparisons) RegExpUndefinedComparisons.Add(comparison, operand);
         RegExpReturns.UnionWith(functionResults);
         foreach (var group in selectedCallbacks) group.Select(this);
         StringOrRegExpParameters.UnionWith(unionParameters);
@@ -201,13 +274,129 @@ internal sealed partial class MlirCapturePlan
 
         bool Bind(int symbol, bool staticBinding)
         {
-            if (declarations[symbol].Count() != 1 || !staticBinding && Captured.Contains(symbol) ||
+            if (declarations[symbol].Count() != 1 || !staticBinding && Captured.Contains(symbol) || arrayBindings.Contains(symbol) ||
                 recordBindings.ContainsKey(symbol) || unionParameters.Contains(symbol) ||
                 PlainClasses.Instances.ContainsKey(symbol) || PlainClasses.LocalInstances.ContainsKey(symbol))
                 return false;
             if (bindings.Add(symbol))
-                foreach (int read in names[symbol]) pending.Enqueue(read);
+            {
+                int declaration = declarations[symbol].Single().Key;
+                foreach (int read in names[symbol])
+                {
+                    regexFlow.Add((declaration, read));
+                    pending.Enqueue(read);
+                }
+            }
             return true;
+        }
+
+        bool BindMutable(int symbol)
+        {
+            if (mutableBindings.Contains(symbol)) return true;
+            if (declarations[symbol].Count() != 1) return false;
+            var binding = declarations[symbol].Single().Value;
+            var node = binding.Source;
+            if (binding.Scope == 0 || binding.IsParameter || binding.IsVar || Captured.Contains(symbol) ||
+                node is not { kind: NodeKind.Variable, constant: false, left: not 0, right: 0, third: 0, fourth: 0 } ||
+                !Bind(symbol, staticBinding: false)) return false;
+            mutableBindings.Add(symbol);
+            requiredValues.Add(node.left);
+            var initializer = N(node.left);
+            if (NumericArrayIndex(initializer)) arrayWork.Enqueue(initializer.left);
+            return true;
+        }
+
+        bool NumericArrayIndex(Node node) => node is { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+            Scalar(node.right, TypeKind.Number);
+
+        bool PlanArrayValue(int id)
+        {
+            if (!arrayValues.Add(id)) return true;
+            if (id == 0 || incoming[id] != 1) return false;
+            var node = N(id);
+            if (node.kind == NodeKind.Array)
+            {
+                arrayLiterals.Add(id);
+                foreach (int item in List(node.children))
+                    if (N(item) is not { kind: NodeKind.Undefined, constant: true, left: 0 }) requiredValues.Add(item);
+            }
+            else if (node.kind == NodeKind.Name && BindArray(node.symbol))
+                arrayFlow.Add((declarations[node.symbol].Single().Key, id));
+            else return false;
+
+            int parent = Parent(id);
+            var use = N(parent);
+            if (use is { kind: NodeKind.Variable, left: not 0 } && use.left == id)
+                return BindArray(use.symbol);
+            if (use.kind == NodeKind.Call && use.left != id && N(use.left).kind == NodeKind.Name &&
+                ClosedParameter(parent, id, out int parameter, out _)) return BindArray(parameter);
+            if (use.left != id || incoming[parent] != 1) return false;
+            if (use is { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 })
+                return is_text(use.name, "length", c) && MlirPlainClasses.ReadOnlyUse(parent, c, Parents);
+            if (!NumericArrayIndex(use)) return false;
+            var consumer = N(Parent(parent));
+            if (consumer is { kind: NodeKind.Assign, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                consumer.left == parent && Op(consumer, "="))
+                // Writes extend the length even for undefined. The closed uses cannot
+                // distinguish an explicit undefined from a hole at an existing index.
+                requiredValues.Add(consumer.right);
+            else
+            {
+                arrayReads.Add(parent);
+                pending.Enqueue(parent);
+            }
+            return true;
+        }
+
+        bool BindArray(int symbol)
+        {
+            if (arrayBindings.Contains(symbol)) return true;
+            if (declarations[symbol].Count() != 1 || bindings.Contains(symbol) || unionParameters.Contains(symbol) ||
+                recordBindings.ContainsKey(symbol) || TypedArrayBindings.ContainsKey(symbol) ||
+                PlainClasses.Instances.ContainsKey(symbol) || PlainClasses.LocalInstances.ContainsKey(symbol)) return false;
+            var (declaration, binding) = declarations[symbol].Single();
+            if (binding.Scope == 0 ? !module.Contains(declaration) : Captured.Contains(symbol)) return false;
+            arrayBindings.Add(symbol);
+            if (binding.IsParameter)
+            {
+                var owner = N(EnclosingFunction(declaration));
+                if (!OrdinaryForwardingParameter(binding.Source) || !RootFunctions.ContainsKey(owner.symbol) ||
+                    !ClosedCalls(owner, out var calls) || calls.Count == 0) return false;
+                int position = Array.IndexOf(List(owner.children).ToArray(), declaration);
+                if (position < 0) return false;
+                foreach (int site in calls)
+                {
+                    int actual = List(N(site).children).Skip(position).FirstOrDefault();
+                    if (actual == 0) return false;
+                    ArrayInput(actual);
+                }
+            }
+            else
+            {
+                if (binding.IsVar || binding.Source is not { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 })
+                    return false;
+                ArrayInput(binding.Source.left);
+            }
+            foreach (int use in names[symbol]) arrayWork.Enqueue(use);
+            return true;
+
+            void ArrayInput(int value)
+            {
+                arrayFlow.Add((value, declaration));
+                arrayWork.Enqueue(value);
+            }
+        }
+
+        static HashSet<int> Reachable(HashSet<int> roots, List<(int From, int To)> edges)
+        {
+            var reached = new HashSet<int>(roots);
+            if (reached.Count == 0) return reached;
+            var successors = edges.ToLookup(edge => edge.From, edge => edge.To);
+            var work = new Queue<int>(reached);
+            while (work.TryDequeue(out int id))
+                foreach (int successor in successors[id])
+                    if (reached.Add(successor)) work.Enqueue(successor);
+            return reached;
         }
 
         bool BindArgument(int invocation, int value, MlirPlainClasses.Field[] layout = null)
@@ -232,7 +421,10 @@ internal sealed partial class MlirCapturePlan
             }
             if (supplied.Any(StringArgument)) return BindUnionParameter(symbol, supplied);
             requiredValues.UnionWith(supplied);
-            return Bind(symbol, staticBinding: false);
+            if (!Bind(symbol, staticBinding: false)) return false;
+            int declaration = declarations[symbol].Single().Key;
+            foreach (int actual in supplied) regexFlow.Add((actual, declaration));
+            return true;
         }
 
         bool StringReplaceSearch(Node call, int argument)
@@ -249,12 +441,13 @@ internal sealed partial class MlirCapturePlan
 
         bool BindUnionParameter(int symbol, List<int> supplied)
         {
-            if (declarations[symbol].Count() != 1 || Captured.Contains(symbol) || bindings.Contains(symbol) ||
+            if (declarations[symbol].Count() != 1 || Captured.Contains(symbol) || bindings.Contains(symbol) || arrayBindings.Contains(symbol) ||
                 recordBindings.ContainsKey(symbol) || PlainClasses.Instances.ContainsKey(symbol) ||
                 PlainClasses.LocalInstances.ContainsKey(symbol)) return false;
             var parameter = declarations[symbol].Single().Value.Storage;
             if (get_type(parameter.type, c).kind is not (TypeKind.Any or TypeKind.Unknown)) return false;
             requiredValues.UnionWith(supplied.Where(id => !StringArgument(id)));
+            needsPresent.UnionWith(supplied.Where(id => !StringArgument(id)));
             if (!unionParameters.Add(symbol)) return true;
             foreach (int read in names[symbol])
             {
@@ -372,18 +565,19 @@ internal sealed partial class MlirCapturePlan
                 for (int ancestor = Parent(site); ancestor != owner; ancestor = Parent(ancestor))
                     if (N(ancestor).kind == NodeKind.Try) return false;
                 requiredValues.Add(statement.left);
+                regexFlow.Add((statement.left, owner));
             }
             if (PlainClasses.ClosureMethods.ContainsKey(function.symbol))
             {
-                foreach (int call in closureCalls[function.symbol]) pending.Enqueue(call);
+                foreach (int call in closureCalls[function.symbol]) AddCall(call);
                 return true;
             }
             if (callbackTargets.Contains(function.symbol))
             {
                 if (callbackTargets[function.symbol].Count() != 1) return false;
                 var group = callbackTargets[function.symbol].Single();
-                if (selectedCallbacks.Add(group))
-                    foreach (int call in group.Calls) pending.Enqueue(call);
+                selectedCallbacks.Add(group);
+                foreach (int call in group.Calls) AddCall(call);
                 return true;
             }
             int initializer = Parent(owner);
@@ -398,8 +592,14 @@ internal sealed partial class MlirCapturePlan
                 return true;
             }
             if (!RootFunctions.ContainsKey(function.symbol) || !ClosedCalls(function, out var calls)) return false;
-            foreach (int call in calls) pending.Enqueue(call);
+            foreach (int call in calls) AddCall(call);
             return true;
+
+            void AddCall(int call)
+            {
+                regexFlow.Add((owner, call));
+                pending.Enqueue(call);
+            }
         }
 
         bool AddRecordLiteral(int id)
@@ -447,7 +647,11 @@ internal sealed partial class MlirCapturePlan
                     if (!AddLiteralFields(field.Initializer, field.Nested)) return false;
                 }
                 else if (field.MethodSymbol != 0) recordMethods.Add(field.MethodSymbol);
-                else if (field.Storage == RegExpStorage) requiredValues.Add(field.Initializer);
+                else if (field.Storage == RegExpStorage)
+                {
+                    requiredValues.Add(field.Initializer);
+                    needsPresent.Add(field.Initializer);
+                }
             }
             return true;
         }
@@ -461,7 +665,7 @@ internal sealed partial class MlirCapturePlan
 
         bool BindRecord(int symbol, MlirPlainClasses.Field[] layout)
         {
-            if (declarations[symbol].Count() != 1 || bindings.Contains(symbol) || unionParameters.Contains(symbol) || PlainClasses.Instances.ContainsKey(symbol) ||
+            if (declarations[symbol].Count() != 1 || bindings.Contains(symbol) || unionParameters.Contains(symbol) || arrayBindings.Contains(symbol) || PlainClasses.Instances.ContainsKey(symbol) ||
                 PlainClasses.LocalInstances.ContainsKey(symbol)) return false;
             var (declaration, binding) = declarations[symbol].Single();
             if (binding.Scope == 0 ? !module.Contains(declaration) : Captured.Contains(symbol)) return false;

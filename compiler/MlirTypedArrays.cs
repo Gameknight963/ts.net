@@ -159,7 +159,8 @@ internal sealed partial class MlirFrontend
     const string Uint32ArrayStorage = MlirCapturePlan.Uint32ArrayStorage;
     const string NumericArrayStorage = MlirCapturePlan.NumericArrayStorage;
     const string StringArrayStorage = MlirCapturePlan.StringArrayStorage;
-    static bool IsTypedArray(string storage) => storage is Uint32ArrayStorage or NumericArrayStorage or StringArrayStorage;
+    const string RegExpArrayStorage = MlirCapturePlan.RegExpArrayStorage;
+    static bool IsTypedArray(string storage) => storage is Uint32ArrayStorage or NumericArrayStorage or StringArrayStorage or RegExpArrayStorage;
 
     sealed partial class Body
     {
@@ -195,7 +196,7 @@ internal sealed partial class MlirFrontend
             {
                 var source = N(node.right);
                 Value key;
-                if (array.Type == StringArrayStorage && source.kind == NodeKind.Undefined)
+                if (array.Type is StringArrayStorage or RegExpArrayStorage && source.kind == NodeKind.Undefined)
                 {
                     if (source.left != 0) Expression(source.left);
                     key = Constant(0) with { Defined = Boolean(false).Name };
@@ -212,6 +213,10 @@ internal sealed partial class MlirFrontend
 
         Value TypedArrayRead(Reference reference, Node node)
         {
+            if (reference.Receiver.Type == RegExpArrayStorage)
+                return reference.Numeric
+                    ? Call("__tsnet_regexp_array_read", MlirCapturePlan.RegExpStorage, reference.Receiver, Pack(reference.Key))
+                    : Call("__tsnet_regexp_array_length", "f64", reference.Receiver);
             if (reference.Receiver.Type == StringArrayStorage)
                 return reference.Numeric
                     ? Unpack(Call("__tsnet_read_string_array", "!tsnet.optional_string", reference.Receiver, Pack(reference.Key)))
@@ -228,6 +233,12 @@ internal sealed partial class MlirFrontend
         void TypedArrayWrite(Reference reference, Value value, Node node)
         {
             if (!reference.Numeric) throw RejectTyped(node, "Array length assignment requires the compatibility path");
+            if (reference.Receiver.Type == RegExpArrayStorage)
+            {
+                Expect(value, MlirCapturePlan.RegExpStorage, node);
+                Effect("__tsnet_regexp_array_write", reference.Receiver, Pack(reference.Key), value);
+                return;
+            }
             if (reference.Receiver.Type == StringArrayStorage)
             {
                 Effect("__tsnet_write_string_array", reference.Receiver, Pack(reference.Key), Pack(Convert(value, "!tsnet.string", node)));
