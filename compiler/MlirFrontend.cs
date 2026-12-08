@@ -2601,7 +2601,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Assert: return Assertion(n);
                 case NodeKind.BuiltinNamespace: return Builtin(n);
                 case NodeKind.BuiltinError: return Call("__tsnet_error_constructor", "!tsnet.value", Text(owner.Op(n)));
-                case NodeKind.Object: return ObjectLiteral(n);
+                case NodeKind.Object:
+                    if (owner.captures.PlainClasses.RecordLiterals.TryGetValue(id, out var fields))
+                        return ConstructLiteralRecord(n, fields);
+                    return ObjectLiteral(n);
                 case NodeKind.ObjectKeysFunction:
                 case NodeKind.ObjectValuesFunction:
                 case NodeKind.ObjectEntriesFunction:
@@ -2642,7 +2645,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
                 case NodeKind.Index:
                     if (owner.captures.PlainClasses.ListReads.TryGetValue(id, out var elementFields))
-                        return ReadClrList(n, owner.PlainClassType(elementFields));
+                        return ReadClrList(n, owner.PlainClassType(elementFields),
+                            owner.captures.PlainClasses.NullableListReads.Contains(id));
                     return PropertyRead(PropertyReference(n), n);
                 case NodeKind.HasProperty:
                 {

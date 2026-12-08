@@ -2,7 +2,7 @@ using static Tsnet.Compiler.CompilerFunctions;
 
 namespace Tsnet.Compiler;
 
-internal sealed class MlirPlainClasses
+internal sealed partial class MlirPlainClasses
 {
     internal sealed record Field(int Name, int Initializer, string Storage);
     internal sealed record Assignment(int Field, int Argument);
@@ -21,6 +21,19 @@ internal sealed class MlirPlainClasses
     internal readonly HashSet<int> Methods = [];
     internal readonly Dictionary<int, Field> Reads = [];
     internal readonly Dictionary<int, int> Calls = [];
+
+    static bool ReadOnlyUse(int id, Compiler c, Vector<int> parents)
+    {
+        for (int child = id, outer = parents.at(child); outer != 0; child = outer, outer = parents.at(child))
+        {
+            var node = get_node(outer, c);
+            if (node.kind == NodeKind.Function) break;
+            if (node.kind == NodeKind.Destructure || node.left == child &&
+                (node.kind is NodeKind.Assign or NodeKind.Update or NodeKind.ForIn or NodeKind.ForOf ||
+                 node.kind == NodeKind.Unary && is_text(get_token(node.token, c).text, "delete", c))) return false;
+        }
+        return true;
+    }
 
     internal void Select(Compiler c, MlirCapturePlan captures)
     {
@@ -76,18 +89,7 @@ internal sealed class MlirPlainClasses
             return function != 0 && incoming[reference] == 1 && functionValues[N(function).symbol].Count() == 1
                 ? function : 0;
         }
-        bool ReadOnly(int id)
-        {
-            for (int child = id, contextId = Parent(child); contextId != 0; child = contextId, contextId = Parent(child))
-            {
-                var context = N(contextId);
-                if (context.kind == NodeKind.Function) break;
-                if (context.kind == NodeKind.Destructure || context.left == child &&
-                    (context.kind is NodeKind.Assign or NodeKind.Update or NodeKind.ForIn or NodeKind.ForOf ||
-                     context.kind == NodeKind.Unary && HasOp(context, "delete"))) return false;
-            }
-            return true;
-        }
+        bool ReadOnly(int id) => ReadOnlyUse(id, c, captures.Parents);
         bool LocalConstant(int id)
         {
             if (!captures.Declarations.TryGetValue(id, out var binding) || binding.Scope <= 0 || binding.IsParameter ||

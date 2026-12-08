@@ -17,21 +17,37 @@ internal sealed partial class MlirFrontend
             var arguments = EvaluateArguments(node.children);
             string type = owner.PlainClassType(plan.Fields);
             var instance = Instruction($"\"tsnet.clr_record_new\"() : () -> {type}", type);
-            void Write(MlirPlainClasses.Field field, Value value)
-            {
-                value = field.Storage switch
-                {
-                    "!tsnet.number" => Pack(Convert(value, "f64", node)),
-                    "!tsnet.optional_boolean" => Pack(Convert(value, "i1", node)),
-                    "!tsnet.string" when value.Defined != null => ProveString(value, Defined(value)),
-                    _ => Expect(value, field.Storage, node)
-                };
-                Line($"\"tsnet.clr_record_write\"({instance.Name}, {value.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({type}, {field.Storage}) -> ()");
-            }
-            foreach (var field in plan.Fields) Write(field, Expression(field.Initializer));
+            foreach (var field in plan.Fields) WriteClrField(instance, field, Expression(field.Initializer), node);
             foreach (var assignment in plan.Assignments)
-                Write(plan.Fields.First(field => field.Name == assignment.Field), arguments[assignment.Argument]);
+                WriteClrField(instance, plan.Fields.First(field => field.Name == assignment.Field),
+                    arguments[assignment.Argument], node);
             return instance;
+        }
+
+        Value ConstructLiteralRecord(Node node, MlirPlainClasses.Field[] fields)
+        {
+            string type = owner.PlainClassType(fields);
+            var instance = Instruction($"\"tsnet.clr_record_new\"() : () -> {type}", type);
+            foreach (var field in fields)
+            {
+                var value = Expression(field.Initializer);
+                // The planner accepts string literals and conditionals with a string literal on every path.
+                if (field.Storage == "!tsnet.string") value = value with { Defined = null };
+                WriteClrField(instance, field, value, node);
+            }
+            return instance;
+        }
+
+        void WriteClrField(Value instance, MlirPlainClasses.Field field, Value value, Node node)
+        {
+            value = field.Storage switch
+            {
+                "!tsnet.number" => Pack(Convert(value, "f64", node)),
+                "!tsnet.optional_boolean" => Pack(Convert(value, "i1", node)),
+                "!tsnet.string" when value.Defined != null => ProveString(value, Defined(value)),
+                _ => Expect(value, field.Storage, node)
+            };
+            Line($"\"tsnet.clr_record_write\"({instance.Name}, {value.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({instance.Type}, {field.Storage}) -> ()");
         }
 
         Value CreateClrList(int literal, Node node, string type)
@@ -57,9 +73,8 @@ internal sealed partial class MlirFrontend
             return ClrListCount(list);
         }
 
-        Value ReadClrList(Node node, string type)
+        Value ReadClrList(Node node, string type, bool nullOnMissing = false)
         {
-            // Callers use this for immediate member reads or calls, which throw on a missing element.
             var list = Expression(node.left);
             var key = NumericValue(Expression(node.right), node);
             var index = ToInt32(key);
@@ -67,7 +82,8 @@ internal sealed partial class MlirFrontend
             var integral = Instruction($"arith.cmpf oeq, {key.Name}, {roundTrip.Name} : f64", "i1");
             var invalid = Integer(-1);
             var checkedIndex = Instruction($"arith.select {integral.Name}, {index.Name}, {invalid.Name} : i32", "i32");
-            return Instruction($"\"tsnet.clr_list_read\"({list.Name}, {checkedIndex.Name}) : ({list.Type}, i32) -> {type}", type);
+            string missing = nullOnMissing ? " {null_on_missing = true}" : "";
+            return Instruction($"\"tsnet.clr_list_read\"({list.Name}, {checkedIndex.Name}){missing} : ({list.Type}, i32) -> {type}", type);
         }
     }
 }

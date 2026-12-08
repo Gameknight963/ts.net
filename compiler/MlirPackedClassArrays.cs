@@ -25,13 +25,24 @@ internal sealed partial class MlirFrontend
             Mark(done);
         }
 
-        bool TryPackedSegment(int first, out int following)
+        bool TryPackedSegment(int entry, out int following)
         {
             following = 0;
-            if (!owner.packedArrays.TryGetValue(first, out var plan) || protectedScope != null) return false;
+            if (protectedScope != null) return false;
+            bool typed = owner.NoDynamic;
+            var candidate = N(entry);
+            if (typed && (candidate.kind != NodeKind.Variable || candidate.left == 0 || candidate.next == 0))
+                return false;
+            int first = typed ? candidate.next : entry;
+            if (!owner.packedArrays.TryGetValue(first, out var plan)) return false;
             if (owner.captures.PlainClasses.Constructions.ContainsKey(plan.Construction)) return false;
             Node construction = N(plan.Construction);
             bool literalRecord = construction.kind == NodeKind.Object;
+            if (typed && (!literalRecord || plan.Declaration != entry ||
+                !owner.captures.PlainClasses.ListLiterals.ContainsKey(candidate.left) ||
+                !owner.captures.PlainClasses.ListPushes.Contains(plan.Push) ||
+                !owner.captures.PlainClasses.RecordLiterals.ContainsKey(plan.Construction)))
+                return false;
             Node condition = N(N(first).right);
             if (condition.right == 0) return false;
             var upper = N(condition.right);
@@ -40,7 +51,7 @@ internal sealed partial class MlirFrontend
                 double value = number(get_token(upper.token, C).text, C);
                 if (!(value > 0 && value <= 1048576)) return false;
                 count = (int)Math.Ceiling(value);
-            } else if (upper.kind != NodeKind.Name) return false;
+            } else if (typed || upper.kind != NodeKind.Name) return false;
             var traversals = new HashSet<int>(plan.Traversals.Keys);
             var segment = new List<int> { first };
             for (int id = N(first).next; traversals.Count != 0; id = N(id).next) {
@@ -53,19 +64,28 @@ internal sealed partial class MlirFrontend
                 if (BitConverter.DoubleToInt64Bits(number(get_token(N(initializer).token, C).text, C)) != 0) return false;
             }
 
-            string fallback = Label(), classCheck = Label(), fast = Label(), done = Label();
-            var array = Read(N(plan.Declaration));
-            var limit = NumericValue(Expression(condition.right), upper);
-            var allowed = Call("__tsnet_can_pack_push", "i1", array, limit);
-            Line($"cf.cond_br {allowed.Name}, ^{(literalRecord ? fast : classCheck)}, ^{fallback}");
-            if (!literalRecord) {
-                Mark(classCheck);
-                var target = Convert(Expression(construction.left), "!tsnet.value", construction);
-                var classAllowed = Call("__tsnet_can_pack_class", "i1", target);
-                Line($"cf.cond_br {classAllowed.Name}, ^{fast}, ^{fallback}");
+            string fallback = null, done = null;
+            HashSet<int> before = null;
+            Value limit = default;
+            if (!typed)
+            {
+                fallback = Label();
+                done = Label();
+                string fast = Label(), classCheck = literalRecord ? fast : Label();
+                var array = Read(N(plan.Declaration));
+                limit = NumericValue(Expression(condition.right), upper);
+                var allowed = Call("__tsnet_can_pack_push", "i1", array, limit);
+                Line($"cf.cond_br {allowed.Name}, ^{classCheck}, ^{fallback}");
+                if (!literalRecord)
+                {
+                    Mark(classCheck);
+                    var target = Convert(Expression(construction.left), "!tsnet.value", construction);
+                    var classAllowed = Call("__tsnet_can_pack_class", "i1", target);
+                    Line($"cf.cond_br {classAllowed.Name}, ^{fast}, ^{fallback}");
+                }
+                before = new(initialized);
+                Mark(fast);
             }
-            var before = new HashSet<int>(initialized);
-            Mark(fast);
             var bound = count is int length ? Integer(length) : Call("__tsnet_packed_loop_limit", "i32", limit);
             var columns = new Dictionary<int, (Value Array, string Element)>();
             var rowNumbers = new HashSet<int>();
@@ -121,14 +141,17 @@ internal sealed partial class MlirFrontend
                     packedReads.Clear();
                 });
             }
-            Jump(done);
-            var fastInitialized = initialized;
-            initialized = before;
-            Mark(fallback);
-            foreach (int id in segment) Statement(id);
-            Jump(done);
-            initialized.IntersectWith(fastInitialized);
-            Mark(done);
+            if (!typed)
+            {
+                Jump(done);
+                var fastInitialized = initialized;
+                initialized = before;
+                Mark(fallback);
+                foreach (int id in segment) Statement(id);
+                Jump(done);
+                initialized.IntersectWith(fastInitialized);
+                Mark(done);
+            }
             following = N(segment[^1]).next;
             return true;
         }

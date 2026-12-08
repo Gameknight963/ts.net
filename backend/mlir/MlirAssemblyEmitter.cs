@@ -1180,6 +1180,27 @@ internal static partial class MlirAssemblyEmitter
                             bool append = op.Name == "tsnet.clr_list_append";
                             Arity(count ? 1 : 2, append ? 0 : 1);
                             var list = ClrList(f.Values[op.Operands[0]].Type);
+                            if (op.Name == "tsnet.clr_list_read" && attrs.ContainsKey("null_on_missing"))
+                            {
+                                var missing = Take("null_on_missing");
+                                if (missing.Kind != "integer" || missing.Width != 1 || Bits(missing) != 1 ||
+                                    Result().Kind != Kind.ClrRecord)
+                                    throw Unsupported("Invalid nullable CLR list read");
+                                int absent = f.NextLabel++, done = f.NextLabel++;
+                                Load(op.Operands[1]);
+                                Load(op.Operands[0]);
+                                Ins(0x6f, list.Count);
+                                Ins(0xfe05); // clt.un rejects negative indices as well.
+                                Ins(0x39, absent);
+                                Load(op.Operands[0]);
+                                Load(op.Operands[1]);
+                                Ins(0x6f, list.Read);
+                                Ins(0x38, done);
+                                Ins(-1, absent);
+                                Ins(0x14);
+                                Ins(-1, done);
+                                break;
+                            }
                             foreach (int operand in op.Operands) Load(operand);
                             Ins(0x6f, count ? list.Count : append ? list.Add : list.Read);
                             break;

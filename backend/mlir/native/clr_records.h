@@ -175,7 +175,10 @@ public:
     using Op::Op;
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrListReadOp)
     static llvm::StringRef getOperationName() { return "tsnet.clr_list_read"; }
-    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() {
+        static const llvm::StringRef names[] = {"null_on_missing"};
+        return names;
+    }
     mlir::LogicalResult verify();
 };
 class ClrListCountOp : public RecordOp<ClrListCountOp, mlir::OpTrait::OneOperand, mlir::OpTrait::OneResult> {

@@ -1,0 +1,50 @@
+export {};
+
+interface Entry { label: string; value: number; active: boolean }
+
+function effects(value: number): number {
+    console.log("initializer", value);
+    return value;
+}
+
+function run(index: number): number {
+    const entries: Entry[] = [{ label: "first", value: 4, active: true }];
+    entries.push(
+        { value: effects(entries.length + 6), active: false, label: index ? "second" : "zero" },
+        { label: "last", value: effects(entries.length + 8), active: true }
+    );
+    const entry = entries[index];
+    const alias = entry;
+    console.log("after index", entries.length, index);
+    console.log(alias.label, entry.value, alias.active);
+    return entry.value + alias.label.length;
+}
+
+console.log(run(1));
+try { run(1.5); } catch { console.log("fractional index"); }
+try { run(5); } catch { console.log("missing index"); }
+
+function countDynamic(limit: number): number {
+    const entries: Entry[] = [];
+    console.log("filling", limit);
+    for (let i = 0; i < limit; i++) entries.push({ label: "item", value: i, active: true });
+    let total = 0;
+    for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        total += entry.value + entry.label.length;
+    }
+    return total;
+}
+
+function countFractional(): number {
+    const entries: Entry[] = [];
+    for (let i = 0; i < 2.25; i++) entries.push({ label: "row", value: i, active: true });
+    let total = 0;
+    for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        total += entry.value + entry.label.length;
+    }
+    return total;
+}
+
+console.log(countDynamic(0), countDynamic(2.25), countFractional());

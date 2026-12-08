@@ -404,10 +404,15 @@ mlir::LogicalResult ClrListAppendOp::verify() {
     return mlir::success();
 }
 mlir::LogicalResult ClrListReadOp::verify() {
-    auto element = clrListElement(getOperation()->getOperand(0).getType());
-    if (!element || !getOperation()->getOperand(1).getType().isSignlessInteger(32) ||
-        getOperation()->getResult(0).getType() != element || !getOperation()->getAttrs().empty())
+    auto *op = getOperation();
+    auto element = clrListElement(op->getOperand(0).getType());
+    if (!element || !op->getOperand(1).getType().isSignlessInteger(32) ||
+        op->getResult(0).getType() != element)
         return emitOpError("requires an i32 index and a matching CLR list element result");
+    auto missing = op->getAttrOfType<mlir::BoolAttr>("null_on_missing");
+    if (!op->getAttrs().empty() &&
+        (op->getAttrs().size() != 1 || !missing || !missing.getValue() || !mlir::isa<ClrRecordType>(element)))
+        return emitOpError("null_on_missing requires a CLR record list");
     return mlir::success();
 }
 mlir::LogicalResult ClrListCountOp::verify() {
