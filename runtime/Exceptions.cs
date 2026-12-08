@@ -147,6 +147,11 @@ public static partial class Js
     public static Exception MakeThrown(object value) => new JsThrownException(value);
     public static Exception MakeThrownError(string message, bool hasMessage) =>
         MakeThrown(new JsCaughtError("Error", message, hasMessage));
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static void CheckStaticInitialized(bool initialized)
+    {
+        if (!initialized) throw MakeThrown(new JsCaughtError("ReferenceError", "Cannot access binding before initialization"));
+    }
     public static void RequireFieldReceiver(bool present, string name)
     {
         if (!present) throw MakeThrown(new JsCaughtError("TypeError", $"Cannot set properties of undefined (setting '{name}')"));

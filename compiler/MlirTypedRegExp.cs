@@ -441,7 +441,8 @@ internal sealed partial class MlirCapturePlan
             if (binding.IsParameter)
             {
                 var owner = N(EnclosingFunction(declaration));
-                if (!OrdinaryForwardingParameter(binding.Source) || !RootFunctions.ContainsKey(owner.symbol) ||
+                if (!OrdinaryForwardingParameter(binding.Source) ||
+                    !RootFunctions.ContainsKey(owner.symbol) && !ModuleArrowBindings.ContainsKey(owner.symbol) ||
                     !ClosedCalls(owner, out var calls) || calls.Count == 0) return false;
                 int position = Array.IndexOf(List(owner.children).ToArray(), declaration);
                 if (position < 0) return false;
@@ -588,9 +589,17 @@ internal sealed partial class MlirCapturePlan
             }
             else
             {
-                if (N(call.left) is not { kind: NodeKind.Name } target ||
-                    !RootFunctions.TryGetValue(target.symbol, out function) || !ClosedCalls(function, out var directCalls)) return false;
-                calls = directCalls;
+                if (N(call.left) is not { kind: NodeKind.Name } target) return false;
+                if (ModuleArrows.TryGetValue(target.symbol, out var arrow))
+                {
+                    function = arrow.Function;
+                    calls = arrow.Calls;
+                }
+                else
+                {
+                    if (!RootFunctions.TryGetValue(target.symbol, out function) || !ClosedCalls(function, out var directCalls)) return false;
+                    calls = directCalls;
+                }
             }
             int position = Array.IndexOf(List(call.children).ToArray(), argument);
             var parameters = List(function.children).ToArray();
@@ -607,6 +616,11 @@ internal sealed partial class MlirCapturePlan
 
         bool ClosedCalls(Node function, out List<int> calls)
         {
+            if (ModuleArrowBindings.TryGetValue(function.symbol, out int binding))
+            {
+                calls = [..ModuleArrows[binding].Calls];
+                return true;
+            }
             calls = [];
             if (function.right != 0 || function.fourth != 0 || function.internal_continuation ||
                 Captured.Contains(function.symbol) || functionValues.Contains(function.symbol) ||
@@ -701,7 +715,8 @@ internal sealed partial class MlirCapturePlan
                     foreach (int call in sites) pending.Enqueue(call);
                 return true;
             }
-            if (!RootFunctions.ContainsKey(function.symbol) || !ClosedCalls(function, out var calls)) return false;
+            if (!RootFunctions.ContainsKey(function.symbol) && !ModuleArrowBindings.ContainsKey(function.symbol) ||
+                !ClosedCalls(function, out var calls)) return false;
             foreach (int call in calls) AddCall(call);
             return true;
 

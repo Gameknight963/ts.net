@@ -36,7 +36,11 @@ func (b *irBuilder) functionDebugName(n *ast.Node) string {
 
 func (b *irBuilder) functionValue(n *ast.Node) int {
 	name := b.functionName(n)
-	value := b.node(38, n, "function")
+	kind := "function"
+	if n.Kind == ast.KindArrowFunction {
+		kind = "arrow function"
+	}
+	value := b.node(38, n, kind)
 	typ := b.typ(b.c.GetAnyType())
 	if n.Kind != ast.KindConstructor {
 		typ = b.functionResultType(n)

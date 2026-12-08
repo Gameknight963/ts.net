@@ -40,30 +40,37 @@ internal sealed partial class MlirPlainClasses
     internal static IEnumerable<RootCallSites> FindRootCallSites(Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, int> functionValues, int[] incoming)
     {
-        Node N(int id) => get_node(id, c);
+        foreach (var sites in captures.ModuleArrows.Values) yield return sites;
         foreach (var (symbol, function) in captures.RootFunctions)
         {
             if (function.right != 0 || function.fourth != 0 || function.internal_continuation ||
                 captures.Captured.Contains(symbol) || captures.WrittenFunctions.Contains(symbol) ||
                 functionValues.Contains(symbol)) continue;
-            var parameters = CallbackNodes(c, function.children).ToArray();
-            if (!parameters.All(id => OrdinaryForwardingParameter(N(id)))) continue;
-            var sites = new List<int[]>();
-            var callIds = new List<int>();
-            foreach (int name in names[symbol])
-            {
-                int id = captures.Parents.at(name);
-                var call = id != 0 ? N(id) : default;
-                if (incoming[name] != 1 || id == 0 || incoming[id] > 1 || call.kind != NodeKind.Call ||
-                    call.left != name || call.right != 0 || call.third != 0 || call.fourth != 0) break;
-                var arguments = CallbackNodes(c, call.children).ToArray();
-                if (arguments.Length != parameters.Length || arguments.Any(arg => N(arg).kind == NodeKind.Spread)) break;
-                sites.Add(arguments);
-                callIds.Add(id);
-            }
-            if (sites.Count != 0 && sites.Count == names[symbol].Count())
-                yield return new(function, callIds.ToArray(), sites.ToArray());
+            if (OrdinaryCallSites(c, captures, symbol, function, names, incoming) is {} sites)
+                yield return sites;
         }
+    }
+
+    internal static RootCallSites? OrdinaryCallSites(Compiler c, MlirCapturePlan captures, int binding, Node function,
+        ILookup<int, int> names, int[] incoming)
+    {
+        Node N(int id) => get_node(id, c);
+        var parameters = CallbackNodes(c, function.children).ToArray();
+        if (!parameters.All(id => OrdinaryForwardingParameter(N(id)))) return null;
+        var sites = new List<int[]>();
+        var callIds = new List<int>();
+        foreach (int name in names[binding])
+        {
+            int id = captures.Parents.at(name);
+            var call = id != 0 ? N(id) : default;
+            if (incoming[name] != 1 || id == 0 || incoming[id] > 1 || call.kind != NodeKind.Call ||
+                call.left != name || call.right != 0 || call.third != 0 || call.fourth != 0) return null;
+            var arguments = CallbackNodes(c, call.children).ToArray();
+            if (arguments.Length != parameters.Length || arguments.Any(arg => N(arg).kind == NodeKind.Spread)) return null;
+            sites.Add(arguments);
+            callIds.Add(id);
+        }
+        return sites.Count == 0 ? null : new(function, callIds.ToArray(), sites.ToArray());
     }
 
     static IEnumerable<int> CallbackNodes(Compiler c, int first)

@@ -324,6 +324,7 @@ internal static partial class MlirAssemblyEmitter
         var staticFlags = new Dictionary<string, int>(StringComparer.Ordinal);
         var staticValues = new Dictionary<string, (Storage Type, int Field)>(StringComparer.Ordinal);
         int checkInitialized = 0;
+        int checkStaticInitialized = 0;
         var classStorage = new ClassStorageEmitter(plan, program, jsRuntime, text);
         var objectStorage = new ObjectStorageEmitter(plan, program, jsRuntime);
         var frameSlots = new FrameSlots(plan, jsRuntime, functions, bindings);
@@ -371,7 +372,7 @@ internal static partial class MlirAssemblyEmitter
         {
             if (!byName.TryGetValue(entryFunction, out var body) || body.Inputs.Length != 0 || body.Output.Kind != Kind.Void || body.Source.Blocks.IsEmpty)
                 throw Unsupported("Entry function must be a defined void function without parameters");
-            bool typedThrowEntry = noDynamic && (makeThrownError != 0 ||
+            bool typedThrowEntry = noDynamic && (makeThrownError != 0 || checkStaticInitialized != 0 ||
                 functions.Any(function => function.Source.Blocks.IsEmpty && bindings != null &&
                     bindings.TryGetValue(function.Name, out var binding) &&
                     binding is { Assembly: "Tsnet.Runtime", Namespace: "" } &&
@@ -1220,10 +1221,16 @@ internal static partial class MlirAssemblyEmitter
                             }
                             if (!initialize)
                             {
-                                if (checkInitialized == 0) checkInitialized = plan.Method(6, jsRuntime, "CheckInitialized", -1, [-2]);
                                 Ins(0x7e, flag);
+                                if (check)
+                                {
+                                    if (checkStaticInitialized == 0)
+                                        checkStaticInitialized = plan.Method(6, jsRuntime, "CheckStaticInitialized", -1, [-2]);
+                                    Ins(0x28, checkStaticInitialized);
+                                    break;
+                                }
+                                if (checkInitialized == 0) checkInitialized = plan.Method(6, jsRuntime, "CheckInitialized", -1, [-2]);
                                 Ins(0x28, checkInitialized);
-                                if (check) break;
                             }
                             var type = read ? Result() : f.Values[op.Operands[0]].Type;
                             if (type.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.ClrRecord or Kind.ClrRecordList or Kind.Number or Kind.OptionalBoolean or Kind.OptionalString or Kind.ByteReadBuffer or Kind.Uint32Array or Kind.NumericArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch or Kind.ClrNumberUnaryDelegate or Kind.ClrDelegate) &&

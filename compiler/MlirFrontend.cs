@@ -79,6 +79,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             var node = get_node(id, compiler);
             if (node.kind == NodeKind.FunctionValue && !captures.PlainClasses.Methods.Contains(node.symbol) &&
+                !captures.ModuleArrowBindings.ContainsKey(node.symbol) &&
                 !captures.PlainClasses.ErasedFunctions.Contains(node.symbol) && !captures.NumericCollectionVisitorFunctions.Contains(node.symbol) && !captures.TypedClosures.ContainsKey(node.symbol) &&
                 !captures.TypedCallbackTargets.Contains(node.symbol) && !captures.StoredClosureResults.ContainsKey(node.symbol) &&
                 !captures.NumberPromiseHandlers.Contains(node.symbol) && !captures.NumberPromiseExecutors.ContainsKey(node.symbol)) adapters.Add(node.symbol);
@@ -1922,6 +1923,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Block: for (int child = n.children; child != 0; child = N(child).next) Collect(child); break;
                 case NodeKind.Variable:
                     if (owner.StaticBindingType(n.symbol) == null &&
+                        !owner.captures.ModuleArrows.ContainsKey(n.symbol) &&
                         !owner.captures.PlainClasses.Instances.ContainsKey(n.symbol) &&
                         !owner.captures.PlainClasses.ClassDeclarations.ContainsKey(id)) Slot(n);
                     break;
@@ -2096,6 +2098,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         Store(global.symbol, CreateFunction(global, get_symbol(global.symbol, C).function, Environment()), initialize: true);
                 }
                 foreach (int symbol in owner.captures.StaticBindings.Keys.Concat(owner.captures.StaticCallbacks)
+                    .Concat(owner.captures.ModuleArrows.Keys)
                     .Concat(owner.captures.PlainClasses.ModuleLists)
                     .Concat(owner.captures.PlainClasses.Instances.Keys)
                     .Concat(owner.captures.PlainClasses.ClassDeclarations.Values))
@@ -2883,6 +2886,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    var calleeExpression = N(n.left);
+                    if (calleeExpression.kind == NodeKind.Name &&
+                        owner.captures.ModuleArrows.TryGetValue(calleeExpression.symbol, out var arrow))
+                    {
+                        Line($"\"tsnet.static_check\"() {{slot = \"{calleeExpression.symbol}\"}} : () -> ()");
+                        return EmitDirectCall(n, arrow.Function);
+                    }
                     if (owner.captures.RegExpExecs.Contains(id)) return MatchTypedRegExp(n, exec: true);
                     if (owner.captures.RegExpTests.Contains(id)) return MatchTypedRegExp(n, exec: false);
                     if (owner.captures.NumericCollectionVisits.TryGetValue(id, out var visitor))
@@ -3207,6 +3217,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Variable:
                 {
+                    if (owner.captures.ModuleArrows.ContainsKey(n.symbol))
+                    {
+                        Line($"\"tsnet.static_mark\"() {{slot = \"{n.symbol}\"}} : () -> ()");
+                        break;
+                    }
                     if (owner.captures.PlainClasses.Instances.ContainsKey(n.symbol))
                     {
                         var instance = Expression(n.left);
