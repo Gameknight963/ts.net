@@ -45,7 +45,8 @@ internal sealed partial class MlirPlainClasses
         bool Declaration(int id) => N(id) is { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } n &&
             captures.Declarations.TryGetValue(id, out var binding) && !binding.IsVar && !binding.IsParameter &&
             declarations[n.symbol].Count() == 1;
-        string ScalarStorage(Node node) => get_type(node.type, c).kind switch
+        string ScalarStorage(Node node) => captures.StringDefaultParameters.Contains(node.symbol) ? "!tsnet.string" :
+            get_type(node.type, c).kind switch
         {
             TypeKind.Number => "!tsnet.number",
             TypeKind.Boolean => "!tsnet.optional_boolean",
@@ -196,6 +197,8 @@ internal sealed partial class MlirPlainClasses
             {
                 Methods.Add(method.symbol);
                 ClosureMethods.Add(method.symbol, closure);
+                captures.SelectStringDefaults(c, method,
+                    calls.Where(call => call.Value == method.symbol).Select(call => call.Key).ToArray(), names);
                 if (selfReturns.Contains(FunctionId(method))) RecordResults.Add(method.symbol, layout);
             }
             foreach (var (symbol, moduleBinding) in aliases)

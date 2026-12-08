@@ -40,9 +40,12 @@ internal sealed partial class MlirFrontend
 
         Value StringOperand(int id)
         {
-            var source = N(id);
-            if (source.kind != NodeKind.Undefined) return Convert(Expression(id), "!tsnet.string", source);
-            if (source.left != 0) Expression(source.left);
+            if (id != 0)
+            {
+                var source = N(id);
+                if (source.kind != NodeKind.Undefined) return Convert(Expression(id), "!tsnet.string", source);
+                if (source.left != 0) Expression(source.left);
+            }
             return Text("") with { Defined = Boolean(false).Name };
         }
 

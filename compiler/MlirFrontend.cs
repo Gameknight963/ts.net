@@ -438,6 +438,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
     string StorageType(Node node)
     {
+        if (captures.StringDefaultParameters.Contains(node.symbol)) return "!tsnet.string";
         if (node.kind == NodeKind.Function && captures.PlainClasses.ListResults.TryGetValue(node.symbol, out var list))
             return PlainClassType(list, list: true);
         if (node.kind == NodeKind.Function && captures.PlainClasses.RecordResults.TryGetValue(node.symbol, out var record))
@@ -479,6 +480,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     };
     string AbiType(Node node) => Abi(StorageType(node));
     string ParameterType(Node node) => AbiType(node);
+    bool IsStringReceiver(Node node) =>
+        captures.StringDefaultParameters.Contains(node.symbol) || node.type != 0 && get_type(node.type, compiler).kind == TypeKind.String;
     int ReceiverSymbol(Node function) => function.fourth == 0 ? 0 : get_node(function.fourth, compiler).symbol;
     bool UsesArguments(Node function) => function.fourth != 0 && Text(get_node(function.fourth, compiler).name) == "arguments receiver";
     bool ReceiverParameter(Node function, Node parameter) => ReceiverSymbol(function) != 0 && parameter.symbol == ReceiverSymbol(function);
@@ -2881,7 +2884,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         int argument = n.children;
                         foreach (var parameter in owner.SourceParameters(targetMethod))
                         {
-                            arguments.Add(DirectArgument(argument != 0 ? Expression(argument) : Undefined(), parameter, n));
+                            arguments.Add(DirectArgument(DirectSourceArgument(argument, parameter), parameter, n));
                             if (argument != 0) argument = N(argument).next;
                         }
                         return Unpack(Call(owner.FunctionName(targetMethod), owner.AbiType(targetMethod), arguments.ToArray()));
@@ -3045,7 +3048,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             return Expression(initializer);
                         return ReadClrField(receiver, field);
                     }
-                    if (owner.Text(n.name) == "length" && n.fourth == 0 && get_type(N(n.left).type, C).kind == TypeKind.String)
+                    if (owner.Text(n.name) == "length" && n.fourth == 0 && owner.IsStringReceiver(N(n.left)))
                     {
                         var value = Expression(n.left);
                         return value.Type == "!tsnet.string" ? StringLength(value)
@@ -3062,7 +3065,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             for (int arg = n.children; arg != 0; arg = N(arg).next) inputIds.Add(arg);
             bool spread = inputIds.Any(id => N(id).kind == NodeKind.Spread);
             var captured = spread ? ArgumentArray(n.children) : default;
-            var inputs = spread ? [] : inputIds.Select(Expression).ToArray();
+            var inputs = spread ? [] : inputIds.Select((id, index) =>
+                index < parameters.Length ? DirectSourceArgument(id, parameters[index]) : Expression(id)).ToArray();
             var arguments = new List<Value>();
             if (owner.captures.Enabled)
                 arguments.Add(function is {} selfCall && selfCall.symbol == callee.symbol && selfCall.constant
@@ -3089,7 +3093,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 else if (spread) argument = PropertyRead(new(captured, Pack(Constant(i)), true), parameter);
                 else if (i < inputs.Length) argument = inputs[i];
-                else if (parameter.constant || parameter.left != 0) argument = Undefined();
+                else if (parameter.constant || parameter.left != 0) argument = DirectSourceArgument(0, parameter);
                 else throw Error(n, "Missing required argument");
                 arguments.Add(DirectArgument(argument, parameter, n));
             }
@@ -3107,6 +3111,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             argument = Convert(argument, owner.StorageType(parameter), call);
             return Paired(argument.Type) ? Pack(argument) : argument;
         }
+        Value DirectSourceArgument(int id, Node parameter) =>
+            owner.captures.StringDefaultParameters.Contains(parameter.symbol) && (id == 0 || N(id).kind == NodeKind.Undefined)
+                ? StringOperand(id) : id == 0 ? Undefined() : Expression(id);
         void Statement(int id)
         {
             if (id == 0) return;

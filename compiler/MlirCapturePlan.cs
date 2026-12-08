@@ -264,6 +264,7 @@ internal sealed partial class MlirCapturePlan
         }
         if (typedModuleStorage)
         {
+            result.PlanStringDefaults(c);
             result.PlainClasses.SelectRecordArguments(c, result);
             result.PlainClasses.SelectClosureObjects(c, result);
         }

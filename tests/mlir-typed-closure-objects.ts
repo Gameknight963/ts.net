@@ -1,9 +1,9 @@
 export {};
 
-function edit(initial: string, suffix: string) {
+function edit(initial: string, suffix: string = "?") {
     let source: string = initial;
     const editor = {
-        append(text: string) {
+        append(text: string = "z") {
             source += text;
             return editor;
         },
@@ -26,11 +26,11 @@ function reverse(initial: string, suffix: string) {
 
 function work(): boolean {
     const first = edit("a", "!");
-    const second = edit("b", "?");
+    const second = edit("b");
     const alias = first.append("x");
     console.log(alias === first);
     console.log(alias.read());
-    first.append("y").append("z");
+    first.append("y").append();
     console.log(alias.read());
     console.log(second.read());
     return first !== second;
@@ -39,6 +39,10 @@ function work(): boolean {
 function argument(value: string): string {
     console.log(value);
     return value;
+}
+
+function label(value: string = argument("!start")): string {
+    return value.slice(1);
 }
 
 function count(initial: number = 2) {
@@ -57,3 +61,5 @@ console.log(work());
 const shared = reverse(argument("a"), argument("!"));
 console.log(shared.append(argument("x")).append(argument("y")).read());
 console.log(count().add().add(3).read());
+console.log(label(), label(undefined), label("!end"));
+console.log(label(void argument("side effect")));

@@ -31,7 +31,7 @@ internal sealed partial class MlirFrontend
                 return false;
             var target = N(call.left);
             if (target is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
-                N(target.left).type == 0 || get_type(N(target.left).type, C).kind != TypeKind.String) return false;
+                !owner.IsStringReceiver(N(target.left))) return false;
             string method = owner.Text(target.name);
             if (method is not ("repeat" or "slice" or "charCodeAt")) return false;
 
