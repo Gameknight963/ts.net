@@ -14,6 +14,21 @@ public sealed class TypedStringArray
     public static TypedStringArray Create(double? length) =>
         new(length is double size ? JsArray.CheckedLength(size) : 1);
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static TypedStringArray RequireReceiver(TypedStringArray array, string name)
+    {
+        Js.RequirePropertyReceiver(array != null, name);
+        return array;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static TypedStringArray RequireIndexReceiver(TypedStringArray array, double? key)
+    {
+        if (array == null)
+            Js.RequirePropertyReceiver(false, key is double number ? Js.MlirNumberText(number) : "undefined");
+        return array;
+    }
+
     public static double Length(TypedStringArray array) => array.storage.Elements.Length;
 
     public static string Join(TypedStringArray array, string separator)

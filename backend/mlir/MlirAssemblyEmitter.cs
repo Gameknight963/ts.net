@@ -22,7 +22,7 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ByteReadBuffer, String, Value, Number, OptionalBoolean, OptionalString,
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList,
-        ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList,
+        ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList, ClrStringArrayList,
         ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, StringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, RecordLayout? Layout = null,
         DelegateSignature? Signature = null)
@@ -93,6 +93,7 @@ internal static partial class MlirAssemblyEmitter
         "clr_number_resolver" => new(Kind.ClrNumberResolver),
         "clr_number_executor" => new(Kind.ClrNumberExecutor),
         "clr_number_promise_list" => new(Kind.ClrNumberPromiseList),
+        "clr_string_array_list" => new(Kind.ClrStringArrayList),
         "clr_number_array_promise" => new(Kind.ClrNumberArrayPromise),
         "clr_number_array_delegate" => new(Kind.ClrNumberArrayDelegate),
         "clr_record" or "clr_record_list" => new(t.Kind == "clr_record" ? Kind.ClrRecord : Kind.ClrRecordList,
@@ -114,7 +115,7 @@ internal static partial class MlirAssemblyEmitter
             return new(Kind.ByteReadBuffer);
         var element = Type(type.Element);
         if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrDelegate or
-            Kind.ClrNumberDelegateList or Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or
+            Kind.ClrNumberDelegateList or Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList or
             Kind.ClrNumberArrayPromise or Kind.ByteReadBuffer or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array or Kind.NumericArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch))
             throw Unsupported("Unsupported memref element type");
         return new(Kind.Array, type.Shape[0], element.Kind, element.Layout, element.Signature);
@@ -200,6 +201,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.ClrRecordList => clrRecords.List(clrRecords.Record(storage.Layout!).Type),
             Kind.ClrNumberDelegateList => clrRecords.List(NumberDelegate()),
             Kind.ClrNumberPromiseList => clrRecords.List(NumberPromise()),
+            Kind.ClrStringArrayList => clrRecords.List(IlType(new(Kind.StringArray))),
             _ => throw Unsupported("Expected CLR list storage")
         };
         int collectionBlock = 0, collectionView = 0, numberReference = 0, collectionRead = 0, collectionReadKey = 0, collectionGetBlock = 0;
@@ -220,7 +222,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.ClrNumberResolver => NumberResolver(),
             Kind.ClrNumberExecutor => numberExecutor != 0 ? numberExecutor :
                 numberExecutor = plan.GenericType(ActionType(), NumberResolver()),
-            Kind.ClrRecordList or Kind.ClrNumberDelegateList or Kind.ClrNumberPromiseList => ClrList(storage).Type,
+            Kind.ClrRecordList or Kind.ClrNumberDelegateList or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList => ClrList(storage).Type,
             Kind.Uint32Array => plan.ArrayType(-18),
             Kind.Uint16Array => plan.ArrayType(-21),
             Kind.Int32Array => plan.ArrayType(-6),
@@ -242,7 +244,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.Array when storage.Element == Kind.ClrNumberResolver => plan.ArrayType(NumberResolver()),
             Kind.Array when storage.Element == Kind.ClrRecord => plan.ArrayType(clrRecords.Record(storage.Layout!).Type),
             Kind.Array when storage.Element == Kind.ClrDelegate => plan.ArrayType(DelegateType(storage.Signature!)),
-            Kind.Array when storage.Element is Kind.ClrRecordList or Kind.ClrNumberDelegateList or Kind.ClrNumberPromiseList =>
+            Kind.Array when storage.Element is Kind.ClrRecordList or Kind.ClrNumberDelegateList or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList =>
                 plan.ArrayType(ClrList(new(storage.Element, Layout: storage.Layout)).Type),
             _ => storage.IlType
         };
@@ -382,6 +384,7 @@ internal static partial class MlirAssemblyEmitter
                     bindings.TryGetValue(function.Name, out var binding) &&
                     binding is { Assembly: "Tsnet.Runtime", Namespace: "" } &&
                     binding is { Type: "TypedNumberArray", Method: "CallStoredClosure" } or
+                               { Type: "TypedStringArray", Method: "RequireReceiver" or "RequireIndexReceiver" } or
                                { Type: "Js", Method: "RequireFieldReceiver" or "RequirePropertyReceiver" or
                                     "MlirNewUint8Array" or "MlirNewUint16Array" or "MlirNewInt32Array" or "MlirSetByteWindow" } or
                                { Type: "TypedRegExp", Method: "Create" } or
@@ -1065,7 +1068,7 @@ internal static partial class MlirAssemblyEmitter
                             {
                                 Kind.Boolean => boolean, Kind.String => text, Kind.Value => obj,
                                 Kind.ClrRecord => clrRecords.Record(Result().Layout!).Type,
-                                Kind.ClrRecordList or Kind.ClrNumberDelegateList or Kind.ClrNumberPromiseList =>
+                                Kind.ClrRecordList or Kind.ClrNumberDelegateList or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList =>
                                     ClrList(new(Result().Element, Layout: Result().Layout)).Type,
                                 Kind.ClrDelegate => DelegateType(Result().Signature!),
                                 Kind.ByteReadBuffer => plan.ArrayType(-20),
@@ -1119,7 +1122,7 @@ internal static partial class MlirAssemblyEmitter
                             {
                                 Kind.Boolean => store ? 0x9c : 0x91,
                                 Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrNumberDelegateList or Kind.ClrDelegate or
-                                    Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrNumberArrayPromise or
+                                    Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList or Kind.ClrNumberArrayPromise or
                                     Kind.ByteReadBuffer or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array or Kind.NumericArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray => store ? 0xa2 : 0x9a,
                                 _ => store ? 0xa1 : 0x99
                             });
@@ -1341,7 +1344,7 @@ internal static partial class MlirAssemblyEmitter
                             {
                                 var missing = Take("null_on_missing");
                                 if (missing.Kind != "integer" || missing.Width != 1 || Bits(missing) != 1 ||
-                                    Result().Kind != Kind.ClrRecord)
+                                    Result().Kind is not (Kind.ClrRecord or Kind.StringArray))
                                     throw Unsupported("Invalid nullable CLR list read");
                                 int absent = f.NextLabel++, done = f.NextLabel++;
                                 Load(op.Operands[1]);

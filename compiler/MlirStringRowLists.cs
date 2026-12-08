@@ -1,0 +1,189 @@
+using static Tsnet.Compiler.CompilerFunctions;
+
+namespace Tsnet.Compiler;
+
+internal sealed partial class MlirCapturePlan
+{
+    internal const string StringRowListStorage = "!tsnet.clr_string_array_list";
+    internal readonly HashSet<int> StringRowListLiterals = [];
+    internal readonly HashSet<int> StringRowListPushes = [];
+    internal readonly HashSet<int> StringRowListLengths = [];
+    internal readonly HashSet<int> StringRowReads = [];
+    internal readonly HashSet<int> NullableStringRowBindings = [];
+
+    void PlanStringRowLists(Compiler c)
+    {
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        int Parent(int id) => Parents.at(id);
+        bool IsRows(int type) => type != 0 && get_type(type, c) is { kind: TypeKind.Array, element: not 0 } array &&
+            get_type(array.element, c) is { kind: TypeKind.Array, element: not 0 } element &&
+            get_type(element.element, c).kind == TypeKind.String;
+        var roots = Declarations.Values.Where(binding => binding is { Scope: > 0, IsParameter: false, IsVar: false } &&
+            binding.Source is { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } &&
+            IsRows(binding.Storage.type) && N(binding.Source.left) is { kind: NodeKind.Array, children: 0 }).ToArray();
+        if (roots.Length == 0) return;
+
+        var ids = Enumerable.Range(1, c.node_store.count()).ToArray();
+        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
+        var functions = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var targets = MlirPlainClasses.FindRootCallSites(c, this, names, functions, incoming)
+            .ToDictionary(site => site.Function.symbol);
+        var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(Owner);
+        foreach (var root in roots) Select(root);
+
+        int Owner(int id)
+        {
+            while (id != 0 && N(id).kind != NodeKind.Function) id = Parent(id);
+            return id;
+        }
+
+        void Select(MlirLexicalBinding root)
+        {
+            var pending = new Queue<int>();
+            var lists = new HashSet<int>();
+            var lengths = new HashSet<int>();
+            var pushes = new HashSet<int>();
+            var reads = new HashSet<int>();
+            var rowArguments = new List<int>();
+            var nullableRows = new HashSet<int>();
+            var rowLiterals = new HashSet<int>();
+            var rowBindings = new HashSet<int>();
+            var resultFunctions = new HashSet<int>();
+            var resultExpressions = new HashSet<int>();
+            var requiredResults = new HashSet<int>();
+            var readsWithBindings = new HashSet<int>();
+
+            if (!BindList(root)) return;
+            while (pending.TryDequeue(out int id))
+            {
+                if (incoming[id] != 1) return;
+                int parent = Parent(id);
+                var reference = N(parent);
+                if (reference.left != id || reference.third != 0 || reference.fourth != 0) return;
+                switch (reference.kind)
+                {
+                    case NodeKind.Variable when reference.right == 0 && Declarations.TryGetValue(parent, out var binding):
+                        if (!BindList(binding)) return;
+                        break;
+                    case NodeKind.Return:
+                        if (!PlanReturn(parent, id)) return;
+                        break;
+                    case NodeKind.Property when reference.right == 0 && reference.children == 0:
+                        if (is_text(reference.name, "length", c) &&
+                            MlirPlainClasses.ReadOnlyUse(parent, c, Parents, stopAtOuterProperty: true))
+                        {
+                            lengths.Add(parent);
+                            break;
+                        }
+                        int call = Parent(parent);
+                        if (!is_text(reference.name, "push", c) || incoming[parent] != 1 || incoming[call] != 1 ||
+                            N(call) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } push ||
+                            push.left != parent) return;
+                        for (int arg = push.children; arg != 0; arg = N(arg).next)
+                            rowArguments.Add(arg);
+                        pushes.Add(call);
+                        break;
+                    case NodeKind.Index when reference.right != 0 && reference.children == 0 &&
+                        MlirPlainClasses.ReadOnlyUse(parent, c, Parents):
+                        var key = N(reference.right);
+                        if (key.type == 0 || get_type(key.type, c).kind != TypeKind.Number) return;
+                        reads.Add(parent);
+                        if (Declarations.TryGetValue(Parent(parent), out var row) && row.Source.left == parent)
+                        {
+                            if (!Local(row) || !row.Source.constant || !HasStringArrayElements(row.Storage, c)) return;
+                            nullableRows.Add(row.Storage.symbol);
+                            readsWithBindings.Add(parent);
+                        }
+                        break;
+                    default:
+                        return;
+                }
+            }
+            if (!requiredResults.IsSubsetOf(resultExpressions) || !rowArguments.All(RequireRow)) return;
+            var allowedArguments = rowArguments.ToHashSet();
+            if (reads.Any(read => !readsWithBindings.Contains(read) && !SupportedRowUse(read)) ||
+                nullableRows.Any(symbol => !names[symbol].All(SupportedRowUse))) return;
+
+            foreach (int symbol in lists) TypedArrayBindings.Add(symbol, StringRowListStorage);
+            foreach (int function in resultFunctions) OwnedArrayReturns.Add(function, StringRowListStorage);
+            foreach (int symbol in rowBindings.Concat(nullableRows))
+                TypedArrayBindings.TryAdd(symbol, StringArrayStorage);
+            StringRowListLiterals.Add(root.Source.left);
+            StringRowListPushes.UnionWith(pushes);
+            StringRowListLengths.UnionWith(lengths);
+            StringRowReads.UnionWith(reads);
+            NullableStringRowBindings.UnionWith(nullableRows);
+            StringArrayLiterals.UnionWith(rowLiterals);
+
+            bool Local(MlirLexicalBinding binding) =>
+                binding is { Scope: > 0, IsVar: false, IsParameter: false,
+                    Source: { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } } &&
+                declarations[binding.Storage.symbol].Count() == 1 && !Captured.Contains(binding.Storage.symbol);
+
+            bool SupportedRowUse(int id)
+            {
+                if (incoming[id] != 1) return false;
+                if (allowedArguments.Contains(id)) return true;
+                var parent = N(Parent(id));
+                return parent.left == id && parent.kind is (NodeKind.Property or NodeKind.Index or NodeKind.Expression) &&
+                    MlirPlainClasses.ReadOnlyUse(id, c, Parents);
+            }
+
+            bool BindList(MlirLexicalBinding binding)
+            {
+                int symbol = binding.Storage.symbol;
+                if (!Local(binding) || !binding.Source.constant || TypedArrayBindings.ContainsKey(symbol) ||
+                    !IsRows(binding.Storage.type) || !lists.Add(symbol)) return false;
+                foreach (int name in names[symbol]) pending.Enqueue(name);
+                return true;
+            }
+            bool PlanReturn(int statement, int value)
+            {
+                int owner = Owner(statement);
+                int symbol = N(owner).symbol;
+                if (!targets.TryGetValue(symbol, out var target) || OwnedArrayReturns.ContainsKey(symbol)) return false;
+                resultExpressions.Add(value);
+                if (!resultFunctions.Add(symbol)) return true;
+                if (!MlirPlainClasses.AlwaysReturnsOrThrows(N(owner).left, c)) return false;
+                foreach (int exit in returns[owner])
+                {
+                    if (N(exit).left == 0) return false;
+                    for (int parent = Parent(exit); parent != owner; parent = Parent(parent))
+                        if (N(parent).kind == NodeKind.Try) return false;
+                    requiredResults.Add(N(exit).left);
+                }
+                foreach (int call in target.Calls) pending.Enqueue(call);
+                return true;
+            }
+            bool RowLiteral(int id)
+            {
+                if (incoming[id] != 1 || N(id).kind != NodeKind.Array) return false;
+                for (int item = N(id).children; item != 0; item = N(item).next)
+                    if (N(item) is not { kind: not NodeKind.Spread, type: not 0 } value ||
+                        get_type(value.type, c).kind != TypeKind.String) return false;
+                rowLiterals.Add(id);
+                return true;
+            }
+            bool RequireRow(int id)
+            {
+                if (reads.Contains(id) || RowLiteral(id)) return true;
+                var node = N(id);
+                if (node.kind != NodeKind.Name || declarations[node.symbol].Count() != 1) return false;
+                if (nullableRows.Contains(node.symbol) || rowBindings.Contains(node.symbol) ||
+                    TypedArrayBindings.GetValueOrDefault(node.symbol) == StringArrayStorage) return true;
+                var binding = declarations[node.symbol].Single();
+                if (!Local(binding) || !HasStringArrayElements(binding.Storage, c) || !RowLiteral(binding.Source.left)) return false;
+                foreach (int reference in names[node.symbol])
+                {
+                    var use = N(Parent(reference));
+                    if (use.left == reference && PlainArrayAssignment(use, c) && !RowLiteral(use.right)) return false;
+                }
+                rowBindings.Add(node.symbol);
+                return true;
+            }
+        }
+    }
+}

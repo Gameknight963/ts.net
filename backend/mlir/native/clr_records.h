@@ -73,6 +73,13 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumberPromiseListType)
     static constexpr llvm::StringLiteral name = "tsnet.clr_number_promise_list";
 };
+class ClrStringArrayListType : public mlir::Type::TypeBase<ClrStringArrayListType, mlir::Type, mlir::TypeStorage,
+    mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrStringArrayListType)
+    static constexpr llvm::StringLiteral name = "tsnet.clr_string_array_list";
+};
 class ClrNumberArrayPromiseType : public mlir::Type::TypeBase<ClrNumberArrayPromiseType, mlir::Type, mlir::TypeStorage,
     mlir::MemRefElementTypeInterface::Trait> {
 public:

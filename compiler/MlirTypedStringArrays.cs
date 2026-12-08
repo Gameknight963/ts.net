@@ -17,6 +17,8 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_push_string_array(!tsnet.string_array, !tsnet.optional_string) -> f64
           func.func private @__tsnet_pop_string_array(!tsnet.string_array) -> !tsnet.optional_string
           func.func private @__tsnet_join_string_array(!tsnet.string_array, !tsnet.string) -> !tsnet.string
+          func.func private @__tsnet_require_string_array(!tsnet.string_array, !tsnet.string) -> !tsnet.string_array
+          func.func private @__tsnet_require_string_array_index(!tsnet.string_array, !tsnet.number) -> !tsnet.string_array
         """);
     }
 
@@ -26,13 +28,21 @@ internal sealed partial class MlirFrontend
         {
             ("new_string_array", "Create"), ("string_array_length", "Length"), ("read_string_array", "Read"),
             ("write_string_array", "Write"), ("push_string_array", "Push"), ("pop_string_array", "Pop"),
-            ("join_string_array", "Join")
+            ("join_string_array", "Join"), ("require_string_array", "RequireReceiver"),
+            ("require_string_array_index", "RequireIndexReceiver")
         })
             bindings.Add($"__tsnet_{symbol}", new("Tsnet.Runtime", "", "TypedStringArray", method));
     }
 
     sealed partial class Body
     {
+        bool CanBeMissingStringRow(Value value, int source) => value.Type == StringArrayStorage &&
+            (owner.captures.StringRowReads.Contains(source) ||
+                owner.captures.NullableStringRowBindings.Contains(N(source).symbol));
+
+        Value CheckStringRow(Value value, int source, string property) => CanBeMissingStringRow(value, source)
+            ? Call("__tsnet_require_string_array", StringArrayStorage, value, Text(property)) : value;
+
         bool IsStringArrayConstruction(int id, Node node) => owner.captures.StringArrayConstructions.Contains(id) ||
             owner.NoDynamic && node.kind is (NodeKind.Construct or NodeKind.Call) &&
             node.left != 0 && N(node.left) is { kind: NodeKind.BuiltinNamespace } target && owner.Op(target) == "Array" &&

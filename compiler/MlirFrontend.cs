@@ -2786,6 +2786,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return ProducerResult(RuntimeConstruct(target, n.children, numericArray), n);
                 }
                 case NodeKind.Array:
+                    if (owner.captures.StringRowListLiterals.Contains(id))
+                        return CreateClrList(id, n, MlirCapturePlan.StringRowListStorage);
                     if (owner.captures.RegExpArrayLiterals.Contains(id)) return RegExpArrayLiteral(n);
                     if (owner.captures.NumberPromiseListLiterals.Contains(id)) return CreateClrList(id, n, NumberPromiseListType);
                     if (owner.captures.PlainClasses.ListLiterals.TryGetValue(id, out var listFields))
@@ -2796,6 +2798,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.StringArrayLiterals.Contains(id)) return StringArrayLiteral(n);
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
                 case NodeKind.Index:
+                    if (owner.captures.StringRowReads.Contains(id)) return ReadClrList(n, StringArrayStorage, nullOnMissing: true);
                     if (owner.captures.RegExpMatchReads.TryGetValue(id, out var capture)) return ReadTypedRegExpMatch(n, capture);
                     if (IsTypedByteRead(n)) return ReadTypedByte(n);
                     if (owner.captures.PlainClasses.ListReads.TryGetValue(id, out var elementFields))
@@ -2951,6 +2954,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.NumberPromiseThens.Contains(id) || owner.captures.NumberArrayPromiseThens.Contains(id))
                         return ThenTypedPromise(n);
                     if (owner.captures.PlainClasses.ListPushes.Contains(id) ||
+                        owner.captures.StringRowListPushes.Contains(id) ||
                         owner.captures.NumberPromiseListPushes.Contains(id))
                         return PushClrList(n);
                     if (owner.captures.PlainClasses.RecordListCopies.Contains(id))
@@ -3142,6 +3146,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return Call(TypedCollectionPrefix(collection.Type) + "size", "f64", collection);
                     }
                     if (owner.captures.PlainClasses.ListLengths.Contains(id)) return RecordCollectionLength(n);
+                    if (owner.captures.StringRowListLengths.Contains(id)) return ClrListCount(Expression(n.left));
                     if (owner.captures.NumberPromiseListLengths.Contains(id))
                         return ClrListCount(Expression(n.left));
                     if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var field))

@@ -206,10 +206,13 @@ internal sealed partial class MlirFrontend
                 else key = Expression(node.right);
                 if (key.Type != "f64" && !key.Missing)
                     throw RejectTyped(node, "This array requires a numeric index");
-                return new(array, Convert(key, "f64", node), true);
+                key = Convert(key, "f64", node);
+                if (CanBeMissingStringRow(array, node.left))
+                    array = Call("__tsnet_require_string_array_index", StringArrayStorage, array, Pack(key));
+                return new(array, key, true);
             }
             if (node.kind == NodeKind.Property && node.right == 0 && node.fourth == 0 && owner.Text(node.name) == "length")
-                return new(array, default, false);
+                return new(CheckStringRow(array, node.left, "length"), default, false);
             throw RejectTyped(node, "This array property requires the compatibility path");
         }
 
@@ -281,14 +284,15 @@ internal sealed partial class MlirFrontend
                 target.fourth != 0) return false;
             var sourceArray = N(target.left);
             bool strings = IsStringArrayConstruction(target.left, sourceArray) ||
-                owner.captures.StringArrayLiterals.Contains(target.left) || sourceArray.kind == NodeKind.Name &&
+                owner.captures.StringArrayLiterals.Contains(target.left) || owner.captures.StringRowReads.Contains(target.left) ||
+                sourceArray.kind == NodeKind.Name &&
                 owner.captures.TypedArrayBindings.GetValueOrDefault(sourceArray.symbol) == StringArrayStorage;
             if (!strings && !IsNumericArrayExpression(target.left)) return false;
             string method = owner.Text(target.name);
             if (method is not ("push" or "pop" or "copyWithin" or "join")) return false;
             if (strings && method == "copyWithin") return false;
 
-            var array = Expression(target.left);
+            var array = CheckStringRow(Expression(target.left), target.left, method);
             string family = strings ? "string" : "numeric";
             if (method == "join")
             {

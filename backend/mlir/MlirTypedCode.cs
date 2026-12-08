@@ -86,7 +86,7 @@ internal static partial class MlirAssemblyEmitter
         }
         if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "uint16_array" or "int32_array" or "uint32_array" or "numeric_array" or
             "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" or
-            "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or
+            "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or "clr_string_array_list" or
             "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "regexp" or "regexp_array" or "regexp_match" or "string_or_regexp" or "string_array" or "optional_string" ||
             type.Kind == "opaque" && Text(type.NamespaceHex) == "poc" && Text(type.DataHex) == "string")
             return;
@@ -177,6 +177,8 @@ internal static partial class MlirAssemblyEmitter
                 "Push" => Signature(Kind.Double, Kind.StringArray, Kind.OptionalString),
                 "Pop" => Signature(Kind.OptionalString, Kind.StringArray),
                 "Join" => Signature(Kind.String, Kind.StringArray, Kind.String),
+                "RequireReceiver" => Signature(Kind.StringArray, Kind.StringArray, Kind.String),
+                "RequireIndexReceiver" => Signature(Kind.StringArray, Kind.StringArray, Kind.Number),
                 _ => false
             };
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedNumberMap" })

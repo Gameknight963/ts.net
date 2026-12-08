@@ -33,7 +33,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType, CollectionViewType>();
     addTypes<ClrRecordType, ClrRecordListType, ClrDelegateType, ClrNumberDelegateType, ClrNumberDelegateListType>();
     addTypes<ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType, ClrNumberExecutorType>();
-    addTypes<ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrNumberArrayDelegateType>();
+    addTypes<ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrNumberArrayDelegateType, ClrStringArrayListType>();
     addTypes<Uint8ArrayType, Uint32ArrayType, NumericArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringOrRegExpType, StringArrayType>();
     addTypes<Uint16ArrayType, Int32ArrayType>();
     addOperations<StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
@@ -286,6 +286,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     if (tag == "clr_number_resolver") return ClrNumberResolverType::get(getContext());
     if (tag == "clr_number_executor") return ClrNumberExecutorType::get(getContext());
     if (tag == "clr_number_promise_list") return ClrNumberPromiseListType::get(getContext());
+    if (tag == "clr_string_array_list") return ClrStringArrayListType::get(getContext());
     if (tag == "clr_number_array_promise") return ClrNumberArrayPromiseType::get(getContext());
     if (tag == "clr_number_array_delegate") return ClrNumberArrayDelegateType::get(getContext());
     if (tag == "clr_record" || tag == "clr_record_list") {
@@ -340,6 +341,7 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
     if (mlir::isa<ClrNumberResolverType>(type)) { printer << "clr_number_resolver"; return; }
     if (mlir::isa<ClrNumberExecutorType>(type)) { printer << "clr_number_executor"; return; }
     if (mlir::isa<ClrNumberPromiseListType>(type)) { printer << "clr_number_promise_list"; return; }
+    if (mlir::isa<ClrStringArrayListType>(type)) { printer << "clr_string_array_list"; return; }
     if (mlir::isa<ClrNumberArrayPromiseType>(type)) { printer << "clr_number_array_promise"; return; }
     if (mlir::isa<ClrNumberArrayDelegateType>(type)) { printer << "clr_number_array_delegate"; return; }
     if (auto record = mlir::dyn_cast<ClrRecordType>(type)) {
@@ -356,6 +358,7 @@ mlir::Type clrListElement(mlir::Type type) {
     if (auto list = mlir::dyn_cast<ClrRecordListType>(type)) return list.getElementType();
     if (mlir::isa<ClrNumberDelegateListType>(type)) return ClrNumberDelegateType::get(type.getContext());
     if (mlir::isa<ClrNumberPromiseListType>(type)) return ClrNumberPromiseType::get(type.getContext());
+    if (mlir::isa<ClrStringArrayListType>(type)) return StringArrayType::get(type.getContext());
     return {};
 }
 mlir::Type clrFieldType(mlir::Operation *operation) {
@@ -493,8 +496,8 @@ mlir::LogicalResult ClrListReadOp::verify() {
         return emitOpError("requires an i32 index and a matching CLR list element result");
     auto missing = op->getAttrOfType<mlir::BoolAttr>("null_on_missing");
     if (!op->getAttrs().empty() &&
-        (op->getAttrs().size() != 1 || !missing || !missing.getValue() || !mlir::isa<ClrRecordType>(element)))
-        return emitOpError("null_on_missing requires a CLR record list");
+        (op->getAttrs().size() != 1 || !missing || !missing.getValue() || !mlir::isa<ClrRecordType, StringArrayType>(element)))
+        return emitOpError("null_on_missing requires a CLR record or string array list");
     return mlir::success();
 }
 mlir::LogicalResult ClrListCountOp::verify() {
@@ -648,7 +651,7 @@ mlir::LogicalResult LocalOp::verify() {
     if (!element.isF64() && !element.isSignlessInteger(1) &&
         !mlir::isa<StringType, ValueType, Uint8ArrayType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrRecordType, ClrRecordListType,
             ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
-            ClrNumberPromiseListType, ClrNumberArrayPromiseType>(element))
+            ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrStringArrayListType>(element))
         return emitOpError("requires a supported local element type");
     if (!getOperation()->getAttrs().empty()) return emitOpError("does not support attributes");
     return mlir::success();
