@@ -2523,14 +2523,17 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             : Instruction($"func.call @__tsnet_int32({value.Name}) : (f64) -> i32", "i32");
         Value FromInt32(Value value, bool unsigned) =>
             Instruction($"arith.{(unsigned ? "uitofp" : "sitofp")} {value.Name} : i32 to f64", "f64") with { Int32Source = value.Name };
-        bool IsTypedByteRead(Node node) => node.kind == NodeKind.Index &&
-            N(node.left) is { kind: NodeKind.Name } array && owner.captures.Uint8ArrayParameters.Contains(array.symbol);
+        bool IsTypedByteRead(Node node, bool bitwise = false) =>
+            node is { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } &&
+            N(node.left) is { kind: NodeKind.Name } array &&
+            (owner.captures.Uint8ArrayParameters.Contains(array.symbol) ||
+             bitwise && owner.captures.TypedArrayBindings.GetValueOrDefault(array.symbol) == MlirCapturePlan.Uint8ArrayStorage);
         Value ReadTypedByte(Node node, bool integer = false)
         {
-            var array = Expression(node.left);
-            var index = NumericValue(Expression(node.right), node);
-            return integer ? FromInt32(Call("__tsnet_uint8_read_int", "i32", array, index), false)
-                : Unpack(Call("__tsnet_uint8_read", "!tsnet.number", array, index));
+            var reference = TypedArrayReference(Expression(node.left), node);
+            var index = NumericValue(reference.Key, node);
+            return integer ? FromInt32(Call("__tsnet_uint8_read_int", "i32", reference.Receiver, index), false)
+                : Unpack(Call("__tsnet_uint8_read", "!tsnet.number", reference.Receiver, index));
         }
         bool EagerBinary(Node node, int id) => node.kind == NodeKind.Binary && owner.Op(node) is not ("&&" or "||") &&
             !owner.captures.PlainClasses.RecordComparisons.Contains(id) &&
@@ -2552,7 +2555,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     continue;
                 }
                 var value = pending.TryPeek(out var parent) &&
-                    owner.Op(parent.Node) is ("&" or "|" or "^" or "<<" or ">>" or ">>>") && IsTypedByteRead(node)
+                    owner.Op(parent.Node) is ("&" or "|" or "^" or "<<" or ">>" or ">>>") && IsTypedByteRead(node, bitwise: true)
                     ? ReadTypedByte(node, integer: true) : ExpressionCore(current);
                 while (true)
                 {
@@ -2815,7 +2818,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     // the arithmetic path below.
                     if (op is "+" or "-" or "~")
                     {
-                        var value = op == "~" && IsTypedByteRead(N(n.left))
+                        var value = op == "~" && IsTypedByteRead(N(n.left), bitwise: true)
                             ? ReadTypedByte(N(n.left), integer: true) : Expression(n.left);
                         if (value.Type != "f64")
                         {
