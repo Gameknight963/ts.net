@@ -22,6 +22,7 @@ internal sealed partial class MlirCapturePlan
         var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
             .ToLookup(id => N(id).symbol);
         var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
+        var moduleDeclarations = ModuleVariableDeclarations(c.statements, c).ToHashSet();
 
         foreach (var (declaration, binding) in candidates)
         {
@@ -44,8 +45,8 @@ internal sealed partial class MlirCapturePlan
                 var node = N(id);
                 if (node is not { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0,
                     fourth: 0, children: 0 } || !Declarations.TryGetValue(id, out var candidate) ||
-                    candidate.IsVar || candidate.IsParameter || candidate.Scope == 0 ||
-                    declarations[node.symbol].Count() != 1 || Captured.Contains(node.symbol))
+                    candidate.IsVar || candidate.IsParameter || declarations[node.symbol].Count() != 1 ||
+                    (candidate.Scope == 0 ? !moduleDeclarations.Contains(id) : Captured.Contains(node.symbol)))
                     return false;
                 if (bindings.Add(node.symbol)) pending.Enqueue(node.symbol);
                 return true;

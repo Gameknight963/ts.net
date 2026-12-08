@@ -23,3 +23,22 @@ function checkMap(): number {
 }
 
 console.log(checkMap());
+
+function put(key: number, count: number): number {
+    counts.set(key, count);
+    return counts.size;
+}
+
+function readAlias(key: number): number {
+    return alias.get(key)!;
+}
+
+try {
+    put(1, 2);
+} catch {
+    console.log("map before initialization");
+}
+const counts = new Map<number, number>();
+const alias = counts.set(1, 2);
+put(2, 3);
+console.log(readAlias(2), counts.size, alias.delete(1), counts.has(1));
