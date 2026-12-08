@@ -81,8 +81,15 @@ internal sealed partial class MlirCapturePlan
         if (id == 0 || get_node(id, c) is not { kind: NodeKind.Construct, left: not 0, children: not 0,
                 right: 0, third: 0, fourth: 0 } construct ||
             get_node(construct.left, c) is not { kind: NodeKind.BuiltinNamespace } target ||
-            !is_text(get_token(target.token, c).text, "Uint8Array", c) ||
-            get_node(construct.children, c) is not { kind: NodeKind.Array, next: 0 } array) return false;
+            !is_text(get_token(target.token, c).text, "Uint8Array", c)) return false;
+        return TryEncodeByteLiteral(construct, c, out hex);
+    }
+
+    static bool TryEncodeByteLiteral(Node construct, Compiler c, out string hex)
+    {
+        hex = null;
+        if (construct.children == 0 || get_node(construct.children, c) is not { kind: NodeKind.Array, next: 0 } array)
+            return false;
         var bytes = new List<byte>();
         for (int item = array.children; item != 0; item = get_node(item, c).next)
         {

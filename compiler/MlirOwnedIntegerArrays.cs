@@ -8,6 +8,7 @@ internal sealed partial class MlirCapturePlan
     internal const string Uint16ArrayStorage = "!tsnet.uint16_array";
     internal const string Int32ArrayStorage = "!tsnet.int32_array";
     internal readonly Dictionary<int, string> OwnedIntegerConstructions = [];
+    internal readonly HashSet<int> OwnedArrayConstructorAliases = [];
 
     internal static bool OwnedIntegerStorage(string storage) =>
         storage is Uint8ArrayStorage or Uint16ArrayStorage or Int32ArrayStorage;
@@ -44,32 +45,56 @@ internal sealed partial class MlirCapturePlan
         foreach (int id in ids)
         {
             var node = N(id);
-            if (node is not { kind: NodeKind.Construct, left: not 0, right: 0, third: 0, fourth: 0 } ||
-                N(node.left).kind != NodeKind.BuiltinNamespace) continue;
-            int target = get_token(N(node.left).token, c).text;
-            string storage = is_text(target, "Uint16Array", c) ? Uint16ArrayStorage :
-                is_text(target, "Int32Array", c) ? Int32ArrayStorage : null;
-            if (storage == null) continue;
-            var length = N(node.children);
-            if (node.children == 0 || length.next == 0 && length.kind != NodeKind.Spread &&
-                (length.kind == NodeKind.Undefined || length.type != 0 && get_type(length.type, c).kind == TypeKind.Number))
+            if (!PlainConstruction(node)) continue;
+            string storage = BuiltinStorage(N(node.left));
+            if (storage is Uint16ArrayStorage or Int32ArrayStorage && NumericLength(node))
                 constructors.Add(id, storage);
         }
-        if (constructors.Count == 0) return;
+        var module = ModuleVariableDeclarations(c.statements, c).ToHashSet();
+        var aliasCandidates = module.Where(id => N(id) is
+            { symbol: not 0, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } binding &&
+            BuiltinStorage(N(binding.left)) != null).ToArray();
+        if (constructors.Count == 0 && aliasCandidates.Length == 0) return;
 
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var byteLiterals = new Dictionary<int, string>();
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
+        var aliases = new List<int>();
+        foreach (int id in aliasCandidates)
+        {
+            var binding = N(id);
+            if (declarations[binding.symbol].Count() != 1 || !Declarations.TryGetValue(id, out var declaration) ||
+                declaration.Scope != 0 || declaration.IsVar || declaration.IsParameter ||
+                RootFunctions.ContainsKey(binding.symbol) || incoming[binding.left] != 1 || Parents.at(binding.left) != id)
+                continue;
+            string storage = BuiltinStorage(N(binding.left));
+            var sites = new List<(int Id, string Bytes)>();
+            foreach (int read in names[binding.symbol])
+            {
+                int site = Parents.at(read);
+                var construct = N(site);
+                if (!PlainConstruction(construct) || construct.left != read || incoming[read] != 1) break;
+                string bytes = null;
+                if (storage == Uint8ArrayStorage ? !TryEncodeByteLiteral(construct, c, out bytes) : !NumericLength(construct))
+                    break;
+                sites.Add((site, bytes));
+            }
+            if (sites.Count == 0 || sites.Count != names[binding.symbol].Count()) continue;
+            foreach (var (site, bytes) in sites)
+                if (bytes != null) byteLiterals.Add(site, bytes);
+                else constructors.Add(site, storage);
+            aliases.Add(binding.symbol);
+        }
+        if (constructors.Count == 0 && byteLiterals.Count == 0) return;
         foreach (int id in ids)
             if (TryEncodeByteLiteral(id, c, out string hex)) byteLiterals.Add(id, hex);
 
-        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var calls = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming)
             .SelectMany(group => group.Calls.Select((call, index) => (call, index, group)))
             .ToDictionary(site => site.call);
-        var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
-        var module = ModuleVariableDeclarations(c.statements, c).ToHashSet();
         var values = new Dictionary<int, string>();
         var bindings = new Dictionary<int, string>();
         var required = new Dictionary<int, string>();
@@ -105,6 +130,27 @@ internal sealed partial class MlirCapturePlan
         foreach (var (symbol, storage) in bindings) TypedArrayBindings.Add(symbol, storage);
         foreach (var (id, storage) in constructors) OwnedIntegerConstructions.Add(id, storage);
         foreach (var (id, bytes) in byteLiterals) Uint8ArrayLiterals.TryAdd(id, bytes);
+        OwnedArrayConstructorAliases.UnionWith(aliases);
+        Captured.ExceptWith(aliases);
+
+        bool NumericLength(Node construct)
+        {
+            var length = N(construct.children);
+            return construct.children == 0 || length.next == 0 && length.kind != NodeKind.Spread &&
+                (length.kind == NodeKind.Undefined || length.type != 0 && get_type(length.type, c).kind == TypeKind.Number);
+        }
+
+        string BuiltinStorage(Node target)
+        {
+            if (target.kind != NodeKind.BuiltinNamespace) return null;
+            int name = get_token(target.token, c).text;
+            if (is_text(name, "Uint8Array", c)) return Uint8ArrayStorage;
+            if (is_text(name, "Uint16Array", c)) return Uint16ArrayStorage;
+            return is_text(name, "Int32Array", c) ? Int32ArrayStorage : null;
+        }
+
+        static bool PlainConstruction(Node node) =>
+            node is { kind: NodeKind.Construct, left: not 0, right: 0, third: 0, fourth: 0 };
 
         bool Queue(int id, string storage)
         {

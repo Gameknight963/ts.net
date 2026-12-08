@@ -1926,6 +1926,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Variable:
                     if (owner.StaticBindingType(n.symbol) == null &&
                         !owner.captures.ModuleArrows.ContainsKey(n.symbol) &&
+                        !owner.captures.OwnedArrayConstructorAliases.Contains(n.symbol) &&
                         !owner.captures.PlainClasses.Instances.ContainsKey(n.symbol) &&
                         !owner.captures.PlainClasses.ClassDeclarations.ContainsKey(id)) Slot(n);
                     break;
@@ -2101,6 +2102,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 foreach (int symbol in owner.captures.StaticBindings.Keys.Concat(owner.captures.StaticCallbacks)
                     .Concat(owner.captures.ModuleArrows.Keys)
+                    .Concat(owner.captures.OwnedArrayConstructorAliases)
                     .Concat(owner.captures.PlainClasses.ModuleLists)
                     .Concat(owner.captures.PlainClasses.Instances.Keys)
                     .Concat(owner.captures.PlainClasses.ClassDeclarations.Values))
@@ -2736,6 +2738,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return RuntimeMethodCall(BuiltinReference(n), n.children, n);
                 case NodeKind.Construct:
                 {
+                    if (N(n.left) is { kind: NodeKind.Name } constructor &&
+                        owner.captures.OwnedArrayConstructorAliases.Contains(constructor.symbol))
+                        Line($"\"tsnet.static_check\"() {{slot = \"{constructor.symbol}\"}} : () -> ()");
                     if (owner.captures.RegExpConstructions.Contains(id)) return ConstructTypedRegExp(n);
                     if (owner.captures.Uint8ArrayLiterals.TryGetValue(id, out string bytes))
                         return Call("__tsnet_uint8_literal", MlirCapturePlan.Uint8ArrayStorage, Text(bytes));
@@ -3222,7 +3227,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Variable:
                 {
-                    if (owner.captures.ModuleArrows.ContainsKey(n.symbol))
+                    if (owner.captures.ModuleArrows.ContainsKey(n.symbol) || owner.captures.OwnedArrayConstructorAliases.Contains(n.symbol))
                     {
                         Line($"\"tsnet.static_mark\"() {{slot = \"{n.symbol}\"}} : () -> ()");
                         break;
