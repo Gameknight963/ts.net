@@ -123,6 +123,7 @@ internal sealed partial class MlirFrontend
             var instance = Instruction($"\"tsnet.clr_record_new\"() : () -> {type}", type);
             foreach (var field in fields)
             {
+                if (field.MethodSymbol != 0) continue;
                 var value = Expression(field.Initializer);
                 // The planner accepts string literals and conditionals with a string literal on every path.
                 if (field.Storage == "!tsnet.string") value = value with { Defined = null };
