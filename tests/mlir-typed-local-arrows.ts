@@ -1,0 +1,26 @@
+export {};
+
+function writeFirst(data: Uint8Array, value: number): number {
+    data[0] = value;
+    return 0;
+}
+
+function checksum(data: Uint8Array, bits: number, write: boolean): number {
+    if (bits > 0) {
+        const firstShift = Math.ceil(bits / 3), secondShift = 2 * firstShift;
+        const mask = (1 << bits) - 1;
+        const hash = (i: number): number =>
+            (data[i] ^ (data[i + 1] << firstShift) ^ (data[i + 2] << secondShift)) & mask;
+        const offset = (value: number): number => write ? value + mask : value;
+        let sum = hash(-3);
+        if (write) sum += hash(writeFirst(data, 130));
+        for (let i = 0; i + 2 < data.length; i++) sum += hash(i);
+        return offset(sum);
+    }
+    return 0;
+}
+
+const first: Uint8Array = new Uint8Array([10, 20, 30, 40]);
+const second: Uint8Array = new Uint8Array([1, 2, 3, 4, 5]);
+console.log(checksum(first, 12, true), first[0], checksum(second, 9, false));
+console.log(checksum(first, 0, false), checksum(first, 12, false));

@@ -80,6 +80,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             var node = get_node(id, compiler);
             if (node.kind == NodeKind.FunctionValue && !captures.PlainClasses.Methods.Contains(node.symbol) &&
                 !captures.ModuleArrowBindings.ContainsKey(node.symbol) &&
+                !captures.LocalArrowFunctions.ContainsKey(node.symbol) &&
                 !captures.PlainClasses.ErasedFunctions.Contains(node.symbol) && !captures.NumericCollectionVisitorFunctions.Contains(node.symbol) && !captures.TypedClosures.ContainsKey(node.symbol) &&
                 !captures.TypedCallbackTargets.Contains(node.symbol) && !captures.StoredClosureResults.ContainsKey(node.symbol) &&
                 !captures.NumberPromiseHandlers.Contains(node.symbol) && !captures.NumberPromiseExecutors.ContainsKey(node.symbol)) adapters.Add(node.symbol);
@@ -1930,6 +1931,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Variable:
                     if (owner.StaticBindingType(n.symbol) == null &&
                         !owner.captures.ModuleArrows.ContainsKey(n.symbol) &&
+                        !owner.captures.LocalArrowDeclarations.Contains(n.symbol) &&
                         !owner.captures.OwnedArrayConstructorAliases.Contains(n.symbol) &&
                         !owner.captures.PlainClasses.Instances.ContainsKey(n.symbol) &&
                         !owner.captures.PlainClasses.ClassDeclarations.ContainsKey(id)) Slot(n);
@@ -1997,6 +1999,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     .Append(owner.FunctionName(f)).Append('(')
                     .Append(string.Join(", ", ExecutorCaptureParameters().Concat(owner.captures.Enabled ? ["%parent_environment: !tsnet.value"] : [])
                         .Concat(ClosureParameters())
+                        .Concat(LocalArrowParameters(f))
                         .Concat(owner.Parameters(f).Select(p => $"%a{p.symbol}: {owner.ParameterType(p)}"))))
                     .Append(')');
                 if (!IsVoidPromiseCallback) owner.module.Append(" -> ").Append(owner.AbiType(f));
@@ -2019,6 +2022,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             foreach (int scope in frameSlots) Line($"%e{scope} = \"tsnet.local\"() : () -> memref<1x!tsnet.value>");
             if (function is {} fn)
             {
+                InitializeLocalArrowCaptures(fn);
                 if (owner.captures.Enabled)
                 {
                     environment = new("%parent_environment", "!tsnet.value");
@@ -2917,6 +2921,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 {
                     if (owner.captures.OwnedByteSets.TryGetValue(id, out var transfer))
                         return SetByteWindow(transfer, n);
+                    if (owner.captures.LocalArrowCalls.TryGetValue(id, out var localArrow))
+                        return EmitDirectCall(n, localArrow.Sites.Function);
                     var calleeExpression = N(n.left);
                     if (calleeExpression.kind == NodeKind.Name &&
                         owner.captures.ModuleArrows.TryGetValue(calleeExpression.symbol, out var arrow))
@@ -3170,6 +3176,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 arguments.Add(function is {} selfCall && selfCall.symbol == callee.symbol && selfCall.constant
                     ? new("%parent_environment", "!tsnet.value") : Call("__tsnet_frame_root", "!tsnet.value", Environment()));
             if (callee.fourth != 0) arguments.Add(Undefined());
+            foreach (var binding in LocalArrowCaptures(callee))
+                arguments.Add(DirectArgument(Read(binding), binding, n));
             for (int i = 0; i < parameters.Length; i++)
             {
                 var parameter = parameters[i]; Value argument;
@@ -3252,6 +3260,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Variable:
                 {
+                    if (owner.captures.LocalArrowDeclarations.Contains(n.symbol)) break;
                     if (owner.captures.ModuleArrows.ContainsKey(n.symbol) || owner.captures.OwnedArrayConstructorAliases.Contains(n.symbol))
                     {
                         Line($"\"tsnet.static_mark\"() {{slot = \"{n.symbol}\"}} : () -> ()");

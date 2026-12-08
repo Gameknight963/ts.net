@@ -234,7 +234,7 @@ internal sealed partial class MlirCapturePlan
         {
             if (declarations[symbol].Count() != 1 || TypedArrayBindings.ContainsKey(symbol)) return false;
             var (id, binding) = declarations[symbol].Single();
-            if (binding.Scope == 0 ? !module.Contains(id) : Captured.Contains(symbol)) return false;
+            if (binding.Scope == 0 ? !module.Contains(id) : Captured.Contains(symbol) && !CapturedOnlyByLocalArrows(symbol)) return false;
             if (!bindings.TryAdd(symbol, storage)) return bindings[symbol] == storage;
             if (binding.Storage.constant || binding.IsParameter)
                 return names[symbol].All(read => Queue(read, storage));
