@@ -12,7 +12,10 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> UninitializedOwnedArrays = [];
     internal readonly Dictionary<int, string> OwnedArrayReturns = [];
     readonly Dictionary<int, string> ownedArrayCalls = [];
-    internal bool HasOwnedByteArrays => Uint8ArrayLiterals.Count != 0 || OwnedIntegerConstructions.ContainsValue(Uint8ArrayStorage);
+    internal bool HasOwnedByteArrays => Uint8ArrayLiterals.Count != 0 || OwnedByteConversions.Count != 0 ||
+        OwnedIntegerConstructions.ContainsValue(Uint8ArrayStorage);
+
+    readonly record struct ArrayAllocation(string Storage, string Bytes = null, ByteWindow? Window = null, int ArraySource = 0);
 
     internal static bool OwnedIntegerStorage(string storage) =>
         storage is Uint8ArrayStorage or Uint16ArrayStorage or Int32ArrayStorage;
@@ -21,7 +24,7 @@ internal sealed partial class MlirCapturePlan
     {
         var node = get_node(id, c);
         string storage = node.kind == NodeKind.Name ? TypedArrayBindings.GetValueOrDefault(node.symbol) :
-            Uint8ArrayLiterals.ContainsKey(id) || OwnedByteCopies.ContainsKey(id) ? Uint8ArrayStorage :
+            Uint8ArrayLiterals.ContainsKey(id) || OwnedByteCopies.ContainsKey(id) || OwnedByteConversions.ContainsKey(id) ? Uint8ArrayStorage :
             OwnedIntegerConstructions.GetValueOrDefault(id) ?? ownedArrayCalls.GetValueOrDefault(id);
         return OwnedIntegerStorage(storage) ? storage : null;
     }
@@ -48,13 +51,14 @@ internal sealed partial class MlirCapturePlan
         var constructors = new Dictionary<int, string>();
         var byteLiterals = new Dictionary<int, string>();
         var byteCopies = new Dictionary<int, ByteWindow>();
+        var possibleConversions = new Dictionary<int, int>();
         foreach (int id in ids)
         {
             var node = N(id);
             if (!PlainConstruction(node)) continue;
             string storage = BuiltinStorage(N(node.left));
-            if (storage != null && TryAllocation(node, storage, out string bytes, out var copy))
-                AddAllocation(id, storage, bytes, copy);
+            if (storage != null && PlanAllocation(node, storage) is {} allocation)
+                AddAllocation(id, allocation);
         }
         var module = ModuleVariableDeclarations(c.statements, c).ToHashSet();
         var aliasCandidates = module.Where(id => N(id) is
@@ -66,7 +70,7 @@ internal sealed partial class MlirCapturePlan
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
-        var aliases = new List<int>();
+        var aliases = new List<(int Symbol, int[] Conversions)>();
         foreach (int id in aliasCandidates)
         {
             var binding = N(id);
@@ -75,18 +79,18 @@ internal sealed partial class MlirCapturePlan
                 RootFunctions.ContainsKey(binding.symbol) || incoming[binding.left] != 1 || Parents.at(binding.left) != id)
                 continue;
             string storage = BuiltinStorage(N(binding.left));
-            var sites = new List<(int Id, string Bytes, ByteWindow? Copy)>();
+            var sites = new List<(int Id, ArrayAllocation Allocation)>();
             foreach (int read in names[binding.symbol])
             {
                 int site = Parents.at(read);
                 var construct = N(site);
                 if (!PlainConstruction(construct) || construct.left != read || incoming[read] != 1) break;
-                if (!TryAllocation(construct, storage, out string bytes, out var copy)) break;
-                sites.Add((site, bytes, copy));
+                if (PlanAllocation(construct, storage) is not {} allocation) break;
+                sites.Add((site, allocation));
             }
             if (sites.Count == 0 || sites.Count != names[binding.symbol].Count()) continue;
-            foreach (var (site, bytes, copy) in sites) AddAllocation(site, storage, bytes, copy);
-            aliases.Add(binding.symbol);
+            foreach (var (site, allocation) in sites) AddAllocation(site, allocation);
+            aliases.Add((binding.symbol, sites.Where(site => site.Allocation.ArraySource != 0).Select(site => site.Id).ToArray()));
         }
         if (constructors.Count == 0 && byteLiterals.Count == 0 && byteCopies.Count == 0) return;
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
@@ -106,6 +110,7 @@ internal sealed partial class MlirCapturePlan
         foreach (int id in byteLiterals.Keys) Queue(id, Uint8ArrayStorage);
         var copySources = new HashSet<int>();
         var byteSets = new Dictionary<int, ByteSet>();
+        var byteConversions = new Dictionary<int, ByteArrayConversion>();
         foreach (var (id, copy) in byteCopies)
         {
             if (!ExactByteWindow(copy, incoming, c) || !Require(copy.Source, Uint8ArrayStorage))
@@ -127,7 +132,12 @@ internal sealed partial class MlirCapturePlan
             }
             int parent = Parents.at(id);
             var use = N(parent);
-            if (use is { kind: NodeKind.Variable, right: 0, third: 0, fourth: 0 } &&
+            if (possibleConversions.GetValueOrDefault(parent) == id)
+            {
+                byteConversions.Add(parent, new(id, storage));
+                if (!Queue(parent, Uint8ArrayStorage)) return;
+            }
+            else if (use is { kind: NodeKind.Variable, right: 0, third: 0, fourth: 0 } &&
                 use.left == id && Declarations.TryGetValue(parent, out var declaration) &&
                 !declaration.IsVar && !declaration.IsParameter)
             {
@@ -154,39 +164,42 @@ internal sealed partial class MlirCapturePlan
             }
             else if (!OwnedArrayUse(id, c, allowRecordField: true)) return;
         }
-        if (required.Any(entry => values.GetValueOrDefault(entry.Key) != entry.Value)) return;
+        if (required.Any(entry => values.GetValueOrDefault(entry.Key) != entry.Value) ||
+            aliases.Any(alias => alias.Conversions.Any(site => !byteConversions.ContainsKey(site)))) return;
         foreach (var (symbol, storage) in bindings) TypedArrayBindings.Add(symbol, storage);
         foreach (var (id, storage) in constructors) OwnedIntegerConstructions.Add(id, storage);
         foreach (var (id, bytes) in byteLiterals) Uint8ArrayLiterals.TryAdd(id, bytes);
         foreach (var (id, copy) in byteCopies) OwnedByteCopies.Add(id, copy);
         foreach (var (id, transfer) in byteSets) OwnedByteSets.Add(id, transfer);
+        foreach (var (id, conversion) in byteConversions) OwnedByteConversions.Add(id, conversion);
         foreach (var (symbol, storage) in returned)
         {
             OwnedArrayReturns.Add(symbol, storage);
             foreach (int call in functions[symbol].Calls) ownedArrayCalls.Add(call, storage);
         }
         UninitializedOwnedArrays.UnionWith(uninitialized);
-        OwnedArrayConstructorAliases.UnionWith(aliases);
-        Captured.ExceptWith(aliases);
-
-        bool TryAllocation(Node construct, string storage, out string bytes, out ByteWindow? copy)
+        foreach (var (symbol, _) in aliases)
         {
-            bytes = null;
-            copy = null;
-            if (storage == Uint8ArrayStorage)
-            {
-                if (TryEncodeByteLiteral(construct, c, out bytes)) return true;
-                if (construct.children != 0 && N(construct.children).next == 0)
-                    copy = ByteWindowArgument(construct.children, c);
-            }
-            return copy.HasValue || NumericLength(construct);
+            OwnedArrayConstructorAliases.Add(symbol);
+            Captured.Remove(symbol);
         }
 
-        void AddAllocation(int id, string storage, string bytes, ByteWindow? copy)
+        ArrayAllocation? PlanAllocation(Node construct, string storage)
         {
-            if (bytes != null) byteLiterals.Add(id, bytes);
-            else if (copy is {} window) byteCopies.Add(id, window);
-            else constructors.Add(id, storage);
+            if (NumericLength(construct)) return new(storage);
+            if (storage != Uint8ArrayStorage || construct.children == 0 ||
+                N(construct.children) is { next: not 0 } or { kind: NodeKind.Spread }) return null;
+            if (TryEncodeByteLiteral(construct, c, out string bytes)) return new(storage, Bytes: bytes);
+            if (ByteWindowArgument(construct.children, c) is {} copy) return new(storage, Window: copy);
+            return new(storage, ArraySource: construct.children);
+        }
+
+        void AddAllocation(int id, ArrayAllocation allocation)
+        {
+            if (allocation.Bytes != null) byteLiterals.Add(id, allocation.Bytes);
+            else if (allocation.Window is {} window) byteCopies.Add(id, window);
+            else if (allocation.ArraySource != 0) possibleConversions.Add(id, allocation.ArraySource);
+            else constructors.Add(id, allocation.Storage);
         }
 
         bool NumericLength(Node construct)
@@ -303,6 +316,12 @@ internal sealed partial class MlirFrontend
             module.AppendLine("  func.func private @__tsnet_copy_byte_window(!tsnet.uint8_array, !tsnet.number, !tsnet.number) -> !tsnet.uint8_array");
         if (captures.OwnedByteSets.Count != 0)
             module.AppendLine("  func.func private @__tsnet_set_byte_window(!tsnet.uint8_array, !tsnet.uint8_array, !tsnet.number, !tsnet.number, !tsnet.number)");
+        if (captures.OwnedByteConversions.Count != 0)
+        {
+            module.AppendLine("  func.func private @__tsnet_clone_byte_array(!tsnet.uint8_array) -> !tsnet.uint8_array");
+            module.AppendLine("  func.func private @__tsnet_uint16_array_to_bytes(!tsnet.uint16_array) -> !tsnet.uint8_array");
+            module.AppendLine("  func.func private @__tsnet_int32_array_to_bytes(!tsnet.int32_array) -> !tsnet.uint8_array");
+        }
         if (captures.HasOwnedByteArrays)
         {
             module.AppendLine("  func.func private @__tsnet_uint8_array_length(!tsnet.uint8_array) -> f64");
@@ -324,6 +343,9 @@ internal sealed partial class MlirFrontend
     {
         bindings.Add("__tsnet_copy_byte_window", new("Tsnet.Runtime", "", "Js", "MlirCopyByteWindow"));
         bindings.Add("__tsnet_set_byte_window", new("Tsnet.Runtime", "", "Js", "MlirSetByteWindow"));
+        bindings.Add("__tsnet_clone_byte_array", new("Tsnet.Runtime", "", "Js", "MlirCloneByteArray"));
+        bindings.Add("__tsnet_uint16_array_to_bytes", new("Tsnet.Runtime", "", "Js", "MlirUint16ArrayToBytes"));
+        bindings.Add("__tsnet_int32_array_to_bytes", new("Tsnet.Runtime", "", "Js", "MlirInt32ArrayToBytes"));
         bindings.Add("__tsnet_uint8_array_length", new("Tsnet.Runtime", "", "Js", "MlirUint8ArrayLength"));
         bindings.Add("__tsnet_new_uint8_array", new("Tsnet.Runtime", "", "Js", "MlirNewUint8Array"));
         bindings.Add("__tsnet_write_uint8_array", new("Tsnet.Runtime", "", "Js", "MlirWriteUint8Array"));

@@ -2759,6 +2759,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return Call("__tsnet_uint8_literal", MlirCapturePlan.Uint8ArrayStorage, Text(bytes));
                     if (owner.captures.OwnedByteCopies.TryGetValue(id, out var copy))
                         return CopyByteWindow(copy, n);
+                    if (owner.captures.OwnedByteConversions.TryGetValue(id, out var conversion))
+                        return ConvertOwnedArrayToBytes(conversion, n);
                     if (owner.captures.NumericCollectionConstructions.TryGetValue(id, out string collection))
                         return Call(TypedCollectionPrefix(collection) + (owner.captures.OrderedMapConstructions.Contains(id) ? "new_ordered" : "new"), collection);
                     if (owner.captures.NumberPromiseConstructors.Contains(id)) return NewTypedPromise(n);

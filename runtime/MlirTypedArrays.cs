@@ -40,6 +40,22 @@ public static partial class Js
         window.CopyTo(target.AsSpan((int)first));
     }
 
+    public static byte[] MlirCloneByteArray(byte[] values) => (byte[])values.Clone();
+
+    public static byte[] MlirUint16ArrayToBytes(ushort[] values)
+    {
+        var bytes = new byte[values.Length];
+        for (int i = 0; i < bytes.Length; i++) bytes[i] = unchecked((byte)values[i]);
+        return bytes;
+    }
+
+    public static byte[] MlirInt32ArrayToBytes(int[] values)
+    {
+        var bytes = new byte[values.Length];
+        for (int i = 0; i < bytes.Length; i++) bytes[i] = unchecked((byte)values[i]);
+        return bytes;
+    }
+
     static Span<byte> ByteRange(byte[] values, double? start, double? end)
     {
         int first = BufferSliceIndex(start.GetValueOrDefault(), values.Length);
