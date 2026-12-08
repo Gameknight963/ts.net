@@ -1410,12 +1410,13 @@ func exportIR(s *session) (result []byte, err error) {
 	b.prepareDeletion(files)
 	b.prepareEnumNamespaces(files)
 	b.prepareDynamicModules(files)
+	unusedFunctions := b.unusedModuleFunctions(s.file, files)
 	functions := map[*ast.Node]int{}
 	last := 0
 	for _, file := range files {
 		b.file = file
 		for _, n := range file.Statements.Nodes {
-			if n.Kind != ast.KindFunctionDeclaration || n.Body() == nil {
+			if n.Kind != ast.KindFunctionDeclaration || n.Body() == nil || unusedFunctions[n] {
 				continue
 			}
 			name := "default"
@@ -1481,7 +1482,7 @@ func exportIR(s *session) (result []byte, err error) {
 		child := 0
 		var exportAssignment *ast.Node
 		for _, n := range file.Statements.Nodes {
-			if n.Kind == ast.KindFunctionDeclaration {
+			if n.Kind == ast.KindFunctionDeclaration || unusedFunctions[n] {
 				continue
 			}
 			if n.Kind == ast.KindExportAssignment && n.AsExportAssignment().IsExportEquals {

@@ -1,0 +1,130 @@
+package main
+
+import "github.com/microsoft/typescript-go/internal/ast"
+
+// Imported ES modules keep their initialization order. Only discard function
+// values whose bindings are unobservable from the entry or a live namespace.
+func (b *irBuilder) unusedModuleFunctions(entry *ast.SourceFile, files []*ast.SourceFile) map[*ast.Node]bool {
+	if len(files) < 2 || b.moduleLoader {
+		return nil
+	}
+
+	candidates := map[*ast.Node]*ast.Node{} // declaration to containing statement
+	unused := map[*ast.Node]bool{}
+	for _, file := range files {
+		if !ast.IsExternalModule(file) {
+			return nil
+		}
+		for _, statement := range file.Statements.Nodes {
+			if statement.Kind == ast.KindExportAssignment && statement.AsExportAssignment().IsExportEquals {
+				return nil
+			}
+			if file == entry {
+				continue
+			}
+			declaration := importedFunctionDeclaration(statement)
+			if declaration == nil {
+				continue
+			}
+			symbol := b.c.GetSymbolAtLocation(declaration.Name())
+			if symbol == nil || len(symbol.Declarations) != 1 || symbol.Declarations[0] != declaration {
+				continue
+			}
+			candidates[declaration] = statement
+			unused[statement] = true
+		}
+	}
+	if len(unused) == 0 {
+		return nil
+	}
+
+	var pending []*ast.Node
+	seenSymbols := map[*ast.Symbol]bool{}
+	seenNodes := map[*ast.Node]bool{}
+	var keepSymbol func(*ast.Symbol)
+	keepSymbol = func(symbol *ast.Symbol) {
+		if symbol == nil || seenSymbols[symbol] {
+			return
+		}
+		seenSymbols[symbol] = true
+		for _, declaration := range symbol.Declarations {
+			if statement := candidates[declaration]; unused[statement] {
+				delete(unused, statement)
+				pending = append(pending, statement)
+			}
+		}
+		if symbol.Flags&ast.SymbolFlagsAlias != 0 {
+			keepSymbol(b.c.GetImmediateAliasedSymbol(symbol))
+		}
+		if symbol.IsExternalModule() {
+			for _, export := range b.c.GetExportsOfModule(symbol) {
+				keepSymbol(export)
+			}
+		}
+	}
+	keepSymbol(entry.AsNode().Symbol())
+
+	for _, file := range files {
+		for _, statement := range file.Statements.Nodes {
+			// Module discovery already retained these dependencies. A live
+			// value reference, or an entry export, roots the actual binding.
+			if !unused[statement] && statement.Kind != ast.KindImportDeclaration &&
+				statement.Kind != ast.KindExportDeclaration {
+				pending = append(pending, statement)
+			}
+		}
+	}
+
+	directEval := false
+	var visit func(*ast.Node) bool
+	visit = func(node *ast.Node) bool {
+		// A class base or a generic instantiation can refer to a runtime
+		// value even though the checker classifies the node as a type node.
+		if seenNodes[node] || (ast.IsTypeNode(node) && node.Kind != ast.KindExpressionWithTypeArguments) {
+			return false
+		}
+		seenNodes[node] = true
+		if node.Kind == ast.KindIdentifier {
+			// Direct eval can refer to lexical bindings without AST references.
+			if node.Text() == "eval" {
+				directEval = true
+				return true
+			}
+			if node.Parent != nil && node.Parent.Kind == ast.KindShorthandPropertyAssignment {
+				keepSymbol(b.c.GetShorthandAssignmentValueSymbol(node.Parent))
+			} else {
+				keepSymbol(b.c.GetSymbolAtLocation(node))
+			}
+		}
+		return node.ForEachChild(visit)
+	}
+	for i := 0; i < len(pending); i++ {
+		visit(pending[i])
+		if directEval {
+			return nil
+		}
+	}
+	return unused
+}
+
+func importedFunctionDeclaration(statement *ast.Node) *ast.Node {
+	switch statement.Kind {
+	case ast.KindFunctionDeclaration:
+		if statement.Name() != nil && statement.Body() != nil {
+			return statement
+		}
+	case ast.KindVariableStatement:
+		list := statement.AsVariableStatement().DeclarationList
+		if list.Flags&ast.NodeFlagsConst == 0 || len(list.AsVariableDeclarationList().Declarations.Nodes) != 1 {
+			return nil
+		}
+		declaration := list.AsVariableDeclarationList().Declarations.Nodes[0]
+		if declaration.Name().Kind == ast.KindIdentifier {
+			value := declaration.Initializer()
+			if value != nil && (value.Kind == ast.KindArrowFunction || value.Kind == ast.KindFunctionExpression) {
+				return declaration
+			}
+		}
+	}
+	return nil
+}
