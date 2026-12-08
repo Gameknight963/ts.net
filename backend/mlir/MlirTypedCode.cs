@@ -131,6 +131,8 @@ internal static partial class MlirAssemblyEmitter
             return Signature(Kind.ByteReadBuffer, Kind.String);
         if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "String", Method: "Concat" })
             return Signature(Kind.String, Kind.String, Kind.String);
+        if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "Math", Method: "Min" or "Max" })
+            return Signature(Kind.Double, Kind.Double, Kind.Double);
         if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "String", Method: "Join" })
             return function.Output == new Storage(Kind.String) &&
                 function.Inputs.SequenceEqual([new Storage(Kind.String), new Storage(Kind.Array, Element: Kind.String)]);

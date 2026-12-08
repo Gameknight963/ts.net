@@ -397,6 +397,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_int32(%value: f64) -> i32");
         module.AppendLine("  func.func private @__tsnet_remainder(%left: f64, %right: f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_power(%left: f64, %right: f64) -> f64");
+        module.AppendLine("  func.func private @__tsnet_math_min(f64, f64) -> f64");
+        module.AppendLine("  func.func private @__tsnet_math_max(f64, f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_number_text(%value: f64) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_boolean_text(%value: i1) -> !tsnet.string");
         foreach (var f in functions.Values)
@@ -808,6 +810,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_int32"] = new("Tsnet.Runtime", "", "Js", "ToInt32"),
             ["__tsnet_remainder"] = new("Tsnet.Runtime", "", "Js", "Remainder"),
             ["__tsnet_power"] = new("Tsnet.Runtime", "", "Js", "Power"),
+            ["__tsnet_math_min"] = new("System.Runtime", "System", "Math", "Min"),
+            ["__tsnet_math_max"] = new("System.Runtime", "System", "Math", "Max"),
             ["__tsnet_number_text"] = new("Tsnet.Runtime", "", "Js", "MlirNumberText"),
             ["__tsnet_boolean_text"] = new("Tsnet.Runtime", "", "Js", "MlirBooleanText")
         };
@@ -2894,6 +2898,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (IsStringArrayConstruction(id, n)) return StringArrayConstructor(n);
                     if (TryTypedArrayMethodCall(n, out var arrayResult)) return arrayResult;
                     if (TryTypedStringMethod(n, out var stringResult)) return stringResult;
+                    if (TryTypedMathExtremum(n, out var extremum)) return extremum;
                     int fillReceiver = owner.NoDynamic ? MlirCapturePlan.FillReceiver(n, C) : 0;
                     if (fillReceiver != 0 && IsNumericArrayExpression(fillReceiver))
                     {
