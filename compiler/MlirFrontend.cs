@@ -2490,21 +2490,17 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value StringValue(Value value, Node node)
         {
-            if (value.Type == "!tsnet.string")
-            {
-                if (value.Defined == null) return value;
-                var missing = Text("undefined");
-                return Instruction($"arith.select {value.Defined}, {value.Name}, {missing.Name} : !tsnet.string", "!tsnet.string");
-            }
-            if (value.Type == "f64" && value.Defined != null) return Call("__tsnet_text", "!tsnet.string", Convert(value, "!tsnet.value", node));
-            if (value.Type == "i1" && value.Defined != null)
-            {
-                var text = Call("__tsnet_boolean_text", "!tsnet.string", value with { Defined = null }); var missing = Text("undefined");
-                return Instruction($"arith.select {value.Defined}, {text.Name}, {missing.Name} : !tsnet.string", "!tsnet.string");
-            }
             if (value.Type is "!tsnet.value" or "void") return Call("__tsnet_text", "!tsnet.string", Convert(value, "!tsnet.value", node));
-            string helper = value.Type switch { "f64" => "__tsnet_number_text", "i1" => "__tsnet_boolean_text", _ => throw Error(node, "Unsupported string coercion") };
-            return Instruction($"func.call @{helper}({value.Name}) : ({value.Type}) -> !tsnet.string", "!tsnet.string");
+            var text = value.Type switch
+            {
+                "!tsnet.string" => value,
+                "f64" => Call("__tsnet_number_text", "!tsnet.string", value with { Defined = null }),
+                "i1" => Call("__tsnet_boolean_text", "!tsnet.string", value with { Defined = null }),
+                _ => throw Error(node, "Unsupported string coercion")
+            };
+            if (value.Defined == null) return text;
+            var missing = Text("undefined");
+            return Instruction($"arith.select {value.Defined}, {text.Name}, {missing.Name} : !tsnet.string", "!tsnet.string");
         }
         Value ToInt32(Value value) => value.Int32Source != null
             ? new(value.Int32Source, "i32")
@@ -2995,7 +2991,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (target.kind == NodeKind.BuiltinNamespace && owner.Op(target) == "__templateText")
                     {
                         if (n.children == 0 || N(n.children).next != 0) throw Error(n, "Template conversion requires one value");
-                        return Call("__tsnet_template_text", "!tsnet.string", Convert(Expression(n.children), "!tsnet.value", n));
+                        var value = Expression(n.children);
+                        return value.Type == "f64" ? StringValue(value, n)
+                            : Call("__tsnet_template_text", "!tsnet.string", Convert(value, "!tsnet.value", n));
                     }
                     if (target.kind == NodeKind.Property && owner.Text(target.name) == "log" &&
                         N(target.left).kind == NodeKind.Name && N(target.left).symbol == 0 && owner.Text(N(target.left).name) == "console")

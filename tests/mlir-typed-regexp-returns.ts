@@ -10,6 +10,14 @@ function recursive(depth: number): RegExp {
     return /^#/;
 }
 
+function indentedHeading(indent: number): RegExp {
+    return new RegExp(`^ {0,${indent}}#`);
+}
+
+function formatNumber(value: number): string {
+    return "[" + value + "]";
+}
+
 function edit(pattern: string) {
     let source: string = pattern;
     const editor = {
@@ -29,6 +37,10 @@ const first = make(false, "unused");
 const second = make(false, "unused");
 console.log(first.test("aa"), first.test("aa"), second.test("aa"));
 console.log(first.lastIndex, second.lastIndex);
+console.log(indentedHeading(2).test("  # title"), indentedHeading(1).test("  # title"));
+console.log(formatNumber(-0), formatNumber(0 / 0), formatNumber(1 / 0), formatNumber(1e-7));
+const numbers: number[] = [7];
+console.log(formatNumber(numbers[0]), formatNumber(numbers[2]));
 
 const firstEditor = edit("^name");
 const secondEditor = edit("^other");

@@ -498,6 +498,10 @@ try {
                 $typedOutput -match 'func.call @__tsnet_(construct\(|method_)'){
                 throw 'Expected ordinary and closure methods to return typed regexes'
             }
+            if($typedOutput -notmatch 'func.call @__tsnet_number_text\(' -or
+                $typedOutput -match 'func.call @__tsnet_box_nullable\('){
+                throw 'Expected number interpolation to format without boxing'
+            }
         }
         if($fixture -eq 'mlir-typed-string-regexp-union'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
