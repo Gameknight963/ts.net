@@ -73,7 +73,8 @@ internal sealed partial class MlirPlainClasses
 
     internal static List<CallbackGroup> FindCallbacks(Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, int> functionValues, int[] incoming,
-        HashSet<int> moduleDeclarations, IEnumerable<RootCallSites> directCalls, bool regexResults = false)
+        HashSet<int> moduleDeclarations, IEnumerable<RootCallSites> directCalls, bool regexResults = false,
+        IReadOnlySet<int> closureCaptures = null)
     {
         var groups = new List<CallbackGroup>();
         Node N(int id) => get_node(id, c);
@@ -89,7 +90,8 @@ internal sealed partial class MlirPlainClasses
             {
                 ordinal++;
                 int parameter = N(entry).symbol;
-                if (captures.Captured.Contains(parameter) || captures.TypedCallbackBindings.ContainsKey(parameter) ||
+                if (captures.Captured.Contains(parameter) && closureCaptures?.Contains(parameter) != true ||
+                    captures.TypedCallbackBindings.ContainsKey(parameter) ||
                     declarations[parameter].Count() != 1) continue;
                 var uses = names[parameter].ToArray();
                 if (uses.Length == 0) continue;

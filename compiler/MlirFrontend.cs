@@ -2680,7 +2680,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return text ? Call("__tsnet_union_as_string", "!tsnet.string", value) :
                         Call("__tsnet_union_as_regexp", MlirCapturePlan.RegExpStorage, value);
                 }
-                case NodeKind.FunctionValue: return FunctionValue(n);
+                case NodeKind.FunctionValue:
+                    return owner.captures.PlainClasses.ClosureObjects.TryGetValue(id, out var returnedState)
+                        ? ConstructClosureObject(n, returnedState) : FunctionValue(n);
                 case NodeKind.ResolveThis:
                     if (owner.captures.PlainClasses.Receivers.ContainsKey(N(n.left).symbol))
                         return Expression(n.left);
@@ -2889,6 +2891,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return TypedCollectionCall(n, typedCollectionMethod);
                     if (owner.captures.TypedCallbackCalls.TryGetValue(id, out var callback))
                         return InvokeTypedCallback(n, callback, owner.captures.DirectCallbackCalls.Contains(id));
+                    if (owner.captures.RegExpClosureCalls.TryGetValue(id, out int regexClosure))
+                        return CallRegExpClosure(n, owner.functions[regexClosure]);
                     if (owner.captures.ReturnedClosureCalls.TryGetValue(id, out int returnedClosure))
                         return CallReturnedClosure(n, returnedClosure);
                     if (owner.captures.NumberResolverCalls.Contains(id)) return CallPromiseResolver(n);

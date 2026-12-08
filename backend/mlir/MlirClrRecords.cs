@@ -19,7 +19,7 @@ internal static partial class MlirAssemblyEmitter
         }
     }
 
-    sealed class ClrRecordStorage(Plan plan, int objectType, Func<Kind, int> fieldType)
+    sealed class ClrRecordStorage(Plan plan, int objectType, Func<Storage, int> fieldType)
     {
         internal sealed record RecordType(int Type, int Constructor, Dictionary<string, (int Token, Storage Storage)> Fields);
         internal sealed record ListType(int Type, int Constructor, int SizedConstructor, int Add, int Read, int Count);
@@ -31,8 +31,7 @@ internal static partial class MlirAssemblyEmitter
         internal RecordType Record(RecordLayout layout)
         {
             if (records.TryGetValue(layout, out var existing)) return existing;
-            var fieldTypes = layout.Fields.Select(field => field.Storage.Kind == Kind.ClrRecord
-                ? Record(field.Storage.Layout!).Type : fieldType(field.Storage.Kind)).ToArray();
+            var fieldTypes = layout.Fields.Select(field => fieldType(field.Storage)).ToArray();
             int type = plan.DefineType("__record" + records.Count, objectType, flags: 0x100);
             int constructor = plan.Method(5, type, ".ctor", -1, [], flags: 0x1886);
             if (objectConstructor == 0)

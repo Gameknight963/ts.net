@@ -5,7 +5,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirPlainClasses
 {
     internal sealed record Field(int Name, int Initializer, string Storage, Field[] Nested = null, int FactoryParameter = 0,
-        int MethodSymbol = 0);
+        int MethodSymbol = 0, Node CallbackSignature = default);
     internal sealed record Assignment(int Field, int Argument);
     internal sealed record Construction(int ClassSymbol, Field[] Fields, Assignment[] Assignments);
     internal sealed record FactoryArgument(int Parameter, string Storage, int Expression);

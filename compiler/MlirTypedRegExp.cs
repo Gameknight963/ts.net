@@ -70,8 +70,11 @@ internal sealed partial class MlirCapturePlan
         var unionReads = new Dictionary<int, bool>();
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(EnclosingFunction);
         var closureCalls = PlainClasses.Calls.ToLookup(call => call.Value, call => call.Key);
+        var rootCalls = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming).ToArray();
+        var returnedClosures = FindRegExpClosures(c, rootCalls, names, functionValues, declarations, module, incoming);
+        var captureCandidates = returnedClosures.Values.SelectMany(closure => closure.State).Select(id => N(id).symbol).ToHashSet();
         var callbackTargets = MlirPlainClasses.FindCallbacks(c, this, names, functionValues, incoming, module,
-                MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming), regexResults: true)
+                rootCalls, regexResults: true, closureCaptures: captureCandidates)
             .SelectMany(group => group.Targets.Select(target => (target.symbol, group)))
             .ToLookup(entry => entry.symbol, entry => entry.group);
         var selectedCallbacks = new HashSet<MlirPlainClasses.CallbackGroup>();
@@ -243,7 +246,7 @@ internal sealed partial class MlirCapturePlan
         if (!requiredValues.IsSubsetOf(values) || selectedCallbacks.Any(group =>
             group.Targets.Any(target => !functionResults.Contains(target.symbol))) || recordArguments.Any(argument =>
             !recordValues.TryGetValue(argument.Id, out var actual) ||
-            !MlirPlainClasses.SameFieldLayout(argument.Layout, actual)) || !PlanMatches()) return;
+            !MlirPlainClasses.SameFieldLayout(argument.Layout, actual)) || !PlanClosureLayouts(out var closures) || !PlanMatches()) return;
         RegExpBindings.UnionWith(bindings);
         RegExpArrayLiterals.UnionWith(arrayLiterals);
         MissingRegExpValues.UnionWith(missing);
@@ -251,6 +254,23 @@ internal sealed partial class MlirCapturePlan
         foreach (var (comparison, operand) in undefinedComparisons) RegExpUndefinedComparisons.Add(comparison, operand);
         RegExpReturns.UnionWith(functionResults);
         foreach (var group in selectedCallbacks) group.Select(this);
+        foreach (var (closure, state) in closures)
+        {
+            var layout = state.Values.ToArray();
+            var captured = new MlirPlainClasses.ClosureObject(null, state, layout);
+            PlainClasses.ClosureObjects.Add(closure.Creation, captured);
+            PlainClasses.ClosureMethods.Add(closure.Function.symbol, captured);
+            PlainClasses.Methods.Add(closure.Function.symbol);
+            PlainClasses.RecordResults.Add(closure.Factory.symbol, layout);
+            Captured.ExceptWith(state.Keys);
+            foreach (int declaration in closure.Bindings)
+            {
+                int symbol = N(declaration).symbol;
+                (module.Contains(declaration) ? PlainClasses.Instances : PlainClasses.LocalInstances).Add(symbol, layout);
+                Captured.Remove(symbol);
+            }
+            foreach (int call in closure.Calls) RegExpClosureCalls.Add(call, closure.Function.symbol);
+        }
         StringOrRegExpParameters.UnionWith(unionParameters);
         foreach (var (id, text) in unionReads) StringOrRegExpReads.Add(id, text);
         RegExpConstructions.UnionWith(origins);
@@ -272,9 +292,49 @@ internal sealed partial class MlirCapturePlan
             else PlainClasses.LocalInstances.Add(symbol, layout);
         }
 
+        bool PlanClosureLayouts(out List<(RegExpClosure Closure, Dictionary<int, MlirPlainClasses.Field> State)> layouts)
+        {
+            layouts = [];
+            var callbacks = selectedCallbacks.ToDictionary(group => group.Parameter, group => group.Targets[0]);
+            var published = new HashSet<int>();
+            foreach (var closure in returnedClosures.Values)
+            {
+                if (!functionResults.Contains(closure.Function.symbol)) continue;
+                var state = new Dictionary<int, MlirPlainClasses.Field>();
+                foreach (int declaration in closure.State)
+                {
+                    var binding = N(declaration);
+                    int symbol = binding.symbol;
+                    var callback = callbacks.GetValueOrDefault(symbol);
+                    string storage = callback.symbol != 0 ? "!tsnet.clr_delegate" :
+                        arrayBindings.Contains(symbol) ? RegExpArrayStorage :
+                        bindings.Contains(symbol) ? RegExpStorage :
+                        get_type(binding.type, c).kind switch
+                        {
+                            TypeKind.Number => "!tsnet.number",
+                            TypeKind.Boolean => "!tsnet.optional_boolean",
+                            TypeKind.String => "!tsnet.optional_string",
+                            _ => null
+                        };
+                    if (storage == null || !published.Add(symbol)) return false;
+                    state.Add(symbol, new(binding.name, 0, storage, CallbackSignature: callback));
+                }
+                if (closure.Bindings.Select(id => N(id).symbol).Any(symbol =>
+                    arrayBindings.Contains(symbol) || bindings.Contains(symbol) || recordBindings.ContainsKey(symbol) ||
+                    callbacks.ContainsKey(symbol) || TypedArrayBindings.ContainsKey(symbol))) return false;
+                layouts.Add((closure, state));
+            }
+
+            // The candidate owners above are the only captures that the regex,
+            // array and callback proofs may admit without a lexical frame.
+            return captureCandidates.All(symbol => published.Contains(symbol) ||
+                !bindings.Contains(symbol) && !arrayBindings.Contains(symbol) && !callbacks.ContainsKey(symbol));
+        }
+
         bool Bind(int symbol, bool staticBinding)
         {
-            if (declarations[symbol].Count() != 1 || !staticBinding && Captured.Contains(symbol) || arrayBindings.Contains(symbol) ||
+            if (declarations[symbol].Count() != 1 || !staticBinding && Captured.Contains(symbol) && !captureCandidates.Contains(symbol) ||
+                arrayBindings.Contains(symbol) ||
                 recordBindings.ContainsKey(symbol) || unionParameters.Contains(symbol) ||
                 PlainClasses.Instances.ContainsKey(symbol) || PlainClasses.LocalInstances.ContainsKey(symbol))
                 return false;
@@ -355,7 +415,7 @@ internal sealed partial class MlirCapturePlan
                 recordBindings.ContainsKey(symbol) || TypedArrayBindings.ContainsKey(symbol) ||
                 PlainClasses.Instances.ContainsKey(symbol) || PlainClasses.LocalInstances.ContainsKey(symbol)) return false;
             var (declaration, binding) = declarations[symbol].Single();
-            if (binding.Scope == 0 ? !module.Contains(declaration) : Captured.Contains(symbol)) return false;
+            if (binding.Scope == 0 ? !module.Contains(declaration) : Captured.Contains(symbol) && !captureCandidates.Contains(symbol)) return false;
             arrayBindings.Add(symbol);
             if (binding.IsParameter)
             {
@@ -570,6 +630,11 @@ internal sealed partial class MlirCapturePlan
             if (PlainClasses.ClosureMethods.ContainsKey(function.symbol))
             {
                 foreach (int call in closureCalls[function.symbol]) AddCall(call);
+                return true;
+            }
+            if (returnedClosures.TryGetValue(function.symbol, out var closure))
+            {
+                foreach (int call in closure.Calls) AddCall(call);
                 return true;
             }
             if (callbackTargets.Contains(function.symbol))

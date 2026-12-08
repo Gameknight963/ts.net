@@ -159,13 +159,7 @@ internal static partial class MlirAssemblyEmitter
         int NumberResolver() => numberResolver != 0 ? numberResolver : numberResolver = plan.GenericType(ActionType(), -10);
         int regexp = 0, regexpArray = 0, regexpMatch = 0, stringOrRegExp = 0;
         int RegExpType() => regexp != 0 ? regexp : regexp = plan.Ref("Tsnet.Runtime", "", "TypedRegExp");
-        var clrRecords = new ClrRecordStorage(plan, obj,
-            kind => kind switch
-            {
-                Kind.ClrNumberResolver => NumberResolver(),
-                Kind.RegExp => RegExpType(),
-                _ => new Storage(kind).IlType
-            });
+        ClrRecordStorage clrRecords = null!;
         int numberDelegate = 0, unaryNumberDelegate = 0, numberArrayDelegate = 0, numberDelegateInvoke = 0, unaryNumberDelegateInvoke = 0;
         int genericPromise = 0, numberPromise = 0, numberArrayPromise = 0, numericArray = 0, stringArray = 0, numericMap = 0, numericSet = 0;
         int PromiseType() => genericPromise != 0 ? genericPromise : genericPromise = plan.Ref("Tsnet.Runtime", "", "TypedPromise`1");
@@ -247,6 +241,7 @@ internal static partial class MlirAssemblyEmitter
                 plan.ArrayType(ClrList(new(storage.Element, Layout: storage.Layout)).Type),
             _ => storage.IlType
         };
+        clrRecords = new(plan, obj, IlType);
         int makeThrown = 0, makeThrownError = 0;
         var stringQueries = new Dictionary<string, int>();
         var functionBodies = new Dictionary<int, int>();
