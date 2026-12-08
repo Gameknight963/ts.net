@@ -41,18 +41,10 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
-        Value RegExpString(int source, string missing)
-        {
-            var value = StringOperand(source);
-            if (value.Defined == null) return value;
-            var fallback = Text(missing);
-            return Instruction($"arith.select {value.Defined}, {value.Name}, {fallback.Name} : !tsnet.string", "!tsnet.string");
-        }
-
         Value ConstructTypedRegExp(Node node)
         {
-            var pattern = RegExpString(node.children, "");
-            var flags = RegExpString(node.children == 0 ? 0 : N(node.children).next, "");
+            var pattern = StringOperandOr(node.children, "");
+            var flags = StringOperandOr(node.children == 0 ? 0 : N(node.children).next, "");
             return Call("__tsnet_regexp_create", MlirCapturePlan.RegExpStorage, pattern, flags);
         }
 
@@ -82,7 +74,7 @@ internal sealed partial class MlirFrontend
         Value MatchTypedRegExp(Node node, bool exec)
         {
             var receiver = Expression(N(node.left).left);
-            var text = RegExpString(node.children, "undefined");
+            var text = StringOperandOr(node.children, "undefined");
             return exec ? Call("__tsnet_regexp_exec", MlirCapturePlan.RegExpMatchStorage, receiver, text)
                 : Call("__tsnet_regexp_test", "i1", receiver, text);
         }

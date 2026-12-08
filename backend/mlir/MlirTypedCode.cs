@@ -220,6 +220,7 @@ internal static partial class MlirAssemblyEmitter
             "MlirRepeatText" => Signature(Kind.String, Kind.String, Kind.Number),
             "MlirSliceText" => Signature(Kind.String, Kind.String, Kind.Number, Kind.Number),
             "MlirReadCharCode" => Signature(Kind.Double, Kind.String, Kind.Number),
+            "MlirReplaceText" => Signature(Kind.String, Kind.String, Kind.String, Kind.String),
             "MlirStringDispatchLength" => Signature(Kind.Int32, Kind.String),
             "CheckInitialized" => Signature(Kind.Void, Kind.Boolean),
             "MlirNumberText" => Signature(Kind.String, Kind.Double),

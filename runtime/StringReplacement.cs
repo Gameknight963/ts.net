@@ -105,6 +105,30 @@ public static partial class Js
         }
         result.Append(text, copied, text.Length - copied); return result.ToString();
     }
+    public static string MlirReplaceText(string text, string search, string replacement) =>
+        ReplaceString(text, search, replacement, null, all: false);
+
+    static string ReplaceString(string text, string search, string template, JsFunction function, bool all)
+    {
+        int position = text.IndexOf(search, StringComparison.Ordinal);
+        if (position < 0) return text;
+        var result = new StringBuilder(text.Length);
+        int copied = 0;
+        while (true)
+        {
+            result.Append(text, copied, position - copied);
+            if (function != null)
+                result.Append(StringValue(function.InvokeWithReceiver(Undefined, new object[] { search, (double)position, text })));
+            else AppendReplacement(result, template, text, search, position);
+            copied = position + search.Length;
+            if (!all || search.Length == 0 && position == text.Length) break;
+            position = text.IndexOf(search, position + Math.Max(search.Length, 1), StringComparison.Ordinal);
+            if (position < 0) break;
+        }
+        result.Append(text, copied, text.Length - copied);
+        return result.ToString();
+    }
+
     sealed class StringReplacementFunction(bool all) : JsFunction((FunctionBody)(static _ => throw new InvalidOperationException("String method requires a receiver")), null, all ? "replaceAll" : "replace", 2)
     {
         public override object InvokeWithReceiver(object receiver, object[] arguments)
@@ -119,22 +143,7 @@ public static partial class Js
             var function = replacement as JsFunction;
             // Replacement conversion is observable even when no match exists.
             string template = function == null ? StringValue(replacement) : null;
-            int position = text.IndexOf(search, StringComparison.Ordinal);
-            if (position < 0) return text;
-            var result = new StringBuilder(text.Length);
-            int copied = 0;
-            while (true)
-            {
-                result.Append(text, copied, position - copied);
-                if (function != null)
-                    result.Append(StringValue(function.InvokeWithReceiver(Undefined, new object[] { search, (double)position, text })));
-                else AppendReplacement(result, template, text, search, position);
-                copied = position + search.Length;
-                if (!all || search.Length == 0 && position == text.Length) break;
-                position = text.IndexOf(search, position + Math.Max(search.Length, 1), StringComparison.Ordinal);
-                if (position < 0) break;
-            }
-            result.Append(text, copied, text.Length - copied); return result.ToString();
+            return ReplaceString(text, search, template, function, all);
         }
     }
 }

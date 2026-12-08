@@ -140,8 +140,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_check_initialized(i1)");
         if (captures.PlainClasses.NullableListReads.Count != 0 && captures.PlainClasses.Writes.Count != 0)
             module.AppendLine("  func.func private @__tsnet_require_field_receiver(i1, !tsnet.string)");
-        if (captures.PlainClasses.NullableListReads.Count != 0)
-            module.AppendLine("  func.func private @__tsnet_require_property_receiver(i1, !tsnet.string)");
+        module.AppendLine("  func.func private @__tsnet_require_property_receiver(i1, !tsnet.string)");
         module.AppendLine($"  func.func private @__tsnet_new_uint32_array(i32) -> {Uint32ArrayStorage}");
         module.AppendLine($"  func.func private @__tsnet_uint32_array_length({Uint32ArrayStorage}) -> f64");
         module.AppendLine($"  func.func private @__tsnet_read_uint32_array({Uint32ArrayStorage}, f64) -> !tsnet.number");

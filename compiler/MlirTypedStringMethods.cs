@@ -12,6 +12,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_repeat_text(!tsnet.string, !tsnet.number) -> !tsnet.string
           func.func private @__tsnet_slice_text(!tsnet.string, !tsnet.number, !tsnet.number) -> !tsnet.string
           func.func private @__tsnet_read_char_code(!tsnet.string, !tsnet.number) -> f64
+          func.func private @__tsnet_replace_text(!tsnet.string, !tsnet.string, !tsnet.string) -> !tsnet.string
         """);
     }
 
@@ -20,6 +21,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_repeat_text", new("Tsnet.Runtime", "", "Js", "MlirRepeatText"));
         bindings.Add("__tsnet_slice_text", new("Tsnet.Runtime", "", "Js", "MlirSliceText"));
         bindings.Add("__tsnet_read_char_code", new("Tsnet.Runtime", "", "Js", "MlirReadCharCode"));
+        bindings.Add("__tsnet_replace_text", new("Tsnet.Runtime", "", "Js", "MlirReplaceText"));
     }
 
     sealed partial class Body
@@ -33,9 +35,28 @@ internal sealed partial class MlirFrontend
             if (target is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
                 !owner.IsStringReceiver(N(target.left))) return false;
             string method = owner.Text(target.name);
-            if (method is not ("repeat" or "slice" or "charCodeAt")) return false;
+            if (method is not ("repeat" or "slice" or "charCodeAt" or "replace")) return false;
 
             var receiver = Convert(Expression(target.left), "!tsnet.string", target);
+            if (method == "replace")
+            {
+                if (receiver.Defined != null)
+                    Effect("__tsnet_require_property_receiver", Defined(receiver), Literal(target.name));
+                int search = call.children;
+                int template = search == 0 ? 0 : N(search).next;
+                var needle = StringOperandOr(search, "undefined");
+                var replacement = StringOperandOr(template, "undefined");
+                for (int id = template == 0 ? 0 : N(template).next; id != 0; id = N(id).next)
+                {
+                    var extra = N(id);
+                    if (extra.kind == NodeKind.Spread)
+                        throw RejectTyped(extra, "Spread string method arguments require the compatibility path");
+                    int expression = extra.kind == NodeKind.Undefined ? extra.left : id;
+                    if (expression != 0) Expression(expression);
+                }
+                result = Call("__tsnet_replace_text", "!tsnet.string", receiver, needle, replacement);
+                return true;
+            }
             if (receiver.Defined != null)
                 receiver = Call("__tsnet_require_string", "!tsnet.string", receiver, Defined(receiver));
 
@@ -66,6 +87,26 @@ internal sealed partial class MlirFrontend
                 _ => Call("__tsnet_read_char_code", "f64", receiver, arguments[0])
             };
             return true;
+        }
+
+        Value StringOperandOr(int id, string missing)
+        {
+            if (id == 0) return Text(missing);
+            var source = N(id);
+            if (source.kind == NodeKind.Spread)
+                throw RejectTyped(source, "Spread string arguments require the compatibility path");
+            if (source.kind == NodeKind.Undefined)
+            {
+                if (source.left != 0) Expression(source.left);
+                return Text(missing);
+            }
+            var argument = Expression(id);
+            if (argument.Type != "!tsnet.string" && !argument.Missing && argument.Addition == null)
+                throw RejectTyped(source, "This argument needs string coercion through the compatibility path");
+            var value = Convert(argument, "!tsnet.string", source);
+            if (value.Defined == null) return value;
+            var fallback = Text(missing);
+            return Instruction($"arith.select {value.Defined}, {value.Name}, {fallback.Name} : !tsnet.string", "!tsnet.string");
         }
     }
 }
