@@ -12,6 +12,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     Compiler Source => compiler;
     bool GeneralStrings => generalStrings;
     bool NoDynamic => noDynamic;
+    const string NumericMapStorage = MlirCapturePlan.NumericMapStorage;
     readonly Dictionary<int, Node> functions = [];
     readonly HashSet<int> adapters = [];
     readonly MlirCapturePlan captures = MlirCapturePlan.Create(compiler, typedModuleStorage: noDynamic);
@@ -430,6 +431,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             return PlainClassType(record);
         if (captures.TypedCallbackBindings.TryGetValue(node.symbol, out var callback)) return CallbackType(callback);
         if (captures.TypedArrayBindings.TryGetValue(node.symbol, out var arrayType)) return arrayType;
+        if (captures.NumericMapBindings.Contains(node.symbol)) return NumericMapStorage;
         if (captures.ReturnedClosureBindings.TryGetValue(node.symbol, out int closure) ||
             node.kind == NodeKind.Function && captures.ReturnedClosureFactories.TryGetValue(node.symbol, out closure))
             return captures.ReturnedClosureType(closure);
@@ -788,6 +790,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_number_text"] = new("Tsnet.Runtime", "", "Js", "MlirNumberText"),
             ["__tsnet_boolean_text"] = new("Tsnet.Runtime", "", "Js", "MlirBooleanText")
         };
+        BindNumericMaps(bindings);
         string assemblyName = Path.GetFileNameWithoutExtension(path);
         (string Source, byte[] Assembly) CompileCandidate(bool typed, bool general = false, string reason = null)
         {
@@ -2648,6 +2651,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return RuntimeMethodCall(BuiltinReference(n), n.children, n);
                 case NodeKind.Construct:
                 {
+                    if (owner.captures.NumericMapConstructions.Contains(id))
+                        return Call("__tsnet_typed_map_new", NumericMapStorage);
                     if (owner.captures.NumberPromiseConstructors.Contains(id)) return NewTypedPromise(n);
                     if (owner.captures.PlainClasses.Constructions.TryGetValue(id, out var constructionPlan))
                         return ConstructPlainClass(n, constructionPlan);
@@ -2775,6 +2780,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.NumericMapCalls.TryGetValue(id, out var mapMethod))
+                        return TypedMapCall(n, mapMethod);
                     if (owner.captures.TypedCallbackCalls.TryGetValue(id, out var callback))
                         return InvokeTypedCallback(n, callback, owner.captures.DirectCallbackCalls.Contains(id));
                     if (owner.captures.ReturnedClosureCalls.TryGetValue(id, out int returnedClosure))
@@ -2957,6 +2964,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         ? forwarded : EmitDirectCall(n, callee);
                 }
                 case NodeKind.Property:
+                    if (owner.captures.NumericMapSizes.Contains(id))
+                        return Call("__tsnet_typed_map_size", "f64", Expression(n.left));
                     if (owner.captures.PlainClasses.ListLengths.Contains(id)) return RecordCollectionLength(n);
                     if (owner.captures.ClosureListLengths.Contains(id) ||
                         owner.captures.NumberPromiseListLengths.Contains(id))

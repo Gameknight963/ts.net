@@ -1,9 +1,21 @@
 using static Tsnet.Compiler.CompilerFunctions;
+using Tsnet.Mlir;
 
 namespace Tsnet.Compiler;
 
 internal sealed partial class MlirFrontend
 {
+    static void BindNumericMaps(Dictionary<string, MlirExternalBinding> bindings)
+    {
+        foreach (var (name, method) in new (string, string)[]
+        {
+            ("new", "Create"), ("reserve", "Reserve"), ("size", "Size"), ("clear", "Clear"),
+            ("set", "Set"), ("get", "Get"), ("has", "Has"), ("delete", "Delete"),
+            ("set_raw", "SetRaw"), ("get_raw", "GetRaw"), ("has_raw", "HasRaw"), ("delete_raw", "DeleteRaw")
+        })
+            bindings.Add("__tsnet_typed_map_" + name, new("Tsnet.Runtime", "", "TypedNumberMap", method));
+    }
+
     void DeclareCollectionMethods()
     {
         module.AppendLine("""
@@ -17,6 +29,18 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_map_get_raw(!tsnet.value, f64) -> !tsnet.number
           func.func private @__tsnet_collection_has_raw(!tsnet.value, f64) -> i1
           func.func private @__tsnet_collection_delete_raw(!tsnet.value, f64) -> i1
+          func.func private @__tsnet_typed_map_new() -> !tsnet.numeric_map
+          func.func private @__tsnet_typed_map_reserve(!tsnet.numeric_map, f64, f64)
+          func.func private @__tsnet_typed_map_size(!tsnet.numeric_map) -> f64
+          func.func private @__tsnet_typed_map_clear(!tsnet.numeric_map)
+          func.func private @__tsnet_typed_map_set(!tsnet.numeric_map, !tsnet.number, !tsnet.number) -> !tsnet.numeric_map
+          func.func private @__tsnet_typed_map_get(!tsnet.numeric_map, !tsnet.number) -> !tsnet.number
+          func.func private @__tsnet_typed_map_has(!tsnet.numeric_map, !tsnet.number) -> i1
+          func.func private @__tsnet_typed_map_delete(!tsnet.numeric_map, !tsnet.number) -> i1
+          func.func private @__tsnet_typed_map_set_raw(!tsnet.numeric_map, f64, f64) -> !tsnet.numeric_map
+          func.func private @__tsnet_typed_map_get_raw(!tsnet.numeric_map, f64) -> !tsnet.number
+          func.func private @__tsnet_typed_map_has_raw(!tsnet.numeric_map, f64) -> i1
+          func.func private @__tsnet_typed_map_delete_raw(!tsnet.numeric_map, f64) -> i1
         """);
     }
 
@@ -36,6 +60,12 @@ internal sealed partial class MlirFrontend
             if (calls == null || calls.Values.Any(call => !initialized.Contains(call.Symbol))) return false;
 
             var receivers = new Dictionary<int, Value>();
+            if (calls.Values.Any(call => owner.captures.NumericMapBindings.Contains(call.Symbol)))
+            {
+                if (calls.Count == 1 && owner.captures.NumericMapBindings.Contains(calls.Single().Value.Symbol))
+                    ReserveMapNumbers(typed: true);
+                return false;
+            }
             var guards = new HashSet<(int Symbol, int Kind)>();
             var allowed = Boolean(true);
             foreach (var call in calls.Values) {
@@ -55,7 +85,7 @@ internal sealed partial class MlirFrontend
             emittingCollectionLoop = true;
             try {
                 Mark(fast);
-                ReserveMapNumbers();
+                ReserveMapNumbers(typed: false);
                 foreach (var (id, call) in calls) collectionMethodCalls.Add(id, (call.Kind, receivers[call.Symbol]));
                 Statement(entry);
                 collectionMethodCalls.Clear();
@@ -74,7 +104,7 @@ internal sealed partial class MlirFrontend
             }
             return true;
 
-            void ReserveMapNumbers()
+            void ReserveMapNumbers(bool typed)
             {
                 if (calls.Count != 1) return;
                 var (id, call) = calls.Single();
@@ -88,8 +118,43 @@ internal sealed partial class MlirFrontend
                 int bound = N(loop.right).right;
                 var upper = N(bound);
                 if (upper.kind == NodeKind.Name && !initialized.Contains(upper.symbol)) return;
-                Effect("__tsnet_reserve_map_numbers", receivers[call.Symbol], Expression(binding.left), NumericValue(Expression(bound), upper));
+                var receiver = typed ? Expression(call.Node) : receivers[call.Symbol];
+                Effect(typed ? "__tsnet_typed_map_reserve" : "__tsnet_reserve_map_numbers",
+                    receiver, Expression(binding.left), NumericValue(Expression(bound), upper));
             }
+        }
+
+        Value TypedMapCall(Node call, MlirCapturePlan.MapMethod method)
+        {
+            var receiver = Expression(N(call.left).left);
+            if (method == MlirCapturePlan.MapMethod.Clear)
+            {
+                Effect("__tsnet_typed_map_clear", receiver);
+                return new("", "void");
+            }
+
+            string name = method switch
+            {
+                MlirCapturePlan.MapMethod.Set => "__tsnet_typed_map_set",
+                MlirCapturePlan.MapMethod.Get => "__tsnet_typed_map_get",
+                MlirCapturePlan.MapMethod.Has => "__tsnet_typed_map_has",
+                _ => "__tsnet_typed_map_delete"
+            };
+            Value Argument(int id) => N(id).kind == NodeKind.Undefined
+                ? Constant(0) with { Defined = Boolean(false).Name, Missing = true }
+                : Convert(Expression(id), "f64", N(id));
+            var key = Argument(call.children);
+            bool set = method == MlirCapturePlan.MapMethod.Set;
+            var value = set ? Argument(N(call.children).next) : default;
+            if (key.Defined == null && (!set || value.Defined == null)) name += "_raw";
+            else
+            {
+                key = Pack(key);
+                if (set) value = Pack(value);
+            }
+            if (set) return Call(name, NumericMapStorage, receiver, key, value);
+            if (method == MlirCapturePlan.MapMethod.Get) return Unpack(Call(name, "!tsnet.number", receiver, key));
+            return Call(name, "i1", receiver, key);
         }
 
         Value CollectionMethodCall(Node call, int kind, Value receiver)

@@ -86,7 +86,7 @@ internal static partial class MlirAssemblyEmitter
         if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint32_array" or "numeric_array" or
             "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" or
             "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or
-            "clr_number_array_promise" or "clr_number_array_delegate" ||
+            "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" ||
             type.Kind == "opaque" && Text(type.NamespaceHex) == "poc" && Text(type.DataHex) == "string")
             return;
         throw Disabled(function, source, $"storage type '{type.Kind}'");
@@ -115,6 +115,21 @@ internal static partial class MlirAssemblyEmitter
                 "Pop" => Signature(Kind.Number, Kind.NumericArray),
                 "CopyWithin" => Signature(Kind.NumericArray, Kind.NumericArray, Kind.Number, Kind.Number, Kind.Number),
                 "CheckPushLength" => Signature(Kind.Double, Kind.Double),
+                _ => false
+            };
+        if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedNumberMap" })
+            return binding.Method switch
+            {
+                "Create" => Signature(Kind.NumericMap),
+                "Reserve" => Signature(Kind.Void, Kind.NumericMap, Kind.Double, Kind.Double),
+                "Size" => Signature(Kind.Double, Kind.NumericMap),
+                "Set" => Signature(Kind.NumericMap, Kind.NumericMap, Kind.Number, Kind.Number),
+                "SetRaw" => Signature(Kind.NumericMap, Kind.NumericMap, Kind.Double, Kind.Double),
+                "Get" => Signature(Kind.Number, Kind.NumericMap, Kind.Number),
+                "GetRaw" => Signature(Kind.Number, Kind.NumericMap, Kind.Double),
+                "Has" or "Delete" => Signature(Kind.Boolean, Kind.NumericMap, Kind.Number),
+                "HasRaw" or "DeleteRaw" => Signature(Kind.Boolean, Kind.NumericMap, Kind.Double),
+                "Clear" => Signature(Kind.Void, Kind.NumericMap),
                 _ => false
             };
         if (IsTypedPromiseBinding(binding))

@@ -23,7 +23,7 @@ internal static partial class MlirAssemblyEmitter
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ByteReadBuffer, String, Value, Number, OptionalBoolean, OptionalString,
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList,
-        ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, NumericArray, Void }
+        ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, NumericArray, NumericMap, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, RecordLayout? Layout = null,
         DelegateSignature? Signature = null)
     {
@@ -73,6 +73,7 @@ internal static partial class MlirAssemblyEmitter
         "collection_view" => new(Kind.CollectionView),
         "uint32_array" => new(Kind.Uint32Array),
         "numeric_array" => new(Kind.NumericArray),
+        "numeric_map" => new(Kind.NumericMap),
         "clr_delegate" when !t.Inputs.IsDefault && t.Inputs.Length <= 16 && !t.Outputs.IsDefault && t.Outputs.Length <= 1 =>
             new(Kind.ClrDelegate, Signature: new(t.Inputs.Select(Type).ToArray(),
                 t.Outputs.IsEmpty ? new(Kind.Void) : Type(t.Outputs[0]))),
@@ -105,7 +106,7 @@ internal static partial class MlirAssemblyEmitter
         var element = Type(type.Element);
         if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrDelegate or
             Kind.ClrNumberDelegateList or Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or
-            Kind.ClrNumberArrayPromise or Kind.Uint32Array or Kind.NumericArray))
+            Kind.ClrNumberArrayPromise or Kind.Uint32Array or Kind.NumericArray or Kind.NumericMap))
             throw Unsupported("Unsupported memref element type");
         return new(Kind.Array, type.Shape[0], element.Kind, element.Layout, element.Signature);
     }
@@ -152,7 +153,7 @@ internal static partial class MlirAssemblyEmitter
         var clrRecords = new ClrRecordStorage(plan, obj,
             kind => kind == Kind.ClrNumberResolver ? NumberResolver() : new Storage(kind).IlType);
         int numberDelegate = 0, unaryNumberDelegate = 0, numberArrayDelegate = 0, numberDelegateInvoke = 0, unaryNumberDelegateInvoke = 0;
-        int genericPromise = 0, numberPromise = 0, numberArrayPromise = 0, numericArray = 0;
+        int genericPromise = 0, numberPromise = 0, numberArrayPromise = 0, numericArray = 0, numericMap = 0;
         int PromiseType() => genericPromise != 0 ? genericPromise : genericPromise = plan.Ref("Tsnet.Runtime", "", "TypedPromise`1");
         int NumberPromise() => numberPromise != 0 ? numberPromise : numberPromise = plan.GenericType(PromiseType(), -10);
         int NumericArray() => numericArray != 0 ? numericArray : numericArray = plan.Ref("Tsnet.Runtime", "", "TypedNumberArray");
@@ -212,8 +213,10 @@ internal static partial class MlirAssemblyEmitter
             Kind.ClrRecordList or Kind.ClrNumberDelegateList or Kind.ClrNumberPromiseList => ClrList(storage).Type,
             Kind.Uint32Array => plan.ArrayType(-18),
             Kind.NumericArray => NumericArray(),
+            Kind.NumericMap => numericMap != 0 ? numericMap : numericMap = plan.Ref("Tsnet.Runtime", "", "TypedNumberMap"),
             Kind.Array when storage.Element == Kind.Uint32Array => plan.ArrayType(plan.ArrayType(-18)),
             Kind.Array when storage.Element == Kind.NumericArray => plan.ArrayType(IlType(new(Kind.NumericArray))),
+            Kind.Array when storage.Element == Kind.NumericMap => plan.ArrayType(IlType(new(Kind.NumericMap))),
             Kind.Array when storage.Element is Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberArrayPromise =>
                 plan.ArrayType(IlType(new(storage.Element))),
             Kind.Array when storage.Element == Kind.ClrNumberResolver => plan.ArrayType(NumberResolver()),
@@ -1019,7 +1022,7 @@ internal static partial class MlirAssemblyEmitter
                                     ClrList(new(Result().Element, Layout: Result().Layout)).Type,
                                 Kind.ClrDelegate => DelegateType(Result().Signature!),
                                 Kind.Uint32Array => plan.ArrayType(-18),
-                                Kind.NumericArray => IlType(new(Kind.NumericArray)),
+                                Kind.NumericArray or Kind.NumericMap => IlType(new(Result().Element)),
                                 Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberArrayPromise => IlType(new(Result().Element)),
                                 Kind.ClrNumberResolver => NumberResolver(),
                                 _ => number
@@ -1064,7 +1067,7 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.Boolean => store ? 0x9c : 0x91,
                                 Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrNumberDelegateList or Kind.ClrDelegate or
                                     Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrNumberArrayPromise or
-                                    Kind.Uint32Array or Kind.NumericArray => store ? 0xa2 : 0x9a,
+                                    Kind.Uint32Array or Kind.NumericArray or Kind.NumericMap => store ? 0xa2 : 0x9a,
                                 _ => store ? 0xa1 : 0x99
                             });
                             break;
