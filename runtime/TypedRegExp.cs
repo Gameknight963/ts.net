@@ -11,6 +11,7 @@ public sealed class TypedRegExp
     readonly int[] namedIndices;
     readonly int[][] duplicateIndices;
     readonly bool global, sticky, unicode, foldInput;
+    Regex testEngine;
     double? lastIndex = 0;
 
     TypedRegExp(string pattern, string flags, Regex engine, string[] names, Lazy<Regex> asciiEngine)
@@ -40,6 +41,8 @@ public sealed class TypedRegExp
     public static bool Test(TypedRegExp regex, string text)
     {
         string matchingText = regex.foldInput ? Js.FoldRegExpInput(text) : text;
+        if (!regex.global && !regex.sticky)
+            return (regex.testEngine ??= Js.RegExpTestEngine(regex.engine)).IsMatch(matchingText);
         bool success = Js.TestRegExp(regex.engine, text, matchingText, regex.lastIndex ?? double.NaN, regex.global, regex.sticky,
             regex.unicode, out double? next);
         if (next.HasValue) regex.lastIndex = next.Value;

@@ -21,7 +21,7 @@ public static partial class Js
         if (!RegExpHasCaptureReferences(original))
             RegExpCaptureTestEngines.Add(engine, new(() => new Regex(original, options)));
     }
-    static Regex RegExpTestEngine(Regex engine) =>
+    internal static Regex RegExpTestEngine(Regex engine) =>
         RegExpCaptureTestEngines.TryGetValue(engine, out var test) ? test.Value : engine;
     sealed class RegExpCaptureFrame(string header, bool reverse, string name = null)
     {
