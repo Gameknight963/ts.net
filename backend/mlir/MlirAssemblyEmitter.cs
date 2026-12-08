@@ -383,7 +383,7 @@ internal static partial class MlirAssemblyEmitter
                     binding is { Assembly: "Tsnet.Runtime", Namespace: "" } &&
                     binding is { Type: "TypedNumberArray", Method: "CallStoredClosure" } or
                                { Type: "Js", Method: "RequireFieldReceiver" or "RequirePropertyReceiver" or
-                                    "MlirNewUint8Array" or "MlirNewUint16Array" or "MlirNewInt32Array" } or
+                                    "MlirNewUint8Array" or "MlirNewUint16Array" or "MlirNewInt32Array" or "MlirSetByteWindow" } or
                                { Type: "TypedRegExp", Method: "Create" } or
                                { Type: "TypedRegExpMatch", Method: "Capture" or "CaptureLength" or "Index" or "Length" or "Input" }));
             if (useRuntimeEntry || typedPromiseEntry || typedThrowEntry)

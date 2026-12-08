@@ -24,11 +24,27 @@ public static partial class Js
 
     public static byte[] MlirCopyByteWindow(byte[] values, double? start, double? end)
     {
+        var window = ByteRange(values, start, end);
+        var copy = new byte[window.Length];
+        window.CopyTo(copy);
+        return copy;
+    }
+
+    public static void MlirSetByteWindow(byte[] target, byte[] source, double? start, double? end, double? offset)
+    {
+        var window = ByteRange(source, start, end);
+        double first = Math.Truncate(offset.GetValueOrDefault());
+        if (double.IsNaN(first)) first = 0;
+        if (first < 0 || first > target.Length - window.Length)
+            throw MakeThrown(new JsCaughtError("RangeError", "offset is out of bounds"));
+        window.CopyTo(target.AsSpan((int)first));
+    }
+
+    static Span<byte> ByteRange(byte[] values, double? start, double? end)
+    {
         int first = BufferSliceIndex(start.GetValueOrDefault(), values.Length);
         int last = end.HasValue ? BufferSliceIndex(end.Value, values.Length) : values.Length;
-        var copy = new byte[Math.Max(last - first, 0)];
-        values.AsSpan(first, copy.Length).CopyTo(copy);
-        return copy;
+        return values.AsSpan(first, Math.Max(last - first, 0));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

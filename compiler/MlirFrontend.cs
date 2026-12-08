@@ -2911,6 +2911,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.OwnedByteSets.TryGetValue(id, out var transfer))
+                        return SetByteWindow(transfer, n);
                     var calleeExpression = N(n.left);
                     if (calleeExpression.kind == NodeKind.Name &&
                         owner.captures.ModuleArrows.TryGetValue(calleeExpression.symbol, out var arrow))
