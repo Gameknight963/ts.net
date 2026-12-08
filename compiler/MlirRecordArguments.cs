@@ -126,7 +126,8 @@ internal sealed partial class MlirPlainClasses
         {
             int symbol = function.symbol;
             var parameters = Nodes(function.children).Select(N).ToArray();
-            int expression = CouldBeRecord(function) && !captures.RegExpReturns.Contains(symbol) ? SoleReturn(function) : 0;
+            int expression = CouldBeRecord(function) && !captures.RegExpReturns.Contains(symbol) &&
+                !RecordResults.ContainsKey(symbol) ? SoleReturn(function) : 0;
             if (expression != 0)
             {
                 var result = new RecordBinding(result: symbol);

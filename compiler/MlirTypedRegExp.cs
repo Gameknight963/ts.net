@@ -71,6 +71,7 @@ internal sealed partial class MlirCapturePlan
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(EnclosingFunction);
         var closureCalls = PlainClasses.Calls.ToLookup(call => call.Value, call => call.Key);
         var rootCalls = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming).ToArray();
+        var directCallsByFunction = rootCalls.ToDictionary(group => group.Function.symbol, group => group.Calls);
         var returnedClosures = FindRegExpClosures(c, rootCalls, names, functionValues, declarations, module, incoming);
         var storedClosures = returnedClosures.Values.SelectMany(closure =>
             closure.StoredValues.Select(id => (Id: id, Method: closure.Function.symbol)))
@@ -89,6 +90,7 @@ internal sealed partial class MlirCapturePlan
         var recordWork = new Queue<int>();
         var recordValues = new Dictionary<int, MlirPlainClasses.Field[]>();
         var recordBindings = new Dictionary<int, MlirPlainClasses.Field[]>();
+        var recordResults = new Dictionary<int, MlirPlainClasses.Field[]>();
         var recordLiterals = new Dictionary<int, MlirPlainClasses.Field[]>();
         var recordInitializers = new Dictionary<int, MlirPlainClasses.LiteralInitializer[]>();
         var recordReads = new Dictionary<int, MlirPlainClasses.Field>();
@@ -252,7 +254,8 @@ internal sealed partial class MlirCapturePlan
                 foreach (int site in sites) regexFlow.Add((get_symbol(method, c).function, site));
         var missing = Reachable(arrayReads, regexFlow);
         if (needsPresent.Overlaps(missing)) return;
-        if (!recordAssignments.IsSubsetOf(recordWrites.Keys) || !requiredValues.IsSubsetOf(values) || selectedCallbacks.Any(group =>
+        if (functionResults.Overlaps(recordResults.Keys) ||
+            !recordAssignments.IsSubsetOf(recordWrites.Keys) || !requiredValues.IsSubsetOf(values) || selectedCallbacks.Any(group =>
             group.Targets.Any(target => !functionResults.Contains(target.symbol))) || requiredRecords.Any(record =>
             !recordValues.TryGetValue(record.Id, out var actual) ||
             !MlirPlainClasses.SameFieldLayout(record.Layout, actual)) || !PlanClosureLayouts(out var closures) || !PlanMatches()) return;
@@ -290,6 +293,7 @@ internal sealed partial class MlirCapturePlan
         RegExpExecs.UnionWith(execs);
         RegExpWrites.UnionWith(writes);
         foreach (var (id, layout) in recordLiterals) PlainClasses.RecordLiterals.Add(id, layout);
+        foreach (var (symbol, layout) in recordResults) PlainClasses.RecordResults.Add(symbol, layout);
         foreach (var (id, initializers) in recordInitializers) PlainClasses.RecordInitializers.Add(id, initializers);
         foreach (var (id, field) in recordReads) PlainClasses.Reads.Add(id, field);
         foreach (var (id, field) in recordWrites) PlainClasses.Writes.Add(id, field);
@@ -624,25 +628,47 @@ internal sealed partial class MlirCapturePlan
             return id;
         }
 
-        bool BindReturn(int id)
+        bool ReturnedValues(int owner, out int[] expressions)
         {
-            int owner = EnclosingFunction(id);
-            if (owner == 0) return false;
-            var function = N(owner);
-            if (!functionResults.Add(function.symbol)) return true;
-            if (PlainClasses.RecordResults.ContainsKey(function.symbol)) return false;
-            var body = N(function.left);
-            var last = body.kind == NodeKind.Block ? N(List(body.children).LastOrDefault()) : body;
-            if (last.kind != NodeKind.Return) return false;
+            expressions = [];
+            if (!ExitsFunction(N(owner).left)) return false;
 
+            var resultExpressions = new List<int>();
             foreach (int site in returns[owner])
             {
                 var statement = N(site);
                 if (statement.left == 0) return false;
                 for (int ancestor = Parent(site); ancestor != owner; ancestor = Parent(ancestor))
                     if (N(ancestor).kind == NodeKind.Try) return false;
-                requiredValues.Add(statement.left);
-                regexFlow.Add((statement.left, owner));
+                resultExpressions.Add(statement.left);
+            }
+            expressions = resultExpressions.ToArray();
+            return true;
+        }
+
+        bool ExitsFunction(int id)
+        {
+            var node = N(id);
+            return node.kind switch
+            {
+                NodeKind.Return or NodeKind.Throw => true,
+                NodeKind.Block => ExitsFunction(List(node.children).LastOrDefault()),
+                NodeKind.If => ExitsFunction(node.right) && ExitsFunction(node.third),
+                _ => false
+            };
+        }
+
+        bool BindReturn(int id)
+        {
+            int owner = EnclosingFunction(id);
+            if (owner == 0) return false;
+            var function = N(owner);
+            if (!functionResults.Add(function.symbol)) return true;
+            if (PlainClasses.RecordResults.ContainsKey(function.symbol) || !ReturnedValues(owner, out var expressions)) return false;
+            foreach (int expression in expressions)
+            {
+                requiredValues.Add(expression);
+                regexFlow.Add((expression, owner));
             }
             if (PlainClasses.ClosureMethods.ContainsKey(function.symbol))
             {
@@ -684,6 +710,24 @@ internal sealed partial class MlirCapturePlan
                 regexFlow.Add((owner, call));
                 pending.Enqueue(call);
             }
+        }
+
+        bool BindRecordReturn(int id, MlirPlainClasses.Field[] layout)
+        {
+            int owner = EnclosingFunction(id);
+            if (owner == 0) return false;
+            int symbol = N(owner).symbol;
+            if (recordResults.TryGetValue(symbol, out var existing))
+                return MlirPlainClasses.SameFieldLayout(existing, layout);
+            if (!directCallsByFunction.TryGetValue(symbol, out var sites) || declarations.Contains(symbol) ||
+                PlainClasses.RecordResults.ContainsKey(symbol) || !ReturnedValues(owner, out var expressions)) return false;
+            recordResults.Add(symbol, layout);
+            foreach (int expression in expressions)
+            {
+                requiredRecords.Add((expression, layout));
+                if (N(expression).kind == NodeKind.Object && !AddRecordLiteral(expression)) return false;
+            }
+            return sites.All(call => QueueRecord(call, layout));
         }
 
         bool AddRecordLiteral(int id)
@@ -819,6 +863,14 @@ internal sealed partial class MlirCapturePlan
                 N(Parent(parent)).kind == NodeKind.Object)
                 return AddRecordLiteral(Parent(parent));
             if (consumer.kind == NodeKind.Expression && consumer.left == id) return true;
+            if (consumer.kind == NodeKind.Return && consumer.left == id) return BindRecordReturn(parent, layout);
+            if (consumer.kind == NodeKind.Conditional && (consumer.right == id || consumer.third == id))
+            {
+                int other = consumer.right == id ? consumer.third : consumer.right;
+                requiredRecords.Add((other, layout));
+                if (N(other).kind == NodeKind.Object && !AddRecordLiteral(other)) return false;
+                return QueueRecord(parent, layout);
+            }
             if (consumer.right == id && OrdinaryRecordAssignment(consumer))
             {
                 recordAssignments.Add(parent);
