@@ -184,6 +184,39 @@ bool isArrayLength(Value bound, Value array) {
     return isIntrinsic(length, "__tsnet_uint8_array_length", 1) && length.getOperand(0) == array;
 }
 
+bool inBounds(func::CallOp read, DominanceInfo &dominance, const llvm::StringMap<Bound> &slots) {
+    Value array = read.getOperand(0);
+    auto length = byteLiteralLength(array);
+    if (auto *load = array.getDefiningOp(); load && load->getName().getStringRef() == "tsnet.static_read")
+        if (auto slot = load->getAttrOfType<StringAttr>("slot")) length = slots.lookup(slot.getValue());
+    Value index = read.getOperand(1);
+    if (auto literal = constant(index); length && literal && *literal < *length) return true;
+    if (auto bound = loopBound(index, read->getBlock(), dominance)) {
+        auto upper = length ? upperBound(bound) : Bound{};
+        return isArrayLength(bound, array) || (upper && *upper <= *length);
+    }
+    return false;
+}
+
+void emitIntegerRead(func::CallOp read, func::FuncOp direct) {
+    OpBuilder builder(read);
+    Location loc = read.getLoc();
+    // inBounds proved an exact, nonnegative index below the CLR array length.
+    Value index = builder.create<arith::FPToSIOp>(loc, builder.getI32Type(), read.getOperand(1));
+    Value byte = builder.create<func::CallOp>(loc, direct, ValueRange{read.getOperand(0), index}).getResult(0);
+    Value replacement = byte;
+    if (isa<tsnet::NumberType>(read.getResult(0).getType())) {
+        Value payload = builder.create<arith::SIToFPOp>(loc, builder.getF64Type(), byte);
+        Value present = builder.create<arith::ConstantIntOp>(loc, 1, 1);
+        OperationState pack(loc, tsnet::NumberPackOp::getOperationName());
+        pack.addOperands({payload, present});
+        pack.addTypes(read.getResult(0).getType());
+        replacement = builder.create(pack)->getResult(0);
+    }
+    read.getResult(0).replaceAllUsesWith(replacement);
+    read.erase();
+}
+
 struct ProveByteIndices final : PassWrapper<ProveByteIndices, OperationPass<ModuleOp>> {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ProveByteIndices)
     StringRef getArgument() const override { return "tsnet-prove-byte-indices"; }
@@ -203,26 +236,30 @@ struct ProveByteIndices final : PassWrapper<ProveByteIndices, OperationPass<Modu
         });
 
         DominanceInfo dominance;
+        auto bytes = tsnet::Uint8ArrayType::get(&getContext());
+        auto i32 = IntegerType::get(&getContext(), 32);
+        auto direct = module.lookupSymbol<func::FuncOp>("__tsnet_read_typed_byte_at");
+        bool canEmitDirect = direct && direct.isExternal() && direct.isPrivate() &&
+            direct.getFunctionType() == FunctionType::get(&getContext(), {bytes, i32}, {i32});
+        if (canEmitDirect) {
+            SmallVector<func::CallOp> reads;
+            module.walk([&](func::CallOp read) {
+                if (read.getNumOperands() != 2 || read.getNumResults() != 1 ||
+                    read.getOperand(0).getType() != bytes || !read.getOperand(1).getType().isF64()) return;
+                auto result = read.getResult(0).getType();
+                if ((isa<tsnet::NumberType>(result) && isIntrinsic(read, "__tsnet_uint8_read", 2) ||
+                     result == i32 && isIntrinsic(read, "__tsnet_uint8_read_int", 2)) &&
+                    inBounds(read, dominance, slots)) reads.push_back(read);
+            });
+            for (auto read : reads) emitIntegerRead(read, direct);
+        }
+
         llvm::SmallVector<tsnet::NumberDefinedOp> proven;
         module.walk([&](tsnet::NumberDefinedOp present) {
             auto read = present->getOperand(0).getDefiningOp<func::CallOp>();
-            if (!isIntrinsic(read, "__tsnet_uint8_read", 2) && !isIntrinsic(read, "__tsnet_uint8_read_index", 2)) return;
-            Value array = read.getOperand(0);
-            auto length = byteLiteralLength(array);
-            if (auto *load = array.getDefiningOp(); load && load->getName().getStringRef() == "tsnet.static_read")
-                if (auto slot = load->getAttrOfType<StringAttr>("slot")) length = slots.lookup(slot.getValue());
-            Value index = read.getOperand(1);
-            if (auto literal = constant(index); length && literal && *literal < *length) {
-                proven.push_back(present);
-                return;
-            }
-            // Both accepted bounds are exact integers no greater than
-            // int.MaxValue. Guarded f64 offsets stay exact in that range.
-            if (auto bound = loopBound(index, read->getBlock(), dominance)) {
-                auto upper = length ? upperBound(bound) : Bound{};
-                if (isArrayLength(bound, array) || (upper && *upper <= *length))
-                    proven.push_back(present);
-            }
+            if ((isIntrinsic(read, "__tsnet_uint8_read_index", 2) ||
+                 (!canEmitDirect && isIntrinsic(read, "__tsnet_uint8_read", 2))) &&
+                inBounds(read, dominance, slots)) proven.push_back(present);
         });
         for (auto present : proven) {
             OpBuilder builder(present);

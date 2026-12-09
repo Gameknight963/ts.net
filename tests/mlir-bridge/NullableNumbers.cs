@@ -28,6 +28,18 @@ static class NullableNumbers
                 %payload = "tsnet.number_payload"(%number) : (!tsnet.number) -> f64
                 return %payload : f64
               }
+              func.func @choose(%input: f64, %defined: i1, %fallback: f64) -> f64 {
+                %number = "tsnet.number_pack"(%input, %defined) : (f64, i1) -> !tsnet.number
+                %payload = "tsnet.number_payload"(%number) : (!tsnet.number) -> f64
+                %result = arith.select %defined, %payload, %fallback : f64
+                return %result : f64
+              }
+              func.func @independent(%input: f64, %defined: i1, %pick: i1, %fallback: f64) -> f64 {
+                %number = "tsnet.number_pack"(%input, %defined) : (f64, i1) -> !tsnet.number
+                %payload = "tsnet.number_payload"(%number) : (!tsnet.number) -> f64
+                %result = arith.select %pick, %payload, %fallback : f64
+                return %result : f64
+              }
               func.func @missing_payload(%input: f64) -> f64 {
                 %false = arith.constant false
                 %number = "tsnet.number_pack"(%input, %false) : (f64, i1) -> !tsnet.number
@@ -45,6 +57,10 @@ static class NullableNumbers
             throw new Exception("Expected only the repeated packing of the same number to disappear");
         if (session.Optimize(optimized, "builtin.module(tsnet-remove-scalar-repacks)") != optimized)
             throw new Exception("Removing repeated packing did not stabilize");
+        string chooseBody = optimized[optimized.IndexOf("@choose", StringComparison.Ordinal)..
+            optimized.IndexOf("@independent", StringComparison.Ordinal)];
+        if (chooseBody.Contains("tsnet.number_payload") || chooseBody.Contains("tsnet.number_pack"))
+            throw new Exception("Selection of a known-present payload did not fold");
         string missingBody = optimized[optimized.IndexOf("@missing_payload", StringComparison.Ordinal)..];
         if (missingBody.Contains("tsnet.number_payload") || missingBody.Contains("tsnet.number_pack"))
             throw new Exception("Known-missing payload did not fold to arithmetic zero");
@@ -59,6 +75,8 @@ static class NullableNumbers
                 var mixed = type.GetMethod("mixed")!.CreateDelegate<Func<double?, double?, double?>>();
                 var pack = type.GetMethod("pack")!.CreateDelegate<Func<double, bool, double?>>();
                 var projection = type.GetMethod("projection")!.CreateDelegate<Func<double, bool, double>>();
+                var choose = type.GetMethod("choose")!.CreateDelegate<Func<double, bool, double, double>>();
+                var independent = type.GetMethod("independent")!.CreateDelegate<Func<double, bool, bool, double, double>>();
                 var missingPayload = type.GetMethod("missing_payload")!.CreateDelegate<Func<double, double>>();
                 if (roundtrip(null).HasValue) throw new Exception("Missing number became defined");
                 if (mixed(3, 7) != 3 || mixed(3, null).HasValue || mixed(null, 7) != 0)
@@ -68,6 +86,9 @@ static class NullableNumbers
                     if (BitConverter.DoubleToInt64Bits(roundtrip(value)!.Value) != BitConverter.DoubleToInt64Bits(value) ||
                         BitConverter.DoubleToInt64Bits(pack(value, true)!.Value) != BitConverter.DoubleToInt64Bits(value) ||
                         pack(value, false).HasValue ||
+                        BitConverter.DoubleToInt64Bits(choose(value, true, -7)) != BitConverter.DoubleToInt64Bits(value) ||
+                        choose(value, false, -7) != -7 || independent(value, false, true, -7) != 0 ||
+                        independent(value, true, false, -7) != -7 ||
                         BitConverter.DoubleToInt64Bits(projection(value, true)) != BitConverter.DoubleToInt64Bits(value) ||
                         BitConverter.DoubleToInt64Bits(projection(value, false)) != 0 ||
                         BitConverter.DoubleToInt64Bits(missingPayload(value)) != 0)

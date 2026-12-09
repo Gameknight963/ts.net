@@ -40,6 +40,25 @@ function countByteWindow(input: Uint8Array): number {
 console.log(countByteWindow(new Uint8Array([255, 255, 0, 255])));
 console.log(countByteWindow(new Uint8Array([255, 255, 0, 1, 255, 255])));
 
+function hashByteWindow(input: Uint8Array): number {
+    const alias: Uint8Array = input;
+    let hash: number = 0;
+    for (let i: number = 0; i + 2 < input.length; ++i) {
+        const before: number = input[i];
+        alias[i] = 255;
+        hash ^= before ^ (input[i] << 1) ^ (input[i + 1] << 4) ^ (input[i + 2] << 8);
+    }
+    return hash;
+}
+console.log(hashByteWindow(new Uint8Array([0, 1, 2, 3])), hashByteWindow(new Uint8Array([255, 1, 128])));
+
+function hashPastGuard(input: Uint8Array): number {
+    let hash: number = 0;
+    for (let i: number = 0; i + 1 < input.length; ++i) hash ^= input[i + 2];
+    return hash;
+}
+console.log(hashPastGuard(new Uint8Array([8, 16, 32])));
+
 function countFromIntMax(input: Uint8Array): number {
     const counts = new Uint32Array(256);
     for (let i: number = 2147483647; i < input.length; ++i) ++counts[input[i]];

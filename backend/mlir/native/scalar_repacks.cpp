@@ -1,4 +1,5 @@
 #include "tsnet_dialect.h"
+#include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/SymbolTable.h"
@@ -18,15 +19,25 @@ Value unpackedSource(Operation *pack) {
 struct RemoveScalarRepacks final : PassWrapper<RemoveScalarRepacks, OperationPass<ModuleOp>> {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(RemoveScalarRepacks)
     StringRef getArgument() const override { return "tsnet-remove-scalar-repacks"; }
-    StringRef getDescription() const override { return "Reuse optional scalar values that are packed again unchanged"; }
+    StringRef getDescription() const override { return "Simplify optional scalar packing and projection"; }
 
     void runOnOperation() override {
-        // Only remove packs here. Leave CFG simplification and dead projections
-        // to the following canonicalizer.
+        // Leave CFG simplification and dead projections to the canonicalizer.
         bool changed;
         do {
             changed = false;
             getOperation().walk([&](Operation *op) {
+                if (auto select = dyn_cast<arith::SelectOp>(op)) {
+                    auto payload = select.getTrueValue().getDefiningOp<tsnet::NumberPayloadOp>();
+                    auto pack = payload ? payload->getOperand(0).getDefiningOp<tsnet::NumberPackOp>()
+                                        : tsnet::NumberPackOp{};
+                    // The true arm only observes a number packed as present.
+                    if (pack && pack->getOperand(1) == select.getCondition()) {
+                        select.getTrueValueMutable().set(pack->getOperand(0));
+                        changed = true;
+                    }
+                    return;
+                }
                 Value source;
                 if (isa<tsnet::NumberPackOp>(op))
                     source = unpackedSource<tsnet::NumberPayloadOp, tsnet::NumberDefinedOp>(op);

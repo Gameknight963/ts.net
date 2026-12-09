@@ -335,6 +335,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         module.AppendLine("  func.func private @__tsnet_byte_window_position(memref<?xi8>, f64, i1, i32, i32) -> i32");
         module.AppendLine("  func.func private @__tsnet_read_byte_at(memref<?xi8>, i32) -> i32");
+        module.AppendLine("  func.func private @__tsnet_read_typed_byte_at(!tsnet.uint8_array, i32) -> i32");
         module.AppendLine("  func.func private @__tsnet_probe_int32_write_buffer(!tsnet.value, i32) -> memref<?xi8>");
         module.AppendLine("  func.func private @__tsnet_write_int32_buffer(memref<?xi8>, i32, f64)");
         module.AppendLine("  func.func private @__tsnet_probe_packed_number_write(!tsnet.value, i32) -> memref<?xf64>");
@@ -746,6 +747,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_read_byte_number"] = new("Tsnet.Runtime", "", "Js", "MlirReadByteNumber"),
             ["__tsnet_byte_window_position"] = new("Tsnet.Runtime", "", "Js", "MlirByteWindowPosition"),
             ["__tsnet_read_byte_at"] = new("Tsnet.Runtime", "", "Js", "MlirReadByteAt"),
+            ["__tsnet_read_typed_byte_at"] = new("Tsnet.Runtime", "", "Js", "MlirReadByteAt"),
             ["__tsnet_probe_int32_write_buffer"] = new("Tsnet.Runtime", "", "Js", "MlirProbeInt32WriteBuffer"),
             ["__tsnet_write_int32_buffer"] = new("Tsnet.Runtime", "", "Js", "MlirWriteInt32Buffer"),
             ["__tsnet_probe_packed_number_write"] = new("Tsnet.Runtime", "", "Js", "MlirProbePackedNumberWrite"),
