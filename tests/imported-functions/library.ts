@@ -1,5 +1,9 @@
 console.log("library initialized");
 
+const unusedCache: Record<string, string> = {};
+const unusedQueue: unknown[] = [];
+export const unusedCodes = { aborted: 1, nested: { timedOut: 2 } } as const;
+
 function twice(value: number): number {
     return value * 2;
 }
@@ -11,6 +15,8 @@ export function calculate(value: number): number {
 }
 
 export const makeCounter = (): (() => number) => {
+    unusedCache["counter"] = "created";
+    unusedQueue.push(unusedCache);
     let count: number = 0;
     return (): number => ++count;
 };

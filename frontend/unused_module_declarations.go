@@ -155,7 +155,7 @@ func (b *irBuilder) removableModuleDeclaration(statement *ast.Node) *ast.Node {
 		declaration := list.AsVariableDeclarationList().Declarations.Nodes[0]
 		if declaration.Name().Kind == ast.KindIdentifier {
 			value := declaration.Initializer()
-			if functionExpression(value) {
+			if functionExpression(value) || b.moduleLiteralHasNoEffects(value) {
 				return declaration
 			}
 		}
@@ -165,6 +165,40 @@ func (b *irBuilder) removableModuleDeclaration(statement *ast.Node) *ast.Node {
 
 func functionExpression(node *ast.Node) bool {
 	return node != nil && (node.Kind == ast.KindArrowFunction || node.Kind == ast.KindFunctionExpression)
+}
+
+func (b *irBuilder) moduleLiteralHasNoEffects(node *ast.Node) bool {
+	if node == nil {
+		return false
+	}
+	switch node.Kind {
+	case ast.KindNumericLiteral, ast.KindStringLiteral, ast.KindTrueKeyword, ast.KindFalseKeyword, ast.KindNullKeyword:
+		return true
+	case ast.KindParenthesizedExpression:
+		return b.moduleLiteralHasNoEffects(node.Expression())
+	case ast.KindAsExpression, ast.KindTypeAssertionExpression:
+		return ast.IsConstAssertion(node) && b.moduleLiteralHasNoEffects(node.Expression())
+	case ast.KindArrayLiteralExpression:
+		for _, element := range node.AsArrayLiteralExpression().Elements.Nodes {
+			if element.Kind != ast.KindOmittedExpression && !b.moduleLiteralHasNoEffects(element) {
+				return false
+			}
+		}
+		return true
+	case ast.KindObjectLiteralExpression:
+		for _, property := range node.AsObjectLiteralExpression().Properties.Nodes {
+			if property.Kind != ast.KindPropertyAssignment || ast.IsComputedPropertyName(property.Name()) {
+				return false
+			}
+			name, known := b.literalPropertyName(property.Name())
+			if !known || name == "__proto__" || !b.moduleLiteralHasNoEffects(property.Initializer()) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
 }
 
 func (b *irBuilder) classDefinitionHasNoEffects(class *ast.Node) bool {
