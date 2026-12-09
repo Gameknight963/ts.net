@@ -882,18 +882,9 @@ internal sealed partial class MlirPlainClasses
         foreach (var (root, recordPatterns) in patterns)
         {
             if (!layouts.ContainsKey(root)) continue;
-            foreach (var (pattern, fields) in recordPatterns)
-            {
-                RecordPatterns.Add(pattern, fields);
-                foreach (var field in fields)
-                {
-                    if (RecordArrayField(field.Field)) captures.TypedArrayBindings.Add(field.Symbol, field.Field.Storage);
-                    if (!field.Module) continue;
-                    captures.StaticBindings.Add(field.Symbol, field.Field.Storage);
-                    captures.Captured.Remove(field.Symbol);
-                }
-            }
+            foreach (var (pattern, fields) in recordPatterns) PublishRecordPattern(pattern, fields, captures);
         }
+        SelectTupleResults(c, captures, directCalls, RecordReturns, names, declarations, incoming);
     }
 
     static bool InheritedObjectProperty(int name, Compiler c) =>

@@ -584,3 +584,23 @@ function scanWithExit(source: Uint8Array, stop: boolean, outer: boolean): { byte
 }
 const exitSource = new Uint8Array([7]);
 console.log(scanWithExit(exitSource, false, false).index, scanWithExit(exitSource, true, false).index, scanWithExit(exitSource, false, true).index);
+
+let tupleReads = 0;
+function markTupleRead(value: number): number {
+    tupleReads = tupleReads * 10 + value;
+    return value;
+}
+
+function readTupleHeader(bytes: Uint8Array, extended: boolean): readonly [number, string, boolean, number] {
+    if (extended) return [markTupleRead(2), "extended", true, markTupleRead(3)] as const;
+    return [bytes[0], "short", false, markTupleRead(4)] as const;
+}
+
+function readHeaderName(bytes: Uint8Array): number {
+    const [method, name] = readTupleHeader(bytes, true);
+    return method + name.length;
+}
+
+const tupleInput = new Uint8Array([5]);
+const [tupleMethod, , tupleExtended, tupleNext] = readTupleHeader(tupleInput, false);
+console.log(tupleMethod, tupleExtended, tupleNext, readHeaderName(tupleInput), tupleReads);

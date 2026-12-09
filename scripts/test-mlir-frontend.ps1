@@ -791,6 +791,12 @@ try {
                 throw 'Expected initialized module const calls to use direct CLR methods'
             }
         }
+        if($fixture -eq 'mlir-typed-record-arguments'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.call @readTupleHeader_f\d+\([^\r\n]+ -> !tsnet.clr_record<'){
+                throw 'Expected tuple destructuring to use a direct call with a typed result'
+            }
+        }
         if($fixture -eq 'mlir-typed-regexp-record-results'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             foreach($function in 'select','make','forward'){

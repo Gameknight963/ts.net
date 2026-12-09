@@ -2777,8 +2777,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             };
             return Instruction($"arith.cmpf {predicate}, {left.Name}, {right.Name} : f64", "i1");
         }
-        Value ExpressionCore(int id)
+        Value ExpressionCore(int id, bool discardResult = false)
         {
+            if (owner.captures.PlainClasses.TupleLiterals.TryGetValue(id, out var tuple))
+                return ConstructLiteralRecord(id, N(id), tuple);
             if (owner.captures.MissingOwnedArrayLiterals.TryGetValue(id, out string missingArray))
                 return MissingOwnedArray(missingArray, explicitNull: N(id).kind == NodeKind.Null);
             if (owner.captures.OptionalOwnedArrayProjections.TryGetValue(id, out string projectedArray))
