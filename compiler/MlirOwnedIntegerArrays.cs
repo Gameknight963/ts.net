@@ -16,6 +16,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> OptionalOwnedArrayParameters = [];
     internal readonly HashSet<int> NullableOwnedArrayLocals = [];
     internal readonly Dictionary<int, string> MissingOwnedArrayLiterals = [];
+    internal readonly Dictionary<int, string> GuardedOwnedArrayReads = [];
     internal readonly HashSet<int> OwnedArrayFallbacks = [];
     internal readonly Dictionary<int, string> OwnedArrayRecordFields = [];
     internal readonly HashSet<int> OwnedArrayAssertions = [];
@@ -142,6 +143,7 @@ internal sealed partial class MlirCapturePlan
         var optional = new Dictionary<int, string>();
         var nullableLocals = new HashSet<int>();
         var missingLiterals = new Dictionary<int, string>();
+        var guardedReads = new Dictionary<int, string>();
         var fallbacks = new HashSet<int>();
         var recordFields = new Dictionary<int, string>();
         var decodeInputs = new HashSet<int>();
@@ -312,6 +314,7 @@ internal sealed partial class MlirCapturePlan
         OptionalOwnedArrayParameters.UnionWith(optional.Keys);
         NullableOwnedArrayLocals.UnionWith(nullableLocals);
         foreach (var (id, storage) in missingLiterals) MissingOwnedArrayLiterals.Add(id, storage);
+        foreach (var (id, storage) in guardedReads) GuardedOwnedArrayReads.Add(id, storage);
         OwnedArrayFallbacks.UnionWith(fallbacks);
         foreach (var (id, storage) in recordFields) OwnedArrayRecordFields.Add(id, storage);
         OwnedArrayAssertions.UnionWith(assertions);
@@ -587,7 +590,29 @@ internal sealed partial class MlirCapturePlan
                 if (use.right != reference || !PlainAssignment(use, c) || !PlainProperty(use.left) ||
                     !DiscardedAssignment(parent)) reads.Add(reference);
             }
-            return ReadsHaveValue(declaration, false, reads, writes, c, incoming, presenceOnTrue: Presence, clears: clears);
+            return ReadsHaveValue(declaration, false, reads, writes, c, incoming, presenceOnTrue: Presence, clears: clears,
+                guardRead: GuardRead);
+
+            bool GuardRead(int reference)
+            {
+                int receiver = reference;
+                int parent = Parents.at(receiver);
+                while (incoming[parent] == 1 && N(parent) is { kind: NodeKind.Assert } assertion &&
+                       assertion.left == receiver && is_text(get_token(assertion.token, c).text, "non-null assertion", c))
+                {
+                    receiver = parent;
+                    parent = Parents.at(receiver);
+                }
+                var index = N(parent);
+                if (incoming[parent] != 1 || index is not
+                    { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                    index.left != receiver || !MlirPlainClasses.ReadOnlyUse(parent, c, Parents, stopAtOuterProperty: true)) return false;
+                var key = N(index.right);
+                if (key.kind != NodeKind.Undefined &&
+                    (key.type == 0 || get_type(key.type, c).kind != TypeKind.Number)) return false;
+                guardedReads.TryAdd(receiver, storage);
+                return true;
+            }
 
             bool? Presence(int id)
             {
@@ -728,7 +753,10 @@ internal sealed partial class MlirFrontend
         {
             string family = IntegerArrayFamily(type);
             module.AppendLine($"  func.func private @__tsnet_missing_{family}_array() -> {type}");
+            module.AppendLine($"  func.func private @__tsnet_null_{family}_array() -> {type}");
             module.AppendLine($"  func.func private @__tsnet_{family}_array_present({type}) -> i1");
+            if (captures.GuardedOwnedArrayReads.ContainsValue(type))
+                module.AppendLine($"  func.func private @__tsnet_require_{family}_array_index({type}, !tsnet.number) -> {type}");
         }
         if (captures.OwnedByteCopies.Count != 0)
             module.AppendLine("  func.func private @__tsnet_copy_byte_window(!tsnet.uint8_array, !tsnet.number, !tsnet.number) -> !tsnet.uint8_array");
@@ -781,7 +809,9 @@ internal sealed partial class MlirFrontend
         void BindPresence(string family, string runtimeName)
         {
             bindings.Add($"__tsnet_missing_{family}_array", new("Tsnet.Runtime", "", "Js", $"MlirMissing{runtimeName}Array"));
+            bindings.Add($"__tsnet_null_{family}_array", new("Tsnet.Runtime", "", "Js", $"MlirNull{runtimeName}Array"));
             bindings.Add($"__tsnet_{family}_array_present", new("Tsnet.Runtime", "", "Js", $"Mlir{runtimeName}ArrayPresent"));
+            bindings.Add($"__tsnet_require_{family}_array_index", new("Tsnet.Runtime", "", "Js", $"MlirRequire{runtimeName}ArrayIndex"));
         }
     }
 
@@ -797,7 +827,8 @@ internal sealed partial class MlirFrontend
 
         Value MissingOwnedArrayArgument(Node parameter) => MissingOwnedArray(owner.StorageType(parameter));
 
-        Value MissingOwnedArray(string storage) => Call($"__tsnet_missing_{IntegerArrayFamily(storage)}_array", storage);
+        Value MissingOwnedArray(string storage, bool explicitNull = false) =>
+            Call($"__tsnet_{(explicitNull ? "null" : "missing")}_{IntegerArrayFamily(storage)}_array", storage);
 
         Value ConstructOwnedIntegerArray(Node node, string storage)
         {

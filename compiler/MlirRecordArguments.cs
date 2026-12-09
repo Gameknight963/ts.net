@@ -491,8 +491,13 @@ internal sealed partial class MlirPlainClasses
                 Writes.Add(id, layout.First(field => field.Name == N(N(id).left).name));
             foreach (var (literal, sourceFields) in binding.Literals)
             {
-                var sourceOrder = sourceFields.Any(field => field.Storage == missingArrayField)
-                    ? sourceFields.Where(field => field.Storage != missingArrayField).ToArray() : sourceFields;
+                var sourceOrder = sourceFields.Any(field => field.Storage == missingArrayField) ? sourceFields.Select(field =>
+                {
+                    if (field.Storage != missingArrayField) return field;
+                    string storage = layout.First(item => item.Name == field.Name).Storage;
+                    captures.MissingOwnedArrayLiterals.TryAdd(field.Initializer, storage);
+                    return field with { Storage = storage };
+                }).ToArray() : sourceFields;
                 if (sourceOrder.Length == layout.Length) RecordLiterals.Add(literal, sourceOrder);
                 else
                 {

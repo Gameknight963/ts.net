@@ -25,9 +25,31 @@ public static partial class Js
     public static byte[] MlirMissingUint8Array() => null;
     public static ushort[] MlirMissingUint16Array() => null;
     public static int[] MlirMissingInt32Array() => null;
-    public static bool MlirUint8ArrayPresent(byte[] values) => values is not null;
-    public static bool MlirUint16ArrayPresent(ushort[] values) => values is not null;
-    public static bool MlirInt32ArrayPresent(int[] values) => values is not null;
+
+    static class NullArray<T>
+    {
+        // An actual empty array is truthy. Only this private instance is null.
+        internal static readonly T[] Value = new T[0];
+    }
+
+    public static byte[] MlirNullUint8Array() => NullArray<byte>.Value;
+    public static ushort[] MlirNullUint16Array() => NullArray<ushort>.Value;
+    public static int[] MlirNullInt32Array() => NullArray<int>.Value;
+    public static bool MlirUint8ArrayPresent(byte[] values) => OwnedArrayPresent(values);
+    public static bool MlirUint16ArrayPresent(ushort[] values) => OwnedArrayPresent(values);
+    public static bool MlirInt32ArrayPresent(int[] values) => OwnedArrayPresent(values);
+
+    static bool OwnedArrayPresent<T>(T[] values) => values != null && !ReferenceEquals(values, NullArray<T>.Value);
+
+    public static byte[] MlirRequireUint8ArrayIndex(byte[] values, double? index) => RequireOwnedArrayIndex(values, index);
+    public static ushort[] MlirRequireUint16ArrayIndex(ushort[] values, double? index) => RequireOwnedArrayIndex(values, index);
+    public static int[] MlirRequireInt32ArrayIndex(int[] values, double? index) => RequireOwnedArrayIndex(values, index);
+
+    static T[] RequireOwnedArrayIndex<T>(T[] values, double? index)
+    {
+        if (!OwnedArrayPresent(values)) throw NullishIndexError(values != null, index);
+        return values;
+    }
 
     public static byte[] MlirCopyByteWindow(byte[] values, double? start, double? end)
     {

@@ -262,3 +262,27 @@ function readPrototypeScalars(index: number): number {
 }
 readPrototypeScalars(2);
 readPrototypeScalars(1);
+
+let tableIndexCalls = 0;
+function tableIndex(index: number): number {
+    ++tableIndexCalls;
+    return index;
+}
+
+function readNullableTable(state: TableState, index: number, reset: boolean): number {
+    let table = state.table;
+    if (index === 2) table = new Uint16Array([13]);
+    if (reset) table = null;
+    state.table = table;
+    return table![tableIndex(index)];
+}
+
+console.log(readNullableTable({ table: new Uint16Array([8]) }, 0, false));
+console.log(readNullableTable({ table: new Uint16Array(0) }, 0, false));
+try { console.log(readNullableTable({}, -0, false)); }
+catch { console.log("missing table"); }
+try { console.log(readNullableTable({ table: null }, -0, false)); }
+catch { console.log("null table"); }
+try { console.log(readNullableTable({ table: new Uint16Array([8]) }, 0, true)); }
+catch { console.log("cleared table"); }
+console.log(tableIndexCalls);

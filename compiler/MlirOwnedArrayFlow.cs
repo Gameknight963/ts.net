@@ -9,7 +9,8 @@ internal sealed partial class MlirCapturePlan
         is_text(get_token(node.token, c).text, "=", c);
 
     internal bool ReadsHaveValue(int declaration, bool initializer, HashSet<int> reads, HashSet<int> writes, Compiler c, int[] incoming,
-        int parameterBody = 0, Func<int, bool?> presenceOnTrue = null, HashSet<int> clears = null)
+        int parameterBody = 0, Func<int, bool?> presenceOnTrue = null, HashSet<int> clears = null,
+        Func<int, bool> guardRead = null)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         int block = parameterBody == 0 ? Parents.at(declaration) : parameterBody;
@@ -153,7 +154,8 @@ internal sealed partial class MlirCapturePlan
             while (pending.TryPop(out int current))
             {
                 if (current == 0) continue;
-                if (reads.Contains(current) || !declared && writes.Contains(current)) return false;
+                if (reads.Contains(current) && (!declared || guardRead?.Invoke(current) != true) ||
+                    !declared && writes.Contains(current)) return false;
                 var node = N(current);
                 if (node.kind is NodeKind.Function or NodeKind.FunctionValue or NodeKind.Break or NodeKind.Continue) continue;
                 if (presenceOnTrue != null && node is { left: not 0, right: not 0, fourth: 0, children: 0 })

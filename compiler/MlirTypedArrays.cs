@@ -244,6 +244,8 @@ internal sealed partial class MlirFrontend
                 key = Convert(key, "f64", node);
                 if (CanBeMissingStringRow(array, node.left))
                     array = Call("__tsnet_require_string_array_index", StringArrayStorage, array, Pack(key));
+                if (owner.captures.GuardedOwnedArrayReads.ContainsKey(node.left))
+                    array = Call($"__tsnet_require_{IntegerArrayFamily(array.Type)}_array_index", array.Type, array, Pack(key));
                 return new(array, key, true);
             }
             if (node.kind == NodeKind.Property && node.right == 0 && node.fourth == 0 && owner.Text(node.name) == "length")

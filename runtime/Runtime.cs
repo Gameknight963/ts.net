@@ -351,13 +351,19 @@ public static partial class Js
             ? value : ArrayIndexGetNumberKeyCore(receiver, index);
     static object IndexGetNumberKeyCore(object receiver, double? index)
     {
-        if (IsNullish(receiver)) throw new InvalidOperationException("Cannot read property of null or undefined");
+        if (IsNullish(receiver)) throw NullishIndexError(receiver == null, index);
         if (receiver is TypedArrayValue typed && index.HasValue) return typed.ReadIndex(index.Value);
         string text = index.HasValue ? NumberKeyString(index.Value) : "undefined";
         if (receiver is JsArray array) return array.Get(text);
         if (receiver is string value && JsArray.Index(text, out uint position) && position < value.Length)
             return Iteration.CodeUnit(value[(int)position]);
         return Get(receiver, text);
+    }
+    static Exception NullishIndexError(bool isNull, double? index)
+    {
+        string receiver = isNull ? "null" : "undefined";
+        string key = index.HasValue ? NumberKeyString(index.Value) : "undefined";
+        return MakeThrown(new JsCaughtError("TypeError", $"Cannot read properties of {receiver} (reading '{key}')"));
     }
     public static double? IndexGetNumberValue(object receiver, object key)
     {
