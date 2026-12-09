@@ -1726,7 +1726,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value Condition(int id)
         {
             var node = N(id);
-            if (owner.captures.GuardedRecordArrayTests.Contains(id)) return OwnedArrayPresent(Expression(id));
+            if (owner.captures.GuardedRecordArrayTests.Contains(id) || owner.captures.PlainClasses.RecordArrayTruthReads.Contains(id))
+                return OwnedArrayPresent(Expression(id));
             if (node.kind != NodeKind.Binary || owner.Op(node) is not ("&&" or "||") ||
                 owner.StorageType(N(node.left)) == "i1" && owner.StorageType(N(node.right)) == "i1")
                 return Truthy(Expression(id), node);

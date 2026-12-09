@@ -373,3 +373,21 @@ reportWindowOptions({ finished: 1 });
 reportWindowOptions({ limit: undefined, finished: 1, enabled: undefined });
 reportWindowOptions({ limit: 0, enabled: false, finished: 1 });
 reportWindowOptions({ limit: 0 / 0, enabled: true, finished: 1 });
+
+function testTableTruth(state: TableState, clear: boolean): number {
+    const before = !state.table;
+    let table = state.table;
+    if (!table) table = new Uint16Array([5]);
+    const length = table.length;
+    if (clear) table = null;
+    state.table = table;
+    let result = before ? 100 : 0;
+    for (; state.table;) {
+        result += 1;
+        break;
+    }
+    return result + length;
+}
+console.log(testTableTruth({}, false));
+console.log(testTableTruth({ table: null }, true));
+console.log(testTableTruth({ table: new Uint16Array(0) }, false));

@@ -8,6 +8,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field[]> MissingRecords = [];
     internal readonly HashSet<int> RecordComparisons = [];
     internal readonly HashSet<int> OptionalRecordParameters = [];
+    internal readonly HashSet<int> RecordArrayTruthReads = [];
 
     internal static int RecordReadName(Node node, Compiler c)
     {
@@ -387,6 +388,14 @@ internal sealed partial class MlirPlainClasses
                  value.kind != NodeKind.Assert && OptionalScalarStorage(value) == field.Storage);
         }
 
+        bool IsArrayTruthRead(int id)
+        {
+            var consumer = N(captures.Parents.at(id));
+            if (consumer.kind == NodeKind.For) return consumer.right == id;
+            return consumer.left == id && (consumer.kind is NodeKind.If or NodeKind.While or NodeKind.Do or NodeKind.Conditional ||
+                consumer.kind == NodeKind.Unary && is_text(get_token(consumer.token, c).text, "!", c));
+        }
+
         string OptionalScalarStorage(Node value) => value.type == 0 ? null : get_type(value.type, c).kind switch
         {
             TypeKind.Number => "!tsnet.number",
@@ -412,6 +421,7 @@ internal sealed partial class MlirPlainClasses
         var valid = new Dictionary<RecordBinding, RecordBinding>();
         var layouts = new Dictionary<RecordBinding, Field[]>();
         var patterns = new Dictionary<RecordBinding, Dictionary<int, RecordPatternField[]>>();
+        var arrayTruthReads = new HashSet<int>();
         foreach (var root in bindings.Values.Concat(results.Values).Concat(listOrigins))
         {
             if (!visited.Add(root)) continue;
@@ -479,7 +489,7 @@ internal sealed partial class MlirPlainClasses
                     (!fields.TryGetValue(field.Name, out var expected) || field.Storage != expected.Storage))))
                 continue;
             if (reads.Any(id => !fields.ContainsKey(RecordReadName(N(id), c)) || Reads.ContainsKey(id) ||
-                arrayFields.ContainsKey(RecordReadName(N(id), c)) && !captures.OwnedArrayRecordFields.ContainsKey(id)))
+                arrayFields.ContainsKey(RecordReadName(N(id), c)) && !captures.OwnedArrayRecordFields.ContainsKey(id) && !IsArrayTruthRead(id)))
                 continue;
             if (assignments.Length != 0 &&
                 (component.Any(binding => binding.List != null || binding.Missing.Count != 0) ||
@@ -503,6 +513,8 @@ internal sealed partial class MlirPlainClasses
             }
 
             layouts.Add(root, layout);
+            foreach (int id in reads)
+                if (arrayFields.ContainsKey(RecordReadName(N(id), c)) && IsArrayTruthRead(id)) arrayTruthReads.Add(id);
             foreach (var binding in component) valid.Add(binding, root);
         }
 
@@ -538,7 +550,11 @@ internal sealed partial class MlirPlainClasses
             }
             else LocalInstances.Add(binding.Lexical.Storage.symbol, layout);
             if (binding.Optional != null) OptionalRecordParameters.Add(binding.Lexical.Source.symbol);
-            foreach (int read in binding.Reads) Reads.Add(read, layout.First(field => field.Name == RecordReadName(N(read), c)));
+            foreach (int read in binding.Reads)
+            {
+                Reads.Add(read, layout.First(field => field.Name == RecordReadName(N(read), c)));
+                if (arrayTruthReads.Contains(read)) RecordArrayTruthReads.Add(read);
+            }
             foreach (int id in binding.Assignments)
                 Writes.Add(id, layout.First(field => field.Name == N(N(id).left).name));
             foreach (var (literal, sourceFields) in binding.Literals)
