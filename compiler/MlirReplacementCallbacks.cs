@@ -5,6 +5,8 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal readonly Dictionary<int, Node> ReplacementCallbacks = [];
+    internal readonly Dictionary<int, string> RegexCallbackScalars = [];
+    internal readonly HashSet<int> RegexCallbackParameters = [];
 
     void PlanReplacementCallbacks(Compiler c)
     {
@@ -40,16 +42,106 @@ internal sealed partial class MlirCapturePlan
                 Text(member.name, "replace") && StringType(N(member.left));
         }
 
-        bool IsStringCallback(int arrow, out Node function)
+        bool IsStringCallback(int arrow, out Node function, out int arity)
         {
             int functionId = N(arrow).left;
             function = N(functionId);
-            var parameter = N(function.children);
-            return Parent(functionId) == arrow && incoming[functionId] == 1 &&
-                function is { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0, internal_continuation: false } &&
-                StringType(function) && parameter is { kind: NodeKind.Variable, next: 0, constant: false } &&
-                OrdinaryForwardingParameter(parameter) && StringType(parameter) &&
-                !PlainClasses.ClosureMethods.ContainsKey(function.symbol);
+            arity = 0;
+            if (Parent(functionId) != arrow || incoming[functionId] != 1 ||
+                function is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0, internal_continuation: false } ||
+                !StringType(function) || PlainClasses.ClosureMethods.ContainsKey(function.symbol)) return false;
+            for (int id = function.children; id != 0; id = N(id).next)
+            {
+                var parameter = N(id);
+                if (arity == 3 || parameter.constant || !OrdinaryForwardingParameter(parameter) ||
+                    parameter.type == 0) return false;
+                var kind = get_type(parameter.type, c).kind;
+                var expected = arity == 1 ? TypeKind.Number : TypeKind.String;
+                if (kind != expected && !(arity != 0 && kind is TypeKind.Any or TypeKind.Unknown)) return false;
+                if (arity != 0 && !SafeScalarUses(parameter.symbol, number: arity == 1)) return false;
+                arity++;
+            }
+            return arity != 0;
+        }
+
+        int ConstInitializer(Node reference)
+        {
+            if (reference.kind != NodeKind.Name || declarations[reference.symbol].Count() != 1) return 0;
+            var binding = declarations[reference.symbol].Single().Value;
+            return !binding.IsVar && !binding.IsParameter && binding.Source is
+                { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } ? binding.Source.left : 0;
+        }
+
+        bool CaptureFreePattern(int id)
+        {
+            // Resolve only immutable references to the exact literal, not
+            // arbitrary expressions with the same record layout.
+            var visited = new HashSet<int>();
+            while (id != 0 && visited.Add(id))
+            {
+                var node = N(id);
+                if (RegExpConstructions.Contains(id))
+                {
+                    var pattern = N(node.children);
+                    if (pattern.kind != NodeKind.String) return false;
+                    int text = get_token(pattern.token, c).text;
+                    for (int i = 0; i < text_size(text, c); i++)
+                        if (text_byte(text, i, c) == '(') return false;
+                    return true;
+                }
+                if (PlainClasses.Reads.TryGetValue(id, out var field) && field.Storage == RegExpStorage)
+                {
+                    int literal = ConstInitializer(N(node.left));
+                    if (!PlainClasses.RecordLiterals.TryGetValue(literal, out var fields) ||
+                        PlainClasses.RecordInitializers.TryGetValue(literal, out var steps) &&
+                            steps.Any(step => step.SpreadSource != 0)) return false;
+                    var matching = fields.Where(candidate => candidate.Name == field.Name).ToArray();
+                    if (matching.Length != 1) return false;
+                    id = matching[0].Initializer;
+                }
+                else id = ConstInitializer(node);
+            }
+            return false;
+        }
+
+        bool SupportsReplacementAt(int use, int arity) =>
+            IsReplacementOperand(use) && (arity == 1 || CaptureFreePattern(N(Parent(use)).children));
+
+        void RecordScalars(Node callback, int arity)
+        {
+            for (int id = callback.children; id != 0; id = N(id).next)
+                RegexCallbackParameters.Add(N(id).symbol);
+            if (arity == 1) return;
+            var offset = N(N(callback.children).next);
+            RegexCallbackScalars.Add(offset.symbol, "f64");
+            if (arity == 3) RegexCallbackScalars.Add(N(offset.next).symbol, "!tsnet.string");
+
+            int function = get_symbol(callback.symbol, c).function;
+            foreach (var (declaration, binding) in Declarations)
+            {
+                var local = binding.Source;
+                if (binding.IsVar || binding.IsParameter || Captured.Contains(local.symbol) ||
+                    declarations[local.symbol].Count() != 1 || Owner(declaration) != function ||
+                    local is not { kind: NodeKind.Variable, type: not 0, left: not 0, right: 0, third: 0, fourth: 0 } ||
+                    get_type(local.type, c).kind is not (TypeKind.Any or TypeKind.Unknown) ||
+                    N(local.left) is not { kind: NodeKind.Name } initializer ||
+                    !RegexCallbackScalars.TryGetValue(initializer.symbol, out string storage)) continue;
+                if (SafeScalarUses(local.symbol, number: storage == "f64"))
+                    RegexCallbackScalars.Add(local.symbol, storage);
+            }
+        }
+
+        bool SafeScalarUses(int symbol, bool number) => !Captured.Contains(symbol) &&
+            names[symbol].All(read => incoming[read] == 1 &&
+                (MlirPlainClasses.ReadOnlyUse(read, c, Parents) || number && IsCounterUpdate(read)));
+
+        bool IsCounterUpdate(int read)
+        {
+            int parent = Parent(read);
+            var update = N(parent);
+            return parent != 0 && incoming[parent] == 1 && update is
+                { kind: NodeKind.Update, right: 0, third: 0, fourth: 0, children: 0 } && update.left == read &&
+                (Text(get_token(update.token, c).text, "++") || Text(get_token(update.token, c).text, "--"));
         }
 
         var moduleDeclarations = ModuleVariableDeclarations(c.statements, c).ToHashSet();
@@ -61,12 +153,13 @@ internal sealed partial class MlirCapturePlan
             if (source is not { constant: true, right: 0, third: 0, fourth: 0 } || source.left != id ||
                 incoming[id] != 1 || !c.ModuleLocalArrowBindings.Contains(source.symbol) ||
                 declarations[source.symbol].Count() != 1 || ModuleArrows.ContainsKey(source.symbol) ||
-                TypedCallbackBindings.ContainsKey(source.symbol) || !IsStringCallback(id, out var callback) ||
+                TypedCallbackBindings.ContainsKey(source.symbol) || !IsStringCallback(id, out var callback, out int arity) ||
                 TypedCallbackTargets.Contains(callback.symbol) || TypedClosures.ContainsKey(callback.symbol) ||
                 LoopClosureSnapshots.ContainsKey(callback.symbol)) continue;
             var uses = names[source.symbol].ToArray();
-            if (uses.Length == 0 || !uses.All(IsReplacementOperand)) continue;
+            if (uses.Length == 0 || !uses.All(use => SupportsReplacementAt(use, arity))) continue;
 
+            RecordScalars(callback, arity);
             TypedCallbackBindings.Add(source.symbol, callback);
             TypedCallbackTargets.Add(callback.symbol);
             StaticCallbacks.Add(source.symbol);
@@ -76,12 +169,13 @@ internal sealed partial class MlirCapturePlan
 
         foreach (int id in arrows)
         {
-            if (!IsReplacementOperand(id) || !IsStringCallback(id, out var function)) continue;
+            if (!IsStringCallback(id, out var function, out int arity) || !SupportsReplacementAt(id, arity)) continue;
             int invocation = Parent(id);
             int functionId = N(id).left;
             int owner = Owner(invocation);
             var fields = FindCaptures(invocation, owner, functionId);
             if (fields == null) continue;
+            RecordScalars(function, arity);
             var closure = new MlirPlainClasses.ClosureObject(null, fields, fields.Values.ToArray());
             ReplacementCallbacks.Add(id, function);
             PlainClasses.Methods.Add(function.symbol);

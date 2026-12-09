@@ -139,6 +139,16 @@ internal static partial class MlirAssemblyEmitter
                         new Storage(Kind.String), new Storage(Kind.RegExp),
                         new Storage(Kind.ClrDelegate, Signature: new([new Storage(Kind.OptionalString)], new Storage(Kind.OptionalString)))
                     ]),
+                "ReplaceWithOffset" => function.Output == new Storage(Kind.String) &&
+                    function.Inputs.SequenceEqual([
+                        new Storage(Kind.String), new Storage(Kind.RegExp),
+                        new Storage(Kind.ClrDelegate, Signature: new([new Storage(Kind.OptionalString), new Storage(Kind.Number)], new Storage(Kind.OptionalString)))
+                    ]),
+                "ReplaceWithOffsetAndInput" => function.Output == new Storage(Kind.String) &&
+                    function.Inputs.SequenceEqual([
+                        new Storage(Kind.String), new Storage(Kind.RegExp),
+                        new Storage(Kind.ClrDelegate, Signature: new([new Storage(Kind.OptionalString), new Storage(Kind.Number), new Storage(Kind.OptionalString)], new Storage(Kind.OptionalString)))
+                    ]),
                 _ => false
             };
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedRegExpArray" })

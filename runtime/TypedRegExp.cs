@@ -83,7 +83,33 @@ public sealed class TypedRegExp
         return result == null ? text : result.Append(text, copied, text.Length - copied).ToString();
     }
 
-    public static string ReplaceWithCallback(string text, TypedRegExp regex, Func<string, string> callback)
+    public static string ReplaceWithCallback(string text, TypedRegExp regex, Func<string, string> callback) =>
+        ReplaceMatches(text, regex, new MatchReplacement(callback));
+
+    public static string ReplaceWithOffset(string text, TypedRegExp regex, Func<string, double?, string> callback) =>
+        ReplaceMatches(text, regex, new OffsetReplacement(callback));
+
+    public static string ReplaceWithOffsetAndInput(string text, TypedRegExp regex, Func<string, double?, string, string> callback) =>
+        ReplaceMatches(text, regex, new InputReplacement(callback));
+
+    interface IReplacement { string Invoke(string match, int offset, string input); }
+
+    readonly struct MatchReplacement(Func<string, string> callback) : IReplacement
+    {
+        public string Invoke(string match, int offset, string input) => callback(match);
+    }
+
+    readonly struct OffsetReplacement(Func<string, double?, string> callback) : IReplacement
+    {
+        public string Invoke(string match, int offset, string input) => callback(match, offset);
+    }
+
+    readonly struct InputReplacement(Func<string, double?, string, string> callback) : IReplacement
+    {
+        public string Invoke(string match, int offset, string input) => callback(match, offset, input);
+    }
+
+    static string ReplaceMatches<T>(string text, TypedRegExp regex, T replacementCallback) where T : struct, IReplacement
     {
         if (regex.global) regex.lastIndex = 0;
         string input = regex.foldInput ? Js.FoldRegExpInput(text) : text;
@@ -94,7 +120,7 @@ public sealed class TypedRegExp
         {
             if (regex.sticky) regex.lastIndex = first == null ? 0 : first.Index + first.Length;
             if (first == null) return text;
-            string replacement = callback(Js.RegExpCaptureText(text, first)) ?? "undefined";
+            string replacement = replacementCallback.Invoke(Js.RegExpCaptureText(text, first), first.Index, text) ?? "undefined";
             return string.Concat(text.AsSpan(0, first.Index), replacement.AsSpan(), text.AsSpan(first.Index + first.Length));
         }
         if (first == null) return text;
@@ -107,7 +133,7 @@ public sealed class TypedRegExp
         foreach (var match in matches)
         {
             result.Append(text, copied, match.Index - copied);
-            result.Append(callback(Js.RegExpCaptureText(text, match)) ?? "undefined");
+            result.Append(replacementCallback.Invoke(Js.RegExpCaptureText(text, match), match.Index, text) ?? "undefined");
             copied = match.Index + match.Length;
         }
         return result.Append(text, copied, text.Length - copied).ToString();

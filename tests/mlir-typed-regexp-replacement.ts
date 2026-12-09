@@ -43,3 +43,26 @@ catch { console.log("uninitialized callback"); }
 
 const translate = (letter: string): string => letter === "b" ? "" : "A";
 console.log("aba".replace(/a/g, translate), "aba".replace(/b/g, translate));
+
+const offsetPatterns = { fold: /k/giu };
+const folded = offsetPatterns.fold;
+folded.lastIndex = 99;
+console.log("\ud83d\ude00\u212aK".replace(folded, (match: string, offset: number, input: string): string => {
+    console.log(match === "\u212a", offset, input.charCodeAt(0), folded.lastIndex);
+    folded.lastIndex = offset + 1;
+    return "!";
+}), folded.lastIndex);
+
+const offsetSticky = /a/y;
+offsetSticky.lastIndex = 1;
+console.log("ba".replace(offsetSticky, (match, offset) => {
+    console.log(offset, offsetSticky.lastIndex);
+    return "!";
+}), offsetSticky.lastIndex);
+console.log("b".replace(offsetSticky, (match, offset) => {
+    console.log("unexpected match", offset);
+    return "?";
+}), offsetSticky.lastIndex);
+
+const reportOffset = (match: string, offset: number): string => match + offset;
+console.log("aba".replace(/a/g, reportOffset), "aba".replace(/b/g, reportOffset));

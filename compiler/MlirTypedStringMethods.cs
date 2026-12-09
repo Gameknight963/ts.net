@@ -26,7 +26,11 @@ internal sealed partial class MlirFrontend
         if (captures.RegExpConstructions.Count != 0)
             module.AppendLine("  func.func private @__tsnet_replace_regexp(!tsnet.string, !tsnet.regexp, !tsnet.string) -> !tsnet.string");
         if (captures.ReplacementCallbacks.Count != 0)
-            module.AppendLine("  func.func private @__tsnet_replace_regexp_callback(!tsnet.string, !tsnet.regexp, !tsnet.clr_delegate<(!tsnet.optional_string) -> !tsnet.optional_string>) -> !tsnet.string");
+            module.AppendLine("""
+              func.func private @__tsnet_replace_regexp_callback(!tsnet.string, !tsnet.regexp, !tsnet.clr_delegate<(!tsnet.optional_string) -> !tsnet.optional_string>) -> !tsnet.string
+              func.func private @__tsnet_replace_regexp_offset(!tsnet.string, !tsnet.regexp, !tsnet.clr_delegate<(!tsnet.optional_string, !tsnet.number) -> !tsnet.optional_string>) -> !tsnet.string
+              func.func private @__tsnet_replace_regexp_input(!tsnet.string, !tsnet.regexp, !tsnet.clr_delegate<(!tsnet.optional_string, !tsnet.number, !tsnet.optional_string) -> !tsnet.optional_string>) -> !tsnet.string
+            """);
         if (captures.StringOrRegExpParameters.Count != 0)
             module.AppendLine("  func.func private @__tsnet_replace_union(!tsnet.string, !tsnet.string_or_regexp, !tsnet.string) -> !tsnet.string");
     }
@@ -48,6 +52,8 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_replace_text", new("Tsnet.Runtime", "", "Js", "MlirReplaceText"));
         bindings.Add("__tsnet_replace_regexp", new("Tsnet.Runtime", "", "TypedRegExp", "Replace"));
         bindings.Add("__tsnet_replace_regexp_callback", new("Tsnet.Runtime", "", "TypedRegExp", "ReplaceWithCallback"));
+        bindings.Add("__tsnet_replace_regexp_offset", new("Tsnet.Runtime", "", "TypedRegExp", "ReplaceWithOffset"));
+        bindings.Add("__tsnet_replace_regexp_input", new("Tsnet.Runtime", "", "TypedRegExp", "ReplaceWithOffsetAndInput"));
         bindings.Add("__tsnet_replace_union", new("Tsnet.Runtime", "", "StringOrRegExp", "Replace"));
     }
 
@@ -91,7 +97,8 @@ internal sealed partial class MlirFrontend
             if (!owner.NoDynamic || node is not { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
                 !owner.IsStringReceiver(N(node.left))) return false;
             var key = N(node.right);
-            if (key.kind != NodeKind.Undefined && (key.type == 0 || get_type(key.type, C).kind != TypeKind.Number)) return false;
+            if (key.kind != NodeKind.Undefined && (key.type == 0 || get_type(key.type, C).kind != TypeKind.Number) &&
+                (key.kind != NodeKind.Name || owner.captures.RegexCallbackScalars.GetValueOrDefault(key.symbol) != "f64")) return false;
             var receiver = Pack(Convert(Expression(node.left), "!tsnet.string", node));
             var index = Pack(OptionalNumberOperand(node.right, node));
             result = Unpack(Call("__tsnet_read_string_index", "!tsnet.optional_string", receiver, index));
@@ -153,7 +160,12 @@ internal sealed partial class MlirFrontend
                     int expression = extra.kind == NodeKind.Undefined ? extra.left : id;
                     if (expression != 0) Expression(expression);
                 }
-                string helper = hasCallback ? "__tsnet_replace_regexp_callback" : needle.Type switch
+                string helper = hasCallback ? owner.Parameters(callback).Count() switch
+                {
+                    2 => "__tsnet_replace_regexp_offset",
+                    3 => "__tsnet_replace_regexp_input",
+                    _ => "__tsnet_replace_regexp_callback"
+                } : needle.Type switch
                 {
                     MlirCapturePlan.RegExpStorage => "__tsnet_replace_regexp",
                     MlirCapturePlan.StringOrRegExpStorage => "__tsnet_replace_union",

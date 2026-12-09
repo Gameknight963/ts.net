@@ -460,6 +460,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     {
         if (node.kind == NodeKind.Function && captures.ErrorResults.Contains(node.symbol)) return ErrorStorage;
         if (captures.ErrorBindings.Contains(node.symbol)) return ErrorLayoutType(captures.ErrorBindingOrigins.GetValueOrDefault(node.symbol));
+        if (captures.RegexCallbackScalars.TryGetValue(node.symbol, out string callbackScalar)) return callbackScalar;
         if (captures.NumericArrayLocals.Contains(node.symbol)) return "f64";
         if (captures.TextEncoderBindings.Contains(node.symbol)) return "i1";
         if (captures.TextDecoderBindings.Contains(node.symbol)) return TextDecoderStorage;
@@ -517,6 +518,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     string ParameterType(Node node) => AbiType(node);
     bool IsStringReceiver(Node node) =>
         captures.StringDefaultParameters.Contains(node.symbol) || captures.PlainClasses.RecordStringLocals.Contains(node.symbol) ||
+        captures.RegexCallbackScalars.GetValueOrDefault(node.symbol) == "!tsnet.string" ||
         node.type != 0 && get_type(node.type, compiler).kind == TypeKind.String;
     int ReceiverSymbol(Node function) => function.fourth == 0 ? 0 : get_node(function.fourth, compiler).symbol;
     bool UsesArguments(Node function) => function.fourth != 0 && Text(get_node(function.fourth, compiler).name) == "arguments receiver";
@@ -2090,6 +2092,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 {
                     using var parameterSource = AtSource(p.left != 0 ? N(p.left) : p);
                     var argument = Unpack(new($"%a{p.symbol}", owner.ParameterType(p)));
+                    if (owner.captures.RegexCallbackParameters.Contains(p.symbol))
+                        argument = argument with { Defined = null };
                     if (owner.captures.PlainClasses.Receivers.ContainsKey(p.symbol) ||
                         owner.captures.StringOrRegExpParameters.Contains(p.symbol))
                     {
