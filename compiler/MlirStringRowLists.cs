@@ -248,7 +248,7 @@ internal sealed partial class MlirCapturePlan
                 foreach (int reference in names[node.symbol])
                 {
                     var use = N(Parent(reference));
-                    if (use.left == reference && PlainArrayAssignment(use, c) && !RowLiteral(use.right)) return false;
+                    if (use.left == reference && PlainAssignment(use, c) && !RowLiteral(use.right)) return false;
                 }
                 rowBindings.Add(node.symbol);
                 return true;

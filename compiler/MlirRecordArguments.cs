@@ -7,12 +7,24 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field[]> RecordResults = [];
     internal readonly Dictionary<int, Field[]> MissingRecords = [];
     internal readonly HashSet<int> RecordComparisons = [];
+    internal readonly HashSet<int> OptionalRecordParameters = [];
 
-    sealed class RecordBinding(MlirLexicalBinding lexical = null, int result = 0, RecordList list = null)
+    sealed class OptionalRecordParameter(int body)
+    {
+        internal readonly int Body = body;
+        internal bool MayBeMissing;
+        internal readonly HashSet<int> Rebindings = [];
+        internal readonly HashSet<int> GuardReferences = [];
+        internal readonly Dictionary<int, bool> PresenceTests = [];
+    }
+
+    sealed class RecordBinding(MlirLexicalBinding lexical = null, int result = 0, RecordList list = null,
+        OptionalRecordParameter optional = null)
     {
         internal readonly MlirLexicalBinding Lexical = lexical;
         internal readonly int Result = result;
         internal readonly RecordList List = list;
+        internal readonly OptionalRecordParameter Optional = optional;
         internal readonly List<RecordBinding> Connected = [];
         internal readonly Dictionary<int, Field[]> Literals = list?.Records ?? [];
         internal readonly List<int> Reads = [];
@@ -55,11 +67,12 @@ internal sealed partial class MlirPlainClasses
                 Instances.ContainsKey(node.symbol) || LocalInstances.ContainsKey(node.symbol))
                 continue;
 
+            bool optional = source.IsParameter && OptionalRecordCandidate(node, c);
             if (source.IsParameter
-                ? !Shape(source.Storage) || !OrdinaryForwardingParameter(node) || node.constant
+                ? !optional && (!Shape(source.Storage) || !OrdinaryForwardingParameter(node) || node.constant)
                 : source.IsVar || !node.constant || node.fourth != 0 || node.left == 0 ||
                     N(node.left).kind is not (NodeKind.Object or NodeKind.Name or NodeKind.Call or NodeKind.Conditional or NodeKind.Index)) continue;
-            bindings.Add(node.symbol, new(source));
+            bindings.Add(node.symbol, new(source, optional: optional ? new(N(ReturnOwner(id)).left) : null));
         }
         if (bindings.Count == 0 && captures.RootFunctions.Count == 0 && captures.ModuleArrows.Count == 0 && captures.ImmediateArrows.Count == 0 &&
             literalLists.Count == 0) return;
@@ -170,7 +183,13 @@ internal sealed partial class MlirPlainClasses
                 int parameter = parameters[i].symbol;
                 if (!bindings.TryGetValue(parameter, out var binding) || !binding.Lexical.IsParameter) continue;
                 suppliedParameters.Add(parameter);
-                foreach (var arguments in sites) argumentInputs.Add((binding, arguments[i]));
+                foreach (var arguments in sites)
+                {
+                    int input = arguments[i];
+                    if (binding.Optional is {} optional && MlirCapturePlan.IsMissingOwnedArrayArgument(input, c))
+                        optional.MayBeMissing = true;
+                    else argumentInputs.Add((binding, input));
+                }
             }
         }
 
@@ -179,7 +198,8 @@ internal sealed partial class MlirPlainClasses
         foreach (var group in callbacks)
         {
             var parameters = group.Targets.Select(target => Nodes(target.children).Select(N).ToArray()).ToArray();
-            if (parameters.SelectMany(list => list).Any(parameter => Shape(parameter) && !bindings.ContainsKey(parameter.symbol)))
+            if (parameters.SelectMany(list => list).Any(parameter => OptionalRecordCandidate(parameter, c) ||
+                Shape(parameter) && !bindings.ContainsKey(parameter.symbol)))
                 continue;
             var actuals = group.Calls.Select(call => Nodes(N(call).children).ToArray()).ToArray();
             var records = new List<RecordBinding>();
@@ -222,12 +242,51 @@ internal sealed partial class MlirPlainClasses
         foreach (var (binding, expression) in argumentInputs) AddInput(binding, expression);
 
         foreach (var (symbol, binding) in bindings)
+            if (binding.Optional is {} optional)
+                foreach (int reference in names[symbol])
+                    if (CollectOptionalRecordUse(binding, optional, reference)) consumed.Add(reference);
+
+        foreach (var (symbol, binding) in bindings)
         {
             if (binding.Lexical.IsParameter && !suppliedParameters.Contains(symbol)) binding.Unsupported = true;
             foreach (int reference in names[symbol]) AddUse(binding, reference);
         }
         foreach (var (call, result) in resultCalls) AddUse(result, call);
         foreach (var (index, list) in elementOrigins) AddUse(list, index);
+
+        bool CollectOptionalRecordUse(RecordBinding binding, OptionalRecordParameter optional, int reference)
+        {
+            int parent = captures.Parents.at(reference);
+            var use = N(parent);
+            if (incoming[reference] != 1 || incoming[parent] != 1 || use.left != reference) return false;
+            if (MlirCapturePlan.PlainAssignment(use, c))
+            {
+                optional.Rebindings.Add(parent);
+                AddInput(binding, use.right);
+                return true;
+            }
+
+            bool negated = use is { kind: NodeKind.Unary, right: 0, third: 0, fourth: 0, children: 0 } &&
+                is_text(get_token(use.token, c).text, "!", c);
+            int condition = negated ? parent : reference;
+            var branch = N(captures.Parents.at(condition));
+            if (branch.kind is not (NodeKind.If or NodeKind.Conditional) || branch.left != condition) return false;
+            optional.GuardReferences.Add(reference);
+            optional.PresenceTests.Add(condition, !negated);
+            return true;
+        }
+
+        bool ProveOptionalRecordPresence(RecordBinding binding)
+        {
+            if (binding.Optional is not {} optional) return true;
+            var reads = names[binding.Lexical.Source.symbol].Where(reference =>
+                !optional.GuardReferences.Contains(reference) &&
+                !(optional.Rebindings.Contains(captures.Parents.at(reference)) &&
+                  N(captures.Parents.at(reference)).left == reference)).ToHashSet();
+            return optional.Body != 0 && captures.ReadsHaveValue(0, !optional.MayBeMissing,
+                reads, optional.Rebindings, c, incoming, parameterBody: optional.Body,
+                presenceOnTrue: condition => optional.PresenceTests.TryGetValue(condition, out bool present) ? present : null);
+        }
 
         void AddUse(RecordBinding binding, int reference)
         {
@@ -318,6 +377,9 @@ internal sealed partial class MlirPlainClasses
                 foreach (var other in component[i].Connected)
                     if (visited.Add(other)) component.Add(other);
             if (component.Any(binding => binding.Unsupported)) continue;
+            if (component.Any(binding => binding.Optional != null) &&
+                (component.Any(binding => binding.List != null || binding.Missing.Count != 0) ||
+                 !component.All(ProveOptionalRecordPresence))) continue;
 
             var literals = component.SelectMany(binding => binding.Literals).ToArray();
             if (literals.Length == 0) continue;
@@ -393,6 +455,7 @@ internal sealed partial class MlirPlainClasses
                 captures.Captured.Remove(symbol);
             }
             else LocalInstances.Add(binding.Lexical.Storage.symbol, layout);
+            if (binding.Optional != null) OptionalRecordParameters.Add(binding.Lexical.Source.symbol);
             foreach (int read in binding.Reads) Reads.Add(read, layout.First(field => field.Name == N(read).name));
             foreach (int id in binding.Assignments)
                 Writes.Add(id, layout.First(field => field.Name == N(N(id).left).name));

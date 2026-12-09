@@ -77,7 +77,7 @@ internal sealed partial class MlirCapturePlan
                 if (outer.Scope == 0 && Owner(outerId) == 0) continue;
                 bool mutable = outer.IsParameter
                     ? names[symbol].Any(read => N(Parent(read)) is { kind: NodeKind.Assign } assignment &&
-                        assignment.left == read && PlainArrayAssignment(assignment, c))
+                        assignment.left == read && PlainAssignment(assignment, c))
                     : !outer.Source.constant;
                 if (Owner(outerId) != owner || outer.IsVar || outer.Storage.type == 0 ||
                     (outer.IsParameter ? !OrdinaryForwardingParameter(outer.Source) :

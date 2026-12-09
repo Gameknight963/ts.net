@@ -83,3 +83,32 @@ function reuseArrayField(): number {
     return previous[3];
 }
 console.log(reuseArrayField());
+
+interface OffsetState { offset: number }
+
+function addOffset(state: OffsetState, value: number): number {
+    state.offset = state.offset + value;
+    return state.offset;
+}
+
+const prepare = (input: Uint8Array, state?: OffsetState): number => {
+    if (!state) {
+        state = { offset: 1 };
+        const replacement = new Uint8Array(1);
+        replacement[0] = input[0] + 5;
+        input = replacement;
+    }
+    const alias: OffsetState = state;
+    return addOffset(alias, input[0]);
+};
+
+function readOptional(state?: OffsetState): number {
+    if (!state) return -1;
+    return state.offset;
+}
+
+const original = new Uint8Array([12]);
+const supplied: OffsetState = { offset: 20 };
+console.log(prepare(original), prepare(original, undefined), original[0]);
+console.log(prepare(original, supplied), supplied.offset);
+console.log(readOptional(), readOptional(undefined), readOptional(supplied));

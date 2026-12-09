@@ -1703,6 +1703,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             => value.Defined == null ? result : Instruction($"arith.andi {value.Defined}, {result.Name} : i1", "i1");
         Value Truthy(Value value, Node node)
         {
+            if (value.Type.StartsWith("!tsnet.clr_record<{", StringComparison.Ordinal))
+                return Not(RecordsEqual(value, MissingRecord(value.Type)));
             if (value.Type == TextDecoderStorage) return Boolean(true);
             if (owner.captures.OptionalOwnedArrayParameters.Contains(node.symbol) &&
                 MlirCapturePlan.OwnedIntegerStorage(value.Type)) return OwnedArrayPresent(value);
@@ -3295,6 +3297,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value DirectSourceArgument(int id, Node parameter)
         {
+            if (owner.captures.PlainClasses.OptionalRecordParameters.Contains(parameter.symbol) &&
+                MlirCapturePlan.IsMissingOwnedArrayArgument(id, C))
+                return MissingRecord(owner.StorageType(parameter));
             if (owner.captures.OptionalOwnedArrayParameters.Contains(parameter.symbol) &&
                 MlirCapturePlan.IsMissingOwnedArrayArgument(id, C))
                 return MissingOwnedArrayArgument(parameter);

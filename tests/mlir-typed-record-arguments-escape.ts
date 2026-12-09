@@ -36,3 +36,9 @@ function inheritedSlots(state: { __lookupGetter__?: Uint16Array }): number {
     return slots.length;
 }
 console.log(inheritedSlots({}));
+
+function demand(state: { offset: number }): number { return state.offset; }
+function forwardTooEarly(state?: { offset: number }): number {
+    try { return demand(state!); } catch { return -1; }
+}
+console.log(forwardTooEarly(), forwardTooEarly({ offset: 8 }));

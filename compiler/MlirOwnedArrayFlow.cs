@@ -4,11 +4,11 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
-    static bool PlainArrayAssignment(Node node, Compiler c) =>
+    internal static bool PlainAssignment(Node node, Compiler c) =>
         node is { kind: NodeKind.Assign, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
         is_text(get_token(node.token, c).text, "=", c);
 
-    bool OwnedArrayReadsAreAssigned(int declaration, bool initializer, HashSet<int> reads, HashSet<int> writes, Compiler c, int[] incoming,
+    internal bool ReadsHaveValue(int declaration, bool initializer, HashSet<int> reads, HashSet<int> writes, Compiler c, int[] incoming,
         int parameterBody = 0, Func<int, bool?> presenceOnTrue = null)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);

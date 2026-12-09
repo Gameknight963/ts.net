@@ -192,7 +192,7 @@ internal sealed partial class MlirCapturePlan
                 else if (!Bind(use.symbol, storage)) return;
             }
             else if (use.kind == NodeKind.Assign && use.right == id && N(use.left) is { kind: NodeKind.Name } target &&
-                PlainArrayAssignment(use, c))
+                PlainAssignment(use, c))
             {
                 var bound = Bindings.TryGetValue(target.symbol, out var binding) && binding.IsParameter
                     ? BindParameterInFunction(target.symbol, storage)
@@ -227,7 +227,7 @@ internal sealed partial class MlirCapturePlan
                 fallbacks.Add(parent);
                 LinkByteValue(storage, id, parent);
             }
-            else if (use.right == id && PlainArrayAssignment(use, c) && PlainProperty(use.left))
+            else if (use.right == id && PlainAssignment(use, c) && PlainProperty(use.left))
             {
                 if (!recordFields.TryAdd(parent, storage)) return;
                 LinkByteValue(storage, id, parent);
@@ -439,7 +439,7 @@ internal sealed partial class MlirCapturePlan
                 if (incoming[reference] != 1) return false;
                 int parent = Parents.at(reference);
                 var use = N(parent);
-                if (use.left == reference && PlainArrayAssignment(use, c))
+                if (use.left == reference && PlainAssignment(use, c))
                 {
                     if (!Require(use.right, storage)) return false;
                     if (FunctionOwner(reference) == owner) writes.Add(parent);
@@ -459,7 +459,7 @@ internal sealed partial class MlirCapturePlan
                 }
             }
 
-            return OwnedArrayReadsAreAssigned(0, presentOnEntry, reads, writes, c, incoming, parameterBody: body,
+            return ReadsHaveValue(0, presentOnEntry, reads, writes, c, incoming, parameterBody: body,
                 presenceOnTrue: condition => PresenceOnTrue(condition, condition));
 
             bool? PresenceOnTrue(int id, int test, bool allowSnapshot = true)
@@ -549,7 +549,7 @@ internal sealed partial class MlirCapturePlan
                 if (incoming[reference] != 1) return false;
                 int parent = Parents.at(reference);
                 var use = N(parent);
-                if (use.left == reference && PlainArrayAssignment(use, c))
+                if (use.left == reference && PlainAssignment(use, c))
                 {
                     if (!Require(use.right, storage)) return false;
                     if (!borrow || FunctionOwner(reference) == owner) writes.Add(parent);
@@ -562,7 +562,7 @@ internal sealed partial class MlirCapturePlan
             }
             // Required parameters and parameters with an array default are
             // present on entry. Every assignment above requires another array.
-            return binding.IsParameter && !borrow || OwnedArrayReadsAreAssigned(id, !uninitialized.Contains(symbol), reads, writes, c, incoming,
+            return binding.IsParameter && !borrow || ReadsHaveValue(id, !uninitialized.Contains(symbol), reads, writes, c, incoming,
                 parameterBody: binding.IsParameter ? N(owner).left : 0);
         }
 

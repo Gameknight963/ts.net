@@ -74,7 +74,7 @@ internal sealed partial class MlirPlainClasses
             {
                 var parameter = N(parameters[index]);
                 if (!parameter.constant || !(parameter.type != 0 && get_type(parameter.type, c).kind == TypeKind.Number ||
-                    canOmit?.Invoke(parameter) == true))
+                    OptionalRecordCandidate(parameter, c) || canOmit?.Invoke(parameter) == true))
                     return null;
             }
             if (arguments.Length != parameters.Length) Array.Resize(ref arguments, parameters.Length);
@@ -83,6 +83,10 @@ internal sealed partial class MlirPlainClasses
         }
         return sites.Count == 0 ? null : new(function, callIds.ToArray(), sites.ToArray());
     }
+
+    static bool OptionalRecordCandidate(Node parameter, Compiler c) =>
+        parameter.constant && OrdinaryForwardingParameter(parameter) && parameter.type != 0 &&
+        get_type(parameter.type, c).kind is TypeKind.Any or TypeKind.Shape;
 
     static IEnumerable<int> CallbackNodes(Compiler c, int first)
     {
