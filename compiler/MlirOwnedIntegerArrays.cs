@@ -451,7 +451,11 @@ internal sealed partial class MlirCapturePlan
         {
             foreach (var (reference, storage) in required)
             {
-                if (values.ContainsKey(reference) || N(reference) is not { kind: NodeKind.Name } name ||
+                if (values.ContainsKey(reference)) continue;
+                if (PlainProperty(reference) && calls.TryGetValue(Parents.at(reference), out var argumentSite) &&
+                    argumentSite.group.Arguments[argumentSite.index].Contains(reference) &&
+                    QueueGuardedRecordField(reference, reference, storage)) return true;
+                if (N(reference) is not { kind: NodeKind.Name } name ||
                     patternBindings.ContainsKey(name.symbol) || bindings.ContainsKey(name.symbol) ||
                     TypedArrayBindings.ContainsKey(name.symbol) || declarations[name.symbol].Count() != 1) continue;
                 var (declaration, binding) = declarations[name.symbol].Single();
@@ -484,26 +488,31 @@ internal sealed partial class MlirCapturePlan
                 Captured.Contains(binding.Source.symbol) || !windowCalls.TryGetValue(binding.Source.left, out var window) ||
                 !ExactByteWindow(window, incoming, c) || !PlainProperty(window.Source) || values.ContainsKey(window.Source)) return false;
 
-            var field = N(window.Source);
+            return QueueGuardedRecordField(window.Source, declaration, storage);
+        }
+
+        bool QueueGuardedRecordField(int fieldId, int start, string storage)
+        {
+            var field = N(fieldId);
             var receiver = N(field.left);
             if (incoming[field.left] != 1 || receiver.kind != NodeKind.Name || Captured.Contains(receiver.symbol) ||
                 declarations[receiver.symbol].Count() != 1 || names[receiver.symbol].Any(read =>
                     !MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true))) return false;
-            for (int child = declaration, parent = Parents.at(child); parent != 0; child = parent, parent = Parents.at(child))
+            for (int child = start, parent = Parents.at(child); parent != 0; child = parent, parent = Parents.at(child))
             {
                 var branch = N(parent);
-                if (branch.kind == NodeKind.Function) return false;
+                if (incoming[child] != 1 || branch.kind == NodeKind.Function) return false;
                 if (branch.kind != NodeKind.If || branch.right != child || !PlainProperty(branch.left)) continue;
                 var test = N(branch.left);
                 if (test.name != field.name || incoming[test.left] != 1 ||
                     N(test.left) is not { kind: NodeKind.Name } target || target.symbol != receiver.symbol) continue;
 
                 if (recordFields.TryGetValue(branch.left, out string existing) && existing != storage ||
-                    recordFields.TryGetValue(window.Source, out existing) && existing != storage) return false;
+                    recordFields.TryGetValue(fieldId, out existing) && existing != storage) return false;
                 recordFields.TryAdd(branch.left, storage);
-                recordFields.TryAdd(window.Source, storage);
+                recordFields.TryAdd(fieldId, storage);
                 recordArrayTests.Add(branch.left);
-                return Queue(window.Source, storage);
+                return Queue(fieldId, storage);
             }
             return false;
         }

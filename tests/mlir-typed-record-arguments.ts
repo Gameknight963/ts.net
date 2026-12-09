@@ -376,6 +376,21 @@ console.log(prependDictionary(new Uint8Array([8]), { level: 1, dictionary: null 
 console.log(prependDictionary(new Uint8Array([8]), { level: 1, dictionary: new Uint8Array(0) }));
 console.log(prependDictionary(new Uint8Array([8]), { level: 1, dictionary: dictionaryBytes }), dictionaryBytes[1]);
 
+function countBytes(length: number, bytes: Uint8Array): number { return length + bytes.length; }
+
+let headerReads = 0;
+function readHeader(): number { return ++headerReads; }
+
+function guardedDictionary(options: DictionaryOptions): number {
+    if (options.dictionary) return countBytes(readHeader(), options.dictionary);
+    return -1;
+}
+
+console.log(countBytes(10, new Uint8Array(1)));
+console.log(guardedDictionary({ level: 1 }), guardedDictionary({ level: 1, dictionary: null }));
+console.log(guardedDictionary({ level: 1, dictionary: new Uint8Array(0) }));
+console.log(guardedDictionary({ level: 1, dictionary: new Uint8Array(4) }), headerReads);
+
 interface WindowState {
     table?: Uint16Array;
     position?: number;
