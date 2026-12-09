@@ -40,6 +40,9 @@ public sealed class TypedRegExp
     public static double? ReadLastIndex(TypedRegExp regex) => regex.lastIndex;
     public static void WriteLastIndex(TypedRegExp regex, double? value) => regex.lastIndex = value;
 
+    public static TypedStringArray Split(string text, TypedRegExp separator, double? limit) =>
+        Js.SplitTypedRegExp(text, separator.engine, separator.foldInput, separator.unicode, limit);
+
     public static bool Test(TypedRegExp regex, string text)
     {
         string matchingText = regex.foldInput ? Js.FoldRegExpInput(text) : text;

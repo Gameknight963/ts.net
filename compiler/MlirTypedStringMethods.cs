@@ -92,8 +92,14 @@ internal sealed partial class MlirFrontend
             {
                 if (receiver.Defined != null)
                     Effect("__tsnet_require_property_receiver", Defined(receiver), Literal(target.name));
-                var (separator, limit) = BoundedArguments(call.children, call, firstIsString: true);
-                result = Call("__tsnet_split_text", StringArrayStorage, receiver, separator, limit);
+                var (separator, limit) = BoundedArguments(call.children, call, firstIsSeparator: true);
+                string helper = separator.Type switch
+                {
+                    MlirCapturePlan.RegExpStorage => "__tsnet_split_regexp",
+                    MlirCapturePlan.StringOrRegExpStorage => "__tsnet_split_union",
+                    _ => "__tsnet_split_text"
+                };
+                result = Call(helper, StringArrayStorage, receiver, separator, limit);
                 return true;
             }
             if (method == "replace")

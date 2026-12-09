@@ -1,4 +1,5 @@
 using System;
+using System.Text.RegularExpressions;
 
 public static partial class Js
 {
@@ -56,31 +57,63 @@ public static partial class Js
     }
     static object SplitRegExp(string text, JsRegExp regex, uint limit)
     {
-        string matchingText = RegExpInput(regex, text);
         var result = new JsArray(0);
-        if (limit == 0) return result;
+        SplitRegExpInto(text, regex.Engine, regex.FoldInput, regex.Flags.Contains('u') || regex.Flags.Contains('v'),
+            limit, new GeneralSplitOutput(result));
+        return result;
+    }
+
+    internal static TypedStringArray SplitTypedRegExp(string text, Regex engine, bool foldInput, bool unicode, double? limit)
+    {
+        var result = TypedStringArray.Create(0);
+        uint count = limit.HasValue ? unchecked((uint)ToInt32(limit.Value)) : uint.MaxValue;
+        SplitRegExpInto(text, engine, foldInput, unicode, count, new TypedSplitOutput(result));
+        return result;
+    }
+
+    interface IRegExpSplitOutput { void Append(string value); }
+
+    readonly struct GeneralSplitOutput(JsArray array) : IRegExpSplitOutput
+    {
+        public void Append(string value) => array.Append(value ?? Undefined);
+    }
+
+    readonly struct TypedSplitOutput(TypedStringArray array) : IRegExpSplitOutput
+    {
+        public void Append(string value) => TypedStringArray.Push(array, value);
+    }
+
+    static void SplitRegExpInto<TOutput>(string text, Regex engine, bool foldInput, bool unicode, uint limit, TOutput output)
+        where TOutput : struct, IRegExpSplitOutput
+    {
+        if (limit == 0) return;
+        string matchingText = foldInput ? FoldRegExpInput(text) : text;
         if (text.Length == 0)
         {
-            if (!regex.Engine.IsMatch(matchingText)) result.Append(text);
-            return result;
+            if (!engine.IsMatch(matchingText)) output.Append(text);
+            return;
         }
         int copied = 0, search = 0;
         while (search < text.Length)
         {
-            var match = regex.Engine.Match(matchingText, search);
+            var match = engine.Match(matchingText, search);
             if (!match.Success || match.Index == text.Length) break;
             int end = match.Index + match.Length;
-            if (end == copied) { search = RegExpAdvanceIndex(text, match.Index, (regex.Flags.Contains('u') || regex.Flags.Contains('v'))); continue; }
-            result.Append(text.Substring(copied, match.Index - copied));
-            if (result.Length() == limit) return result;
+            if (end == copied)
+            {
+                search = RegExpAdvanceIndex(text, match.Index, unicode);
+                continue;
+            }
+            output.Append(text.Substring(copied, match.Index - copied));
+            if (--limit == 0) return;
             for (int group = 1; group < match.Groups.Count; group++)
             {
-                result.Append(match.Groups[group].Success ? RegExpCaptureText(text, match.Groups[group]) : Undefined);
-                if (result.Length() == limit) return result;
+                output.Append(match.Groups[group].Success ? RegExpCaptureText(text, match.Groups[group]) : null);
+                if (--limit == 0) return;
             }
             copied = end; search = end;
         }
-        result.Append(text.Substring(copied)); return result;
+        output.Append(text.Substring(copied));
     }
     sealed class StringSplitFunction() : JsFunction((FunctionBody)(static _ => throw new InvalidOperationException("String method requires a receiver")), null, "split", 2)
     {

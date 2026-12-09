@@ -102,3 +102,13 @@ console.log("a,b".split().join("|"));
 console.log("a,b".split(void effect(), undefined).join("|"));
 const units = "\uD83D\uDE00".split("");
 console.log(units.length, units[0].charCodeAt(0), units[1].charCodeAt(0));
+
+const separators = /(,)|(;)/gy;
+separators.lastIndex = 5;
+const captured = "a,b;c".split(separators);
+console.log(captured.length, captured.join("|"), captured[2] === undefined, captured[4] === undefined);
+console.log("a,b;c".split(separators, 2).join("|"), "a,b;c".split(separators, 0).length, separators.lastIndex);
+console.log("a,,b,".split(/,/).slice(1).join("|"), "a,b,c".split(/,/, 4294967297).join("|"));
+console.log("".split(/(?:)/).length, "".split(/,/).length, "ab".split(/(?=b)/).join("|"));
+console.log("\ud83d\ude00".split(/(?:)/).length, "\ud83d\ude00".split(/(?:)/u).length);
+console.log("a\u212Ab".split(/(k)/iu)[1] === "\u212A", "ab".split(/()/)[1] === "");

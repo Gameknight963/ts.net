@@ -132,6 +132,7 @@ internal static partial class MlirAssemblyEmitter
                 "WriteLastIndex" => Signature(Kind.Void, Kind.RegExp, Kind.Number),
                 "Test" => Signature(Kind.Boolean, Kind.RegExp, Kind.String),
                 "Exec" => Signature(Kind.RegExpMatch, Kind.RegExp, Kind.String),
+                "Split" => Signature(Kind.StringArray, Kind.String, Kind.RegExp, Kind.Number),
                 "Replace" => Signature(Kind.String, Kind.String, Kind.RegExp, Kind.String),
                 "ReplaceWithCallback" => function.Output == new Storage(Kind.String) &&
                     function.Inputs.SequenceEqual([
@@ -166,6 +167,7 @@ internal static partial class MlirAssemblyEmitter
                 "FromRegExp" => Signature(Kind.StringOrRegExp, Kind.RegExp),
                 "TypeOf" or "AsString" => Signature(Kind.String, Kind.StringOrRegExp),
                 "AsRegExp" => Signature(Kind.RegExp, Kind.StringOrRegExp),
+                "Split" => Signature(Kind.StringArray, Kind.String, Kind.StringOrRegExp, Kind.Number),
                 "Replace" => Signature(Kind.String, Kind.String, Kind.StringOrRegExp, Kind.String),
                 _ => false
             };

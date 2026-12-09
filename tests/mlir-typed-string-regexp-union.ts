@@ -23,4 +23,10 @@ console.log(describe(shared));
 console.log(check("text", "text"));
 console.log(check(shared, mark("aba")), shared.lastIndex);
 console.log(check(shared, "aba"), shared.lastIndex);
+
+function splitBy(input: string, separator: string | RegExp, limit: number): string {
+    return input.split(separator, limit).join("|");
+}
+console.log(splitBy("a,b,c", ",", 2));
+console.log(splitBy("a,b,c", /(,)/, 2));
 console.log(check(shared, "aba"), shared.lastIndex);

@@ -12,6 +12,8 @@ internal sealed partial class MlirFrontend
         module.AppendLine("""
           func.func private @__tsnet_new_string_array(!tsnet.number) -> !tsnet.string_array
           func.func private @__tsnet_split_text(!tsnet.string, !tsnet.optional_string, !tsnet.number) -> !tsnet.string_array
+          func.func private @__tsnet_split_regexp(!tsnet.string, !tsnet.regexp, !tsnet.number) -> !tsnet.string_array
+          func.func private @__tsnet_split_union(!tsnet.string, !tsnet.string_or_regexp, !tsnet.number) -> !tsnet.string_array
           func.func private @__tsnet_slice_string_array(!tsnet.string_array, !tsnet.number, !tsnet.number) -> !tsnet.string_array
           func.func private @__tsnet_string_array_length(!tsnet.string_array) -> f64
           func.func private @__tsnet_read_string_array(!tsnet.string_array, !tsnet.number) -> !tsnet.optional_string
@@ -39,6 +41,8 @@ internal sealed partial class MlirFrontend
             ("string_array_iteration_length", "IterationLength"), ("read_string_array_iteration", "ReadIterationElement")
         })
             bindings.Add($"__tsnet_{symbol}", new("Tsnet.Runtime", "", "TypedStringArray", method));
+        bindings.Add("__tsnet_split_regexp", new("Tsnet.Runtime", "", "TypedRegExp", "Split"));
+        bindings.Add("__tsnet_split_union", new("Tsnet.Runtime", "", "StringOrRegExp", "Split"));
     }
 
     sealed partial class Body
@@ -55,24 +59,31 @@ internal sealed partial class MlirFrontend
             node.left != 0 && N(node.left) is { kind: NodeKind.BuiltinNamespace } target && owner.Op(target) == "Array" &&
             MlirCapturePlan.HasStringArrayElements(node, C) && MlirCapturePlan.StringArrayArguments(node.children, C);
 
-        Value StringOperand(int id)
+        Value StringOperand(int id, bool allowRegExp = false)
         {
             if (id != 0)
             {
                 var source = N(id);
-                if (source.kind != NodeKind.Undefined) return Convert(Expression(id), "!tsnet.string", source);
+                if (source.kind != NodeKind.Undefined)
+                {
+                    var value = Expression(id);
+                    if (allowRegExp && value.Type is MlirCapturePlan.RegExpStorage or MlirCapturePlan.StringOrRegExpStorage)
+                        return value;
+                    return Convert(value, "!tsnet.string", source);
+                }
                 if (source.left != 0) Expression(source.left);
             }
             return Text("") with { Defined = Boolean(false).Name };
         }
 
-        (Value First, Value Second) BoundedArguments(int first, Node call, bool firstIsString = false)
+        (Value First, Value Second) BoundedArguments(int first, Node call, bool firstIsSeparator = false)
         {
             int second = first == 0 ? 0 : N(first).next;
             for (int id = first; id != 0; id = N(id).next)
                 if (N(id).kind == NodeKind.Spread)
                     throw RejectTyped(N(id), "Spread arguments require the compatibility path");
-            var firstValue = Pack(firstIsString ? StringOperand(first) : OptionalNumberOperand(first, call));
+            var firstValue = firstIsSeparator ? StringOperand(first, allowRegExp: true) : OptionalNumberOperand(first, call);
+            if (Paired(firstValue.Type)) firstValue = Pack(firstValue);
             var secondValue = Pack(OptionalNumberOperand(second, call));
             for (int id = second == 0 ? 0 : N(second).next; id != 0; id = N(id).next)
             {
