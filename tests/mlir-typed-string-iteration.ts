@@ -48,7 +48,7 @@ function rows(): number {
 }
 
 function wide(): number {
-    const fields: string[] = new Array<string>(4294967294);
+    const fields: string[] = new Array<string>(4294967295);
     for (const field of fields) return field === undefined ? 1 : 2;
     return 0;
 }

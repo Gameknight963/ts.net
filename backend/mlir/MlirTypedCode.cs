@@ -180,6 +180,8 @@ internal static partial class MlirAssemblyEmitter
                 "RequireReceiver" => Signature(Kind.StringArray, Kind.StringArray, Kind.String),
                 "RequireIndexReceiver" => Signature(Kind.StringArray, Kind.StringArray, Kind.Number),
                 "RequireIterable" => Signature(Kind.StringArray, Kind.StringArray),
+                "IterationLength" => Signature(Kind.Int32, Kind.StringArray),
+                "ReadIterationElement" => Signature(Kind.OptionalString, Kind.StringArray, Kind.Int32),
                 _ => false
             };
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedNumberMap" })

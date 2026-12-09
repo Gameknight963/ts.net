@@ -689,8 +689,9 @@ try {
         if($fixture -eq 'mlir-typed-string-iteration'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func.call @__tsnet_require_string_array_iterable\(' -or
-                $typedOutput -notmatch 'func.call @__tsnet_string_array_length\(' -or
-                $typedOutput -notmatch 'func.call @__tsnet_read_string_array\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_string_array_iteration_length\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_read_string_array_iteration\(' -or
+                $typedOutput -notmatch 'arith.cmpi ult' -or
                 $typedOutput -match 'func.call @__tsnet_(frame_|iteration_|undefined\()'){
                 throw 'Expected typed string iteration with a nullable element and no runtime iterator'
             }

@@ -34,6 +34,13 @@ public sealed class TypedStringArray
 
     public static double Length(TypedStringArray array) => array.storage.Elements.Length;
 
+    // The IL int32 transports the full unsigned array index or length.
+    public static int IterationLength(TypedStringArray array) => unchecked((int)array.storage.Elements.Length);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static string ReadIterationElement(TypedStringArray array, int index) =>
+        array.storage.Elements.Get(unchecked((uint)index));
+
     public static string Join(TypedStringArray array, string separator)
     {
         ref var elements = ref array.storage.Elements;
