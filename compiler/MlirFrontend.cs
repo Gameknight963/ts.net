@@ -3316,7 +3316,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 else throw Error(n, "Missing required argument");
                 arguments.Add(DirectArgument(argument, parameter, n));
             }
-            if (owner.captures.VoidLocalArrows.Contains(callee.symbol))
+            if (owner.captures.VoidDirectArrows.Contains(callee.symbol))
             {
                 Effect(owner.FunctionName(callee), arguments.ToArray());
                 return new("", "void");

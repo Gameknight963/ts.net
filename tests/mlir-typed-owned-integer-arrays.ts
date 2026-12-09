@@ -82,3 +82,14 @@ function visitByteWindows(): number {
     return windows[1][0] + source[2];
 }
 console.log(visitByteWindows());
+
+const writeBits = (destination: Uint8Array, position: number, value: number) => {
+    value <<= position & 7;
+    const offset = (position / 8) | 0;
+    destination[offset] |= value;
+    destination[offset + 1] |= value >> 8;
+    destination[offset + 2] |= value >> 16;
+};
+const packet = new Uint8Array(5);
+writeBits(packet, 5, 32767), writeBits(packet, 20, 3);
+console.log(packet[0], packet[1], packet[2], packet[3]);

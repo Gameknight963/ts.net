@@ -10,7 +10,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> LocalArrowDeclarations = [];
     internal readonly Dictionary<int, MlirPlainClasses.Field> LocalArrowCells = [];
     internal readonly HashSet<int> LocalArrowArrayReferences = [];
-    internal readonly HashSet<int> VoidLocalArrows = [];
+    internal readonly HashSet<int> VoidDirectArrows = [];
 
     readonly Dictionary<int, LocalArrow> localArrowCandidates = [];
     readonly Dictionary<int, HashSet<int>> localArrowReaders = [];
@@ -241,13 +241,23 @@ internal sealed partial class MlirCapturePlan
             if (localArrowArrayReferenceCandidates.Contains(symbol)) LocalArrowArrayReferences.Add(symbol);
             Captured.Remove(symbol);
         }
-        foreach (var (symbol, arrow) in LocalArrowFunctions)
+        var localProcedures = LocalArrowFunctions.Values.Where(arrow => arrow.Captures.Any(capture =>
+            LocalArrowArrayReferences.Contains(capture.symbol) || LocalArrowCells.ContainsKey(capture.symbol)));
+        foreach (var sites in ModuleArrows.Values.Concat(ImmediateArrows.Values).Concat(localProcedures.Select(arrow => arrow.Sites)))
         {
-            if (arrow.Captures.Any(capture => LocalArrowArrayReferences.Contains(capture.symbol) ||
-                    LocalArrowCells.ContainsKey(capture.symbol)) &&
-                arrow.Sites.Calls.All(call => get_node(Parents.at(call), c) is
-                    { kind: NodeKind.Expression or NodeKind.Sequence } use && use.left == call) &&
-                HasOnlyBareReturns(arrow.Sites.Function.left)) VoidLocalArrows.Add(symbol);
+            if (sites.Calls.All(DiscardsResult) && HasOnlyBareReturns(sites.Function.left))
+                VoidDirectArrows.Add(sites.Function.symbol);
+        }
+
+        bool DiscardsResult(int child)
+        {
+            for (int parent = Parents.at(child); parent != 0; child = parent, parent = Parents.at(child))
+            {
+                var use = get_node(parent, c);
+                if (use.kind is NodeKind.Expression or NodeKind.Sequence && use.left == child) return true;
+                if (use.kind != NodeKind.Sequence || use.right != child) return false;
+            }
+            return false;
         }
 
         bool HasOnlyBareReturns(int id)
@@ -278,7 +288,7 @@ internal sealed partial class MlirFrontend
     sealed partial class Body
     {
         bool IsVoidTypedBody => IsVoidPromiseCallback ||
-            function is {} fn && (owner.captures.VoidLocalArrows.Contains(fn.symbol) ||
+            function is {} fn && (owner.captures.VoidDirectArrows.Contains(fn.symbol) ||
                 owner.captures.TypedMicrotaskCallbacks.Contains(fn.symbol));
 
         Node[] LocalArrowCaptures(Node function) =>
