@@ -3693,7 +3693,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             else { var condition = Condition(test); Line($"cf.cond_br {condition.Name}, ^{body}, ^{done}"); terminated = true; }
                         }
                     }
-                    Mark(done); initialized = before; loops.Remove(id); breakEdges.Remove(id);
+                    if (emitted || n.kind != NodeKind.For || n.right != 0 || breakEdges.Contains(id))
+                        Mark(done);
+                    initialized = before; loops.Remove(id); breakEdges.Remove(id);
                     (environment, environmentSlot) = outerEnvironment; break;
                 }
                 case NodeKind.Switch:

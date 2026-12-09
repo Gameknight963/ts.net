@@ -207,9 +207,37 @@ internal sealed partial class MlirPlainClasses
         if (includeJumps && node is { kind: NodeKind.Break or NodeKind.Continue, left: not 0 }) return true;
         if (node.kind == NodeKind.If)
             return AlwaysLeavesBranch(node.right, c, includeJumps) && AlwaysLeavesBranch(node.third, c, includeJumps);
+        if (node is { kind: NodeKind.For, right: 0 })
+            return ConditionlessLoopCannotExit(id, node.fourth, c);
         if (node.kind != NodeKind.Block) return false;
         int last = node.children;
         while (last != 0 && get_node(last, c).next != 0) last = get_node(last, c).next;
         return AlwaysLeavesBranch(last, c, includeJumps);
+    }
+
+    static bool ConditionlessLoopCannotExit(int loop, int body, Compiler c)
+    {
+        var inside = new HashSet<int> { loop };
+        var jumps = new List<Node>();
+        var pending = new Stack<int>();
+        pending.Push(body);
+        while (pending.TryPop(out int id))
+        {
+            if (id == 0 || !inside.Add(id)) continue;
+            var node = get_node(id, c);
+            if (node.kind is NodeKind.Function or NodeKind.FunctionValue) continue;
+            if (node.kind is NodeKind.Break or NodeKind.Continue)
+            {
+                jumps.Add(node);
+                continue;
+            }
+            pending.Push(node.left);
+            pending.Push(node.right);
+            pending.Push(node.third);
+            pending.Push(node.fourth);
+            for (int child = node.children; child != 0; child = get_node(child, c).next)
+                pending.Push(child);
+        }
+        return jumps.All(jump => inside.Contains(jump.left) && !(jump.kind == NodeKind.Break && jump.left == loop));
     }
 }

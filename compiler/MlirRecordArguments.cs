@@ -272,6 +272,7 @@ internal sealed partial class MlirPlainClasses
             incoming[id] == 1 && MlirCapturePlan.IsMissingOwnedArrayValue(id, c)
                 ? missingField
                 : captures.OwnedArrayValueStorage(id, c) ??
+                  OptionalStringStorage(id, c) ??
                   (N(id).kind == NodeKind.Name && Origin(id)?.Lexical is { IsParameter: false }
                       ? SelfRecordField : null);
 

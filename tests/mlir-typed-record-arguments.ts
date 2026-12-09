@@ -556,3 +556,31 @@ function omittedTimestamp(options: TimestampOptions): number {
 }
 
 console.log(omittedTimestamp({}), omittedTimestamp({ mtime: undefined }), childWriteEffects);
+
+function scanRecord(source: Uint8Array, prefix: string): { label: string; bytes: Uint8Array; index: number } {
+    for (let i = 0;; ++i) {
+        switch (source[i]) {
+            case 0: continue;
+            default: break;
+        }
+        const label = prefix + "!";
+        return { label, bytes: source, index: i };
+    }
+}
+
+const scan = scanRecord(new Uint8Array([0, 0, 7]), "match");
+console.log(scan.label, scan.index, scan.bytes[scan.index]);
+
+function scanWithExit(source: Uint8Array, stop: boolean, outer: boolean): { bytes: Uint8Array; index: number } {
+    finish: {
+        for (let i = 0;; ++i) {
+            if (outer) break finish;
+            if (stop) break;
+            return { bytes: source, index: i };
+        }
+        return { bytes: source, index: 8 };
+    }
+    return { bytes: source, index: 9 };
+}
+const exitSource = new Uint8Array([7]);
+console.log(scanWithExit(exitSource, false, false).index, scanWithExit(exitSource, true, false).index, scanWithExit(exitSource, false, true).index);
