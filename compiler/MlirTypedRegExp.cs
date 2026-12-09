@@ -72,7 +72,7 @@ internal sealed partial class MlirCapturePlan
         var closureCalls = PlainClasses.Calls.ToLookup(call => call.Value, call => call.Key);
         var rootCalls = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming).ToArray();
         var directCallsByFunction = rootCalls.ToDictionary(group => group.Function.symbol, group => group.Calls);
-        var returnedClosures = FindRegExpClosures(c, rootCalls, names, functionValues, declarations, module, incoming);
+        var returnedClosures = FindRecordClosures(c, rootCalls, names, functionValues, declarations, module, incoming);
         var storedClosures = returnedClosures.Values.SelectMany(closure =>
             closure.StoredValues.Select(id => (Id: id, Method: closure.Function.symbol)))
             .ToDictionary(value => value.Id, value => value.Method);
@@ -268,22 +268,9 @@ internal sealed partial class MlirCapturePlan
         foreach (var group in selectedCallbacks) group.Select(this);
         foreach (var (closure, state) in closures)
         {
-            var layout = state.Values.ToArray();
-            var captured = new MlirPlainClasses.ClosureObject(null, state, layout);
-            PlainClasses.ClosureObjects.Add(closure.Creation, captured);
-            PlainClasses.ClosureMethods.Add(closure.Function.symbol, captured);
-            PlainClasses.Methods.Add(closure.Function.symbol);
-            PlainClasses.RecordResults.Add(closure.Factory.symbol, layout);
-            Captured.ExceptWith(state.Keys);
-            foreach (int declaration in closure.Bindings)
-            {
-                int symbol = N(declaration).symbol;
-                (module.Contains(declaration) ? PlainClasses.Instances : PlainClasses.LocalInstances).Add(symbol, layout);
-                Captured.Remove(symbol);
-            }
-            foreach (int call in closure.Calls) RegExpClosureCalls.Add(call, closure.Function.symbol);
+            SelectRecordClosure(closure, state, module, c);
             if (storedClosureSites.TryGetValue(closure.Function.symbol, out var sites))
-                foreach (int call in sites) RegExpClosureCalls.Add(call, closure.Function.symbol);
+                foreach (int call in sites) RecordClosureCalls.Add(call, closure.Function.symbol);
         }
         StringOrRegExpParameters.UnionWith(unionParameters);
         foreach (var (id, text) in unionReads) StringOrRegExpReads.Add(id, text);
@@ -309,7 +296,7 @@ internal sealed partial class MlirCapturePlan
             else PlainClasses.LocalInstances.Add(symbol, layout);
         }
 
-        bool PlanClosureLayouts(out List<(RegExpClosure Closure, Dictionary<int, MlirPlainClasses.Field> State)> layouts)
+        bool PlanClosureLayouts(out List<(RecordClosure Closure, Dictionary<int, MlirPlainClasses.Field> State)> layouts)
         {
             layouts = [];
             var callbacks = selectedCallbacks.ToDictionary(group => group.Parameter, group => group.Targets[0]);
@@ -330,13 +317,7 @@ internal sealed partial class MlirCapturePlan
                     string storage = callback.symbol != 0 ? "!tsnet.clr_delegate" :
                         arrayBindings.Contains(symbol) ? RegExpArrayStorage :
                         bindings.Contains(symbol) ? RegExpStorage :
-                        get_type(binding.type, c).kind switch
-                        {
-                            TypeKind.Number => "!tsnet.number",
-                            TypeKind.Boolean => "!tsnet.optional_boolean",
-                            TypeKind.String => "!tsnet.optional_string",
-                            _ => null
-                        };
+                        ScalarClosureStorage(binding, c);
                     if (storage == null || !published.Add(symbol)) return false;
                     state.Add(symbol, new(binding.name, 0, storage, CallbackSignature: callback));
                 }

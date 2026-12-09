@@ -79,7 +79,7 @@ internal sealed partial class MlirFrontend
                 $"({NumberUnaryDelegateType}, !tsnet.number) -> !tsnet.number", "!tsnet.number"));
         }
 
-        Value CallRegExpClosure(Node call, Node target)
+        Value CallRecordClosure(Node call, Node target)
         {
             var state = Expression(call.left);
             var inputs = EvaluateArguments(call.children);
@@ -92,7 +92,7 @@ internal sealed partial class MlirFrontend
                     throw RejectTyped(call, "A returned closure argument needs general value storage");
                 arguments[i + 1] = DirectArgument(inputs[i], parameters[i], call);
             }
-            return Call(owner.FunctionName(target), MlirCapturePlan.RegExpStorage, arguments);
+            return Unpack(Call(owner.FunctionName(target), owner.AbiType(target), arguments));
         }
 
         Value ThenTypedPromise(Node call)

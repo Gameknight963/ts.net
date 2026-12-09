@@ -2954,8 +2954,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return TypedCollectionCall(n, typedCollectionMethod);
                     if (owner.captures.TypedCallbackCalls.TryGetValue(id, out var callback))
                         return InvokeTypedCallback(n, callback, owner.captures.DirectCallbackCalls.Contains(id));
-                    if (owner.captures.RegExpClosureCalls.TryGetValue(id, out int regexClosure))
-                        return CallRegExpClosure(n, owner.functions[regexClosure]);
+                    if (owner.captures.RecordClosureCalls.TryGetValue(id, out int recordClosure))
+                        return CallRecordClosure(n, owner.functions[recordClosure]);
                     if (owner.captures.ReturnedClosureCalls.TryGetValue(id, out int returnedClosure))
                         return CallReturnedClosure(n, returnedClosure);
                     if (owner.captures.NumberResolverCalls.Contains(id)) return CallPromiseResolver(n);

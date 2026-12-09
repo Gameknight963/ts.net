@@ -263,6 +263,7 @@ internal sealed partial class MlirCapturePlan
             result.PlainClasses.SelectClosureObjects(c, result);
             result.PlanTypedRegExp(c);
             result.PlanReturnedClosures(c);
+            result.PlanMutableReturnedClosures(c);
             result.PlanStaticBindings(c);
             result.FinalizeReturnedClosures();
             result.PlainClasses.Select(c, result);
