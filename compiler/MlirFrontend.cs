@@ -2674,6 +2674,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             if (owner.captures.MissingOwnedArrayLiterals.TryGetValue(id, out string missingArray))
                 return MissingOwnedArray(missingArray, explicitNull: N(id).kind == NodeKind.Null);
+            if (owner.captures.OptionalOwnedArrayProjections.TryGetValue(id, out string projectedArray))
+                return OptionalOwnedArrayProjection(N(id), projectedArray);
             if (owner.captures.TextDecoderConstructions.Contains(id)) return Call("__tsnet_new_text_decoder", TextDecoderStorage);
             if (classAppendReferences != null && classAppendReferences.TryGetValue(id, out var appendReference)) return appendReference;
             if (classArrayProjections.TryGetValue(id, out var projected)) return projected;

@@ -286,3 +286,30 @@ catch { console.log("null table"); }
 try { console.log(readNullableTable({ table: new Uint16Array([8]) }, 0, true)); }
 catch { console.log("cleared table"); }
 console.log(tableIndexCalls);
+
+interface BufferOptions {
+    out?: Uint8Array;
+    dictionary?: Uint8Array;
+}
+
+function expandBuffer(data: Uint8Array, out?: Uint8Array, dictionary?: Uint8Array): number {
+    if (out === undefined) out = new Uint8Array(1);
+    if (!dictionary) dictionary = new Uint8Array([1]);
+    out[0] = data[0] + dictionary[0];
+    return out[0];
+}
+
+function forwardBuffers(data: Uint8Array, options?: BufferOptions): number {
+    return expandBuffer(data, options && options.out, options && options.dictionary);
+}
+
+function forwardOmittedBuffers(data: Uint8Array, options?: BufferOptions): number {
+    return expandBuffer(data, options && options.out, options && options.dictionary);
+}
+
+const bufferOutput = new Uint8Array([9]);
+console.log(forwardBuffers(new Uint8Array([3])));
+console.log(forwardBuffers(new Uint8Array([5]), {}));
+console.log(forwardBuffers(new Uint8Array([6]), { dictionary: new Uint8Array([4]), out: bufferOutput }), bufferOutput[0]);
+console.log(forwardBuffers(new Uint8Array([7]), { out: new Uint8Array(0), dictionary: undefined }));
+console.log(forwardOmittedBuffers(new Uint8Array([8])), forwardOmittedBuffers(new Uint8Array([9]), undefined));

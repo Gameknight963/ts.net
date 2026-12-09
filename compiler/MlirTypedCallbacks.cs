@@ -84,7 +84,7 @@ internal sealed partial class MlirPlainClasses
         return sites.Count == 0 ? null : new(function, callIds.ToArray(), sites.ToArray());
     }
 
-    static bool OptionalRecordCandidate(Node parameter, Compiler c) =>
+    internal static bool OptionalRecordCandidate(Node parameter, Compiler c) =>
         parameter.constant && OrdinaryForwardingParameter(parameter) && parameter.type != 0 &&
         get_type(parameter.type, c).kind is TypeKind.Any or TypeKind.Shape;
 

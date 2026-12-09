@@ -23,6 +23,7 @@ internal sealed partial class MlirPlainClasses
     {
         internal readonly int Body = body;
         internal bool MayBeMissing;
+        internal bool HasSuppliedValue;
         internal readonly HashSet<int> Rebindings = [];
         internal readonly HashSet<int> GuardReferences = [];
         internal readonly Dictionary<int, bool> PresenceTests = [];
@@ -210,7 +211,11 @@ internal sealed partial class MlirPlainClasses
                     int input = arguments[i];
                     if (binding.Optional is {} optional && MlirCapturePlan.IsMissingOwnedArrayArgument(input, c))
                         optional.MayBeMissing = true;
-                    else argumentInputs.Add((binding, input));
+                    else
+                    {
+                        if (binding.Optional != null) binding.Optional.HasSuppliedValue = true;
+                        argumentInputs.Add((binding, input));
+                    }
                 }
             }
         }
@@ -285,6 +290,13 @@ internal sealed partial class MlirPlainClasses
             {
                 optional.Rebindings.Add(parent);
                 AddInput(binding, use.right);
+                return true;
+            }
+
+            if (captures.OptionalOwnedArrayProjections.ContainsKey(parent))
+            {
+                optional.GuardReferences.Add(reference);
+                optional.PresenceTests.Add(reference, true);
                 return true;
             }
 
@@ -409,16 +421,24 @@ internal sealed partial class MlirPlainClasses
                  !component.All(ProveOptionalRecordPresence))) continue;
 
             var literals = component.SelectMany(binding => binding.Literals).ToArray();
-            if (literals.Length == 0) continue;
             var reads = component.SelectMany(binding => binding.Reads).ToArray();
             var assignments = component.SelectMany(binding => binding.Assignments).ToArray();
+            bool ProjectedRead(int read) => captures.OptionalOwnedArrayProjections.ContainsKey(captures.Parents.at(read));
+            var projectedFields = reads.Where(ProjectedRead).Select(read => N(read).name).ToHashSet();
+            if (literals.Length == 0 && (component.Count != 1 ||
+                root.Optional is not { MayBeMissing: true, HasSuppliedValue: false } omitted ||
+                omitted.Rebindings.Count != 0 || projectedFields.Count == 0 || !reads.All(ProjectedRead))) continue;
             var arrayFields = SelectOptionalArrayFields(reads.Concat(assignments));
             if (arrayFields == null || arrayFields.Count != 0 &&
                 component.Any(binding => binding.List != null || binding.Missing.Count != 0 || binding.Patterns.Count != 0)) continue;
             if (literals.Any(literal => literal.Value.Any(field => field.Storage == missingArrayField &&
                 !arrayFields.ContainsKey(field.Name)))) continue;
-            var layout = arrayFields.Count == 0 ? literals[0].Value :
-                literals[0].Value.Where(field => !arrayFields.ContainsKey(field.Name)).Concat(arrayFields.Values).ToArray();
+            if (projectedFields.Count != 0 && (assignments.Any(id => projectedFields.Contains(N(N(id).left).name)) ||
+                literals.Any(literal => literal.Value.Any(field => projectedFields.Contains(field.Name) &&
+                    field.Storage == missingArrayField && N(field.Initializer).kind == NodeKind.Null)))) continue;
+            var first = literals.Length == 0 ? Array.Empty<Field>() : literals[0].Value;
+            var layout = arrayFields.Count == 0 ? first :
+                first.Where(field => !arrayFields.ContainsKey(field.Name)).Concat(arrayFields.Values).ToArray();
             if (layout.Length == 0) continue;
             var fields = layout.ToDictionary(field => field.Name);
             int requiredCount = layout.Length - arrayFields.Count;

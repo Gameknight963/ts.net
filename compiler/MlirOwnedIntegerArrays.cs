@@ -17,6 +17,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> NullableOwnedArrayLocals = [];
     internal readonly Dictionary<int, string> MissingOwnedArrayLiterals = [];
     internal readonly Dictionary<int, string> GuardedOwnedArrayReads = [];
+    internal readonly Dictionary<int, string> OptionalOwnedArrayProjections = [];
     internal readonly HashSet<int> OwnedArrayFallbacks = [];
     internal readonly Dictionary<int, string> OwnedArrayRecordFields = [];
     internal readonly HashSet<int> OwnedArrayAssertions = [];
@@ -144,6 +145,7 @@ internal sealed partial class MlirCapturePlan
         var nullableLocals = new HashSet<int>();
         var missingLiterals = new Dictionary<int, string>();
         var guardedReads = new Dictionary<int, string>();
+        var projections = new Dictionary<int, string>();
         var fallbacks = new HashSet<int>();
         var recordFields = new Dictionary<int, string>();
         var decodeInputs = new HashSet<int>();
@@ -315,6 +317,7 @@ internal sealed partial class MlirCapturePlan
         NullableOwnedArrayLocals.UnionWith(nullableLocals);
         foreach (var (id, storage) in missingLiterals) MissingOwnedArrayLiterals.Add(id, storage);
         foreach (var (id, storage) in guardedReads) GuardedOwnedArrayReads.Add(id, storage);
+        foreach (var (id, storage) in projections) OptionalOwnedArrayProjections.Add(id, storage);
         OwnedArrayFallbacks.UnionWith(fallbacks);
         foreach (var (id, storage) in recordFields) OwnedArrayRecordFields.Add(id, storage);
         OwnedArrayAssertions.UnionWith(assertions);
@@ -432,6 +435,12 @@ internal sealed partial class MlirCapturePlan
             if (mayBeMissing)
             {
                 if (!optional.TryAdd(parameter.symbol, storage)) return optional[parameter.symbol] == storage;
+                foreach (var arguments in group.Arguments)
+                {
+                    int argument = arguments[position];
+                    if (!IsMissingOwnedArrayArgument(argument, c) && !PlanOptionalRecordProjection(argument, storage) &&
+                        !Require(argument, storage)) return false;
+                }
                 if (hasArrayDefault)
                 {
                     if (!Require(parameter.left, storage) || !Bind(parameter.symbol, storage)) return false;
@@ -439,19 +448,32 @@ internal sealed partial class MlirCapturePlan
                 else
                 {
                     if (TypedArrayBindings.ContainsKey(parameter.symbol) || !bindings.TryAdd(parameter.symbol, storage)) return false;
-                    bool presentOnEntry = group.Arguments.All(arguments => !IsMissingOwnedArrayArgument(arguments[position], c));
+                    bool presentOnEntry = group.Arguments.All(arguments =>
+                        !IsMissingOwnedArrayArgument(arguments[position], c) && !projections.ContainsKey(arguments[position]));
                     if (!ProveOptionalArrayUses(get_symbol(group.Function.symbol, c).function, group.Function.left,
                         parameter.symbol, storage, presentOnEntry)) return false;
                 }
+                return true;
             }
-            else if (!Bind(parameter.symbol, storage)) return false;
+            return Bind(parameter.symbol, storage) && group.Arguments.All(arguments => Require(arguments[position], storage));
+        }
 
-            foreach (var arguments in group.Arguments)
-            {
-                int argument = arguments[position];
-                if (mayBeMissing && IsMissingOwnedArrayArgument(argument, c)) continue;
-                if (!Require(argument, storage)) return false;
-            }
+        bool PlanOptionalRecordProjection(int id, string storage)
+        {
+            var node = N(id);
+            if (incoming[id] != 1 || node is not
+                { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                !is_text(get_token(node.token, c).text, "&&", c)) return false;
+            var record = N(node.left);
+            var member = N(node.right);
+            if (record.kind != NodeKind.Name || !PlainProperty(node.right) ||
+                N(member.left) is not { kind: NodeKind.Name } receiver || receiver.symbol != record.symbol ||
+                incoming[node.left] != 1 || incoming[member.left] != 1 || declarations[record.symbol].Count() != 1 ||
+                declarations[record.symbol].Single().Value is not { IsParameter: true } binding ||
+                !MlirPlainClasses.OptionalRecordCandidate(binding.Source, c)) return false;
+            if (projections.TryGetValue(id, out string existing)) return existing == storage;
+            if (!recordFields.TryAdd(node.right, storage)) return false;
+            projections.Add(id, storage);
             return true;
         }
 
@@ -817,6 +839,14 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
+        Value OptionalOwnedArrayProjection(Node node, string storage)
+        {
+            if (!owner.captures.PlainClasses.Reads.TryGetValue(node.right, out var field) || field.Storage != storage)
+                throw RejectTyped(node, "Optional array argument needs a typed record field");
+            var receiver = Expression(node.left);
+            return Merge(Truthy(receiver, N(node.left)), () => ReadClrField(receiver, field), () => MissingOwnedArray(storage), node);
+        }
+
         Value OwnedArrayFallback(Node node)
         {
             var value = Expression(node.left);
