@@ -27,7 +27,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 				continue
 			}
 			symbol := b.c.GetSymbolAtLocation(declaration.Name())
-			if symbol == nil || len(symbol.Declarations) != 1 || symbol.Declarations[0] != declaration {
+			if symbol == nil || !uniqueModuleImplementation(declaration, symbol.Declarations) {
 				continue
 			}
 			candidates[declaration] = statement
@@ -68,8 +68,16 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 		for _, statement := range file.Statements.Nodes {
 			// Module discovery already retained these dependencies. A live
 			// value reference, or an entry export, roots the actual binding.
-			if !unused[statement] && statement.Kind != ast.KindImportDeclaration &&
-				statement.Kind != ast.KindExportDeclaration {
+			switch statement.Kind {
+			case ast.KindImportDeclaration, ast.KindExportDeclaration:
+				continue
+			case ast.KindFunctionDeclaration:
+				// Overload signatures are erased and do not reference any value.
+				if statement.Body() == nil {
+					continue
+				}
+			}
+			if !unused[statement] {
 				pending = append(pending, statement)
 			}
 		}
@@ -105,6 +113,21 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 		}
 	}
 	return unused
+}
+
+func uniqueModuleImplementation(implementation *ast.Node, declarations []*ast.Node) bool {
+	found := false
+	for _, declaration := range declarations {
+		if declaration == implementation {
+			found = true
+			continue
+		}
+		if implementation.Kind != ast.KindFunctionDeclaration || declaration.Kind != ast.KindFunctionDeclaration ||
+			declaration.Parent != implementation.Parent || declaration.Body() != nil {
+			return false
+		}
+	}
+	return found
 }
 
 func removableModuleDeclaration(statement *ast.Node) *ast.Node {

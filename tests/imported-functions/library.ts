@@ -4,6 +4,8 @@ function twice(value: number): number {
     return value * 2;
 }
 
+export function calculate(value: 0): number;
+export function calculate(value: number): number;
 export function calculate(value: number): number {
     return twice(value) + 1;
 }
@@ -16,6 +18,13 @@ export const makeCounter = (): (() => number) => {
 export function dormantFunction(): number {
     const counter: () => number = makeCounter();
     return counter() + counter();
+}
+
+export function dormantOverload(value: 0): number;
+export function dormantOverload(value: number): number;
+export function dormantOverload(value: number): number {
+    const proxy = new Proxy({ value }, {});
+    return dormantFunction() + proxy.value;
 }
 
 class Reader {
