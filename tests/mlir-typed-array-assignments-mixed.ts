@@ -9,3 +9,9 @@ function select(flag: boolean): Uint16Array | Int32Array {
 }
 
 console.log(select(true)[0], select(false)[0]);
+
+function branch(flag: boolean): Uint16Array | Int32Array {
+    return flag ? new Uint16Array([65537]) : new Int32Array([65537]);
+}
+
+console.log(branch(true)[0], branch(false)[0]);

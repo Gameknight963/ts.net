@@ -31,3 +31,22 @@ const signed = create(false);
 signed[1] = 4294967295;
 console.log(create(true).length, signed.length, signed[1]);
 console.log(incrementAt(new Uint8Array([1]), shared));
+
+let selectionEffects = 0;
+function choose(flag: boolean, first: Uint16Array, second: Uint16Array): Uint16Array {
+    selectionEffects++;
+    return flag ? first : second;
+}
+const selected = choose(true, seed, fresh);
+selected[0] = 13;
+
+function makeBranch(length: number): Uint16Array {
+    selectionEffects += length;
+    return new Uint16Array(length);
+}
+function selectBranch(): boolean {
+    selectionEffects++;
+    return false;
+}
+const branch = selectBranch() ? makeBranch(10) : makeBranch(2);
+console.log(seed[0], fresh[0], branch.length, selectionEffects);

@@ -149,6 +149,11 @@ internal sealed partial class MlirCapturePlan
             {
                 if (!Bind(target.symbol, storage) || !Queue(parent, storage)) return;
             }
+            else if (use is { kind: NodeKind.Conditional, left: not 0, right: not 0, third: not 0, fourth: 0, children: 0 } &&
+                (use.right == id || use.third == id))
+            {
+                if (!Require(use.right, storage) || !Require(use.third, storage) || !Queue(parent, storage)) return;
+            }
             else if (use.kind == NodeKind.Return && use.left == id)
             {
                 if (!BindReturn(parent, storage)) return;
