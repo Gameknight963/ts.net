@@ -113,3 +113,25 @@ byteCounter.add(bytes, 1);
 console.log(byteCounter.read(), otherCounter.read());
 otherCounter.add(new Uint8Array(0), 0);
 console.log(otherCounter.read());
+
+function namedCounter(value: number) {
+    function add(amount: number): void { value += amount; }
+    function read(): number { return value; }
+    return { add, current: read };
+}
+
+function namedEditor(initial: string) {
+    let text: string = initial;
+    const append = (part: string): void => { text += part; };
+    function read(): string { return text; }
+    const editor = { append, read };
+    return editor;
+}
+
+const namedA = namedCounter(2), namedB = namedCounter(30);
+namedA.add(5);
+namedB.add(3);
+console.log(namedA.current(), namedB.current());
+const namedText = namedEditor("start");
+namedText.append(" end");
+console.log(namedText.read());

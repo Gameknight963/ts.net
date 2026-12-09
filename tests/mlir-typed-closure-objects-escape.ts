@@ -42,3 +42,15 @@ const byteCounter = makeByteCounter();
 byteCounter.add(new Uint8Array([2]));
 byteCounter.add(new Uint16Array([500]) as unknown as Uint8Array);
 console.log(byteCounter.read());
+
+function namedCounter(value: number) {
+    function add(amount: number): void { value += amount; }
+    function read(): number { return value; }
+    add(2);
+    return { add, read };
+}
+
+const named = namedCounter(5);
+const readNamed = named.read;
+named.add(3);
+console.log(readNamed());

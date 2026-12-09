@@ -1999,7 +1999,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         !owner.captures.OmittedOptionAliases.Contains(n.symbol) &&
                         !owner.captures.ModuleArrows.ContainsKey(n.symbol) &&
                         !owner.captures.TypedMicrotaskAliases.ContainsKey(n.symbol) &&
-                        !owner.captures.LocalArrowDeclarations.Contains(n.symbol) &&
+                        !owner.captures.ElidedLocalFunctionBindings.Contains(n.symbol) &&
                         !owner.captures.OwnedArrayConstructorAliases.Contains(n.symbol) &&
                         !owner.captures.PlainClasses.Instances.ContainsKey(n.symbol) &&
                         !owner.captures.PlainClasses.ErasedConstructorDeclarations.Contains(id) &&
@@ -3520,7 +3520,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Variable:
                 {
                     if (owner.captures.OmittedOptionAliases.Contains(n.symbol)) break;
-                    if (owner.captures.LocalArrowDeclarations.Contains(n.symbol)) break;
+                    if (owner.captures.ElidedLocalFunctionBindings.Contains(n.symbol)) break;
                     if (owner.captures.PlainClasses.ErasedConstructorDeclarations.Contains(id)) break;
                     if (owner.captures.TypedMicrotaskAliases.TryGetValue(n.symbol, out bool moduleMicrotaskAlias) &&
                         !moduleMicrotaskAlias) break;

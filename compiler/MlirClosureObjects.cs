@@ -125,19 +125,36 @@ internal sealed partial class MlirPlainClasses
 
             var methods = new Dictionary<int, Node>();
             var methodIds = new HashSet<int>();
+            var localMethods = new HashSet<int>();
             foreach (int id in List(literal.children))
             {
                 var property = N(id);
                 if (property is not { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0, fourth: 0,
                     children: 0, constant: false } || is_text(property.name, "__proto__", c)) return;
-                var value = N(property.left);
+                int valueId = property.left;
+                bool named = N(valueId).kind == NodeKind.Name;
+                if (named)
+                {
+                    int symbol = N(valueId).symbol;
+                    if (incoming[valueId] != 1 || names[symbol].Count() != 1 || declarations[symbol].Count() != 1 ||
+                        captures.Captured.Contains(symbol) || captures.ElidedLocalFunctionBindings.Contains(symbol)) return;
+                    var (declaration, binding) = declarations[symbol].Single();
+                    if (!stateDeclarations.Contains(declaration) || incoming[declaration] != 1 ||
+                        Parent(binding.Source.left) != declaration ||
+                        !localMethods.Add(symbol)) return;
+                    valueId = binding.Source.left;
+                }
+                var value = N(valueId);
                 if (value is not { kind: NodeKind.FunctionValue, left: not 0, right: 0, third: 0, fourth: 0,
-                    children: 0, constant: false } || incoming[property.left] != 1 ||
+                    children: 0, constant: false } || incoming[valueId] != 1 ||
                     functionValues[value.symbol].Count() != 1 || names.Contains(value.symbol) ||
-                    FunctionId(value) != value.left || Parent(value.left) != property.left) return;
+                    FunctionId(value) != value.left || Parent(value.left) != valueId) return;
                 var method = N(value.left);
-                if (method is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0,
-                    internal_continuation: false } || Methods.Contains(method.symbol) ||
+                if (method is not { kind: NodeKind.Function, left: not 0, right: 0, fourth: 0,
+                    internal_continuation: false } || method.symbol != value.symbol || named && method.constant ||
+                    method.third != 0 && (!named || N(method.third).kind != NodeKind.Undefined ||
+                        !is_text(get_token(N(method.third).token, c).text, "function prototype", c)) ||
+                    Methods.Contains(method.symbol) || ClosureMethods.ContainsKey(method.symbol) ||
                     !List(method.children).All(PlainParameter) ||
                     !methods.TryAdd(property.name, method) || !methodIds.Add(value.left)) return;
             }
@@ -244,6 +261,7 @@ internal sealed partial class MlirPlainClasses
             foreach (var (symbol, moduleBinding) in aliases)
                 (moduleBinding ? Instances : LocalInstances).Add(symbol, layout);
             foreach (var (call, method) in calls) Calls.Add(call, method);
+            captures.ElidedLocalFunctionBindings.UnionWith(localMethods);
             RecordComparisons.UnionWith(comparisons);
             captures.Captured.ExceptWith(state.Keys);
             captures.Captured.ExceptWith(aliases.Keys);

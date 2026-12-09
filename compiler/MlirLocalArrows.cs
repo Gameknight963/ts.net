@@ -7,7 +7,7 @@ internal sealed partial class MlirCapturePlan
     internal sealed record LocalArrow(MlirPlainClasses.RootCallSites Sites, Node[] Captures);
     internal readonly Dictionary<int, LocalArrow> LocalArrowCalls = [];
     internal readonly Dictionary<int, LocalArrow> LocalArrowFunctions = [];
-    internal readonly HashSet<int> LocalArrowDeclarations = [];
+    internal readonly HashSet<int> ElidedLocalFunctionBindings = [];
     internal readonly Dictionary<int, MlirPlainClasses.Field> LocalArrowCells = [];
     internal readonly HashSet<int> LocalArrowArrayReferences = [];
     internal readonly HashSet<int> VoidDirectArrows = [];
@@ -277,7 +277,7 @@ internal sealed partial class MlirCapturePlan
 
     void SelectDirectLocalFunction(int binding, LocalArrow arrow)
     {
-        LocalArrowDeclarations.Add(binding);
+        ElidedLocalFunctionBindings.Add(binding);
         LocalArrowFunctions[arrow.Sites.Function.symbol] = arrow;
         foreach (int call in arrow.Sites.Calls) LocalArrowCalls[call] = arrow;
     }
