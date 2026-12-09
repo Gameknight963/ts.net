@@ -82,6 +82,28 @@ internal sealed partial class MlirCapturePlan
                 if (reads.Contains(current) || !declared && writes.Contains(current)) return false;
                 var node = N(current);
                 if (node.kind is NodeKind.Function or NodeKind.FunctionValue or NodeKind.Break or NodeKind.Continue) continue;
+                if (presenceOnTrue != null && node is { left: not 0, right: not 0, fourth: 0, children: 0 })
+                {
+                    if (node.kind == NodeKind.Conditional && node.third != 0)
+                    {
+                        var present = presenceOnTrue(node.left);
+                        pending.Push(node.left);
+                        if (present != true) pending.Push(node.right);
+                        if (present != false) pending.Push(node.third);
+                        continue;
+                    }
+                    if (node.kind == NodeKind.Binary && node.third == 0)
+                    {
+                        int token = get_token(node.token, c).text;
+                        bool and = is_text(token, "&&", c);
+                        if (and || is_text(token, "||", c))
+                        {
+                            pending.Push(node.left);
+                            if (presenceOnTrue(node.left) != and) pending.Push(node.right);
+                            continue;
+                        }
+                    }
+                }
                 pending.Push(node.left);
                 pending.Push(node.right);
                 pending.Push(node.third);

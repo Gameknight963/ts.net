@@ -114,3 +114,23 @@ function suppliedLength(buffer?: Uint16Array): number {
 }
 const emptyWords = new Uint16Array(0);
 console.log(compareUndefined()[0], compareUndefined(emptyWords).length, suppliedLength(), suppliedLength(emptyWords));
+
+function dictionaryLength(dictionary?: Uint8Array): number {
+    return dictionary ? dictionary.length : 7;
+}
+function inverseLength(dictionary?: Uint8Array): number {
+    return !dictionary ? 8 : dictionary.length;
+}
+let sizeChecks = 0;
+function checkSize(length: number): boolean {
+    sizeChecks++;
+    return length > 0;
+}
+function guardedAnd(dictionary?: Uint8Array): boolean {
+    return dictionary !== undefined && checkSize(dictionary.length);
+}
+function guardedOr(dictionary?: Uint8Array): boolean {
+    return dictionary === undefined || checkSize(dictionary.length);
+}
+console.log(dictionaryLength(), dictionaryLength(emptyOutput), inverseLength(), inverseLength(sourceOutput));
+console.log(guardedAnd(), guardedAnd(emptyOutput), guardedOr(), guardedOr(sourceOutput), sizeChecks);
