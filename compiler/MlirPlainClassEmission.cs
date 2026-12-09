@@ -97,7 +97,8 @@ internal sealed partial class MlirFrontend
 
         Value ConstructPlainClass(Node node, MlirPlainClasses.Construction plan, bool classChecked = false)
         {
-            if (!classChecked) Line($"\"tsnet.static_check\"() {{slot = \"{plan.ClassSymbol}\"}} : () -> ()");
+            if (plan.ClassSymbol != 0 && !classChecked)
+                Line($"\"tsnet.static_check\"() {{slot = \"{plan.ClassSymbol}\"}} : () -> ()");
             var arguments = new List<Value>();
             for (int argument = node.children; argument != 0; argument = N(argument).next)
             {

@@ -30,3 +30,24 @@ console.log(first.label);
 console.log(second.label);
 console.log(first.ready);
 console.log(second.ready);
+
+function argumentNumber(): number { console.log("number argument"); return 7; }
+function argumentText(): string { console.log("string argument"); return "legacy"; }
+function argumentFlag(): boolean { console.log("boolean argument"); return false; }
+
+type LegacyFields = { value: number; label: string; ready: boolean; constant: number };
+
+function readFunctionConstructor(): number {
+    const Legacy: any = function(this: any, value: number, label: string, ready: boolean): void {
+        this.value = value;
+        this.label = label;
+        this.ready = ready;
+        this.constant = -2;
+    };
+    const local = new Legacy(argumentNumber(), argumentText(), argumentFlag()) as LegacyFields;
+    console.log(local.label, local.ready, local.constant);
+    console.log((new Legacy(8, "second", true) as LegacyFields).label);
+    return local.value;
+}
+
+console.log(readFunctionConstructor());

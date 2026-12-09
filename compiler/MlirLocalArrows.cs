@@ -173,7 +173,7 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
-    bool BindingPrecedes(int declaration, int call, int[] incoming, Compiler c)
+    internal bool BindingPrecedes(int declaration, int call, int[] incoming, Compiler c)
     {
         int Parent(int id) => Parents.at(id);
         Node N(int id) => id == 0 ? default : get_node(id, c);
