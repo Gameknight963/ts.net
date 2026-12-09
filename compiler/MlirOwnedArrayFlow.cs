@@ -18,9 +18,20 @@ internal sealed partial class MlirCapturePlan
         if (!reads.Concat(writes).All(InBlock) || clears != null && !clears.All(InBlock)) return false;
 
         var canClear = new HashSet<int>();
+        var canClearOnBackEdge = new HashSet<int>();
         if (clears != null)
+        {
             foreach (int clear in clears)
-                for (int id = clear; id != block && canClear.Add(id); id = Parents.at(id)) { }
+            {
+                int exitedLoop = LoopExitedByClear(clear);
+                for (int id = clear; id != block; id = Parents.at(id))
+                {
+                    canClear.Add(id);
+                    if (id != exitedLoop && N(id).kind is NodeKind.While or NodeKind.Do or NodeKind.For)
+                        canClearOnBackEdge.Add(id);
+                }
+            }
+        }
 
         bool declared = parameterBody != 0;
         bool assigned = declared && initializer;
@@ -34,6 +45,38 @@ internal sealed partial class MlirCapturePlan
                 if (N(parent).kind == NodeKind.Function) return false;
             }
             return false;
+        }
+
+        int LoopExitedByClear(int clear)
+        {
+            int expression = clear;
+            int statement = Parents.at(expression);
+            while (incoming[expression] == 1 && PlainSequence(N(statement)) &&
+                   (N(statement).left == expression || N(statement).right == expression))
+            {
+                expression = statement;
+                statement = Parents.at(expression);
+            }
+            var node = N(statement);
+            if (incoming[expression] != 1 || incoming[statement] != 1 || node.kind != NodeKind.Expression ||
+                node.left != expression || N(Parents.at(statement)).kind != NodeKind.Block ||
+                incoming[node.next] != 1 ||
+                N(node.next) is not { kind: NodeKind.Break, left: not 0 } jump) return 0;
+
+            for (int child = statement, parent = Parents.at(child); parent != 0; child = parent, parent = Parents.at(child))
+            {
+                var enclosing = N(parent);
+                if (parent == jump.left)
+                    return enclosing.kind switch
+                    {
+                        NodeKind.While or NodeKind.Do when enclosing.right == child => parent,
+                        NodeKind.For when enclosing.fourth == child => parent,
+                        _ => 0
+                    };
+                if (enclosing.kind != NodeKind.Block &&
+                    (enclosing.kind != NodeKind.If || enclosing.right != child && enclosing.third != child)) return 0;
+            }
+            return 0;
         }
 
         bool Walk(int id, ref bool assigned)
@@ -70,13 +113,14 @@ internal sealed partial class MlirCapturePlan
             {
                 int test = node.kind == NodeKind.For ? node.right : node.left;
                 if (node.kind == NodeKind.For && !ReadsAreAssigned(node.left, assigned)) return false;
-                bool head = assigned && !canClear.Contains(id);
+                bool head = assigned && !canClearOnBackEdge.Contains(id);
                 if (!ReadsAreAssigned(test, head)) return false;
                 bool body = head || node.kind != NodeKind.Do && presenceOnTrue?.Invoke(test) == true;
                 if (!Walk(node.kind == NodeKind.For ? node.fourth : node.right, ref body)) return false;
                 // A continue can reach the update without the body's last write.
                 if (node.kind == NodeKind.For && !ReadsAreAssigned(node.third, head)) return false;
-                assigned = head;
+                // A clear followed by a break still reaches the loop exit.
+                assigned = assigned && !canClear.Contains(id);
                 return true;
             }
             // Writes in an opaque region cannot establish a fact outside it.

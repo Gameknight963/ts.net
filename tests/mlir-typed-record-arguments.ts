@@ -156,9 +156,25 @@ function sumTables(state: TableState, skipFirst: boolean, stopEarly: boolean): n
     return total;
 }
 
+function clearOnBreak(state: TableState, last: number): number {
+    let table = state.table;
+    if (!table) table = new Uint16Array([3]);
+    let total = 0;
+    for (let i = 0; i < 5; ++i) {
+        total += table[0];
+        if (i === last) {
+            total += i, table = null;
+            break;
+        }
+    }
+    state.table = table;
+    return total;
+}
+
 const savedTable = new Uint16Array([8]);
 const tableState: TableState = { table: savedTable };
 console.log(readAndClear(tableState, true), savedTable[0]);
 console.log(readAndClear(tableState, false), readAndClear(tableState, false));
 console.log(cycleTable({}, 3), cycleTable({ table: new Uint16Array(0) }, 1));
 console.log(sumTables({}, true, false), sumTables({}, false, true), sumTables({ table: savedTable }, true, true));
+console.log(clearOnBreak({}, 2), clearOnBreak({ table: new Uint16Array([5]) }, 8));
