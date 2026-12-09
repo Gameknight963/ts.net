@@ -548,3 +548,11 @@ function numericTimestamp(options: TimestampOptions): number {
 
 console.log(numericTimestamp({}), numericTimestamp({ mtime: 0 }), numericTimestamp({ mtime: 123 }));
 console.log(8 as unknown, "text" as unknown, true as unknown);
+
+function omittedTimestamp(options: TimestampOptions): number {
+    const absent = options.mtime != markChildWrite();
+    console.log(absent, options.mtime === undefined);
+    return (options.mtime as number | undefined) || 17;
+}
+
+console.log(omittedTimestamp({}), omittedTimestamp({ mtime: undefined }), childWriteEffects);

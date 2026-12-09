@@ -593,6 +593,17 @@ internal sealed partial class MlirPlainClasses
             _ => null
         };
 
+        bool ComparedWithNumber(int id)
+        {
+            var comparison = N(captures.Parents.at(id));
+            int other = comparison.left == id ? comparison.right : comparison.right == id ? comparison.left : 0;
+            if (comparison.kind != NodeKind.Binary || other == 0 || OptionalScalarStorage(N(other)) != "!tsnet.number")
+                return false;
+            int token = get_token(comparison.token, c).text;
+            return is_text(token, "==", c) || is_text(token, "!=", c) ||
+                is_text(token, "===", c) || is_text(token, "!==", c);
+        }
+
         Dictionary<int, Field> SelectOptionalArrayFields(IEnumerable<int> uses)
         {
             var fields = new Dictionary<int, Field>();
@@ -684,7 +695,9 @@ internal sealed partial class MlirPlainClasses
                     if (!write && (storage == null && stringFields.Contains(name) ||
                         use.type != 0 && get_type(use.type, c).kind == TypeKind.String))
                         storage = "!tsnet.optional_string";
-                    if (!write && storage == null && numberFields.Contains(name))
+                    // The comparison supplies a representation for a missing field.
+                    // Every supplied value still has to match the selected layout.
+                    if (!write && storage == null && (numberFields.Contains(name) || ComparedWithNumber(id)))
                         storage = "!tsnet.number";
                     if (storage == null || name == 0 || arrayFields.ContainsKey(name) || InheritedObjectProperty(name, c) ||
                         literals.All(literal => literal.Value.Any(field => field.Name == name && field.Storage != missingField))) continue;
