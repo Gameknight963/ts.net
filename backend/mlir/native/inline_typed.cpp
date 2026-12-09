@@ -7,6 +7,8 @@
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Pass/PassRegistry.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/StringExtras.h"
 
@@ -17,7 +19,7 @@ using CallCounts = llvm::DenseMap<Operation *, unsigned>;
 using DirectCalls = llvm::DenseMap<Operation *, SmallVector<func::FuncOp, 4>>;
 constexpr unsigned largeBody = 1000;
 
-bool keepSeparate(func::FuncOp function, const CallCounts &counts, const DirectCalls &calls) {
+bool keepSeparate(func::FuncOp function, const CallCounts &counts, const DirectCalls &calls, bool &hasProof) {
     unsigned sites = counts.lookup(function);
     if (sites == 0 || function.getSymName() == "__tsnet_initialize" ||
         function.getSymName() == "__tsnet_body") return false;
@@ -25,7 +27,10 @@ bool keepSeparate(func::FuncOp function, const CallCounts &counts, const DirectC
     unsigned operations = 0;
     bool hasTsnetOperation = false;
     if (function.walk([&](Operation *op) {
-            if (sites > 1 && isa<tsnet::ProvenStringOp, tsnet::ProvenNumberOp>(op)) return WalkResult::interrupt();
+            if (isa<tsnet::ProvenStringOp, tsnet::ProvenNumberOp>(op)) {
+                hasProof = true;
+                if (sites > 1) return WalkResult::interrupt();
+            }
             if (operations < largeBody) ++operations;
             hasTsnetOperation |= isa_and_nonnull<tsnet::Dialect>(op->getDialect());
             return WalkResult::advance();
@@ -55,6 +60,26 @@ bool keepSeparate(func::FuncOp function, const CallCounts &counts, const DirectC
     return false;
 }
 
+void keepIndependentBodies(const CallCounts &counts, const llvm::DenseMap<Operation *, Operation *> &callers,
+                           const llvm::DenseSet<Operation *> &singleUse, llvm::DenseSet<Operation *> &kept) {
+    llvm::DenseMap<Operation *, SmallVector<Operation *, 2>> groups;
+    for (auto *function : singleUse) {
+        llvm::SmallPtrSet<Operation *, 16> chain{function};
+        Operation *owner = function;
+        while (counts.lookup(owner) == 1) {
+            owner = callers.lookup(owner);
+            if (!chain.insert(owner).second || singleUse.contains(owner)) {
+                // A nested candidate contributes to its enclosing body only.
+                owner = nullptr;
+                break;
+            }
+        }
+        if (owner) groups[owner].push_back(function);
+    }
+    for (const auto &group : groups)
+        if (group.second.size() > 1) kept.insert(group.second.begin(), group.second.end());
+}
+
 struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(InlineTyped)
     InlineTyped() = default;
@@ -79,23 +104,38 @@ struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
             callers[callee] = caller;
         });
 
-        std::string kept;
+        llvm::DenseSet<Operation *> shared, singleUse, withProof, kept;
         for (auto function : module.getOps<func::FuncOp>()) {
-            if (!keepSeparate(function, counts, calls)) continue;
+            bool hasProof = false;
+            if (!keepSeparate(function, counts, calls, hasProof)) continue;
+            if (counts.lookup(function) > 1) shared.insert(function);
+            else {
+                singleUse.insert(function);
+                if (hasProof) withProof.insert(function);
+            }
+        }
+        kept.insert(shared.begin(), shared.end());
+        for (auto *function : llvm::make_early_inc_range(singleUse)) {
+            // Let an already retained shared wrapper absorb its private helper.
+            if (shared.contains(callers.lookup(function))) singleUse.erase(function);
+            else if (!withProof.contains(function)) kept.insert(function);
+        }
+        // A proof-dependent body can usually specialize in its caller. Limit
+        // that growth when independent large bodies would meet in one caller.
+        // Keep the groups stable when the emitter retries one function inline.
+        keepIndependentBodies(counts, callers, singleUse, kept);
+
+        std::string keptNames;
+        for (auto function : module.getOps<func::FuncOp>()) {
+            if (!kept.contains(function)) continue;
             auto hexName = llvm::toHex(function.getSymName());
             if (hexName == inlineFunction.getValue()) continue;
-            if (counts.lookup(function) == 1) {
-                auto caller = cast<func::FuncOp>(callers.lookup(function));
-                // Let an already retained shared wrapper absorb its private helper.
-                if (counts.lookup(caller) > 1 && keepSeparate(caller, counts, calls) &&
-                    llvm::toHex(caller.getSymName()) != inlineFunction.getValue()) continue;
-            }
             auto mark = UnitAttr::get(&getContext());
             function->setAttr(tsnet::keepCallAttr, mark);
-            if (!kept.empty()) kept += ',';
-            kept += hexName;
+            if (!keptNames.empty()) keptNames += ',';
+            keptNames += hexName;
         }
-        if (!kept.empty()) module->setAttr("tsnet.kept_large_calls", StringAttr::get(&getContext(), kept));
+        if (!keptNames.empty()) module->setAttr("tsnet.kept_large_calls", StringAttr::get(&getContext(), keptNames));
 
         OpPassManager inliner(ModuleOp::getOperationName());
         auto result = parsePassPipeline("inline{default-pipeline=\"canonicalize{top-down=false}\"}", inliner);

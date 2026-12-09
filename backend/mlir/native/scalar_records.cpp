@@ -2,16 +2,24 @@
 #include "tsnet_dialect.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/IR/Dominance.h"
+#include "mlir/IR/Matchers.h"
+#include "mlir/IR/SymbolTable.h"
 #include "mlir/Interfaces/DataLayoutInterfaces.h"
 #include "mlir/Transforms/Mem2Reg.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/MapVector.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/Pass/Pass.h"
+#include <cmath>
+#include <limits>
+#include <optional>
 
 namespace {
 using namespace mlir;
@@ -177,6 +185,223 @@ void scalarizeRecord(tsnet::ClrRecordNewOp allocation) {
     allocation.erase();
 }
 
+// Merging writes or callers keeps the least precise of their facts.
+enum class NumberFact { Absent, Index, Unknown };
+using NumberFields = llvm::SmallDenseMap<StringAttr, NumberFact, 4>;
+
+NumberFact numberFact(Value number, ModuleOp module) {
+    auto pack = number.getDefiningOp<tsnet::NumberPackOp>();
+    if (!pack) return NumberFact::Unknown;
+    IntegerAttr present;
+    if (matchPattern(pack->getOperand(1), m_Constant(&present)) && present.getValue().isZero())
+        return NumberFact::Absent;
+    Value payload = pack->getOperand(0);
+    FloatAttr literal;
+    if (matchPattern(payload, m_Constant(&literal))) {
+        double value = literal.getValueAsDouble();
+        if (!std::signbit(value) && value <= std::numeric_limits<int32_t>::max() && value == std::trunc(value))
+            return NumberFact::Index;
+    }
+    auto call = payload.getDefiningOp<func::CallOp>();
+    if (!call || call.getNumOperands() != 1) return NumberFact::Unknown;
+    auto name = call.getCallee();
+    Type input = call.getOperand(0).getType();
+    if (!(name == "__tsnet_uint8_array_length" && isa<tsnet::Uint8ArrayType>(input)) &&
+        !(name == "__tsnet_byte_view_length" && isa<tsnet::ByteViewType>(input)))
+        return NumberFact::Unknown;
+    auto function = module.lookupSymbol<func::FuncOp>(name);
+    return function && function.isExternal() && function.isPrivate() &&
+        SymbolTable::lookupNearestSymbolFrom<func::FuncOp>(call, call.getCalleeAttr()) == function
+        ? NumberFact::Index : NumberFact::Unknown;
+}
+
+// No alias backedges or different origins at a join. Repeating a call on
+// the same record is checked separately because its callee can mutate it.
+tsnet::ClrRecordNewOp freshOrigin(Value value, unsigned &remaining) {
+    if (remaining == 0) return {};
+    --remaining;
+    if (auto allocation = value.getDefiningOp<tsnet::ClrRecordNewOp>()) return allocation;
+    auto argument = dyn_cast<BlockArgument>(value);
+    if (!argument || argument.getOwner()->isEntryBlock()) return {};
+    Block *block = argument.getOwner();
+    tsnet::ClrRecordNewOp origin;
+    for (Block *predecessor : block->getPredecessors()) {
+        auto edge = dyn_cast<BranchOpInterface>(predecessor->getTerminator());
+        if (!edge || !isa<cf::BranchOp, cf::CondBranchOp>(edge.getOperation())) return {};
+        for (unsigned successor = 0; successor < edge->getNumSuccessors(); ++successor) {
+            if (edge->getSuccessor(successor) != block) continue;
+            auto inputs = edge.getSuccessorOperands(successor);
+            unsigned index = argument.getArgNumber();
+            if (index >= inputs.size() || inputs.isOperandProduced(index)) return {};
+            auto incoming = freshOrigin(inputs[index], remaining);
+            if (!incoming || (origin && origin != incoming)) return {};
+            origin = incoming;
+        }
+    }
+    return origin;
+}
+
+bool reachesAfter(Block *start, Block *target, Block *stop = nullptr) {
+    SmallVector<Block *> pending(start->getSuccessors());
+    llvm::SmallDenseSet<Block *, 16> visited;
+    while (!pending.empty()) {
+        auto *block = pending.pop_back_val();
+        if (block == stop || !visited.insert(block).second) continue;
+        if (block == target) return true;
+        llvm::append_range(pending, block->getSuccessors());
+    }
+    return false;
+}
+
+std::optional<NumberFields> freshArgumentFields(func::CallOp call, unsigned index, ModuleOp module,
+                                                DominanceInfo &dominance) {
+    unsigned remaining = 128;
+    auto allocation = freshOrigin(call.getOperand(index), remaining);
+    if (!allocation || allocation->getParentRegion() != call->getParentRegion() ||
+        !dominance.properlyDominates(allocation.getOperation(), call.getOperation()) ||
+        reachesAfter(call->getBlock(), call->getBlock(), allocation->getBlock())) return {};
+
+    NumberFields fields;
+    llvm::SmallDenseSet<Value, 8> seen;
+    SmallVector<Value> pending{allocation->getResult(0)};
+    while (!pending.empty()) {
+        Value alias = pending.pop_back_val();
+        if (!seen.insert(alias).second) continue;
+        for (auto &use : alias.getUses()) {
+            auto *op = use.getOwner();
+            if (op->getParentRegion() != call->getParentRegion()) return {};
+            unsigned operand = use.getOperandNumber();
+            if ((op == call.getOperation() && operand == index) || isa<tsnet::ClrRecordEqualOp>(op))
+                continue;
+            if (isa<cf::BranchOp, cf::CondBranchOp>(op)) {
+                auto next = cast<BranchOpInterface>(op).getSuccessorBlockArgument(operand);
+                if (!next || freshOrigin(*next, remaining) != allocation) return {};
+                pending.push_back(*next);
+                continue;
+            }
+            if (operand != 0) return {};
+            if (isa<tsnet::ClrRecordReadOp>(op)) continue;
+            if (!isa<tsnet::ClrRecordWriteOp>(op)) return {};
+            Value value = op->getOperand(1);
+            if (!isa<tsnet::NumberType>(value.getType())) continue;
+            auto &fact = fields[op->getAttrOfType<StringAttr>("field")];
+            fact = std::max(fact, numberFact(value, module));
+        }
+    }
+    return fields;
+}
+
+void exposeNumberFact(tsnet::ClrRecordReadOp read, NumberFact fact) {
+    if (fact == NumberFact::Unknown) return;
+    OpBuilder builder(read);
+    auto loc = read.getLoc();
+    Value original = read->getResult(0);
+    Value payload, defined;
+    llvm::SmallPtrSet<Operation *, 2> projections;
+    if (fact == NumberFact::Absent) {
+        payload = builder.create<arith::ConstantFloatOp>(loc, APFloat(0.0), builder.getF64Type());
+        defined = builder.create<arith::ConstantIntOp>(loc, 0, 1);
+    } else {
+        builder.setInsertionPointAfter(read);
+        OperationState projection(loc, tsnet::NumberPayloadOp::getOperationName());
+        projection.addOperands(original);
+        projection.addTypes(builder.getF64Type());
+        auto *project = builder.create(projection);
+        // Every payload, including the absent payload +0, fits in a signed
+        // int32 and keeps its value and sign through the conversion.
+        Value index = builder.create<arith::FPToSIOp>(loc, builder.getI32Type(), project->getResult(0));
+        payload = builder.create<arith::UIToFPOp>(loc, builder.getF64Type(), index);
+        OperationState presence(loc, tsnet::NumberDefinedOp::getOperationName());
+        presence.addOperands(original);
+        presence.addTypes(builder.getI1Type());
+        auto *isPresent = builder.create(presence);
+        defined = isPresent->getResult(0);
+        projections.insert(project);
+        projections.insert(isPresent);
+    }
+    OperationState pack(loc, tsnet::NumberPackOp::getOperationName());
+    pack.addOperands({payload, defined});
+    pack.addTypes(original.getType());
+    original.replaceAllUsesExcept(builder.create(pack)->getResult(0), projections);
+    if (fact == NumberFact::Absent) read.erase();
+}
+
+void simplifyFreshRecordArguments(ModuleOp module) {
+    SmallVector<func::FuncOp> candidates;
+    for (auto function : module.getOps<func::FuncOp>())
+        if (function.isPrivate() && !function.isExternal() &&
+            llvm::any_of(function.getArgumentTypes(), [](Type t) { return isa<tsnet::ClrRecordType>(t); }))
+            candidates.push_back(function);
+    if (candidates.empty()) return;
+
+    auto uses = SymbolTable::getSymbolUses(&module.getBodyRegion());
+    if (!uses) return;
+    llvm::StringMap<SmallVector<Operation *, 2>> users;
+    for (const auto &use : *uses)
+        users[use.getSymbolRef().getRootReference().getValue()].push_back(use.getUser());
+    DominanceInfo dominance;
+
+    for (auto function : candidates) {
+        auto found = users.find(function.getSymName());
+        if (found == users.end()) continue;
+        SmallVector<func::CallOp> calls;
+        for (auto *user : found->second) {
+            auto call = dyn_cast<func::CallOp>(user);
+            if (!call || call.getCallee() != function.getSymName() ||
+                call->getParentOfType<func::FuncOp>() == function ||
+                SymbolTable::lookupNearestSymbolFrom<func::FuncOp>(call, call.getCalleeAttr()) != function)
+                break;
+            calls.push_back(call);
+        }
+        if (calls.size() != found->second.size()) continue;
+        for (auto parameter : function.getArguments()) {
+            auto type = dyn_cast<tsnet::ClrRecordType>(parameter.getType());
+            if (!type || !llvm::all_of(type.getFields(), [](NamedAttribute field) {
+                    Type t = cast<TypeAttr>(field.getValue()).getValue();
+                    return t.isF64() || t.isSignlessInteger(1) ||
+                        isa<tsnet::NumberType, tsnet::OptionalBooleanType, tsnet::StringType,
+                            tsnet::Uint8ArrayType, tsnet::Uint16ArrayType, tsnet::Int32ArrayType>(t);
+                })) continue;
+            SmallVector<tsnet::ClrRecordReadOp> reads;
+            SmallVector<tsnet::ClrRecordWriteOp> writes;
+            if (!llvm::all_of(parameter.getUses(), [&](OpOperand &use) {
+                    auto *op = use.getOwner();
+                    if (op->getParentRegion() != &function.getBody()) return false;
+                    if (isa<tsnet::ClrRecordEqualOp>(op)) return true;
+                    if (use.getOperandNumber() != 0) return false;
+                    if (auto read = dyn_cast<tsnet::ClrRecordReadOp>(op)) {
+                        if (isa<tsnet::NumberType>(read->getResult(0).getType())) reads.push_back(read);
+                        return true;
+                    }
+                    if (auto write = dyn_cast<tsnet::ClrRecordWriteOp>(op)) {
+                        writes.push_back(write);
+                        return true;
+                    }
+                    return false;
+                }) || reads.empty()) continue;
+            NumberFields fields;
+            bool valid = llvm::all_of(calls, [&](func::CallOp call) {
+                auto known = freshArgumentFields(call, parameter.getArgNumber(), module, dominance);
+                if (!known) return false;
+                for (const auto &[field, fact] : *known)
+                    fields[field] = std::max(fields[field], fact);
+                return true;
+            });
+            if (!valid) continue;
+            for (auto read : reads) {
+                auto field = read->getAttrOfType<StringAttr>("field");
+                auto fact = fields.lookup(field);
+                if (fact == NumberFact::Unknown || llvm::any_of(writes, [&](tsnet::ClrRecordWriteOp write) {
+                        return write->getAttrOfType<StringAttr>("field") == field &&
+                            ((write->getBlock() == read->getBlock() && write->isBeforeInBlock(read)) ||
+                             reachesAfter(write->getBlock(), read->getBlock()));
+                    })) continue;
+                exposeNumberFact(read, fact);
+            }
+        }
+    }
+}
+
 struct ScalarRecords final : PassWrapper<ScalarRecords, OperationPass<ModuleOp>> {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ScalarRecords)
     StringRef getArgument() const override { return "tsnet-scalar-records"; }
@@ -187,6 +412,7 @@ struct ScalarRecords final : PassWrapper<ScalarRecords, OperationPass<ModuleOp>>
     }
 
     void runOnOperation() override {
+        simplifyFreshRecordArguments(getOperation());
         SmallVector<tsnet::ClrRecordNewOp> allocations;
         getOperation().walk([&](tsnet::ClrRecordNewOp allocation) { allocations.push_back(allocation); });
         DominanceInfo dominance;

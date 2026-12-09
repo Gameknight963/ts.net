@@ -40,6 +40,7 @@ static class TypedCodeChecks
         CheckDelegates(session);
         CheckRecursiveRecords(session);
         CheckFreshRecordFields(session);
+        CheckFreshRecordArguments(session);
         CheckTypedInlining(session);
         CheckProjectedByteStores(session);
         Console.WriteLine("PASS typed emission and rejection of dynamic storage, runtime calls, and entry points");
@@ -212,8 +213,127 @@ static class TypedCodeChecks
                 selective.GetMethod("needs_caller", privateStatic) != null ||
                 selective.GetMethod("independent", privateStatic) == null)
                 throw new InvalidOperationException("Retry inlined a function whose proof was valid independently");
+
+            string oneLargeBranch = oneRetry.Replace(
+                "func.call @independent(%x) : (f64) -> !tsnet.number",
+                "\"tsnet.number_pack\"(%x, %present) : (f64, i1) -> !tsnet.number", StringComparison.Ordinal);
+            string inlined = session.Optimize(oneLargeBranch, MlirSession.TypedDefaultPipeline);
+            if (inlined.Contains("call @needs_caller", StringComparison.Ordinal) ||
+                inlined.Contains("tsnet.proven_number", StringComparison.Ordinal))
+                throw new InvalidOperationException("An isolated large body should inline when its proof depends on the caller");
         }
         finally { context.Unload(); }
+    }
+
+    static void CheckFreshRecordArguments(MlirSession session)
+    {
+        const string record = "!tsnet.clr_record<{offset = !tsnet.number}>";
+        const string pipeline = "builtin.module(tsnet-scalar-records,canonicalize{top-down=false})";
+        const string read = "%value = \"tsnet.clr_record_read\"(%state) {field = \"offset\"} : (" + record + ") -> !tsnet.number";
+        string Write(string receiver, string value) => $$"""
+            %seed = arith.constant {{value}} : f64
+            %yes = arith.constant true
+            %written = "tsnet.number_pack"(%seed, %yes) : (f64, i1) -> !tsnet.number
+            "tsnet.clr_record_write"({{receiver}}, %written) {field = "offset"} : ({{record}}, !tsnet.number) -> ()
+            """;
+        string runOnce = $$"""
+            func.func @run(%supply: i1) -> !tsnet.number {
+              %fresh = "tsnet.clr_record_new"() : () -> {{record}}
+              cf.cond_br %supply, ^supply, ^ready(%fresh : {{record}})
+            ^supply:
+              CALLER_WRITE
+              cf.br ^ready(%fresh : {{record}})
+            ^ready(%argument: {{record}}):
+              %result = func.call @peek(%argument) : ({{record}}) -> !tsnet.number
+              return %result : !tsnet.number
+            }
+            """;
+        string runTwice = $$"""
+            func.func @run(%unused: i1) -> !tsnet.number {
+              %fresh = "tsnet.clr_record_new"() : () -> {{record}}
+              %yes = arith.constant true
+              %no = arith.constant false
+              cf.br ^again(%yes : i1)
+            ^again(%first: i1):
+              %result = func.call @peek(%fresh) : ({{record}}) -> !tsnet.number
+              cf.cond_br %first, ^again(%no : i1), ^done
+            ^done:
+              return %result : !tsnet.number
+            }
+            """;
+        string mixedCallers = runOnce.Replace("CALLER_WRITE", "") + $$"""
+
+            func.func @other(%unknown: f64) -> !tsnet.number {
+              %fresh = "tsnet.clr_record_new"() : () -> {{record}}
+              %yes = arith.constant true
+              %written = "tsnet.number_pack"(%unknown, %yes) : (f64, i1) -> !tsnet.number
+              "tsnet.clr_record_write"(%fresh, %written) {field = "offset"} : ({{record}}, !tsnet.number) -> ()
+              %result = func.call @peek(%fresh) : ({{record}}) -> !tsnet.number
+              return %result : !tsnet.number
+            }
+            """;
+        string loopedRead = $$"""
+            %firstPass = arith.constant true
+            %lastPass = arith.constant false
+            cf.br ^read(%firstPass : i1)
+            ^read(%first: i1):
+              {{read}}
+              {{Write("%state", "9.0")}}
+              cf.cond_br %first, ^read(%lastPass : i1), ^return
+            ^return:
+            """;
+
+        Check("Absent", runOnce.Replace("CALLER_WRITE", ""), read + "\n" + Write("%state", "9.0"),
+            keepsRead: false, projectsIndex: false, null, null);
+        Check("PresentZero", Supply("0.0"), read, keepsRead: true, projectsIndex: true, null, 0);
+        Check("LargestIndex", Supply("2147483647.0"), read, keepsRead: true, projectsIndex: true, null, int.MaxValue);
+        Check("NegativeZero", Supply("-0.0"), read, keepsRead: true, projectsIndex: false, null, -0.0);
+        Check("Fraction", Supply("0.5"), read, keepsRead: true, projectsIndex: false, null, 0.5);
+        Check("Overflow", Supply("2147483648.0"), read, keepsRead: true, projectsIndex: false, null, 2147483648.0);
+        Check("PriorWrite", runOnce.Replace("CALLER_WRITE", ""), Write("%state", "9.0") + "\n" + read,
+            keepsRead: true, projectsIndex: false, 9, 9);
+        Check("RepeatedCall", runTwice, read + "\n" + Write("%state", "9.0"),
+            keepsRead: true, projectsIndex: false, 9, 9);
+        Check("MixedCallers", mixedCallers, read, keepsRead: true, projectsIndex: false, null, null);
+        Check("LoopedRead", runOnce.Replace("CALLER_WRITE", ""), loopedRead,
+            keepsRead: true, projectsIndex: false, 9, 9);
+        string aliasedCall = runOnce.Replace("CALLER_WRITE", "").Replace(
+            $"@peek(%argument) : ({record})", $"@peek(%argument, %argument) : ({record}, {record})");
+        Check("AliasedArgument", aliasedCall, Write("%alias", "9.0") + "\n" + read,
+            keepsRead: true, projectsIndex: false, 9, 9, $", %alias: {record}");
+
+        string Supply(string value) => runOnce.Replace("CALLER_WRITE", Write("%fresh", value));
+
+        void Check(string name, string caller, string body, bool keepsRead, bool projectsIndex,
+            double? withoutSupply, double? withSupply, string extraParameter = "")
+        {
+            string source = $$"""
+                module {
+                  func.func private @peek(%state: {{record}}{{extraParameter}}) -> !tsnet.number {
+                    {{body}}
+                    return %value : !tsnet.number
+                  }
+                  {{caller}}
+                }
+                """;
+            string optimized = session.Optimize(source, pipeline);
+            if (optimized.Contains("tsnet.clr_record_read", StringComparison.Ordinal) != keepsRead ||
+                optimized.Contains("arith.uitofp", StringComparison.Ordinal) != projectsIndex)
+                throw new InvalidOperationException($"Unexpected fresh-record proof for {name}");
+
+            var context = new AssemblyLoadContext(name, isCollectible: true);
+            try
+            {
+                byte[] image = session.CompileAssembly(source, name, pipeline: pipeline, noDynamic: true);
+                var program = context.LoadFromStream(new MemoryStream(image)).GetType("Program", true)!;
+                var run = program.GetMethod("run")!.CreateDelegate<Func<bool, double?>>();
+                if (Bits(run(false)) != Bits(withoutSupply) || Bits(run(true)) != Bits(withSupply))
+                    throw new InvalidOperationException($"Fresh-record proof changed the value or presence for {name}");
+            }
+            finally { context.Unload(); }
+        }
+
+        static long? Bits(double? value) => value is double number ? BitConverter.DoubleToInt64Bits(number) : null;
     }
 
     static void CheckFreshRecordFields(MlirSession session)
