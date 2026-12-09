@@ -294,8 +294,7 @@ interface BufferOptions {
 
 function expandBuffer(data: Uint8Array, out?: Uint8Array, dictionary?: Uint8Array): number {
     if (out === undefined) out = new Uint8Array(1);
-    if (!dictionary) dictionary = new Uint8Array([1]);
-    out[0] = data[0] + dictionary[0];
+    out[0] = data[0] + (dictionary ? dictionary[0] : 1);
     return out[0];
 }
 
@@ -313,6 +312,18 @@ console.log(forwardBuffers(new Uint8Array([5]), {}));
 console.log(forwardBuffers(new Uint8Array([6]), { dictionary: new Uint8Array([4]), out: bufferOutput }), bufferOutput[0]);
 console.log(forwardBuffers(new Uint8Array([7]), { out: new Uint8Array(0), dictionary: undefined }));
 console.log(forwardOmittedBuffers(new Uint8Array([8])), forwardOmittedBuffers(new Uint8Array([9]), undefined));
+
+interface WordOptions { words?: Uint16Array }
+function readOptionalWord(words?: Uint16Array): number {
+    return words![tableIndex(-0)];
+}
+function forwardOptionalWords(options?: WordOptions): number {
+    return readOptionalWord(options && options.words);
+}
+console.log(forwardOptionalWords({ words: new Uint16Array([81]) }));
+let beforeMissingWord = tableIndexCalls;
+try { console.log(forwardOptionalWords()); }
+catch { console.log("missing word receiver", tableIndexCalls - beforeMissingWord); }
 
 interface DictionaryOptions { dictionary?: Uint8Array | null; level: number }
 function prependDictionary(data: Uint8Array, options: DictionaryOptions): number {

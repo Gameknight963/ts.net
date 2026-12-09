@@ -3,6 +3,8 @@ using System.Buffers.Binary;
 namespace Tsnet.Compiler;
 
 using static Tsnet.Compiler.CompilerFunctions;
+internal enum OwnedArrayFamily { Uint8 = 1, Uint16, Int32 }
+
 internal sealed class IrReader
 {
     readonly byte[] bytes;
@@ -38,7 +40,7 @@ internal static partial class CompilerFunctions
     internal static void import_frontend(TextBytes path, Compiler c, bool experimentalDecorators = false, string project = null)
     {
         IrReader r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project));
-        if (r.integer() != 0x37524954) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x38524954) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -106,6 +108,18 @@ internal static partial class CompilerFunctions
                 get_node(node, c).kind != NodeKind.Property)
                 throw new CompilationException("invalid frontend property receiver hint");
             c.node_store.at_mut(node).receiver_type_hint = type;
+            previous = node;
+        }
+        count = r.id();
+        previous = 0;
+        for (int i = 0; i < count; i++)
+        {
+            int node = r.id();
+            var family = (OwnedArrayFamily)r.id();
+            if (node <= previous || node > nodeCount || family is < OwnedArrayFamily.Uint8 or > OwnedArrayFamily.Int32 ||
+                get_node(node, c) is not { kind: NodeKind.Variable, symbol: not 0, constant: true })
+                throw new CompilationException("invalid frontend array parameter hint");
+            c.ArrayParameterHints.Add(node, family);
             previous = node;
         }
         if (!r.AtEnd) { print("tsnetc: trailing frontend IR data"); exit(1); }

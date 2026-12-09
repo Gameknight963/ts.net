@@ -27,7 +27,7 @@ internal sealed partial class MlirCapturePlan
     readonly Dictionary<int, string> ownedArrayCalls = [];
     readonly Dictionary<int, string> viewValueStorage = [];
     internal bool HasOwnedByteArrays => Uint8ArrayLiterals.Count != 0 || OwnedByteConversions.Count != 0 ||
-        OwnedIntegerConstructions.ContainsValue(Uint8ArrayStorage);
+        OwnedIntegerConstructions.ContainsValue(Uint8ArrayStorage) || TypedArrayBindings.ContainsValue(Uint8ArrayStorage);
 
     readonly record struct ArrayAllocation(string Storage, string Bytes = null, ByteWindow? Window = null, int ArraySource = 0);
 
@@ -111,7 +111,8 @@ internal sealed partial class MlirCapturePlan
         var aliasCandidates = module.Where(id => N(id) is
             { symbol: not 0, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } binding &&
             BuiltinStorage(N(binding.left)) != null).ToArray();
-        if (constructors.Count == 0 && byteLiterals.Count == 0 && byteCopies.Count == 0 && aliasCandidates.Length == 0) return;
+        if (constructors.Count == 0 && byteLiterals.Count == 0 && byteCopies.Count == 0 && aliasCandidates.Length == 0 &&
+            c.ArrayParameterHints.Count == 0) return;
 
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
@@ -139,7 +140,7 @@ internal sealed partial class MlirCapturePlan
             foreach (var (site, allocation) in sites) AddAllocation(site, allocation);
             aliases.Add((binding.symbol, sites.Where(site => site.Allocation.ArraySource != 0).Select(site => site.Id).ToArray()));
         }
-        if (constructors.Count == 0 && byteLiterals.Count == 0 && byteCopies.Count == 0) return;
+        if (constructors.Count == 0 && byteLiterals.Count == 0 && byteCopies.Count == 0 && c.ArrayParameterHints.Count == 0) return;
         FindRecordSortCaptures(c, names, incoming);
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var functions = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming,
@@ -182,9 +183,17 @@ internal sealed partial class MlirCapturePlan
             copySources.Add(copy.Source);
         }
 
-        // Find producers of still-required array inputs after the ordinary uses have been processed.
-        while (pending.TryDequeue(out int id) || QueueRequiredRecordInput() && pending.TryDequeue(out id))
+        bool tryHints = c.ArrayParameterHints.Count != 0;
+        while (true)
         {
+            if (!pending.TryDequeue(out int id))
+            {
+                if (QueueRequiredRecordInput()) continue;
+                if (!tryHints) break;
+                tryHints = false;
+                if (!SeedHintedOptionalArrayParameters()) return;
+                continue;
+            }
             if (incoming[id] != 1) return;
             string storage = values[id];
             if (copySources.Contains(id)) continue;
@@ -406,6 +415,29 @@ internal sealed partial class MlirCapturePlan
 
         bool Require(int id, string storage) => required.TryAdd(id, storage) || required[id] == storage;
 
+        bool SeedHintedOptionalArrayParameters()
+        {
+            foreach (var group in functions.Values)
+            {
+                int position = 0;
+                for (int id = group.Function.children; id != 0; id = N(id).next, position++)
+                {
+                    var parameter = N(id);
+                    if (!c.ArrayParameterHints.TryGetValue(id, out var family) || optional.ContainsKey(parameter.symbol) ||
+                        !CanUseOptionalArray(parameter) ||
+                        !group.Arguments.Any(arguments => OptionalRecordProjectionField(arguments[position]) != 0)) continue;
+                    string storage = family switch
+                    {
+                        OwnedArrayFamily.Uint8 => Uint8ArrayStorage,
+                        OwnedArrayFamily.Uint16 => Uint16ArrayStorage,
+                        _ => Int32ArrayStorage
+                    };
+                    if (!BindParameter(group, position, parameter, storage)) return false;
+                }
+            }
+            return true;
+        }
+
         bool QueueRequiredRecordInput()
         {
             foreach (var (reference, storage) in required)
@@ -554,21 +586,29 @@ internal sealed partial class MlirCapturePlan
             return Bind(parameter.symbol, storage) && group.Arguments.All(arguments => Require(arguments[position], storage));
         }
 
-        bool PlanOptionalRecordProjection(int id, string storage)
+        int OptionalRecordProjectionField(int id)
         {
+            if (id == 0) return 0;
             var node = N(id);
             if (incoming[id] != 1 || node is not
                 { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
-                !is_text(get_token(node.token, c).text, "&&", c)) return false;
+                !is_text(get_token(node.token, c).text, "&&", c)) return 0;
             var record = N(node.left);
             var member = N(node.right);
             if (record.kind != NodeKind.Name || !PlainProperty(node.right) ||
                 N(member.left) is not { kind: NodeKind.Name } receiver || receiver.symbol != record.symbol ||
                 incoming[node.left] != 1 || incoming[member.left] != 1 || declarations[record.symbol].Count() != 1 ||
                 declarations[record.symbol].Single().Value is not { IsParameter: true } binding ||
-                !MlirPlainClasses.OptionalRecordCandidate(binding.Source, c)) return false;
+                !MlirPlainClasses.OptionalRecordCandidate(binding.Source, c)) return 0;
+            return node.right;
+        }
+
+        bool PlanOptionalRecordProjection(int id, string storage)
+        {
+            int field = OptionalRecordProjectionField(id);
+            if (field == 0) return false;
             if (projections.TryGetValue(id, out string existing)) return existing == storage;
-            if (!recordFields.TryAdd(node.right, storage)) return false;
+            if (!recordFields.TryAdd(field, storage)) return false;
             projections.Add(id, storage);
             return true;
         }
@@ -604,7 +644,8 @@ internal sealed partial class MlirCapturePlan
             }
 
             return ReadsHaveValue(0, presentOnEntry, reads, writes, c, incoming, parameterBody: body,
-                presenceOnTrue: condition => PresenceOnTrue(condition, condition));
+                presenceOnTrue: condition => PresenceOnTrue(condition, condition),
+                guardRead: Captured.Contains(symbol) ? null : reference => GuardArrayRead(reference, storage));
 
             bool? PresenceOnTrue(int id, int test, bool allowSnapshot = true)
             {
@@ -709,28 +750,7 @@ internal sealed partial class MlirCapturePlan
                     !DiscardedAssignment(parent)) reads.Add(reference);
             }
             return ReadsHaveValue(declaration, false, reads, writes, c, incoming, presenceOnTrue: Presence, clears: clears,
-                guardRead: GuardRead);
-
-            bool GuardRead(int reference)
-            {
-                int receiver = reference;
-                int parent = Parents.at(receiver);
-                while (incoming[parent] == 1 && N(parent) is { kind: NodeKind.Assert } assertion &&
-                       assertion.left == receiver && is_text(get_token(assertion.token, c).text, "non-null assertion", c))
-                {
-                    receiver = parent;
-                    parent = Parents.at(receiver);
-                }
-                var index = N(parent);
-                if (incoming[parent] != 1 || index is not
-                    { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } ||
-                    index.left != receiver || !MlirPlainClasses.ReadOnlyUse(parent, c, Parents, stopAtOuterProperty: true)) return false;
-                var key = N(index.right);
-                if (key.kind != NodeKind.Undefined &&
-                    (key.type == 0 || get_type(key.type, c).kind != TypeKind.Number)) return false;
-                guardedReads.TryAdd(receiver, storage);
-                return true;
-            }
+                guardRead: reference => GuardArrayRead(reference, storage));
 
             bool? Presence(int id)
             {
@@ -749,6 +769,27 @@ internal sealed partial class MlirCapturePlan
                 }
                 return false;
             }
+        }
+
+        bool GuardArrayRead(int reference, string storage)
+        {
+            int receiver = reference;
+            int parent = Parents.at(receiver);
+            while (incoming[parent] == 1 && N(parent) is { kind: NodeKind.Assert } assertion &&
+                   assertion.left == receiver && is_text(get_token(assertion.token, c).text, "non-null assertion", c))
+            {
+                receiver = parent;
+                parent = Parents.at(receiver);
+            }
+            var index = N(parent);
+            if (incoming[parent] != 1 || index is not
+                { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                index.left != receiver || !MlirPlainClasses.ReadOnlyUse(parent, c, Parents, stopAtOuterProperty: true)) return false;
+            var key = N(index.right);
+            if (key.kind != NodeKind.Undefined &&
+                (key.type == 0 || get_type(key.type, c).kind != TypeKind.Number)) return false;
+            guardedReads.TryAdd(receiver, storage);
+            return true;
         }
 
         bool Bind(int symbol, string storage)
@@ -895,8 +936,9 @@ internal sealed partial class MlirFrontend
         }
         foreach (var (type, family, _) in OwnedArrayFamilies)
         {
-            if (!captures.OwnedIntegerConstructions.ContainsValue(type)) continue;
-            module.AppendLine($"  func.func private @__tsnet_new_{family}_array(f64) -> {type}");
+            bool constructs = captures.OwnedIntegerConstructions.ContainsValue(type);
+            if (!constructs && !captures.TypedArrayBindings.ContainsValue(type)) continue;
+            if (constructs) module.AppendLine($"  func.func private @__tsnet_new_{family}_array(f64) -> {type}");
             module.AppendLine($"  func.func private @__tsnet_{family}_array_length({type}) -> f64");
             module.AppendLine($"  func.func private @__tsnet_read_{family}_array({type}, f64) -> !tsnet.number");
             module.AppendLine($"  func.func private @__tsnet_write_{family}_array({type}, f64, f64)");

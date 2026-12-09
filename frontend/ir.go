@@ -21,7 +21,7 @@ import (
 type irType struct{ kind, name, fields, element int }
 type irField struct{ name, typ, next, optional int }
 type irToken struct{ text, line, column, file int }
-type irNode struct{ kind, token, name, typ, left, right, third, fourth, children, next, symbol, constant, receiverTypeHint int }
+type irNode struct{ kind, token, name, typ, left, right, third, fourth, children, next, symbol, constant, receiverTypeHint, arrayParameterHint int }
 type irSymbol struct{ name, typ, function int }
 type irControl struct {
 	id   int
@@ -1062,7 +1062,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			row.symbol = b.symbol(n.Name())
 		}
 		row.left = b.lower(n.Initializer())
-		row.typ = b.typ(b.c.GetTypeAtLocation(n.Name()))
+		checkedType := b.c.GetTypeAtLocation(n.Name())
+		row.typ = b.typ(checkedType)
+		if n.Kind == ast.KindParameter && n.AsParameterDeclaration().QuestionToken != nil && !pattern && !rest {
+			row.arrayParameterHint = ownedArrayParameterHint(checkedType)
+		}
 		if rest {
 			row.third = b.node(32, n, "rest")
 			b.nodes[row.third-1].typ = row.typ
@@ -1524,7 +1528,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x37524954)
+	put(0x38524954)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -1576,6 +1580,16 @@ func exportIR(s *session) (result []byte, err error) {
 	for i, n := range b.nodes {
 		if n.kind == 5 && n.receiverTypeHint != 0 && n.left != 0 && n.receiverTypeHint != b.nodes[n.left-1].typ {
 			hints = append(hints, i+1, n.receiverTypeHint)
+		}
+	}
+	put(len(hints) / 2)
+	for _, v := range hints {
+		put(v)
+	}
+	hints = hints[:0]
+	for i, n := range b.nodes {
+		if n.kind == 13 && n.arrayParameterHint != 0 {
+			hints = append(hints, i+1, n.arrayParameterHint)
 		}
 	}
 	put(len(hints) / 2)
