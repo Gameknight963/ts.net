@@ -500,6 +500,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.PlainClasses.LocalInstances.TryGetValue(node.symbol, out fields)) return PlainClassType(fields);
         if (captures.PlainClasses.NestedRowBindings.TryGetValue(node.symbol, out fields)) return NestedRowType(fields);
         if (captures.PlainClasses.Lists.TryGetValue(node.symbol, out fields)) return RecordCollectionType(node.symbol, fields);
+        if (captures.ClosedScalarParameters.TryGetValue(node.symbol, out string closedScalar)) return closedScalar;
         return get_type(node.type, compiler).kind switch
         {
             TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => generalStrings ? "!tsnet.value" : "!tsnet.string",
@@ -1576,7 +1577,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return LogicalAssignment(op, old, () => StorePropertyResult(reference, Expression(node.right), target, node), node);
                 if (!op.EndsWith('=')) throw Error(node, "Unsupported property assignment " + op);
                 string arithmetic = op[..^1];
-                value = Arithmetic(arithmetic, old, ArithmeticOperand(node.right, IsNumericOperator(arithmetic), arithmetic == "+"), node);
+                value = Arithmetic(arithmetic, old, ArithmeticOperand(node.right, arithmetic), node);
             }
             return StorePropertyResult(reference, value, target, node);
         }
@@ -2595,12 +2596,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         static bool IsNumericOperator(string op) =>
             op is "-" or "*" or "/" or "%" or "**" or "&" or "|" or "^" or "<<" or ">>" or ">>>";
 
-        Value ArithmeticOperand(int id, bool coercePrimitive, bool addition = false)
+        Value ArithmeticOperand(int id, string op, bool unary = false)
         {
             // Numeric operators can coerce a boolean even when TypeScript needed
             // an assertion to allow the expression. Keep the boolean for addition
             // until we know whether it will be added or concatenated.
-            if (!coercePrimitive && !addition) return Expression(id);
+            bool numeric = unary || IsNumericOperator(op);
+            bool addition = !unary && op == "+";
+            if (!numeric && !addition && op is not ("<" or "<=" or ">" or ">=")) return Expression(id);
             var assertion = N(id);
             bool assertedNumber = assertion.kind == NodeKind.Assert && owner.Op(assertion) == "as" &&
                 get_type(assertion.type, C).kind == TypeKind.Number;
@@ -2612,8 +2615,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 input = operand.left;
                 operand = N(input);
             }
-            if (coercePrimitive && ImmediateDate(operand)) return owner.NoDynamic ? DateTimestamp(operand) : Expression(input);
-            if (!assertedNumber || get_type(operand.type, C).kind != TypeKind.Boolean) return Expression(id);
+            if (numeric && ImmediateDate(operand)) return owner.NoDynamic ? DateTimestamp(operand) : Expression(input);
+            if (!assertedNumber || get_type(operand.type, C).kind != TypeKind.Boolean &&
+                (operand.kind != NodeKind.Name || owner.captures.ClosedScalarParameters.GetValueOrDefault(operand.symbol) != "i1"))
+                return Expression(id);
             var value = Expression(input);
             if (value.Type != "i1") return Assertion(assertion, value);
             return addition ? value : BooleanNumber(value);
@@ -2720,8 +2725,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 Value value;
                 if (op is ("&" or "|" or "^" or "<<" or ">>" or ">>>") && TryReadBitwiseArrayOperand(node, out var bits))
                     value = bits;
-                else if (node.kind is NodeKind.Assert or NodeKind.Construct && (IsNumericOperator(op) || op == "+"))
-                    value = ArithmeticOperand(current, IsNumericOperator(op), op == "+");
+                else if (node.kind is NodeKind.Assert or NodeKind.Construct)
+                    value = ArithmeticOperand(current, op);
                 else value = ExpressionCore(current);
                 while (true)
                 {
@@ -3014,7 +3019,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (op is "+" or "-" or "~")
                     {
                         var value = op == "~" && TryReadBitwiseArrayOperand(N(n.left), out var bits)
-                            ? bits : ArithmeticOperand(n.left, coercePrimitive: true);
+                            ? bits : ArithmeticOperand(n.left, op, unary: true);
                         if (owner.NoDynamic && value.Type == "i1")
                             value = BooleanNumber(value);
                         if (value.Type != "f64")
@@ -3113,7 +3118,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         "&=" => "&", "|=" => "|", "^=" => "^", "<<=" => "<<", ">>=" => ">>", ">>>=" => ">>>", _ => throw Error(n, "Unsupported assignment " + op)
                     };
                     var rhs = n.kind == NodeKind.Update ? Constant(1) :
-                        ArithmeticOperand(n.right, IsNumericOperator(arithmetic), arithmetic == "+");
+                        ArithmeticOperand(n.right, arithmetic);
                     var next = Arithmetic(arithmetic, previous, rhs, n); var storedNext = Store(target.symbol, next);
                     if (next.Addition != null && storedNext.Type == "!tsnet.string") next = storedNext;
                     return n.kind == NodeKind.Update && !n.constant ? previous : next;
@@ -3448,7 +3453,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value DirectArgument(Value argument, Node parameter, Node call)
         {
-            argument = Convert(argument, owner.StorageType(parameter), call);
+            string storage = owner.StorageType(parameter);
+            if (owner.captures.ClosedScalarParameters.GetValueOrDefault(parameter.symbol) == storage &&
+                (argument.Type != storage || argument.Addition != null))
+                throw RejectTyped(call, "The direct call needs a different argument representation");
+            argument = Convert(argument, storage, call);
             return Paired(argument.Type) ? Pack(argument) : argument;
         }
         Value DirectSourceArgument(int id, Node parameter)

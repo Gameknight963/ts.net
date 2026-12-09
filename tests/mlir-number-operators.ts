@@ -140,3 +140,18 @@ function mixedLoop(count: number, useNegativeZero: boolean): number {
 
 console.log(signedLoop(0), signedLoop(3));
 console.log(mixedLoop(0, true), mixedLoop(1, true), mixedLoop(2, false));
+
+function closedFlag(flag: boolean | number): string {
+    if ((flag as unknown as number) < 1 && 0 >= (flag as unknown as number)) return "off";
+    return typeof flag === "boolean" ? "on" : "missing";
+}
+
+function closedFlagFromOptional(flag?: boolean): string {
+    return closedFlag(flag as boolean);
+}
+
+function closedSize(size: number | boolean): number {
+    return (size as number) * 2;
+}
+
+console.log(closedFlag(true), closedFlag(false), closedFlagFromOptional(), closedSize(21));
