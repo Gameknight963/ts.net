@@ -23,3 +23,22 @@ queueMicrotask(() => {
 });
 phase = 1;
 console.log("scheduled", phase);
+
+function post(): number {
+    scheduler(() => { console.log("module alias"); });
+    return 0;
+}
+
+try { post(); } catch { console.log("scheduler TDZ"); }
+
+const scheduler = typeof queueMicrotask === "function" ? queueMicrotask
+    : typeof setTimeout === "function" ? setTimeout
+    : (callback: () => void) => { callback(); };
+post();
+
+function postLocal(): number {
+    const enqueue = queueMicrotask;
+    enqueue(() => { console.log("local alias"); });
+    return 0;
+}
+postLocal();

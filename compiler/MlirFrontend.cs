@@ -1954,6 +1954,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Variable:
                     if (owner.StaticBindingType(n.symbol) == null &&
                         !owner.captures.ModuleArrows.ContainsKey(n.symbol) &&
+                        !owner.captures.TypedMicrotaskAliases.ContainsKey(n.symbol) &&
                         !owner.captures.LocalArrowDeclarations.Contains(n.symbol) &&
                         !owner.captures.OwnedArrayConstructorAliases.Contains(n.symbol) &&
                         !owner.captures.PlainClasses.Instances.ContainsKey(n.symbol) &&
@@ -2146,6 +2147,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 foreach (int symbol in owner.captures.StaticBindings.Keys.Concat(owner.captures.StaticCallbacks)
                     .Concat(owner.captures.ModuleArrows.Keys)
+                    .Concat(owner.captures.TypedMicrotaskAliases.Where(alias => alias.Value).Select(alias => alias.Key))
                     .Concat(owner.captures.OwnedArrayConstructorAliases)
                     .Concat(owner.captures.PlainClasses.ModuleLists)
                     .Concat(owner.captures.PlainClasses.Instances.Keys)
@@ -3380,7 +3382,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 {
                     if (owner.captures.LocalArrowDeclarations.Contains(n.symbol)) break;
                     if (owner.captures.PlainClasses.ErasedConstructorDeclarations.Contains(id)) break;
-                    if (owner.captures.ModuleArrows.ContainsKey(n.symbol) || owner.captures.OwnedArrayConstructorAliases.Contains(n.symbol))
+                    if (owner.captures.TypedMicrotaskAliases.TryGetValue(n.symbol, out bool moduleMicrotaskAlias) &&
+                        !moduleMicrotaskAlias) break;
+                    if (moduleMicrotaskAlias || owner.captures.ModuleArrows.ContainsKey(n.symbol) ||
+                        owner.captures.OwnedArrayConstructorAliases.Contains(n.symbol))
                     {
                         Line($"\"tsnet.static_mark\"() {{slot = \"{n.symbol}\"}} : () -> ()");
                         break;
