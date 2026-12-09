@@ -5,6 +5,67 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal readonly HashSet<int> StringDefaultParameters = [];
+    internal readonly HashSet<int> StringFallbackParameters = [];
+
+    void PlanStringFallbacks(Compiler c)
+    {
+        Node N(int id) => get_node(id, c);
+        if (!Declarations.Values.Any(binding => binding.IsParameter && CandidateType(binding.Source))) return;
+        var ids = Enumerable.Range(1, c.node_store.count());
+        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var calls = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming)
+            .Concat(LocalArrowFunctions.Values.Select(arrow => arrow.Sites));
+        foreach (var group in calls)
+        {
+            int position = 0;
+            for (int id = group.Function.children; id != 0; id = N(id).next, position++)
+            {
+                var parameter = N(id);
+                int symbol = parameter.symbol;
+                if (!CandidateType(parameter) || Captured.Contains(symbol) ||
+                    TypedArrayBindings.ContainsKey(symbol) || TypedCallbackBindings.ContainsKey(symbol) ||
+                    PlainClasses.LocalInstances.ContainsKey(symbol) || StringOrRegExpParameters.Contains(symbol) ||
+                    RegExpBindings.Contains(symbol) || !names.Contains(symbol) || !names[symbol].All(IsFallbackRead)) continue;
+                if (group.Arguments.All(arguments => StringOrFalsy(arguments[position])))
+                    StringFallbackParameters.Add(symbol);
+            }
+        }
+
+        bool IsFallbackRead(int read)
+        {
+            int parent = Parents.at(read);
+            return incoming[read] == 1 && parent != 0 && incoming[parent] == 1 &&
+                N(parent) is { kind: NodeKind.Binary, right: not 0, third: 0, fourth: 0, children: 0 } use &&
+                use.left == read && is_text(get_token(use.token, c).text, "||", c);
+        }
+
+        bool StringOrFalsy(int id)
+            => IsStringFallbackDefault(id, c) || N(id).type != 0 && get_type(N(id).type, c).kind == TypeKind.String;
+
+        bool CandidateType(Node parameter) => parameter.type != 0 && OrdinaryForwardingParameter(parameter) &&
+            get_type(parameter.type, c).kind is TypeKind.String or TypeKind.Any;
+    }
+
+    internal static bool IsStringFallbackDefault(int id, Compiler c)
+    {
+        if (id == 0) return true;
+        var node = get_node(id, c);
+        if (node.right != 0 || node.third != 0 || node.fourth != 0 || node.children != 0) return false;
+        if (node.kind == NodeKind.Undefined) return true;
+        if (node.kind == NodeKind.Unary && node.left != 0 && is_text(get_token(node.token, c).text, "-", c))
+        {
+            var operand = get_node(node.left, c);
+            return operand is { kind: NodeKind.Number, left: 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                number(get_token(operand.token, c).text, c) == 0;
+        }
+        if (node.left != 0) return false;
+        return node.kind == NodeKind.Null ||
+            node.kind == NodeKind.Boolean && is_text(get_token(node.token, c).text, "false", c) ||
+            node.kind == NodeKind.Number && number(get_token(node.token, c).text, c) == 0;
+    }
 
     static bool StringDefault(Node parameter, Compiler c) =>
         parameter.kind == NodeKind.Variable && parameter.left != 0 &&
@@ -74,5 +135,22 @@ internal sealed partial class MlirCapturePlan
         }
         for (int position = 0; position < options.Count; position++)
             if (compatible[position]) StringDefaultParameters.Add(options[position].symbol);
+    }
+}
+
+internal sealed partial class MlirFrontend
+{
+    sealed partial class Body
+    {
+        Value StringFallbackArgument(int id)
+        {
+            if (id == 0 || N(id).kind == NodeKind.Undefined) return StringOperand(id);
+            // All reads test truthiness before selecting the fallback.
+            if (MlirCapturePlan.IsStringFallbackDefault(id, C)) return StringOperand(0);
+            var value = Expression(id);
+            if (value.Type != "!tsnet.string" && !value.Missing && value.Addition == null)
+                throw RejectTyped(N(id), "The string fallback argument has an observable non-string value");
+            return Convert(value, "!tsnet.string", N(id));
+        }
     }
 }

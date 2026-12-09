@@ -459,7 +459,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.StringOrRegExpParameters.Contains(node.symbol)) return MlirCapturePlan.StringOrRegExpStorage;
         if (captures.RegExpBindings.Contains(node.symbol) || node.kind == NodeKind.Function && captures.RegExpReturns.Contains(node.symbol))
             return MlirCapturePlan.RegExpStorage;
-        if (captures.StringDefaultParameters.Contains(node.symbol)) return "!tsnet.string";
+        if (captures.StringDefaultParameters.Contains(node.symbol) || captures.StringFallbackParameters.Contains(node.symbol))
+            return "!tsnet.string";
         if (node.kind == NodeKind.Function && captures.PlainClasses.ListResults.TryGetValue(node.symbol, out var list))
             return PlainClassType(list, list: true);
         if (node.kind == NodeKind.Function && captures.PlainClasses.RecordResults.TryGetValue(node.symbol, out var record))
@@ -3346,6 +3347,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return OptionalNumberOperand(id, parameter);
             if (owner.captures.StringDefaultParameters.Contains(parameter.symbol) && (id == 0 || N(id).kind == NodeKind.Undefined))
                 return StringOperand(id);
+            if (owner.captures.StringFallbackParameters.Contains(parameter.symbol))
+                return StringFallbackArgument(id);
             var value = id == 0 ? Undefined() : Expression(id);
             return owner.captures.StringOrRegExpParameters.Contains(parameter.symbol) ? PackStringOrRegExp(value, N(id)) : value;
         }
