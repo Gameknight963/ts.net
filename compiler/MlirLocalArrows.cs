@@ -73,6 +73,8 @@ internal sealed partial class MlirCapturePlan
                 var (outerId, outer) = group.Single();
                 // Local bindings of the arrow are not incoming captures.
                 if (Owner(outerId) == value.left) continue;
+                // Module bindings keep their own storage and initialization checks.
+                if (outer.Scope == 0 && Owner(outerId) == 0) continue;
                 bool mutable = outer.IsParameter
                     ? names[symbol].Any(read => N(Parent(read)) is { kind: NodeKind.Assign } assignment &&
                         assignment.left == read && PlainArrayAssignment(assignment, c))

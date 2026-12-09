@@ -67,3 +67,27 @@ const grown = growBuffer(new Uint8Array([4, 5]));
 const reused = growBuffer(new Uint8Array([6]), destination);
 console.log(grown.length, grown[0], grown[1], reused[0], destination[0], destination[1]);
 console.log(replaceThenThrow(), replaceThenThrow());
+
+let lengths = 0;
+function countedLength(length: number): number {
+    lengths++;
+    return length;
+}
+function rebuildWithAlias(length: number): Uint8Array {
+    let buffer = new Uint8Array([7]);
+    const rebuild = (): void => {
+        const next = new Bytes(countedLength(length));
+        next.set(buffer);
+        buffer = next;
+    };
+    rebuild();
+    return buffer;
+}
+try {
+    rebuildWithAlias(4);
+} catch {
+    console.log("uninitialized", lengths);
+}
+const Bytes = Uint8Array;
+const ready = rebuildWithAlias(3);
+console.log(ready.length, ready[0], lengths);
