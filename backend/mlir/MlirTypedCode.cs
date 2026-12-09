@@ -187,7 +187,7 @@ internal static partial class MlirAssemblyEmitter
             return Signature(Kind.String, Kind.String, Kind.String);
         if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "Math", Method: "Min" or "Max" })
             return Signature(Kind.Double, Kind.Double, Kind.Double);
-        if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "Math", Method: "Ceiling" or "Log" })
+        if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "Math", Method: "Ceiling" or "Floor" or "Log" })
             return Signature(Kind.Double, Kind.Double);
         if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "String", Method: "Join" })
             return function.Output == new Storage(Kind.String) &&
@@ -293,6 +293,9 @@ internal static partial class MlirAssemblyEmitter
         {
             "ToInt32" => Signature(Kind.Int32, Kind.Double),
             "Now" => Signature(Kind.Double),
+            "MlirDateNow" => Signature(Kind.Double),
+            "MlirClipDate" => Signature(Kind.Double, Kind.Double),
+            "MlirParseDate" => Signature(Kind.Double, Kind.String),
             "MlirReadByteNumber" => Signature(Kind.Number, Kind.ByteReadBuffer, Kind.Double),
             "MlirTryTypedForwardByteCopy" => Signature(Kind.Boolean, Kind.ByteReadBuffer, Kind.Double, Kind.Boolean, Kind.Double, Kind.Double),
             "MlirTypedBytePrefix" => Signature(Kind.Int32, Kind.ByteReadBuffer, Kind.Double, Kind.Double, Kind.Double),

@@ -138,6 +138,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             module.AppendLine($"  func.func private @__tsnet_typed_microtask_enqueue({MicrotaskActionType})");
         module.AppendLine("  func.func private @__tsnet_log(%value: f64)");
         module.AppendLine("  func.func private @__tsnet_clock_now() -> f64");
+        DeclareTypedDateHelpers();
         module.AppendLine("  func.func private @__tsnet_log_boolean(%value: i1)");
         module.AppendLine("  func.func private @__tsnet_log_string(%value: !tsnet.string)");
         module.AppendLine("  func.func private @__tsnet_log_optional_number(%value: !tsnet.number)");
@@ -415,6 +416,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_remainder(%left: f64, %right: f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_power(%left: f64, %right: f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_math_min(f64, f64) -> f64");
+        module.AppendLine("  func.func private @__tsnet_math_floor(f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_math_max(f64, f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_math_ceil(f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_math_log(f64) -> f64");
@@ -850,6 +852,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_math_min"] = new("System.Runtime", "System", "Math", "Min"),
             ["__tsnet_math_max"] = new("System.Runtime", "System", "Math", "Max"),
             ["__tsnet_math_ceil"] = new("System.Runtime", "System", "Math", "Ceiling"),
+            ["__tsnet_math_floor"] = new("System.Runtime", "System", "Math", "Floor"),
             ["__tsnet_math_log"] = new("System.Runtime", "System", "Math", "Log"),
             ["__tsnet_number_text"] = new("Tsnet.Runtime", "", "Js", "MlirNumberText"),
             ["__tsnet_boolean_text"] = new("Tsnet.Runtime", "", "Js", "MlirBooleanText")
@@ -860,6 +863,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         BindTypedRegExp(bindings);
         BindOwnedArrayHelpers(bindings);
         BindTextDecoderHelpers(bindings);
+        BindTypedDateHelpers(bindings);
         BindTextEncoderHelper(bindings);
         BindTypedErrors(bindings);
         bindings.Add("__tsnet_join_numeric_array", new("Tsnet.Runtime", "", "TypedNumberArray", "Join"));
@@ -2589,24 +2593,24 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         static bool IsNumericOperator(string op) =>
             op is "-" or "*" or "/" or "%" or "**" or "&" or "|" or "^" or "<<" or ">>" or ">>>";
 
-        Value ArithmeticOperand(int id, bool coerceBoolean)
+        Value ArithmeticOperand(int id, bool coercePrimitive)
         {
             // Numeric operators can coerce a boolean even when TypeScript needed
             // an assertion to allow the expression. Addition can concatenate.
+            if (!coercePrimitive) return Expression(id);
             var assertion = N(id);
-            if (!coerceBoolean || assertion.kind != NodeKind.Assert ||
-                owner.Op(assertion) != "as" || get_type(assertion.type, C).kind != TypeKind.Number)
-                return Expression(id);
-
-            var operand = N(assertion.left);
-            int input = assertion.left;
+            bool assertedNumber = assertion.kind == NodeKind.Assert && owner.Op(assertion) == "as" &&
+                get_type(assertion.type, C).kind == TypeKind.Number;
+            int input = assertedNumber ? assertion.left : id;
+            var operand = N(input);
             while (operand.kind == NodeKind.Assert && owner.Op(operand) == "as" &&
                 get_type(operand.type, C).kind is TypeKind.Any or TypeKind.Unknown)
             {
                 input = operand.left;
                 operand = N(input);
             }
-            if (get_type(operand.type, C).kind != TypeKind.Boolean) return Expression(id);
+            if (ImmediateDate(operand)) return owner.NoDynamic ? DateTimestamp(operand) : Expression(input);
+            if (!assertedNumber || get_type(operand.type, C).kind != TypeKind.Boolean) return Expression(id);
             var value = Expression(input);
             return value.Type == "i1" ? BooleanNumber(value) : Assertion(assertion, value);
         }
@@ -2707,8 +2711,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 Value value;
                 if (op is ("&" or "|" or "^" or "<<" or ">>" or ">>>") && IsTypedByteRead(node, bitwise: true))
                     value = ReadTypedByte(node, integer: true);
-                else if (node.kind == NodeKind.Assert && IsNumericOperator(op))
-                    value = ArithmeticOperand(current, coerceBoolean: true);
+                else if (node.kind is NodeKind.Assert or NodeKind.Construct && IsNumericOperator(op))
+                    value = ArithmeticOperand(current, coercePrimitive: true);
                 else value = ExpressionCore(current);
                 while (true)
                 {
@@ -2999,7 +3003,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (op is "+" or "-" or "~")
                     {
                         var value = op == "~" && IsTypedByteRead(N(n.left), bitwise: true)
-                            ? ReadTypedByte(N(n.left), integer: true) : ArithmeticOperand(n.left, coerceBoolean: true);
+                            ? ReadTypedByte(N(n.left), integer: true) : ArithmeticOperand(n.left, coercePrimitive: true);
                         if (owner.NoDynamic && value.Type == "i1")
                             value = BooleanNumber(value);
                         if (value.Type != "f64")
@@ -3269,6 +3273,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return value.Type == "f64" ? StringValue(value, n)
                             : Call("__tsnet_template_text", "!tsnet.string", Convert(value, "!tsnet.value", n));
                     }
+                    if (owner.NoDynamic && IsDateNowCall(n, target)) return Call("__tsnet_date_now", "f64");
                     if (owner.NoDynamic && n.children == 0 && target.kind == NodeKind.Property && N(target.left).type == 0 &&
                         builtin(n.left, text_performance, text_now, C))
                         return Call("__tsnet_clock_now", "f64");

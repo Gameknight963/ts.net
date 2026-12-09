@@ -83,3 +83,13 @@ function countTerminators(): number {
     return index * 10 + counts[0];
 }
 console.log(countTerminators(), 9 - (true as unknown as number), -(false as unknown as number));
+
+console.log(+new Date(1.9), +new Date(-1.9), 1 / +new Date(-0.9));
+console.log(+new Date(8640000000000000), +new Date(8640000000000001), +new Date(Infinity));
+console.log(+new Date("1970-01-01T00:00:01.234Z"), +new Date("not a date"));
+console.log((new Date(1234) as unknown as number) / 1000);
+console.log(Math.floor(1.9), Math.floor(-1.1), 1 / Math.floor(-0), Math.floor(NaN));
+const epochBefore = Date.now();
+const currentDate = +new Date();
+const epochAfter = Date.now();
+console.log(epochBefore > 0, currentDate >= epochBefore, currentDate <= epochAfter);

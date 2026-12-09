@@ -78,3 +78,11 @@ try {
     if (originalNow) Object.defineProperty(clock, "now", originalNow);
     else Reflect.deleteProperty(clock, "now");
 }
+
+const originalValueOf = Date.prototype.valueOf;
+try {
+    Date.prototype.valueOf = () => 12345;
+    console.log((new Date(1) as unknown as number) / 5);
+} finally {
+    Date.prototype.valueOf = originalValueOf;
+}
