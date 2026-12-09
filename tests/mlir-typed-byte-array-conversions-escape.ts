@@ -25,3 +25,12 @@ try {
 
 narrowed[Symbol.iterator] = () => [97].values();
 console.log(Array.from(narrowed).join(","));
+
+const originalFromCharCode = String.fromCharCode;
+try {
+    String.fromCharCode = () => "overridden";
+    // @ts-expect-error JavaScript apply accepts the array-like byte buffer.
+    console.log(String.fromCharCode.apply(null, narrowed));
+} finally {
+    String.fromCharCode = originalFromCharCode;
+}

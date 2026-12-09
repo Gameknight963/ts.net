@@ -535,7 +535,7 @@ try {
         }
         if($fixture -eq 'mlir-typed-byte-array-conversions'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
-            foreach($helper in 'clone_byte_array','uint16_array_to_bytes','int32_array_to_bytes'){
+            foreach($helper in 'clone_byte_array','uint16_array_to_bytes','int32_array_to_bytes','byte_code_units','byte_view_code_units'){
                 if($typedOutput -notmatch "func.call @__tsnet_$helper\("){
                     throw "Expected direct typed-array conversion through $helper"
                 }

@@ -39,3 +39,20 @@ alias[1] = 500;
 console.log(values.join(","), original[0], original[1], alias.length);
 console.log(Array.from(original.subarray(1, 3)).join("-"));
 console.log(Array.from(empty).length);
+
+const codeUnits = new Uint8Array([0, 127, 128, 233, 255]);
+// @ts-expect-error JavaScript apply accepts the array-like byte buffer.
+const fullText = String.fromCharCode.apply(null, codeUnits);
+console.log(fullText.length, fullText.charCodeAt(0), fullText.charCodeAt(2), fullText.charCodeAt(4));
+
+function codeUnitOffset(): number {
+    console.log("slice offset evaluated");
+    codeUnits[2] = 141;
+    return 2;
+}
+
+// @ts-expect-error JavaScript apply accepts the array-like byte view.
+const viewText = String.fromCharCode.apply(undefined, codeUnits.subarray(codeUnitOffset()));
+console.log(viewText.length, viewText.charCodeAt(0), viewText.charCodeAt(1), viewText.charCodeAt(2));
+// @ts-expect-error The empty view is also array-like.
+console.log(String.fromCharCode.apply(null, codeUnits.subarray(5)).length);

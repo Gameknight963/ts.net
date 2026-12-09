@@ -329,6 +329,8 @@ internal static partial class MlirAssemblyEmitter
             "MlirWriteNumber" => Signature(Kind.Void, Kind.Double),
             "MlirWriteBoolean" => Signature(Kind.Void, Kind.Boolean),
             "MlirWriteString" => Signature(Kind.Void, Kind.String),
+            "MlirByteCodeUnits" => Signature(Kind.String, Kind.ByteReadBuffer),
+            "MlirByteViewCodeUnits" => Signature(Kind.String, Kind.ByteView),
             "MlirWriteOptionalNumber" => Signature(Kind.Void, Kind.Number),
             "MlirWriteOptionalBoolean" => Signature(Kind.Void, Kind.OptionalBoolean),
             "MlirNewUint32Array" => Signature(Kind.Uint32Array, Kind.Int32),

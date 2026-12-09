@@ -163,6 +163,7 @@ internal sealed partial class MlirCapturePlan
         var recordArrayTests = new HashSet<int>();
         var decodeInputs = new HashSet<int>();
         var byteArrayToNumbers = new HashSet<int>();
+        var byteCodeUnitCalls = new Dictionary<int, int>();
         var assertions = new HashSet<int>();
         var presenceComparisons = new Dictionary<int, (int Operand, bool PresentOnTrue)>();
         var uninitialized = new HashSet<int>();
@@ -216,6 +217,11 @@ internal sealed partial class MlirCapturePlan
             if (storage == Uint8ArrayStorage && incoming[parent] == 1 && ArrayFromSource(use, c) == id)
             {
                 byteArrayToNumbers.Add(parent);
+                continue;
+            }
+            if (storage == Uint8ArrayStorage && incoming[parent] == 1 && ByteCodeUnitSource(use, c) == id)
+            {
+                byteCodeUnitCalls.Add(parent, id);
                 continue;
             }
             int windowCall = use.kind == NodeKind.Property ? Parents.at(parent) : 0;
@@ -336,6 +342,7 @@ internal sealed partial class MlirCapturePlan
             if (values.TryGetValue(id, out string storage)) viewValueStorage.Add(id, ViewStorageForArray(storage));
         typedDecodeInputs.UnionWith(decodeInputs);
         ByteArrayToNumbers.UnionWith(byteArrayToNumbers);
+        foreach (var (call, source) in byteCodeUnitCalls) ByteCodeUnitCalls.Add(call, source);
         foreach (var (symbol, storage) in bindings)
             TypedArrayBindings.Add(symbol, viewValues.Contains(declarations[symbol].Single().Key)
                 ? ViewStorageForArray(storage) : storage);

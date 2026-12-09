@@ -3,6 +3,12 @@ using System.Text;
 
 public static partial class Js
 {
+    public static string MlirByteCodeUnits(byte[] bytes) =>
+        MlirUint8ArrayPresent(bytes) ? Encoding.Latin1.GetString(bytes) : "";
+
+    public static string MlirByteViewCodeUnits(ArraySegment<byte> bytes) =>
+        Encoding.Latin1.GetString(bytes.AsSpan());
+
     static object StringFromCharCode(object[] arguments)
     {
         if (arguments.Length == 0) return "";
