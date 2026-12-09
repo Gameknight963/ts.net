@@ -46,7 +46,8 @@ internal sealed partial class MlirPlainClasses
             {
                 if (binding.Storage.type == 0) return null;
                 var kind = get_type(binding.Storage.type, c).kind;
-                if ((field.Storage, kind) is not (("!tsnet.number", TypeKind.Number) or ("!tsnet.optional_boolean", TypeKind.Boolean)))
+                if ((field.Storage, kind) is not (("!tsnet.number", TypeKind.Number) or
+                    ("!tsnet.optional_boolean", TypeKind.Boolean) or ("!tsnet.optional_string", TypeKind.String)))
                     return null;
             }
             if (captures.RequiredRecordArrayBindings.TryGetValue(bind.symbol, out var required))

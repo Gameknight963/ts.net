@@ -81,3 +81,17 @@ const { buffer: freshBytes, first: freshFirst, second: freshSecond } = makeBytes
 console.log(sharedBytes[0], sameBytes[0], zeroFirst, zeroSecond, freshBytes[0], freshFirst, freshSecond, initializerOrder);
 console.log(bumpReused(), sharedBytes[0], sameBytes[0], bumpLocal());
 try { makeBytes(-1); } catch { console.log("caught invalid size"); }
+
+function labelBuffer(label: string): { label: string; buffer: Uint8Array } {
+    const buffer = new Uint8Array(label.length);
+    return { label: label + "", buffer };
+}
+
+function readLocalLabel(input: string): boolean {
+    const { label: text, buffer } = labelBuffer(input);
+    return text === input && text.length === buffer.length;
+}
+
+const { label: moduleLabel, buffer: moduleBuffer } = labelBuffer("zip");
+console.log(moduleLabel, moduleLabel.length, moduleBuffer.length);
+console.log(readLocalLabel(""), readLocalLabel("entry"));
