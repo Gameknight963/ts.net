@@ -299,7 +299,7 @@ internal sealed partial class MlirCapturePlan
                 if (!BindParameter(site.group, position, N(parameter), storage)) return;
                 if (ViewStorageForArray(storage) != null) LinkArrayValue(storage, id, declarations[N(parameter).symbol].Single().Key);
             }
-            else if (!OwnedArrayUse(id, c, allowRecordField: true)) return;
+            else if (!IsFixedViewElement(id) && !OwnedArrayUse(id, c, allowRecordField: true)) return;
         }
         if (required.Any(entry => values.GetValueOrDefault(entry.Key) != entry.Value) ||
             aliases.Any(alias => alias.Conversions.Any(site => !byteConversions.ContainsKey(site)))) return;

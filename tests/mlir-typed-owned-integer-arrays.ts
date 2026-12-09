@@ -51,3 +51,34 @@ try {
 } catch {
     console.log("invalid length");
 }
+
+function wordWindow(source: Uint16Array, start: number, end: number) {
+    return { words: source.subarray(start, end), count: end - start };
+}
+
+function visitWindows(): number {
+    const source = new Uint16Array([1, 2, 3, 4, 5]);
+    const { words: first, count } = wordWindow(source, 1, 4);
+    const { words: second } = wordWindow(source, 2, 5);
+    const windows = [first, second];
+    windows[0][1] = 28;
+    let result = count;
+    for (let i = 0; i < windows.length; i++) {
+        const part = windows[i];
+        result += part[0] + part.length;
+    }
+    for (let i = 0; i < 2; i++) result += windows[i][1];
+    console.log(source[2], second[0]);
+    return result;
+}
+console.log(visitWindows());
+
+function visitByteWindows(): number {
+    const source = new Uint8Array([5, 7, 11, 13]);
+    const first = source.subarray(1, 3);
+    const second = source.subarray(2, 4);
+    const windows = [first, second];
+    windows[0][1] = 31;
+    return windows[1][0] + source[2];
+}
+console.log(visitByteWindows());

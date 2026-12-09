@@ -54,7 +54,8 @@ internal sealed partial class MlirPlainClasses
                 if (required != (id, field.Storage)) return null;
             }
             else if (names[bind.symbol].Any(read => incoming[read] != 1 ||
-                     !(array ? captures.OwnedArrayUse(read, c) : ReadOnlyUse(read, c, captures.Parents)))) return null;
+                     !(array ? captures.IsFixedViewElement(read) || captures.OwnedArrayUse(read, c)
+                         : ReadOnlyUse(read, c, captures.Parents)))) return null;
             bool module = binding.Scope == 0;
             if (module ? !IsModuleStatement(id, c, captures) : captures.Captured.Contains(bind.symbol)) return null;
             matches.Add(new(bind.symbol, field, module));

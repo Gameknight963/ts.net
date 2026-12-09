@@ -256,6 +256,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanTypedArrays(c);
             result.PlanTextDecoders(c);
             result.FindLocalArrows(c);
+            result.FindFixedViewArrays(c);
             result.PlanOwnedIntegerArrays(c);
             result.ValidateTextDecoders(c);
             result.FinalizeLocalArrows(c);
@@ -275,6 +276,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanTypedClosures(c);
             result.PlanTypedPromises(c);
             result.PlainClasses.SelectRecordArguments(c, result);
+            result.FinalizeFixedViewArrays(c);
             result.PlainClasses.ValidatePrototypeRecordLists();
             result.PlanReplacementCallbacks(c);
             result.ValidateOwnedArrayRecordFields(c);

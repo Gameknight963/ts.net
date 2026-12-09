@@ -463,6 +463,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (node.kind == NodeKind.Function && captures.OwnedArrayReturns.TryGetValue(node.symbol, out var arrayResult))
             return arrayResult;
         if (captures.TypedCallbackBindings.TryGetValue(node.symbol, out var callback)) return CallbackType(callback);
+        if (captures.FixedViewArrayBindings.TryGetValue(node.symbol, out var viewArray)) return viewArray.Storage;
         if (captures.TypedArrayBindings.TryGetValue(node.symbol, out var arrayType)) return arrayType;
         if (captures.NumericCollectionBindings.TryGetValue(node.symbol, out string collection)) return collection;
         if (captures.Uint8ArrayParameters.Contains(node.symbol)) return MlirCapturePlan.Uint8ArrayStorage;
@@ -2034,6 +2035,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             foreach (var slot in slots)
             {
                 if (Captured(slot.Key) || owner.captures.StringOrRegExpParameters.Contains(slot.Key)) continue;
+                if (owner.captures.FixedViewArrayBindings.ContainsKey(slot.Key)) continue;
                 if (owner.captures.LocalArrowArrayReferences.Contains(slot.Key))
                 {
                     Line($"%s{slot.Key} = \"tsnet.local\"() : () -> {LocalArrayReferenceType(slot.Value)}");
@@ -2202,6 +2204,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return Instruction($"memref.load {slot.Name}[%zero_index] : {slot.Type}", owner.StorageType(node));
             }
             if (packedValues.TryGetValue(node.symbol, out var packed)) return packed;
+            if (owner.captures.FixedViewArrayBindings.ContainsKey(node.symbol))
+            {
+                Ready(node);
+                return fixedViewValues[node.symbol];
+            }
             if (stableCaptureValues.TryGetValue(node.symbol, out var stable)) return ProducerResult(stable, Binding(node.symbol));
             if (function is { } fn && owner.constantCaptures.TryGetValue(fn.symbol, out var constants) &&
                 constants.TryGetValue(node.symbol, out int literal)) return Expression(literal);
@@ -2231,6 +2238,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             var binding = Binding(symbol);
             string type = owner.StorageType(binding); value = Convert(value, type, binding);
+            if (owner.captures.FixedViewArrayBindings.ContainsKey(symbol))
+            {
+                if (!initialize) throw Error(binding, "Cannot reassign a fixed view array");
+                fixedViewValues[symbol] = value;
+                return value;
+            }
             if (ClosureMethod is { } closure && closure.State.TryGetValue(symbol, out var field))
             {
                 WriteClrField(ClosureReceiver(closure), field, value, binding);
@@ -2849,18 +2862,22 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return ProducerResult(RuntimeConstruct(target, n.children, numericArray), n);
                 }
                 case NodeKind.Array:
+                    if (owner.captures.FixedViewArrayLiterals.TryGetValue(id, out var viewArray))
+                        return CreateFixedArray(n, viewArray.Storage);
                     if (owner.captures.StringRowListLiterals.Contains(id))
                         return CreateClrList(id, n, MlirCapturePlan.StringRowListStorage);
                     if (owner.captures.RegExpArrayLiterals.Contains(id)) return RegExpArrayLiteral(n);
                     if (owner.captures.NumberPromiseListLiterals.Contains(id)) return CreateClrList(id, n, NumberPromiseListType);
                     if (owner.captures.PlainClasses.ListLiterals.TryGetValue(id, out var listFields))
                         return owner.captures.PlainClasses.FixedRecordArrays.TryGetValue(id, out int count)
-                            ? CreateFixedRecordArray(n, owner.PlainClassType(listFields), count)
+                            ? CreateFixedArray(n, FixedRecordArrayType(count, owner.PlainClassType(listFields)))
                             : CreateClrList(id, n, owner.PlainClassType(listFields, list: true));
                     if (owner.captures.NumericArrayLiterals.Contains(id)) return NumericArrayLiteral(n);
                     if (owner.captures.StringArrayLiterals.Contains(id)) return StringArrayLiteral(n);
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
                 case NodeKind.Index:
+                    if (owner.captures.FixedViewArrayReads.TryGetValue(id, out var viewRead))
+                        return ReadFixedViewArray(n, viewRead.Element);
                     if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var recordField))
                         return ReadRecordProperty(id, n, recordField);
                     if (owner.captures.StringRowReads.Contains(id)) return ReadClrList(n, StringArrayStorage, nullOnMissing: true);
@@ -3229,6 +3246,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         var collection = Expression(n.left);
                         return Call(TypedCollectionPrefix(collection.Type) + "size", "f64", collection);
                     }
+                    if (owner.captures.FixedViewArrayLengths.TryGetValue(id, out var fixedViews))
+                        return FixedViewArrayLength(n, fixedViews.Count);
                     if (owner.captures.PlainClasses.ListLengths.Contains(id)) return RecordCollectionLength(n);
                     if (owner.captures.StringRowListLengths.Contains(id)) return ClrListCount(Expression(n.left));
                     if (owner.captures.NumberPromiseListLengths.Contains(id))

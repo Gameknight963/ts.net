@@ -465,8 +465,10 @@ try {
                 $typedOutput -notmatch 'func.call @__tsnet_write_int32_array\(' -or
                 $typedOutput -notmatch 'tsnet.clr_record_read[^\r\n]+ -> !tsnet.uint16_array' -or
                 $typedOutput -notmatch 'tsnet.clr_record_read[^\r\n]+ -> !tsnet.int32_array' -or
+                $typedOutput -notmatch 'memref<2x!tsnet.uint16_view>' -or
+                $typedOutput -notmatch 'memref<2x!tsnet.byte_view>' -or
                 $typedOutput -match 'tsnet.proven_number|func.call @__tsnet_(builtin|index_set|index_get|construct)\('){
-                throw 'Expected owned CLR integer arrays and a typed record return'
+                throw 'Expected typed integer arrays, view arrays, and record returns'
             }
         }
         if($fixture -eq 'mlir-typed-owned-array-destructuring'){

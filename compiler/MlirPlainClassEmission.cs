@@ -243,9 +243,8 @@ internal sealed partial class MlirFrontend
             return list;
         }
 
-        Value CreateFixedRecordArray(Node node, string element, int count)
+        Value CreateFixedArray(Node node, string type)
         {
-            string type = FixedRecordArrayType(count, element);
             var array = Instruction($"memref.alloc() : {type}", type);
             int index = 0;
             for (int id = node.children; id != 0; id = N(id).next)
@@ -324,7 +323,7 @@ internal sealed partial class MlirFrontend
             var index = ToInt32(key);
             int count = owner.FixedRecordLength(N(node.left).symbol);
             if (count != 0 && RecordIndexInBounds(N(node.right), count))
-                return LoadRecordArrayItem(list, index, type);
+                return LoadFixedArrayItem(list, index, type);
             var roundTrip = FromInt32(index, false);
             var integral = Instruction($"arith.cmpf oeq, {key.Name}, {roundTrip.Name} : f64", "i1");
             if (count != 0)
@@ -332,7 +331,7 @@ internal sealed partial class MlirFrontend
                 var size = Integer(count);
                 var inRange = Instruction($"arith.cmpi ult, {index.Name}, {size.Name} : i32", "i1");
                 var valid = Instruction($"arith.andi {integral.Name}, {inRange.Name} : i1", "i1");
-                return Merge(valid, () => LoadRecordArrayItem(list, index, type), () => MissingRecord(type), node);
+                return Merge(valid, () => LoadFixedArrayItem(list, index, type), () => MissingRecord(type), node);
             }
             var invalid = Integer(-1);
             var checkedIndex = Instruction($"arith.select {integral.Name}, {index.Name}, {invalid.Name} : i32", "i32");
@@ -340,7 +339,7 @@ internal sealed partial class MlirFrontend
             return Instruction($"\"tsnet.clr_list_read\"({list.Name}, {checkedIndex.Name}){missing} : ({list.Type}, i32) -> {type}", type);
         }
 
-        Value LoadRecordArrayItem(Value array, Value index, string element)
+        Value LoadFixedArrayItem(Value array, Value index, string element)
         {
             var offset = Instruction($"arith.index_cast {index.Name} : i32 to index", "index");
             return Instruction($"memref.load {array.Name}[{offset.Name}] : {array.Type}", element);
