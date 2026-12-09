@@ -11,8 +11,11 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> ModuleLists = [];
     internal readonly Dictionary<int, int> FixedRecordArrays = [];
     internal readonly HashSet<int> RecordListCopies = [];
+    internal readonly Dictionary<int, Node> RecordSortComparators = [];
+    sealed record RecordSort(Node Comparator, int[] Reads);
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
-        HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, Dictionary<int, int> Copies);
+        HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, Dictionary<int, int> Copies,
+        Dictionary<int, RecordSort> Sorts);
     readonly List<RecordList> literalLists = [];
 
     internal static int[] RecordIncomingEdges(Compiler c)
@@ -172,6 +175,7 @@ internal sealed partial class MlirPlainClasses
             var pushes = new HashSet<int>();
             var indices = new List<int>();
             var copies = new Dictionary<int, int>();
+            var sorts = new Dictionary<int, RecordSort>();
 
             bool IncludeItems(int first)
             {
@@ -227,17 +231,75 @@ internal sealed partial class MlirPlainClasses
                         !copies.TryAdd(copy.Storage.symbol, call)) return;
                     foreach (int read in names[copy.Storage.symbol]) pending.Enqueue(read);
                 }
+                else if (member.kind == NodeKind.Property && member.right == 0 && is_text(member.name, "sort", c))
+                {
+                    int call = Parent(id);
+                    if (call == 0 || incoming[call] != 1 || N(call).left != id ||
+                        N(Parent(call)) is not { kind: NodeKind.Expression } statement || statement.left != call ||
+                        PlanSort(N(call)) is not {} sort) return;
+                    sorts.Add(call, sort);
+                }
                 else return;
             }
-            if (layout == null || indices.Count == 0) return;
+            if (layout == null || indices.Count == 0 && sorts.Count == 0 ||
+                sorts.Values.Any(sort => sort.Reads.Any(read =>
+                    !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number"))) return;
             // Fixed numeric records already have a lowering that can eliminate
             // list storage and checked index conversions.
-            if (binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 && layout.All(field => field.Storage == "!tsnet.number")) return;
-            literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies));
+            if (binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 && sorts.Count == 0 &&
+                layout.All(field => field.Storage == "!tsnet.number")) return;
+            literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies, sorts));
+        }
+
+        RecordSort PlanSort(Node call)
+        {
+            if (call is not { kind: NodeKind.Call, children: not 0, right: 0, third: 0, fourth: 0 } ||
+                incoming[call.children] != 1 ||
+                N(call.children) is not { kind: NodeKind.FunctionValue, left: not 0, next: 0, constant: false } value ||
+                !is_text(get_token(value.token, c).text, "arrow function", c) ||
+                N(value.left) is not { kind: NodeKind.Function, children: not 0, left: not 0, right: 0, third: 0, fourth: 0,
+                    internal_continuation: false } comparator || get_type(comparator.type, c).kind != TypeKind.Number)
+                return null;
+            var first = N(comparator.children);
+            if (first.next == 0 || !OrdinaryForwardingParameter(first) || first.constant ||
+                N(first.next) is not { next: 0, constant: false } second || !OrdinaryForwardingParameter(second) ||
+                captures.Captured.Contains(first.symbol) || captures.Captured.Contains(second.symbol)) return null;
+
+            var body = N(comparator.left);
+            if (body.kind == NodeKind.Block && body.children != 0) body = N(body.children);
+            if (body is not { kind: NodeKind.Return, left: not 0, next: 0 }) return null;
+
+            var reads = new List<int>();
+            var pending = new Stack<int>();
+            pending.Push(body.left);
+            while (pending.TryPop(out int id))
+            {
+                var node = N(id);
+                if (node.kind == NodeKind.Number) continue;
+                if (node is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                    N(node.left) is { kind: NodeKind.Name } receiver &&
+                    (receiver.symbol == first.symbol || receiver.symbol == second.symbol))
+                {
+                    reads.Add(id);
+                    continue;
+                }
+                int token = get_token(node.token, c).text;
+                if (node.kind == NodeKind.Unary && (is_text(token, "+", c) || is_text(token, "-", c)))
+                {
+                    pending.Push(node.left);
+                    continue;
+                }
+                if (node.kind != NodeKind.Binary ||
+                    !(is_text(token, "-", c) || is_text(token, "+", c) || is_text(token, "*", c) ||
+                      is_text(token, "/", c) || is_text(token, "%", c) || is_text(token, "||", c))) return null;
+                pending.Push(node.left);
+                pending.Push(node.right);
+            }
+            return new RecordSort(comparator, reads.ToArray());
         }
     }
 
-    void SelectRecordList(RecordList list, Field[] layout, MlirCapturePlan captures)
+    void SelectRecordList(RecordList list, Field[] layout, MlirCapturePlan captures, Compiler c)
     {
         Lists.Add(list.Symbol, layout);
         foreach (var (symbol, call) in list.Copies)
@@ -249,12 +311,24 @@ internal sealed partial class MlirPlainClasses
         {
             ModuleLists.Add(list.Symbol);
             captures.Captured.Remove(list.Symbol);
-            if (list.Pushes.Count == 0 && list.Copies.Count == 0) FixedRecordArrays.Add(list.Literal, list.Records.Count);
+            if (list.Pushes.Count == 0 && list.Copies.Count == 0 && list.Sorts.Count == 0)
+                FixedRecordArrays.Add(list.Literal, list.Records.Count);
         }
         ListLiterals.Add(list.Literal, layout);
         ListLengths.UnionWith(list.Lengths);
         ListPushes.UnionWith(list.Pushes);
         foreach (int id in list.Indices) ListReads.Add(id, layout);
         NullableListReads.UnionWith(list.Indices);
+        foreach (var (call, sort) in list.Sorts)
+        {
+            var first = get_node(sort.Comparator.children, c);
+            var second = get_node(first.next, c);
+            LocalInstances.Add(first.symbol, layout);
+            LocalInstances.Add(second.symbol, layout);
+            foreach (int read in sort.Reads)
+                Reads.Add(read, layout.First(field => field.Name == get_node(read, c).name));
+            RecordSortComparators.Add(call, sort.Comparator);
+            captures.TypedCallbackTargets.Add(sort.Comparator.symbol);
+        }
     }
 }

@@ -269,6 +269,21 @@ internal static partial class MlirAssemblyEmitter
             _ => storage.IlType
         };
         clrRecords = new(plan, obj, IlType);
+        var recordSorts = new Dictionary<int, int>();
+        int genericRecordSort = 0;
+        int StableRecordSort(int record)
+        {
+            if (recordSorts.TryGetValue(record, out int method)) return method;
+            if (genericRecordSort == 0)
+            {
+                const int element = -8; // Generic method parameter.
+                int list = plan.GenericType(plan.Ref("System.Collections", "System.Collections.Generic", "List`1"), element);
+                int comparison = plan.GenericType(plan.Ref("System.Runtime", "System", "Func`3"), [element, element, -10]);
+                genericRecordSort = plan.Method(6, jsRuntime, "MlirStableSortRecords", -1, [list, comparison], generic: true);
+            }
+            recordSorts.Add(record, method = plan.SpecializeMethod(genericRecordSort, record));
+            return method;
+        }
         int makeThrown = 0, makeThrownError = 0;
         var stringQueries = new Dictionary<string, int>();
         var functionBodies = new Dictionary<int, int>();
@@ -1391,6 +1406,21 @@ internal static partial class MlirAssemblyEmitter
                             Ins(0x6f, clrRecords.GetRange(list));
                             break;
                         }
+                        case "tsnet.clr_list_sort":
+                        {
+                            Arity(2, 0);
+                            var list = f.Values[op.Operands[0]].Type;
+                            var callback = f.Values[op.Operands[1]].Type;
+                            var element = new Storage(Kind.ClrRecord, Layout: list.Layout);
+                            if (list.Kind != Kind.ClrRecordList || callback.Kind != Kind.ClrDelegate ||
+                                callback.Signature is not {} signature || signature.Result.Kind != Kind.Number ||
+                                !signature.Parameters.SequenceEqual(new[] { element, element }))
+                                throw Unsupported("Invalid CLR record list comparator");
+                            Load(op.Operands[0]);
+                            Load(op.Operands[1]);
+                            Ins(0x28, StableRecordSort(IlType(element)));
+                            break;
+                        }
                         case "tsnet.clr_list_append": case "tsnet.clr_list_read": case "tsnet.clr_list_count":
                         {
                             bool count = op.Name == "tsnet.clr_list_count";
@@ -1730,10 +1760,17 @@ internal static partial class MlirAssemblyEmitter
         {
             int id = Command(4); writer.Write(owner); writer.Write(flags); writer.Write(type); Text(name); return id;
         }
-        public int Method(int code, int owner, string name, int result, int[] args, int flags = 0x96)
+        public int Method(int code, int owner, string name, int result, int[] args, int flags = 0x96, bool generic = false)
         {
-            int id = Command(code); writer.Write(owner); writer.Write(code == 6 ? flags & 1 : flags); writer.Write(result);
+            int id = Command(code); writer.Write(owner); writer.Write(code == 6 ? (flags & 1) | (generic ? 2 : 0) : flags); writer.Write(result);
             writer.Write(args.Length); foreach (int type in args) writer.Write(type); Text(name); return id;
+        }
+        public int SpecializeMethod(int method, int type)
+        {
+            int id = Command(12);
+            writer.Write(method);
+            writer.Write(type);
+            return id;
         }
         public void Local(int method, int type) { writer.Write(7); writer.Write(method); writer.Write(type); }
         public void Inline(int method)

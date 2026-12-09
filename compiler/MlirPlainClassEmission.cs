@@ -237,6 +237,14 @@ internal sealed partial class MlirFrontend
 
         Value ClrListCount(Value list) => FromInt32(ClrListSize(list), false);
 
+        Value SortRecordList(Node call, Node comparator)
+        {
+            var list = Expression(N(call.left).left);
+            var compare = CreateTypedCallback(comparator);
+            Line($"\"tsnet.clr_list_sort\"({list.Name}, {compare.Name}) : ({list.Type}, {compare.Type}) -> ()");
+            return new("", "void");
+        }
+
         Value CopyRecordList(Node call)
         {
             var list = Expression(N(call.left).left);

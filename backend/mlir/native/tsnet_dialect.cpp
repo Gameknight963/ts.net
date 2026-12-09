@@ -20,7 +20,7 @@ struct Inliner : mlir::DialectInlinerInterface {
             NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
             BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp, ProvenNumberOp,
             ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
-            ClrListAppendOp, ClrListReadOp, ClrListCountOp, ClrListCopyOp,
+            ClrListAppendOp, ClrListReadOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp,
             ClrDelegateOp, ClrDelegateCallOp, ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp,
             StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>(op);
     }
@@ -39,7 +39,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addOperations<StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
     addOperations<TryCatchOp, LeaveProtectedOp>();
     addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
-        ClrListAppendOp, ClrListReadOp, ClrListCountOp, ClrListCopyOp>();
+        ClrListAppendOp, ClrListReadOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp>();
     addOperations<ClrDelegateOp, ClrDelegateCallOp, ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp>();
     addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
         NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
@@ -511,6 +511,19 @@ mlir::LogicalResult ClrListCopyOp::verify() {
     auto input = op->getOperand(0).getType();
     if (!mlir::isa<ClrRecordListType>(input) || op->getResult(0).getType() != input || !op->getAttrs().empty())
         return emitOpError("requires matching CLR record lists and no attributes");
+    return mlir::success();
+}
+mlir::LogicalResult ClrListSortOp::verify() {
+    auto *op = getOperation();
+    auto list = op->getOperand(0).getType();
+    auto delegate = mlir::dyn_cast<ClrDelegateType>(op->getOperand(1).getType());
+    if (!mlir::isa<ClrRecordListType>(list) || !delegate || !op->getAttrs().empty())
+        return emitOpError("requires a CLR record list and a comparator");
+    auto element = clrListElement(list);
+    auto signature = delegate.getSignature();
+    if (signature.getNumInputs() != 2 || signature.getInput(0) != element || signature.getInput(1) != element ||
+        signature.getNumResults() != 1 || !mlir::isa<NumberType>(signature.getResult(0)))
+        return emitOpError("comparator must accept two list elements and return a number");
     return mlir::success();
 }
 void StringConstantOp::build(mlir::OpBuilder &builder, mlir::OperationState &state, mlir::StringAttr value) {

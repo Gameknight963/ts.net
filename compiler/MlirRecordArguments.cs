@@ -329,7 +329,7 @@ internal sealed partial class MlirPlainClasses
         foreach (var (binding, root) in valid)
         {
             if (!layouts.TryGetValue(root, out var layout)) continue;
-            if (binding.List is { } list) SelectRecordList(list, layout, captures);
+            if (binding.List is { } list) SelectRecordList(list, layout, captures, c);
             else if (binding.Result != 0) RecordResults.Add(binding.Result, layout);
             else if (binding.Lexical.Scope == 0)
             {
