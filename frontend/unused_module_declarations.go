@@ -22,7 +22,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 			if file == entry {
 				continue
 			}
-			declaration := removableModuleDeclaration(statement)
+			declaration := b.removableModuleDeclaration(statement)
 			if declaration == nil {
 				continue
 			}
@@ -130,14 +130,14 @@ func uniqueModuleImplementation(implementation *ast.Node, declarations []*ast.No
 	return found
 }
 
-func removableModuleDeclaration(statement *ast.Node) *ast.Node {
+func (b *irBuilder) removableModuleDeclaration(statement *ast.Node) *ast.Node {
 	switch statement.Kind {
 	case ast.KindFunctionDeclaration:
 		if statement.Name() != nil && statement.Body() != nil {
 			return statement
 		}
 	case ast.KindClassDeclaration:
-		if statement.Name() != nil && classDefinitionHasNoEffects(statement) {
+		if statement.Name() != nil && b.classDefinitionHasNoEffects(statement) {
 			return statement
 		}
 	case ast.KindVariableStatement:
@@ -156,7 +156,7 @@ func removableModuleDeclaration(statement *ast.Node) *ast.Node {
 	return nil
 }
 
-func classDefinitionHasNoEffects(class *ast.Node) bool {
+func (b *irBuilder) classDefinitionHasNoEffects(class *ast.Node) bool {
 	if legacyClassDecorated(class) {
 		return false
 	}
@@ -175,7 +175,7 @@ func classDefinitionHasNoEffects(class *ast.Node) bool {
 		case ast.KindConstructor, ast.KindMethodDeclaration, ast.KindGetAccessor, ast.KindSetAccessor:
 		case ast.KindPropertyDeclaration:
 			// Instance initializers run only when the class is constructed.
-			if ast.IsStatic(member) {
+			if ast.IsStatic(member) && !b.removableStaticField(member) {
 				return false
 			}
 		case ast.KindSemicolonClassElement, ast.KindIndexSignature:
@@ -184,4 +184,29 @@ func classDefinitionHasNoEffects(class *ast.Node) bool {
 		}
 	}
 	return true
+}
+
+func (b *irBuilder) removableStaticField(field *ast.Node) bool {
+	// Assignment can invoke inherited setters on Function.prototype.
+	if b.assignClassFields || ast.HasModifier(field, ast.ModifierFlagsAccessor) {
+		return false
+	}
+	name, known := b.literalPropertyName(field.Name())
+	if !known {
+		return false
+	}
+	switch name {
+	case "prototype", "name", "length", "caller", "arguments":
+		return false
+	}
+	initializer := field.Initializer()
+	if initializer == nil {
+		return true
+	}
+	switch initializer.Kind {
+	case ast.KindNumericLiteral, ast.KindStringLiteral, ast.KindTrueKeyword, ast.KindFalseKeyword, ast.KindNullKeyword:
+		return true
+	default:
+		return false
+	}
 }

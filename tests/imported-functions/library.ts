@@ -34,6 +34,7 @@ class Reader {
 }
 
 export class DormantReader {
+    static compression: number = 8;
     private reader: Reader = new Reader();
 
     read(): number {
