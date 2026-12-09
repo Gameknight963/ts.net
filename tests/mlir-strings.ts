@@ -141,3 +141,17 @@ try {
 } catch {
     console.log("missing range receiver");
 }
+
+console.log("\ufeffabc \t".trim() === "abc", "\u0085abc\u0085".trim() === "\u0085abc\u0085");
+console.log(" \t".trim().length, " a\ufeff".trimStart().length, "\ufeffa\t".trimEnd().length);
+console.log("\u00df".toUpperCase(), "\u1e9e".toLowerCase().toUpperCase());
+console.log("\u039f\u03a3\u0301".toLowerCase() === "\u03bf\u03c2\u0301");
+console.log("\u0130".toLowerCase() === "i\u0307", "i".toUpperCase() === "I");
+// @ts-expect-error Arguments are evaluated even though trim takes none.
+console.log(" padded ".trim(void echo("discarded trim argument")));
+try {
+    // @ts-expect-error A missing receiver fails before evaluating the argument.
+    console.log(missingString[0].toUpperCase(echo("unreachable casing argument")));
+} catch {
+    console.log("missing casing receiver");
+}

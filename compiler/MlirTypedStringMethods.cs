@@ -10,6 +10,11 @@ internal sealed partial class MlirFrontend
     {
         module.AppendLine("""
           func.func private @__tsnet_repeat_text(!tsnet.string, !tsnet.number) -> !tsnet.string
+          func.func private @__tsnet_trim_text(!tsnet.string) -> !tsnet.string
+          func.func private @__tsnet_trim_start_text(!tsnet.string) -> !tsnet.string
+          func.func private @__tsnet_trim_end_text(!tsnet.string) -> !tsnet.string
+          func.func private @__tsnet_lower_text(!tsnet.string) -> !tsnet.string
+          func.func private @__tsnet_upper_text(!tsnet.string) -> !tsnet.string
           func.func private @__tsnet_slice_text(!tsnet.string, !tsnet.number, !tsnet.number) -> !tsnet.string
           func.func private @__tsnet_substring_text(!tsnet.string, !tsnet.number, !tsnet.number) -> !tsnet.string
           func.func private @__tsnet_read_char_code(!tsnet.string, !tsnet.number) -> f64
@@ -26,6 +31,11 @@ internal sealed partial class MlirFrontend
     static void BindTypedStringMethods(Dictionary<string, MlirExternalBinding> bindings)
     {
         bindings.Add("__tsnet_repeat_text", new("Tsnet.Runtime", "", "Js", "MlirRepeatText"));
+        bindings.Add("__tsnet_trim_text", new("Tsnet.Runtime", "", "Js", "MlirTrimText"));
+        bindings.Add("__tsnet_trim_start_text", new("Tsnet.Runtime", "", "Js", "MlirTrimStartText"));
+        bindings.Add("__tsnet_trim_end_text", new("Tsnet.Runtime", "", "Js", "MlirTrimEndText"));
+        bindings.Add("__tsnet_lower_text", new("Tsnet.Runtime", "", "Js", "MlirLowerText"));
+        bindings.Add("__tsnet_upper_text", new("Tsnet.Runtime", "", "Js", "MlirUpperText"));
         bindings.Add("__tsnet_slice_text", new("Tsnet.Runtime", "", "Js", "MlirSliceText"));
         bindings.Add("__tsnet_substring_text", new("Tsnet.Runtime", "", "Js", "MlirSubstringText"));
         bindings.Add("__tsnet_read_char_code", new("Tsnet.Runtime", "", "Js", "MlirReadCharCode"));
@@ -46,7 +56,17 @@ internal sealed partial class MlirFrontend
             if (target is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
                 !owner.IsStringReceiver(N(target.left))) return false;
             string method = owner.Text(target.name);
-            if (method is not ("repeat" or "slice" or "substring" or "charCodeAt" or "replace" or "split")) return false;
+            string transform = method switch
+            {
+                "trim" => "__tsnet_trim_text",
+                "trimStart" => "__tsnet_trim_start_text",
+                "trimEnd" => "__tsnet_trim_end_text",
+                "toLowerCase" => "__tsnet_lower_text",
+                "toUpperCase" => "__tsnet_upper_text",
+                _ => null
+            };
+            if (transform == null && method is not ("repeat" or "slice" or "substring" or "charCodeAt" or "replace" or "split"))
+                return false;
 
             var receiver = Convert(Expression(target.left), "!tsnet.string", target);
             if (method == "split")
@@ -95,12 +115,12 @@ internal sealed partial class MlirFrontend
             }
             if (receiver.Defined != null)
             {
-                if (method == "substring")
+                if (method == "substring" || transform != null)
                     Effect("__tsnet_require_property_receiver", Defined(receiver), Literal(target.name));
                 else receiver = Call("__tsnet_require_string", "!tsnet.string", receiver, Defined(receiver));
             }
 
-            int arity = method is "slice" or "substring" ? 2 : 1;
+            int arity = transform != null ? 0 : method is "slice" or "substring" ? 2 : 1;
             var arguments = new List<Value>(arity);
             Value Missing() => Pack(Constant(0) with { Defined = Boolean(false).Name });
             for (int id = call.children, position = 0; id != 0; id = N(id).next, position++)
@@ -123,6 +143,7 @@ internal sealed partial class MlirFrontend
             while (arguments.Count < arity) arguments.Add(Missing());
             result = method switch
             {
+                _ when transform != null => Call(transform, "!tsnet.string", receiver),
                 "repeat" => Call("__tsnet_repeat_text", "!tsnet.string", receiver, arguments[0]),
                 "slice" => Call("__tsnet_slice_text", "!tsnet.string", receiver, arguments[0], arguments[1]),
                 "substring" => Call("__tsnet_substring_text", "!tsnet.string", receiver, arguments[0], arguments[1]),

@@ -87,6 +87,9 @@ public static partial class Js
         else text = text.Replace("\u0130", "i\u0307", StringComparison.Ordinal);
         return RecentLowercase(RecentSupplementaryCase(text.ToLower(culture), false));
     }
+    public static string MlirUpperText(string text) => CaseString(text, true, CultureInfo.InvariantCulture);
+    public static string MlirLowerText(string text) => CaseString(text, false, CultureInfo.InvariantCulture);
+
     sealed class StringCaseFunction(bool upper, bool localized = false) : JsFunction((FunctionBody)(static _ => throw new InvalidOperationException("String method requires a receiver")), null, localized ? upper ? "toLocaleUpperCase" : "toLocaleLowerCase" : upper ? "toUpperCase" : "toLowerCase", 0)
     {
         public override object InvokeWithReceiver(object receiver, object[] arguments)

@@ -287,6 +287,8 @@ internal static partial class MlirAssemblyEmitter
             "Remainder" or "Power" => Signature(Kind.Double, Kind.Double, Kind.Double),
             "MlirRequireString" => Signature(Kind.String, Kind.String, Kind.Boolean),
             "MlirRepeatText" => Signature(Kind.String, Kind.String, Kind.Number),
+            "MlirTrimText" or "MlirTrimStartText" or "MlirTrimEndText" or
+                "MlirUpperText" or "MlirLowerText" => Signature(Kind.String, Kind.String),
             "MlirSliceText" or "MlirSubstringText" => Signature(Kind.String, Kind.String, Kind.Number, Kind.Number),
             "MlirReadCharCode" => Signature(Kind.Double, Kind.String, Kind.Number),
             "MlirReplaceText" => Signature(Kind.String, Kind.String, Kind.String, Kind.String),

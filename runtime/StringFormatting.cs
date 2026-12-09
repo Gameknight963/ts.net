@@ -16,6 +16,17 @@ public static partial class Js
         }
     }
     public static string MlirRepeatText(string text, double? count) => RepeatText(text, count.GetValueOrDefault());
+    public static string MlirTrimText(string text) => TrimText(text, StringFormattingKind.Trim);
+    public static string MlirTrimStartText(string text) => TrimText(text, StringFormattingKind.TrimStart);
+    public static string MlirTrimEndText(string text) => TrimText(text, StringFormattingKind.TrimEnd);
+
+    static string TrimText(string text, StringFormattingKind kind)
+    {
+        int first = 0, end = text.Length;
+        if (kind != StringFormattingKind.TrimEnd) while (first < end && TrimWhitespace(text[first])) first++;
+        if (kind != StringFormattingKind.TrimStart) while (end > first && TrimWhitespace(text[end - 1])) end--;
+        return text.Substring(first, end - first);
+    }
 
     static string RepeatText(string text, double count)
     {
@@ -32,13 +43,7 @@ public static partial class Js
         public override object InvokeWithReceiver(object receiver, object[] arguments)
         {
             string text = AtString(receiver);
-            if (kind <= StringFormattingKind.TrimEnd)
-            {
-                int first = 0, end = text.Length;
-                if (kind != StringFormattingKind.TrimEnd) while (first < end && TrimWhitespace(text[first])) first++;
-                if (kind != StringFormattingKind.TrimStart) while (end > first && TrimWhitespace(text[end - 1])) end--;
-                return text.Substring(first, end - first);
-            }
+            if (kind <= StringFormattingKind.TrimEnd) return TrimText(text, kind);
             double count = Number(FunctionArgument(arguments, 0));
             if (kind == StringFormattingKind.Repeat) return RepeatText(text, count);
             count = double.IsNaN(count) ? 0 : Math.Truncate(count);
