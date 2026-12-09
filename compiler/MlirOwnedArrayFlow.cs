@@ -9,13 +9,18 @@ internal sealed partial class MlirCapturePlan
         is_text(get_token(node.token, c).text, "=", c);
 
     internal bool ReadsHaveValue(int declaration, bool initializer, HashSet<int> reads, HashSet<int> writes, Compiler c, int[] incoming,
-        int parameterBody = 0, Func<int, bool?> presenceOnTrue = null)
+        int parameterBody = 0, Func<int, bool?> presenceOnTrue = null, HashSet<int> clears = null)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         int block = parameterBody == 0 ? Parents.at(declaration) : parameterBody;
         while (parameterBody == 0 && N(block) is { kind: NodeKind.Block, name: 0 }) block = Parents.at(block);
         if (N(block).kind != NodeKind.Block) return false;
-        if (!reads.Concat(writes).All(InBlock)) return false;
+        if (!reads.Concat(writes).All(InBlock) || clears != null && !clears.All(InBlock)) return false;
+
+        var canClear = new HashSet<int>();
+        if (clears != null)
+            foreach (int clear in clears)
+                for (int id = clear; id != block && canClear.Add(id); id = Parents.at(id)) { }
 
         bool declared = parameterBody != 0;
         bool assigned = declared && initializer;
@@ -61,17 +66,31 @@ internal sealed partial class MlirCapturePlan
                 return true;
             }
             if (node.kind == NodeKind.Expression) return WalkExpression(node.left, ref assigned);
-            // Loops and protected regions may execute selectively. A write
-            // inside them does not prove a later read.
+            if (clears != null && node.kind is NodeKind.While or NodeKind.Do or NodeKind.For)
+            {
+                int test = node.kind == NodeKind.For ? node.right : node.left;
+                if (node.kind == NodeKind.For && !ReadsAreAssigned(node.left, assigned)) return false;
+                bool head = assigned && !canClear.Contains(id);
+                if (!ReadsAreAssigned(test, head)) return false;
+                bool body = head || node.kind != NodeKind.Do && presenceOnTrue?.Invoke(test) == true;
+                if (!Walk(node.kind == NodeKind.For ? node.fourth : node.right, ref body)) return false;
+                // A continue can reach the update without the body's last write.
+                if (node.kind == NodeKind.For && !ReadsAreAssigned(node.third, head)) return false;
+                assigned = head;
+                return true;
+            }
+            // Writes in an opaque region cannot establish a fact outside it.
+            if (canClear.Contains(id)) assigned = false;
             return ReadsAreAssigned(id, assigned);
         }
 
         bool WalkExpression(int id, ref bool assigned)
         {
-            if (writes.Contains(id))
+            bool clear = clears?.Contains(id) == true;
+            if (clear || writes.Contains(id))
             {
                 if (!declared || !ReadsAreAssigned(N(id).right, assigned)) return false;
-                assigned = true;
+                assigned = !clear;
                 return true;
             }
             if (incoming[id] == 1 && PlainSequence(N(id)))

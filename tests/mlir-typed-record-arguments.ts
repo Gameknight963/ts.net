@@ -112,3 +112,33 @@ const supplied: OffsetState = { offset: 20 };
 console.log(prepare(original), prepare(original, undefined), original[0]);
 console.log(prepare(original, supplied), supplied.offset);
 console.log(readOptional(), readOptional(undefined), readOptional(supplied));
+
+interface TableState { table?: Uint16Array | null }
+
+function readAndClear(state: TableState, clear: boolean): number {
+    let table = state.table;
+    if (!table) table = new Uint16Array([3, 4]);
+    const first = table[0];
+    table[0]++;
+    if (clear) table = null;
+    state.table = table;
+    return first;
+}
+
+function cycleTable(state: TableState, cycles: number): number {
+    let table = state.table;
+    let total = 0;
+    do {
+        if (!table) table = new Uint16Array([9, 10]);
+        total += table.length;
+        if (--cycles > 0) table = undefined, total += 1;
+    } while (cycles > 0);
+    state.table = table;
+    return total;
+}
+
+const savedTable = new Uint16Array([8]);
+const tableState: TableState = { table: savedTable };
+console.log(readAndClear(tableState, true), savedTable[0]);
+console.log(readAndClear(tableState, false), readAndClear(tableState, false));
+console.log(cycleTable({}, 3), cycleTable({ table: new Uint16Array(0) }, 1));

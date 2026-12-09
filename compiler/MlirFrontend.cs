@@ -1706,7 +1706,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (value.Type.StartsWith("!tsnet.clr_record<{", StringComparison.Ordinal))
                 return Not(RecordsEqual(value, MissingRecord(value.Type)));
             if (value.Type == TextDecoderStorage) return Boolean(true);
-            if (owner.captures.OptionalOwnedArrayParameters.Contains(node.symbol) &&
+            if ((owner.captures.OptionalOwnedArrayParameters.Contains(node.symbol) ||
+                 owner.captures.NullableOwnedArrayLocals.Contains(node.symbol)) &&
                 MlirCapturePlan.OwnedIntegerStorage(value.Type)) return OwnedArrayPresent(value);
             if (value.Type == MlirCapturePlan.RegExpStorage) return RegExpPresent(value);
             if (value.Type == MlirCapturePlan.RegExpMatchStorage) return Call("__tsnet_match_present", "i1", value);
@@ -2670,6 +2671,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value ExpressionCore(int id)
         {
+            if (owner.captures.MissingOwnedArrayLiterals.TryGetValue(id, out string missingArray)) return MissingOwnedArray(missingArray);
             if (owner.captures.TextDecoderConstructions.Contains(id)) return Call("__tsnet_new_text_decoder", TextDecoderStorage);
             if (classAppendReferences != null && classAppendReferences.TryGetValue(id, out var appendReference)) return appendReference;
             if (classArrayProjections.TryGetValue(id, out var projected)) return projected;

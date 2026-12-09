@@ -14,6 +14,8 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> UninitializedOwnedArrays = [];
     internal readonly Dictionary<int, string> OwnedArrayReturns = [];
     internal readonly HashSet<int> OptionalOwnedArrayParameters = [];
+    internal readonly HashSet<int> NullableOwnedArrayLocals = [];
+    internal readonly Dictionary<int, string> MissingOwnedArrayLiterals = [];
     internal readonly HashSet<int> OwnedArrayFallbacks = [];
     internal readonly Dictionary<int, string> OwnedArrayRecordFields = [];
     internal readonly HashSet<int> OwnedArrayAssertions = [];
@@ -138,6 +140,8 @@ internal sealed partial class MlirCapturePlan
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(FunctionOwner);
         var returned = new Dictionary<int, string>();
         var optional = new Dictionary<int, string>();
+        var nullableLocals = new HashSet<int>();
+        var missingLiterals = new Dictionary<int, string>();
         var fallbacks = new HashSet<int>();
         var recordFields = new Dictionary<int, string>();
         var decodeInputs = new HashSet<int>();
@@ -229,8 +233,12 @@ internal sealed partial class MlirCapturePlan
             }
             else if (use.right == id && IsArrayFallback(use) && N(use.left) is { kind: NodeKind.Name } input)
             {
-                if (!Bindings.TryGetValue(input.symbol, out var binding) || !binding.IsParameter ||
-                    !CanUseOptionalArray(binding.Source) || !BindParameterInFunction(input.symbol, storage)) return;
+                if (!Bindings.TryGetValue(input.symbol, out var binding)) return;
+                if (binding.IsParameter)
+                {
+                    if (!CanUseOptionalArray(binding.Source) || !BindParameterInFunction(input.symbol, storage)) return;
+                }
+                else if (!PlainProperty(binding.Source.left) || !Bind(input.symbol, storage)) return;
                 LinkArrayValue(storage, id, parent);
             }
             else if (use.right == id && IsArrayFallback(use) && PlainProperty(use.left))
@@ -280,7 +288,7 @@ internal sealed partial class MlirCapturePlan
                     if (viewValues.Add(destination)) views.Enqueue(destination);
         if (viewValues.Count != 0 &&
             (bindings.Keys.Any(symbol => viewValues.Contains(declarations[symbol].Single().Key) &&
-                (optional.ContainsKey(symbol) || uninitialized.Contains(symbol) || CanBorrowCapturedArray(symbol))) ||
+                (optional.ContainsKey(symbol) || nullableLocals.Contains(symbol) || uninitialized.Contains(symbol) || CanBorrowCapturedArray(symbol))) ||
              recordFields.Keys.Any(viewValues.Contains))) return;
         foreach (var (id, view) in arrayViews) OwnedArrayViews.Add(id, view);
         foreach (int id in viewValues)
@@ -302,6 +310,8 @@ internal sealed partial class MlirCapturePlan
         }
         UninitializedOwnedArrays.UnionWith(uninitialized);
         OptionalOwnedArrayParameters.UnionWith(optional.Keys);
+        NullableOwnedArrayLocals.UnionWith(nullableLocals);
+        foreach (var (id, storage) in missingLiterals) MissingOwnedArrayLiterals.Add(id, storage);
         OwnedArrayFallbacks.UnionWith(fallbacks);
         foreach (var (id, storage) in recordFields) OwnedArrayRecordFields.Add(id, storage);
         OwnedArrayAssertions.UnionWith(assertions);
@@ -530,6 +540,78 @@ internal sealed partial class MlirCapturePlan
         bool IsNegation(Node node) => node.kind == NodeKind.Unary &&
             is_text(get_token(node.token, c).text, "!", c);
 
+        bool BindNullableLocal(int declaration, MlirLexicalBinding binding, string storage)
+        {
+            int symbol = binding.Storage.symbol;
+            int initializer = binding.Source.left;
+            if (binding.IsVar || binding.Scope <= 0 || Captured.Contains(symbol) ||
+                binding.Source is not { kind: NodeKind.Variable, right: 0, third: 0, fourth: 0 } ||
+                !recordFields.TryAdd(initializer, storage)) return false;
+            nullableLocals.Add(symbol);
+            var reads = new HashSet<int>();
+            var writes = new HashSet<int>();
+            var clears = new HashSet<int>();
+            foreach (int reference in names[symbol])
+            {
+                int parent = Parents.at(reference);
+                var use = N(parent);
+                if (incoming[reference] != 1 || parent == 0) return false;
+                if (use.left == reference && PlainAssignment(use, c))
+                {
+                    if (PlainMissing(use.right))
+                    {
+                        if (!DiscardedAssignment(parent) || incoming[use.right] != 1 ||
+                            !missingLiterals.TryAdd(use.right, storage)) return false;
+                        clears.Add(parent);
+                    }
+                    else
+                    {
+                        if (!Require(use.right, storage)) return false;
+                        writes.Add(parent);
+                    }
+                    continue;
+                }
+                if (use.left == reference && IsArrayFallback(use))
+                {
+                    if (!Require(use.right, storage) || !Queue(parent, storage)) return false;
+                    fallbacks.Add(parent);
+                    continue;
+                }
+                if (use.left == reference && (IsNegation(use) || use.kind is
+                        NodeKind.If or NodeKind.Conditional or NodeKind.While or NodeKind.Do ||
+                        use.kind == NodeKind.Binary && is_text(get_token(use.token, c).text, "&&", c)) ||
+                    use.kind == NodeKind.For && use.right == reference) continue;
+                if (!Queue(reference, storage)) return false;
+                // The same absence marker can be stored back to a closed
+                // record. Any other value use has to prove presence.
+                if (use.right != reference || !PlainAssignment(use, c) || !PlainProperty(use.left) ||
+                    !DiscardedAssignment(parent)) reads.Add(reference);
+            }
+            return ReadsHaveValue(declaration, false, reads, writes, c, incoming, presenceOnTrue: Presence, clears: clears);
+
+            bool? Presence(int id)
+            {
+                var node = N(id);
+                if (IsNegation(node)) return !Presence(node.left);
+                return node.kind == NodeKind.Name && node.symbol == symbol ? true : null;
+            }
+
+            bool PlainMissing(int id) => IsMissingOwnedArrayArgument(id, c) || N(id) is
+                { kind: NodeKind.Null, left: 0, right: 0, third: 0, fourth: 0, children: 0 } literal &&
+                is_text(get_token(literal.token, c).text, "null", c);
+
+            bool DiscardedAssignment(int id)
+            {
+                for (int parent = Parents.at(id); parent != 0; id = parent, parent = Parents.at(parent))
+                {
+                    var use = N(parent);
+                    if (use.kind == NodeKind.Expression) return use.left == id;
+                    if (incoming[parent] != 1 || !PlainSequence(use) || use.left != id && use.right != id) return false;
+                }
+                return false;
+            }
+        }
+
         bool Bind(int symbol, string storage)
         {
             if (declarations[symbol].Count() != 1 || TypedArrayBindings.ContainsKey(symbol)) return false;
@@ -539,6 +621,8 @@ internal sealed partial class MlirCapturePlan
             if (!bindings.TryAdd(symbol, storage)) return bindings[symbol] == storage;
             foreach (int use in names[symbol]) LinkArrayValue(storage, id, use);
             bool borrow = CanBorrowCapturedArray(symbol);
+            if (!binding.IsParameter && PlainProperty(binding.Source.left))
+                return BindNullableLocal(id, binding, storage);
             if (binding.Storage.constant && !binding.IsParameter)
                 return names[symbol].All(read => Queue(read, storage));
             if (!binding.IsParameter && (binding.Scope <= 0 || binding.IsVar || binding.Source is not
@@ -633,7 +717,8 @@ internal sealed partial class MlirFrontend
     void DeclareOwnedArrayHelpers()
     {
         DeclareByteViewHelpers();
-        foreach (string type in captures.OptionalOwnedArrayParameters.Select(symbol => captures.TypedArrayBindings[symbol])
+        foreach (string type in captures.OptionalOwnedArrayParameters.Concat(captures.NullableOwnedArrayLocals)
+                     .Select(symbol => captures.TypedArrayBindings[symbol])
                      .Concat(captures.OwnedArrayRecordFields.Values).Distinct())
         {
             string family = IntegerArrayFamily(type);
@@ -705,11 +790,9 @@ internal sealed partial class MlirFrontend
 
         Value OwnedArrayPresent(Value value) => Call($"__tsnet_{IntegerArrayFamily(value.Type)}_array_present", "i1", value);
 
-        Value MissingOwnedArrayArgument(Node parameter)
-        {
-            string storage = owner.StorageType(parameter);
-            return Call($"__tsnet_missing_{IntegerArrayFamily(storage)}_array", storage);
-        }
+        Value MissingOwnedArrayArgument(Node parameter) => MissingOwnedArray(owner.StorageType(parameter));
+
+        Value MissingOwnedArray(string storage) => Call($"__tsnet_missing_{IntegerArrayFamily(storage)}_array", storage);
 
         Value ConstructOwnedIntegerArray(Node node, string storage)
         {

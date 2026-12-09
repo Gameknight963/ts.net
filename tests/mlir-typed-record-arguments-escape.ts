@@ -42,3 +42,13 @@ function forwardTooEarly(state?: { offset: number }): number {
     try { return demand(state!); } catch { return -1; }
 }
 console.log(forwardTooEarly(), forwardTooEarly({ offset: 8 }));
+
+function observesClear(state: { table?: Uint16Array | null }): boolean {
+    const alias = state;
+    let table = state.table;
+    if (!table) table = new Uint16Array([7]);
+    table = null;
+    state.table = table;
+    return alias.table === null;
+}
+console.log(observesClear({}));
