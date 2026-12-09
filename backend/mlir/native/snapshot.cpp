@@ -49,7 +49,8 @@ Object clrRecordType(mlir::DictionaryAttr fields, const char *kind) {
     Array entries;
     for (auto field : fields)
         entries.push_back(Object{{"nameHex", hex(field.getName().strref())},
-            {"type", type(mlir::cast<mlir::TypeAttr>(field.getValue()).getValue())}});
+            {"type", mlir::isa<mlir::StringAttr>(field.getValue()) ? Object{{"kind", "clr_record_self"}} :
+                type(mlir::cast<mlir::TypeAttr>(field.getValue()).getValue())}});
     return Object{{"kind", kind}, {"fields", std::move(entries)}};
 }
 Object type(mlir::Type t) {

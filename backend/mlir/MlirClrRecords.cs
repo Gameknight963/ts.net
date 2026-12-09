@@ -32,7 +32,9 @@ internal static partial class MlirAssemblyEmitter
         internal RecordType Record(RecordLayout layout)
         {
             if (records.TryGetValue(layout, out var existing)) return existing;
-            var fieldTypes = layout.Fields.Select(field => fieldType(field.Storage)).ToArray();
+            // Self fields need the owner's type token, while ordinary nested
+            // field types are defined before the owner as usual.
+            var fieldTypes = layout.Fields.Select(field => field.Storage.Kind == Kind.ClrRecordSelf ? 0 : fieldType(field.Storage)).ToArray();
             int type = plan.DefineType("__record" + records.Count, objectType, flags: 0x100);
             int constructor = plan.Method(5, type, ".ctor", -1, [], flags: 0x1886);
             if (objectConstructor == 0)
@@ -44,7 +46,9 @@ internal static partial class MlirAssemblyEmitter
             for (int i = 0; i < layout.Fields.Length; i++)
             {
                 var (name, storage) = layout.Fields[i];
-                int token = plan.Field(type, fieldTypes[i], name, flags: 0x06);
+                bool self = storage.Kind == Kind.ClrRecordSelf;
+                int token = plan.Field(type, self ? type : fieldTypes[i], name, flags: 0x06);
+                if (self) storage = new(Kind.ClrRecord, Layout: layout);
                 fields.Add(name, (token, storage));
             }
             var record = new RecordType(type, constructor, fields);

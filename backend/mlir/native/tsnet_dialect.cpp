@@ -297,8 +297,10 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
         if (mlir::failed(parser.parseLess()) || mlir::failed(parser.parseAttribute(fields)) ||
             mlir::failed(parser.parseGreater())) return {};
         if (!llvm::all_of(fields, [](mlir::NamedAttribute field) {
+            if (field.getName().strref().empty() || field.getName().strref().contains('\0')) return false;
+            if (auto marker = mlir::dyn_cast<mlir::StringAttr>(field.getValue())) return marker.getValue() == "self";
             auto type = mlir::dyn_cast<mlir::TypeAttr>(field.getValue());
-            if (!type || field.getName().strref().empty() || field.getName().strref().contains('\0')) return false;
+            if (!type) return false;
             auto value = type.getValue();
             return value.isF64() || value.isSignlessInteger(1) ||
                 mlir::isa<NumberType, StringType, OptionalBooleanType, OptionalStringType, ClrNumberResolverType,
@@ -371,6 +373,8 @@ mlir::Type clrFieldType(mlir::Operation *operation) {
     auto record = mlir::dyn_cast<ClrRecordType>(operation->getOperand(0).getType());
     auto name = operation->getAttrOfType<mlir::StringAttr>("field");
     if (!record || !name || operation->getAttrs().size() != 1) return {};
+    if (auto marker = record.getFields().getAs<mlir::StringAttr>(name.getValue()); marker && marker.getValue() == "self")
+        return record;
     auto field = record.getFields().getAs<mlir::TypeAttr>(name.getValue());
     return field ? field.getValue() : mlir::Type{};
 }
