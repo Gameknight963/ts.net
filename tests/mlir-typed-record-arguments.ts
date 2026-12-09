@@ -218,3 +218,36 @@ try {
 } catch {
     console.log("missing prototype row");
 }
+
+function sumInheritedRows(): number {
+    let total = 0;
+    for (let i = 0; i < inheritedRows.length; ++i)
+        total += inheritedRows[i]["\u0069nherited"] as number;
+    return total;
+}
+
+function readPastLastRow(): number {
+    let total = 0;
+    for (let i = 0; i < inheritedRows.length; ++i) {
+        total += inheritedRows[i]["inherited"] as number;
+        total += inheritedRows[i + 1]["inherited"] as number;
+    }
+    return total;
+}
+
+function growThenSumRows(): number {
+    let total = 0;
+    for (let i = 0; i < inheritedRows.length; ++i) {
+        if (i === 0) pushRow(17);
+        total += inheritedRows[i]["inherited"] as number;
+    }
+    return total;
+}
+
+console.log(sumInheritedRows());
+try {
+    console.log(readPastLastRow());
+} catch {
+    console.log("unbounded row still throws");
+}
+console.log(growThenSumRows());

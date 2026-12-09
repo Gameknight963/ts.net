@@ -55,7 +55,7 @@ internal sealed partial class MlirFrontend
                 if (node.kind is not (NodeKind.Block or NodeKind.Expression or NodeKind.Assign or
                     NodeKind.Binary or NodeKind.Unary or NodeKind.Conditional or NodeKind.Property or
                     NodeKind.Index or NodeKind.Name or NodeKind.Number or NodeKind.String or NodeKind.Boolean) &&
-                    !(node.kind == NodeKind.Assert && classes.RecordAssertions.Contains(child)) &&
+                    !(node.kind == NodeKind.Assert && (classes.RecordAssertions.Contains(child) || IsScalarFieldAssertion(node))) &&
                     !(node.kind == NodeKind.Call && classes.FieldGetters.Contains(classes.Calls.GetValueOrDefault(child))))
                     return false;
                 if (node.kind == NodeKind.Assign && !classes.Writes.ContainsKey(child) &&
@@ -67,7 +67,7 @@ internal sealed partial class MlirFrontend
                     !(node.left != 0 && N(node.left).type != 0 && is_text(node.name, text_length, C) &&
                       get_type(N(node.left).type, C).kind == TypeKind.String && node.fourth == 0))
                     return false;
-                if (node.kind == NodeKind.Index)
+                if (node.kind == NodeKind.Index && !(classes.Reads.ContainsKey(child) && MlirPlainClasses.RecordReadName(node, C) != 0))
                 {
                     if (!classes.ListReads.ContainsKey(child)) return false;
                     indexed |= N(node.left) is { kind: NodeKind.Name } receiver && receiver.symbol == source.symbol &&
@@ -91,6 +91,13 @@ internal sealed partial class MlirFrontend
             Mark(done);
             initialized = before;
             return true;
+
+            bool IsScalarFieldAssertion(Node assertion) =>
+                assertion is { type: not 0, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                owner.Op(assertion) == "as" &&
+                classes.Reads.TryGetValue(assertion.left, out var field) &&
+                field.Storage is "f64" or "i1" or "!tsnet.string" or "!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.optional_string" &&
+                Abi(field.Storage) == owner.AbiType(assertion);
         }
     }
 }
