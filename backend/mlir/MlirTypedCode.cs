@@ -61,7 +61,7 @@ internal static partial class MlirAssemblyEmitter
             "tsnet.string_pack" or "tsnet.string_payload" or "tsnet.string_defined" or
             "tsnet.clr_record_new" or "tsnet.clr_record_missing" or "tsnet.clr_record_equal" or
             "tsnet.clr_record_read" or "tsnet.clr_record_write" or
-            "tsnet.clr_list_new" or "tsnet.clr_list_append" or "tsnet.clr_list_read" or
+            "tsnet.clr_list_new" or "tsnet.clr_list_append" or "tsnet.clr_list_read" or "tsnet.clr_list_write" or
             "tsnet.clr_list_count" or "tsnet.clr_list_copy" or "tsnet.clr_list_sort" or "tsnet.clr_number_delegate" or "tsnet.clr_number_delegate_call" or "tsnet.clr_number_resolve" or
             "tsnet.clr_delegate" or "tsnet.clr_delegate_call" or
             "tsnet.static_reset" or "tsnet.static_mark" or "tsnet.static_check" or

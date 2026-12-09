@@ -113,3 +113,22 @@ function replaceAlias(index: number): number {
     return branch.child ? branch.child.f : -1;
 }
 console.log(replaceAlias(1), replaceAlias(9));
+
+function replaceListElement(): number {
+    const nodes: LinkedLeaf[] = [];
+    nodes.push({ s: 0, f: 2 }, { s: 1, f: 3 });
+    const copy = nodes.slice();
+    const old = nodes[1];
+    nodes[1] = { s: 2, f: 5, child: old };
+    old.f = 11;
+    console.log(nodes.length, nodes[1].f, copy[1].f);
+    return nodes[1].child ? nodes[1].child.f : -1;
+}
+console.log(replaceListElement());
+
+function replaceDenseRecord(): number {
+    const items: Entry[] = [{ code: 1, length: 2 }];
+    items[0] = { code: 3, length: 4 };
+    return items[0].code;
+}
+console.log(replaceDenseRecord());

@@ -20,3 +20,11 @@ function sortBeforeInitialization(): number {
     return items.length;
 }
 console.log(sortBeforeInitialization());
+
+function writeAfterConditionalPush(fill: boolean): number {
+    const items: Item[] = [];
+    if (fill) items.push({ value: 2 }, { value: 3 });
+    items[1] = { value: 4 };
+    return items.length * 10 + Number(items[0] === undefined);
+}
+console.log(writeAfterConditionalPush(false), writeAfterConditionalPush(true));

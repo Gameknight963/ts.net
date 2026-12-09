@@ -539,8 +539,9 @@ try {
         if($fixture -eq 'mlir-typed-record-list-slices'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'tsnet.clr_list_copy' -or $typedOutput -notmatch 'tsnet.clr_record_equal' -or
-                $typedOutput -match 'func.call @__tsnet_(array|method_[^\s(]+|index_get)\('){
-                throw 'Expected typed shallow list copies with direct record operations'
+                $typedOutput -notmatch 'tsnet.clr_list_write' -or
+                $typedOutput -match 'func.call @__tsnet_(array|method_[^\s(]+|index_get|index_set)\('){
+                throw 'Expected typed shallow list copies and direct record list writes'
             }
         }
         if($fixture -eq 'mlir-typed-byte-bitwise-reads'){

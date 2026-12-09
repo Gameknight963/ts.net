@@ -1431,6 +1431,14 @@ internal static partial class MlirAssemblyEmitter
                             Ins(0x28, StableRecordSort(IlType(element)));
                             break;
                         }
+                        case "tsnet.clr_list_write":
+                        {
+                            Arity(3, 0);
+                            var list = ClrList(f.Values[op.Operands[0]].Type);
+                            foreach (int operand in op.Operands) Load(operand);
+                            Ins(0x6f, list.Write);
+                            break;
+                        }
                         case "tsnet.clr_list_append": case "tsnet.clr_list_read": case "tsnet.clr_list_count":
                         {
                             bool count = op.Name == "tsnet.clr_list_count";

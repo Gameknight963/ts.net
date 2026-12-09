@@ -20,7 +20,7 @@ struct Inliner : mlir::DialectInlinerInterface {
             NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
             BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp, ProvenNumberOp,
             ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
-            ClrListAppendOp, ClrListReadOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp,
+            ClrListAppendOp, ClrListReadOp, ClrListWriteOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp,
             ClrDelegateOp, ClrDelegateCallOp, ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp,
             StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>(op);
     }
@@ -39,7 +39,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addOperations<StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
     addOperations<TryCatchOp, LeaveProtectedOp>();
     addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
-        ClrListAppendOp, ClrListReadOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp>();
+        ClrListAppendOp, ClrListReadOp, ClrListWriteOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp>();
     addOperations<ClrDelegateOp, ClrDelegateCallOp, ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp>();
     addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
         NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
@@ -516,6 +516,14 @@ mlir::LogicalResult ClrListReadOp::verify() {
     if (!op->getAttrs().empty() &&
         (op->getAttrs().size() != 1 || !missing || !missing.getValue() || !mlir::isa<ClrRecordType, StringArrayType>(element)))
         return emitOpError("null_on_missing requires a CLR record or string array list");
+    return mlir::success();
+}
+mlir::LogicalResult ClrListWriteOp::verify() {
+    auto *op = getOperation();
+    auto element = clrListElement(op->getOperand(0).getType());
+    if (!element || !op->getOperand(1).getType().isSignlessInteger(32) ||
+        op->getOperand(2).getType() != element || !op->getAttrs().empty())
+        return emitOpError("requires an i32 index and a matching CLR list element");
     return mlir::success();
 }
 mlir::LogicalResult ClrListCountOp::verify() {

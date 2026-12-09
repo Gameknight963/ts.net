@@ -11,11 +11,12 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> ModuleLists = [];
     internal readonly Dictionary<int, int> FixedRecordArrays = [];
     internal readonly HashSet<int> RecordListCopies = [];
+    internal readonly Dictionary<int, int> RecordListWrites = [];
     internal readonly Dictionary<int, Node> RecordSortComparators = [];
     internal sealed record RecordSort(Node Comparator, int[] Reads, int Capture);
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, Dictionary<int, int> Copies,
-        Dictionary<int, RecordSort> Sorts, List<int> DeferredItems);
+        Dictionary<int, RecordSort> Sorts, List<int> DeferredItems, Dictionary<int, int> Replacements);
     readonly List<RecordList> literalLists = [];
 
     internal static int[] RecordIncomingEdges(Compiler c)
@@ -179,6 +180,7 @@ internal sealed partial class MlirPlainClasses
             var copies = new Dictionary<int, int>();
             var sorts = new Dictionary<int, RecordSort>();
             var deferredItems = new List<int>();
+            var replacements = new Dictionary<int, int>();
 
             bool IncludeItems(int first)
             {
@@ -221,8 +223,23 @@ internal sealed partial class MlirPlainClasses
                 var member = N(id);
                 if (member.left != reference || member.third != 0 || member.fourth != 0) return;
                 if (member.kind == NodeKind.Index && member.right != 0 && N(member.right).type != 0 &&
-                    get_type(N(member.right).type, c).kind == TypeKind.Number && ReadOnly(id))
-                    indices.Add(id);
+                    get_type(N(member.right).type, c).kind == TypeKind.Number)
+                {
+                    if (ReadOnly(id)) indices.Add(id);
+                    else
+                    {
+                        int assignment = Parent(id);
+                        var write = N(assignment);
+                        var key = N(member.right);
+                        if (binding.Scope == 0 || N(reference).symbol != list ||
+                            key.kind != NodeKind.Number || write.left != id ||
+                            !MlirCapturePlan.PlainAssignment(write, c) ||
+                            !Standalone(assignment) || N(write.right).next != 0 || !IncludeItems(write.right)) return;
+                        double index = number(get_token(key.token, c).text, c);
+                        if (index < 0 || index >= int.MaxValue || index != Math.Truncate(index)) return;
+                        replacements.Add(assignment, (int)index);
+                    }
+                }
                 else if (member.kind == NodeKind.Property && member.right == 0 &&
                     is_text(member.name, "length", c) && ReadOnly(id))
                     lengths.Add(id);
@@ -258,14 +275,39 @@ internal sealed partial class MlirPlainClasses
                 }
                 else return;
             }
-            if (indices.Count == 0 && sorts.Count == 0 || deferredItems.Count == 0 &&
+            if (replacements.Count != 0)
+            {
+                long initialCount = ItemCount(N(literal).children);
+                foreach (var (assignment, index) in replacements)
+                {
+                    long minimumCount = initialCount;
+                    foreach (int push in pushes)
+                        if (N(N(N(push).left).left).symbol == list && Standalone(push) &&
+                            captures.BindingPrecedes(Parent(push), assignment, incoming, c))
+                            minimumCount += ItemCount(N(push).children);
+                    if (index >= minimumCount) return;
+                }
+            }
+            if (indices.Count == 0 && sorts.Count == 0 && replacements.Count == 0 || deferredItems.Count == 0 &&
                 (layout == null || sorts.Values.Any(sort => sort.Reads.Any(read =>
                     !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number")))) return;
             // Fixed numeric records already have a lowering that can eliminate
             // list storage and checked index conversions.
-            if (deferredItems.Count == 0 && binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 && sorts.Count == 0 &&
+            if (deferredItems.Count == 0 && binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 &&
+                sorts.Count == 0 && replacements.Count == 0 &&
                 layout.All(field => field.Storage == "!tsnet.number")) return;
-            literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies, sorts, deferredItems));
+            literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies, sorts,
+                deferredItems, replacements));
+
+            bool Standalone(int expression) => expression != 0 && incoming[expression] == 1 &&
+                N(Parent(expression)) is { kind: NodeKind.Expression } statement && statement.left == expression;
+
+            int ItemCount(int first)
+            {
+                int count = 0;
+                for (int item = first; item != 0; item = N(item).next) count++;
+                return count;
+            }
         }
     }
 
@@ -345,6 +387,7 @@ internal sealed partial class MlirPlainClasses
         ListLengths.UnionWith(list.Lengths);
         ListPushes.UnionWith(list.Pushes);
         foreach (int id in list.Indices) ListReads.Add(id, layout);
+        foreach (var (id, index) in list.Replacements) RecordListWrites.Add(id, index);
         NullableListReads.UnionWith(list.Indices);
         foreach (var (call, sort) in list.Sorts)
         {
