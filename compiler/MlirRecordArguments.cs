@@ -106,6 +106,7 @@ internal sealed partial class MlirPlainClasses
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var incoming = RecordIncomingEdges(c);
+        var hasDefinedNumber = DefinedRecordNumbers(c, captures, names, declarations, incoming, hasEval: false);
         var consumed = new HashSet<int>();
         var listAliasInputs = new HashSet<int>();
         var linkedReceivers = new HashSet<int>();
@@ -729,6 +730,21 @@ internal sealed partial class MlirPlainClasses
             }
             else if (reads.Any(linkedReceivers.Contains)) continue;
 
+            // Destructuring and prototype construction keep their separately
+            // selected field storage.
+            if (literals.Length != 0 && !patterns.ContainsKey(root) &&
+                !literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key)))
+            {
+                var writes = component.SelectMany(binding => binding.Assignments)
+                    .Select(N).ToLookup(write => N(write.left).name, write => write.right);
+                layout = layout.Select(field =>
+                    field.Storage == "!tsnet.number" && !optionalFields.ContainsKey(field.Name) &&
+                    literals.All(literal => literal.Value.Any(value =>
+                        value.Name == field.Name && hasDefinedNumber(value.Initializer))) &&
+                    writes[field.Name].All(hasDefinedNumber)
+                        ? field with { Storage = "f64" }
+                        : field).ToArray();
+            }
             layouts.Add(root, layout);
             nullableBindings.UnionWith(nullable);
             foreach (int id in reads)
@@ -780,14 +796,15 @@ internal sealed partial class MlirPlainClasses
                 Writes.Add(id, layout.First(field => field.Name == N(N(id).left).name));
             foreach (var (literal, sourceFields) in binding.Literals)
             {
-                var sourceOrder = sourceFields.Any(field => field.Storage == missingField) ? sourceFields.Select(field =>
+                var sourceOrder = sourceFields.Select(field =>
                 {
-                    if (field.Storage != missingField) return field;
                     string storage = layout.First(item => item.Name == field.Name).Storage;
+                    if (storage == "f64") return field with { Storage = storage };
+                    if (field.Storage != missingField) return field;
                     if (!MlirCapturePlan.OwnedIntegerStorage(storage)) return null;
                     captures.MissingOwnedArrayLiterals.TryAdd(field.Initializer, storage);
                     return field with { Storage = storage };
-                }).Where(field => field != null).ToArray() : sourceFields;
+                }).Where(field => field != null).ToArray();
                 if (sourceOrder.Length == layout.Length) RecordLiterals.Add(literal, sourceOrder);
                 else
                 {

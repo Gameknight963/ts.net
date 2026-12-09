@@ -71,7 +71,7 @@ function sortByCodeLength(): number {
 
 console.log(sortByCodeLength());
 
-interface LinkedLeaf { s: number; f: number; child?: LinkedLeaf }
+interface LinkedLeaf { s: number; f: number; child?: LinkedLeaf; right?: LinkedLeaf }
 function sortLinkedLeaves(): number {
     const leaf: LinkedLeaf = { s: 0, f: 4 };
     const alias = leaf;
@@ -133,6 +133,12 @@ function replaceDenseRecord(): number {
 }
 console.log(replaceDenseRecord());
 
+function assignLengths(node: LinkedLeaf, lengths: Uint16Array, depth: number): number {
+    return node.s === -1
+        ? Math.max(assignLengths(node.child!, lengths, depth + 1), assignLengths(node.right!, lengths, depth + 1))
+        : (lengths[node.s] = depth);
+}
+
 function mergeWeights(weights: Uint16Array): number {
     const nodes: LinkedLeaf[] = [];
     for (let i = 0; i < weights.length; ++i) {
@@ -144,13 +150,16 @@ function mergeWeights(weights: Uint16Array): number {
     nodes.sort((a, b) => a.f - b.f);
     nodes.push({ s: -1, f: 25001 });
     let left = nodes[0], right = nodes[1], head = 0, write = 1, tail = 2;
-    nodes[0] = { s: -1, f: left.f + right.f, child: left };
+    nodes[0] = { s: -1, f: left.f + right.f, child: left, right };
     while (write !== size - 1) {
         left = nodes[nodes[head].f < nodes[tail].f ? head++ : tail++];
         right = nodes[head !== write && nodes[head].f < nodes[tail].f ? head++ : tail++];
-        nodes[write++] = { s: -1, f: left.f + right.f, child: left };
+        nodes[write++] = { s: -1, f: left.f + right.f, child: left, right };
     }
-    return nodes[write - 1].f;
+    const lengths = new Uint16Array(weights.length);
+    const depth = assignLengths(nodes[write - 1], lengths, 0);
+    console.log(lengths[0], lengths[1]);
+    return depth;
 }
 console.log(mergeWeights(new Uint16Array()), mergeWeights(new Uint16Array([3])),
     mergeWeights(new Uint16Array([4, 5])), mergeWeights(new Uint16Array([2, 8, 1, 3, 1, 9])));
@@ -198,3 +207,14 @@ function walkList(): number {
     return score;
 }
 console.log(walkList());
+
+function assignOptionalWeight(index: number): number {
+    const weights = new Uint16Array([9]);
+    const child: LinkedLeaf = { s: 0, f: 1 };
+    const parent: LinkedLeaf = { s: -1, f: 2, child };
+    parent.child!.f = weights[index];
+    console.log(child.f, parent.child!.f);
+    return parent.s;
+}
+assignOptionalWeight(0);
+assignOptionalWeight(9);

@@ -47,6 +47,49 @@ internal sealed partial class MlirPlainClasses
         return true;
     }
 
+    static Func<int, bool> DefinedRecordNumbers(Compiler c, MlirCapturePlan captures, ILookup<int, int> names,
+        ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, int[] incoming, bool hasEval)
+    {
+        Node N(int id) => get_node(id, c);
+        int Parent(int id) => captures.Parents.at(id);
+        var countedLoops = new Dictionary<int, int>();
+        return id =>
+        {
+            int budget = 64;
+            return scalar_numeric_expression(id, CounterRead, c, ref budget);
+        };
+
+        bool CounterRead(int id)
+        {
+            var read = N(id);
+            if (hasEval || read.kind != NodeKind.Name || !captures.Bindings.TryGetValue(read.symbol, out var binding) ||
+                binding.Scope <= 0 || binding.IsParameter || binding.IsVar || captures.Captured.Contains(read.symbol) ||
+                declarations[read.symbol].Count() != 1) return false;
+            int loopId = binding.Scope;
+            var loop = N(loopId);
+            if (loop.kind != NodeKind.For) return false;
+            int child = id;
+            for (int parent = Parent(child); parent != loopId; parent = Parent(child))
+            {
+                if (parent == 0 || incoming[child] != 1 || N(parent).kind == NodeKind.Function) return false;
+                child = parent;
+            }
+            if (child != loop.fourth || incoming[child] != 1) return false;
+            if (!countedLoops.TryGetValue(loopId, out int counter))
+            {
+                counter = CountedLoopCounter(loopId, c, captures.Parents,
+                    symbol => symbol == read.symbol && get_type(binding.Storage.type, c).kind == TypeKind.Number,
+                    _ => false, allowLength: true);
+                // The loop proof checks direct assignments and increments.
+                // Destructuring and iteration targets can write the counter too.
+                if (counter != 0 && !names[counter].All(reference => Parent(reference) == loop.third || ReadOnlyUse(reference, c, captures.Parents)))
+                    counter = 0;
+                countedLoops.Add(loopId, counter);
+            }
+            return counter != 0 && read.symbol == counter;
+        }
+    }
+
     internal void Select(Compiler c, MlirCapturePlan captures)
     {
         Node N(int id) => get_node(id, c);
@@ -124,43 +167,8 @@ internal sealed partial class MlirPlainClasses
             return node.kind == NodeKind.Variable && node.constant && node.fourth == 0;
         }
 
-        var countedLoops = new Dictionary<int, int>();
         bool hasEval = names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c));
-        bool HasDefinedNumber(int id)
-        {
-            int budget = 64;
-            return scalar_numeric_expression(id, CounterRead, c, ref budget);
-        }
-
-        bool CounterRead(int id)
-        {
-            var read = N(id);
-            if (hasEval || read.kind != NodeKind.Name || !captures.Bindings.TryGetValue(read.symbol, out var binding) ||
-                binding.Scope <= 0 || binding.IsParameter || binding.IsVar || captures.Captured.Contains(read.symbol) ||
-                declarations[read.symbol].Count() != 1) return false;
-            int loopId = binding.Scope;
-            var loop = N(loopId);
-            if (loop.kind != NodeKind.For) return false;
-            int child = id;
-            for (int parent = Parent(child); parent != loopId; parent = Parent(child))
-            {
-                if (parent == 0 || incoming[child] != 1 || N(parent).kind == NodeKind.Function) return false;
-                child = parent;
-            }
-            if (child != loop.fourth || incoming[child] != 1) return false;
-            if (!countedLoops.TryGetValue(loopId, out int counter))
-            {
-                counter = CountedLoopCounter(loopId, c, captures.Parents,
-                    symbol => symbol == read.symbol && get_type(binding.Storage.type, c).kind == TypeKind.Number,
-                    _ => false, allowLength: false);
-                // The loop proof checks direct assignments and increments.
-                // Destructuring and iteration targets can write the counter too.
-                if (counter != 0 && !names[counter].All(reference => Parent(reference) == loop.third || ReadOnly(reference)))
-                    counter = 0;
-                countedLoops.Add(loopId, counter);
-            }
-            return counter != 0 && read.symbol == counter;
-        }
+        var hasDefinedNumber = DefinedRecordNumbers(c, captures, names, declarations, incoming, hasEval);
 
         void SelectClass(int id)
         {
@@ -226,7 +234,7 @@ internal sealed partial class MlirPlainClasses
                 {
                     var argument = firstArguments[position];
                     if (argument.Storage != "!tsnet.number" ||
-                        !classSites.Values.All(arguments => HasDefinedNumber(arguments[position].Expression)))
+                        !classSites.Values.All(arguments => hasDefinedNumber(arguments[position].Expression)))
                         continue;
                     factoryParameters[argument.Parameter] = "f64";
                     foreach (var arguments in classSites.Values)
@@ -416,7 +424,7 @@ internal sealed partial class MlirPlainClasses
                 {
                     var field = fields[group.Key];
                     if (field.Storage == "!tsnet.number" &&
-                        group.All(assignment => arguments.All(values => HasDefinedNumber(values[assignment.Argument]))))
+                        group.All(assignment => arguments.All(values => hasDefinedNumber(values[assignment.Argument]))))
                         fields[group.Key] = field with { Storage = "f64" };
                 }
             }
@@ -482,7 +490,7 @@ internal sealed partial class MlirPlainClasses
                     var kind = get_type(value.type, c).kind;
                     bool fits = field.Nested != null ? AcceptPayloadInput(write.right, field.Nested) : field.Storage switch
                     {
-                        "f64" => kind == TypeKind.Number && HasDefinedNumber(write.right),
+                        "f64" => kind == TypeKind.Number && hasDefinedNumber(write.right),
                         "i1" => kind == TypeKind.Boolean && scalar_class_literal(write.right, kind, c),
                         "!tsnet.number" => kind == TypeKind.Number,
                         "!tsnet.optional_boolean" => kind == TypeKind.Boolean,
