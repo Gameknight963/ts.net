@@ -199,6 +199,39 @@ function scanAgainstIndex(text: string): number {
 }
 
 console.log(scanAgainstIndex("\u0001\u0001"));
+
+const lineFeed: number = 10;
+const carriageReturn: number = 13;
+
+function fieldEnd(text: string, start: number, separator: number): number {
+    const first = text.charCodeAt(start);
+    if (first === separator || first === lineFeed || first === carriageReturn) return start;
+    let index = start;
+    const length = text.length;
+    while (index < length) {
+        const code = text.charCodeAt(index);
+        if (code === separator || code === lineFeed || code === carriageReturn) break;
+        index += 1;
+    }
+    return index;
+}
+
+console.log(fieldEnd("abc,z", 0, 44), fieldEnd("abc\nz", 0, NaN), fieldEnd("abc\rz", 0, 65536));
+console.log(fieldEnd("abc,z", -0.5, 44), 1 / fieldEnd(",z", -0, 44), fieldEnd("abc", 0, 10));
+
+function scanBeforeInitialization(text: string): number {
+    let index = 0;
+    while (index < text.length) {
+        const code = text.charCodeAt(index);
+        if (code === 44 || code === lateDelimiter) break;
+        index += 1;
+    }
+    return index;
+}
+
+console.log(scanBeforeInitialization(",a"), scanBeforeInitialization(""));
+const lateDelimiter: number = 59;
+console.log(scanBeforeInitialization("abc;"));
 try {
     console.log(missingString[0][echo("computed key").length]);
 } catch {

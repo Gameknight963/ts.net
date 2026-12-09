@@ -97,9 +97,10 @@ public sealed class MlirSession : IDisposable
         bool stringScans = RuntimeBinding("__tsnet_require_string", "MlirRequireString") &&
             RuntimeBinding("__tsnet_read_char_code", "MlirReadCharCode") &&
             RuntimeBinding("__tsnet_scan_code_unit", "MlirScanCodeUnit");
+        string scanPass = !stringScans ? "," : RuntimeBinding("__tsnet_scan_any_code_unit", "MlirScanAnyCodeUnit")
+            ? ",tsnet-string-scans," : ",tsnet-string-scans{allow-any=false},";
         MlirModuleSnapshot OptimizeForBindings(string passes) => OptimizeSnapshot(source,
-            stringScans ? passes : passes.Replace(",tsnet-string-scans,", ",", StringComparison.Ordinal),
-            allowUnregisteredDialects);
+            passes.Replace(",tsnet-string-scans,", scanPass, StringComparison.Ordinal), allowUnregisteredDialects);
 
         var module = OptimizeForBindings(pipeline);
         if (pipeline != TypedDefaultPipeline) return Emit(module);

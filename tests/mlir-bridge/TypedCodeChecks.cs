@@ -70,6 +70,7 @@ static class TypedCodeChecks
               func.func private @__tsnet_require_string(!tsnet.string, i1) -> !tsnet.string
               func.func private @__tsnet_read_char_code(!tsnet.string, !tsnet.number) -> f64
               func.func private @__tsnet_scan_code_unit(!tsnet.string, f64, f64) -> f64
+              func.func private @__tsnet_scan_any_code_unit(!tsnet.string, f64, f64, f64, f64) -> f64
               func.func @scan(%text: !tsnet.string, %start: f64) -> f64 {
                 %length = "tsnet.string_length"(%text) : (!tsnet.string) -> f64
                 %true = arith.constant true
@@ -98,18 +99,46 @@ static class TypedCodeChecks
             ["__tsnet_read_char_code"] = new("Tsnet.Runtime", "", "Js", "MlirReadCharCode"),
             ["__tsnet_scan_code_unit"] = new("Tsnet.Runtime", "", "Js", "MlirScanCodeUnit"),
         };
-        if (!References("MlirScanCodeUnit") || References("MlirReadCharCode"))
+        var standard = References(source);
+        if (!standard.Contains("MlirScanCodeUnit") || standard.Contains("MlirReadCharCode"))
             throw new InvalidOperationException("An effect-free scan should call the span search helper");
+        // Providing the one-character helper does not authorize the multi-character helper.
+        if (!References(TwoNeedles(write: false)).Contains("MlirReadCharCode"))
+            throw new InvalidOperationException("The delimiter loop must keep its scalar path without its helper binding");
+        bindings["__tsnet_scan_any_code_unit"] = new("Tsnet.Runtime", "", "Js", "MlirScanAnyCodeUnit");
+        var multiple = References(TwoNeedles(write: false));
+        if (!multiple.Contains("MlirScanAnyCodeUnit") || multiple.Contains("MlirReadCharCode"))
+            throw new InvalidOperationException("A scan may reuse a prior load of its second delimiter");
+        var written = References(TwoNeedles(write: true));
+        if (written.Contains("MlirScanAnyCodeUnit") || !written.Contains("MlirReadCharCode"))
+            throw new InvalidOperationException("A write between the read and the loop prevents reusing the read");
         bindings["__tsnet_read_char_code"] = new("CustomAssembly", "", "Custom", "CustomCharacterRead");
-        if (!References("CustomCharacterRead") || References("MlirScanCodeUnit"))
+        var remapped = References(source);
+        if (!remapped.Contains("CustomCharacterRead") || remapped.Contains("MlirScanCodeUnit"))
             throw new InvalidOperationException("The scan must preserve a caller-provided character reader");
 
-        bool References(string name)
+        HashSet<string> References(string input)
         {
-            using var pe = new PEReader(new MemoryStream(session.CompileAssembly(source, "ScanBindings", bindings)));
+            using var pe = new PEReader(new MemoryStream(session.CompileAssembly(input, "ScanBindings", bindings)));
             var metadata = pe.GetMetadataReader();
-            return metadata.MemberReferences.Any(handle => metadata.GetString(metadata.GetMemberReference(handle).Name) == name);
+            return metadata.MemberReferences.Select(handle => metadata.GetString(metadata.GetMemberReference(handle).Name)).ToHashSet();
         }
+
+        static string TwoNeedles(bool write) => source
+            .Replace("cf.br ^test(%start : f64)", $$"""
+                %prior = "tsnet.static_read"() {slot = "second"} : () -> f64
+                {{(write ? "\"tsnet.static_write\"(%needle) {slot = \"second\"} : (f64) -> ()" : "")}}
+                cf.br ^test(%start : f64)
+                """)
+            .Replace("cf.cond_br %match, ^done, ^advance", """
+                cf.cond_br %match, ^joined(%true : i1), ^second
+                ^second:
+                %other = "tsnet.static_read"() {slot = "second"} : () -> f64
+                %otherMatch = arith.cmpf oeq, %code, %other : f64
+                cf.br ^joined(%otherMatch : i1)
+                ^joined(%either: i1):
+                cf.cond_br %either, ^done, ^advance
+                """);
     }
 
     static void CheckProjectedByteStores(MlirSession session)
