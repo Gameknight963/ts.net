@@ -209,7 +209,11 @@ internal sealed partial class MlirFrontend
         {
             int target = N(node.left).left;
             var receiver = Expression(target);
-            var value = field.Storage == "!tsnet.optional_string" ? StringOperand(node.right) : Expression(node.right);
+            Value value;
+            if (field.Storage is "!tsnet.number" or "!tsnet.optional_boolean" && MlirCapturePlan.IsExplicitUndefined(node.right, C))
+                value = (field.Storage == "!tsnet.number" ? Constant(0) : Boolean(false)) with { Defined = Boolean(false).Name };
+            else
+                value = field.Storage == "!tsnet.optional_string" ? StringOperand(node.right) : Expression(node.right);
             if (field.Storage is "f64" or "i1" or "!tsnet.string")
             {
                 if (value.Type != field.Storage)

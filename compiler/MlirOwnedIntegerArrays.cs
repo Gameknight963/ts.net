@@ -873,8 +873,10 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
-    internal static bool IsMissingOwnedArrayArgument(int id, Compiler c) =>
-        id == 0 || get_node(id, c) is { kind: NodeKind.Undefined, left: 0 } node &&
+    internal static bool IsMissingOwnedArrayArgument(int id, Compiler c) => id == 0 || IsExplicitUndefined(id, c);
+
+    internal static bool IsExplicitUndefined(int id, Compiler c) =>
+        id != 0 && get_node(id, c) is { kind: NodeKind.Undefined, left: 0 } node &&
             is_text(get_token(node.token, c).text, "undefined", c);
 
     internal static bool IsMissingOwnedArrayValue(int id, Compiler c)

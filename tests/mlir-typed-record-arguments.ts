@@ -343,3 +343,33 @@ console.log(prependDictionary(new Uint8Array([8]), { level: 1 }));
 console.log(prependDictionary(new Uint8Array([8]), { level: 1, dictionary: null }));
 console.log(prependDictionary(new Uint8Array([8]), { level: 1, dictionary: new Uint8Array(0) }));
 console.log(prependDictionary(new Uint8Array([8]), { level: 1, dictionary: dictionaryBytes }), dictionaryBytes[1]);
+
+interface WindowState {
+    table?: Uint16Array;
+    position?: number;
+    limit?: number;
+    enabled?: boolean;
+    finished: number;
+}
+function advanceWindow(state: WindowState): number {
+    const alias = state;
+    const table = state.table || new Uint16Array([5]);
+    const limit = state.limit || table.length;
+    state.position = (state.position || 0) + table[0];
+    state.table = table;
+    return alias.position! + limit + state.finished;
+}
+
+function reportWindowOptions(state: WindowState): number {
+    console.log(state.limit ?? 8, state.limit || 9, state.enabled ?? true);
+    console.log((state.limit = undefined) === undefined, state.limit === undefined);
+    return state.finished;
+}
+
+const windowState: WindowState = { finished: 2 };
+console.log(advanceWindow(windowState), advanceWindow(windowState));
+console.log(advanceWindow({ finished: 3, limit: 8, table: new Uint16Array([4]), position: 2 }));
+reportWindowOptions({ finished: 1 });
+reportWindowOptions({ limit: undefined, finished: 1, enabled: undefined });
+reportWindowOptions({ limit: 0, enabled: false, finished: 1 });
+reportWindowOptions({ limit: 0 / 0, enabled: true, finished: 1 });
