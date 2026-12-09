@@ -152,7 +152,7 @@ internal sealed partial class MlirCapturePlan
             {
                 if (declaration.IsParameter)
                 {
-                    if (!CanUseArrayDefault(use) || !BindParameterInFunction(parent, use.symbol, storage)) return;
+                    if (!CanUseArrayDefault(use) || !BindParameterInFunction(use.symbol, storage)) return;
                 }
                 else if (!Bind(use.symbol, storage)) return;
             }
@@ -160,7 +160,7 @@ internal sealed partial class MlirCapturePlan
                 PlainArrayAssignment(use, c))
             {
                 var bound = Bindings.TryGetValue(target.symbol, out var binding) && binding.IsParameter
-                    ? BindParameterInFunction(parent, target.symbol, storage)
+                    ? BindParameterInFunction(target.symbol, storage)
                     : Bind(target.symbol, storage);
                 if (!bound || !Queue(parent, storage)) return;
             }
@@ -178,7 +178,7 @@ internal sealed partial class MlirCapturePlan
             else if (use.right == id && IsArrayFallback(use) && N(use.left) is { kind: NodeKind.Name } input)
             {
                 if (!Bindings.TryGetValue(input.symbol, out var binding) || !binding.IsParameter ||
-                    !CanUseOptionalArray(binding.Source) || !BindParameterInFunction(parent, input.symbol, storage)) return;
+                    !CanUseOptionalArray(binding.Source) || !BindParameterInFunction(input.symbol, storage)) return;
             }
             else if (use.kind == NodeKind.Return && use.left == id)
             {
@@ -280,7 +280,8 @@ internal sealed partial class MlirCapturePlan
              node.kind == NodeKind.Binary && is_text(get_token(node.token, c).text, "||", c));
 
         bool CanUseOptionalArray(Node parameter) =>
-            parameter.constant && OrdinaryForwardingParameter(parameter) && !Captured.Contains(parameter.symbol) &&
+            parameter.constant && OrdinaryForwardingParameter(parameter) &&
+            (!Captured.Contains(parameter.symbol) || CanBorrowCapturedArray(parameter.symbol)) &&
             names.Contains(parameter.symbol) && names[parameter.symbol].All(ReadsInBody);
 
         bool CanUseArrayDefault(Node parameter) =>
@@ -297,9 +298,10 @@ internal sealed partial class MlirCapturePlan
             return false;
         }
 
-        bool BindParameterInFunction(int use, int symbol, string storage)
+        bool BindParameterInFunction(int symbol, string storage)
         {
-            if (!functions.TryGetValue(N(FunctionOwner(use)).symbol, out var group)) return false;
+            if (declarations[symbol].Count() != 1 ||
+                !functions.TryGetValue(N(FunctionOwner(declarations[symbol].Single().Key)).symbol, out var group)) return false;
             int position = 0;
             for (int parameter = group.Function.children; parameter != 0; parameter = N(parameter).next, position++)
                 if (N(parameter).symbol == symbol) return BindParameter(group, position, N(parameter), storage);
@@ -321,7 +323,8 @@ internal sealed partial class MlirCapturePlan
                 {
                     if (TypedArrayBindings.ContainsKey(parameter.symbol) || !bindings.TryAdd(parameter.symbol, storage)) return false;
                     bool presentOnEntry = group.Arguments.All(arguments => !IsMissingOwnedArrayArgument(arguments[position], c));
-                    if (!ProveOptionalArrayUses(group.Function.left, parameter.symbol, storage, presentOnEntry)) return false;
+                    if (!ProveOptionalArrayUses(get_symbol(group.Function.symbol, c).function, group.Function.left,
+                        parameter.symbol, storage, presentOnEntry)) return false;
                 }
             }
             else if (!Bind(parameter.symbol, storage)) return false;
@@ -335,10 +338,11 @@ internal sealed partial class MlirCapturePlan
             return true;
         }
 
-        bool ProveOptionalArrayUses(int body, int symbol, string storage, bool presentOnEntry)
+        bool ProveOptionalArrayUses(int owner, int body, int symbol, string storage, bool presentOnEntry)
         {
             var reads = new HashSet<int>();
             var writes = new HashSet<int>();
+            if (CanBorrowCapturedArray(symbol)) reads.UnionWith(ArrayCaptureCallSites(symbol));
             foreach (int reference in names[symbol])
             {
                 if (incoming[reference] != 1) return false;
@@ -347,7 +351,7 @@ internal sealed partial class MlirCapturePlan
                 if (use.left == reference && PlainArrayAssignment(use, c))
                 {
                     if (!Require(use.right, storage)) return false;
-                    writes.Add(parent);
+                    if (FunctionOwner(reference) == owner) writes.Add(parent);
                 }
                 else if (use.left == reference && IsArrayFallback(use))
                 {
@@ -360,7 +364,7 @@ internal sealed partial class MlirCapturePlan
                     use.kind is not (NodeKind.If or NodeKind.Conditional))
                 {
                     if (!Queue(reference, storage)) return false;
-                    reads.Add(reference);
+                    if (FunctionOwner(reference) == owner) reads.Add(reference);
                 }
             }
 
@@ -428,19 +432,25 @@ internal sealed partial class MlirCapturePlan
             var (id, binding) = declarations[symbol].Single();
             if (binding.Scope == 0 ? !module.Contains(id) : Captured.Contains(symbol) && !CapturedOnlyByLocalArrows(symbol)) return false;
             if (!bindings.TryAdd(symbol, storage)) return bindings[symbol] == storage;
-            if (binding.Storage.constant || binding.IsParameter)
+            bool borrow = CanBorrowCapturedArray(symbol);
+            if (binding.Storage.constant || binding.IsParameter && !borrow)
                 return names[symbol].All(read => Queue(read, storage));
-            if (binding.Scope <= 0 || binding.IsVar || binding.Source is not
-                { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 }) return false;
+            if (!binding.IsParameter && (binding.Scope <= 0 || binding.IsVar || binding.Source is not
+                { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 })) return false;
 
             int initializer = binding.Source.left;
-            if (N(initializer) is { kind: NodeKind.Undefined, constant: true, left: 0 } missing &&
-                is_text(get_token(missing.token, c).text, "undefined", c))
-                uninitialized.Add(symbol);
-            else if (!Require(initializer, storage)) return false;
+            if (!binding.IsParameter)
+            {
+                if (N(initializer) is { kind: NodeKind.Undefined, constant: true, left: 0 } missing &&
+                    is_text(get_token(missing.token, c).text, "undefined", c))
+                    uninitialized.Add(symbol);
+                else if (!Require(initializer, storage)) return false;
+            }
 
             var reads = new HashSet<int>();
             var writes = new HashSet<int>();
+            int owner = FunctionOwner(id);
+            if (borrow) reads.UnionWith(ArrayCaptureCallSites(symbol));
             foreach (int reference in names[symbol])
             {
                 if (incoming[reference] != 1) return false;
@@ -449,15 +459,16 @@ internal sealed partial class MlirCapturePlan
                 if (use.left == reference && PlainArrayAssignment(use, c))
                 {
                     if (!Require(use.right, storage)) return false;
-                    writes.Add(parent);
+                    if (!borrow || FunctionOwner(reference) == owner) writes.Add(parent);
                 }
                 else
                 {
                     if (!Queue(reference, storage)) return false;
-                    reads.Add(reference);
+                    if (!borrow || FunctionOwner(reference) == owner) reads.Add(reference);
                 }
             }
-            return OwnedArrayReadsAreAssigned(id, !uninitialized.Contains(symbol), reads, writes, c);
+            return OwnedArrayReadsAreAssigned(id, !uninitialized.Contains(symbol), reads, writes, c,
+                parameterBody: binding.IsParameter ? N(owner).left : 0);
         }
 
         int FunctionOwner(int id)

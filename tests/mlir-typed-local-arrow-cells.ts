@@ -29,3 +29,41 @@ function processRows(count: number): number {
 }
 
 console.log(processRows(5), processRows(2));
+
+function growBuffer(input: Uint8Array, buffer?: Uint8Array): Uint8Array {
+    if (!buffer) buffer = new Uint8Array(1);
+    const grow = (size: number): void => {
+        const length = buffer!.length;
+        if (size > length) {
+            const next = new Uint8Array(Math.max(length * 2, size));
+            next.set(buffer!);
+            buffer = next;
+        }
+    };
+    grow(input.length);
+    buffer.set(input);
+    return buffer;
+}
+
+function replaceThenThrow(): number {
+    let buffer = new Uint8Array([3]);
+    const original = buffer;
+    const replace = (): void => {
+        buffer = new Uint8Array([8]);
+        throw new Error("after replacement");
+    };
+    const read = (): number => buffer[0];
+    let threw = false;
+    try {
+        replace();
+    } catch {
+        threw = true;
+    }
+    return threw ? read() * 10 + original[0] : 0;
+}
+
+const destination = new Uint8Array([9, 9, 9]);
+const grown = growBuffer(new Uint8Array([4, 5]));
+const reused = growBuffer(new Uint8Array([6]), destination);
+console.log(grown.length, grown[0], grown[1], reused[0], destination[0], destination[1]);
+console.log(replaceThenThrow(), replaceThenThrow());

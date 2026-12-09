@@ -1998,14 +1998,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (p.right != 0) CollectPattern(p.right);
                 }
                 Collect(f.left);
-                owner.module.Append(IsVoidPromiseCallback || owner.captures.PlainClasses.Methods.Contains(f.symbol) ? "  func.func private @" : "  func.func @")
+                owner.module.Append(IsVoidTypedBody || owner.captures.PlainClasses.Methods.Contains(f.symbol) ? "  func.func private @" : "  func.func @")
                     .Append(owner.FunctionName(f)).Append('(')
                     .Append(string.Join(", ", ExecutorCaptureParameters().Concat(owner.captures.Enabled ? ["%parent_environment: !tsnet.value"] : [])
                         .Concat(ClosureParameters())
                         .Concat(LocalArrowParameters(f))
                         .Concat(owner.Parameters(f).Select(p => $"%a{p.symbol}: {owner.ParameterType(p)}"))))
                     .Append(')');
-                if (!IsVoidPromiseCallback) owner.module.Append(" -> ").Append(owner.AbiType(f));
+                if (!IsVoidTypedBody) owner.module.Append(" -> ").Append(owner.AbiType(f));
                 owner.module.AppendLine(" {");
             }
             else
@@ -2018,6 +2018,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             foreach (var slot in slots)
             {
                 if (Captured(slot.Key) || owner.captures.StringOrRegExpParameters.Contains(slot.Key)) continue;
+                if (owner.captures.LocalArrowArrayReferences.Contains(slot.Key))
+                {
+                    Line($"%s{slot.Key} = \"tsnet.local\"() : () -> {LocalArrayReferenceType(slot.Value)}");
+                    continue;
+                }
                 if (owner.captures.LocalArrowCells.ContainsKey(slot.Key))
                 {
                     Line($"%s{slot.Key} = \"tsnet.local\"() : () -> memref<1x{LocalArrowCaptureType(slot.Value)}>");
@@ -2084,7 +2089,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     }
                 }
                 Statement(fn.left);
-                if (IsVoidPromiseCallback)
+                if (IsVoidTypedBody)
                 {
                     if (!terminated) Jump(returnLabel);
                     Mark(returnLabel);
@@ -2150,7 +2155,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         void Ready(Node node)
         {
-            if (ClosureMethod?.State.ContainsKey(node.symbol) == true || HasLocalArrowCellParameter(node.symbol)) return;
+            if (ClosureMethod?.State.ContainsKey(node.symbol) == true || HasLocalArrowCellParameter(node.symbol) ||
+                HasLocalArrayReferenceParameter(node.symbol)) return;
             if (Captured(node.symbol) || owner.StaticBindingType(node.symbol) != null ||
                 switchBindings.ContainsKey(node.symbol)) return;
             if (!slots.ContainsKey(node.symbol) || !initialized.Contains(node.symbol))
@@ -2173,6 +2179,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return Unpack(Instruction($"\"tsnet.static_read\"() {{slot = \"{node.symbol}\"}} : () -> {staticType}", staticType));
             if (owner.captures.LocalArrowCells.TryGetValue(node.symbol, out var cellField))
                 return ReadClrField(ReadLocalArrowCell(node), cellField);
+            if (owner.captures.LocalArrowArrayReferences.Contains(node.symbol))
+            {
+                Ready(node);
+                var slot = LocalArrayReference(node);
+                return Instruction($"memref.load {slot.Name}[%zero_index] : {slot.Type}", owner.StorageType(node));
+            }
             if (packedValues.TryGetValue(node.symbol, out var packed)) return packed;
             if (stableCaptureValues.TryGetValue(node.symbol, out var stable)) return ProducerResult(stable, Binding(node.symbol));
             if (function is { } fn && owner.constantCaptures.TryGetValue(fn.symbol, out var constants) &&
@@ -2238,6 +2250,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         void WriteLocal(int symbol, Value value)
         {
+            if (owner.captures.LocalArrowArrayReferences.Contains(symbol))
+            {
+                var slot = LocalArrayReference(Binding(symbol));
+                Line($"memref.store {value.Name}, {slot.Name}[%zero_index] : {slot.Type}");
+                return;
+            }
             Line($"memref.store {value.Name}, %s{symbol}[%zero_index] : memref<1x{value.Type}>");
             if (Paired(value.Type)) Line($"memref.store {Defined(value).Name}, %d{symbol}[%zero_index] : memref<1xi1>");
         }
@@ -3213,8 +3231,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     ? new("%parent_environment", "!tsnet.value") : Call("__tsnet_frame_root", "!tsnet.value", Environment()));
             if (callee.fourth != 0) arguments.Add(Undefined());
             foreach (var binding in LocalArrowCaptures(callee))
-                arguments.Add(owner.captures.LocalArrowCells.ContainsKey(binding.symbol)
-                    ? ReadLocalArrowCell(binding) : DirectArgument(Read(binding), binding, n));
+                arguments.Add(LocalArrowArgument(binding, n));
             for (int i = 0; i < parameters.Length; i++)
             {
                 var parameter = parameters[i]; Value argument;
@@ -3239,6 +3256,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 else if (parameter.constant || parameter.left != 0) argument = DirectSourceArgument(0, parameter);
                 else throw Error(n, "Missing required argument");
                 arguments.Add(DirectArgument(argument, parameter, n));
+            }
+            if (owner.captures.VoidLocalArrows.Contains(callee.symbol))
+            {
+                Effect(owner.FunctionName(callee), arguments.ToArray());
+                return new("", "void");
             }
             string resultType = owner.AbiType(callee);
             var result = Unpack(Call(owner.FunctionName(callee), resultType, arguments.ToArray()));
@@ -3373,7 +3395,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Return:
                     if (function == null) throw Error(n, "Return outside a function");
-                    if (IsVoidPromiseCallback)
+                    if (IsVoidTypedBody)
                     {
                         if (protectedScope != null) throw Error(n, "Returning from this executor's protected region requires dynamic code");
                         if (n.left != 0) Expression(n.left);
