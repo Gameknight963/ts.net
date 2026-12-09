@@ -19,6 +19,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_join_string_array(!tsnet.string_array, !tsnet.string) -> !tsnet.string
           func.func private @__tsnet_require_string_array(!tsnet.string_array, !tsnet.string) -> !tsnet.string_array
           func.func private @__tsnet_require_string_array_index(!tsnet.string_array, !tsnet.number) -> !tsnet.string_array
+          func.func private @__tsnet_require_string_array_iterable(!tsnet.string_array) -> !tsnet.string_array
         """);
     }
 
@@ -29,7 +30,7 @@ internal sealed partial class MlirFrontend
             ("new_string_array", "Create"), ("string_array_length", "Length"), ("read_string_array", "Read"),
             ("write_string_array", "Write"), ("push_string_array", "Push"), ("pop_string_array", "Pop"),
             ("join_string_array", "Join"), ("require_string_array", "RequireReceiver"),
-            ("require_string_array_index", "RequireIndexReceiver")
+            ("require_string_array_index", "RequireIndexReceiver"), ("require_string_array_iterable", "RequireIterable")
         })
             bindings.Add($"__tsnet_{symbol}", new("Tsnet.Runtime", "", "TypedStringArray", method));
     }

@@ -29,6 +29,9 @@ public sealed class TypedStringArray
         return array;
     }
 
+    public static TypedStringArray RequireIterable(TypedStringArray array) =>
+        array ?? throw Js.MakeThrown(new JsCaughtError("TypeError", "Value is not iterable"));
+
     public static double Length(TypedStringArray array) => array.storage.Elements.Length;
 
     public static string Join(TypedStringArray array, string separator)

@@ -21,6 +21,23 @@ internal sealed partial class MlirCapturePlan
         return type.kind == TypeKind.Array && type.element != 0 && get_type(type.element, c).kind == TypeKind.String;
     }
 
+    internal bool SupportsStringArrayIteration(int id, Node loop, Compiler c)
+    {
+        if (loop is not { kind: NodeKind.ForOf, constant: true, left: not 0, third: 0 }) return false;
+        int targetId = loop.left;
+        var target = get_node(targetId, c);
+        if (target.kind == NodeKind.Block)
+        {
+            targetId = target.children;
+            if (targetId == 0) return false;
+            target = get_node(targetId, c);
+            if (target.next != 0) return false;
+        }
+        return target is { kind: NodeKind.Variable, symbol: not 0, type: not 0 } &&
+            get_type(target.type, c).kind == TypeKind.String && !Captured.Contains(target.symbol) &&
+            Declarations.TryGetValue(targetId, out var binding) && binding.Scope == id && !binding.IsVar;
+    }
+
     internal static bool StringArrayArguments(int argument, Compiler c)
     {
         if (argument != 0 && get_node(argument, c) is { next: 0, type: not 0 } first &&
@@ -168,6 +185,8 @@ internal sealed partial class MlirFrontend
         void EmitTypedArrayForOf(int id, Node loop, Node target, Value array)
         {
             bool rows = array.Type == MlirCapturePlan.StringRowListStorage;
+            if (array.Type == StringArrayStorage)
+                array = Call("__tsnet_require_string_array_iterable", StringArrayStorage, array);
             string indexType = rows ? "i32" : "f64";
             string check = Label(), body = Label(), step = Label(), done = Label();
             string index = "%v" + nextValue++;
@@ -175,7 +194,7 @@ internal sealed partial class MlirFrontend
             Jump($"{check}({zero.Name} : {indexType})");
             Mark($"{check}({index}: {indexType})");
             // Array iteration observes growth after it has started.
-            var length = rows ? ClrListSize(array) : Call("__tsnet_numeric_array_length", "f64", array);
+            var length = rows ? ClrListSize(array) : TypedArrayRead(new(array, default, false), loop);
             var more = rows ? Instruction($"arith.cmpi slt, {index}, {length.Name} : i32", "i1") :
                 Instruction($"arith.cmpf olt, {index}, {length.Name} : f64", "i1");
             Line($"cf.cond_br {more.Name}, ^{body}, ^{done}");
@@ -183,7 +202,7 @@ internal sealed partial class MlirFrontend
             var value = rows
                 ? Instruction($"\"tsnet.clr_list_read\"({array.Name}, {index}) : ({array.Type}, i32) -> {StringArrayStorage}",
                     StringArrayStorage)
-                : Unpack(Call("__tsnet_read_numeric_array", "!tsnet.number", array, Pack(new(index, "f64"))));
+                : TypedArrayRead(new(array, new(index, "f64"), true), loop);
             Store(target.symbol, value, initialize: !IsVar(target));
             initialized.Add(target.symbol);
             loops.Add(id, (done, step));

@@ -179,6 +179,7 @@ internal static partial class MlirAssemblyEmitter
                 "Join" => Signature(Kind.String, Kind.StringArray, Kind.String),
                 "RequireReceiver" => Signature(Kind.StringArray, Kind.StringArray, Kind.String),
                 "RequireIndexReceiver" => Signature(Kind.StringArray, Kind.StringArray, Kind.Number),
+                "RequireIterable" => Signature(Kind.StringArray, Kind.StringArray),
                 _ => false
             };
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedNumberMap" })

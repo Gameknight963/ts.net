@@ -384,7 +384,7 @@ internal static partial class MlirAssemblyEmitter
                     bindings.TryGetValue(function.Name, out var binding) &&
                     binding is { Assembly: "Tsnet.Runtime", Namespace: "" } &&
                     binding is { Type: "TypedNumberArray", Method: "CallStoredClosure" } or
-                               { Type: "TypedStringArray", Method: "RequireReceiver" or "RequireIndexReceiver" } or
+                               { Type: "TypedStringArray", Method: "RequireReceiver" or "RequireIndexReceiver" or "RequireIterable" } or
                                { Type: "Js", Method: "RequireFieldReceiver" or "RequirePropertyReceiver" or
                                     "MlirNewUint8Array" or "MlirNewUint16Array" or "MlirNewInt32Array" or "MlirSetByteWindow" } or
                                { Type: "TypedRegExp", Method: "Create" } or

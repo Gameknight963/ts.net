@@ -2435,7 +2435,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             var iterable = Expression(node.right);
             if (!keys && !lexical && target.kind == NodeKind.Variable &&
                 (iterable.Type == NumericArrayStorage && owner.StorageType(target) == "f64" ||
-                 iterable.Type == MlirCapturePlan.StringRowListStorage && owner.captures.StringRowIterations.Contains(id)))
+                 iterable.Type == MlirCapturePlan.StringRowListStorage && owner.captures.StringRowIterations.Contains(id) ||
+                 iterable.Type == StringArrayStorage && owner.StorageType(target) == "!tsnet.string" &&
+                    owner.captures.SupportsStringArrayIteration(id, node, C)))
             {
                 EmitTypedArrayForOf(id, node, target, iterable);
                 (environment, environmentSlot, initialized) = previous;
