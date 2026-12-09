@@ -13,3 +13,13 @@ function setup(): () => number {
 }
 
 console.log(setup()(), setup()());
+
+function rebindFromArrow(source: string): number {
+    const write = () => { source += "x"; };
+    const read = () => source.length;
+    const before = read();
+    write();
+    return before * 10 + read();
+}
+
+console.log(rebindFromArrow("ab"));

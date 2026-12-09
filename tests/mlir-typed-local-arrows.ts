@@ -24,3 +24,14 @@ const first: Uint8Array = new Uint8Array([10, 20, 30, 40]);
 const second: Uint8Array = new Uint8Array([1, 2, 3, 4, 5]);
 console.log(checksum(first, 12, true), first[0], checksum(second, 9, false));
 console.log(checksum(first, 0, false), checksum(first, 12, false));
+
+function positions(source: string, data: Uint8Array): number {
+    const original = source;
+    const taken = (extra: number): number => (original.length - source.length) * 10 + data[0] + extra;
+    const start = taken(1);
+    const next = taken((source = source.slice(1), 2));
+    source = source.slice(1);
+    return start * 100 + next * 10 + taken(3);
+}
+
+console.log(positions("abc", new Uint8Array([7])), positions("", new Uint8Array([2])));

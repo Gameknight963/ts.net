@@ -91,6 +91,18 @@ internal sealed partial class MlirCapturePlan
                     break;
                 }
                 var type = get_type(outer.Storage.type, c);
+                if (type.kind == TypeKind.String)
+                {
+                    // Pass the current value at each call. An arrow must not
+                    // rebind the slot or observe another arrow rebinding it.
+                    if (names[symbol].Any(read => Owner(read) != owner && UnsupportedBindingUse(read, mutable: false)))
+                    {
+                        valid = false;
+                        break;
+                    }
+                    captures.Add(outer.Storage);
+                    continue;
+                }
                 bool scalar = type.kind is TypeKind.Number or TypeKind.Boolean;
                 int block = Parent(outerId), body = N(owner).left;
                 bool bodyDeclaration = block == body || Parent(block) == body && IsDeclaratorGroup(block, incoming, c);
@@ -193,7 +205,7 @@ internal sealed partial class MlirCapturePlan
     void FinalizeLocalArrows(Compiler c)
     {
         var eligible = localArrowCandidates.Values.Where(arrow => arrow.Captures.All(node =>
-            get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean ||
+            get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String ||
             OwnedIntegerStorage(TypedArrayBindings.GetValueOrDefault(node.symbol))))
             .Select(arrow => arrow.Sites.Function.symbol).ToHashSet();
         // One rejected arrow can invalidate other arrows through their shared cells.
@@ -203,7 +215,8 @@ internal sealed partial class MlirCapturePlan
             removed = false;
             foreach (var arrow in localArrowCandidates.Values)
                 if (eligible.Contains(arrow.Sites.Function.symbol) && arrow.Captures.Any(binding =>
-                    (localArrowCellCandidates.ContainsKey(binding.symbol) || localArrowArrayReferenceCandidates.Contains(binding.symbol)) &&
+                    (localArrowCellCandidates.ContainsKey(binding.symbol) || localArrowArrayReferenceCandidates.Contains(binding.symbol) ||
+                     get_type(binding.type, c).kind == TypeKind.String) &&
                     (!localArrowReaders.TryGetValue(binding.symbol, out var readers) || !readers.IsSubsetOf(eligible))))
                     removed |= eligible.Remove(arrow.Sites.Function.symbol);
         } while (removed);
