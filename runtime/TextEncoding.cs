@@ -12,34 +12,9 @@ public static partial class Js
     {
         internal readonly string Name = name;
         internal readonly bool Fatal = fatal, IgnoreBom = ignoreBom;
-        Decoder decoder;
-        bool streaming, bomSeen;
+        TextDecoderState state = new(encoding, !ignoreBom && name is ("utf-8" or "utf-16le" or "utf-16be"));
         internal override TsObject PropertyPrototype => TryExplicitPrototype(out var prototype) ? prototype : (TsObject)RuntimeNamespaces.TextDecoder.Get("prototype");
-        internal string Decode(ReadOnlySpan<byte> bytes, bool stream)
-        {
-            bool resume = streaming;
-            if (!resume) bomSeen = false;
-            streaming = stream;
-            string text;
-            try
-            {
-                if (!resume && !stream) text = encoding.GetString(bytes);
-                else
-                {
-                    if (!resume) decoder = encoding.GetDecoder();
-                    var chars = new char[checked(encoding.GetMaxCharCount(bytes.Length) + 2)];
-                    int count = decoder.GetChars(bytes, chars, !stream);
-                    text = new string(chars, 0, count);
-                }
-            }
-            catch (DecoderFallbackException error) { throw new InvalidOperationException("Encoded data is invalid", error); }
-            if (!bomSeen && text.Length != 0)
-            {
-                bomSeen = true;
-                if (!IgnoreBom && Name is ("utf-8" or "utf-16le" or "utf-16be") && text[0] == '\ufeff') return text[1..];
-            }
-            return text;
-        }
+        internal string Decode(ReadOnlySpan<byte> bytes, bool stream) => state.Decode(bytes, stream);
     }
     static Span<byte> TypedArrayBytes(TypedArrayValue array) => array.OutOfBounds ? Span<byte>.Empty : array.Buffer.Bytes.AsSpan(array.Offset, array.Count * array.Size);
     static ReadOnlySpan<byte> EncodingInput(object input) => input switch

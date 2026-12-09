@@ -57,6 +57,7 @@ Object type(mlir::Type t) {
     if (mlir::isa<tsnet::ValueType>(t)) return Object{{"kind", "value"}};
     if (mlir::isa<tsnet::Uint8ArrayType>(t)) return Object{{"kind", "uint8_array"}};
     if (mlir::isa<tsnet::ByteViewType>(t)) return Object{{"kind", "byte_view"}};
+    if (mlir::isa<tsnet::TextDecoderType>(t)) return Object{{"kind", "text_decoder"}};
     if (mlir::isa<tsnet::Uint32ArrayType>(t)) return Object{{"kind", "uint32_array"}};
     if (mlir::isa<tsnet::Uint16ArrayType>(t)) return Object{{"kind", "uint16_array"}};
     if (mlir::isa<tsnet::Int32ArrayType>(t)) return Object{{"kind", "int32_array"}};

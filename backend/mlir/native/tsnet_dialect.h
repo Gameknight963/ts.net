@@ -162,6 +162,13 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ByteViewType)
     static constexpr llvm::StringLiteral name = "tsnet.byte_view";
 };
+class TextDecoderType : public mlir::Type::TypeBase<TextDecoderType, mlir::Type,
+    mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(TextDecoderType)
+    static constexpr llvm::StringLiteral name = "tsnet.text_decoder";
+};
 class Uint32ArrayType : public mlir::Type::TypeBase<Uint32ArrayType, mlir::Type,
     mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
 public:

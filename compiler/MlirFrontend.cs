@@ -151,6 +151,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_read_uint32_array({Uint32ArrayStorage}, f64) -> !tsnet.number");
         module.AppendLine($"  func.func private @__tsnet_write_uint32_array({Uint32ArrayStorage}, f64, f64)");
         DeclareOwnedArrayHelpers();
+        DeclareTextDecoderHelpers();
         module.AppendLine($"  func.func private @__tsnet_new_numeric_array(!tsnet.number) -> {NumericArrayStorage}");
         module.AppendLine($"  func.func private @__tsnet_numeric_array_length({NumericArrayStorage}) -> f64");
         if (captures.StoredClosureLists.Count != 0)
@@ -447,6 +448,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
     string StorageType(Node node)
     {
+        if (captures.TextDecoderBindings.Contains(node.symbol)) return TextDecoderStorage;
         if (captures.RegExpMatchBindings.Contains(node.symbol)) return MlirCapturePlan.RegExpMatchStorage;
         if (captures.StringOrRegExpParameters.Contains(node.symbol)) return MlirCapturePlan.StringOrRegExpStorage;
         if (captures.RegExpBindings.Contains(node.symbol) || node.kind == NodeKind.Function && captures.RegExpReturns.Contains(node.symbol))
@@ -830,6 +832,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         BindTypedStringMethods(bindings);
         BindTypedRegExp(bindings);
         BindOwnedArrayHelpers(bindings);
+        BindTextDecoderHelpers(bindings);
         bindings.Add("__tsnet_join_numeric_array", new("Tsnet.Runtime", "", "TypedNumberArray", "Join"));
         bindings.Add("__tsnet_uint8_literal", new("System.Runtime", "System", "Convert", "FromHexString"));
         bindings.Add("__tsnet_uint8_read", new("Tsnet.Runtime", "", "Js", "MlirReadByteNumber"));
@@ -1700,6 +1703,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             => value.Defined == null ? result : Instruction($"arith.andi {value.Defined}, {result.Name} : i1", "i1");
         Value Truthy(Value value, Node node)
         {
+            if (value.Type == TextDecoderStorage) return Boolean(true);
             if (owner.captures.OptionalOwnedArrayParameters.Contains(node.symbol) &&
                 MlirCapturePlan.OwnedIntegerStorage(value.Type)) return OwnedArrayPresent(value);
             if (value.Type == MlirCapturePlan.RegExpStorage) return RegExpPresent(value);
@@ -2664,6 +2668,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value ExpressionCore(int id)
         {
+            if (owner.captures.TextDecoderConstructions.Contains(id)) return Call("__tsnet_new_text_decoder", TextDecoderStorage);
             if (classAppendReferences != null && classAppendReferences.TryGetValue(id, out var appendReference)) return appendReference;
             if (classArrayProjections.TryGetValue(id, out var projected)) return projected;
             if (packedReads.TryGetValue(id, out var read))
@@ -2975,6 +2980,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.TextDecoderCalls.TryGetValue(id, out var decoder)) return DecodeText(decoder, n);
                     if (owner.captures.OwnedByteSets.TryGetValue(id, out var transfer))
                         return SetByteWindow(transfer, n);
                     if (owner.captures.OwnedByteViews.TryGetValue(id, out var window))
