@@ -8,7 +8,8 @@ internal sealed partial class MlirCapturePlan
     internal readonly record struct ByteWindow(int Source, int Start, int End, int Subarray = 0);
     internal readonly record struct ByteSet(int Target, ByteWindow Window, int Offset);
     internal readonly Dictionary<int, ByteWindow> OwnedByteCopies = [];
-    internal readonly Dictionary<int, ByteWindow> OwnedByteViews = [];
+    internal readonly record struct ArrayView(ByteWindow Window, string Storage);
+    internal readonly Dictionary<int, ArrayView> OwnedArrayViews = [];
     internal readonly Dictionary<int, ByteSet> OwnedByteSets = [];
 
     static ByteWindow? ByteWindowArgument(int id, Compiler c)
@@ -64,18 +65,30 @@ internal sealed partial class MlirCapturePlan
 internal sealed partial class MlirFrontend
 {
     const string ByteViewStorage = MlirCapturePlan.ByteViewStorage;
+    const string Uint16ViewStorage = MlirCapturePlan.Uint16ViewStorage;
     const string RawByteArray = MlirCapturePlan.Uint8ArrayStorage;
+    const string RawUint16Array = MlirCapturePlan.Uint16ArrayStorage;
+
+    static string ViewFamily(string storage) => storage == ByteViewStorage ? "byte" : "uint16";
 
     void DeclareByteViewHelpers()
     {
-        if (captures.OwnedByteViews.Count == 0) return;
-        module.AppendLine($"  func.func private @__tsnet_whole_byte_view({RawByteArray}) -> {ByteViewStorage}");
-        module.AppendLine($"  func.func private @__tsnet_subarray_byte_view({ByteViewStorage}, !tsnet.number, !tsnet.number) -> {ByteViewStorage}");
-        module.AppendLine($"  func.func private @__tsnet_byte_view_length({ByteViewStorage}) -> f64");
-        module.AppendLine($"  func.func private @__tsnet_read_byte_view({ByteViewStorage}, f64) -> !tsnet.number");
-        module.AppendLine($"  func.func private @__tsnet_write_byte_view({ByteViewStorage}, f64, f64)");
-        module.AppendLine($"  func.func private @__tsnet_copy_byte_view({ByteViewStorage}, !tsnet.number, !tsnet.number) -> {RawByteArray}");
-        module.AppendLine($"  func.func private @__tsnet_set_byte_view({ByteViewStorage}, {ByteViewStorage}, !tsnet.number, !tsnet.number, !tsnet.number)");
+        foreach (string storage in captures.OwnedArrayViews.Values.Select(view => view.Storage).Distinct())
+        {
+            string family = ViewFamily(storage);
+            string raw = storage == ByteViewStorage ? RawByteArray : RawUint16Array;
+            module.AppendLine($"  func.func private @__tsnet_whole_{family}_view({raw}) -> {storage}");
+            module.AppendLine($"  func.func private @__tsnet_subarray_{family}_view({storage}, !tsnet.number, !tsnet.number) -> {storage}");
+            module.AppendLine($"  func.func private @__tsnet_{family}_view_length({storage}) -> f64");
+            module.AppendLine($"  func.func private @__tsnet_read_{family}_view({storage}, f64) -> !tsnet.number");
+            module.AppendLine($"  func.func private @__tsnet_write_{family}_view({storage}, f64, f64)");
+            if (storage == ByteViewStorage)
+            {
+                module.AppendLine($"  func.func private @__tsnet_copy_byte_view({storage}, !tsnet.number, !tsnet.number) -> {raw}");
+                module.AppendLine($"  func.func private @__tsnet_set_byte_view({storage}, {storage}, !tsnet.number, !tsnet.number, !tsnet.number)");
+            }
+            else module.AppendLine($"  func.func private @__tsnet_uint16_view_to_bytes({storage}) -> {RawByteArray}");
+        }
     }
 
     static void BindByteViewHelpers(Dictionary<string, MlirExternalBinding> bindings)
@@ -87,19 +100,29 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_write_byte_view", new("Tsnet.Runtime", "", "Js", "MlirWriteByteView"));
         bindings.Add("__tsnet_copy_byte_view", new("Tsnet.Runtime", "", "Js", "MlirCopyByteView"));
         bindings.Add("__tsnet_set_byte_view", new("Tsnet.Runtime", "", "Js", "MlirSetByteView"));
+        bindings.Add("__tsnet_whole_uint16_view", new("Tsnet.Runtime", "", "Js", "MlirWholeUint16View"));
+        bindings.Add("__tsnet_subarray_uint16_view", new("Tsnet.Runtime", "", "Js", "MlirSubarrayUint16View"));
+        bindings.Add("__tsnet_uint16_view_length", new("Tsnet.Runtime", "", "Js", "MlirUint16ViewLength"));
+        bindings.Add("__tsnet_read_uint16_view", new("Tsnet.Runtime", "", "Js", "MlirReadUint16View"));
+        bindings.Add("__tsnet_write_uint16_view", new("Tsnet.Runtime", "", "Js", "MlirWriteUint16View"));
+        bindings.Add("__tsnet_uint16_view_to_bytes", new("Tsnet.Runtime", "", "Js", "MlirUint16ViewToBytes"));
     }
 
     sealed partial class Body
     {
-        Value ByteView(Value array, Node node) => array.Type == ByteViewStorage ? array :
-            Call("__tsnet_whole_byte_view", ByteViewStorage, Expect(array, RawByteArray, node));
-
-        Value CreateByteView(MlirCapturePlan.ByteWindow window, Node node)
+        Value AsArrayView(Value array, string storage, Node node)
         {
-            var source = ByteView(Expression(window.Source), node);
-            var start = Pack(OptionalNumberOperand(window.Start, node));
-            var end = Pack(OptionalNumberOperand(window.End, node));
-            return Call("__tsnet_subarray_byte_view", ByteViewStorage, source, start, end);
+            if (array.Type == storage) return array;
+            string raw = storage == ByteViewStorage ? RawByteArray : RawUint16Array;
+            return Call($"__tsnet_whole_{ViewFamily(storage)}_view", storage, Expect(array, raw, node));
+        }
+
+        Value CreateArrayView(MlirCapturePlan.ArrayView view, Node node)
+        {
+            var source = AsArrayView(Expression(view.Window.Source), view.Storage, node);
+            var start = Pack(OptionalNumberOperand(view.Window.Start, node));
+            var end = Pack(OptionalNumberOperand(view.Window.End, node));
+            return Call($"__tsnet_subarray_{ViewFamily(view.Storage)}_view", view.Storage, source, start, end);
         }
 
         Value CopyByteWindow(MlirCapturePlan.ByteWindow copy, Node node)
@@ -120,7 +143,7 @@ internal sealed partial class MlirFrontend
             var end = Pack(OptionalNumberOperand(window.End, node));
             var offset = Pack(OptionalNumberOperand(transfer.Offset, node));
             if (target.Type == ByteViewStorage || source.Type == ByteViewStorage)
-                Effect("__tsnet_set_byte_view", ByteView(target, node), ByteView(source, node), start, end, offset);
+                Effect("__tsnet_set_byte_view", AsArrayView(target, ByteViewStorage, node), AsArrayView(source, ByteViewStorage, node), start, end, offset);
             else Effect("__tsnet_set_byte_window", Expect(target, RawByteArray, node), Expect(source, RawByteArray, node), start, end, offset);
             return new("", "void");
         }

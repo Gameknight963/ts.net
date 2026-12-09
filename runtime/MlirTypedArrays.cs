@@ -42,13 +42,22 @@ public static partial class Js
 
     public static ArraySegment<byte> MlirWholeByteView(byte[] values) => new(values);
 
-    public static ArraySegment<byte> MlirSubarrayByteView(ArraySegment<byte> values, double? start, double? end)
+    public static ArraySegment<byte> MlirSubarrayByteView(ArraySegment<byte> values, double? start, double? end) =>
+        SubarrayView(values, start, end);
+
+    public static ArraySegment<ushort> MlirWholeUint16View(ushort[] values) => new(values);
+
+    public static ArraySegment<ushort> MlirSubarrayUint16View(ArraySegment<ushort> values, double? start, double? end) =>
+        SubarrayView(values, start, end);
+
+    static ArraySegment<T> SubarrayView<T>(ArraySegment<T> values, double? start, double? end)
     {
         var (first, length) = ByteWindowBounds(values.Count, start, end);
         return values.Slice(first, length);
     }
 
     public static double MlirByteViewLength(ArraySegment<byte> values) => values.Count;
+    public static double MlirUint16ViewLength(ArraySegment<ushort> values) => values.Count;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double? MlirReadByteView(ArraySegment<byte> values, double key)
@@ -63,6 +72,21 @@ public static partial class Js
         int index = unchecked((int)key);
         if ((uint)index < (uint)values.Count && index == key)
             values.Array[values.Offset + index] = unchecked((byte)ToInt32(value));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double? MlirReadUint16View(ArraySegment<ushort> values, double key)
+    {
+        int index = unchecked((int)key);
+        return (uint)index < (uint)values.Count && index == key ? values.Array[values.Offset + index] : null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void MlirWriteUint16View(ArraySegment<ushort> values, double key, double value)
+    {
+        int index = unchecked((int)key);
+        if ((uint)index < (uint)values.Count && index == key)
+            values.Array[values.Offset + index] = unchecked((ushort)ToInt32(value));
     }
 
     public static byte[] MlirCopyByteView(ArraySegment<byte> values, double? start, double? end)
@@ -87,7 +111,11 @@ public static partial class Js
 
     public static byte[] MlirCloneByteArray(byte[] values) => (byte[])values.Clone();
 
-    public static byte[] MlirUint16ArrayToBytes(ushort[] values)
+    public static byte[] MlirUint16ArrayToBytes(ushort[] values) => Uint16ElementsToBytes(values);
+
+    public static byte[] MlirUint16ViewToBytes(ArraySegment<ushort> values) => Uint16ElementsToBytes(values.AsSpan());
+
+    static byte[] Uint16ElementsToBytes(ReadOnlySpan<ushort> values)
     {
         var bytes = new byte[values.Length];
         for (int i = 0; i < bytes.Length; i++) bytes[i] = unchecked((byte)values[i]);

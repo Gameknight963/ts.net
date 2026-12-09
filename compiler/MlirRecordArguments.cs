@@ -78,7 +78,7 @@ internal sealed partial class MlirPlainClasses
             literalLists.Count == 0) return;
 
         var ids = Enumerable.Range(1, c.node_store.count());
-        var functionReturns = captures.OwnedIntegerConstructions.Count == 0 ? null :
+        var functionReturns = captures.OwnedIntegerConstructions.Count == 0 && captures.OwnedArrayViews.Count == 0 ? null :
             ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(ReturnOwner);
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
@@ -481,7 +481,7 @@ internal sealed partial class MlirPlainClasses
                 RecordPatterns.Add(pattern, fields);
                 foreach (var field in fields)
                 {
-                    captures.TypedArrayBindings.Add(field.Symbol, field.Field.Storage);
+                    if (RecordArrayField(field.Field)) captures.TypedArrayBindings.Add(field.Symbol, field.Field.Storage);
                     if (!field.Module) continue;
                     captures.StaticBindings.Add(field.Symbol, field.Field.Storage);
                     captures.Captured.Remove(field.Symbol);

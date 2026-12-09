@@ -7,6 +7,9 @@ internal sealed partial class MlirPlainClasses
     internal sealed record RecordPatternField(int Symbol, Field Field, bool Module);
     internal readonly Dictionary<int, RecordPatternField[]> RecordPatterns = [];
 
+    static bool RecordArrayField(Field field) => MlirCapturePlan.OwnedIntegerStorage(field.Storage) ||
+        MlirCapturePlan.ArrayViewStorage(field.Storage);
+
     static bool CanDestructureRecord(int id, int source, Node pattern, Compiler c, MlirCapturePlan captures)
     {
         if (pattern is not { kind: NodeKind.Destructure, constant: true, children: not 0, right: 0, third: 0, fourth: 0 } ||
@@ -29,12 +32,21 @@ internal sealed partial class MlirPlainClasses
             if (bind is not { kind: NodeKind.Binding, symbol: not 0, third: not 0, left: 0, right: 0,
                     fourth: 0, children: 0, constant: false } ||
                 get_node(bind.third, c) is not { kind: NodeKind.String, token: not 0, left: 0, right: 0, third: 0, fourth: 0, children: 0 } key ||
-                !fields.TryGetValue(get_token(key.token, c).text, out var field) || !MlirCapturePlan.OwnedIntegerStorage(field.Storage) ||
+                !fields.TryGetValue(get_token(key.token, c).text, out var field) ||
                 !captures.Declarations.TryGetValue(child, out var binding) || binding.IsVar || binding.IsParameter ||
                 declarations[bind.symbol].Count() != 1 || captures.TypedArrayBindings.ContainsKey(bind.symbol) ||
-                captures.StaticBindings.ContainsKey(bind.symbol) ||
-                !names[bind.symbol].All(read => incoming[read] == 1 && captures.OwnedArrayUse(read, c)))
+                captures.StaticBindings.ContainsKey(bind.symbol))
                 return null;
+            bool array = RecordArrayField(field);
+            if (!array)
+            {
+                if (binding.Storage.type == 0) return null;
+                var kind = get_type(binding.Storage.type, c).kind;
+                if ((field.Storage, kind) is not (("!tsnet.number", TypeKind.Number) or ("!tsnet.optional_boolean", TypeKind.Boolean)))
+                    return null;
+            }
+            if (names[bind.symbol].Any(read => incoming[read] != 1 ||
+                !(array ? captures.OwnedArrayUse(read, c) : ReadOnlyUse(read, c, captures.Parents)))) return null;
             bool module = binding.Scope == 0;
             if (module ? !IsModuleStatement(id, c, captures) : captures.Captured.Contains(bind.symbol)) return null;
             matches.Add(new(bind.symbol, field, module));

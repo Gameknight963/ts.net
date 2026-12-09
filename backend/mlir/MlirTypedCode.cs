@@ -84,7 +84,7 @@ internal static partial class MlirAssemblyEmitter
             foreach (var part in type.Inputs.Concat(type.Outputs)) CheckType(part, function, source);
             return;
         }
-        if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "byte_view" or "text_decoder" or "uint16_array" or "int32_array" or "uint32_array" or "numeric_array" or
+        if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "byte_view" or "uint16_view" or "text_decoder" or "uint16_array" or "int32_array" or "uint32_array" or "numeric_array" or
             "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" or
             "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or "clr_string_array_list" or
             "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "regexp" or "regexp_array" or "regexp_match" or "string_or_regexp" or "string_array" or "optional_string" ||
@@ -301,6 +301,12 @@ internal static partial class MlirAssemblyEmitter
             "MlirWriteByteView" => Signature(Kind.Void, Kind.ByteView, Kind.Double, Kind.Double),
             "MlirCopyByteView" => Signature(Kind.ByteReadBuffer, Kind.ByteView, Kind.Number, Kind.Number),
             "MlirSetByteView" => Signature(Kind.Void, Kind.ByteView, Kind.ByteView, Kind.Number, Kind.Number, Kind.Number),
+            "MlirWholeUint16View" => Signature(Kind.Uint16View, Kind.Uint16Array),
+            "MlirSubarrayUint16View" => Signature(Kind.Uint16View, Kind.Uint16View, Kind.Number, Kind.Number),
+            "MlirUint16ViewLength" => Signature(Kind.Double, Kind.Uint16View),
+            "MlirReadUint16View" => Signature(Kind.Number, Kind.Uint16View, Kind.Double),
+            "MlirWriteUint16View" => Signature(Kind.Void, Kind.Uint16View, Kind.Double, Kind.Double),
+            "MlirUint16ViewToBytes" => Signature(Kind.ByteReadBuffer, Kind.Uint16View),
             "MlirUint16ArrayToBytes" => Signature(Kind.ByteReadBuffer, Kind.Uint16Array),
             "MlirInt32ArrayToBytes" => Signature(Kind.ByteReadBuffer, Kind.Int32Array),
             _ => false

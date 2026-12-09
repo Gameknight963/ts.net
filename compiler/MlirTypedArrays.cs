@@ -177,8 +177,8 @@ internal sealed partial class MlirFrontend
     const string NumericArrayStorage = MlirCapturePlan.NumericArrayStorage;
     const string StringArrayStorage = MlirCapturePlan.StringArrayStorage;
     const string RegExpArrayStorage = MlirCapturePlan.RegExpArrayStorage;
-    static bool IsTypedArray(string storage) => storage is Uint32ArrayStorage or NumericArrayStorage or StringArrayStorage or RegExpArrayStorage or ByteViewStorage ||
-        MlirCapturePlan.OwnedIntegerStorage(storage);
+    static bool IsTypedArray(string storage) => storage is Uint32ArrayStorage or NumericArrayStorage or StringArrayStorage or RegExpArrayStorage ||
+        MlirCapturePlan.OwnedIntegerStorage(storage) || MlirCapturePlan.ArrayViewStorage(storage);
 
     sealed partial class Body
     {
@@ -231,7 +231,8 @@ internal sealed partial class MlirFrontend
             {
                 var source = N(node.right);
                 Value key;
-                if ((array.Type is StringArrayStorage or RegExpArrayStorage or ByteViewStorage || MlirCapturePlan.OwnedIntegerStorage(array.Type)) &&
+                if ((array.Type is StringArrayStorage or RegExpArrayStorage || MlirCapturePlan.OwnedIntegerStorage(array.Type) ||
+                    MlirCapturePlan.ArrayViewStorage(array.Type)) &&
                     source.kind == NodeKind.Undefined)
                 {
                     if (source.left != 0) Expression(source.left);
@@ -252,10 +253,13 @@ internal sealed partial class MlirFrontend
 
         Value TypedArrayRead(Reference reference, Node node)
         {
-            if (reference.Receiver.Type == ByteViewStorage)
+            if (MlirCapturePlan.ArrayViewStorage(reference.Receiver.Type))
+            {
+                string viewFamily = ViewFamily(reference.Receiver.Type);
                 return reference.Numeric
-                    ? Unpack(Call("__tsnet_read_byte_view", "!tsnet.number", reference.Receiver, NumericValue(reference.Key, node)))
-                    : Call("__tsnet_byte_view_length", "f64", reference.Receiver);
+                    ? Unpack(Call($"__tsnet_read_{viewFamily}_view", "!tsnet.number", reference.Receiver, NumericValue(reference.Key, node)))
+                    : Call($"__tsnet_{viewFamily}_view_length", "f64", reference.Receiver);
+            }
             if (reference.Receiver.Type == RegExpArrayStorage)
                 return reference.Numeric
                     ? Call("__tsnet_regexp_array_read", MlirCapturePlan.RegExpStorage, reference.Receiver, Pack(reference.Key))
@@ -302,7 +306,7 @@ internal sealed partial class MlirFrontend
             if (key.Defined != null)
                 key = Instruction($"\"tsnet.proven_number\"({key.Name}, {key.Defined}) : (f64, i1) -> f64", "f64");
             var number = NumericValue(scalar, node);
-            string writer = reference.Receiver.Type == ByteViewStorage ? "__tsnet_write_byte_view" :
+            string writer = MlirCapturePlan.ArrayViewStorage(reference.Receiver.Type) ? $"__tsnet_write_{ViewFamily(reference.Receiver.Type)}_view" :
                 $"__tsnet_write_{IntegerArrayFamily(reference.Receiver.Type)}_array";
             Effect(writer, reference.Receiver, key, number);
         }

@@ -1668,7 +1668,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         () => Call("__tsnet_box_number", "!tsnet.value", Constant(double.NaN)), addition.Source);
             }
             if (value.Type == type) return value;
-            if (type == ByteViewStorage && value.Type == RawByteArray) return ByteView(value, node);
+            if (MlirCapturePlan.ViewStorageForArray(value.Type) is {} view && view == type) return AsArrayView(value, type, node);
             if (Paired(type) && value.Missing)
             {
                 var payload = type == "f64" ? Constant(0) : type == "i1" ? Boolean(false) : Text("");
@@ -1745,8 +1745,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         static string Join(Value first, Value second)
         {
-            if ((first.Type, second.Type) is (ByteViewStorage, RawByteArray) or (RawByteArray, ByteViewStorage))
-                return ByteViewStorage;
+            if (MlirCapturePlan.ViewStorageForArray(first.Type) is {} firstView && firstView == second.Type) return second.Type;
+            if (MlirCapturePlan.ViewStorageForArray(second.Type) is {} secondView && secondView == first.Type) return first.Type;
             if (Paired(first.Type) && second.Missing) return first.Type;
             if (Paired(second.Type) && first.Missing) return second.Type;
             return first.Type == second.Type && first.Type != "void" ? first.Type : "!tsnet.value";
@@ -2985,8 +2985,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.TextDecoderCalls.TryGetValue(id, out var decoder)) return DecodeText(decoder, n);
                     if (owner.captures.OwnedByteSets.TryGetValue(id, out var transfer))
                         return SetByteWindow(transfer, n);
-                    if (owner.captures.OwnedByteViews.TryGetValue(id, out var window))
-                        return CreateByteView(window, n);
+                    if (owner.captures.OwnedArrayViews.TryGetValue(id, out var window))
+                        return CreateArrayView(window, n);
                     if (owner.captures.LocalArrowCalls.TryGetValue(id, out var localArrow))
                         return EmitDirectCall(n, localArrow.Sites.Function);
                     var calleeExpression = N(n.left);

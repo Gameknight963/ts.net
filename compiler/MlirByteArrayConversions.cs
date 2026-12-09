@@ -13,6 +13,8 @@ internal sealed partial class MlirFrontend
         Value ConvertOwnedArrayToBytes(MlirCapturePlan.ByteArrayConversion conversion, Node node)
         {
             var source = Expression(conversion.Source);
+            if (source.Type == Uint16ViewStorage && conversion.Storage == RawUint16Array)
+                return Call("__tsnet_uint16_view_to_bytes", RawByteArray, source);
             if (conversion.Storage == RawByteArray && source.Type == ByteViewStorage)
             {
                 var omitted = Pack(OptionalNumberOperand(0, node));

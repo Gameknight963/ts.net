@@ -28,3 +28,19 @@ function local(): number {
     return value[0];
 }
 console.log(local(), builds);
+
+function codes(words: Uint16Array, start: number) {
+    const view = words.subarray(start).subarray(0, 2);
+    return { count: view.length, values: view, present: true };
+}
+
+const words = new Uint16Array([128, 513, 600, 1027]);
+const { values: window, count, present } = codes(words, 1);
+window[0] = 300;
+window[2] = 999;
+console.log(count, present, words[1], words[3], window[2]);
+
+const sourceView = words.subarray(1, 3);
+const narrowed = new Uint8Array(sourceView);
+sourceView[1] = 999;
+console.log(narrowed.length, narrowed[0], narrowed[1], words[2]);
