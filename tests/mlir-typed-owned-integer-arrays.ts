@@ -111,3 +111,24 @@ console.log(projectedStores(0, 2147549441));
 console.log(projectedStores(0, -1));
 console.log(projectedStores(-1, 2147549441));
 console.log(projectedStores(1, -1));
+
+function bitwiseReads(key: number): number {
+    const signed = new Int32Array(1);
+    const words = new Uint16Array(1);
+    signed[0] = -2147483648;
+    words[0] = 65535;
+    console.log(signed[key], signed[key] >>> 0, ~words[key]);
+    console.log(signed[key | 0] ^ 1, words[key >>> 0] & 65535);
+    return signed[key] | 0;
+}
+
+console.log(bitwiseReads(-0), bitwiseReads(-1), bitwiseReads(0.5), bitwiseReads(4294967296));
+console.log(bitwiseReads(new Uint8Array(0)[0]));
+
+function maybeWord(words?: Uint16Array): number {
+    return ~words![value()];
+}
+
+console.log(maybeWord(new Uint16Array(1)));
+try { console.log(maybeWord()); }
+catch { console.log("missing receiver after key"); }

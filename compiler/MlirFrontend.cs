@@ -2709,8 +2709,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 string op = pending.TryPeek(out var parent) ? owner.Op(parent.Node) : "";
                 Value value;
-                if (op is ("&" or "|" or "^" or "<<" or ">>" or ">>>") && IsTypedByteRead(node, bitwise: true))
-                    value = ReadTypedByte(node, integer: true);
+                if (op is ("&" or "|" or "^" or "<<" or ">>" or ">>>") && TryReadBitwiseArrayOperand(node, out var bits))
+                    value = bits;
                 else if (node.kind is NodeKind.Assert or NodeKind.Construct && IsNumericOperator(op))
                     value = ArithmeticOperand(current, coercePrimitive: true);
                 else value = ExpressionCore(current);
@@ -3002,8 +3002,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     // the arithmetic path below.
                     if (op is "+" or "-" or "~")
                     {
-                        var value = op == "~" && IsTypedByteRead(N(n.left), bitwise: true)
-                            ? ReadTypedByte(N(n.left), integer: true) : ArithmeticOperand(n.left, coercePrimitive: true);
+                        var value = op == "~" && TryReadBitwiseArrayOperand(N(n.left), out var bits)
+                            ? bits : ArithmeticOperand(n.left, coercePrimitive: true);
                         if (owner.NoDynamic && value.Type == "i1")
                             value = BooleanNumber(value);
                         if (value.Type != "f64")

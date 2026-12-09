@@ -194,6 +194,28 @@ public static partial class Js
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MlirReadUint16Bits(ushort[] values, double key)
+    {
+        int index = unchecked((int)key);
+        return index == key ? MlirReadUint16BitsAt(values, index) : 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MlirReadUint16BitsAt(ushort[] values, int index) =>
+        (uint)index < (uint)values.Length ? values[index] : 0;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MlirReadInt32Bits(int[] values, double key)
+    {
+        int index = unchecked((int)key);
+        return index == key ? MlirReadInt32BitsAt(values, index) : 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MlirReadInt32BitsAt(int[] values, int index) =>
+        (uint)index < (uint)values.Length ? values[index] : 0;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void MlirWriteUint8Array(byte[] values, double key, double value)
     {
         int index = BytePosition(values, key);

@@ -1045,6 +1045,8 @@ internal sealed partial class MlirFrontend
             if (constructs) module.AppendLine($"  func.func private @__tsnet_new_{family}_array(f64) -> {type}");
             module.AppendLine($"  func.func private @__tsnet_{family}_array_length({type}) -> f64");
             module.AppendLine($"  func.func private @__tsnet_read_{family}_array({type}, f64) -> !tsnet.number");
+            module.AppendLine($"  func.func private @__tsnet_read_{family}_bits({type}, f64) -> i32");
+            module.AppendLine($"  func.func private @__tsnet_read_{family}_bits_at({type}, i32) -> i32");
             module.AppendLine($"  func.func private @__tsnet_write_{family}_array({type}, f64, f64)");
         }
     }
@@ -1070,6 +1072,8 @@ internal sealed partial class MlirFrontend
             bindings.Add($"__tsnet_new_{family}_array", new("Tsnet.Runtime", "", "Js", $"MlirNew{runtimeName}Array"));
             bindings.Add($"__tsnet_{family}_array_length", new("Tsnet.Runtime", "", "Js", $"Mlir{runtimeName}ArrayLength"));
             bindings.Add($"__tsnet_read_{family}_array", new("Tsnet.Runtime", "", "Js", $"MlirRead{runtimeName}Array"));
+            bindings.Add($"__tsnet_read_{family}_bits", new("Tsnet.Runtime", "", "Js", $"MlirRead{runtimeName}Bits"));
+            bindings.Add($"__tsnet_read_{family}_bits_at", new("Tsnet.Runtime", "", "Js", $"MlirRead{runtimeName}BitsAt"));
             bindings.Add($"__tsnet_write_{family}_array", new("Tsnet.Runtime", "", "Js", $"MlirWrite{runtimeName}Array"));
         }
 

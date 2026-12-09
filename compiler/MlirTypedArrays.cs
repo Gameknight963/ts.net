@@ -517,6 +517,30 @@ internal sealed partial class MlirFrontend
                 : Call($"__tsnet_{family}_array_length", "f64", reference.Receiver);
         }
 
+        bool TryReadBitwiseArrayOperand(Node node, out Value result)
+        {
+            result = default;
+            if (IsTypedByteRead(node, bitwise: true))
+            {
+                result = ReadTypedByte(node, integer: true);
+                return true;
+            }
+            if (!owner.NoDynamic || node is not { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 })
+                return false;
+            string storage = owner.captures.OwnedArrayValueStorage(node.left, C);
+            if (storage is not (MlirCapturePlan.Int32ArrayStorage or MlirCapturePlan.Uint16ArrayStorage))
+                return false;
+
+            var reference = TypedArrayReference(Expect(Expression(node.left), storage, node), node);
+            string family = IntegerArrayFamily(storage);
+            var key = reference.Key;
+            var value = key.Defined == null && key.Int32Source != null
+                ? Call($"__tsnet_read_{family}_bits_at", "i32", reference.Receiver, new(key.Int32Source, "i32"))
+                : Call($"__tsnet_read_{family}_bits", "i32", reference.Receiver, NumericValue(key, node));
+            result = FromInt32(value, false);
+            return true;
+        }
+
         void TypedArrayWrite(Reference reference, Value value, Node node)
         {
             if (!reference.Numeric) throw RejectTyped(node, "Array length assignment requires the compatibility path");

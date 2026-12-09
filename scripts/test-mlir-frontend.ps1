@@ -470,6 +470,12 @@ try {
                 $typedOutput -match 'tsnet.proven_number|func.call @__tsnet_(builtin|index_set|index_get|construct)\('){
                 throw 'Expected typed integer arrays, view arrays, and record returns'
             }
+            foreach ($family in 'uint16', 'int32') {
+                if($typedOutput -notmatch "func.call @__tsnet_read_${family}_bits\(" -or
+                    $typedOutput -notmatch "func.call @__tsnet_read_${family}_bits_at\("){
+                    throw "Expected integer reads for bitwise operands on $family arrays"
+                }
+            }
         }
         if($fixture -eq 'mlir-typed-owned-array-destructuring'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
