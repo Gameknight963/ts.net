@@ -37,6 +37,8 @@ internal sealed partial class MlirPlainClasses
 
     internal void SelectRecordArguments(Compiler c, MlirCapturePlan captures)
     {
+        // This marker is only used while matching literal properties against a proved layout.
+        const string missingArrayField = "";
         Node N(int id) => get_node(id, c);
         bool Shape(Node node) => node.type != 0 && get_type(node.type, c).kind == TypeKind.Shape;
         bool CouldBeRecord(Node node) => node.type != 0 && get_type(node.type, c).kind is TypeKind.Shape or TypeKind.Any;
@@ -144,7 +146,7 @@ internal sealed partial class MlirPlainClasses
             }
             var node = N(id);
             if (Origin(id) is { } input) Connect(binding, input);
-            else if (LiteralFields(id, c, leafStorage: field => captures.OwnedArrayValueStorage(field, c)) is { } fields &&
+            else if (LiteralFields(id, c, leafStorage: LiteralFieldStorage) is { } fields &&
                 !RecordLiterals.ContainsKey(id))
                 binding.Literals.Add(id, fields);
             else if (captures.OwnedArrayRecordFields.Count != 0 && !RecordLiterals.ContainsKey(id) && node is
@@ -162,6 +164,11 @@ internal sealed partial class MlirPlainClasses
 
         static bool IsMissing(Node node) => node.kind == NodeKind.Undefined &&
             node.right == 0 && node.third == 0 && node.fourth == 0 && node.children == 0;
+
+        string LiteralFieldStorage(int id) =>
+            captures.OwnedArrayRecordFields.Count != 0 && incoming[id] == 1 && MlirCapturePlan.IsMissingOwnedArrayValue(id, c)
+                ? missingArrayField
+                : captures.OwnedArrayValueStorage(id, c);
 
         var argumentInputs = new List<(RecordBinding Binding, int Syntax)>();
         var directCalls = FindRootCallSites(c, captures, names, functionValues, incoming).ToArray();
@@ -388,13 +395,16 @@ internal sealed partial class MlirPlainClasses
             var arrayFields = SelectOptionalArrayFields(reads.Concat(assignments));
             if (arrayFields == null || arrayFields.Count != 0 &&
                 component.Any(binding => binding.List != null || binding.Missing.Count != 0 || binding.Patterns.Count != 0)) continue;
+            if (literals.Any(literal => literal.Value.Any(field => field.Storage == missingArrayField &&
+                !arrayFields.ContainsKey(field.Name)))) continue;
             var layout = arrayFields.Count == 0 ? literals[0].Value :
                 literals[0].Value.Where(field => !arrayFields.ContainsKey(field.Name)).Concat(arrayFields.Values).ToArray();
             if (layout.Length == 0) continue;
             var fields = layout.ToDictionary(field => field.Name);
             int requiredCount = layout.Length - arrayFields.Count;
             if (literals.Any(literal => literal.Value.Count(field => !arrayFields.ContainsKey(field.Name)) != requiredCount ||
-                literal.Value.Any(field => !fields.TryGetValue(field.Name, out var expected) || field.Storage != expected.Storage)))
+                literal.Value.Any(field => field.Storage != missingArrayField &&
+                    (!fields.TryGetValue(field.Name, out var expected) || field.Storage != expected.Storage))))
                 continue;
             if (reads.Any(id => !fields.ContainsKey(N(id).name) || Reads.ContainsKey(id) ||
                 arrayFields.ContainsKey(N(id).name) && !captures.OwnedArrayRecordFields.ContainsKey(id)))
@@ -459,8 +469,10 @@ internal sealed partial class MlirPlainClasses
             foreach (int read in binding.Reads) Reads.Add(read, layout.First(field => field.Name == N(read).name));
             foreach (int id in binding.Assignments)
                 Writes.Add(id, layout.First(field => field.Name == N(N(id).left).name));
-            foreach (var (literal, sourceOrder) in binding.Literals)
+            foreach (var (literal, sourceFields) in binding.Literals)
             {
+                var sourceOrder = sourceFields.Any(field => field.Storage == missingArrayField)
+                    ? sourceFields.Where(field => field.Storage != missingArrayField).ToArray() : sourceFields;
                 if (sourceOrder.Length == layout.Length) RecordLiterals.Add(literal, sourceOrder);
                 else
                 {

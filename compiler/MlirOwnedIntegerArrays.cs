@@ -558,7 +558,7 @@ internal sealed partial class MlirCapturePlan
                 if (incoming[reference] != 1 || parent == 0) return false;
                 if (use.left == reference && PlainAssignment(use, c))
                 {
-                    if (PlainMissing(use.right))
+                    if (IsMissingOwnedArrayValue(use.right, c))
                     {
                         if (!DiscardedAssignment(parent) || incoming[use.right] != 1 ||
                             !missingLiterals.TryAdd(use.right, storage)) return false;
@@ -595,10 +595,6 @@ internal sealed partial class MlirCapturePlan
                 if (IsNegation(node)) return !Presence(node.left);
                 return node.kind == NodeKind.Name && node.symbol == symbol ? true : null;
             }
-
-            bool PlainMissing(int id) => IsMissingOwnedArrayArgument(id, c) || N(id) is
-                { kind: NodeKind.Null, left: 0, right: 0, third: 0, fourth: 0, children: 0 } literal &&
-                is_text(get_token(literal.token, c).text, "null", c);
 
             bool DiscardedAssignment(int id)
             {
@@ -696,6 +692,15 @@ internal sealed partial class MlirCapturePlan
     internal static bool IsMissingOwnedArrayArgument(int id, Compiler c) =>
         id == 0 || get_node(id, c) is { kind: NodeKind.Undefined, left: 0 } node &&
             is_text(get_token(node.token, c).text, "undefined", c);
+
+    internal static bool IsMissingOwnedArrayValue(int id, Compiler c)
+    {
+        if (id == 0 || get_node(id, c) is not { left: 0, right: 0, third: 0, fourth: 0, children: 0 } node)
+            return false;
+        int token = get_token(node.token, c).text;
+        return node.kind == NodeKind.Null && is_text(token, "null", c) ||
+            node.kind == NodeKind.Undefined && is_text(token, "undefined", c);
+    }
 }
 
 internal sealed partial class MlirFrontend

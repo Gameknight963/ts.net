@@ -178,3 +178,19 @@ console.log(readAndClear(tableState, false), readAndClear(tableState, false));
 console.log(cycleTable({}, 3), cycleTable({ table: new Uint16Array(0) }, 1));
 console.log(sumTables({}, true, false), sumTables({}, false, true), sumTables({ table: savedTable }, true, true));
 console.log(clearOnBreak({}, 2), clearOnBreak({ table: new Uint16Array([5]) }, 8));
+console.log(sumTables({ table: null }, true, false), sumTables({ table: undefined }, false, true));
+
+let initializationOrder = 0;
+function markInitialization(digit: number): number {
+    initializationOrder = initializationOrder * 10 + digit;
+    return digit;
+}
+
+function readInitializedTable(state: { table?: Uint16Array | null; first: number; second: number }): number {
+    const table = state.table ?? new Uint16Array([6]);
+    return state.first * 100 + table.length * 10 + state.second;
+}
+
+console.log(readInitializedTable({ first: markInitialization(1), table: null, second: markInitialization(2) }));
+console.log(readInitializedTable({ second: markInitialization(3), table: undefined, first: markInitialization(4) }));
+console.log(readInitializedTable({ first: 1, table: new Uint16Array(0), second: 2 }), initializationOrder);

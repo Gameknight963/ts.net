@@ -52,3 +52,14 @@ function observesClear(state: { table?: Uint16Array | null }): boolean {
     return alias.table === null;
 }
 console.log(observesClear({}));
+
+function hasExplicitTable(state: { table?: Uint16Array | null }): boolean {
+    const table = state.table ?? new Uint16Array(1);
+    return table.length > 0 && "table" in state;
+}
+console.log(hasExplicitTable({}), hasExplicitTable({ table: null }), hasExplicitTable({ table: undefined }));
+
+function printFallback(): void {
+    console.log("table initializer");
+}
+console.log(readSlots({ slots: void printFallback() }));
