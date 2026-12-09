@@ -91,3 +91,25 @@ console.log(sortLinkedLeaves());
 const moduleLeaf: Entry = { code: 31, length: 1 };
 const moduleAliases: Entry[] = [moduleLeaf];
 console.log(moduleAliases.length, moduleAliases[0].code);
+
+let aliasWriteEffects = 0;
+function nextAliasWeight(): number { return ++aliasWriteEffects + 20; }
+
+function replaceAlias(index: number): number {
+    const leaf: LinkedLeaf = { s: 0, f: 2 };
+    const nodes: LinkedLeaf[] = [leaf, { s: 1, f: 3, child: leaf }];
+    let current = nodes[0], other = nodes[1];
+    const snapshot = current;
+    current = nodes[index];
+    other = current;
+    const alias = other;
+    const branch: LinkedLeaf = { s: 2, f: 4, child: current };
+    if (alias) console.log(alias.f);
+    try { console.log(alias.f); } catch { console.log("missing alias read"); }
+    try { alias.f = nextAliasWeight(); }
+    catch { console.log("missing alias write", aliasWriteEffects); }
+    current = nodes[0];
+    console.log(current.f, snapshot.f);
+    return branch.child ? branch.child.f : -1;
+}
+console.log(replaceAlias(1), replaceAlias(9));
