@@ -41,6 +41,12 @@ function countCharacters(limit: number): number {
 console.log(countCharacters(3));
 console.log(words.push(effect(), "tail"), words.pop(), alias.length);
 
+const appended: string[] = [];
+console.log(appended.push("a", "", "c", "d"), appended.push("e"), appended[4], appended.join("|"));
+const reset: string[] = [];
+reset.push("first");
+console.log(reset.pop(), reset.length, reset.push("second"), reset[0]);
+
 const direct: string[] = ["one", "two"];
 console.log(direct.join(), new Array<string>(effect(), "last").join());
 const sparse: string[] = new Array<string>(4294967294);

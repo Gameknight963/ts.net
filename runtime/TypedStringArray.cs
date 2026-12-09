@@ -63,6 +63,7 @@ public sealed class TypedStringArray
         uint index = elements.Length;
         if (index != uint.MaxValue)
         {
+            if (index == 0 && elements.Dense.Length == 0) elements.Reserve(4);
             elements.Set(index, value);
             return elements.Length;
         }
