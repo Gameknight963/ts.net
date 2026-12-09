@@ -13,6 +13,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> ArrayBitwiseShortCircuits = [];
     internal readonly HashSet<int> RecursiveRecordReads = [];
     internal readonly HashSet<int> NullableRecordBindings = [];
+    internal readonly HashSet<int> RecordStringLocals = [];
 
     internal static int RecordReadName(Node node, Compiler c)
     {
@@ -675,12 +676,17 @@ internal sealed partial class MlirPlainClasses
             bool conflictingScalars = false;
             if (literals.Length != 0 && component.All(binding => binding.List == null && binding.Patterns.Count == 0))
             {
+                var stringFields = literals.SelectMany(literal => literal.Value)
+                    .Where(field => field.Storage == "!tsnet.string").Select(field => field.Name).ToHashSet();
                 foreach (int id in reads.Concat(assignments))
                 {
                     var use = N(id);
                     bool write = use.kind == NodeKind.Assign;
                     int name = write ? N(use.left).name : RecordReadName(use, c);
                     string storage = OptionalScalarStorage(write ? N(use.right) : use);
+                    if (!write && (storage == null && stringFields.Contains(name) ||
+                        use.type != 0 && get_type(use.type, c).kind == TypeKind.String))
+                        storage = "!tsnet.optional_string";
                     if (storage == null || name == 0 || arrayFields.ContainsKey(name) || InheritedObjectProperty(name, c) ||
                         literals.All(literal => literal.Value.Any(field => field.Name == name && field.Storage != missingField))) continue;
                     if (!optionalFields.TryAdd(name, new(name, 0, storage)) && optionalFields[name].Storage != storage)
@@ -708,7 +714,9 @@ internal sealed partial class MlirPlainClasses
             int requiredCount = layout.Length - optionalFields.Count;
             if (literals.Any(literal => literal.Value.Count(field => !optionalFields.ContainsKey(field.Name)) != requiredCount ||
                 literal.Value.Any(field => field.Storage != missingField &&
-                    (!fields.TryGetValue(field.Name, out var expected) || field.Storage != expected.Storage))))
+                    (!fields.TryGetValue(field.Name, out var expected) ||
+                     field.Storage != expected.Storage &&
+                     (field.Storage != "!tsnet.string" || expected.Storage != "!tsnet.optional_string")))))
                 continue;
             if (reads.Any(id => !fields.TryGetValue(RecordReadName(N(id), c), out var field) || Reads.ContainsKey(id) ||
                 linkedArguments.ContainsKey(id) && field.Storage != SelfRecordField ||
@@ -824,7 +832,8 @@ internal sealed partial class MlirPlainClasses
                 var sourceOrder = sourceFields.Select(field =>
                 {
                     string storage = layout.First(item => item.Name == field.Name).Storage;
-                    if (storage == "f64") return field with { Storage = storage };
+                    if (storage == "f64" || storage == "!tsnet.optional_string" && field.Storage == "!tsnet.string")
+                        return field with { Storage = storage };
                     if (field.Storage != missingField) return field;
                     if (!MlirCapturePlan.OwnedIntegerStorage(storage)) return null;
                     captures.MissingOwnedArrayLiterals.TryAdd(field.Initializer, storage);
@@ -842,6 +851,16 @@ internal sealed partial class MlirPlainClasses
         }
 
         foreach (var group in pending) group.Select(captures);
+        foreach (var (_, binding) in captures.Declarations)
+        {
+            var source = binding.Source;
+            if (binding.Scope <= 0 || binding.IsVar || binding.IsParameter ||
+                source is not { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } ||
+                declarations[source.symbol].Count() != 1 || captures.Captured.Contains(source.symbol) ||
+                !Reads.TryGetValue(source.left, out var field) || field.Storage != "!tsnet.optional_string" ||
+                !names[source.symbol].All(read => ReadOnlyUse(read, c, captures.Parents, stopAtOuterProperty: true))) continue;
+            RecordStringLocals.Add(source.symbol);
+        }
         foreach (var (root, recordPatterns) in patterns)
         {
             if (!layouts.ContainsKey(root)) continue;

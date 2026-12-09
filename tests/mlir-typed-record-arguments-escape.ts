@@ -104,3 +104,9 @@ function follow(chain: Chain): number {
 const end: Chain = { value: 9 };
 const hooked: Chain = { value: -1, get next() { console.log("next getter"); return end; } };
 console.log(follow(hooked));
+
+function isNullFilename(options: { filename?: string | null }): boolean {
+    return options.filename === null;
+}
+
+console.log(isNullFilename({}), isNullFilename({ filename: null }), isNullFilename({ filename: "a" }));

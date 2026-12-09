@@ -513,3 +513,27 @@ function linkedRecords(): number {
     return branch.weight + root.weight;
 }
 console.log(linkedRecords());
+
+interface NameOptions { filename?: string }
+
+function printFilename(options: NameOptions): number {
+    const filename = options.filename;
+    console.log(filename === undefined);
+    if (!filename) return 0;
+    console.log(filename.charCodeAt(0), filename.charCodeAt(filename.length));
+    return filename.length;
+}
+
+console.log(printFilename({}));
+console.log(printFilename({ filename: "" }));
+console.log(printFilename({ filename: "a\u00e9" }));
+console.log(printFilename({ filename: undefined }));
+
+function filenameLength(options: NameOptions): number {
+    const filename = options.filename;
+    return filename!.length;
+}
+
+console.log(filenameLength({ filename: "" }));
+try { console.log(filenameLength({})); }
+catch { console.log("missing filename"); }

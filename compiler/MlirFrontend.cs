@@ -467,7 +467,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.StringOrRegExpParameters.Contains(node.symbol)) return MlirCapturePlan.StringOrRegExpStorage;
         if (captures.RegExpBindings.Contains(node.symbol) || node.kind == NodeKind.Function && captures.RegExpReturns.Contains(node.symbol))
             return MlirCapturePlan.RegExpStorage;
-        if (captures.StringDefaultParameters.Contains(node.symbol) || captures.StringFallbackParameters.Contains(node.symbol))
+        if (captures.StringDefaultParameters.Contains(node.symbol) || captures.StringFallbackParameters.Contains(node.symbol) ||
+            captures.PlainClasses.RecordStringLocals.Contains(node.symbol))
             return "!tsnet.string";
         if (node.kind == NodeKind.Function && captures.PlainClasses.ListResults.TryGetValue(node.symbol, out var list))
             return PlainClassType(list, list: true);
@@ -515,7 +516,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     string AbiType(Node node) => Abi(StorageType(node));
     string ParameterType(Node node) => AbiType(node);
     bool IsStringReceiver(Node node) =>
-        captures.StringDefaultParameters.Contains(node.symbol) || node.type != 0 && get_type(node.type, compiler).kind == TypeKind.String;
+        captures.StringDefaultParameters.Contains(node.symbol) || captures.PlainClasses.RecordStringLocals.Contains(node.symbol) ||
+        node.type != 0 && get_type(node.type, compiler).kind == TypeKind.String;
     int ReceiverSymbol(Node function) => function.fourth == 0 ? 0 : get_node(function.fourth, compiler).symbol;
     bool UsesArguments(Node function) => function.fourth != 0 && Text(get_node(function.fourth, compiler).name) == "arguments receiver";
     bool ReceiverParameter(Node function, Node parameter) => ReceiverSymbol(function) != 0 && parameter.symbol == ReceiverSymbol(function);
