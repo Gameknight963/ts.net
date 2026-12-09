@@ -4,36 +4,6 @@ internal sealed partial class MlirFrontend
 {
     sealed partial class Body
     {
-        bool TryThrowError(Node statement)
-        {
-            if (!owner.NoDynamic || statement.left == 0) return false;
-            var construct = N(statement.left);
-            if (construct.kind != NodeKind.Construct || construct.left == 0 ||
-                construct.right != 0 || construct.third != 0 || construct.fourth != 0) return false;
-            var target = N(construct.left);
-            if (target.kind != NodeKind.BuiltinError || owner.Op(target) != "Error") return false;
-            var argument = construct.children != 0 ? N(construct.children) : default;
-            if (construct.children != 0 && (argument.next != 0 || argument.kind == NodeKind.Spread)) return false;
-
-            Value message, present;
-            if (construct.children == 0 || argument.kind == NodeKind.Undefined)
-            {
-                if (argument.left != 0) Expression(argument.left);
-                message = Text("");
-                present = Boolean(false);
-            }
-            else
-            {
-                message = Expression(construct.children);
-                if (message.Type != "!tsnet.string")
-                    throw RejectTyped(construct, "Error message coercion needs the compatibility runtime");
-                present = Defined(message);
-            }
-            Operation($"\"tsnet.throw\"({message.Name}, {present.Name}) : (!tsnet.string, i1) -> ()");
-            terminated = true;
-            return true;
-        }
-
         bool TryTypedCatch(Node node)
         {
             if (!owner.NoDynamic || protectedScope != null || node.right == 0 || node.third != 0 ||

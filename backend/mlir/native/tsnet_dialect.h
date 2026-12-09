@@ -169,6 +169,13 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(Uint16ViewType)
     static constexpr llvm::StringLiteral name = "tsnet.uint16_view";
 };
+class ErrorType : public mlir::Type::TypeBase<ErrorType, mlir::Type,
+    mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ErrorType)
+    static constexpr llvm::StringLiteral name = "tsnet.error";
+};
 class TextDecoderType : public mlir::Type::TypeBase<TextDecoderType, mlir::Type,
     mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
 public:

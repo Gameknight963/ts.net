@@ -157,6 +157,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_write_uint32_array({Uint32ArrayStorage}, f64, f64)");
         DeclareOwnedArrayHelpers();
         DeclareTextDecoderHelpers();
+        DeclareTypedErrors();
         module.AppendLine($"  func.func private @__tsnet_new_numeric_array(!tsnet.number) -> {NumericArrayStorage}");
         module.AppendLine($"  func.func private @__tsnet_numeric_array_length({NumericArrayStorage}) -> f64");
         if (captures.StoredClosureLists.Count != 0)
@@ -454,6 +455,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
     string StorageType(Node node)
     {
+        if (node.kind == NodeKind.Function ? captures.ErrorResults.Contains(node.symbol) : captures.ErrorBindings.Contains(node.symbol))
+            return ErrorStorage;
         if (captures.TextDecoderBindings.Contains(node.symbol)) return TextDecoderStorage;
         if (captures.RegExpMatchBindings.Contains(node.symbol)) return MlirCapturePlan.RegExpMatchStorage;
         if (captures.StringOrRegExpParameters.Contains(node.symbol)) return MlirCapturePlan.StringOrRegExpStorage;
@@ -843,6 +846,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         BindTypedRegExp(bindings);
         BindOwnedArrayHelpers(bindings);
         BindTextDecoderHelpers(bindings);
+        BindTypedErrors(bindings);
         bindings.Add("__tsnet_join_numeric_array", new("Tsnet.Runtime", "", "TypedNumberArray", "Join"));
         bindings.Add("__tsnet_uint8_literal", new("System.Runtime", "System", "Convert", "FromHexString"));
         bindings.Add("__tsnet_uint8_read", new("Tsnet.Runtime", "", "Js", "MlirReadByteNumber"));
@@ -1658,6 +1662,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value StrictEqual(Value left, Value right, Node node)
         {
+            if (left.Type == ErrorStorage && right.Type == ErrorStorage)
+                return Call("__tsnet_error_equal", "i1", left, right);
             if (left.Type == "f64" && right.Type == "f64")
                 return PresenceEqual(Instruction($"arith.cmpf oeq, {left.Name}, {right.Name} : f64", "i1"), left, right);
             if (left.Type == "i1" && right.Type == "i1")
@@ -2839,6 +2845,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.NumberIsInteger:
                 case NodeKind.NumberIsSafeInteger:
                     return RuntimeMethodCall(BuiltinReference(n), n.children, n);
+                case NodeKind.Construct when owner.NoDynamic && MlirCapturePlan.IsPlainErrorConstruction(n, C):
+                    return ConstructTypedError(n);
                 case NodeKind.Construct:
                 {
                     if (N(n.left) is { kind: NodeKind.Name } constructor &&
@@ -3246,6 +3254,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         ? forwarded : EmitDirectCall(n, callee);
                 }
                 case NodeKind.Property:
+                    if (owner.captures.ErrorValues.Contains(n.left) && owner.Text(n.name) == "message" && n.fourth == 0)
+                        return Call("__tsnet_error_message", "!tsnet.string", Expect(Expression(n.left), ErrorStorage, n));
                     if (owner.captures.RegExpMatchReads.TryGetValue(id, out var matchMember)) return ReadTypedRegExpMatch(n, matchMember);
                     if (n.fourth == 0 && owner.Text(n.name) == "length" &&
                         owner.captures.RegExpMatchReads.TryGetValue(n.left, out var matchCapture) &&
@@ -3473,9 +3483,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     EmitReturn(n.left == 0 ? Undefined() : Expression(n.left), function.Value); break;
                 case NodeKind.Throw:
                 {
-                    if (TryThrowError(n)) break;
-                    var thrown = Convert(Expression(n.left), "!tsnet.value", n);
-                    Operation($"\"tsnet.throw\"({thrown.Name}) : (!tsnet.value) -> ()"); terminated = true; break;
+                    var thrown = Expression(n.left);
+                    if (thrown.Type != ErrorStorage) thrown = Convert(thrown, "!tsnet.value", n);
+                    Operation($"\"tsnet.throw\"({thrown.Name}) : ({thrown.Type}) -> ()"); terminated = true; break;
                 }
                 case NodeKind.Try:
                     if (!TryTypedCatch(n)) TryStatement(n);

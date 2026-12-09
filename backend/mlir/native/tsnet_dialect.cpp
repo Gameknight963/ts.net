@@ -35,7 +35,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addTypes<ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType, ClrNumberExecutorType>();
     addTypes<ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrNumberArrayDelegateType, ClrStringArrayListType>();
     addTypes<Uint8ArrayType, Uint32ArrayType, NumericArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringOrRegExpType, StringArrayType>();
-    addTypes<Uint16ArrayType, Int32ArrayType, ByteViewType, Uint16ViewType, TextDecoderType>();
+    addTypes<Uint16ArrayType, Int32ArrayType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType>();
     addOperations<StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
     addOperations<TryCatchOp, LeaveProtectedOp>();
     addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
@@ -117,13 +117,13 @@ mlir::LogicalResult LeaveProtectedOp::verify() {
 mlir::LogicalResult ThrowOp::verify() {
     auto *op = getOperation();
     if (op->getAttrs().empty()) {
-        if (op->getNumOperands() == 1 && mlir::isa<ValueType>(op->getOperand(0).getType()))
+        if (op->getNumOperands() == 1 && mlir::isa<ValueType, ErrorType>(op->getOperand(0).getType()))
             return mlir::success();
         if (op->getNumOperands() == 2 && mlir::isa<StringType>(op->getOperand(0).getType()) &&
             op->getOperand(1).getType().isSignlessInteger(1))
             return mlir::success();
     }
-    return emitOpError("requires a value, or an Error message and presence flag, without attributes");
+    return emitOpError("requires a value, an Error, or an Error message and presence flag, without attributes");
 }
 mlir::LogicalResult MakeFunctionOp::verify() {
     auto *op = getOperation();
@@ -255,6 +255,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     if (tag == "byte_view") return ByteViewType::get(getContext());
     if (tag == "uint16_view") return Uint16ViewType::get(getContext());
     if (tag == "text_decoder") return TextDecoderType::get(getContext());
+    if (tag == "error") return ErrorType::get(getContext());
     if (tag == "uint32_array") return Uint32ArrayType::get(getContext());
     if (tag == "uint16_array") return Uint16ArrayType::get(getContext());
     if (tag == "int32_array") return Int32ArrayType::get(getContext());
@@ -322,6 +323,7 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
     if (mlir::isa<ByteViewType>(type)) { printer << "byte_view"; return; }
     if (mlir::isa<Uint16ViewType>(type)) { printer << "uint16_view"; return; }
     if (mlir::isa<TextDecoderType>(type)) { printer << "text_decoder"; return; }
+    if (mlir::isa<ErrorType>(type)) { printer << "error"; return; }
     if (mlir::isa<Uint32ArrayType>(type)) { printer << "uint32_array"; return; }
     if (mlir::isa<Uint16ArrayType>(type)) { printer << "uint16_array"; return; }
     if (mlir::isa<Int32ArrayType>(type)) { printer << "int32_array"; return; }
@@ -691,7 +693,7 @@ mlir::LogicalResult LocalOp::verify() {
          !mlir::isa<Uint8ArrayType, Uint16ArrayType, Int32ArrayType>(element)))
         return emitOpError("requires the default memory space or a typed array byref slot");
     if (!element.isF64() && !element.isSignlessInteger(1) &&
-        !mlir::isa<StringType, ValueType, Uint8ArrayType, ByteViewType, Uint16ViewType, TextDecoderType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrRecordType, ClrRecordListType,
+        !mlir::isa<StringType, ValueType, Uint8ArrayType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrRecordType, ClrRecordListType,
             ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
             ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrStringArrayListType>(element))
         return emitOpError("requires a supported local element type");

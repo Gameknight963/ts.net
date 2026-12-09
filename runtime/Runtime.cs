@@ -77,6 +77,7 @@ public static partial class Js
     {
         try { entry(); return 0; }
         catch (JsThrownException error) { Console.Error.WriteLine(error); return 1; }
+        catch (TypedError error) { Console.Error.WriteLine(error); return 1; }
     }
     private sealed class UndefinedValue { }
     public static readonly object Undefined = new UndefinedValue();
