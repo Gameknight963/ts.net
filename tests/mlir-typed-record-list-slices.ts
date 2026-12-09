@@ -314,3 +314,37 @@ function populateRowFields(): number {
     return left.rows.length + right.rows.length;
 }
 console.log(populateRowFields());
+
+function returnRowField(text: string, mode: number): RowHolder | undefined {
+    if (mode === 0) return;
+    if (mode === 1) return undefined;
+    const item: RowHolder = { leading: "start", rows: [], trailing: "end" };
+    item.rows.push(text.split("|").map((text: string, index: number): MappedCell => ({ text, width: index + mode })));
+    return item;
+}
+
+const returnedRows = returnRowField("one|two", 2);
+const returnedAlias = returnedRows;
+const independentRows = returnRowField("three", 3);
+if (returnedAlias && independentRows) {
+    const cell = returnedAlias.rows[0][0];
+    cell.width = 42;
+    if (returnedRows) console.log(returnedRows.rows[0][0].width, independentRows.rows[0][0].width);
+    console.log(returnedAlias.leading, independentRows.rows[0][0].text);
+}
+console.log(returnRowField("", 0) === undefined, returnRowField("", 1) === undefined);
+const absentRows = returnRowField("", 1);
+try {
+    // @ts-expect-error Exercise the undefined receiver in the emitted code.
+    console.log(absentRows.rows.length);
+} catch { console.log("missing named holder"); }
+try {
+    // @ts-expect-error Exercise an undefined receiver directly from a call.
+    console.log(returnRowField("", 0).rows.length);
+} catch { console.log("missing returned holder"); }
+try {
+    // @ts-expect-error Exercise the module binding's temporal dead zone.
+    console.log(laterRows.rows.length);
+} catch { console.log("holder before initialization"); }
+const laterRows = returnRowField("later", 4);
+if (laterRows) console.log(laterRows.rows[0][0].text);

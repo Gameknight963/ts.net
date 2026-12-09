@@ -3521,7 +3521,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         Jump(returnLabel);
                         break;
                     }
-                    EmitReturn(n.left == 0 ? Undefined() : Expression(n.left), function.Value); break;
+                    EmitReturn(n.left != 0 ? Expression(n.left) :
+                        owner.captures.PlainClasses.BareRowReturns.Contains(id)
+                            ? MissingRecord(owner.StorageType(function.Value)) : Undefined(), function.Value);
+                    break;
                 case NodeKind.Throw:
                 {
                     var thrown = Expression(n.left);

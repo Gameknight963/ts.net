@@ -71,3 +71,11 @@ function replaceRowField(text: string): number {
     return oldRows[0][0].text.length + item.rows[0][0].index;
 }
 console.log(replaceRowField("one|two"));
+
+function escapedRowFactory(text: string): { rows: Cell[][] } {
+    const item: { rows: Cell[][] } = { rows: [] };
+    item.rows.push(text.split("|").map((text: string, index: number): Cell => ({ text, index })));
+    return item;
+}
+const invokeEscapedFactory = escapedRowFactory;
+console.log(invokeEscapedFactory("left|right").rows[0][1].text);

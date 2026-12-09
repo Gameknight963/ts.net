@@ -4,7 +4,7 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
-    sealed record NestedRowOwner(int Literal, Field[] Fields, Dictionary<int, int> Reads);
+    sealed record NestedRowOwner(int Literal, Field[] Fields, Dictionary<int, int> Reads, NestedRowReturn Result);
     sealed record NestedRows(List<int> Reads, Dictionary<int, RecordMap> Maps, NestedRowOwner Owner);
     internal readonly Dictionary<int, Field[]> NestedRowBindings = [];
     internal readonly Dictionary<int, Field[]> NestedRowLiterals = [];
@@ -47,20 +47,35 @@ internal sealed partial class MlirPlainClasses
         var planned = fields.ToDictionary(field => field.Name);
         var reads = new Dictionary<int, int>();
         var receivers = new List<int>();
+        var exits = new List<int>();
+        int declaration = declarations[binding.Storage.symbol].Single().Key;
         foreach (int reference in names[binding.Storage.symbol])
         {
             int read = captures.Parents.at(reference);
+            if (!captures.BindingPrecedes(declaration, reference, incoming, c)) return null;
+            if (read != 0 && incoming[read] == 1 && get_node(read, c) is { kind: NodeKind.Return } returned &&
+                returned.left == reference) exits.Add(read);
+            else if (!AddProjection(reference)) return null;
+        }
+        var result = exits.Count == 0 ? null : PlanNestedRowReturn(declaration, exits, c, captures,
+            names, declarations, incoming, AddProjection);
+        if (exits.Count != 0 && result == null) return null;
+        return PlanNestedRows(binding, literal, receivers, c, captures, names, declarations, incoming, density,
+            new(record, fields, reads, result));
+
+        bool AddProjection(int reference)
+        {
+            int read = captures.Parents.at(reference);
             if (read == 0 || incoming[reference] != 1 || incoming[read] != 1 || Reads.ContainsKey(read))
-                return null;
+                return false;
             var member = get_node(read, c);
             int name = RecordReadName(member, c);
             if (member.left != reference || !planned.TryGetValue(name, out var field) ||
-                !ReadOnlyUse(read, c, captures.Parents, stopAtOuterProperty: true)) return null;
-            reads.Add(read, name);
+                !ReadOnlyUse(read, c, captures.Parents, stopAtOuterProperty: true) || !reads.TryAdd(read, name))
+                return false;
             if (field.Initializer == literal) receivers.Add(read);
+            return true;
         }
-        return PlanNestedRows(binding, literal, receivers, c, captures, names, declarations, incoming, density,
-            new(record, fields, reads));
     }
 
     static RecordList PlanNestedRows(MlirLexicalBinding binding, int literal, IEnumerable<int> receivers,
@@ -81,11 +96,9 @@ internal sealed partial class MlirPlainClasses
         int Parent(int id) => captures.Parents.at(id);
         bool ReadOnly(int id) => ReadOnlyUse(id, c, captures.Parents, stopAtOuterProperty: true);
 
-        if (holder != null && holder.Reads.Keys.Any(read => !captures.BindingPrecedes(declaration, read, incoming, c)))
-            return null;
         foreach (int reference in receivers)
         {
-            if (!captures.BindingPrecedes(declaration, reference, incoming, c)) return null;
+            if (holder == null && !captures.BindingPrecedes(declaration, reference, incoming, c)) return null;
             int member = Parent(reference);
             if (!Member(member, reference)) return null;
             if (Property(member, "length") && ReadOnly(member))

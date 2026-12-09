@@ -193,6 +193,7 @@ internal sealed partial class MlirFrontend
         }
 
         bool MayBeMissingRecordReceiver(int source) => owner.captures.PlainClasses.RecursiveRecordReads.Contains(source) ||
+            owner.captures.PlainClasses.NullableRowResultCalls.Contains(source) ||
             N(source) is { kind: NodeKind.Name } receiver && owner.captures.PlainClasses.NullableRecordBindings.Contains(receiver.symbol) ||
             owner.captures.PlainClasses.NullableListReads.Contains(source) && !IsBoundedClassIndex(source);
 

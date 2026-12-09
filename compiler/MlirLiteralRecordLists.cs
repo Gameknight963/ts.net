@@ -531,6 +531,7 @@ internal sealed partial class MlirPlainClasses
                 LocalInstances.Add(list.Symbol, fields);
                 var byName = fields.ToDictionary(field => field.Name);
                 foreach (var (read, name) in holder.Reads) Reads.Add(read, byName[name]);
+                if (holder.Result is {} result) PublishNestedRowReturn(result, fields);
             }
             else NestedRowBindings.Add(list.Symbol, layout);
             NestedRowLiterals.Add(list.Literal, layout);

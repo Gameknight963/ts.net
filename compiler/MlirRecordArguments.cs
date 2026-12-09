@@ -76,6 +76,13 @@ internal sealed partial class MlirPlainClasses
         }
         var flatModule = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
         var rowOwners = literalLists.Where(list => list.Rows?.Owner != null).Select(list => list.Symbol).ToHashSet();
+        var rowResults = new HashSet<int>();
+        foreach (var list in literalLists)
+        {
+            if (list.Rows?.Owner?.Result is not {} result) continue;
+            rowOwners.UnionWith(result.Bindings.Keys);
+            rowResults.Add(result.Function);
+        }
         var bindings = new Dictionary<int, RecordBinding>();
         var declarations = captures.Declarations.ToLookup(d => d.Value.Storage.symbol);
         foreach (var group in declarations)
@@ -275,7 +282,8 @@ internal sealed partial class MlirPlainClasses
             int symbol = function.symbol;
             var parameters = Nodes(function.children).Select(N).ToArray();
             int[] expressions = CouldBeRecord(function) && !captures.RegExpReturns.Contains(symbol) &&
-                !captures.OwnedArrayReturns.ContainsKey(symbol) && !RecordResults.ContainsKey(symbol) ? RecordReturns(function) : [];
+                !captures.OwnedArrayReturns.ContainsKey(symbol) && !RecordResults.ContainsKey(symbol) &&
+                !rowResults.Contains(symbol) ? RecordReturns(function) : [];
             if (expressions.Length != 0)
             {
                 var result = new RecordBinding(result: symbol, allReturnsPresent: expressions.Length > 1);
@@ -513,21 +521,7 @@ internal sealed partial class MlirPlainClasses
                  value.kind != NodeKind.Assert && OptionalScalarStorage(value) == field.Storage);
         }
 
-        bool IsTruthRead(int id)
-        {
-            for (int parent = captures.Parents.at(id); parent != 0; id = parent, parent = captures.Parents.at(id))
-            {
-                var consumer = N(parent);
-                if (consumer.kind == NodeKind.For) return consumer.right == id;
-                if (consumer.left == id && (consumer.kind is NodeKind.If or NodeKind.While or NodeKind.Do or NodeKind.Conditional ||
-                    consumer.kind == NodeKind.Unary && is_text(get_token(consumer.token, c).text, "!", c))) return true;
-                if (consumer is not { kind: NodeKind.Binary, third: 0, fourth: 0, children: 0 } ||
-                    consumer.left != id && consumer.right != id) return false;
-                int op = get_token(consumer.token, c).text;
-                if (!is_text(op, "&&", c) && !is_text(op, "||", c)) return false;
-            }
-            return false;
-        }
+        bool IsTruthRead(int id) => MlirPlainClasses.IsTruthRead(id, c, captures.Parents);
 
         int BitwiseArrayOperand(int id)
         {
