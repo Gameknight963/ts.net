@@ -3,6 +3,18 @@ export {};
 const shared = new Uint32Array(3);
 const alias = shared;
 
+const order = new Uint8Array([1, 3, 2, 0, 4, 5, 6, 7]);
+function updateFromHeader(header: number, extra: boolean): number {
+    const counts = new Uint32Array(8);
+    const limit = (header & 7) + 1;
+    for (let i = 0; i < limit; i++) {
+        if (extra) ++counts[order[i]];
+        ++counts[order[i]];
+    }
+    return counts[1] + counts[7] * 10;
+}
+console.log(updateFromHeader(0, false), updateFromHeader(7, true), updateFromHeader(-1, false));
+
 function mark(value: number): number {
     console.log("write RHS", value);
     return value;

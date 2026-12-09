@@ -26,6 +26,7 @@ static_assert(LLVM_VERSION_MAJOR == 19 && LLVM_VERSION_MINOR == 1 &&
 void registerGuardedLoopReads();
 void registerGuardedLoopStores();
 void registerGuardedByteReads();
+void registerProveByteIndices();
 void registerForwardByteCopies();
 void registerBytePrefixes();
 void registerRegExpMatchViews();
@@ -64,6 +65,7 @@ tsnet_mlir_session *tsnet_mlir_create(void) {
             registerGuardedLoopReads();
             registerGuardedLoopStores();
             registerGuardedByteReads();
+            registerProveByteIndices();
             registerForwardByteCopies();
             registerBytePrefixes();
             registerRegExpMatchViews();
