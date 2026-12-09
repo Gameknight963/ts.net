@@ -13,6 +13,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, string> OwnedArrayReturns = [];
     internal readonly HashSet<int> OptionalOwnedArrayParameters = [];
     internal readonly HashSet<int> OwnedArrayFallbacks = [];
+    internal readonly Dictionary<int, string> OwnedArrayRecordFields = [];
     internal readonly HashSet<int> OwnedArrayAssertions = [];
     internal readonly Dictionary<int, (int Operand, bool PresentOnTrue)> OwnedArrayPresenceComparisons = [];
     readonly Dictionary<int, string> ownedArrayCalls = [];
@@ -23,6 +24,18 @@ internal sealed partial class MlirCapturePlan
 
     internal static bool OwnedIntegerStorage(string storage) =>
         storage is Uint8ArrayStorage or Uint16ArrayStorage or Int32ArrayStorage;
+
+    void ValidateOwnedArrayRecordFields(Compiler c)
+    {
+        foreach (var (site, storage) in OwnedArrayRecordFields)
+        {
+            var node = get_node(site, c);
+            var fields = node.kind == NodeKind.Assign ? PlainClasses.Writes : PlainClasses.Reads;
+            if (fields.TryGetValue(site, out var field) && field.Storage == storage) continue;
+            var token = get_token(node.token, c);
+            throw new MlirTypedRejectionException($"Dynamic code is disabled. The array property at {token.line}:{token.column} needs a proven record layout.");
+        }
+    }
 
     internal string OwnedArrayValueStorage(int id, Compiler c)
     {
@@ -110,6 +123,7 @@ internal sealed partial class MlirCapturePlan
         var returned = new Dictionary<int, string>();
         var optional = new Dictionary<int, string>();
         var fallbacks = new HashSet<int>();
+        var recordFields = new Dictionary<int, string>();
         var assertions = new HashSet<int>();
         var presenceComparisons = new Dictionary<int, (int Operand, bool PresentOnTrue)>();
         var uninitialized = new HashSet<int>();
@@ -181,6 +195,15 @@ internal sealed partial class MlirCapturePlan
                 if (!Bindings.TryGetValue(input.symbol, out var binding) || !binding.IsParameter ||
                     !CanUseOptionalArray(binding.Source) || !BindParameterInFunction(input.symbol, storage)) return;
             }
+            else if (use.right == id && IsArrayFallback(use) && PlainProperty(use.left))
+            {
+                if (!recordFields.TryAdd(use.left, storage) || !Queue(parent, storage)) return;
+                fallbacks.Add(parent);
+            }
+            else if (use.right == id && PlainArrayAssignment(use, c) && PlainProperty(use.left))
+            {
+                if (!recordFields.TryAdd(parent, storage)) return;
+            }
             else if (use.kind == NodeKind.Return && use.left == id)
             {
                 if (!BindReturn(parent, storage)) return;
@@ -211,6 +234,7 @@ internal sealed partial class MlirCapturePlan
         UninitializedOwnedArrays.UnionWith(uninitialized);
         OptionalOwnedArrayParameters.UnionWith(optional.Keys);
         OwnedArrayFallbacks.UnionWith(fallbacks);
+        foreach (var (id, storage) in recordFields) OwnedArrayRecordFields.Add(id, storage);
         OwnedArrayAssertions.UnionWith(assertions);
         foreach (var (id, comparison) in presenceComparisons) OwnedArrayPresenceComparisons.Add(id, comparison);
         foreach (var (symbol, _) in aliases)
@@ -279,6 +303,9 @@ internal sealed partial class MlirCapturePlan
             node is { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
             (node.kind == NodeKind.Nullish ||
              node.kind == NodeKind.Binary && is_text(get_token(node.token, c).text, "||", c));
+
+        bool PlainProperty(int id) => incoming[id] == 1 && N(id) is
+            { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 };
 
         bool CanUseOptionalArray(Node parameter) =>
             parameter.constant && OrdinaryForwardingParameter(parameter) &&
@@ -521,7 +548,8 @@ internal sealed partial class MlirFrontend
 
     void DeclareOwnedArrayHelpers()
     {
-        foreach (string type in captures.OptionalOwnedArrayParameters.Select(symbol => captures.TypedArrayBindings[symbol]).Distinct())
+        foreach (string type in captures.OptionalOwnedArrayParameters.Select(symbol => captures.TypedArrayBindings[symbol])
+                     .Concat(captures.OwnedArrayRecordFields.Values).Distinct())
         {
             string family = IntegerArrayFamily(type);
             module.AppendLine($"  func.func private @__tsnet_missing_{family}_array() -> {type}");

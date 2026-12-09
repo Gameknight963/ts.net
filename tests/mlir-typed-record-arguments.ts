@@ -55,3 +55,31 @@ function copyArrayValue(index: number): number {
     return state.total;
 }
 console.log(copyArrayValue(1), copyArrayValue(99));
+
+interface ArrayState { final: number; previous?: Uint16Array }
+
+function allocationSize(size: number): number {
+    console.log("allocate", size);
+    return size;
+}
+
+function updateArrayState(state: ArrayState, value: number): number {
+    const previous = state.previous || new Uint16Array(allocationSize(4));
+    const first: number = previous[3];
+    previous[3] = value;
+    if (!state.final) state.previous = previous;
+    return first;
+}
+
+function reuseArrayField(): number {
+    const saved = new Uint16Array(4);
+    const missing: ArrayState = { final: 0 };
+    const present: ArrayState = { previous: saved, final: 0 };
+    const empty: ArrayState = { final: 0, previous: new Uint16Array(0) };
+    console.log(updateArrayState(missing, 8), updateArrayState(missing, 13));
+    console.log(updateArrayState(present, 21), saved[3]);
+    console.log(updateArrayState(empty, 34));
+    const previous = missing.previous ?? new Uint16Array(allocationSize(4));
+    return previous[3];
+}
+console.log(reuseArrayField());

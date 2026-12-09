@@ -19,3 +19,20 @@ const setter: Entry = {
     set value(value: number) { console.log("setter", value); }
 };
 console.log(write(plain, 6), plain.value, write(setter, 4), setter.value);
+
+interface ArrayHook { slots?: Uint16Array }
+function readSlots(state: ArrayHook): number {
+    const slots = state.slots || new Uint16Array(2);
+    return slots.length;
+}
+
+const arrayHook: ArrayHook = {
+    get slots(): Uint16Array { console.log("array getter"); return new Uint16Array(4); }
+};
+console.log(readSlots(arrayHook));
+
+function inheritedSlots(state: { __lookupGetter__?: Uint16Array }): number {
+    const slots = state.__lookupGetter__ || new Uint16Array(7);
+    return slots.length;
+}
+console.log(inheritedSlots({}));

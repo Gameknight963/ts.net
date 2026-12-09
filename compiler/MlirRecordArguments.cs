@@ -134,6 +134,9 @@ internal sealed partial class MlirPlainClasses
             else if (LiteralFields(id, c, leafStorage: field => captures.OwnedArrayValueStorage(field, c)) is { } fields &&
                 !RecordLiterals.ContainsKey(id))
                 binding.Literals.Add(id, fields);
+            else if (captures.OwnedArrayRecordFields.Count != 0 && !RecordLiterals.ContainsKey(id) && node is
+                { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false })
+                binding.Literals.Add(id, []);
             else if (node.kind == NodeKind.Conditional)
             {
                 AddInput(binding, node.right, budget - 1);
@@ -289,6 +292,20 @@ internal sealed partial class MlirPlainClasses
             };
         }
 
+        Dictionary<int, Field> SelectOptionalArrayFields(IEnumerable<int> uses)
+        {
+            var fields = new Dictionary<int, Field>();
+            foreach (int id in uses)
+            {
+                if (!captures.OwnedArrayRecordFields.TryGetValue(id, out string storage)) continue;
+                var node = N(id);
+                int name = node.kind == NodeKind.Assign ? N(node.left).name : node.name;
+                if (name == 0 || InheritedObjectProperty(name, c)) return null;
+                if (!fields.TryAdd(name, new(name, 0, storage)) && fields[name].Storage != storage) return null;
+            }
+            return fields;
+        }
+
         var visited = new HashSet<RecordBinding>();
         var valid = new Dictionary<RecordBinding, RecordBinding>();
         var layouts = new Dictionary<RecordBinding, Field[]>();
@@ -304,17 +321,26 @@ internal sealed partial class MlirPlainClasses
 
             var literals = component.SelectMany(binding => binding.Literals).ToArray();
             if (literals.Length == 0) continue;
-            var layout = literals[0].Value;
+            var reads = component.SelectMany(binding => binding.Reads).ToArray();
+            var assignments = component.SelectMany(binding => binding.Assignments).ToArray();
+            var arrayFields = SelectOptionalArrayFields(reads.Concat(assignments));
+            if (arrayFields == null || arrayFields.Count != 0 &&
+                component.Any(binding => binding.List != null || binding.Missing.Count != 0 || binding.Patterns.Count != 0)) continue;
+            var layout = arrayFields.Count == 0 ? literals[0].Value :
+                literals[0].Value.Where(field => !arrayFields.ContainsKey(field.Name)).Concat(arrayFields.Values).ToArray();
+            if (layout.Length == 0) continue;
             var fields = layout.ToDictionary(field => field.Name);
-            if (literals.Any(literal => literal.Value.Length != layout.Length ||
+            int requiredCount = layout.Length - arrayFields.Count;
+            if (literals.Any(literal => literal.Value.Count(field => !arrayFields.ContainsKey(field.Name)) != requiredCount ||
                 literal.Value.Any(field => !fields.TryGetValue(field.Name, out var expected) || field.Storage != expected.Storage)))
                 continue;
-            if (component.SelectMany(binding => binding.Reads).Any(id => !fields.ContainsKey(N(id).name) || Reads.ContainsKey(id)))
+            if (reads.Any(id => !fields.ContainsKey(N(id).name) || Reads.ContainsKey(id) ||
+                arrayFields.ContainsKey(N(id).name) && !captures.OwnedArrayRecordFields.ContainsKey(id)))
                 continue;
-            var assignments = component.SelectMany(binding => binding.Assignments).ToArray();
             if (assignments.Length != 0 &&
                 (component.Any(binding => binding.List != null || binding.Missing.Count != 0) ||
-                 assignments.Any(id => Writes.ContainsKey(id) || !ScalarAssignmentFits(N(id), fields)))) continue;
+                 assignments.Any(id => Writes.ContainsKey(id) || !captures.OwnedArrayRecordFields.ContainsKey(id) &&
+                     !ScalarAssignmentFits(N(id), fields)))) continue;
             if (component.Any(binding => binding.Patterns.Count != 0))
             {
                 if (component.Any(binding => binding.List != null || binding.Missing.Count != 0)) continue;
@@ -370,7 +396,15 @@ internal sealed partial class MlirPlainClasses
             foreach (int read in binding.Reads) Reads.Add(read, layout.First(field => field.Name == N(read).name));
             foreach (int id in binding.Assignments)
                 Writes.Add(id, layout.First(field => field.Name == N(N(id).left).name));
-            foreach (var (literal, sourceOrder) in binding.Literals) RecordLiterals.Add(literal, sourceOrder);
+            foreach (var (literal, sourceOrder) in binding.Literals)
+            {
+                if (sourceOrder.Length == layout.Length) RecordLiterals.Add(literal, sourceOrder);
+                else
+                {
+                    RecordLiterals.Add(literal, layout);
+                    RecordInitializers.Add(literal, sourceOrder.Select(field => new LiteralInitializer(field)).ToArray());
+                }
+            }
             foreach (int missing in binding.Missing) MissingRecords.TryAdd(missing, layout);
             RecordComparisons.UnionWith(binding.Comparisons);
         }
@@ -392,4 +426,11 @@ internal sealed partial class MlirPlainClasses
             }
         }
     }
+
+    static bool InheritedObjectProperty(int name, Compiler c) =>
+        is_text(name, "constructor", c) || is_text(name, "toString", c) || is_text(name, "toLocaleString", c) ||
+        is_text(name, "valueOf", c) || is_text(name, "hasOwnProperty", c) || is_text(name, "isPrototypeOf", c) ||
+        is_text(name, "propertyIsEnumerable", c) || is_text(name, "__proto__", c) ||
+        is_text(name, "__defineGetter__", c) || is_text(name, "__defineSetter__", c) ||
+        is_text(name, "__lookupGetter__", c) || is_text(name, "__lookupSetter__", c);
 }
