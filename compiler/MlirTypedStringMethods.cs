@@ -17,6 +17,8 @@ internal sealed partial class MlirFrontend
         """);
         if (captures.RegExpConstructions.Count != 0)
             module.AppendLine("  func.func private @__tsnet_replace_regexp(!tsnet.string, !tsnet.regexp, !tsnet.string) -> !tsnet.string");
+        if (captures.ReplacementCallbacks.Count != 0)
+            module.AppendLine("  func.func private @__tsnet_replace_regexp_callback(!tsnet.string, !tsnet.regexp, !tsnet.clr_delegate<(!tsnet.optional_string) -> !tsnet.optional_string>) -> !tsnet.string");
         if (captures.StringOrRegExpParameters.Count != 0)
             module.AppendLine("  func.func private @__tsnet_replace_union(!tsnet.string, !tsnet.string_or_regexp, !tsnet.string) -> !tsnet.string");
     }
@@ -29,6 +31,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_read_char_code", new("Tsnet.Runtime", "", "Js", "MlirReadCharCode"));
         bindings.Add("__tsnet_replace_text", new("Tsnet.Runtime", "", "Js", "MlirReplaceText"));
         bindings.Add("__tsnet_replace_regexp", new("Tsnet.Runtime", "", "TypedRegExp", "Replace"));
+        bindings.Add("__tsnet_replace_regexp_callback", new("Tsnet.Runtime", "", "TypedRegExp", "ReplaceWithCallback"));
         bindings.Add("__tsnet_replace_union", new("Tsnet.Runtime", "", "StringOrRegExp", "Replace"));
     }
 
@@ -53,7 +56,17 @@ internal sealed partial class MlirFrontend
                 int search = call.children;
                 int template = search == 0 ? 0 : N(search).next;
                 var needle = StringOperandOr(search, "undefined", allowRegExpSearch: true);
-                var replacement = StringOperandOr(template, "undefined");
+                bool hasCallback = owner.captures.ReplacementCallbacks.TryGetValue(template, out var callback);
+                Value replacement;
+                if (hasCallback)
+                {
+                    if (needle.Type != MlirCapturePlan.RegExpStorage)
+                        throw RejectTyped(N(search), "This replacement callback requires a typed RegExp");
+                    Value? state = owner.captures.PlainClasses.ClosureMethods.TryGetValue(callback.symbol, out var closure)
+                        ? ConstructClosureObject(N(template), closure) : null;
+                    replacement = CreateTypedCallback(callback, state);
+                }
+                else replacement = StringOperandOr(template, "undefined");
                 for (int id = template == 0 ? 0 : N(template).next; id != 0; id = N(id).next)
                 {
                     var extra = N(id);
@@ -62,7 +75,7 @@ internal sealed partial class MlirFrontend
                     int expression = extra.kind == NodeKind.Undefined ? extra.left : id;
                     if (expression != 0) Expression(expression);
                 }
-                string helper = needle.Type switch
+                string helper = hasCallback ? "__tsnet_replace_regexp_callback" : needle.Type switch
                 {
                     MlirCapturePlan.RegExpStorage => "__tsnet_replace_regexp",
                     MlirCapturePlan.StringOrRegExpStorage => "__tsnet_replace_union",

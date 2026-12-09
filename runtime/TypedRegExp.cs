@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -77,5 +78,35 @@ public sealed class TypedRegExp
         }
         if (regex.global || regex.sticky && result == null) regex.lastIndex = 0;
         return result == null ? text : result.Append(text, copied, text.Length - copied).ToString();
+    }
+
+    public static string ReplaceWithCallback(string text, TypedRegExp regex, Func<string, string> callback)
+    {
+        if (regex.global) regex.lastIndex = 0;
+        string input = regex.foldInput ? Js.FoldRegExpInput(text) : text;
+        var scan = new Js.RegExpReplacementMatches(regex.engine, text, input, regex.lastIndex ?? double.NaN,
+            regex.global, regex.sticky, regex.unicode);
+        var first = scan.Next();
+        if (!regex.global)
+        {
+            if (regex.sticky) regex.lastIndex = first == null ? 0 : first.Index + first.Length;
+            if (first == null) return text;
+            string replacement = callback(Js.RegExpCaptureText(text, first)) ?? "undefined";
+            return string.Concat(text.AsSpan(0, first.Index), replacement.AsSpan(), text.AsSpan(first.Index + first.Length));
+        }
+        if (first == null) return text;
+
+        // Complete matching before invoking code that can change lastIndex.
+        var matches = new List<Match> { first };
+        while (scan.Next() is { } match) matches.Add(match);
+        var result = new StringBuilder(text.Length);
+        int copied = 0;
+        foreach (var match in matches)
+        {
+            result.Append(text, copied, match.Index - copied);
+            result.Append(callback(Js.RegExpCaptureText(text, match)) ?? "undefined");
+            copied = match.Index + match.Length;
+        }
+        return result.Append(text, copied, text.Length - copied).ToString();
     }
 }

@@ -45,3 +45,47 @@ console.log(unicode.lastIndex);
 const escaping = new RegExp("/\n");
 console.log(escaping.source);
 console.log(new RegExp("").source);
+
+function replaceIndent(text: string, indent: number): string {
+    const expanded = " ".repeat(indent);
+    return text.replace(/^[ \t]+/, match => match.length > 1 ? expanded : " ");
+}
+console.log(replaceIndent(" \titem", 4), replaceIndent("item", 0));
+console.log("\u017f".replace(/[s]/iu, match => "[" + match + "]"));
+console.log("\ud83d\ude00".replace(/(?:)/gu, match => "$&" + match));
+
+const replaceGlobal = /a/g;
+function nestedReplacement(): string {
+    return "a".replace(replaceGlobal, match => match + "!");
+}
+replaceGlobal.lastIndex = 10;
+console.log("aa".replace(replaceGlobal, match => {
+    console.log("callback index", replaceGlobal.lastIndex);
+    const nested = nestedReplacement();
+    replaceGlobal.lastIndex = 4;
+    return match + nested;
+}), replaceGlobal.lastIndex);
+
+const replaceSticky = /a/y;
+replaceSticky.lastIndex = 1;
+console.log("ba".replace(replaceSticky, match => {
+    console.log("sticky index", replaceSticky.lastIndex);
+    replaceSticky.lastIndex = 9;
+    return "[" + match + "]";
+}), replaceSticky.lastIndex);
+console.log("ba".replace(replaceSticky, match => "[" + match + "]"), replaceSticky.lastIndex);
+
+function ignored(): number { console.log("extra argument"); return 0; }
+try {
+    "a".replace(replaceGlobal, (match: string): string => {
+        if (match.length > 0) {
+            replaceGlobal.lastIndex = 5;
+            throw new Error("stop replacing");
+        }
+        return match;
+    },
+    // @ts-expect-error Extra arguments are evaluated before matching.
+    ignored());
+} catch {
+    console.log("callback threw", replaceGlobal.lastIndex);
+}

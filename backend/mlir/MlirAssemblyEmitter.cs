@@ -1476,9 +1476,9 @@ internal static partial class MlirAssemblyEmitter
                             else
                             {
                                 var state = f.Values[op.Operands[0]].Type;
-                                if (state.Kind is not (Kind.ByteReadBuffer or Kind.Uint16Array or Kind.Int32Array) ||
+                                if (state.Kind is not (Kind.ByteReadBuffer or Kind.Uint16Array or Kind.Int32Array or Kind.ClrRecord) ||
                                     target.Inputs[0] != state)
-                                    throw Unsupported("Invalid bound array for CLR delegate");
+                                    throw Unsupported("Invalid bound state for CLR delegate");
                                 Load(op.Operands[0]);
                             }
                             Ins(0xfe06, target.Method);
