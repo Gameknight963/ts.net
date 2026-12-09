@@ -238,13 +238,34 @@ internal sealed partial class MlirCapturePlan
                     if (!requiredArguments.Add(argument)) continue;
                     // Other calls to this consumer may get their rows from a
                     // different producer. Prove its returns in this transaction.
-                    int producer = calls.TryGetValue(argument, out var source) ? source.group.Function.symbol :
-                        closureSites.GetValueOrDefault(argument);
+                    int call = RowProducerCall(argument);
+                    int producer = calls.TryGetValue(call, out var source) ? source.group.Function.symbol :
+                        closureSites.GetValueOrDefault(call);
                     if (producer != 0 && !PlanFunctionResult(producer)) return false;
                 }
                 QueueListReferences(symbol);
                 return true;
             }
+
+            int RowProducerCall(int id)
+            {
+                int owner = Owner(id);
+                HashSet<int> seen = null;
+                while (N(id) is { kind: NodeKind.Name } name)
+                {
+                    if (incoming[id] != 1 || !(seen ??= []).Add(name.symbol) || declarations[name.symbol].Count() != 1)
+                        return 0;
+                    var binding = declarations[name.symbol].Single();
+                    if (!Local(binding) || !binding.Source.constant) return 0;
+                    int initializer = binding.Source.left;
+                    int declaration = Parent(initializer);
+                    if (incoming[initializer] != 1 || Owner(declaration) != owner ||
+                        !Declarations.TryGetValue(declaration, out var actual) || actual != binding) return 0;
+                    id = initializer;
+                }
+                return N(id).kind == NodeKind.Call ? id : 0;
+            }
+
             bool PlanReturn(int statement, int value)
             {
                 resultExpressions.Add(value);

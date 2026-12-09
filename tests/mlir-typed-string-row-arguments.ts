@@ -43,7 +43,11 @@ function createReader(label: string) {
 
 function readBoth(): string {
     const reader = createReader("start");
-    return describe(reader.read()) + "," + describe(reader.close());
+    const rows = reader.read();
+    const same = rows;
+    const finalRows = reader.close();
+    console.log(rows.length, finalRows.length);
+    return describe(same) + "," + describe(finalRows);
 }
 
 console.log(readBoth());
