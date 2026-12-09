@@ -32,6 +32,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly List<int> Patterns = [];
         internal readonly HashSet<int> Missing = [];
         internal readonly HashSet<int> Comparisons = [];
+        internal bool HasMissingInput;
         internal bool Unsupported;
     }
 
@@ -71,7 +72,7 @@ internal sealed partial class MlirPlainClasses
 
             bool optional = source.IsParameter && OptionalRecordCandidate(node, c);
             if (source.IsParameter
-                ? !optional && (!Shape(source.Storage) || !OrdinaryForwardingParameter(node) || node.constant)
+                ? !optional && (!OrdinaryForwardingParameter(node) || node.constant)
                 : source.IsVar || !node.constant || node.fourth != 0 || node.left == 0 ||
                     N(node.left).kind is not (NodeKind.Object or NodeKind.Name or NodeKind.Call or NodeKind.Conditional or NodeKind.Index)) continue;
             bindings.Add(node.symbol, new(source, optional: optional ? new(N(ReturnOwner(id)).left) : null));
@@ -157,7 +158,11 @@ internal sealed partial class MlirPlainClasses
                 AddInput(binding, node.right, budget - 1);
                 AddInput(binding, node.third, budget - 1);
             }
-            else if (IsMissing(node)) binding.Missing.Add(id);
+            else if (IsMissing(node))
+            {
+                binding.HasMissingInput = true;
+                binding.Missing.Add(id);
+            }
             else
                 binding.Unsupported = true;
         }
@@ -384,6 +389,11 @@ internal sealed partial class MlirPlainClasses
                 foreach (var other in component[i].Connected)
                     if (visited.Add(other)) component.Add(other);
             if (component.Any(binding => binding.Unsupported)) continue;
+            // An erased required parameter can also receive undefined. Only
+            // admit it through concrete inputs; a CLR field load needs a receiver.
+            if (component.Any(binding => binding.HasMissingInput) &&
+                component.Any(binding => binding.Optional == null &&
+                    binding.Lexical is { IsParameter: true } parameter && !Shape(parameter.Storage))) continue;
             if (component.Any(binding => binding.Optional != null) &&
                 (component.Any(binding => binding.List != null || binding.Missing.Count != 0) ||
                  !component.All(ProveOptionalRecordPresence))) continue;

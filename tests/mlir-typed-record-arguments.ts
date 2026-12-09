@@ -186,7 +186,7 @@ function markInitialization(digit: number): number {
     return digit;
 }
 
-function readInitializedTable(state: { table?: Uint16Array | null; first: number; second: number }): number {
+function readInitializedTable(state: TableState & { first: number; second: number }): number {
     const table = state.table ?? new Uint16Array([6]);
     return state.first * 100 + table.length * 10 + state.second;
 }
