@@ -163,6 +163,9 @@ console.log(astral.codePointAt(0), astral.codePointAt(1.8), astral.codePointAt(2
 console.log(astral.charAt(Infinity) === "", astral[-Infinity] === undefined);
 console.log("".charAt(0), "".codePointAt(0), ""[0]);
 console.log("ab".charAt(NaN), "ab"[NaN], "ab".codePointAt(-0));
+console.log(astral.charCodeAt(-0.9999999999999999), astral.codePointAt(-0.9999999999999999));
+console.log(astral.charCodeAt(-1), astral.codePointAt(4294967297));
+console.log("".charAt(-0.5), "".charCodeAt(-0.5), "".codePointAt(NaN));
 try {
     console.log(missingString[0][echo("computed key").length]);
 } catch {

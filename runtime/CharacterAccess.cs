@@ -48,11 +48,21 @@ public static partial class Js
     static double CharacterPosition(double position) => double.IsNaN(position) ? 0 : Math.Truncate(position);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static int CharacterIndex(string text, double position)
+    {
+        // A position strictly between -1 and 0 truncates to the first code unit.
+        if (position <= -1) return -1;
+        int length = text.Length;
+        if (length == 0) return -1;
+        if (position < length) return (int)position;
+        return double.IsNaN(position) ? 0 : -1;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static double? CharacterNumber(string text, double position, CharacterKind kind)
     {
-        position = CharacterPosition(position);
-        if (!(position >= 0 && position < text.Length)) return kind == CharacterKind.CharCodeAt ? double.NaN : null;
-        int index = ToInt32(position);
+        int index = CharacterIndex(text, position);
+        if (index < 0) return kind == CharacterKind.CharCodeAt ? double.NaN : null;
         char first = text[index];
         if (kind == CharacterKind.CodePointAt && char.IsHighSurrogate(first) && index + 1 < text.Length && char.IsLowSurrogate(text[index + 1]))
             return char.ConvertToUtf32(first, text[index + 1]);
@@ -80,8 +90,8 @@ public static partial class Js
     }
     static string CharacterAt(string text, double position)
     {
-        position = CharacterPosition(position);
-        return position >= 0 && position < text.Length ? Iteration.CodeUnit(text[ToInt32(position)]) : "";
+        int index = CharacterIndex(text, position);
+        return index >= 0 ? Iteration.CodeUnit(text[index]) : "";
     }
     static object CharacterConverted(CharacterFunction method, object receiver, object index)
     {
