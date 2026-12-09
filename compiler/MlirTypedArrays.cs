@@ -49,7 +49,7 @@ internal sealed partial class MlirCapturePlan
         return false;
     }
 
-    static int MethodReceiver(Node call, string name, Compiler c)
+    internal static int MethodReceiver(Node call, string name, Compiler c)
     {
         if (call is not { kind: NodeKind.Call, left: not 0, right: 0, third: 0, fourth: 0 }) return 0;
         var target = get_node(call.left, c);

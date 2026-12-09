@@ -56,3 +56,14 @@ const viewText = String.fromCharCode.apply(undefined, codeUnits.subarray(codeUni
 console.log(viewText.length, viewText.charCodeAt(0), viewText.charCodeAt(1), viewText.charCodeAt(2));
 // @ts-expect-error The empty view is also array-like.
 console.log(String.fromCharCode.apply(null, codeUnits.subarray(5)).length);
+
+function logUnit(value: number): number {
+    console.log("unit", value);
+    return value;
+}
+
+const pair = String.fromCharCode(logUnit(0xd83d), logUnit(0xde00));
+console.log(String.fromCharCode().length, pair.length, pair.charCodeAt(0), pair.charCodeAt(1));
+console.log(String.fromCharCode(-1.9).charCodeAt(0), String.fromCharCode(65537.9).charCodeAt(0));
+console.log(String.fromCharCode(0 / 0, 1 / 0).charCodeAt(1));
+console.log(String.fromCharCode(codeUnits[100]).charCodeAt(0));

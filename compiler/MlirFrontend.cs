@@ -159,7 +159,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_write_uint32_array({Uint32ArrayStorage}, f64, f64)");
         DeclareOwnedArrayHelpers();
         DeclareTextDecoderHelpers();
-        DeclareByteCodeUnitHelpers();
+        DeclareCodeUnitHelpers();
         DeclareTextEncoderHelper();
         DeclareTypedErrors();
         module.AppendLine($"  func.func private @__tsnet_new_numeric_array(!tsnet.number) -> {NumericArrayStorage}");
@@ -864,7 +864,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         BindTypedRegExp(bindings);
         BindOwnedArrayHelpers(bindings);
         BindTextDecoderHelpers(bindings);
-        BindByteCodeUnitHelpers(bindings);
+        BindCodeUnitHelpers(bindings);
         BindTypedDateHelpers(bindings);
         BindTextEncoderHelper(bindings);
         BindTypedErrors(bindings);
@@ -3117,6 +3117,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.TextEncoderCalls.TryGetValue(id, out var encoder)) return EncodeText(id, encoder, n);
                     if (owner.captures.TextDecoderCalls.TryGetValue(id, out var decoder)) return DecodeText(decoder, n);
                     if (owner.captures.ByteCodeUnitCalls.TryGetValue(id, out int bytes)) return ReadByteCodeUnits(bytes, n);
+                    if (TryScalarCodeUnits(n, out var codeUnits)) return codeUnits;
                     if (owner.captures.OwnedByteSets.TryGetValue(id, out var transfer))
                         return SetByteWindow(transfer, n);
                     if (owner.captures.OwnedArrayViews.TryGetValue(id, out var window))

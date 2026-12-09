@@ -31,6 +31,7 @@ try {
     String.fromCharCode = () => "overridden";
     // @ts-expect-error JavaScript apply accepts the array-like byte buffer.
     console.log(String.fromCharCode.apply(null, narrowed));
+    console.log(String.fromCharCode(65));
 } finally {
     String.fromCharCode = originalFromCharCode;
 }

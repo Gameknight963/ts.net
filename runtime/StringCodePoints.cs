@@ -9,12 +9,19 @@ public static partial class Js
     public static string MlirByteViewCodeUnits(ArraySegment<byte> bytes) =>
         Encoding.Latin1.GetString(bytes.AsSpan());
 
+    static char CodeUnitValue(double value) => unchecked((char)ToInt32(value));
+
+    public static string MlirCodeUnit(double value) => Iteration.CodeUnit(CodeUnitValue(value));
+
+    public static string MlirCodeUnitPair(double first, double second) =>
+        new string(stackalloc char[] { CodeUnitValue(first), CodeUnitValue(second) });
+
     static object StringFromCharCode(object[] arguments)
     {
         if (arguments.Length == 0) return "";
-        if (arguments.Length == 1) return Iteration.CodeUnit(unchecked((char)ToInt32(Number(arguments[0]))));
+        if (arguments.Length == 1) return MlirCodeUnit(Number(arguments[0]));
         var units = new char[arguments.Length];
-        for (int index = 0; index < units.Length; index++) units[index] = unchecked((char)ToInt32(Number(arguments[index])));
+        for (int index = 0; index < units.Length; index++) units[index] = CodeUnitValue(Number(arguments[index]));
         return new string(units);
     }
     static object StringFromCodePoint(object[] arguments)

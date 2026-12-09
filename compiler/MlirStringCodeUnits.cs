@@ -26,21 +26,53 @@ internal sealed partial class MlirCapturePlan
 
 internal sealed partial class MlirFrontend
 {
-    void DeclareByteCodeUnitHelpers()
+    void DeclareCodeUnitHelpers()
     {
+        module.AppendLine("  func.func private @__tsnet_code_unit(f64) -> !tsnet.string");
+        module.AppendLine("  func.func private @__tsnet_code_unit_pair(f64, f64) -> !tsnet.string");
         if (captures.ByteCodeUnitCalls.Count == 0) return;
         module.AppendLine($"  func.func private @__tsnet_byte_code_units({RawByteArray}) -> !tsnet.string");
         module.AppendLine($"  func.func private @__tsnet_byte_view_code_units({ByteViewStorage}) -> !tsnet.string");
     }
 
-    static void BindByteCodeUnitHelpers(Dictionary<string, MlirExternalBinding> bindings)
+    static void BindCodeUnitHelpers(Dictionary<string, MlirExternalBinding> bindings)
     {
+        bindings.Add("__tsnet_code_unit", new("Tsnet.Runtime", "", "Js", "MlirCodeUnit"));
+        bindings.Add("__tsnet_code_unit_pair", new("Tsnet.Runtime", "", "Js", "MlirCodeUnitPair"));
         bindings.Add("__tsnet_byte_code_units", new("Tsnet.Runtime", "", "Js", "MlirByteCodeUnits"));
         bindings.Add("__tsnet_byte_view_code_units", new("Tsnet.Runtime", "", "Js", "MlirByteViewCodeUnits"));
     }
 
     sealed partial class Body
     {
+        bool TryScalarCodeUnits(Node call, out Value result)
+        {
+            result = default;
+            int receiver = MlirCapturePlan.MethodReceiver(call, "fromCharCode", C);
+            if (!owner.NoDynamic || receiver == 0 ||
+                N(receiver) is not { kind: NodeKind.BuiltinNamespace } builtin || owner.Op(builtin) != "String")
+                return false;
+            int first = call.children;
+            int second = first == 0 ? 0 : N(first).next;
+            if (first != 0 && N(first).kind == NodeKind.Spread ||
+                second != 0 && (N(second).kind == NodeKind.Spread || N(second).next != 0))
+                return false;
+            result = first == 0 ? Text("") :
+                second == 0 ? Call("__tsnet_code_unit", "!tsnet.string", ReadUnit(first)) :
+                Call("__tsnet_code_unit_pair", "!tsnet.string", ReadUnit(first), ReadUnit(second));
+            return true;
+
+            Value ReadUnit(int id)
+            {
+                var node = N(id);
+                var value = Expression(id);
+                if (value.Missing || value.Type == "void") return Constant(double.NaN);
+                if (value.Type != "f64" || value.Addition != null)
+                    throw RejectTyped(node, "String.fromCharCode argument coercion requires the compatibility path");
+                return NumericValue(value, node);
+            }
+        }
+
         Value ReadByteCodeUnits(int source, Node call)
         {
             var bytes = Expression(source);
