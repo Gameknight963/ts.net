@@ -520,6 +520,18 @@ mlir::LogicalResult ClrRecordEqualOp::verify() {
         return emitOpError("requires a pair of matching CLR record types and a boolean result");
     return mlir::success();
 }
+mlir::OpFoldResult ClrRecordEqualOp::fold(llvm::ArrayRef<mlir::Attribute>) {
+    auto *op = getOperation();
+    auto left = op->getOperand(0), right = op->getOperand(1);
+    bool leftMissing = left.getDefiningOp<ClrRecordMissingOp>() != nullptr;
+    bool rightMissing = right.getDefiningOp<ClrRecordMissingOp>() != nullptr;
+    if ((leftMissing && rightMissing) || (left == right && !left.getDefiningOp<mlir::ub::PoisonOp>()))
+        return mlir::BoolAttr::get(op->getContext(), true);
+    if ((leftMissing && right.getDefiningOp<ClrRecordNewOp>()) ||
+        (rightMissing && left.getDefiningOp<ClrRecordNewOp>()))
+        return mlir::BoolAttr::get(op->getContext(), false);
+    return {};
+}
 mlir::LogicalResult ClrRecordReadOp::verify() {
     if (clrFieldType(getOperation()) != getOperation()->getResult(0).getType())
         return emitOpError("result type must match a field of the CLR record");

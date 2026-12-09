@@ -224,6 +224,7 @@ public:
     static llvm::StringRef getOperationName() { return "tsnet.clr_record_equal"; }
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
+    mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute> operands);
 };
 class ClrRecordReadOp : public RecordOp<ClrRecordReadOp, mlir::OpTrait::OneOperand, mlir::OpTrait::OneResult> {
 public:

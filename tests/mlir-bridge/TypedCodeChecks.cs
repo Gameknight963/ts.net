@@ -39,6 +39,7 @@ static class TypedCodeChecks
         Reject("module { func.func @main() { return } }", runtimeEntry: true);
         CheckDelegates(session);
         CheckRecursiveRecords(session);
+        CheckFreshRecordFields(session);
         Console.WriteLine("PASS typed emission and rejection of dynamic storage, runtime calls, and entry points");
 
         void Reject(string source, MlirExternalBinding? externalBinding = null, bool runtimeEntry = false)
@@ -55,6 +56,83 @@ static class TypedCodeChecks
             }
             throw new InvalidOperationException("A dynamic assembly passed typed-only validation");
         }
+    }
+
+    static void CheckFreshRecordFields(MlirSession session)
+    {
+        const string record = "!tsnet.clr_record<{fallback = !tsnet.number, value = f64}>";
+        const string source = $$"""
+            module {
+              func.func @run(%pick: i1) -> f64 {
+                %fresh = "tsnet.clr_record_new"() : () -> {{record}}
+                %value = arith.constant 7.0 : f64
+                "tsnet.clr_record_write"(%fresh, %value) {field = "value"} : ({{record}}, f64) -> ()
+                cf.cond_br %pick, ^left, ^right
+              ^left:
+                cf.br ^join(%fresh : {{record}})
+              ^right:
+                cf.br ^join(%fresh : {{record}})
+              ^join(%alias: {{record}}):
+                %stored = "tsnet.clr_record_read"(%alias) {field = "value"} : ({{record}}) -> f64
+                %optional = "tsnet.clr_record_read"(%alias) {field = "fallback"} : ({{record}}) -> !tsnet.number
+                %defined = "tsnet.number_defined"(%optional) : (!tsnet.number) -> i1
+                %missing1 = "tsnet.clr_record_missing"() : () -> {{record}}
+                %missing2 = "tsnet.clr_record_missing"() : () -> {{record}}
+                %same = "tsnet.clr_record_equal"(%missing1, %missing2) : ({{record}}, {{record}}) -> i1
+                %different = "tsnet.clr_record_equal"(%alias, %missing1) : ({{record}}, {{record}}) -> i1
+                %unexpected = arith.ori %defined, %different : i1
+                %zero = arith.constant 0.0 : f64
+                %possible = arith.select %same, %stored, %zero : f64
+                %answer = arith.select %unexpected, %zero, %possible : f64
+                return %answer : f64
+              }
+              func.func @conditional(%pick: i1) -> f64 {
+                %fresh = "tsnet.clr_record_new"() : () -> {{record}}
+                cf.cond_br %pick, ^left, ^join(%fresh : {{record}})
+              ^left:
+                %value = arith.constant 9.0 : f64
+                "tsnet.clr_record_write"(%fresh, %value) {field = "value"} : ({{record}}, f64) -> ()
+                cf.br ^join(%fresh : {{record}})
+              ^join(%alias: {{record}}):
+                %result = "tsnet.clr_record_read"(%alias) {field = "value"} : ({{record}}) -> f64
+                return %result : f64
+              }
+              func.func @same(%a: {{record}}, %b: {{record}}) -> i1 {
+                %equal = "tsnet.clr_record_equal"(%a, %b) : ({{record}}, {{record}}) -> i1
+                return %equal : i1
+              }
+              func.func @mixed(%pick: i1) -> f64 {
+                %first = "tsnet.clr_record_new"() : () -> {{record}}
+                %second = "tsnet.clr_record_new"() : () -> {{record}}
+                %value = arith.constant 11.0 : f64
+                "tsnet.clr_record_write"(%second, %value) {field = "value"} : ({{record}}, f64) -> ()
+                cf.cond_br %pick, ^join(%first : {{record}}), ^join(%second : {{record}})
+              ^join(%alias: {{record}}):
+                %result = "tsnet.clr_record_read"(%alias) {field = "value"} : ({{record}}) -> f64
+                return %result : f64
+              }
+            }
+            """;
+        const string pipeline = "builtin.module(tsnet-scalar-records,canonicalize)";
+        string optimized = session.Optimize(source, pipeline);
+        int boundary = optimized.IndexOf("func.func @conditional", StringComparison.Ordinal);
+        if (boundary < 0 || optimized[..boundary].Contains("tsnet.clr_record_read", StringComparison.Ordinal) ||
+            !optimized[boundary..].Contains("tsnet.clr_record_read", StringComparison.Ordinal) ||
+            !optimized[boundary..].Contains("tsnet.clr_record_equal", StringComparison.Ordinal))
+            throw new InvalidOperationException("Fresh record forwarding missed a proven field or rewrote an unknown reference");
+        var context = new AssemblyLoadContext("FreshRecordFields", isCollectible: true);
+        try
+        {
+            var bytes = session.CompileAssembly(source, "FreshRecordFields", pipeline: pipeline, noDynamic: true);
+            var program = context.LoadFromStream(new MemoryStream(bytes)).GetType("Program", true)!;
+            var run = program.GetMethod("run")!.CreateDelegate<Func<bool, double>>();
+            var conditional = program.GetMethod("conditional")!.CreateDelegate<Func<bool, double>>();
+            var mixed = program.GetMethod("mixed")!.CreateDelegate<Func<bool, double>>();
+            if (run(false) != 7 || run(true) != 7 || conditional(false) != 0 || conditional(true) != 9 ||
+                mixed(false) != 11 || mixed(true) != 0)
+                throw new InvalidOperationException("Fresh record forwarding changed the branch result");
+        }
+        finally { context.Unload(); }
     }
 
     static void CheckRecursiveRecords(MlirSession session)
