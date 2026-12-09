@@ -60,7 +60,7 @@ Object type(mlir::Type t) {
     if (mlir::isa<tsnet::ByteViewType>(t)) return Object{{"kind", "byte_view"}};
     if (mlir::isa<tsnet::Uint16ViewType>(t)) return Object{{"kind", "uint16_view"}};
     if (mlir::isa<tsnet::TextDecoderType>(t)) return Object{{"kind", "text_decoder"}};
-    if (mlir::isa<tsnet::ErrorType>(t)) return Object{{"kind", "error"}};
+    if (auto error = mlir::dyn_cast<tsnet::ErrorType>(t)) return clrRecordType(error.getFields(), "error");
     if (mlir::isa<tsnet::Uint32ArrayType>(t)) return Object{{"kind", "uint32_array"}};
     if (mlir::isa<tsnet::Uint16ArrayType>(t)) return Object{{"kind", "uint16_array"}};
     if (mlir::isa<tsnet::Int32ArrayType>(t)) return Object{{"kind", "int32_array"}};

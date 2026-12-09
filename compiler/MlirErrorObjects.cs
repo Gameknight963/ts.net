@@ -9,6 +9,13 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> ErrorValues = [];
     internal readonly HashSet<int> ErrorBindings = [];
     internal readonly HashSet<int> ErrorResults = [];
+    internal readonly Dictionary<int, int> ErrorBindingOrigins = [];
+    internal readonly Dictionary<int, MlirPlainClasses.Field[]> ErrorLayouts = [];
+    internal readonly Dictionary<int, MlirPlainClasses.Field> ErrorFieldReads = [];
+    internal readonly Dictionary<int, MlirPlainClasses.Field> ErrorFieldWrites = [];
+    static readonly string[] ErrorInheritedMembers = ["message", "name", "stack", "cause", "constructor", "__proto__", "toString",
+        "toLocaleString", "valueOf", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "__defineGetter__", "__defineSetter__",
+        "__lookupGetter__", "__lookupSetter__"];
 
     void PlanErrorObjects(Compiler c)
     {
@@ -26,6 +33,7 @@ internal sealed partial class MlirCapturePlan
         var module = ModuleVariableDeclarations(c.statements, c).ToHashSet();
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(EnclosingFunction);
         var pending = new Queue<int>(constructors);
+        var origins = constructors.ToDictionary(id => id);
         var waiting = new HashSet<int>();
         var returnCandidates = new Dictionary<int, int[]>();
         var declarationCounts = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
@@ -39,15 +47,29 @@ internal sealed partial class MlirCapturePlan
                 if (incoming[id] != 1 || !ErrorValues.Add(id)) continue;
                 int parent = Parents.at(id);
                 var use = N(parent);
+                int origin = origins.GetValueOrDefault(id);
                 if (use is { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } &&
                     use.left == id && Declarations.TryGetValue(parent, out var binding) &&
                     !binding.IsVar && !binding.IsParameter && declarationCounts[use.symbol].Count() == 1 &&
                     (binding.Scope != 0 || module.Contains(parent)) &&
                     (!Captured.Contains(use.symbol) || module.Contains(parent)) &&
-                    names[use.symbol].All(read => MlirPlainClasses.ReadOnlyUse(read, c, Parents)))
+                    names[use.symbol].All(read => MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true)))
                 {
                     if (ErrorBindings.Add(use.symbol))
-                        foreach (int read in names[use.symbol]) pending.Enqueue(read);
+                    {
+                        if (origin != 0 && !module.Contains(parent)) ErrorBindingOrigins.Add(use.symbol, origin);
+                        foreach (int read in names[use.symbol])
+                        {
+                            if (ErrorBindingOrigins.ContainsKey(use.symbol)) origins[read] = origin;
+                            pending.Enqueue(read);
+                        }
+                    }
+                }
+                else if (use.kind == NodeKind.Assert && use.left == id &&
+                    get_type(use.type, c).kind is TypeKind.Any or TypeKind.Unknown or TypeKind.Shape)
+                {
+                    if (origin != 0) origins[parent] = origin;
+                    pending.Enqueue(parent);
                 }
                 else if (use.kind == NodeKind.Return && use.left == id)
                 {
@@ -70,6 +92,52 @@ internal sealed partial class MlirCapturePlan
             }
             if (pending.Count == 0) break;
         }
+        PlanErrorFields();
+
+        void PlanErrorFields()
+        {
+            var fields = new Dictionary<(int Origin, int Name), MlirPlainClasses.Field>();
+            var writes = new Dictionary<int, (int Origin, int Name, string Storage)>();
+            foreach (int id in ids)
+            {
+                var assignment = N(id);
+                if (assignment is not { kind: NodeKind.Assign, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                    !is_text(get_token(assignment.token, c).text, "=", c) ||
+                    !OwnMember(assignment.left, out var member) ||
+                    !origins.TryGetValue(member.left, out int origin)) continue;
+                var value = N(assignment.right);
+                if (value.type == 0 || IsExplicitUndefined(assignment.right, c)) continue;
+                string storage = get_type(value.type, c).kind switch
+                {
+                    TypeKind.Number => "!tsnet.number",
+                    TypeKind.Boolean => "!tsnet.optional_boolean",
+                    TypeKind.String => "!tsnet.optional_string",
+                    _ => null
+                };
+                if (storage == null) continue;
+                fields.TryAdd((origin, member.name), new(member.name, 0, storage));
+                writes.Add(id, (origin, member.name, storage));
+            }
+            foreach (var group in fields.GroupBy(field => field.Key.Origin))
+                ErrorLayouts.Add(group.Key, group.Select(field => field.Value).ToArray());
+            foreach (var (id, (origin, name, storage)) in writes)
+                if (fields[(origin, name)].Storage == storage) ErrorFieldWrites.Add(id, fields[(origin, name)]);
+            foreach (int id in ids)
+                if (origins.TryGetValue(N(id).left, out int origin) && OwnMember(id, out var member) &&
+                    fields.TryGetValue((origin, member.name), out var field) && MlirPlainClasses.ReadOnlyUse(id, c, Parents))
+                    ErrorFieldReads.Add(id, field);
+        }
+
+        bool OwnMember(int id, out Node member)
+        {
+            member = N(id);
+            if (member is not { kind: NodeKind.Property, left: not 0, name: not 0, right: 0, third: 0, fourth: 0, children: 0 })
+                return false;
+            // These names can represent inherited members, or properties
+            // installed by the Error constructor itself.
+            int name = member.name;
+            return !ErrorInheritedMembers.Any(inherited => is_text(name, inherited, c));
+        }
 
         int EnclosingFunction(int id)
         {
@@ -90,6 +158,12 @@ internal sealed partial class MlirCapturePlan
 internal sealed partial class MlirFrontend
 {
     const string ErrorStorage = MlirCapturePlan.ErrorStorage;
+    static bool IsErrorStorage(string type) => type == ErrorStorage || type.StartsWith(ErrorStorage + "<", StringComparison.Ordinal);
+
+    string ErrorLayoutType(int origin) => captures.ErrorLayouts.TryGetValue(origin, out var fields)
+        ? ErrorStorage + "<{" + string.Join(", ", fields.OrderBy(field => field.Name)
+            .Select(field => $"\"{LiteralBytes(field.Name)}\" = {field.Storage}")) + "}>"
+        : ErrorStorage;
 
     void DeclareTypedErrors()
     {
@@ -108,18 +182,33 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
-        Value ConstructTypedError(Node construct)
+        Value ConstructTypedError(int id, Node construct)
         {
             int argument = construct.children;
+            Value message, present;
             if (argument == 0 || N(argument).kind == NodeKind.Undefined)
             {
                 if (argument != 0 && N(argument).left != 0) Expression(N(argument).left);
-                return Call("__tsnet_typed_error", ErrorStorage, Text(""), Boolean(false));
+                message = Text("");
+                present = Boolean(false);
             }
-            var message = Expression(argument);
-            if (message.Type != "!tsnet.string")
-                throw RejectTyped(construct, "Error message coercion needs the compatibility runtime");
-            return Call("__tsnet_typed_error", ErrorStorage, message, Defined(message));
+            else
+            {
+                message = Expression(argument);
+                if (message.Type != "!tsnet.string")
+                    throw RejectTyped(construct, "Error message coercion needs the compatibility runtime");
+                present = Defined(message);
+            }
+            string type = owner.ErrorLayoutType(id);
+            return type == ErrorStorage ? Call("__tsnet_typed_error", type, message, present) :
+                Instruction($"\"tsnet.error_new\"({message.Name}, {present.Name}) : (!tsnet.string, i1) -> {type}", type);
+        }
+
+        Value AsBaseError(Value error, Node node)
+        {
+            if (error.Type == ErrorStorage) return error;
+            if (!IsErrorStorage(error.Type)) throw RejectTyped(node, "Expected a typed Error receiver");
+            return Instruction($"\"tsnet.error_base\"({error.Name}) : ({error.Type}) -> {ErrorStorage}", ErrorStorage);
         }
     }
 }

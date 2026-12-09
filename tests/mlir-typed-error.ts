@@ -33,6 +33,26 @@ function makeError(text: string, useText: boolean): Error {
     console.log("void message length", effect.message.length);
 }
 
+function attachCode(code: number, keep: boolean): Error {
+    const error = new Error("coded") as Error & { code?: number };
+    const alias = error;
+    console.log("before write", error.code);
+    alias.code = code;
+    console.log("after write", error.code, alias === error, alias.message);
+    if (!keep) throw error;
+    return error as Error;
+}
+
+function attachLabel(label: string): Error {
+    const error = new Error("labelled") as Error & { label?: string };
+    error.label = label;
+    console.log(error.label);
+    return error;
+}
+
+try { attachCode(7, false); } catch { console.log("caught coded error"); }
+console.log(attachCode(3, true).message, attachLabel("secondary").message);
+
 try { throw new Error(); } catch { console.log("caught no message"); }
 try { throw new Error(""); } catch { console.log("caught empty message"); }
 try { throw new Error(undefined); } catch { console.log("caught undefined message"); }

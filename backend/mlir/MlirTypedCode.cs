@@ -60,7 +60,7 @@ internal static partial class MlirAssemblyEmitter
             "tsnet.boolean_pack" or "tsnet.boolean_payload" or "tsnet.boolean_defined" or
             "tsnet.string_pack" or "tsnet.string_payload" or "tsnet.string_defined" or
             "tsnet.clr_record_new" or "tsnet.clr_record_missing" or "tsnet.clr_record_equal" or
-            "tsnet.clr_record_read" or "tsnet.clr_record_write" or
+            "tsnet.clr_record_read" or "tsnet.clr_record_write" or "tsnet.error_new" or "tsnet.error_base" or
             "tsnet.clr_list_new" or "tsnet.clr_list_append" or "tsnet.clr_list_read" or "tsnet.clr_list_write" or
             "tsnet.clr_list_count" or "tsnet.clr_list_copy" or "tsnet.clr_list_sort" or "tsnet.clr_number_delegate" or "tsnet.clr_number_delegate_call" or "tsnet.clr_number_resolve" or
             "tsnet.clr_delegate" or "tsnet.clr_delegate_call" or
@@ -80,6 +80,12 @@ internal static partial class MlirAssemblyEmitter
                 if (field.Type.Kind != "clr_record_self") CheckType(field.Type, function, source);
             return;
         }
+        if (type.Kind == "error")
+        {
+            if (type.Fields.Any(field => field.Type.Kind is not ("number" or "optional_boolean" or "optional_string")))
+                throw Disabled(function, source, "an Error field without typed scalar storage");
+            return;
+        }
         if (type.Kind == "clr_delegate")
         {
             foreach (var part in type.Inputs.Concat(type.Outputs)) CheckType(part, function, source);
@@ -88,7 +94,7 @@ internal static partial class MlirAssemblyEmitter
         if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "byte_view" or "uint16_view" or "text_decoder" or "uint16_array" or "int32_array" or "uint32_array" or "numeric_array" or
             "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" or
             "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or "clr_string_array_list" or
-            "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "regexp" or "regexp_array" or "regexp_match" or "string_or_regexp" or "string_array" or "optional_string" or "error" ||
+            "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "regexp" or "regexp_array" or "regexp_match" or "string_or_regexp" or "string_array" or "optional_string" ||
             type.Kind == "opaque" && Text(type.NamespaceHex) == "poc" && Text(type.DataHex) == "string")
             return;
         throw Disabled(function, source, $"storage type '{type.Kind}'");

@@ -75,7 +75,8 @@ internal static partial class MlirAssemblyEmitter
         "byte_view" => new(Kind.ByteView),
         "uint16_view" => new(Kind.Uint16View),
         "text_decoder" => new(Kind.TextDecoder),
-        "error" => new(Kind.Error),
+        "error" => new(Kind.Error, Layout: t.Fields.IsEmpty ? null :
+            new RecordLayout(t.Fields.Select(field => (Text(field.NameHex), UnborrowedType(field.Type))))),
         "uint32_array" => new(Kind.Uint32Array),
         "uint16_array" => new(Kind.Uint16Array),
         "int32_array" => new(Kind.Int32Array),
@@ -230,6 +231,7 @@ internal static partial class MlirAssemblyEmitter
             return reference;
         }
         int byteView = 0, uint16View = 0, arraySegment = 0, textDecoder = 0, errorType = 0;
+        int BaseErrorType() => errorType != 0 ? errorType : errorType = plan.Ref("Tsnet.Runtime", "", "TypedError");
         int ViewType(int element) => plan.GenericType(arraySegment != 0 ? arraySegment :
             arraySegment = plan.Ref("System.Runtime", "System", "ArraySegment`1", valueType: true), element);
         int IlType(Storage storage) => storage.Kind switch
@@ -255,7 +257,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.ByteView => byteView != 0 ? byteView : byteView = ViewType(-20),
             Kind.Uint16View => uint16View != 0 ? uint16View : uint16View = ViewType(-21),
             Kind.TextDecoder => textDecoder != 0 ? textDecoder : textDecoder = plan.Ref("Tsnet.Runtime", "", "TypedTextDecoder"),
-            Kind.Error => errorType != 0 ? errorType : errorType = plan.Ref("Tsnet.Runtime", "", "TypedError"),
+            Kind.Error => storage.Layout == null ? BaseErrorType() : clrRecords.Record(storage.Layout, BaseErrorType()).Type,
             Kind.Uint16Array => plan.ArrayType(-21),
             Kind.Int32Array => plan.ArrayType(-6),
             Kind.NumericArray => NumericArray(),
@@ -267,7 +269,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.RegExpMatch => regexpMatch != 0 ? regexpMatch : regexpMatch = plan.Ref("Tsnet.Runtime", "", "TypedRegExpMatch", valueType: true),
             Kind.StringOrRegExp => stringOrRegExp != 0 ? stringOrRegExp : stringOrRegExp = plan.Ref("Tsnet.Runtime", "", "StringOrRegExp", valueType: true),
             Kind.Array when storage.Element == Kind.ByteReadBuffer => plan.ArrayType(-13),
-            Kind.Array when storage.Element is Kind.ByteView or Kind.Uint16View or Kind.TextDecoder or Kind.Error or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array =>
+            Kind.Array when storage.Element is Kind.ByteView or Kind.Uint16View or Kind.TextDecoder or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array =>
                 plan.ArrayType(IlType(new(storage.Element))),
             Kind.Array when storage.Element is Kind.NumericArray or Kind.StringArray => plan.ArrayType(IlType(new(storage.Element))),
             Kind.Array when storage.Element is Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch => plan.ArrayType(IlType(new(storage.Element))),
@@ -275,6 +277,7 @@ internal static partial class MlirAssemblyEmitter
                 plan.ArrayType(IlType(new(storage.Element))),
             Kind.Array when storage.Element == Kind.ClrNumberResolver => plan.ArrayType(NumberResolver()),
             Kind.Array when storage.Element == Kind.ClrRecord => plan.ArrayType(clrRecords.Record(storage.Layout!).Type),
+            Kind.Array when storage.Element == Kind.Error => plan.ArrayType(IlType(new(Kind.Error, Layout: storage.Layout))),
             Kind.Array when storage.Element == Kind.ClrDelegate => plan.ArrayType(DelegateType(storage.Signature!)),
             Kind.Array when storage.Element is Kind.ClrRecordList or Kind.ClrNumberDelegateList or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList =>
                 plan.ArrayType(ClrList(new(storage.Element, Layout: storage.Layout)).Type),
@@ -1156,7 +1159,8 @@ internal static partial class MlirAssemblyEmitter
                                     ClrList(new(Result().Element, Layout: Result().Layout)).Type,
                                 Kind.ClrDelegate => DelegateType(Result().Signature!),
                                 Kind.ByteReadBuffer => plan.ArrayType(-20),
-                                Kind.ByteView or Kind.Uint16View or Kind.TextDecoder or Kind.Error or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array => IlType(new(Result().Element)),
+                                Kind.Error => IlType(new(Kind.Error, Layout: Result().Layout)),
+                                Kind.ByteView or Kind.Uint16View or Kind.TextDecoder or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array => IlType(new(Result().Element)),
                                 Kind.NumericArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch => IlType(new(Result().Element)),
                                 Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberArrayPromise => IlType(new(Result().Element)),
                                 Kind.ClrNumberResolver => NumberResolver(),
@@ -1388,11 +1392,32 @@ internal static partial class MlirAssemblyEmitter
                             Ins(0xfe01);
                             break;
                         }
+                        case "tsnet.error_new":
+                        {
+                            Arity(2, 1);
+                            if (Result() is not { Kind: Kind.Error, Layout: { } layout })
+                                throw Unsupported("Expected an Error type with own fields");
+                            Expect(op.Operands[0], new(Kind.String));
+                            Expect(op.Operands[1], new(Kind.Boolean));
+                            Load(op.Operands[0]); Load(op.Operands[1]);
+                            Ins(0x73, clrRecords.Record(layout, BaseErrorType()).Constructor);
+                            break;
+                        }
+                        case "tsnet.error_base":
+                            Arity(1, 1);
+                            if (f.Values[op.Operands[0]].Type is not { Kind: Kind.Error, Layout: not null } ||
+                                Result() != new Storage(Kind.Error))
+                                throw Unsupported("Expected a conversion from an Error with own fields to the base Error type");
+                            Load(op.Operands[0]);
+                            break;
                         case "tsnet.clr_record_read": case "tsnet.clr_record_write":
                         {
                             bool write = op.Name == "tsnet.clr_record_write";
                             Arity(write ? 2 : 1, write ? 0 : 1);
-                            var field = clrRecords.Record(f.Values[op.Operands[0]].Type.Layout!)
+                            var receiver = f.Values[op.Operands[0]].Type;
+                            if (receiver.Kind is not (Kind.ClrRecord or Kind.Error) || receiver.Layout == null)
+                                throw Unsupported("Expected a receiver with a CLR field layout");
+                            var field = clrRecords.Record(receiver.Layout, receiver.Kind == Kind.Error ? BaseErrorType() : 0)
                                 .Fields[Text(Take("field").Hex)];
                             Expect(write ? op.Operands[1] : op.Results[0].Id, field.Storage);
                             Load(op.Operands[0]);

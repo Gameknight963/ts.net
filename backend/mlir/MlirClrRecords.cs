@@ -24,23 +24,33 @@ internal static partial class MlirAssemblyEmitter
         internal sealed record RecordType(int Type, int Constructor, Dictionary<string, (int Token, Storage Storage)> Fields);
         internal sealed record ListType(int Type, int Constructor, int SizedConstructor, int Add, int Read, int Write, int Count);
 
-        readonly Dictionary<RecordLayout, RecordType> records = [];
+        readonly Dictionary<(RecordLayout Layout, int BaseError), RecordType> records = [];
         readonly Dictionary<int, ListType> lists = [];
         readonly Dictionary<int, int> listGetRanges = [];
-        int objectConstructor, genericList, openListType;
+        int objectConstructor, errorConstructor, genericList, openListType;
 
-        internal RecordType Record(RecordLayout layout)
+        internal RecordType Record(RecordLayout layout, int baseError = 0)
         {
-            if (records.TryGetValue(layout, out var existing)) return existing;
+            if (records.TryGetValue((layout, baseError), out var existing)) return existing;
             // Self fields need the owner's type token, while ordinary nested
             // field types are defined before the owner as usual.
             var fieldTypes = layout.Fields.Select(field => field.Storage.Kind == Kind.ClrRecordSelf ? 0 : fieldType(field.Storage)).ToArray();
-            int type = plan.DefineType("__record" + records.Count, objectType, flags: 0x100);
-            int constructor = plan.Method(5, type, ".ctor", -1, [], flags: 0x1886);
-            if (objectConstructor == 0)
-                objectConstructor = plan.Method(6, objectType, ".ctor", -1, [], flags: 1);
+            int type = plan.DefineType("__record" + records.Count, baseError == 0 ? objectType : baseError, flags: 0x100);
+            int[] parameters = baseError == 0 ? [] : [-4, -2];
+            int constructor = plan.Method(5, type, ".ctor", -1, parameters, flags: 0x1886);
             plan.Instruction(constructor, 0xfe09, 0);
-            plan.Instruction(constructor, 0x28, objectConstructor);
+            if (baseError == 0)
+            {
+                if (objectConstructor == 0) objectConstructor = plan.Method(6, objectType, ".ctor", -1, [], flags: 1);
+                plan.Instruction(constructor, 0x28, objectConstructor);
+            }
+            else
+            {
+                if (errorConstructor == 0) errorConstructor = plan.Method(6, baseError, ".ctor", -1, parameters, flags: 1);
+                plan.Instruction(constructor, 0xfe09, 1);
+                plan.Instruction(constructor, 0xfe09, 2);
+                plan.Instruction(constructor, 0x28, errorConstructor);
+            }
             plan.Instruction(constructor, 0x2a);
             var fields = new Dictionary<string, (int Token, Storage Storage)>(StringComparer.Ordinal);
             for (int i = 0; i < layout.Fields.Length; i++)
@@ -52,7 +62,7 @@ internal static partial class MlirAssemblyEmitter
                 fields.Add(name, (token, storage));
             }
             var record = new RecordType(type, constructor, fields);
-            records.Add(layout, record);
+            records.Add((layout, baseError), record);
             return record;
         }
 

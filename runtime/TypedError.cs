@@ -1,8 +1,12 @@
 using System;
 
-public sealed class TypedError(string message) : Exception(message)
+public class TypedError : Exception
 {
-    public static TypedError Create(string message, bool present) => new(present ? message : "");
+    protected TypedError(string message, bool present) : base(present ? message : "")
+    {
+    }
+
+    public static TypedError Create(string message, bool present) => new(message, present);
 
     public static string ReadMessage(TypedError error) => error.Message;
 

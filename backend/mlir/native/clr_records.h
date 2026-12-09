@@ -16,6 +16,34 @@ struct RecordStorage final : mlir::TypeStorage {
     KeyTy fields;
 };
 
+class ErrorType : public mlir::Type::TypeBase<ErrorType, mlir::Type, RecordStorage,
+    mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ErrorType)
+    static constexpr llvm::StringLiteral name = "tsnet.error";
+    mlir::DictionaryAttr getFields() const { return getImpl()->fields; }
+    bool hasOwnFields() const { return !getFields().empty(); }
+};
+
+class ErrorNewOp : public mlir::Op<ErrorNewOp, mlir::OpTrait::NOperands<2>::Impl, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ErrorNewOp)
+    static llvm::StringRef getOperationName() { return "tsnet.error_new"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
+
+class ErrorBaseOp : public mlir::Op<ErrorBaseOp, mlir::OpTrait::OneOperand, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ErrorBaseOp)
+    static llvm::StringRef getOperationName() { return "tsnet.error_base"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
+
 class ClrRecordType : public mlir::Type::TypeBase<ClrRecordType, mlir::Type, RecordStorage,
     mlir::MemRefElementTypeInterface::Trait> {
 public:

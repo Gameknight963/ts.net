@@ -455,8 +455,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
     string StorageType(Node node)
     {
-        if (node.kind == NodeKind.Function ? captures.ErrorResults.Contains(node.symbol) : captures.ErrorBindings.Contains(node.symbol))
-            return ErrorStorage;
+        if (node.kind == NodeKind.Function && captures.ErrorResults.Contains(node.symbol)) return ErrorStorage;
+        if (captures.ErrorBindings.Contains(node.symbol)) return ErrorLayoutType(captures.ErrorBindingOrigins.GetValueOrDefault(node.symbol));
         if (captures.TextDecoderBindings.Contains(node.symbol)) return TextDecoderStorage;
         if (captures.RegExpMatchBindings.Contains(node.symbol)) return MlirCapturePlan.RegExpMatchStorage;
         if (captures.StringOrRegExpParameters.Contains(node.symbol)) return MlirCapturePlan.StringOrRegExpStorage;
@@ -1662,8 +1662,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value StrictEqual(Value left, Value right, Node node)
         {
-            if (left.Type == ErrorStorage && right.Type == ErrorStorage)
-                return Call("__tsnet_error_equal", "i1", left, right);
+            if (IsErrorStorage(left.Type) && IsErrorStorage(right.Type))
+                return Call("__tsnet_error_equal", "i1", AsBaseError(left, node), AsBaseError(right, node));
             if (left.Type == "f64" && right.Type == "f64")
                 return PresenceEqual(Instruction($"arith.cmpf oeq, {left.Name}, {right.Name} : f64", "i1"), left, right);
             if (left.Type == "i1" && right.Type == "i1")
@@ -1684,6 +1684,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         () => Call("__tsnet_box_number", "!tsnet.value", Constant(double.NaN)), addition.Source);
             }
             if (value.Type == type) return value;
+            if (type == ErrorStorage && IsErrorStorage(value.Type)) return AsBaseError(value, node);
             if (MlirCapturePlan.ViewStorageForArray(value.Type) is {} view && view == type) return AsArrayView(value, type, node);
             if (Paired(type) && value.Missing)
             {
@@ -1767,6 +1768,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (MlirCapturePlan.ViewStorageForArray(second.Type) is {} secondView && secondView == first.Type) return first.Type;
             if (Paired(first.Type) && second.Missing) return first.Type;
             if (Paired(second.Type) && first.Missing) return second.Type;
+            if (first.Type != second.Type && IsErrorStorage(first.Type) && IsErrorStorage(second.Type)) return ErrorStorage;
             return first.Type == second.Type && first.Type != "void" ? first.Type : "!tsnet.value";
         }
         Value Merge(Value condition, Func<Value> whenTrue, Func<Value> whenFalse, Node node)
@@ -2818,7 +2820,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var constructor = Call("__tsnet_super_constructor", "!tsnet.value", receiver);
                     return Call("__tsnet_super_call", "!tsnet.value", receiver, constructor, ArgumentArray(n.children));
                 }
-                case NodeKind.Assert: return owner.captures.PlainClasses.RecordAssertions.Contains(id) ||
+                case NodeKind.Assert: return owner.captures.ErrorValues.Contains(id) || owner.captures.PlainClasses.RecordAssertions.Contains(id) ||
                     owner.captures.OwnedArrayAssertions.Contains(id) ||
                     owner.captures.RegExpMatchAssertions.Contains(id) ? Expression(n.left) : Assertion(n);
                 case NodeKind.BuiltinNamespace: return Builtin(n);
@@ -2846,7 +2848,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.NumberIsSafeInteger:
                     return RuntimeMethodCall(BuiltinReference(n), n.children, n);
                 case NodeKind.Construct when owner.NoDynamic && MlirCapturePlan.IsPlainErrorConstruction(n, C):
-                    return ConstructTypedError(n);
+                    return ConstructTypedError(id, n);
                 case NodeKind.Construct:
                 {
                     if (N(n.left) is { kind: NodeKind.Name } constructor &&
@@ -2990,6 +2992,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.RecordListWrites.TryGetValue(id, out int? offset))
                         return WriteClrList(n, offset);
                     if (owner.captures.RegExpWrites.Contains(id)) return WriteTypedRegExp(n);
+                    if (owner.captures.ErrorFieldWrites.TryGetValue(id, out var errorWrite)) return AssignClrField(n, errorWrite);
                     if (owner.captures.PlainClasses.Writes.TryGetValue(id, out var writtenField))
                         return AssignClrField(n, writtenField);
                     var target = N(n.left);
@@ -3254,8 +3257,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         ? forwarded : EmitDirectCall(n, callee);
                 }
                 case NodeKind.Property:
+                    if (owner.captures.ErrorFieldReads.TryGetValue(id, out var errorField)) return ReadClrField(Expression(n.left), errorField);
                     if (owner.captures.ErrorValues.Contains(n.left) && owner.Text(n.name) == "message" && n.fourth == 0)
-                        return Call("__tsnet_error_message", "!tsnet.string", Expect(Expression(n.left), ErrorStorage, n));
+                        return Call("__tsnet_error_message", "!tsnet.string", AsBaseError(Expression(n.left), n));
                     if (owner.captures.RegExpMatchReads.TryGetValue(id, out var matchMember)) return ReadTypedRegExpMatch(n, matchMember);
                     if (n.fourth == 0 && owner.Text(n.name) == "length" &&
                         owner.captures.RegExpMatchReads.TryGetValue(n.left, out var matchCapture) &&
@@ -3484,7 +3488,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Throw:
                 {
                     var thrown = Expression(n.left);
-                    if (thrown.Type != ErrorStorage) thrown = Convert(thrown, "!tsnet.value", n);
+                    if (!IsErrorStorage(thrown.Type)) thrown = Convert(thrown, "!tsnet.value", n);
                     Operation($"\"tsnet.throw\"({thrown.Name}) : ({thrown.Type}) -> ()"); terminated = true; break;
                 }
                 case NodeKind.Try:

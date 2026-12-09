@@ -19,7 +19,7 @@ struct Inliner : mlir::DialectInlinerInterface {
         return mlir::isa<MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp,
             NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
             BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp, ProvenNumberOp,
-            ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
+            ErrorNewOp, ErrorBaseOp, ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
             ClrListAppendOp, ClrListReadOp, ClrListWriteOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp,
             ClrDelegateOp, ClrDelegateCallOp, ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp,
             StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>(op);
@@ -38,6 +38,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addTypes<Uint16ArrayType, Int32ArrayType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType>();
     addOperations<StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
     addOperations<TryCatchOp, LeaveProtectedOp>();
+    addOperations<ErrorNewOp, ErrorBaseOp>();
     addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
         ClrListAppendOp, ClrListReadOp, ClrListWriteOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp>();
     addOperations<ClrDelegateOp, ClrDelegateCallOp, ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp>();
@@ -255,7 +256,21 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     if (tag == "byte_view") return ByteViewType::get(getContext());
     if (tag == "uint16_view") return Uint16ViewType::get(getContext());
     if (tag == "text_decoder") return TextDecoderType::get(getContext());
-    if (tag == "error") return ErrorType::get(getContext());
+    if (tag == "error") {
+        if (mlir::failed(parser.parseOptionalLess()))
+            return ErrorType::get(getContext(), mlir::DictionaryAttr::get(getContext()));
+        mlir::DictionaryAttr fields;
+        if (mlir::failed(parser.parseAttribute(fields)) || mlir::failed(parser.parseGreater())) return {};
+        if (!llvm::all_of(fields, [](mlir::NamedAttribute field) {
+            auto type = mlir::dyn_cast<mlir::TypeAttr>(field.getValue());
+            return !field.getName().strref().empty() && !field.getName().strref().contains('\0') && type &&
+                mlir::isa<NumberType, OptionalBooleanType, OptionalStringType>(type.getValue());
+        })) {
+            parser.emitError(parser.getNameLoc(), "Error layout requires named optional scalar fields");
+            return {};
+        }
+        return ErrorType::get(getContext(), fields);
+    }
     if (tag == "uint32_array") return Uint32ArrayType::get(getContext());
     if (tag == "uint16_array") return Uint16ArrayType::get(getContext());
     if (tag == "int32_array") return Int32ArrayType::get(getContext());
@@ -323,7 +338,11 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
     if (mlir::isa<ByteViewType>(type)) { printer << "byte_view"; return; }
     if (mlir::isa<Uint16ViewType>(type)) { printer << "uint16_view"; return; }
     if (mlir::isa<TextDecoderType>(type)) { printer << "text_decoder"; return; }
-    if (mlir::isa<ErrorType>(type)) { printer << "error"; return; }
+    if (auto error = mlir::dyn_cast<ErrorType>(type)) {
+        printer << "error";
+        if (error.hasOwnFields()) printer << '<' << error.getFields() << '>';
+        return;
+    }
     if (mlir::isa<Uint32ArrayType>(type)) { printer << "uint32_array"; return; }
     if (mlir::isa<Uint16ArrayType>(type)) { printer << "uint16_array"; return; }
     if (mlir::isa<Int32ArrayType>(type)) { printer << "int32_array"; return; }
@@ -372,14 +391,33 @@ mlir::Type clrListElement(mlir::Type type) {
     return {};
 }
 mlir::Type clrFieldType(mlir::Operation *operation) {
-    auto record = mlir::dyn_cast<ClrRecordType>(operation->getOperand(0).getType());
+    auto receiver = operation->getOperand(0).getType();
+    auto record = mlir::dyn_cast<ClrRecordType>(receiver);
+    auto error = mlir::dyn_cast<ErrorType>(receiver);
     auto name = operation->getAttrOfType<mlir::StringAttr>("field");
-    if (!record || !name || operation->getAttrs().size() != 1) return {};
-    if (auto marker = record.getFields().getAs<mlir::StringAttr>(name.getValue()); marker && marker.getValue() == "self")
+    if ((!record && !error) || !name || operation->getAttrs().size() != 1) return {};
+    auto fields = record ? record.getFields() : error.getFields();
+    if (auto marker = fields.getAs<mlir::StringAttr>(name.getValue()); marker && marker.getValue() == "self")
         return record;
-    auto field = record.getFields().getAs<mlir::TypeAttr>(name.getValue());
+    auto field = fields.getAs<mlir::TypeAttr>(name.getValue());
     return field ? field.getValue() : mlir::Type{};
 }
+}
+mlir::LogicalResult ErrorNewOp::verify() {
+    auto *op = getOperation();
+    auto type = mlir::dyn_cast<ErrorType>(op->getResult(0).getType());
+    if (!type || !type.hasOwnFields() || !op->getAttrs().empty() ||
+        !mlir::isa<StringType>(op->getOperand(0).getType()) || !op->getOperand(1).getType().isSignlessInteger(1))
+        return emitOpError("requires a string, presence flag, and Error result with own fields");
+    return mlir::success();
+}
+mlir::LogicalResult ErrorBaseOp::verify() {
+    auto *op = getOperation();
+    auto from = mlir::dyn_cast<ErrorType>(op->getOperand(0).getType());
+    auto to = mlir::dyn_cast<ErrorType>(op->getResult(0).getType());
+    if (!from || !from.hasOwnFields() || !to || to.hasOwnFields() || !op->getAttrs().empty())
+        return emitOpError("requires converting an Error with own fields to the base Error type");
+    return mlir::success();
 }
 mlir::LogicalResult ClrDelegateOp::verify() {
     auto *op = getOperation();
