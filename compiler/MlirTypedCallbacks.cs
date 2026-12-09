@@ -42,6 +42,7 @@ internal sealed partial class MlirPlainClasses
         Func<Node, bool> canOmit = null, Func<Node, bool> supportsDefault = null)
     {
         foreach (var sites in captures.ModuleArrows.Values) yield return sites;
+        foreach (var sites in captures.ImmediateArrows.Values) yield return sites;
         foreach (var (symbol, function) in captures.RootFunctions)
         {
             if (function.right != 0 || function.fourth != 0 || function.internal_continuation ||

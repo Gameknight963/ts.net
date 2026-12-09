@@ -82,6 +82,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (node.kind == NodeKind.FunctionValue && !captures.PlainClasses.Methods.Contains(node.symbol) &&
                 !captures.ModuleArrowBindings.ContainsKey(node.symbol) &&
                 !captures.LocalArrowFunctions.ContainsKey(node.symbol) &&
+                !captures.ImmediateArrows.ContainsKey(node.symbol) &&
                 !captures.PlainClasses.ErasedFunctions.Contains(node.symbol) && !captures.NumericCollectionVisitorFunctions.Contains(node.symbol) && !captures.TypedClosures.ContainsKey(node.symbol) &&
                 !captures.TypedCallbackTargets.Contains(node.symbol) && !captures.StoredClosureResults.ContainsKey(node.symbol) &&
                 !captures.NumberPromiseHandlers.Contains(node.symbol) && !captures.NumberPromiseExecutors.ContainsKey(node.symbol)) adapters.Add(node.symbol);
@@ -2976,6 +2977,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.LocalArrowCalls.TryGetValue(id, out var localArrow))
                         return EmitDirectCall(n, localArrow.Sites.Function);
                     var calleeExpression = N(n.left);
+                    if (calleeExpression.kind == NodeKind.FunctionValue &&
+                        owner.captures.ImmediateArrows.TryGetValue(calleeExpression.symbol, out var immediate))
+                        return EmitDirectCall(n, immediate.Function);
                     if (calleeExpression.kind == NodeKind.Name &&
                         owner.captures.ModuleArrows.TryGetValue(calleeExpression.symbol, out var arrow))
                     {

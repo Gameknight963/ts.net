@@ -61,7 +61,7 @@ internal sealed partial class MlirPlainClasses
                     N(node.left).kind is not (NodeKind.Object or NodeKind.Name or NodeKind.Call or NodeKind.Conditional or NodeKind.Index)) continue;
             bindings.Add(node.symbol, new(source));
         }
-        if (bindings.Count == 0 && captures.RootFunctions.Count == 0 && captures.ModuleArrows.Count == 0 &&
+        if (bindings.Count == 0 && captures.RootFunctions.Count == 0 && captures.ModuleArrows.Count == 0 && captures.ImmediateArrows.Count == 0 &&
             literalLists.Count == 0) return;
 
         var ids = Enumerable.Range(1, c.node_store.count());

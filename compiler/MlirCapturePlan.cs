@@ -252,7 +252,7 @@ internal sealed partial class MlirCapturePlan
         }
         if (typedModuleStorage)
         {
-            result.PlanModuleArrows(c);
+            result.PlanDirectArrows(c);
             result.PlanTypedArrays(c);
             result.FindLocalArrows(c);
             result.PlanOwnedIntegerArrays(c);
