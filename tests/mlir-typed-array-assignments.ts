@@ -134,3 +134,15 @@ function guardedOr(dictionary?: Uint8Array): boolean {
 }
 console.log(dictionaryLength(), dictionaryLength(emptyOutput), inverseLength(), inverseLength(sourceOutput));
 console.log(guardedAnd(), guardedAnd(emptyOutput), guardedOr(), guardedOr(sourceOutput), sizeChecks);
+
+function assignInSequence(first: boolean): number {
+    const a = new Uint8Array([2, 3]);
+    const b = new Uint8Array([4, 5]);
+    let left: Uint8Array, right: Uint8Array;
+    if (first) left = a, console.log(left[0]), right = b;
+    else left = b, console.log(left[0]), right = a;
+    const selected = (left[1] = 9, right);
+    selected[0] = 7;
+    return 100 * left[0] + right[1] + a[0] + b[0];
+}
+console.log(assignInSequence(true), assignInSequence(false));

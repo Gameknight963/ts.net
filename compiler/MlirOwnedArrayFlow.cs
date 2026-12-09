@@ -8,7 +8,7 @@ internal sealed partial class MlirCapturePlan
         node is { kind: NodeKind.Assign, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
         is_text(get_token(node.token, c).text, "=", c);
 
-    bool OwnedArrayReadsAreAssigned(int declaration, bool initializer, HashSet<int> reads, HashSet<int> writes, Compiler c,
+    bool OwnedArrayReadsAreAssigned(int declaration, bool initializer, HashSet<int> reads, HashSet<int> writes, Compiler c, int[] incoming,
         int parameterBody = 0, Func<int, bool?> presenceOnTrue = null)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
@@ -60,14 +60,25 @@ internal sealed partial class MlirCapturePlan
                     (no || MlirPlainClasses.AlwaysReturnsOrThrows(node.third, c));
                 return true;
             }
-            if (node.kind == NodeKind.Expression && writes.Contains(node.left))
+            if (node.kind == NodeKind.Expression) return WalkExpression(node.left, ref assigned);
+            // Loops and protected regions may execute selectively. A write
+            // inside them does not prove a later read.
+            return ReadsAreAssigned(id, assigned);
+        }
+
+        bool WalkExpression(int id, ref bool assigned)
+        {
+            if (writes.Contains(id))
             {
-                if (!declared || !ReadsAreAssigned(N(node.left).right, assigned)) return false;
+                if (!declared || !ReadsAreAssigned(N(id).right, assigned)) return false;
                 assigned = true;
                 return true;
             }
-            // Loops, protected regions and compound expressions may execute
-            // selectively. A write inside them does not prove a later read.
+            if (incoming[id] == 1 && PlainSequence(N(id)))
+            {
+                var sequence = N(id);
+                return WalkExpression(sequence.left, ref assigned) && WalkExpression(sequence.right, ref assigned);
+            }
             return ReadsAreAssigned(id, assigned);
         }
 
@@ -113,6 +124,9 @@ internal sealed partial class MlirCapturePlan
             return true;
         }
     }
+
+    static bool PlainSequence(Node node) => node is
+        { kind: NodeKind.Sequence, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 };
 }
 
 internal sealed partial class MlirPlainClasses

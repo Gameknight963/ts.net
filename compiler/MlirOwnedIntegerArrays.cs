@@ -204,6 +204,10 @@ internal sealed partial class MlirCapturePlan
             {
                 if (!recordFields.TryAdd(parent, storage)) return;
             }
+            else if (incoming[parent] == 1 && PlainSequence(use) && (use.left == id || use.right == id))
+            {
+                if (use.right == id && !Queue(parent, storage)) return;
+            }
             else if (use.kind == NodeKind.Return && use.left == id)
             {
                 if (!BindReturn(parent, storage)) return;
@@ -396,7 +400,7 @@ internal sealed partial class MlirCapturePlan
                 }
             }
 
-            return OwnedArrayReadsAreAssigned(0, presentOnEntry, reads, writes, c, parameterBody: body,
+            return OwnedArrayReadsAreAssigned(0, presentOnEntry, reads, writes, c, incoming, parameterBody: body,
                 presenceOnTrue: condition => PresenceOnTrue(condition, condition));
 
             bool? PresenceOnTrue(int id, int test, bool allowSnapshot = true)
@@ -496,7 +500,7 @@ internal sealed partial class MlirCapturePlan
                     if (!borrow || FunctionOwner(reference) == owner) reads.Add(reference);
                 }
             }
-            return OwnedArrayReadsAreAssigned(id, !uninitialized.Contains(symbol), reads, writes, c,
+            return OwnedArrayReadsAreAssigned(id, !uninitialized.Contains(symbol), reads, writes, c, incoming,
                 parameterBody: binding.IsParameter ? N(owner).left : 0);
         }
 
