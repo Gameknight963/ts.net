@@ -12,9 +12,9 @@ internal sealed partial class MlirFrontend
                 N(target.left) is not { kind: NodeKind.BuiltinNamespace } receiver || owner.Op(receiver) != "Math")
                 return false;
             string name = owner.Text(target.name);
-            if (name == "ceil" && call.children != 0 && N(call.children).next == 0)
+            if (name is "ceil" or "log" && call.children != 0 && N(call.children).next == 0)
             {
-                result = Call("__tsnet_math_ceil", "f64", Argument(call.children));
+                result = Call("__tsnet_math_" + name, "f64", Argument(call.children));
                 return true;
             }
             if (name is not ("min" or "max")) return false;

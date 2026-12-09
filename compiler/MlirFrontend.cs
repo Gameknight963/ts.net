@@ -412,6 +412,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_math_min(f64, f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_math_max(f64, f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_math_ceil(f64) -> f64");
+        module.AppendLine("  func.func private @__tsnet_math_log(f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_number_text(%value: f64) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_boolean_text(%value: i1) -> !tsnet.string");
         foreach (var f in functions.Values)
@@ -831,6 +832,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_math_min"] = new("System.Runtime", "System", "Math", "Min"),
             ["__tsnet_math_max"] = new("System.Runtime", "System", "Math", "Max"),
             ["__tsnet_math_ceil"] = new("System.Runtime", "System", "Math", "Ceiling"),
+            ["__tsnet_math_log"] = new("System.Runtime", "System", "Math", "Log"),
             ["__tsnet_number_text"] = new("Tsnet.Runtime", "", "Js", "MlirNumberText"),
             ["__tsnet_boolean_text"] = new("Tsnet.Runtime", "", "Js", "MlirBooleanText")
         };

@@ -158,7 +158,7 @@ internal static partial class MlirAssemblyEmitter
             return Signature(Kind.String, Kind.String, Kind.String);
         if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "Math", Method: "Min" or "Max" })
             return Signature(Kind.Double, Kind.Double, Kind.Double);
-        if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "Math", Method: "Ceiling" })
+        if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "Math", Method: "Ceiling" or "Log" })
             return Signature(Kind.Double, Kind.Double);
         if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "String", Method: "Join" })
             return function.Output == new Storage(Kind.String) &&
