@@ -88,3 +88,41 @@ function shadow(): void {
     console.log(value);
 }
 shadow();
+
+function token(word: string): number {
+    let score = 10;
+    switch (word) {
+        case "sun": score = 1;
+        case "sun": score += 2; break;
+        default: score = 9; break;
+        case "sin": return 4;
+        case "son": return 5;
+        case "": return 6;
+        case "\uD800x": return 7;
+        case "\uD801x": return 8;
+        case "\u{1F600}": return 10;
+        case "long": return 11;
+    }
+    return score;
+}
+
+console.log(token("sun"), token("sin"), token("son"), token("sut"), token("foo"), token(""));
+console.log(token("\uD800x"), token("\uD800z"), token("\uD801x"), token("\u{1F600}"), token("\u{1F601}"), token("long"));
+
+function effectfulStringCase(): string {
+    console.log("checked string case");
+    return "sun";
+}
+
+function mixedStringCases(word: string): number {
+    switch (word) {
+        case "east": return 1;
+        case effectfulStringCase(): return 2;
+        case "sun": return 3;
+        case "sin": return 4;
+        case "son": return 5;
+        case "west": return 6;
+        default: return 7;
+    }
+}
+console.log(mixedStringCases("sun"), mixedStringCases("west"), mixedStringCases("east"));

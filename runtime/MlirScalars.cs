@@ -48,4 +48,7 @@ public static partial class Js
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int MlirStringDispatchLength(string value) => value?.Length ?? -1;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MlirStringDispatchCharacter(string value, int index) => value[index];
 }

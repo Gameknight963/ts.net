@@ -322,6 +322,7 @@ internal static partial class MlirAssemblyEmitter
             "MlirReadStringIndex" => Signature(Kind.OptionalString, Kind.OptionalString, Kind.Number),
             "MlirReplaceText" => Signature(Kind.String, Kind.String, Kind.String, Kind.String),
             "MlirStringDispatchLength" => Signature(Kind.Int32, Kind.String),
+            "MlirStringDispatchCharacter" => Signature(Kind.Int32, Kind.String, Kind.Int32),
             "CheckInitialized" => Signature(Kind.Void, Kind.Boolean),
             "MlirNumberText" => Signature(Kind.String, Kind.Double),
             "MlirConsoleNumberText" => Signature(Kind.String, Kind.Double),

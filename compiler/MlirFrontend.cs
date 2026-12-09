@@ -186,6 +186,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_box_optional_string(%value: !tsnet.optional_string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_require_string(%payload: !tsnet.string, %defined: i1) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_string_dispatch_length(!tsnet.string) -> i32");
+        module.AppendLine("  func.func private @__tsnet_string_dispatch_character(!tsnet.string, i32) -> i32");
         module.AppendLine("  func.func private @__tsnet_array() -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_numeric_array_literal() -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_append_literal_number(!tsnet.value, f64)");
@@ -612,6 +613,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_box_optional_string"] = new("Tsnet.Runtime", "", "Js", "MlirBoxNullableString"),
             ["__tsnet_require_string"] = new("Tsnet.Runtime", "", "Js", "MlirRequireString"),
             ["__tsnet_string_dispatch_length"] = new("Tsnet.Runtime", "", "Js", "MlirStringDispatchLength"),
+            ["__tsnet_string_dispatch_character"] = new("Tsnet.Runtime", "", "Js", "MlirStringDispatchCharacter"),
             ["__tsnet_array"] = new("Tsnet.Runtime", "", "Js", "MlirArray"),
             ["__tsnet_numeric_array_literal"] = new("Tsnet.Runtime", "", "Js", "MlirNumericArrayLiteral"),
             ["__tsnet_require_field_receiver"] = new("Tsnet.Runtime", "", "Js", "RequireFieldReceiver"),

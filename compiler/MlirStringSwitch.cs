@@ -12,15 +12,16 @@ internal sealed partial class MlirFrontend
             if (discriminant.Type != "!tsnet.string" || discriminant.Addition != null || cases.Count < 6 ||
                 cases.Any(index => N(clauses[index].left).kind != NodeKind.String)) return false;
 
-            int Length(int index)
+            string CaseText(int index)
             {
                 int text = get_token(N(clauses[index].left).token, C).text;
                 byte[] bytes = new byte[text_size(text, C)];
                 for (int i = 0; i < bytes.Length; ++i) bytes[i] = text_byte(text, i, C);
-                return global::AssemblyPlan.DecodeText(bytes).Length;
+                return global::AssemblyPlan.DecodeText(bytes);
             }
 
-            var groups = cases.GroupBy(Length).OrderByDescending(group => group.Count()).ToArray();
+            var texts = cases.ToDictionary(index => index, CaseText);
+            var groups = cases.GroupBy(index => texts[index].Length).OrderByDescending(group => group.Count()).ToArray();
             if (groups.Length < 2 || groups[0].Count() >= cases.Count - 1) return false;
 
             var length = Call("__tsnet_string_dispatch_length", "i32", discriminant);
@@ -38,7 +39,38 @@ internal sealed partial class MlirFrontend
             for (int i = 0; i < groups.Length; i++)
             {
                 Mark(groupLabels[i]);
-                EmitSwitchComparisons(discriminant, clauses, labels, groups[i], unmatched);
+                var group = groups[i];
+                int position = -1;
+                IGrouping<char, int>[] split = null;
+                int largest = group.Count() / 2 + 1;
+                if (group.Count() >= 3)
+                    for (int offset = 0; offset < group.Key; offset++)
+                    {
+                        var buckets = group.GroupBy(index => texts[index][offset]).ToArray();
+                        if (buckets.Length < 3) continue;
+                        int size = buckets.Max(bucket => bucket.Count());
+                        if (size >= largest) continue;
+                        (position, split, largest) = (offset, buckets, size);
+                        if (largest == 1) break;
+                    }
+                if (split == null)
+                {
+                    EmitSwitchComparisons(discriminant, clauses, labels, group, unmatched);
+                    continue;
+                }
+
+                var character = Call("__tsnet_string_dispatch_character", "i32", discriminant, Integer(position));
+                foreach (var bucket in split)
+                {
+                    var key = Integer(bucket.Key);
+                    var equal = Instruction($"arith.cmpi eq, {character.Name}, {key.Name} : i32", "i1");
+                    string match = Label(), next = Label();
+                    Line($"cf.cond_br {equal.Name}, ^{match}, ^{next}");
+                    Mark(match);
+                    EmitSwitchComparisons(discriminant, clauses, labels, bucket, unmatched);
+                    Mark(next);
+                }
+                Jump(unmatched);
             }
             return true;
         }
