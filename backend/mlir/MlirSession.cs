@@ -14,7 +14,7 @@ public sealed class MlirSession : IDisposable
     // including the canonicalizer run internally by the inliner.
     // Byte-read guards use the original unpack/pack structure to prove key and presence.
     const string InlinePass = "inline{default-pipeline=\"canonicalize{top-down=false}\"}";
-    const string AfterInlining = ",sroa,mem2reg,sccp,canonicalize{top-down=false},cse,tsnet-guard-loop-reads,tsnet-guard-loop-stores,tsnet-forward-byte-copies,tsnet-byte-prefixes,tsnet-guard-byte-reads,tsnet-regexp-match-views,tsnet-integer-results,tsnet-const-capture-arguments,tsnet-increment-number-indices,tsnet-scalar-spreads,tsnet-scalar-records,tsnet-remove-scalar-repacks,tsnet-move-number-indices,canonicalize{top-down=false},cse,tsnet-prove-byte-indices,tsnet-narrow-integer-carries,canonicalize{top-down=false},symbol-dce";
+    const string AfterInlining = ",sroa,mem2reg,sccp,canonicalize{top-down=false},cse,tsnet-guard-loop-reads,tsnet-guard-loop-stores,tsnet-forward-byte-copies,tsnet-byte-prefixes,tsnet-guard-byte-reads,tsnet-regexp-match-views,tsnet-integer-results,tsnet-const-capture-arguments,tsnet-increment-number-indices,tsnet-scalar-spreads,tsnet-scalar-records,tsnet-remove-scalar-repacks,tsnet-move-number-indices,canonicalize{top-down=false},cse,tsnet-prove-byte-indices,tsnet-narrow-integer-carries,tsnet-string-scans,canonicalize{top-down=false},symbol-dce";
     const string TypedCleanup = ",tsnet-drop-unused-string-proofs)";
     public const string DefaultPipeline = "builtin.module(" + InlinePass + AfterInlining + ")";
     public const string TypedDefaultPipeline = "builtin.module(tsnet-inline-typed" + AfterInlining + TypedCleanup;
@@ -88,7 +88,20 @@ public sealed class MlirSession : IDisposable
         byte[] Emit(MlirModuleSnapshot module) =>
             MlirAssemblyEmitter.Emit(module, assemblyName, bindings, entryFunction, useRuntimeEntry, noDynamic);
 
-        var module = OptimizeSnapshot(source, pipeline, allowUnregisteredDialects);
+        bool RuntimeBinding(string symbol, string method) =>
+            bindings != null && bindings.TryGetValue(symbol, out var binding) &&
+            binding == new MlirExternalBinding("Tsnet.Runtime", "", "Js", method);
+        // A caller of the managed bridge can bind the same external symbol to
+        // different code. The built-in pipelines may only combine these calls
+        // when the assembly will use the corresponding runtime methods.
+        bool stringScans = RuntimeBinding("__tsnet_require_string", "MlirRequireString") &&
+            RuntimeBinding("__tsnet_read_char_code", "MlirReadCharCode") &&
+            RuntimeBinding("__tsnet_scan_code_unit", "MlirScanCodeUnit");
+        MlirModuleSnapshot OptimizeForBindings(string passes) => OptimizeSnapshot(source,
+            stringScans ? passes : passes.Replace(",tsnet-string-scans,", ",", StringComparison.Ordinal),
+            allowUnregisteredDialects);
+
+        var module = OptimizeForBindings(pipeline);
         if (pipeline != TypedDefaultPipeline) return Emit(module);
         var marker = KeptCalls(module);
         if (marker == null) return Emit(module);
@@ -107,7 +120,7 @@ public sealed class MlirSession : IDisposable
                 {
                     string retryPipeline = "builtin.module(tsnet-inline-typed{inline-function=" + symbol + "}" +
                         AfterInlining + TypedCleanup;
-                    var retry = OptimizeSnapshot(source, retryPipeline, allowUnregisteredDialects);
+                    var retry = OptimizeForBindings(retryPipeline);
                     if (KeptCalls(retry) is { } retained)
                         retry = retry with { Attributes = retry.Attributes.Remove(retained) };
                     try
@@ -120,7 +133,7 @@ public sealed class MlirSession : IDisposable
                     }
                 }
             }
-            return Emit(OptimizeSnapshot(source, TypedFullInliningPipeline, allowUnregisteredDialects));
+            return Emit(OptimizeForBindings(TypedFullInliningPipeline));
         }
     }
 

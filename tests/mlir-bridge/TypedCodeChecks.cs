@@ -1,3 +1,4 @@
+using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Runtime.Loader;
 using Tsnet.Mlir;
@@ -43,6 +44,7 @@ static class TypedCodeChecks
         CheckFreshRecordArguments(session);
         CheckTypedInlining(session);
         CheckProjectedByteStores(session);
+        CheckStringScanBindings(session);
         Console.WriteLine("PASS typed emission and rejection of dynamic storage, runtime calls, and entry points");
 
         void Reject(string source, MlirExternalBinding? externalBinding = null, bool runtimeEntry = false)
@@ -58,6 +60,55 @@ static class TypedCodeChecks
                 return;
             }
             throw new InvalidOperationException("A dynamic assembly passed typed-only validation");
+        }
+    }
+
+    static void CheckStringScanBindings(MlirSession session)
+    {
+        const string source = """
+            module {
+              func.func private @__tsnet_require_string(!tsnet.string, i1) -> !tsnet.string
+              func.func private @__tsnet_read_char_code(!tsnet.string, !tsnet.number) -> f64
+              func.func private @__tsnet_scan_code_unit(!tsnet.string, f64, f64) -> f64
+              func.func @scan(%text: !tsnet.string, %start: f64) -> f64 {
+                %length = "tsnet.string_length"(%text) : (!tsnet.string) -> f64
+                %true = arith.constant true
+                %needle = arith.constant 97.0 : f64
+                %one = arith.constant 1.0 : f64
+                cf.br ^test(%start : f64)
+              ^test(%index: f64):
+                %valid = arith.cmpf olt, %index, %length : f64
+                cf.cond_br %valid, ^check, ^done
+              ^check:
+                %position = "tsnet.number_pack"(%index, %true) : (f64, i1) -> !tsnet.number
+                %code = func.call @__tsnet_read_char_code(%text, %position) : (!tsnet.string, !tsnet.number) -> f64
+                %match = arith.cmpf oeq, %code, %needle : f64
+                cf.cond_br %match, ^done, ^advance
+              ^advance:
+                %next = arith.addf %index, %one : f64
+                cf.br ^test(%next : f64)
+              ^done:
+                return %index : f64
+              }
+            }
+            """;
+        var bindings = new Dictionary<string, MlirExternalBinding>
+        {
+            ["__tsnet_require_string"] = new("Tsnet.Runtime", "", "Js", "MlirRequireString"),
+            ["__tsnet_read_char_code"] = new("Tsnet.Runtime", "", "Js", "MlirReadCharCode"),
+            ["__tsnet_scan_code_unit"] = new("Tsnet.Runtime", "", "Js", "MlirScanCodeUnit"),
+        };
+        if (!References("MlirScanCodeUnit") || References("MlirReadCharCode"))
+            throw new InvalidOperationException("An effect-free scan should call the span search helper");
+        bindings["__tsnet_read_char_code"] = new("CustomAssembly", "", "Custom", "CustomCharacterRead");
+        if (!References("CustomCharacterRead") || References("MlirScanCodeUnit"))
+            throw new InvalidOperationException("The scan must preserve a caller-provided character reader");
+
+        bool References(string name)
+        {
+            using var pe = new PEReader(new MemoryStream(session.CompileAssembly(source, "ScanBindings", bindings)));
+            var metadata = pe.GetMetadataReader();
+            return metadata.MemberReferences.Any(handle => metadata.GetString(metadata.GetMemberReference(handle).Name) == name);
         }
     }
 

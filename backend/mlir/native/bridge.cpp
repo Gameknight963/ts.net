@@ -39,6 +39,7 @@ void registerMoveNumberIndices();
 void registerScalarSpreads();
 void registerScalarRecords();
 void registerInlineTyped();
+void registerStringScans();
 
 struct tsnet_mlir_session {
     mlir::MLIRContext context{mlir::MLIRContext::Threading::DISABLED};
@@ -79,6 +80,7 @@ tsnet_mlir_session *tsnet_mlir_create(void) {
             registerScalarSpreads();
             registerScalarRecords();
             registerInlineTyped();
+            registerStringScans();
         });
         return new tsnet_mlir_session();
     } catch (...) { return nullptr; }

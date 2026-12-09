@@ -70,6 +70,24 @@ public static partial class Js
     }
     public static double MlirReadCharCode(string text, double? position) =>
         CharacterNumber(text, position.GetValueOrDefault(), CharacterKind.CharCodeAt).GetValueOrDefault();
+
+    public static double MlirScanCodeUnit(string text, double start, double needle)
+    {
+        int length = text.Length;
+        if (!(start < length)) return start;
+
+        if (start >= 0 && start == (int)start)
+        {
+            if (!(needle >= char.MinValue && needle <= char.MaxValue && needle == (int)needle)) return length;
+            int match = text.AsSpan((int)start).IndexOf((char)needle);
+            // Return the original value when the first code unit matches, preserving -0.
+            return match == 0 ? start : match < 0 ? length : start + match;
+        }
+
+        while (start < length && MlirReadCharCode(text, start) != needle) start += 1;
+        return start;
+    }
+
     public static double? MlirReadCodePoint(string text, double? position) =>
         CharacterNumber(text, position.GetValueOrDefault(), CharacterKind.CodePointAt);
     public static string MlirReadChar(string text, double? position) =>

@@ -317,6 +317,7 @@ internal static partial class MlirAssemblyEmitter
             "MlirStringIndexOf" or "MlirStringLastIndexOf" => Signature(Kind.Double, Kind.String, Kind.String, Kind.Number),
             "MlirStringIncludes" => Signature(Kind.Boolean, Kind.String, Kind.String, Kind.Number),
             "MlirReadCharCode" => Signature(Kind.Double, Kind.String, Kind.Number),
+            "MlirScanCodeUnit" => Signature(Kind.Double, Kind.String, Kind.Double, Kind.Double),
             "MlirReadChar" => Signature(Kind.String, Kind.String, Kind.Number),
             "MlirReadCodePoint" => Signature(Kind.Number, Kind.String, Kind.Number),
             "MlirReadStringIndex" => Signature(Kind.OptionalString, Kind.OptionalString, Kind.Number),

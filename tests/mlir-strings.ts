@@ -166,6 +166,39 @@ console.log("ab".charAt(NaN), "ab"[NaN], "ab".codePointAt(-0));
 console.log(astral.charCodeAt(-0.9999999999999999), astral.codePointAt(-0.9999999999999999));
 console.log(astral.charCodeAt(-1), astral.codePointAt(4294967297));
 console.log("".charAt(-0.5), "".charCodeAt(-0.5), "".codePointAt(NaN));
+
+function codeUnitPosition(text: string, start: number, needle: number): number {
+    let index = start;
+    const length = text.length;
+    while (index < length && text.charCodeAt(index) !== needle) index += 1;
+    return index;
+}
+
+console.log(codeUnitPosition("ab", 0, 98), 1 / codeUnitPosition("ab", -0, 97));
+console.log(codeUnitPosition("ab", -0.5, 97), codeUnitPosition("ab", -1.5, 98));
+console.log(codeUnitPosition(astral, 0, 0xDE00), codeUnitPosition("a\0", 0, 0));
+console.log(codeUnitPosition("ab", 0, NaN), codeUnitPosition("ab", 0, 65536));
+console.log(codeUnitPosition("ab", NaN, 98), codeUnitPosition("ab", Infinity, 98), codeUnitPosition("", -0.5, 97));
+
+function countSkipped(text: string, needle: number): number {
+    let count = 0;
+    let index = 0;
+    while (index < text.length && text.charCodeAt(index) !== needle) {
+        count += 2;
+        index += 1;
+    }
+    return count;
+}
+
+console.log(countSkipped("banana", 110));
+
+function scanAgainstIndex(text: string): number {
+    let index = 0;
+    while (index < text.length && text.charCodeAt(index) !== index) index += 1;
+    return index;
+}
+
+console.log(scanAgainstIndex("\u0001\u0001"));
 try {
     console.log(missingString[0][echo("computed key").length]);
 } catch {
