@@ -4,11 +4,13 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
+    internal const string SelfRecordField = "\"self\"";
     internal readonly Dictionary<int, Field[]> RecordResults = [];
     internal readonly Dictionary<int, Field[]> MissingRecords = [];
     internal readonly HashSet<int> RecordComparisons = [];
     internal readonly HashSet<int> OptionalRecordParameters = [];
     internal readonly HashSet<int> RecordArrayTruthReads = [];
+    internal readonly HashSet<int> RecursiveRecordReads = [];
 
     internal static int RecordReadName(Node node, Compiler c)
     {
@@ -101,6 +103,7 @@ internal sealed partial class MlirPlainClasses
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var incoming = RecordIncomingEdges(c);
         var consumed = new HashSet<int>();
+        var linkedReceivers = new HashSet<int>();
         var suppliedParameters = new HashSet<int>();
         var results = new Dictionary<int, RecordBinding>();
         var resultCalls = new Dictionary<int, RecordBinding>();
@@ -167,7 +170,21 @@ internal sealed partial class MlirPlainClasses
             if (Origin(id) is { } input) Connect(binding, input);
             else if (LiteralFields(id, c, leafStorage: LiteralFieldStorage) is { } fields &&
                 !RecordLiterals.ContainsKey(id))
+            {
+                var links = fields.Where(field => field.Storage == SelfRecordField).ToArray();
+                if (links.Any(field => incoming[field.Initializer] != 1 || consumed.Contains(field.Initializer) ||
+                    Origin(field.Initializer) == binding))
+                {
+                    binding.Unsupported = true;
+                    return;
+                }
+                foreach (var field in links)
+                {
+                    consumed.Add(field.Initializer);
+                    Connect(binding, Origin(field.Initializer));
+                }
                 binding.Literals.Add(id, fields);
+            }
             else if (!RecordLiterals.ContainsKey(id) && node is
                 { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false })
                 binding.Literals.Add(id, []);
@@ -201,7 +218,9 @@ internal sealed partial class MlirPlainClasses
         string LiteralFieldStorage(int id) =>
             incoming[id] == 1 && MlirCapturePlan.IsMissingOwnedArrayValue(id, c)
                 ? missingField
-                : captures.OwnedArrayValueStorage(id, c);
+                : captures.OwnedArrayValueStorage(id, c) ??
+                  (N(id).kind == NodeKind.Name && Origin(id)?.Lexical is { IsParameter: false, Source.constant: true }
+                      ? SelfRecordField : null);
 
         var argumentInputs = new List<(RecordBinding Binding, int Syntax)>();
         var directCalls = FindRootCallSites(c, captures, names, functionValues, incoming).ToArray();
@@ -362,8 +381,17 @@ internal sealed partial class MlirPlainClasses
                     return;
                 }
             }
-            if (access.left == reference && RecordReadName(access, c) != 0 && ReadOnlyUse(id, c, captures.Parents))
+            if (access.left == reference && RecordReadName(access, c) != 0)
             {
+                if (!ReadOnlyUse(id, c, captures.Parents))
+                {
+                    if (!ReadOnlyUse(id, c, captures.Parents, stopAtOuterProperty: true))
+                    {
+                        binding.Unsupported = true;
+                        return;
+                    }
+                    linkedReceivers.Add(id);
+                }
                 binding.Reads.Add(id);
                 return;
             }
@@ -398,12 +426,66 @@ internal sealed partial class MlirPlainClasses
                  value.kind != NodeKind.Assert && OptionalScalarStorage(value) == field.Storage);
         }
 
-        bool IsArrayTruthRead(int id)
+        bool IsTruthRead(int id)
         {
-            var consumer = N(captures.Parents.at(id));
-            if (consumer.kind == NodeKind.For) return consumer.right == id;
-            return consumer.left == id && (consumer.kind is NodeKind.If or NodeKind.While or NodeKind.Do or NodeKind.Conditional ||
-                consumer.kind == NodeKind.Unary && is_text(get_token(consumer.token, c).text, "!", c));
+            for (int parent = captures.Parents.at(id); parent != 0; id = parent, parent = captures.Parents.at(id))
+            {
+                var consumer = N(parent);
+                if (consumer.kind == NodeKind.For) return consumer.right == id;
+                if (consumer.left == id && (consumer.kind is NodeKind.If or NodeKind.While or NodeKind.Do or NodeKind.Conditional ||
+                    consumer.kind == NodeKind.Unary && is_text(get_token(consumer.token, c).text, "!", c))) return true;
+                if (consumer is not { kind: NodeKind.Binary, third: 0, fourth: 0, children: 0 } ||
+                    consumer.left != id && consumer.right != id) return false;
+                int op = get_token(consumer.token, c).text;
+                if (!is_text(op, "&&", c) && !is_text(op, "||", c)) return false;
+            }
+            return false;
+        }
+
+        bool CollectLinkedUses(int[] reads, Dictionary<int, Field> fields, List<int> linkedReads, List<int> linkedWrites,
+            List<int> assertions)
+        {
+            var pending = new Queue<int>(reads);
+            while (pending.TryDequeue(out int id))
+            {
+                var field = fields[RecordReadName(N(id), c)];
+                if (field.Storage != SelfRecordField)
+                {
+                    if (linkedReceivers.Contains(id)) return false;
+                    continue;
+                }
+                int receiver = id;
+                int member = captures.Parents.at(receiver);
+                while (incoming[member] == 1 && N(member) is { kind: NodeKind.Assert } assertion && assertion.left == receiver &&
+                       is_text(get_token(assertion.token, c).text, "non-null assertion", c))
+                {
+                    assertions.Add(member);
+                    receiver = member;
+                    member = captures.Parents.at(receiver);
+                }
+                if (IsTruthRead(receiver)) continue;
+
+                var access = N(member);
+                if (incoming[member] != 1 || access.left != receiver ||
+                    !fields.ContainsKey(RecordReadName(access, c)) || Reads.ContainsKey(member)) return false;
+
+                int parent = captures.Parents.at(member);
+                var write = N(parent);
+                if (access.kind == NodeKind.Property && write.left == member && MlirCapturePlan.PlainAssignment(write, c))
+                {
+                    if (incoming[parent] != 1 || Writes.ContainsKey(parent) || !ScalarAssignmentFits(write, fields)) return false;
+                    linkedWrites.Add(parent);
+                }
+                else
+                {
+                    if (!ReadOnlyUse(member, c, captures.Parents) &&
+                        (fields[RecordReadName(access, c)].Storage != SelfRecordField ||
+                         !ReadOnlyUse(member, c, captures.Parents, stopAtOuterProperty: true))) return false;
+                    linkedReads.Add(member);
+                    pending.Enqueue(member);
+                }
+            }
+            return true;
         }
 
         string OptionalScalarStorage(Node value) => value.type == 0 ? null : get_type(value.type, c).kind switch
@@ -463,6 +545,12 @@ internal sealed partial class MlirPlainClasses
             if (arrayFields == null || arrayFields.Count != 0 &&
                 component.Any(binding => binding.List != null || binding.Missing.Count != 0 || binding.Patterns.Count != 0)) continue;
             var optionalFields = new Dictionary<int, Field>(arrayFields);
+            var selfFields = literals.SelectMany(literal => literal.Value).Where(field => field.Storage == SelfRecordField)
+                .Select(field => field.Name).ToHashSet();
+            if (selfFields.Count != 0 && (selfFields.Any(name => InheritedObjectProperty(name, c) || optionalFields.ContainsKey(name)) ||
+                component.Any(binding => binding.Lexical is not { IsParameter: false } || binding.HasMissingInput ||
+                    binding.Missing.Count != 0 || binding.Patterns.Count != 0))) continue;
+            foreach (int name in selfFields) optionalFields.Add(name, new(name, 0, SelfRecordField));
             bool conflictingScalars = false;
             if (literals.Length != 0 && component.All(binding => binding.List == null && binding.Patterns.Count == 0))
             {
@@ -491,7 +579,8 @@ internal sealed partial class MlirPlainClasses
             var first = literals.Length == 0 ? Array.Empty<Field>() : literals[0].Value;
             var layout = optionalFields.Count == 0 ? first :
                 first.Where(field => !optionalFields.ContainsKey(field.Name)).Concat(optionalFields.Values).ToArray();
-            if (layout.Length == 0) continue;
+            if (layout.Length == 0 || selfFields.Count != 0 && layout.Any(field =>
+                field.Storage is not (SelfRecordField or "!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string"))) continue;
             var fields = layout.ToDictionary(field => field.Name);
             int requiredCount = layout.Length - optionalFields.Count;
             if (literals.Any(literal => literal.Value.Count(field => !optionalFields.ContainsKey(field.Name)) != requiredCount ||
@@ -499,7 +588,7 @@ internal sealed partial class MlirPlainClasses
                     (!fields.TryGetValue(field.Name, out var expected) || field.Storage != expected.Storage))))
                 continue;
             if (reads.Any(id => !fields.ContainsKey(RecordReadName(N(id), c)) || Reads.ContainsKey(id) ||
-                arrayFields.ContainsKey(RecordReadName(N(id), c)) && !captures.OwnedArrayRecordFields.ContainsKey(id) && !IsArrayTruthRead(id)))
+                arrayFields.ContainsKey(RecordReadName(N(id), c)) && !captures.OwnedArrayRecordFields.ContainsKey(id) && !IsTruthRead(id)))
                 continue;
             if (assignments.Length != 0 &&
                 (component.Any(binding => binding.List != null || binding.Missing.Count != 0) ||
@@ -522,9 +611,22 @@ internal sealed partial class MlirPlainClasses
                 patterns.Add(root, selectedPatterns);
             }
 
+            if (selfFields.Count != 0)
+            {
+                var linkedReads = new List<int>();
+                var linkedWrites = new List<int>();
+                var assertions = new List<int>();
+                if (!CollectLinkedUses(reads, fields, linkedReads, linkedWrites, assertions)) continue;
+                root.Reads.AddRange(linkedReads);
+                root.Assignments.AddRange(linkedWrites);
+                RecordAssertions.UnionWith(assertions);
+                RecursiveRecordReads.UnionWith(assertions);
+            }
+            else if (reads.Any(linkedReceivers.Contains)) continue;
+
             layouts.Add(root, layout);
             foreach (int id in reads)
-                if (arrayFields.ContainsKey(RecordReadName(N(id), c)) && IsArrayTruthRead(id)) arrayTruthReads.Add(id);
+                if (arrayFields.ContainsKey(RecordReadName(N(id), c)) && IsTruthRead(id)) arrayTruthReads.Add(id);
             foreach (var binding in component) valid.Add(binding, root);
         }
 
@@ -562,7 +664,9 @@ internal sealed partial class MlirPlainClasses
             if (binding.Optional != null) OptionalRecordParameters.Add(binding.Lexical.Source.symbol);
             foreach (int read in binding.Reads)
             {
-                Reads.Add(read, layout.First(field => field.Name == RecordReadName(N(read), c)));
+                var field = layout.First(field => field.Name == RecordReadName(N(read), c));
+                Reads.Add(read, field);
+                if (field.Storage == SelfRecordField) RecursiveRecordReads.Add(read);
                 if (arrayTruthReads.Contains(read)) RecordArrayTruthReads.Add(read);
             }
             foreach (int id in binding.Assignments)

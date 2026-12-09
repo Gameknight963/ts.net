@@ -43,7 +43,7 @@ internal sealed partial class MlirFrontend
 
         Value ReadClrField(Value receiver, MlirPlainClasses.Field field)
         {
-            string storage = owner.ClrFieldType(field);
+            string storage = field.Storage == MlirPlainClasses.SelfRecordField ? receiver.Type : owner.ClrFieldType(field);
             return Unpack(Instruction($"\"tsnet.clr_record_read\"({receiver.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({receiver.Type}) -> {storage}", storage));
         }
 
@@ -186,14 +186,17 @@ internal sealed partial class MlirFrontend
 
         void RequireClassReadReceiver(int source, Value receiver, int name)
         {
-            if (!owner.captures.PlainClasses.NullableListReads.Contains(source) || IsBoundedClassIndex(source)) return;
+            if (!MayBeMissingRecordReceiver(source)) return;
             var missing = RecordsEqual(receiver, MissingRecord(receiver.Type));
             Effect("__tsnet_require_property_receiver", Not(missing), Literal(name));
         }
 
+        bool MayBeMissingRecordReceiver(int source) => owner.captures.PlainClasses.RecursiveRecordReads.Contains(source) ||
+            owner.captures.PlainClasses.NullableListReads.Contains(source) && !IsBoundedClassIndex(source);
+
         void WriteClrField(Value instance, MlirPlainClasses.Field field, Value value, Node node)
         {
-            string storage = owner.ClrFieldType(field);
+            string storage = field.Storage == MlirPlainClasses.SelfRecordField ? instance.Type : owner.ClrFieldType(field);
             value = field.Storage switch
             {
                 "!tsnet.number" => Pack(Convert(value, "f64", node)),
@@ -221,7 +224,7 @@ internal sealed partial class MlirFrontend
                 // The planner proved that this scalar is present on every path.
                 value = value with { Defined = null };
             }
-            if (owner.captures.PlainClasses.NullableListReads.Contains(target) && !IsBoundedClassIndex(target))
+            if (MayBeMissingRecordReceiver(target))
             {
                 var missing = RecordsEqual(receiver, MissingRecord(receiver.Type));
                 Effect("__tsnet_require_field_receiver", Not(missing), Literal(field.Name));

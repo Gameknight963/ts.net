@@ -410,3 +410,23 @@ function forwardEmptyLevel(options?: LevelOptions): number {
 const sharedOptions: LevelOptions = { level: 8 };
 console.log(forwardLevel(), forwardLevel(sharedOptions), sharedOptions.level, levelDefaults);
 console.log(forwardEmptyLevel(), forwardEmptyLevel(sharedOptions), sharedOptions.level);
+
+interface TreeNode { weight: number; child?: TreeNode }
+let childWriteEffects = 0;
+function markChildWrite(): number { ++childWriteEffects; return 21; }
+
+function linkedRecords(): number {
+    const leaf: TreeNode = { weight: 1 };
+    const branch: TreeNode = { child: leaf, weight: 2 };
+    const root: TreeNode = { weight: 3, child: branch };
+    leaf.weight = 8;
+    if (root.child && root.child.child) console.log(root.child.child.weight);
+    branch.child!.weight = 12;
+    console.log(leaf.weight, !leaf.child);
+    try { console.log(leaf.child!.weight); }
+    catch { console.log("missing child read"); }
+    try { leaf.child!.weight = markChildWrite(); }
+    catch { console.log("missing child write", childWriteEffects); }
+    return branch.weight + root.weight;
+}
+console.log(linkedRecords());
