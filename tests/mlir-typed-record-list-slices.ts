@@ -348,3 +348,25 @@ try {
 } catch { console.log("holder before initialization"); }
 const laterRows = returnRowField("later", 4);
 if (laterRows) console.log(laterRows.rows[0][0].text);
+
+type HeaderCell = { label: string };
+type Table = { header: HeaderCell[]; rows: MappedCell[][]; footer: HeaderCell[] };
+function makeTable(text: string, present: boolean): Table | undefined {
+    if (!present) return;
+    const item: Table = { header: [], rows: [], footer: [] };
+    for (const label of makeDenseRow(text, 2)) item.header.push({ label });
+    item.footer.push({ label: "footer" });
+    item.rows.push(makeDenseRow(text, 2).map((text: string, index: number): MappedCell => ({ text, width: index })));
+    return item;
+}
+const firstTable = makeTable("one|two", true);
+const secondTable = makeTable("three", true);
+if (firstTable && secondTable) {
+    console.log(firstTable.header[0].label, firstTable.footer[0].label, secondTable.header[0].label);
+    console.log(firstTable.header.length, firstTable.rows[0][1].text, firstTable.rows[0][1].width);
+    console.log(firstTable.header[4] === undefined, firstTable.rows[0][4] === undefined);
+}
+try {
+    // @ts-expect-error Exercise evaluation order with a missing holder.
+    console.log(makeTable("", false).header[nestedCellIndex()].label);
+} catch { console.log("missing table before index"); }

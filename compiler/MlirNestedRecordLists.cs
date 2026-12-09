@@ -4,8 +4,8 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
-    sealed record NestedRowOwner(int Literal, Field[] Fields, Dictionary<int, int> Reads, NestedRowReturn Result);
-    sealed record NestedRows(List<int> Reads, Dictionary<int, RecordMap> Maps, NestedRowOwner Owner);
+    sealed record RecordListOwner(int Literal, Field[] Fields, Dictionary<int, int> Reads, NestedRowReturn Result);
+    sealed record NestedRows(List<int> Reads, Dictionary<int, RecordMap> Maps);
     internal readonly Dictionary<int, Field[]> NestedRowBindings = [];
     internal readonly Dictionary<int, Field[]> NestedRowLiterals = [];
     internal readonly Dictionary<int, Field[]> NestedRowReads = [];
@@ -14,7 +14,7 @@ internal sealed partial class MlirPlainClasses
         element != 0 && get_type(element, c) is { kind: TypeKind.Array, element: not 0 } row &&
         get_type(row.element, c).kind == TypeKind.Shape;
 
-    static int NestedFieldLiteral(MlirLexicalBinding binding, Compiler c)
+    static IEnumerable<(int Literal, bool Nested)> RecordListFieldLiterals(MlirLexicalBinding binding, Compiler c)
     {
         var literal = get_node(binding.Source.left, c);
         for (int entry = literal.children; entry != 0; entry = get_node(entry, c).next)
@@ -23,30 +23,31 @@ internal sealed partial class MlirPlainClasses
             if (member is not { kind: NodeKind.Property, name: not 0, left: not 0 } ||
                 get_node(member.left, c) is not { kind: NodeKind.Array, children: 0 }) continue;
             int declared = field(binding.Storage.type, member.name, c);
-            if (declared != 0 && get_type(get_field(declared, c).type, c) is
-                { kind: TypeKind.Array, element: not 0 } array && IsNestedRecordList(array.element, c))
-                return member.left;
+            if (declared == 0 || get_type(get_field(declared, c).type, c) is not
+                { kind: TypeKind.Array, element: not 0 } array) continue;
+            if (get_type(array.element, c).kind == TypeKind.Shape) yield return (member.left, false);
+            else if (IsNestedRecordList(array.element, c)) yield return (member.left, true);
         }
-        return 0;
     }
 
-    RecordList PlanNestedRowField(MlirLexicalBinding binding, int literal, Compiler c, MlirCapturePlan captures,
+    static string OptionalStringStorage(int id, Compiler c) =>
+        get_node(id, c) is { type: not 0 } value && get_type(value.type, c).kind == TypeKind.String
+            ? "!tsnet.optional_string" : null;
+
+    RecordList[] PlanRecordListFields(MlirLexicalBinding binding, (int Literal, bool Nested)[] literals,
+        Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
         int[] incoming, DenseStringArrayProof density)
     {
         int record = binding.Source.left;
-        if (incoming[record] != 1 || incoming[literal] != 1) return null;
-        var fields = LiteralFields(record, c, leafStorage: id =>
-        {
-            if (id == literal) return "!tsnet.clr_list";
-            var value = get_node(id, c);
-            return value.type != 0 && get_type(value.type, c).kind == TypeKind.String
-                ? "!tsnet.optional_string" : null;
-        });
+        if (incoming[record] != 1 || literals.Any(field => incoming[field.Literal] != 1)) return null;
+        var lists = literals.ToDictionary(field => field.Literal, field => (field.Nested, Receivers: new List<int>()));
+        var fields = LiteralFields(record, c, leafStorage: id => lists.TryGetValue(id, out var list)
+            ? list.Nested ? "!tsnet.clr_list" : "!tsnet.clr_record_list"
+            : OptionalStringStorage(id, c));
         if (fields == null || fields.Any(field => incoming[field.Initializer] != 1)) return null;
         var planned = fields.ToDictionary(field => field.Name);
         var reads = new Dictionary<int, int>();
-        var receivers = new List<int>();
         var exits = new List<int>();
         int declaration = declarations[binding.Storage.symbol].Single().Key;
         foreach (int reference in names[binding.Storage.symbol])
@@ -60,8 +61,16 @@ internal sealed partial class MlirPlainClasses
         var result = exits.Count == 0 ? null : PlanNestedRowReturn(declaration, exits, c, captures,
             names, declarations, incoming, AddProjection);
         if (exits.Count != 0 && result == null) return null;
-        return PlanNestedRows(binding, literal, receivers, c, captures, names, declarations, incoming, density,
-            new(record, fields, reads, result));
+        var owner = new RecordListOwner(record, fields, reads, result);
+        var plans = new List<RecordList>(literals.Length);
+        foreach (var (literal, list) in lists)
+        {
+            var plan = PlanClosedRecordList(binding, literal, list.Nested, list.Receivers,
+                c, captures, names, declarations, incoming, density, owner);
+            if (plan == null) return null;
+            plans.Add(plan);
+        }
+        return plans.ToArray();
 
         bool AddProjection(int reference)
         {
@@ -73,15 +82,15 @@ internal sealed partial class MlirPlainClasses
             if (member.left != reference || !planned.TryGetValue(name, out var field) ||
                 !ReadOnlyUse(read, c, captures.Parents, stopAtOuterProperty: true) || !reads.TryAdd(read, name))
                 return false;
-            if (field.Initializer == literal) receivers.Add(read);
+            if (lists.TryGetValue(field.Initializer, out var list)) list.Receivers.Add(read);
             return true;
         }
     }
 
-    static RecordList PlanNestedRows(MlirLexicalBinding binding, int literal, IEnumerable<int> receivers,
+    static RecordList PlanClosedRecordList(MlirLexicalBinding binding, int literal, bool nested, IEnumerable<int> receivers,
         Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
-        int[] incoming, DenseStringArrayProof density, NestedRowOwner holder = null)
+        int[] incoming, DenseStringArrayProof density, RecordListOwner holder = null)
     {
         int symbol = binding.Storage.symbol;
         int declaration = declarations[symbol].Single().Key;
@@ -108,6 +117,11 @@ internal sealed partial class MlirPlainClasses
             }
             if (Index(member) && ReadOnly(member))
             {
+                if (!nested)
+                {
+                    elements.Add(member);
+                    continue;
+                }
                 int inner = Parent(member);
                 if (!Member(inner, member) || !ReadOnly(inner)) return null;
                 if (Property(inner, "length")) lengths.Add(inner);
@@ -121,15 +135,28 @@ internal sealed partial class MlirPlainClasses
                 { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } push || push.left != member) return null;
             for (int value = push.children; value != 0; value = N(value).next)
             {
-                var map = PlanRecordMap(value, c, captures, names, declarations, incoming, density);
-                if (map == null || layout != null && !SameFieldLayout(layout, map.Fields) ||
-                    !maps.TryAdd(value, map) || !records.TryAdd(map.Element, map.Fields)) return null;
-                layout ??= map.Fields;
+                int element = value;
+                Field[] fields;
+                if (nested)
+                {
+                    var map = PlanRecordMap(value, c, captures, names, declarations, incoming, density);
+                    if (map == null || !maps.TryAdd(value, map)) return null;
+                    element = map.Element;
+                    fields = map.Fields;
+                }
+                else
+                {
+                    if (incoming[value] != 1) return null;
+                    fields = LiteralFields(value, c, leafStorage: id => OptionalStringStorage(id, c));
+                }
+                if (fields == null || layout != null && !SameFieldLayout(layout, fields) ||
+                    !records.TryAdd(element, fields)) return null;
+                layout ??= fields;
             }
             pushes.Add(invocation);
         }
         return layout == null ? null : new(symbol, literal, false, records, lengths, pushes, elements,
-            [], [], [], [], null, new(rows, maps, holder));
+            [], [], [], [], null, nested ? new(rows, maps) : null, holder);
 
         bool Member(int id, int receiver) => id != 0 && incoming[id] == 1 &&
             N(id) is { third: 0, fourth: 0, children: 0 } member && member.left == receiver;

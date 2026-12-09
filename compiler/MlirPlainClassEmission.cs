@@ -19,7 +19,8 @@ internal sealed partial class MlirFrontend
     string ClrFieldType(MlirPlainClasses.Field field) =>
         field.StoredClosure != 0 ? PlainClassType(captures.PlainClasses.ClosureMethods[field.StoredClosure].Layout) :
         field.CallbackSignature.symbol != 0 ? CallbackType(field.CallbackSignature) :
-        field.RowLayout != null ? NestedRowType(field.RowLayout) :
+        field.RowLayout != null ? (field.Storage == "!tsnet.clr_record_list"
+            ? PlainClassType(field.RowLayout, list: true) : NestedRowType(field.RowLayout)) :
         field.Nested == null ? field.Storage : PlainClassType(field.Nested);
 
     sealed partial class Body

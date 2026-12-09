@@ -17,7 +17,7 @@ internal sealed partial class MlirPlainClasses
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, Dictionary<int, int> Copies,
         Dictionary<int, RecordSort> Sorts, List<int> DeferredItems, Dictionary<int, int?> Replacements,
-        RecordMap Map, NestedRows Rows = null);
+        RecordMap Map, NestedRows Rows = null, RecordListOwner Owner = null);
     readonly List<RecordList> literalLists = [];
 
     internal static int[] RecordIncomingEdges(Compiler c)
@@ -165,8 +165,8 @@ internal sealed partial class MlirPlainClasses
             binding.Source.left != 0 && binding.Storage.type != 0 &&
             get_type(binding.Storage.type, c).kind == TypeKind.Shape && N(binding.Source.left).kind == NodeKind.Object &&
             !LocalInstances.ContainsKey(binding.Storage.symbol) && !RecordLiterals.ContainsKey(binding.Source.left))
-            .Select(binding => (Binding: binding, Literal: NestedFieldLiteral(binding, c)))
-            .Where(candidate => candidate.Literal != 0).ToArray();
+            .Select(binding => (Binding: binding, Literals: RecordListFieldLiterals(binding, c).ToArray()))
+            .Where(candidate => candidate.Literals.Length != 0).ToArray();
         if (candidates.Length == 0 && fieldCandidates.Length == 0) return;
 
         int Parent(int id) => captures.Parents.at(id);
@@ -185,17 +185,17 @@ internal sealed partial class MlirPlainClasses
             {
                 if (binding.Scope == 0 || N(binding.Source.left) is not { kind: NodeKind.Array, children: 0 }) continue;
                 density ??= new(c, captures, names, declarations, incoming);
-                if (PlanNestedRows(binding, binding.Source.left, names[binding.Storage.symbol],
+                if (PlanClosedRecordList(binding, binding.Source.left, true, names[binding.Storage.symbol],
                     c, captures, names, declarations, incoming, density) is {} rows)
                     literalLists.Add(rows);
             }
             else SelectList(binding);
         }
-        foreach (var (binding, literal) in fieldCandidates)
+        foreach (var (binding, literals) in fieldCandidates)
         {
             density ??= new(c, captures, names, declarations, incoming);
-            if (PlanNestedRowField(binding, literal, c, captures, names, declarations, incoming, density) is {} rows)
-                literalLists.Add(rows);
+            if (PlanRecordListFields(binding, literals, c, captures, names, declarations, incoming, density) is {} lists)
+                literalLists.AddRange(lists);
         }
 
         void SelectList(MlirLexicalBinding binding)
@@ -519,26 +519,27 @@ internal sealed partial class MlirPlainClasses
             (SmallInteger(get_node(key.left, c)) || SmallInteger(get_node(key.right, c)));
     }
 
+    void PublishRecordListOwner(int symbol, RecordListOwner holder, Dictionary<int, Field[]> layouts)
+    {
+        var fields = holder.Fields.Select(field => layouts.TryGetValue(field.Initializer, out var layout)
+            ? field with { RowLayout = layout } : field).ToArray();
+        RecordLiterals.Add(holder.Literal, fields);
+        LocalInstances.Add(symbol, fields);
+        var byName = fields.ToDictionary(field => field.Name);
+        foreach (var (read, name) in holder.Reads) Reads.Add(read, byName[name]);
+        if (holder.Result is {} result) PublishNestedRowReturn(result, fields);
+    }
+
     void SelectRecordList(RecordList list, Field[] layout, MlirCapturePlan captures, Compiler c)
     {
         if (list.Rows is {} rows)
         {
-            if (rows.Owner is {} holder)
-            {
-                var fields = holder.Fields.Select(field => field.Initializer == list.Literal
-                    ? field with { RowLayout = layout } : field).ToArray();
-                RecordLiterals.Add(holder.Literal, fields);
-                LocalInstances.Add(list.Symbol, fields);
-                var byName = fields.ToDictionary(field => field.Name);
-                foreach (var (read, name) in holder.Reads) Reads.Add(read, byName[name]);
-                if (holder.Result is {} result) PublishNestedRowReturn(result, fields);
-            }
-            else NestedRowBindings.Add(list.Symbol, layout);
+            if (list.Owner == null) NestedRowBindings.Add(list.Symbol, layout);
             NestedRowLiterals.Add(list.Literal, layout);
             foreach (int read in rows.Reads) NestedRowReads.Add(read, layout);
             foreach (var (call, map) in rows.Maps) PublishRecordMap(call, map, layout);
         }
-        else Lists.Add(list.Symbol, layout);
+        else if (list.Owner == null) Lists.Add(list.Symbol, layout);
         foreach (var (symbol, call) in list.Copies)
         {
             Lists.Add(symbol, layout);

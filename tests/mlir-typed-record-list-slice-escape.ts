@@ -42,3 +42,12 @@ function writePastLength(): number {
     return items.length;
 }
 console.log(writePastLength());
+
+function inspectTable(text: string): { header: Item[]; rows: Item[][] } {
+    const item: { header: Item[]; rows: Item[][] } = { header: [], rows: [] };
+    item.header.push({ value: 42 });
+    item.rows.push(text.split("|").map((part: string): Item => ({ value: part.length })));
+    return item;
+}
+const inspected = inspectTable("a|bb");
+console.log(Object.keys(inspected.header[0]).join(","), inspected.rows[0][1].value);

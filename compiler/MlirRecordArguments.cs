@@ -75,11 +75,11 @@ internal sealed partial class MlirPlainClasses
             for (int id = first; id != 0; id = N(id).next) yield return id;
         }
         var flatModule = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
-        var rowOwners = literalLists.Where(list => list.Rows?.Owner != null).Select(list => list.Symbol).ToHashSet();
+        var rowOwners = literalLists.Where(list => list.Owner != null).Select(list => list.Symbol).ToHashSet();
         var rowResults = new HashSet<int>();
         foreach (var list in literalLists)
         {
-            if (list.Rows?.Owner?.Result is not {} result) continue;
+            if (list.Owner?.Result is not {} result) continue;
             rowOwners.UnionWith(result.Bindings.Keys);
             rowResults.Add(result.Function);
         }
@@ -774,24 +774,28 @@ internal sealed partial class MlirPlainClasses
             foreach (var binding in component) valid.Add(binding, root);
         }
 
-        // Record layouts for separate callback arguments may differ, but the
-        // entire invocation must be typed for any of its arguments to use them.
-        var pending = callbackRecords.Keys.ToList();
+        // These layouts can differ, but a call or holder needs all of its layouts.
+        var owners = listOrigins.Where(binding => binding.List.Owner != null)
+            .GroupBy(binding => binding.List.Owner).ToArray();
+        var layoutGroups = callbackRecords.Values.Cast<IEnumerable<RecordBinding>>().Concat(owners).ToArray();
+        bool HasLayout(RecordBinding binding) => valid.TryGetValue(binding, out var root) && layouts.ContainsKey(root);
         bool changed;
         do
         {
             changed = false;
-            foreach (var group in pending.ToArray())
+            foreach (var group in layoutGroups)
             {
-                var records = callbackRecords[group];
-                if (records.All(record => valid.TryGetValue(record, out var root) && layouts.ContainsKey(root))) continue;
-                foreach (var record in records)
-                    if (valid.TryGetValue(record, out var root)) layouts.Remove(root);
-                pending.Remove(group);
-                changed = true;
+                if (group.All(HasLayout)) continue;
+                foreach (var record in group)
+                    if (valid.TryGetValue(record, out var root)) changed |= layouts.Remove(root);
             }
         }
         while (changed);
+
+        foreach (var group in owners)
+            if (group.All(HasLayout))
+                PublishRecordListOwner(group.First().List.Symbol, group.Key,
+                    group.ToDictionary(binding => binding.List.Literal, binding => layouts[valid[binding]]));
 
         foreach (var (binding, root) in valid)
         {
@@ -845,7 +849,8 @@ internal sealed partial class MlirPlainClasses
             RecordComparisons.UnionWith(binding.Comparisons);
         }
 
-        foreach (var group in pending) group.Select(captures);
+        foreach (var (group, records) in callbackRecords)
+            if (records.All(HasLayout)) group.Select(captures);
         foreach (var (_, binding) in captures.Declarations)
         {
             var source = binding.Source;
