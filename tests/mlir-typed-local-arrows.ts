@@ -35,3 +35,21 @@ function positions(source: string, data: Uint8Array): number {
 }
 
 console.log(positions("abc", new Uint8Array([7])), positions("", new Uint8Array([2])));
+
+class Parser {
+    readonly offset: number = 5;
+
+    measure(source: string): number {
+        const original = source;
+        const taken = () => original.length - source.length;
+        let total = this.offset + taken();
+        for (let i = 0; i < 3; i++) {
+            source = source.substring(1);
+            total += taken();
+        }
+        return total;
+    }
+}
+
+const parser = new Parser();
+console.log(parser.measure("abcd"), parser.measure("x"), parser.measure(""));

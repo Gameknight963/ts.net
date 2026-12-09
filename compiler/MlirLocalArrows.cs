@@ -55,12 +55,21 @@ internal sealed partial class MlirCapturePlan
                 functionValues[value.symbol].Count() != 1 || names.Contains(value.symbol)) continue;
 
             int owner = Owner(id);
+            var enclosing = N(owner);
             var function = N(value.left);
-            if (owner == 0 || N(owner) is { right: not 0 } or { fourth: not 0 } or { internal_continuation: true } ||
+            if (owner == 0 || enclosing is { right: not 0 } or { internal_continuation: true } ||
                 function is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0, internal_continuation: false } ||
                 function.symbol != value.symbol ||
                 MlirPlainClasses.OrdinaryCallSites(c, this, local.symbol, function, names, incoming) is not {} sites ||
                 !sites.Calls.All(call => Owner(call) == owner && Precedes(id, call))) continue;
+            if (enclosing.fourth != 0)
+            {
+                var receiver = N(enclosing.fourth);
+                if (enclosing.fourth != enclosing.children || receiver is not
+                    { kind: NodeKind.Variable, symbol: not 0, name: 0, constant: false, left: 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                    !is_text(get_token(receiver.token, c).text, "this", c) ||
+                    namesByOwner[value.left].Any(read => N(read).symbol == receiver.symbol)) continue;
+            }
 
             var captures = new List<Node>();
             int arrayCaptures = 0;
