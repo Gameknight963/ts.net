@@ -1161,7 +1161,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			wrapper := b.node(12, statement.CatchClause, "{")
 			b.nodes[wrapper-1].name = b.text("scope")
 			body := b.lower(clause.Block)
-			if clause.VariableDeclaration != nil {
+			if usesCatchBinding(clause) {
 				binding := b.lower(clause.VariableDeclaration)
 				value := b.node(52, clause.VariableDeclaration, "caught")
 				b.nodes[value-1].typ = b.typ(b.c.GetAnyType())

@@ -28,7 +28,7 @@ function makeError(text: string, useText: boolean): Error {
     const alias = first;
     const empty = makeError("ignored", false);
     console.log(first.message, empty.message.length, alias === first, empty !== first);
-    try { throw alias; } catch { console.log("caught alias"); }
+    try { throw alias; } catch (ignored) { console.log("caught alias"); }
     const effect = new Error(void message());
     console.log("void message length", effect.message.length);
 }
@@ -54,6 +54,7 @@ try { attachCode(7, false); } catch { console.log("caught coded error"); }
 console.log(attachCode(3, true).message, attachLabel("secondary").message);
 
 try { throw new Error(); } catch { console.log("caught no message"); }
+try { throw new Error(); } catch (ignored) {}
 try { throw new Error(""); } catch { console.log("caught empty message"); }
 try { throw new Error(undefined); } catch { console.log("caught undefined message"); }
 
