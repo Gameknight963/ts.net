@@ -177,9 +177,7 @@ internal sealed partial class MlirCapturePlan
         foreach (var (binding, arrow) in localArrowCandidates)
         {
             if (!eligible.Contains(arrow.Sites.Function.symbol)) continue;
-            LocalArrowDeclarations.Add(binding);
-            LocalArrowFunctions.Add(arrow.Sites.Function.symbol, arrow);
-            foreach (int call in arrow.Sites.Calls) LocalArrowCalls.Add(call, arrow);
+            SelectDirectLocalFunction(binding, arrow);
         }
         foreach (var (symbol, readers) in localArrowReaders)
         {
@@ -187,6 +185,13 @@ internal sealed partial class MlirCapturePlan
             if (localArrowCellCandidates.TryGetValue(symbol, out var field)) LocalArrowCells.Add(symbol, field);
             Captured.Remove(symbol);
         }
+    }
+
+    void SelectDirectLocalFunction(int binding, LocalArrow arrow)
+    {
+        LocalArrowDeclarations.Add(binding);
+        LocalArrowFunctions[arrow.Sites.Function.symbol] = arrow;
+        foreach (int call in arrow.Sites.Calls) LocalArrowCalls[call] = arrow;
     }
 }
 
