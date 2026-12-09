@@ -12,3 +12,16 @@ function run(): string {
     return rows[0][0];
 }
 console.log(run());
+
+function makeBuffer() {
+    const row: string[] = ["initial"];
+    function append(value: string): void { row.push(value); }
+    function expose(): string[] { return row; }
+    return { append, expose };
+}
+
+const buffer = makeBuffer();
+const exposed = buffer.expose();
+exposed.push("outside");
+buffer.append("inside");
+console.log(buffer.expose() === exposed, exposed.join(","));

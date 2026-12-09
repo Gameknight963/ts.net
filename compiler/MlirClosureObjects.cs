@@ -78,6 +78,52 @@ internal sealed partial class MlirPlainClasses
                 is_text(get_token(consumer.token, c).text, "=", c);
         }
         bool PlainParameter(int id) => OrdinaryForwardingParameter(N(id) with { left = 0 });
+        bool PushCall(int id, out Node call)
+        {
+            call = N(id);
+            var member = N(call.left);
+            return call is { kind: NodeKind.Call, left: not 0, right: 0, third: 0, fourth: 0 } &&
+                incoming[id] == 1 && incoming[call.left] == 1 && member is
+                    { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                is_text(member.name, "push", c);
+        }
+
+        int[] CapturedRowLiterals(Node binding, HashSet<int> methodIds)
+        {
+            if (!MlirCapturePlan.HasStringArrayElements(binding, c) ||
+                captures.TypedArrayBindings.ContainsKey(binding.symbol) ||
+                !MlirCapturePlan.IsStringRowLiteral(binding.left, c, incoming)) return null;
+
+            var literals = new List<int> { binding.left };
+            foreach (int read in names[binding.symbol])
+            {
+                if (incoming[read] != 1 || !methodIds.Contains(Owner(read))) return null;
+                int parent = Parent(read);
+                var use = N(parent);
+                if (use.left == read && !binding.constant && MlirCapturePlan.PlainAssignment(use, c))
+                {
+                    if (!MlirCapturePlan.IsStringRowLiteral(use.right, c, incoming)) return null;
+                    literals.Add(use.right);
+                    continue;
+                }
+                if (use.left == read && use is { third: 0, fourth: 0, children: 0 })
+                {
+                    if (use.kind == NodeKind.Index && use.right != 0 && IsNumber(N(use.right)) && ReadOnlyUse(parent, c, captures.Parents)) continue;
+                    if (use is { kind: NodeKind.Property, right: 0 } &&
+                        (is_text(use.name, "length", c) && ReadOnlyUse(parent, c, captures.Parents) ||
+                            PushCall(Parent(parent), out var push) && push.left == parent)) continue;
+                }
+                // The generic list paths cannot box a typed row. Emission therefore
+                // requires a typed row list before accepting either of these uses.
+                if (use.kind == NodeKind.Array && List(use.children).Contains(read) ||
+                    PushCall(parent, out var outerPush) && List(outerPush.children).Contains(read)) continue;
+                return null;
+            }
+            return literals.ToArray();
+
+            bool IsNumber(Node node) => node.type != 0 && get_type(node.type, c).kind == TypeKind.Number;
+        }
+
         bool PlainCall(int id, int target, Node function)
         {
             if (N(id) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } call ||
@@ -179,6 +225,7 @@ internal sealed partial class MlirPlainClasses
                     N(r).left == 0 || N(N(r).left) is not { kind: NodeKind.Name } name || name.symbol != self)) return;
             }
             var state = new Dictionary<int, Field>();
+            var rowFields = new Dictionary<int, int[]>();
             var fieldNames = new HashSet<int>();
             foreach (int id in parameters.Concat(stateDeclarations))
             {
@@ -186,6 +233,11 @@ internal sealed partial class MlirPlainClasses
                 var references = names[binding.symbol].Where(read => Owner(read) != factoryId).ToArray();
                 if (references.Length == 0) continue;
                 string storage = ScalarStorage(id);
+                if (storage == null && CapturedRowLiterals(binding, methodIds) is {} literals)
+                {
+                    storage = MlirCapturePlan.StringArrayStorage;
+                    rowFields.Add(binding.symbol, literals);
+                }
                 if (storage == null || !references.All(read => methodIds.Contains(Owner(read)) && incoming[read] == 1) ||
                     binding.constant && references.Any(read => N(Parent(read)).left == read &&
                         N(Parent(read)).kind is NodeKind.Assign or NodeKind.Update) ||
@@ -261,6 +313,11 @@ internal sealed partial class MlirPlainClasses
             foreach (var (symbol, moduleBinding) in aliases)
                 (moduleBinding ? Instances : LocalInstances).Add(symbol, layout);
             foreach (var (call, method) in calls) Calls.Add(call, method);
+            foreach (var (symbol, literals) in rowFields)
+            {
+                captures.TypedArrayBindings.Add(symbol, MlirCapturePlan.StringArrayStorage);
+                captures.StringArrayLiterals.UnionWith(literals);
+            }
             captures.ElidedLocalFunctionBindings.UnionWith(localMethods);
             RecordComparisons.UnionWith(comparisons);
             captures.Captured.ExceptWith(state.Keys);

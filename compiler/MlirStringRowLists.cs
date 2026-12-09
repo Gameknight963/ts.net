@@ -12,6 +12,20 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> StringRowIterations = [];
     internal readonly HashSet<int> NullableStringRowBindings = [];
 
+    internal static bool IsStringRowLiteral(int id, Compiler c, int[] incoming)
+    {
+        if (id == 0 || incoming[id] != 1 || get_node(id, c) is not
+            { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0 } array) return false;
+        for (int item = array.children; item != 0;)
+        {
+            var value = get_node(item, c);
+            if (incoming[item] != 1 || value.kind is NodeKind.Spread or NodeKind.Undefined ||
+                value.type == 0 || get_type(value.type, c).kind != TypeKind.String) return false;
+            item = value.next;
+        }
+        return true;
+    }
+
     void PlanStringRowLists(Compiler c)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
@@ -260,10 +274,7 @@ internal sealed partial class MlirCapturePlan
             }
             bool RowLiteral(int id)
             {
-                if (incoming[id] != 1 || N(id).kind != NodeKind.Array) return false;
-                for (int item = N(id).children; item != 0; item = N(item).next)
-                    if (N(item) is not { kind: not NodeKind.Spread, type: not 0 } value ||
-                        get_type(value.type, c).kind != TypeKind.String) return false;
+                if (!IsStringRowLiteral(id, c, incoming)) return false;
                 rowLiterals.Add(id);
                 return true;
             }

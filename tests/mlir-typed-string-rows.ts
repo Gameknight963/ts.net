@@ -63,3 +63,29 @@ function readRows(): number {
 }
 
 console.log(readRows());
+
+function rowBuffer() {
+    let row: string[] = [];
+    function append(value: string): void { row.push(value); }
+    function take(): string[][] {
+        if (row.length === 0) return [];
+        const rows: string[][] = [row];
+        row = [];
+        return rows;
+    }
+    return { append, take };
+}
+
+function drainRows(): number {
+    const first = rowBuffer();
+    const second = rowBuffer();
+    first.append("one");
+    second.append("other");
+    const saved = first.take();
+    first.append("two");
+    const next = first.take();
+    console.log(saved[0][0], next[0][0], second.take()[0][0], first.take().length);
+    return next.length;
+}
+
+console.log(drainRows());
