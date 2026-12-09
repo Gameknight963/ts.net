@@ -307,6 +307,8 @@ internal static partial class MlirAssemblyEmitter
             "MlirTrimText" or "MlirTrimStartText" or "MlirTrimEndText" or
                 "MlirUpperText" or "MlirLowerText" => Signature(Kind.String, Kind.String),
             "MlirSliceText" or "MlirSubstringText" => Signature(Kind.String, Kind.String, Kind.Number, Kind.Number),
+            "MlirStringIndexOf" or "MlirStringLastIndexOf" => Signature(Kind.Double, Kind.String, Kind.String, Kind.Number),
+            "MlirStringIncludes" => Signature(Kind.Boolean, Kind.String, Kind.String, Kind.Number),
             "MlirReadCharCode" => Signature(Kind.Double, Kind.String, Kind.Number),
             "MlirReadChar" => Signature(Kind.String, Kind.String, Kind.Number),
             "MlirReadCodePoint" => Signature(Kind.Number, Kind.String, Kind.Number),

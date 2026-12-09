@@ -21,6 +21,9 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_read_char(!tsnet.string, !tsnet.number) -> !tsnet.string
           func.func private @__tsnet_read_code_point(!tsnet.string, !tsnet.number) -> !tsnet.number
           func.func private @__tsnet_read_string_index(!tsnet.optional_string, !tsnet.number) -> !tsnet.optional_string
+          func.func private @__tsnet_text_index_of(!tsnet.string, !tsnet.string, !tsnet.number) -> f64
+          func.func private @__tsnet_text_last_index_of(!tsnet.string, !tsnet.string, !tsnet.number) -> f64
+          func.func private @__tsnet_text_includes(!tsnet.string, !tsnet.string, !tsnet.number) -> i1
           func.func private @__tsnet_replace_text(!tsnet.string, !tsnet.string, !tsnet.string) -> !tsnet.string
         """);
         if (captures.RegExpConstructions.Count != 0)
@@ -49,6 +52,9 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_read_char", new("Tsnet.Runtime", "", "Js", "MlirReadChar"));
         bindings.Add("__tsnet_read_code_point", new("Tsnet.Runtime", "", "Js", "MlirReadCodePoint"));
         bindings.Add("__tsnet_read_string_index", new("Tsnet.Runtime", "", "Js", "MlirReadStringIndex"));
+        bindings.Add("__tsnet_text_index_of", new("Tsnet.Runtime", "", "Js", "MlirStringIndexOf"));
+        bindings.Add("__tsnet_text_last_index_of", new("Tsnet.Runtime", "", "Js", "MlirStringLastIndexOf"));
+        bindings.Add("__tsnet_text_includes", new("Tsnet.Runtime", "", "Js", "MlirStringIncludes"));
         bindings.Add("__tsnet_replace_text", new("Tsnet.Runtime", "", "Js", "MlirReplaceText"));
         bindings.Add("__tsnet_replace_regexp", new("Tsnet.Runtime", "", "TypedRegExp", "Replace"));
         bindings.Add("__tsnet_replace_regexp_callback", new("Tsnet.Runtime", "", "TypedRegExp", "ReplaceWithCallback"));
@@ -119,10 +125,41 @@ internal sealed partial class MlirFrontend
                 !HasTypedStringReceiver(target.left)) return false;
             string method = owner.Text(target.name);
             string transform = StringTransform(method);
-            if (transform == null && method is not ("repeat" or "slice" or "substring" or "charAt" or "charCodeAt" or "codePointAt" or "replace" or "split"))
+            if (transform == null && method is not ("repeat" or "slice" or "substring" or "charAt" or "charCodeAt" or
+                "codePointAt" or "replace" or "split" or "indexOf" or "lastIndexOf" or "includes"))
                 return false;
 
             var receiver = Convert(Expression(target.left), "!tsnet.string", target);
+            if (method is "indexOf" or "lastIndexOf" or "includes")
+            {
+                if (receiver.Defined != null)
+                    Effect("__tsnet_require_property_receiver", Defined(receiver), Literal(target.name));
+                int search = call.children;
+                int position = search == 0 ? 0 : N(search).next;
+                var needle = StringOperandOr(search, "undefined");
+                Value start;
+                if (position == 0 || N(position).kind == NodeKind.Undefined)
+                    start = OptionalNumberOperand(position, call);
+                else
+                {
+                    var source = N(position);
+                    if (source.kind == NodeKind.Spread)
+                        throw RejectTyped(source, "Spread string method arguments require the compatibility path");
+                    start = Expression(position);
+                    if (start.Type != "f64" && !start.Missing)
+                        throw RejectTyped(source, "This search position requires numeric coercion through the compatibility path");
+                    start = Convert(start, "f64", source);
+                }
+                EvaluateIgnoredArguments(position == 0 ? 0 : N(position).next);
+                string helper = method switch
+                {
+                    "indexOf" => "__tsnet_text_index_of",
+                    "lastIndexOf" => "__tsnet_text_last_index_of",
+                    _ => "__tsnet_text_includes"
+                };
+                result = Call(helper, method == "includes" ? "i1" : "f64", receiver, needle, Pack(start));
+                return true;
+            }
             if (method == "split")
             {
                 if (receiver.Defined != null)

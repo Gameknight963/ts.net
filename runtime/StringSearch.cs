@@ -42,6 +42,15 @@ public static partial class Js
         int end = needle.Length > text.Length - start ? text.Length : start + needle.Length;
         return text.AsSpan(0, end).LastIndexOf(needle.AsSpan(), StringComparison.Ordinal);
     }
+    public static double MlirStringIndexOf(string text, string needle, double? position) =>
+        StringSearchCore(text, needle, position ?? double.NaN, StringSearchKind.IndexOf);
+
+    public static double MlirStringLastIndexOf(string text, string needle, double? position) =>
+        StringSearchCore(text, needle, position ?? double.NaN, StringSearchKind.LastIndexOf);
+
+    public static bool MlirStringIncludes(string text, string needle, double? position) =>
+        StringSearchCore(text, needle, position ?? double.NaN, StringSearchKind.Includes) >= 0;
+
     static int StringSearchPrimitive(StringSearchFunction method, object receiver, object needle, double? position)
     {
         string text = AtString(receiver);

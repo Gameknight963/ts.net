@@ -168,3 +168,19 @@ try {
 } catch {
     console.log("missing index receiver");
 }
+
+const searchText = "ababa\uD83D\uDE00undefined";
+console.log(searchText.indexOf("aba", 0.9), searchText.indexOf("aba", 1.9), searchText.indexOf("aba", Infinity));
+console.log(searchText.lastIndexOf("aba", 1), searchText.lastIndexOf("aba", NaN), searchText.lastIndexOf("aba", -Infinity));
+console.log(searchText.indexOf("", Infinity), searchText.lastIndexOf("", undefined), "".includes(""));
+console.log(searchText.indexOf("\uDE00"), searchText.includes("ABA"), "a\u0301".includes("\u00E1"));
+// @ts-expect-error An omitted search string is converted to "undefined".
+console.log(searchText.indexOf());
+console.log(searchText.includes(""[0]), searchText.lastIndexOf(""[0]));
+// @ts-expect-error The extra argument is evaluated after needle and position.
+console.log(searchText.lastIndexOf(echo("aba"), echo("search position").length - 15, void echo("discarded search argument")));
+try {
+    console.log(missingString[0].indexOf(echo("unreachable needle")));
+} catch {
+    console.log("missing search receiver");
+}
