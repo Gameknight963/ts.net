@@ -2562,16 +2562,16 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value Expression(int id) => EagerBinary(N(id), id) ? BinaryExpression(id) : ExpressionCore(id);
         Value BinaryExpression(int root)
         {
-            var pending = new Stack<(Node Node, Value? Left, bool CompareNull)>();
+            var pending = new Stack<(Node Node, Value? Left, int MissingLiteral)>();
             int current = root;
             while (true)
             {
                 var node = N(current);
                 if (EagerBinary(node, current))
                 {
-                    int nullableOperand = LooseNullOperand(node);
-                    pending.Push((node, null, nullableOperand != 0));
-                    current = nullableOperand != 0 ? nullableOperand : node.left;
+                    int literal = MissingComparisonLiteral(node);
+                    pending.Push((node, null, literal));
+                    current = literal == node.left ? node.right : node.left;
                     continue;
                 }
                 var value = pending.TryPeek(out var parent) &&
@@ -2580,16 +2580,16 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 while (true)
                 {
                     if (!pending.TryPop(out var frame)) return value;
-                    if (frame.CompareNull)
+                    if (frame.MissingLiteral != 0)
                     {
-                        value = CompareWithNull(frame.Node, value);
+                        value = CompareWithMissingLiteral(frame.Node, frame.MissingLiteral, value);
                         continue;
                     }
                     if (frame.Left is {} left)
                     {
                         value = BinaryValues(frame.Node, left, value); continue;
                     }
-                    pending.Push((frame.Node, value, false)); current = frame.Node.right; break;
+                    pending.Push((frame.Node, value, 0)); current = frame.Node.right; break;
                 }
             }
         }

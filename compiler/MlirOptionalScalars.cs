@@ -4,22 +4,29 @@ internal sealed partial class MlirFrontend
 {
     sealed partial class Body
     {
-        int LooseNullOperand(Node comparison)
+        int MissingComparisonLiteral(Node comparison)
         {
-            if (N(comparison.left).kind == NodeKind.Null && owner.Op(comparison) is "==" or "!=")
-                return comparison.right;
-            if (N(comparison.right).kind == NodeKind.Null && owner.Op(comparison) is "==" or "!=")
-                return comparison.left;
+            string op = owner.Op(comparison);
+            if (op is "==" or "!=")
+            {
+                if (N(comparison.left).kind == NodeKind.Null) return comparison.left;
+                if (N(comparison.right).kind == NodeKind.Null) return comparison.right;
+            }
+            if (owner.NoDynamic && op is "===" or "!==")
+            {
+                if (N(comparison.left) is { kind: NodeKind.Undefined, left: 0 }) return comparison.left;
+                if (N(comparison.right) is { kind: NodeKind.Undefined, left: 0 }) return comparison.right;
+            }
             return 0;
         }
 
-        Value CompareWithNull(Node comparison, Value operand)
+        Value CompareWithMissingLiteral(Node comparison, int literal, Value operand)
         {
-            if (operand.Type is "f64" or "i1")
-                return owner.Op(comparison) == "==" ? Not(Defined(operand)) : Defined(operand);
-            var nullValue = ExpressionCore(N(comparison.left).kind == NodeKind.Null ? comparison.left : comparison.right);
-            return N(comparison.left).kind == NodeKind.Null
-                ? BinaryValues(comparison, nullValue, operand) : BinaryValues(comparison, operand, nullValue);
+            if (N(literal).kind == NodeKind.Undefined ? Paired(operand.Type) : operand.Type is "f64" or "i1")
+                return owner.Op(comparison) is "==" or "===" ? Not(Defined(operand)) : Defined(operand);
+            var missing = ExpressionCore(literal);
+            return comparison.left == literal
+                ? BinaryValues(comparison, missing, operand) : BinaryValues(comparison, operand, missing);
         }
 
         Value OptionalNumberOperand(int id, Node source)

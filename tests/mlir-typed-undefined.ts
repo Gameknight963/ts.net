@@ -8,6 +8,14 @@ function booleanOr(value?: boolean): boolean {
     return value ?? true;
 }
 
+function isDefined(value?: number): boolean {
+    return undefined !== value;
+}
+
+function isMissing(value?: boolean): boolean {
+    return value === undefined;
+}
+
 function returnMissing(): number | undefined {
     return;
 }
@@ -24,5 +32,6 @@ console.log(numberOr(0));
 console.log(booleanOr());
 console.log(booleanOr(undefined));
 console.log(booleanOr(false));
+console.log(returnMissing() === undefined, isDefined(NaN), isDefined(undefined), isMissing(false), isMissing());
 console.log(undefined);
 console.log(undefined, "value");
