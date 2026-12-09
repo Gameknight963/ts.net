@@ -18,6 +18,9 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_slice_text(!tsnet.string, !tsnet.number, !tsnet.number) -> !tsnet.string
           func.func private @__tsnet_substring_text(!tsnet.string, !tsnet.number, !tsnet.number) -> !tsnet.string
           func.func private @__tsnet_read_char_code(!tsnet.string, !tsnet.number) -> f64
+          func.func private @__tsnet_read_char(!tsnet.string, !tsnet.number) -> !tsnet.string
+          func.func private @__tsnet_read_code_point(!tsnet.string, !tsnet.number) -> !tsnet.number
+          func.func private @__tsnet_read_string_index(!tsnet.optional_string, !tsnet.number) -> !tsnet.optional_string
           func.func private @__tsnet_replace_text(!tsnet.string, !tsnet.string, !tsnet.string) -> !tsnet.string
         """);
         if (captures.RegExpConstructions.Count != 0)
@@ -39,6 +42,9 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_slice_text", new("Tsnet.Runtime", "", "Js", "MlirSliceText"));
         bindings.Add("__tsnet_substring_text", new("Tsnet.Runtime", "", "Js", "MlirSubstringText"));
         bindings.Add("__tsnet_read_char_code", new("Tsnet.Runtime", "", "Js", "MlirReadCharCode"));
+        bindings.Add("__tsnet_read_char", new("Tsnet.Runtime", "", "Js", "MlirReadChar"));
+        bindings.Add("__tsnet_read_code_point", new("Tsnet.Runtime", "", "Js", "MlirReadCodePoint"));
+        bindings.Add("__tsnet_read_string_index", new("Tsnet.Runtime", "", "Js", "MlirReadStringIndex"));
         bindings.Add("__tsnet_replace_text", new("Tsnet.Runtime", "", "Js", "MlirReplaceText"));
         bindings.Add("__tsnet_replace_regexp", new("Tsnet.Runtime", "", "TypedRegExp", "Replace"));
         bindings.Add("__tsnet_replace_regexp_callback", new("Tsnet.Runtime", "", "TypedRegExp", "ReplaceWithCallback"));
@@ -47,6 +53,19 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
+        bool TryTypedStringIndex(Node node, out Value result)
+        {
+            result = default;
+            if (!owner.NoDynamic || node is not { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                !owner.IsStringReceiver(N(node.left))) return false;
+            var key = N(node.right);
+            if (key.kind != NodeKind.Undefined && (key.type == 0 || get_type(key.type, C).kind != TypeKind.Number)) return false;
+            var receiver = Pack(Convert(Expression(node.left), "!tsnet.string", node));
+            var index = Pack(OptionalNumberOperand(node.right, node));
+            result = Unpack(Call("__tsnet_read_string_index", "!tsnet.optional_string", receiver, index));
+            return true;
+        }
+
         bool TryTypedStringMethod(Node call, out Value result)
         {
             result = default;
@@ -65,7 +84,7 @@ internal sealed partial class MlirFrontend
                 "toUpperCase" => "__tsnet_upper_text",
                 _ => null
             };
-            if (transform == null && method is not ("repeat" or "slice" or "substring" or "charCodeAt" or "replace" or "split"))
+            if (transform == null && method is not ("repeat" or "slice" or "substring" or "charAt" or "charCodeAt" or "codePointAt" or "replace" or "split"))
                 return false;
 
             var receiver = Convert(Expression(target.left), "!tsnet.string", target);
@@ -115,7 +134,7 @@ internal sealed partial class MlirFrontend
             }
             if (receiver.Defined != null)
             {
-                if (method == "substring" || transform != null)
+                if (method is "substring" or "charAt" or "codePointAt" || transform != null)
                     Effect("__tsnet_require_property_receiver", Defined(receiver), Literal(target.name));
                 else receiver = Call("__tsnet_require_string", "!tsnet.string", receiver, Defined(receiver));
             }
@@ -147,6 +166,8 @@ internal sealed partial class MlirFrontend
                 "repeat" => Call("__tsnet_repeat_text", "!tsnet.string", receiver, arguments[0]),
                 "slice" => Call("__tsnet_slice_text", "!tsnet.string", receiver, arguments[0], arguments[1]),
                 "substring" => Call("__tsnet_substring_text", "!tsnet.string", receiver, arguments[0], arguments[1]),
+                "charAt" => Call("__tsnet_read_char", "!tsnet.string", receiver, arguments[0]),
+                "codePointAt" => Unpack(Call("__tsnet_read_code_point", "!tsnet.number", receiver, arguments[0])),
                 _ => Call("__tsnet_read_char_code", "f64", receiver, arguments[0])
             };
             return true;

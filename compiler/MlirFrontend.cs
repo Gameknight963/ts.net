@@ -2919,6 +2919,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.ListReads.TryGetValue(id, out var elementFields))
                         return ReadTypedClassList(id, n, owner.PlainClassType(elementFields),
                             owner.captures.PlainClasses.NullableListReads.Contains(id));
+                    if (TryTypedStringIndex(n, out var stringIndex)) return stringIndex;
                     return PropertyRead(PropertyReference(n), n);
                 case NodeKind.HasProperty:
                 {

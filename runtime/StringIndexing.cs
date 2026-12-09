@@ -13,8 +13,20 @@ public static partial class Js
     public static object StringIndexNumber(object receiver, double? index)
     {
         if (receiver is not string text) throw new InvalidOperationException("Cannot read property of undefined");
-        double value=index.GetValueOrDefault();
+        return NumericStringIndex(text, index) ?? Undefined;
+    }
+
+    public static string MlirReadStringIndex(string text, double? index)
+    {
+        if (text == null)
+            RequirePropertyReceiver(false, index is double value ? MlirNumberText(value) : "undefined");
+        return NumericStringIndex(text, index);
+    }
+
+    static string NumericStringIndex(string text, double? index)
+    {
+        double value = index.GetValueOrDefault();
         return index.HasValue && value >= 0 && value < text.Length && value == Math.Truncate(value)
-            ? Iteration.CodeUnit(text[ToInt32(value)]) : Undefined;
+            ? Iteration.CodeUnit(text[ToInt32(value)]) : null;
     }
 }

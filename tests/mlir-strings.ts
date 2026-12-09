@@ -155,3 +155,16 @@ try {
 } catch {
     console.log("missing casing receiver");
 }
+
+const astral = "\uD83D\uDE00";
+console.log(astral.charAt(0).charCodeAt(0), astral.charAt(1.8).charCodeAt(0));
+console.log(astral[-0].charCodeAt(0), astral[1].charCodeAt(0), astral[1.8] === undefined);
+console.log(astral.codePointAt(0), astral.codePointAt(1.8), astral.codePointAt(2));
+console.log(astral.charAt(Infinity) === "", astral[-Infinity] === undefined);
+console.log("".charAt(0), "".codePointAt(0), ""[0]);
+console.log("ab".charAt(NaN), "ab"[NaN], "ab".codePointAt(-0));
+try {
+    console.log(missingString[0][echo("computed key").length]);
+} catch {
+    console.log("missing index receiver");
+}

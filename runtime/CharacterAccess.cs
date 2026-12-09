@@ -60,6 +60,10 @@ public static partial class Js
     }
     public static double MlirReadCharCode(string text, double? position) =>
         CharacterNumber(text, position.GetValueOrDefault(), CharacterKind.CharCodeAt).GetValueOrDefault();
+    public static double? MlirReadCodePoint(string text, double? position) =>
+        CharacterNumber(text, position.GetValueOrDefault(), CharacterKind.CodePointAt);
+    public static string MlirReadChar(string text, double? position) =>
+        CharacterAt(text, position.GetValueOrDefault());
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static double? CharacterNumericResult(CharacterFunction method, object receiver, double position)
@@ -72,6 +76,10 @@ public static partial class Js
     static object CharacterValue(string text, double position, CharacterKind kind)
     {
         if (kind != CharacterKind.CharAt) return BoxNumber(CharacterNumber(text, position, kind));
+        return CharacterAt(text, position);
+    }
+    static string CharacterAt(string text, double position)
+    {
         position = CharacterPosition(position);
         return position >= 0 && position < text.Length ? Iteration.CodeUnit(text[ToInt32(position)]) : "";
     }
