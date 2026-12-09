@@ -10,6 +10,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> RecordComparisons = [];
     internal readonly HashSet<int> OptionalRecordParameters = [];
     internal readonly HashSet<int> RecordArrayTruthReads = [];
+    internal readonly HashSet<int> ArrayBitwiseShortCircuits = [];
     internal readonly HashSet<int> RecursiveRecordReads = [];
     internal readonly HashSet<int> NullableRecordBindings = [];
 
@@ -526,6 +527,22 @@ internal sealed partial class MlirPlainClasses
             return false;
         }
 
+        int BitwiseArrayOperand(int id)
+        {
+            int logical = captures.Parents.at(id);
+            if (logical == 0 || incoming[id] != 1 || incoming[logical] != 1) return 0;
+            var and = N(logical);
+            if (and is not { kind: NodeKind.Binary, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                and.left != id || !is_text(get_token(and.token, c).text, "&&", c) ||
+                N(and.right).type == 0 || get_type(N(and.right).type, c).kind != TypeKind.Number) return 0;
+            var consumer = N(captures.Parents.at(logical));
+            if (consumer is not { kind: NodeKind.Binary, third: 0, fourth: 0, children: 0 } ||
+                consumer.left != logical && consumer.right != logical) return 0;
+            int op = get_token(consumer.token, c).text;
+            return is_text(op, "&", c) || is_text(op, "|", c) || is_text(op, "^", c) ||
+                is_text(op, "<<", c) || is_text(op, ">>", c) || is_text(op, ">>>", c) ? logical : 0;
+        }
+
         bool CollectLinkedUses(int[] reads, Dictionary<int, Field> fields, List<int> linkedReads, List<int> linkedWrites,
             List<int> assertions)
         {
@@ -695,7 +712,8 @@ internal sealed partial class MlirPlainClasses
                 continue;
             if (reads.Any(id => !fields.TryGetValue(RecordReadName(N(id), c), out var field) || Reads.ContainsKey(id) ||
                 linkedArguments.ContainsKey(id) && field.Storage != SelfRecordField ||
-                arrayFields.ContainsKey(RecordReadName(N(id), c)) && !captures.OwnedArrayRecordFields.ContainsKey(id) && !IsTruthRead(id)))
+                arrayFields.ContainsKey(RecordReadName(N(id), c)) && !captures.OwnedArrayRecordFields.ContainsKey(id) &&
+                    !IsTruthRead(id) && BitwiseArrayOperand(id) == 0))
                 continue;
             if (assignments.Length != 0 &&
                 (component.Any(binding => binding.List != null && binding.Assignments.Count != 0 || binding.Missing.Count != 0) ||
@@ -792,6 +810,12 @@ internal sealed partial class MlirPlainClasses
                 Reads.Add(read, field);
                 if (field.Storage == SelfRecordField) RecursiveRecordReads.Add(read);
                 if (arrayTruthReads.Contains(read)) RecordArrayTruthReads.Add(read);
+                int operand = MlirCapturePlan.OwnedIntegerStorage(field.Storage) ? BitwiseArrayOperand(read) : 0;
+                if (operand != 0)
+                {
+                    RecordArrayTruthReads.Add(read);
+                    ArrayBitwiseShortCircuits.Add(operand);
+                }
             }
             foreach (int id in binding.Assignments)
                 Writes.Add(id, layout.First(field => field.Name == N(N(id).left).name));

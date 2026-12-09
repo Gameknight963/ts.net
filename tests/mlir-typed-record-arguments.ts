@@ -391,6 +391,15 @@ console.log(guardedDictionary({ level: 1 }), guardedDictionary({ level: 1, dicti
 console.log(guardedDictionary({ level: 1, dictionary: new Uint8Array(0) }));
 console.log(guardedDictionary({ level: 1, dictionary: new Uint8Array(4) }), headerReads);
 
+function dictionaryFlags(options: DictionaryOptions): number {
+    if (options.dictionary) countBytes(0, options.dictionary);
+    // @ts-ignore Exercise bitwise coercion with optional fields in non-strict input.
+    return (8 | (options.dictionary && readHeader())) + ((options.dictionary && readHeader()) << 1);
+}
+
+console.log(dictionaryFlags({ level: 1 }), dictionaryFlags({ level: 1, dictionary: null }), headerReads);
+console.log(dictionaryFlags({ level: 1, dictionary: new Uint8Array(0) }), headerReads);
+
 interface WindowState {
     table?: Uint16Array;
     position?: number;

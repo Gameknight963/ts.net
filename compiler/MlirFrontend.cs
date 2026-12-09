@@ -2990,6 +2990,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (op is "&&" or "||")
                     {
                         if (owner.captures.OwnedArrayFallbacks.Contains(id)) return OwnedArrayFallback(n);
+                        if (owner.captures.PlainClasses.ArrayBitwiseShortCircuits.Contains(id))
+                            return Merge(Condition(n.left), () => Expect(Expression(n.right), "f64", n), () => Constant(0), n);
                         var value = Expression(n.left);
                         if (value.Addition != null) value = Convert(value, "!tsnet.value", n);
                         var condition = Truthy(value, n);

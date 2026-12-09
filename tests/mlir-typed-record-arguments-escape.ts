@@ -51,6 +51,9 @@ function readGuardedSlots(state: ArrayHook): number {
 }
 console.log(readGuardedSlots(arrayHook));
 
+function observedSlots(state: ArrayHook): number | undefined { return state.slots && 32; }
+console.log(observedSlots({}), observedSlots({ slots: new Uint16Array(0) }));
+
 function inheritedSlots(state: { __lookupGetter__?: Uint16Array }): number {
     const slots = state.__lookupGetter__ || new Uint16Array(7);
     return slots.length;
