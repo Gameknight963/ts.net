@@ -1,6 +1,9 @@
 namespace Tsnet.Mlir;
 
-public sealed class MlirTypedRejectionException(string message) : Exception(message);
+public sealed class MlirTypedRejectionException(string message) : Exception(message)
+{
+    internal string? FunctionName { get; init; }
+}
 
 internal static partial class MlirAssemblyEmitter
 {
@@ -354,6 +357,6 @@ internal static partial class MlirAssemblyEmitter
     static MlirTypedRejectionException Disabled(string function, MlirSourceLocation? source, string reason)
     {
         string location = source == null ? "" : $" at {Text(source.FileHex)}:{source.Line}:{source.Column}";
-        return new($"Dynamic code is disabled. Cannot emit {reason} in '{function}'{location}.");
+        return new($"Dynamic code is disabled. Cannot emit {reason} in '{function}'{location}.") { FunctionName = function };
     }
 }

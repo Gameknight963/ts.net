@@ -8,6 +8,7 @@
 #include "mlir/Pass/PassRegistry.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/ADT/StringExtras.h"
 
 namespace {
 using namespace mlir;
@@ -17,19 +18,21 @@ using DirectCalls = llvm::DenseMap<Operation *, SmallVector<func::FuncOp, 4>>;
 constexpr unsigned largeBody = 1000;
 
 bool keepSeparate(func::FuncOp function, const CallCounts &counts, const DirectCalls &calls) {
-    if (counts.lookup(function) < 2 || function.getSymName() == "__tsnet_initialize" ||
+    unsigned sites = counts.lookup(function);
+    if (sites == 0 || function.getSymName() == "__tsnet_initialize" ||
         function.getSymName() == "__tsnet_body") return false;
 
     unsigned operations = 0;
     bool hasTsnetOperation = false;
     if (function.walk([&](Operation *op) {
-            if (isa<tsnet::ProvenStringOp, tsnet::ProvenNumberOp>(op)) return WalkResult::interrupt();
+            if (sites > 1 && isa<tsnet::ProvenStringOp, tsnet::ProvenNumberOp>(op)) return WalkResult::interrupt();
             if (operations < largeBody) ++operations;
             hasTsnetOperation |= isa_and_nonnull<tsnet::Dialect>(op->getDialect());
             return WalkResult::advance();
         }).wasInterrupted())
         return false;
     if (operations >= largeBody && hasTsnetOperation) return true;
+    if (sites == 1) return false;
 
     // A small wrapper can become large after absorbing its single-use
     // helpers. Shared helpers get their own decision and are not counted here.
@@ -54,13 +57,18 @@ bool keepSeparate(func::FuncOp function, const CallCounts &counts, const DirectC
 
 struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(InlineTyped)
+    InlineTyped() = default;
+    InlineTyped(const InlineTyped &other) : PassWrapper(other) {}
+    Option<std::string> inlineFunction{*this, "inline-function",
+        llvm::cl::desc("Inline one otherwise retained function named by its hexadecimal symbol")};
     StringRef getArgument() const override { return "tsnet-inline-typed"; }
-    StringRef getDescription() const override { return "Inline typed calls while keeping large shared bodies separate"; }
+    StringRef getDescription() const override { return "Inline typed calls while keeping large bodies separate"; }
 
     void runOnOperation() override {
         ModuleOp module = getOperation();
         CallCounts counts;
         DirectCalls calls;
+        llvm::DenseMap<Operation *, Operation *> callers;
         module.walk([&](func::CallOp call) {
             auto caller = call->getParentOfType<func::FuncOp>();
             auto callee = SymbolTable::lookupNearestSymbolFrom<func::FuncOp>(call, call.getCalleeAttr());
@@ -68,14 +76,26 @@ struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
                 caller->getParentOp() != module || callee->getParentOp() != module) return;
             ++counts[callee];
             calls[caller].push_back(callee);
+            callers[callee] = caller;
         });
 
+        std::string kept;
         for (auto function : module.getOps<func::FuncOp>()) {
             if (!keepSeparate(function, counts, calls)) continue;
+            auto hexName = llvm::toHex(function.getSymName());
+            if (hexName == inlineFunction.getValue()) continue;
+            if (counts.lookup(function) == 1) {
+                auto caller = cast<func::FuncOp>(callers.lookup(function));
+                // Let an already retained shared wrapper absorb its private helper.
+                if (counts.lookup(caller) > 1 && keepSeparate(caller, counts, calls) &&
+                    llvm::toHex(caller.getSymName()) != inlineFunction.getValue()) continue;
+            }
             auto mark = UnitAttr::get(&getContext());
             function->setAttr(tsnet::keepCallAttr, mark);
-            module->setAttr("tsnet.kept_large_calls", mark);
+            if (!kept.empty()) kept += ',';
+            kept += hexName;
         }
+        if (!kept.empty()) module->setAttr("tsnet.kept_large_calls", StringAttr::get(&getContext(), kept));
 
         OpPassManager inliner(ModuleOp::getOperationName());
         auto result = parsePassPipeline("inline{default-pipeline=\"canonicalize{top-down=false}\"}", inliner);

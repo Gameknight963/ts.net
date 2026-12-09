@@ -167,6 +167,51 @@ static class TypedCodeChecks
                 if (run(5) != 2 * (5 + additions) || (helper == null) != needsRetry)
                     throw new InvalidOperationException("The typed inlining decision changed the result or failed to retry");
             }
+
+            string oneRetry = $$"""
+                module {
+                  func.func private @needs_caller(%key: !tsnet.number) -> f64 {
+                    %one = arith.constant 1.0 : f64
+                    %x = "tsnet.number_payload"(%key) : (!tsnet.number) -> f64
+                    %known = "tsnet.number_defined"(%key) : (!tsnet.number) -> i1
+                {{chain}}
+                    %proof = "tsnet.proven_number"(%x, %known) : (f64, i1) -> f64
+                    %result = arith.addf {{previous}}, %proof : f64
+                    return %result : f64
+                  }
+                  func.func private @independent(%x: f64) -> !tsnet.number {
+                    %one = arith.constant 1.0 : f64
+                    %present = arith.constant true
+                {{chain}}
+                    %result = "tsnet.number_pack"({{previous}}, %present) : (f64, i1) -> !tsnet.number
+                    return %result : !tsnet.number
+                  }
+                  func.func @run(%x: f64) -> f64 {
+                    %present = arith.constant true
+                    %key = "tsnet.number_pack"(%x, %present) : (f64, i1) -> !tsnet.number
+                    %first = func.call @needs_caller(%key) : (!tsnet.number) -> f64
+                    %second = func.call @independent(%x) : (f64) -> !tsnet.number
+                    %right = "tsnet.number_payload"(%second) : (!tsnet.number) -> f64
+                    %result = arith.addf %first, %right : f64
+                    return %result : f64
+                  }
+                }
+                """;
+            string separate = session.Optimize(oneRetry, MlirSession.TypedDefaultPipeline);
+            if (!separate.Contains("call @needs_caller", StringComparison.Ordinal) ||
+                !separate.Contains("call @independent", StringComparison.Ordinal) ||
+                !separate.Contains("tsnet.proven_number", StringComparison.Ordinal))
+                throw new InvalidOperationException("The first attempt must retain both functions and the unresolved proof");
+
+            byte[] retried = session.CompileAssembly(oneRetry, "SelectiveInlineRetry",
+                pipeline: MlirSession.TypedDefaultPipeline, noDynamic: true);
+            var selective = context.LoadFromStream(new MemoryStream(retried)).GetType("Program", true)!;
+            const System.Reflection.BindingFlags privateStatic = System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Static;
+            if (selective.GetMethod("run")!.CreateDelegate<Func<double, double>>()(5) != 3 * 5 + 2 * additions ||
+                selective.GetMethod("needs_caller", privateStatic) != null ||
+                selective.GetMethod("independent", privateStatic) == null)
+                throw new InvalidOperationException("Retry inlined a function whose proof was valid independently");
         }
         finally { context.Unload(); }
     }

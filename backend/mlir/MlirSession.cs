@@ -90,8 +90,7 @@ public sealed class MlirSession : IDisposable
 
         var module = OptimizeSnapshot(source, pipeline, allowUnregisteredDialects);
         if (pipeline != TypedDefaultPipeline) return Emit(module);
-        var marker = module.Attributes.FirstOrDefault(attribute =>
-            string.Equals(attribute.NameHex, KeptCallsAttribute, StringComparison.OrdinalIgnoreCase));
+        var marker = KeptCalls(module);
         if (marker == null) return Emit(module);
         try
         {
@@ -99,9 +98,35 @@ public sealed class MlirSession : IDisposable
         }
         catch (Exception error) when (error is MlirTypedRejectionException or MlirStringRepresentationException)
         {
+            // Restore a caller-side proof without reopening every large body.
+            if (error is MlirTypedRejectionException { FunctionName: { } function } &&
+                marker.Value is { Kind: "string", Hex: { } names })
+            {
+                string symbol = Convert.ToHexString(Utf8.GetBytes(function));
+                if (Utf8.GetString(Convert.FromHexString(names)).Split(',').Contains(symbol, StringComparer.Ordinal))
+                {
+                    string retryPipeline = "builtin.module(tsnet-inline-typed{inline-function=" + symbol + "}" +
+                        AfterInlining + TypedCleanup;
+                    var retry = OptimizeSnapshot(source, retryPipeline, allowUnregisteredDialects);
+                    if (KeptCalls(retry) is { } retained)
+                        retry = retry with { Attributes = retry.Attributes.Remove(retained) };
+                    try
+                    {
+                        return Emit(retry);
+                    }
+                    catch (Exception retryError) when (retryError is MlirTypedRejectionException or MlirStringRepresentationException)
+                    {
+                        // Other functions may also require inlining.
+                    }
+                }
+            }
             return Emit(OptimizeSnapshot(source, TypedFullInliningPipeline, allowUnregisteredDialects));
         }
     }
+
+    static MlirNamedAttribute? KeptCalls(MlirModuleSnapshot module) =>
+        module.Attributes.FirstOrDefault(attribute =>
+            string.Equals(attribute.NameHex, KeptCallsAttribute, StringComparison.OrdinalIgnoreCase));
 
     void Run(string source, string pipeline, bool allowUnregisteredDialects, bool skipText = false)
     {
