@@ -300,6 +300,12 @@ internal sealed partial class MlirPlainClasses
         }
 
         foreach (var (result, expression) in returned) AddInput(result, expression);
+        foreach (var origin in listOrigins)
+            foreach (int item in origin.List.DeferredItems)
+            {
+                if (!PresentListItem(item)) origin.Unsupported = true;
+                else AddInput(origin, item);
+            }
         foreach (var binding in bindings.Values)
             if (!binding.Lexical.IsParameter) AddInput(binding, binding.Lexical.Source.left);
         foreach (var (binding, expression) in argumentInputs) AddInput(binding, expression);
@@ -316,6 +322,18 @@ internal sealed partial class MlirPlainClasses
         }
         foreach (var (call, result) in resultCalls) AddUse(result, call);
         foreach (var (index, list) in elementOrigins) AddUse(list, index);
+
+        bool PresentListItem(int id)
+        {
+            for (int budget = 64; budget != 0; --budget)
+            {
+                if (N(id).kind == NodeKind.Object) return true;
+                if (N(id).kind != NodeKind.Name || Origin(id)?.Lexical is not
+                    { IsParameter: false, Source: { constant: true, left: not 0 } source }) return false;
+                id = source.left;
+            }
+            return false;
+        }
 
         bool CollectOptionalRecordUse(RecordBinding binding, OptionalRecordParameter optional, int reference)
         {
@@ -522,6 +540,8 @@ internal sealed partial class MlirPlainClasses
                 foreach (var other in component[i].Connected)
                     if (visited.Add(other)) component.Add(other);
             if (component.Any(binding => binding.Unsupported)) continue;
+            if (component.Any(binding => binding.List is { DeferredItems.Count: > 0 }) &&
+                component.Any(binding => binding.HasMissingInput || binding.List is { } source && source.Indices.Any(consumed.Contains))) continue;
             if (component.Any(binding => binding.AllReturnsPresent) &&
                 component.Any(binding => binding.HasMissingInput || binding.Optional?.MayBeMissing == true)) continue;
             // An erased required parameter can also receive undefined. Only
@@ -548,7 +568,8 @@ internal sealed partial class MlirPlainClasses
             var selfFields = literals.SelectMany(literal => literal.Value).Where(field => field.Storage == SelfRecordField)
                 .Select(field => field.Name).ToHashSet();
             if (selfFields.Count != 0 && (selfFields.Any(name => InheritedObjectProperty(name, c) || optionalFields.ContainsKey(name)) ||
-                component.Any(binding => binding.Lexical is not { IsParameter: false } || binding.HasMissingInput ||
+                component.Any(binding => (binding.List == null && binding.Lexical is not { IsParameter: false }) || binding.HasMissingInput ||
+                    binding.List is { } list && list.Indices.Any(consumed.Contains) ||
                     binding.Missing.Count != 0 || binding.Patterns.Count != 0))) continue;
             foreach (int name in selfFields) optionalFields.Add(name, new(name, 0, SelfRecordField));
             bool conflictingScalars = false;
@@ -582,6 +603,8 @@ internal sealed partial class MlirPlainClasses
             if (layout.Length == 0 || selfFields.Count != 0 && layout.Any(field =>
                 field.Storage is not (SelfRecordField or "!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string"))) continue;
             var fields = layout.ToDictionary(field => field.Name);
+            if (component.Where(binding => binding.List != null).SelectMany(binding => binding.List.Sorts.Values)
+                .Any(sort => sort.Reads.Any(read => !fields.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number"))) continue;
             int requiredCount = layout.Length - optionalFields.Count;
             if (literals.Any(literal => literal.Value.Count(field => !optionalFields.ContainsKey(field.Name)) != requiredCount ||
                 literal.Value.Any(field => field.Storage != missingField &&
@@ -591,7 +614,7 @@ internal sealed partial class MlirPlainClasses
                 arrayFields.ContainsKey(RecordReadName(N(id), c)) && !captures.OwnedArrayRecordFields.ContainsKey(id) && !IsTruthRead(id)))
                 continue;
             if (assignments.Length != 0 &&
-                (component.Any(binding => binding.List != null || binding.Missing.Count != 0) ||
+                (component.Any(binding => binding.List != null && binding.Assignments.Count != 0 || binding.Missing.Count != 0) ||
                  assignments.Any(id => Writes.ContainsKey(id) || !captures.OwnedArrayRecordFields.ContainsKey(id) &&
                      !ScalarAssignmentFits(N(id), fields)))) continue;
             if (component.Any(binding => binding.Patterns.Count != 0))

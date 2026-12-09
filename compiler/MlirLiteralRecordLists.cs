@@ -15,7 +15,7 @@ internal sealed partial class MlirPlainClasses
     internal sealed record RecordSort(Node Comparator, int[] Reads, int Capture);
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, Dictionary<int, int> Copies,
-        Dictionary<int, RecordSort> Sorts);
+        Dictionary<int, RecordSort> Sorts, List<int> DeferredItems);
     readonly List<RecordList> literalLists = [];
 
     internal static int[] RecordIncomingEdges(Compiler c)
@@ -178,6 +178,7 @@ internal sealed partial class MlirPlainClasses
             var indices = new List<int>();
             var copies = new Dictionary<int, int>();
             var sorts = new Dictionary<int, RecordSort>();
+            var deferredItems = new List<int>();
 
             bool IncludeItems(int first)
             {
@@ -192,7 +193,12 @@ internal sealed partial class MlirPlainClasses
                         fields = PrototypeCreations[initializer].Layout;
                     }
                     else fields = LiteralFields(item, c);
-                    if (fields == null) return false;
+                    if (fields == null)
+                    {
+                        if (N(item).kind is not (NodeKind.Name or NodeKind.Object)) return false;
+                        deferredItems.Add(item);
+                        continue;
+                    }
                     if (layout == null)
                     {
                         layout = fields;
@@ -252,14 +258,14 @@ internal sealed partial class MlirPlainClasses
                 }
                 else return;
             }
-            if (layout == null || indices.Count == 0 && sorts.Count == 0 ||
-                sorts.Values.Any(sort => sort.Reads.Any(read =>
-                    !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number"))) return;
+            if (indices.Count == 0 && sorts.Count == 0 || deferredItems.Count == 0 &&
+                (layout == null || sorts.Values.Any(sort => sort.Reads.Any(read =>
+                    !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number")))) return;
             // Fixed numeric records already have a lowering that can eliminate
             // list storage and checked index conversions.
-            if (binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 && sorts.Count == 0 &&
+            if (deferredItems.Count == 0 && binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 && sorts.Count == 0 &&
                 layout.All(field => field.Storage == "!tsnet.number")) return;
-            literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies, sorts));
+            literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies, sorts, deferredItems));
         }
     }
 
@@ -332,7 +338,7 @@ internal sealed partial class MlirPlainClasses
         {
             ModuleLists.Add(list.Symbol);
             captures.Captured.Remove(list.Symbol);
-            if (list.Pushes.Count == 0 && list.Copies.Count == 0 && list.Sorts.Count == 0)
+            if (list.DeferredItems.Count == 0 && list.Pushes.Count == 0 && list.Copies.Count == 0 && list.Sorts.Count == 0)
                 FixedRecordArrays.Add(list.Literal, list.Records.Count);
         }
         ListLiterals.Add(list.Literal, layout);

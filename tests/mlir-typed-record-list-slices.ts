@@ -70,3 +70,24 @@ function sortByCodeLength(): number {
 }
 
 console.log(sortByCodeLength());
+
+interface LinkedLeaf { s: number; f: number; child?: LinkedLeaf }
+function sortLinkedLeaves(): number {
+    const leaf: LinkedLeaf = { s: 0, f: 4 };
+    const alias = leaf;
+    const nodes: LinkedLeaf[] = [alias, { s: 1, f: 2, child: leaf }];
+    nodes.push({ s: 2, f: 2 });
+    const copied = nodes.slice();
+    const lengths = new Uint16Array([0, 7, 7]);
+    nodes.sort((a, b) => lengths[b.s] - lengths[a.s] || a.f - b.f);
+    leaf.f = 11;
+    console.log(nodes[0].s, nodes[1].s, copied[0].f, copied[1].s);
+    if (nodes[0].child) console.log(nodes[0].child.f);
+    try { console.log(!nodes[4].child); } catch { console.log("missing list element"); }
+    return nodes.length;
+}
+console.log(sortLinkedLeaves());
+
+const moduleLeaf: Entry = { code: 31, length: 1 };
+const moduleAliases: Entry[] = [moduleLeaf];
+console.log(moduleAliases.length, moduleAliases[0].code);
