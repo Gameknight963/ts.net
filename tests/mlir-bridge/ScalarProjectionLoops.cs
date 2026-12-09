@@ -73,6 +73,33 @@ static class ScalarProjectionLoops
             }
             finally { context.Unload(); }
         }
+        CheckIntegerCarries(session);
         Console.WriteLine("PASS loop-varying scalar payloads and presence flags under empty, SCCP-only and default pipelines");
+    }
+
+    static void CheckIntegerCarries(MlirSession session)
+    {
+        static string Merge(string name, string initial) => $$"""
+            func.func @{{name}}(%choice: i1, %input: i32) -> (i32, f64) {
+              %first = arith.constant {{initial}} : f64
+              %second = arith.sitofp %input : i32 to f64
+              cf.cond_br %choice, ^join(%first : f64), ^join(%second : f64)
+            ^join(%state: f64):
+              %bits = call @__tsnet_int32(%state) : (f64) -> i32
+              return %bits, %state : i32, f64
+            }
+            """;
+
+        const string declaration = "func.func private @__tsnet_int32(f64) -> i32";
+        const string pipeline = "builtin.module(tsnet-narrow-integer-carries)";
+        string normal = session.Optimize($"module {{\n{declaration}\n{Merge("merge", "-8.0")}\n}}", pipeline);
+        if (normal.Contains("call @__tsnet_int32") ||
+            normal.Split("arith.sitofp", StringSplitOptions.None).Length - 1 < 2)
+            throw new Exception("Expected both edges to carry integers while retaining the floating result");
+        foreach (string initial in new[] { "-0.0", "0.5" }) {
+            string mixed = session.Optimize($"module {{\n{declaration}\n{Merge("merge", initial)}\n}}", pipeline);
+            if (!mixed.Contains("call @__tsnet_int32"))
+                throw new Exception($"Expected the floating path to preserve {initial}");
+        }
     }
 }

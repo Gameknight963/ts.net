@@ -93,3 +93,26 @@ const epochBefore = Date.now();
 const currentDate = +new Date();
 const epochAfter = Date.now();
 console.log(epochBefore > 0, currentDate >= epochBefore, currentDate <= epochAfter);
+
+function signedLoop(count: number): number {
+    let state = -2147483648;
+    let total = 0;
+    for (let i = 0; i < count; ++i) {
+        total += state;
+        state = state ^ 17;
+    }
+    return total + state;
+}
+
+function mixedLoop(count: number, useNegativeZero: boolean): number {
+    let state = useNegativeZero ? -0 : 0.5;
+    let total = 0;
+    for (let i = 0; i < count; ++i) {
+        total += 1 / state;
+        state = state ^ 3;
+    }
+    return count === 0 ? 1 / state : total;
+}
+
+console.log(signedLoop(0), signedLoop(3));
+console.log(mixedLoop(0, true), mixedLoop(1, true), mixedLoop(2, false));
