@@ -16,15 +16,23 @@ internal sealed partial class MlirPlainClasses
         {
             for (int id = first; id != 0; id = N(id).next) yield return id;
         }
-        var candidates = captures.RootFunctions.Values.Where(fn =>
-                fn.left != 0 && fn.right == 0 && fn.fourth == 0 && !fn.internal_continuation &&
-                !captures.Captured.Contains(fn.symbol) && !captures.WrittenFunctions.Contains(fn.symbol) &&
-                !RecordResults.ContainsKey(fn.symbol) && get_type(fn.type, c).kind == TypeKind.Shape &&
-                N(fn.left).kind == NodeKind.Block)
-            .Select(fn => (Factory: fn, Statements: List(N(fn.left).children).ToArray()))
-            .Where(candidate => candidate.Statements.Length >= 2 &&
-                N(candidate.Statements[^2]) is { kind: NodeKind.Variable, left: not 0, constant: true } binding &&
-                N(binding.left).kind == NodeKind.Object && N(candidate.Statements[^1]).kind == NodeKind.Return)
+        var factories = captures.RootFunctions.Values.Select(fn => (Factory: fn, DirectCalls: (int[])null))
+            .Concat(captures.ModuleArrows.Values.Select(sites => (Factory: sites.Function, DirectCalls: sites.Calls)));
+        var candidates = factories.Where(candidate =>
+            {
+                var fn = candidate.Factory;
+                return fn.left != 0 && fn.right == 0 && fn.fourth == 0 && !fn.internal_continuation &&
+                    !captures.Captured.Contains(fn.symbol) && !captures.WrittenFunctions.Contains(fn.symbol) &&
+                    !RecordResults.ContainsKey(fn.symbol) && get_type(fn.type, c).kind == TypeKind.Shape &&
+                    N(fn.left).kind == NodeKind.Block;
+            })
+            .Select(candidate => (candidate.Factory, candidate.DirectCalls,
+                Statements: List(N(candidate.Factory.left).children).ToArray()))
+            .Where(candidate => candidate.Statements.Length != 0 &&
+                N(candidate.Statements[^1]) is { kind: NodeKind.Return, left: not 0 } exit &&
+                (N(exit.left).kind == NodeKind.Object || candidate.Statements.Length >= 2 &&
+                    N(candidate.Statements[^2]) is { kind: NodeKind.Variable, left: not 0, constant: true } binding &&
+                    N(binding.left).kind == NodeKind.Object))
             .ToArray();
         if (candidates.Length == 0) return;
 
@@ -83,23 +91,32 @@ internal sealed partial class MlirPlainClasses
             return List(parameter).All(id => N(id).left != 0 || N(id).constant);
         }
 
-        foreach (var (factory, statements) in candidates) Select(factory, statements);
+        foreach (var (factory, directCalls, statements) in candidates) Select(factory, directCalls, statements);
 
-        void Select(Node factory, int[] statements)
+        void Select(Node factory, int[] directCalls, int[] statements)
         {
             int factoryId = FunctionId(factory);
-            if (functionValues.Contains(factory.symbol) || declarations.Contains(factory.symbol)) return;
-            int objectBinding = statements[^2];
-            int result = statements[^1];
-            var variable = N(objectBinding);
-            var literal = N(variable.left);
-            if (!Declaration(objectBinding) || !variable.constant || literal.kind != NodeKind.Object ||
-                literal.right != 0 || literal.children == 0 || incoming[variable.left] != 1 ||
-                N(result) is not { kind: NodeKind.Return, left: not 0 } exit ||
-                N(exit.left) is not { kind: NodeKind.Name } returned || returned.symbol != variable.symbol ||
-                RecordLiterals.ContainsKey(variable.left) || LocalInstances.ContainsKey(variable.symbol) ||
-                !statements.Take(statements.Length - 2).All(Declaration))
-                return;
+            if ((directCalls == null && functionValues.Contains(factory.symbol)) || declarations.Contains(factory.symbol)) return;
+            var exit = N(statements[^1]);
+            int objectId = exit.left;
+            int? self = null;
+            int declarationCount = statements.Length - 1;
+            if (N(objectId).kind != NodeKind.Object)
+            {
+                int objectBinding = statements[^2];
+                var variable = N(objectBinding);
+                if (!Declaration(objectBinding) || !variable.constant ||
+                    N(exit.left) is not { kind: NodeKind.Name } returned || returned.symbol != variable.symbol ||
+                    LocalInstances.ContainsKey(variable.symbol)) return;
+                self = variable.symbol;
+                objectId = variable.left;
+                declarationCount--;
+            }
+            var literal = N(objectId);
+            var stateDeclarations = statements.Take(declarationCount).ToArray();
+            if (literal.right != 0 || literal.children == 0 || incoming[objectId] != 1 ||
+                RecordLiterals.ContainsKey(objectId) || ClosureObjects.ContainsKey(objectId) ||
+                !stateDeclarations.All(Declaration)) return;
             var parameters = List(factory.children).ToArray();
             if (!parameters.All(id => PlainParameter(id) && declarations[N(id).symbol].Count() == 1))
                 return;
@@ -124,7 +141,7 @@ internal sealed partial class MlirPlainClasses
             }
 
             var selfReturns = new HashSet<int>();
-            foreach (int read in names[variable.symbol])
+            foreach (int read in self is int selfSymbol ? names[selfSymbol] : [])
             {
                 if (read == exit.left) continue;
                 int parent = Parent(read);
@@ -140,11 +157,11 @@ internal sealed partial class MlirPlainClasses
                 int body = N(id).left;
                 var last = N(body).kind == NodeKind.Block ? N(List(N(body).children).LastOrDefault()) : N(body);
                 if (last.kind != NodeKind.Return || returns[id].Any(r =>
-                    N(r).left == 0 || N(N(r).left) is not { kind: NodeKind.Name } name || name.symbol != variable.symbol)) return;
+                    N(r).left == 0 || N(N(r).left) is not { kind: NodeKind.Name } name || name.symbol != self)) return;
             }
             var state = new Dictionary<int, Field>();
             var fieldNames = new HashSet<int>();
-            foreach (int id in parameters.Concat(statements.Take(statements.Length - 2)))
+            foreach (int id in parameters.Concat(stateDeclarations))
             {
                 var binding = N(id);
                 var references = names[binding.symbol].Where(read => Owner(read) != factoryId).ToArray();
@@ -158,13 +175,14 @@ internal sealed partial class MlirPlainClasses
             }
             if (state.Count == 0) return;
 
-            var uses = new Queue<int>();
-            foreach (int name in names[factory.symbol])
-            {
-                int call = Parent(name);
-                if (call == 0 || incoming[name] != 1 || !PlainCall(call, name, factory)) return;
-                uses.Enqueue(call);
-            }
+            var uses = new Queue<int>(directCalls ?? []);
+            if (directCalls == null)
+                foreach (int name in names[factory.symbol])
+                {
+                    int call = Parent(name);
+                    if (call == 0 || incoming[name] != 1 || !PlainCall(call, name, factory)) return;
+                    uses.Enqueue(call);
+                }
             if (uses.Count == 0) return;
             var aliases = new Dictionary<int, bool>();
             var calls = new Dictionary<int, int>();
@@ -205,9 +223,13 @@ internal sealed partial class MlirPlainClasses
             if (calls.Count == 0 || comparisons.Any(id => !values.Contains(N(id).left) || !values.Contains(N(id).right))) return;
 
             var layout = state.Values.ToArray();
-            var closure = new ClosureObject(variable.symbol, state, layout);
-            ClosureObjects.Add(variable.left, closure);
-            LocalInstances.Add(variable.symbol, layout);
+            var closure = new ClosureObject(self, state, layout);
+            ClosureObjects.Add(objectId, closure);
+            if (self is int bindingSymbol)
+            {
+                LocalInstances.Add(bindingSymbol, layout);
+                captures.Captured.Remove(bindingSymbol);
+            }
             RecordResults.Add(factory.symbol, layout);
             foreach (var method in methods.Values)
             {
@@ -221,7 +243,6 @@ internal sealed partial class MlirPlainClasses
                 (moduleBinding ? Instances : LocalInstances).Add(symbol, layout);
             foreach (var (call, method) in calls) Calls.Add(call, method);
             RecordComparisons.UnionWith(comparisons);
-            captures.Captured.Remove(variable.symbol);
             captures.Captured.ExceptWith(state.Keys);
             captures.Captured.ExceptWith(aliases.Keys);
         }

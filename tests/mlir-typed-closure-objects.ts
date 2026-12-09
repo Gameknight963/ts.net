@@ -63,3 +63,34 @@ console.log(shared.append(argument("x")).append(argument("y")).read());
 console.log(count().add().add(3).read());
 console.log(label(), label(undefined), label("!end"));
 console.log(label(void argument("side effect")));
+
+function createCounter(initial: number) {
+    let total: number = initial;
+    return {
+        add(amount: number): void { total += amount; },
+        read(): number { return total; },
+    };
+}
+
+const counterA = createCounter(40);
+const counterB = createCounter(100);
+const counterAlias = counterA;
+counterAlias.add(2);
+console.log(counterA.read(), counterB.read(), counterA === counterAlias, counterA === counterB);
+
+function measureText(): number {
+    const meter = makeMeter(argument("meter"));
+    meter.append(argument(" test"));
+    return meter.read();
+}
+
+try { console.log(measureText()); }
+catch { console.log("meter unavailable"); }
+const makeMeter = (initial: string) => {
+    let size: number = argument(initial).length;
+    return {
+        append(text: string): void { size += text.length; },
+        read(): number { return size; },
+    };
+};
+console.log(measureText());
