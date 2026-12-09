@@ -176,6 +176,16 @@ internal sealed partial class MlirPlainClasses
                 AddInput(binding, node.right, budget - 1);
                 AddInput(binding, node.third, budget - 1);
             }
+            else if (node is { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                is_text(get_token(node.token, c).text, "||", c) && N(node.left).kind == NodeKind.Name &&
+                N(node.right).kind == NodeKind.Object && Origin(node.left) is { Optional: { } optional } source &&
+                incoming[node.left] == 1 && consumed.Add(node.left))
+            {
+                // The left record can be missing, but either result of the default expression is a record.
+                optional.GuardReferences.Add(node.left);
+                Connect(binding, source);
+                AddInput(binding, node.right, budget - 1);
+            }
             else if (IsMissing(node))
             {
                 binding.HasMissingInput = true;

@@ -391,3 +391,22 @@ function testTableTruth(state: TableState, clear: boolean): number {
 console.log(testTableTruth({}, false));
 console.log(testTableTruth({ table: null }, true));
 console.log(testTableTruth({ table: new Uint16Array(0) }, false));
+
+interface LevelOptions { level?: number }
+let levelDefaults = 0;
+function nextLevelDefault(): number { ++levelDefaults; return 4; }
+
+function incrementLevel(options: LevelOptions): number {
+    options.level = (options.level ?? 0) + 1;
+    return options.level;
+}
+function forwardLevel(options?: LevelOptions): number {
+    return incrementLevel(options || { level: nextLevelDefault() });
+}
+function forwardEmptyLevel(options?: LevelOptions): number {
+    return incrementLevel(options || {});
+}
+
+const sharedOptions: LevelOptions = { level: 8 };
+console.log(forwardLevel(), forwardLevel(sharedOptions), sharedOptions.level, levelDefaults);
+console.log(forwardEmptyLevel(), forwardEmptyLevel(sharedOptions), sharedOptions.level);
