@@ -13,7 +13,13 @@ public sealed class MlirSession : IDisposable
     // edge around an empty cycle. Process the cycle before its incoming edges,
     // including the canonicalizer run internally by the inliner.
     // Byte-read guards use the original unpack/pack structure to prove key and presence.
-    public const string DefaultPipeline = "builtin.module(inline{default-pipeline=\"canonicalize{top-down=false}\"},sroa,mem2reg,sccp,canonicalize{top-down=false},cse,tsnet-guard-loop-reads,tsnet-guard-loop-stores,tsnet-forward-byte-copies,tsnet-byte-prefixes,tsnet-guard-byte-reads,tsnet-regexp-match-views,tsnet-integer-results,tsnet-const-capture-arguments,tsnet-increment-number-indices,tsnet-scalar-spreads,tsnet-scalar-records,tsnet-remove-scalar-repacks,tsnet-move-number-indices,canonicalize{top-down=false},tsnet-prove-byte-indices,canonicalize{top-down=false},symbol-dce)";
+    const string InlinePass = "inline{default-pipeline=\"canonicalize{top-down=false}\"}";
+    const string AfterInlining = ",sroa,mem2reg,sccp,canonicalize{top-down=false},cse,tsnet-guard-loop-reads,tsnet-guard-loop-stores,tsnet-forward-byte-copies,tsnet-byte-prefixes,tsnet-guard-byte-reads,tsnet-regexp-match-views,tsnet-integer-results,tsnet-const-capture-arguments,tsnet-increment-number-indices,tsnet-scalar-spreads,tsnet-scalar-records,tsnet-remove-scalar-repacks,tsnet-move-number-indices,canonicalize{top-down=false},tsnet-prove-byte-indices,canonicalize{top-down=false},symbol-dce";
+    const string TypedCleanup = ",tsnet-drop-unused-string-proofs)";
+    public const string DefaultPipeline = "builtin.module(" + InlinePass + AfterInlining + ")";
+    public const string TypedDefaultPipeline = "builtin.module(tsnet-inline-typed" + AfterInlining + TypedCleanup;
+    const string TypedFullInliningPipeline = "builtin.module(" + InlinePass + AfterInlining + TypedCleanup;
+    static readonly string KeptCallsAttribute = Convert.ToHexString("tsnet.kept_large_calls"u8);
     static readonly Encoding Utf8 = new UTF8Encoding(false, true);
     readonly object gate = new();
     readonly SessionHandle handle;
@@ -78,8 +84,24 @@ public sealed class MlirSession : IDisposable
         IReadOnlyDictionary<string, MlirExternalBinding>? bindings = null,
         string pipeline = DefaultPipeline, bool allowUnregisteredDialects = false, string? entryFunction = null,
         bool useRuntimeEntry = false, bool noDynamic = false)
-        => MlirAssemblyEmitter.Emit(OptimizeSnapshot(source, pipeline, allowUnregisteredDialects), assemblyName,
-            bindings, entryFunction, useRuntimeEntry, noDynamic);
+    {
+        byte[] Emit(MlirModuleSnapshot module) =>
+            MlirAssemblyEmitter.Emit(module, assemblyName, bindings, entryFunction, useRuntimeEntry, noDynamic);
+
+        var module = OptimizeSnapshot(source, pipeline, allowUnregisteredDialects);
+        if (pipeline != TypedDefaultPipeline) return Emit(module);
+        var marker = module.Attributes.FirstOrDefault(attribute =>
+            string.Equals(attribute.NameHex, KeptCallsAttribute, StringComparison.OrdinalIgnoreCase));
+        if (marker == null) return Emit(module);
+        try
+        {
+            return Emit(module with { Attributes = module.Attributes.Remove(marker) });
+        }
+        catch (Exception error) when (error is MlirTypedRejectionException or MlirStringRepresentationException)
+        {
+            return Emit(OptimizeSnapshot(source, TypedFullInliningPipeline, allowUnregisteredDialects));
+        }
+    }
 
     void Run(string source, string pipeline, bool allowUnregisteredDialects, bool skipText = false)
     {

@@ -864,7 +864,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (reason != null)
                 lowered = "// General string storage fallback: " + reason.Replace('\r', ' ').Replace('\n', ' ') + "\n" + lowered;
             string candidatePipeline = typed && pipeline == MlirSession.DefaultPipeline
-                ? pipeline[..^1] + ",tsnet-drop-unused-string-proofs)" : pipeline;
+                ? MlirSession.TypedDefaultPipeline : pipeline;
             return (lowered, session.CompileAssembly(lowered, assemblyName, bindings, pipeline: candidatePipeline,
                 entryFunction: "__tsnet_body", useRuntimeEntry: !typed, noDynamic: typed));
         }

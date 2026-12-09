@@ -40,6 +40,7 @@ static class TypedCodeChecks
         CheckDelegates(session);
         CheckRecursiveRecords(session);
         CheckFreshRecordFields(session);
+        CheckTypedInlining(session);
         Console.WriteLine("PASS typed emission and rejection of dynamic storage, runtime calls, and entry points");
 
         void Reject(string source, MlirExternalBinding? externalBinding = null, bool runtimeEntry = false)
@@ -56,6 +57,82 @@ static class TypedCodeChecks
             }
             throw new InvalidOperationException("A dynamic assembly passed typed-only validation");
         }
+    }
+
+    static void CheckTypedInlining(MlirSession session)
+    {
+        const int additions = 1000;
+        var chain = new System.Text.StringBuilder();
+        string previous = "%x";
+        for (int index = 0; index < additions; ++index)
+        {
+            string next = $"%sum{index}";
+            chain.AppendLine($"    {next} = arith.addf {previous}, %one : f64");
+            previous = next;
+        }
+        string source = $$"""
+            module {
+              func.func private @helper(%x: f64) -> !tsnet.number {
+                %one = arith.constant 1.0 : f64
+                %present = arith.constant true
+            {{chain}}
+                %result = "tsnet.number_pack"({{previous}}, %present) : (f64, i1) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+              func.func private @wrapper(%x: f64) -> !tsnet.number {
+                %result = func.call @helper(%x) : (f64) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+              func.func @run(%x: f64) -> f64 {
+                %first = func.call @wrapper(%x) : (f64) -> !tsnet.number
+                %second = func.call @helper(%x) : (f64) -> !tsnet.number
+                %left = "tsnet.number_payload"(%first) : (!tsnet.number) -> f64
+                %right = "tsnet.number_payload"(%second) : (!tsnet.number) -> f64
+                %result = arith.addf %left, %right : f64
+                return %result : f64
+              }
+            }
+            """;
+        string optimized = session.Optimize(source, MlirSession.TypedDefaultPipeline);
+        if (!optimized.Contains("func.func private @helper", StringComparison.Ordinal) ||
+            !optimized.Contains("call @helper", StringComparison.Ordinal) ||
+            optimized.Contains("@wrapper", StringComparison.Ordinal) ||
+            optimized.Contains("tsnet.keep_call", StringComparison.Ordinal))
+            throw new InvalidOperationException("The large shared method was inlined or its caller could not be inlined");
+
+        string sharedWrapper = source
+            .Replace("func.func private @wrapper", "func.func @wrapper", StringComparison.Ordinal)
+            .Replace("%second = func.call @helper", "%second = func.call @wrapper", StringComparison.Ordinal);
+        string wrapperOutput = session.Optimize(sharedWrapper, MlirSession.TypedDefaultPipeline);
+        if (!wrapperOutput.Contains("call @wrapper", StringComparison.Ordinal) ||
+            wrapperOutput.Contains("@helper", StringComparison.Ordinal))
+            throw new InvalidOperationException("A shared wrapper should absorb its single-use helper and remain callable");
+
+        string needsProof = source.Replace("%result = arith.addf %left, %right : f64", """
+            %present = "tsnet.number_defined"(%first) : (!tsnet.number) -> i1
+            %checked = "tsnet.proven_number"(%left, %present) : (f64, i1) -> f64
+            %result = arith.addf %checked, %right : f64
+            """, StringComparison.Ordinal);
+        string initial = session.Optimize(needsProof, MlirSession.TypedDefaultPipeline);
+        if (!initial.Contains("tsnet.proven_number", StringComparison.Ordinal))
+            throw new InvalidOperationException("The typed inlining retry fixture did not require a proof");
+
+        var context = new AssemblyLoadContext("TypedInlining", isCollectible: true);
+        try
+        {
+            foreach (bool needsRetry in new[] { false, true })
+            {
+                byte[] image = session.CompileAssembly(needsRetry ? needsProof : source, $"Inlining{needsRetry}",
+                    pipeline: MlirSession.TypedDefaultPipeline, noDynamic: true);
+                var program = context.LoadFromStream(new MemoryStream(image)).GetType("Program", true)!;
+                var run = program.GetMethod("run")!.CreateDelegate<Func<double, double>>();
+                var helper = program.GetMethod("helper", System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.Static);
+                if (run(5) != 2 * (5 + additions) || (helper == null) != needsRetry)
+                    throw new InvalidOperationException("The typed inlining decision changed the result or failed to retry");
+            }
+        }
+        finally { context.Unload(); }
     }
 
     static void CheckFreshRecordFields(MlirSession session)

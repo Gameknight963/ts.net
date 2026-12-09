@@ -20,7 +20,7 @@ else()
     MLIRMemRefDialect MLIRUBDialect MLIRControlFlowInterfaces MLIRMemorySlotInterfaces MLIRAnalysis)
 endif()
 
-add_library(tsnet_mlir SHARED bridge.cpp snapshot.cpp tsnet_dialect.cpp guarded_loop_reads.cpp guarded_loop_stores.cpp guarded_byte_reads.cpp prove_byte_indices.cpp guarded_byte_loops.cpp regexp_match_views.cpp integer_results.cpp constant_capture_arguments.cpp scalar_repacks.cpp increment_number_indices.cpp move_number_indices.cpp scalar_spreads.cpp scalar_records.cpp)
+add_library(tsnet_mlir SHARED bridge.cpp snapshot.cpp tsnet_dialect.cpp guarded_loop_reads.cpp guarded_loop_stores.cpp guarded_byte_reads.cpp prove_byte_indices.cpp guarded_byte_loops.cpp regexp_match_views.cpp integer_results.cpp constant_capture_arguments.cpp scalar_repacks.cpp increment_number_indices.cpp move_number_indices.cpp scalar_spreads.cpp scalar_records.cpp inline_typed.cpp)
 target_compile_features(tsnet_mlir PRIVATE cxx_std_17)
 target_include_directories(tsnet_mlir SYSTEM PRIVATE ${MLIR_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
 target_link_libraries(tsnet_mlir PRIVATE ${bridge_libs})
