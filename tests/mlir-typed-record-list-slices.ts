@@ -296,3 +296,21 @@ function missingNestedCell(): boolean {
     return rows[0][nestedCellIndex()] === undefined;
 }
 console.log(missingNestedCell());
+
+type RowHolder = { leading: string; rows: MappedCell[][]; trailing: string };
+function traceRowLabel(value: string): string {
+    console.log("initialize", value);
+    return value;
+}
+function populateRowFields(): number {
+    const left: RowHolder = { leading: traceRowLabel("left"), rows: [], trailing: traceRowLabel("end left") };
+    const right: RowHolder = { leading: traceRowLabel("right"), rows: [], trailing: traceRowLabel("end right") };
+    left.rows.push("one|two".split("|").map((text: string, index: number): MappedCell => ({ text, width: index })));
+    right["rows"].push("three".split("|").map((text: string, index: number): MappedCell => ({ text, width: index })));
+    console.log(left.leading, left.trailing, right.leading, right.trailing);
+    console.log(left.rows[0][1].text, right.rows[0][0].text, left.rows[0].length, right.rows[0].length);
+    try { console.log(left.rows[1][nestedCellIndex()].width); }
+    catch { console.log("missing field row"); }
+    return left.rows.length + right.rows.length;
+}
+console.log(populateRowFields());

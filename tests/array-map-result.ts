@@ -62,3 +62,12 @@ function mixedNestedRows(a: string, b: string): number {
     return (rows[0][0].extra ?? 0) + (rows[1][0].extra ?? 0);
 }
 console.log(mixedNestedRows("first", "second"));
+
+function replaceRowField(text: string): number {
+    const item: { rows: Cell[][] } = { rows: [] };
+    item.rows.push(text.split("|").map((text: string, index: number): Cell => ({ text, index })));
+    const oldRows = item.rows;
+    item.rows = [[{ text: "replaced", index: oldRows[0].length }]];
+    return oldRows[0][0].text.length + item.rows[0][0].index;
+}
+console.log(replaceRowField("one|two"));

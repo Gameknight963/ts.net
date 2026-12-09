@@ -75,6 +75,7 @@ internal sealed partial class MlirPlainClasses
             for (int id = first; id != 0; id = N(id).next) yield return id;
         }
         var flatModule = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
+        var rowOwners = literalLists.Where(list => list.Rows?.Owner != null).Select(list => list.Symbol).ToHashSet();
         var bindings = new Dictionary<int, RecordBinding>();
         var declarations = captures.Declarations.ToLookup(d => d.Value.Storage.symbol);
         foreach (var group in declarations)
@@ -84,7 +85,7 @@ internal sealed partial class MlirPlainClasses
             var node = source.Source;
             if (!CouldBeRecord(source.Storage) || node.kind != NodeKind.Variable || captures.RegExpBindings.Contains(node.symbol) ||
                 captures.TypedArrayBindings.ContainsKey(node.symbol) ||
-                captures.TypedCallbackBindings.ContainsKey(node.symbol) ||
+                captures.TypedCallbackBindings.ContainsKey(node.symbol) || rowOwners.Contains(node.symbol) ||
                 source.Scope == 0 && !flatModule.Contains(id) ||
                 source.Scope != 0 && captures.Captured.Contains(node.symbol) ||
                 Instances.ContainsKey(node.symbol) || LocalInstances.ContainsKey(node.symbol))

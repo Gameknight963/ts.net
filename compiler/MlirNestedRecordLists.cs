@@ -4,7 +4,8 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
-    sealed record NestedRows(List<int> Reads, Dictionary<int, RecordMap> Maps);
+    sealed record NestedRowOwner(int Literal, Field[] Fields, Dictionary<int, int> Reads);
+    sealed record NestedRows(List<int> Reads, Dictionary<int, RecordMap> Maps, NestedRowOwner Owner);
     internal readonly Dictionary<int, Field[]> NestedRowBindings = [];
     internal readonly Dictionary<int, Field[]> NestedRowLiterals = [];
     internal readonly Dictionary<int, Field[]> NestedRowReads = [];
@@ -13,9 +14,59 @@ internal sealed partial class MlirPlainClasses
         element != 0 && get_type(element, c) is { kind: TypeKind.Array, element: not 0 } row &&
         get_type(row.element, c).kind == TypeKind.Shape;
 
-    static RecordList PlanNestedRows(MlirLexicalBinding binding, Compiler c, MlirCapturePlan captures,
+    static int NestedFieldLiteral(MlirLexicalBinding binding, Compiler c)
+    {
+        var literal = get_node(binding.Source.left, c);
+        for (int entry = literal.children; entry != 0; entry = get_node(entry, c).next)
+        {
+            var member = get_node(entry, c);
+            if (member is not { kind: NodeKind.Property, name: not 0, left: not 0 } ||
+                get_node(member.left, c) is not { kind: NodeKind.Array, children: 0 }) continue;
+            int declared = field(binding.Storage.type, member.name, c);
+            if (declared != 0 && get_type(get_field(declared, c).type, c) is
+                { kind: TypeKind.Array, element: not 0 } array && IsNestedRecordList(array.element, c))
+                return member.left;
+        }
+        return 0;
+    }
+
+    RecordList PlanNestedRowField(MlirLexicalBinding binding, int literal, Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
         int[] incoming, DenseStringArrayProof density)
+    {
+        int record = binding.Source.left;
+        if (incoming[record] != 1 || incoming[literal] != 1) return null;
+        var fields = LiteralFields(record, c, leafStorage: id =>
+        {
+            if (id == literal) return "!tsnet.clr_list";
+            var value = get_node(id, c);
+            return value.type != 0 && get_type(value.type, c).kind == TypeKind.String
+                ? "!tsnet.optional_string" : null;
+        });
+        if (fields == null || fields.Any(field => incoming[field.Initializer] != 1)) return null;
+        var planned = fields.ToDictionary(field => field.Name);
+        var reads = new Dictionary<int, int>();
+        var receivers = new List<int>();
+        foreach (int reference in names[binding.Storage.symbol])
+        {
+            int read = captures.Parents.at(reference);
+            if (read == 0 || incoming[reference] != 1 || incoming[read] != 1 || Reads.ContainsKey(read))
+                return null;
+            var member = get_node(read, c);
+            int name = RecordReadName(member, c);
+            if (member.left != reference || !planned.TryGetValue(name, out var field) ||
+                !ReadOnlyUse(read, c, captures.Parents, stopAtOuterProperty: true)) return null;
+            reads.Add(read, name);
+            if (field.Initializer == literal) receivers.Add(read);
+        }
+        return PlanNestedRows(binding, literal, receivers, c, captures, names, declarations, incoming, density,
+            new(record, fields, reads));
+    }
+
+    static RecordList PlanNestedRows(MlirLexicalBinding binding, int literal, IEnumerable<int> receivers,
+        Compiler c, MlirCapturePlan captures,
+        ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
+        int[] incoming, DenseStringArrayProof density, NestedRowOwner holder = null)
     {
         int symbol = binding.Storage.symbol;
         int declaration = declarations[symbol].Single().Key;
@@ -30,7 +81,9 @@ internal sealed partial class MlirPlainClasses
         int Parent(int id) => captures.Parents.at(id);
         bool ReadOnly(int id) => ReadOnlyUse(id, c, captures.Parents, stopAtOuterProperty: true);
 
-        foreach (int reference in names[symbol])
+        if (holder != null && holder.Reads.Keys.Any(read => !captures.BindingPrecedes(declaration, read, incoming, c)))
+            return null;
+        foreach (int reference in receivers)
         {
             if (!captures.BindingPrecedes(declaration, reference, incoming, c)) return null;
             int member = Parent(reference);
@@ -62,8 +115,8 @@ internal sealed partial class MlirPlainClasses
             }
             pushes.Add(invocation);
         }
-        return layout == null ? null : new(symbol, binding.Source.left, false, records, lengths, pushes, elements,
-            [], [], [], [], null, new(rows, maps));
+        return layout == null ? null : new(symbol, literal, false, records, lengths, pushes, elements,
+            [], [], [], [], null, new(rows, maps, holder));
 
         bool Member(int id, int receiver) => id != 0 && incoming[id] == 1 &&
             N(id) is { third: 0, fourth: 0, children: 0 } member && member.left == receiver;

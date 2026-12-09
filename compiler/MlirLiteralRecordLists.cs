@@ -52,7 +52,9 @@ internal sealed partial class MlirPlainClasses
     static bool SameField(Field field, Field other) =>
         field.Name == other.Name && field.Storage == other.Storage && field.MethodSymbol == other.MethodSymbol &&
         field.StoredClosure == other.StoredClosure && (field.Nested == null ? other.Nested == null :
-            other.Nested != null && SameFieldLayout(field.Nested, other.Nested));
+            other.Nested != null && SameFieldLayout(field.Nested, other.Nested)) &&
+        (field.RowLayout == null ? other.RowLayout == null :
+            other.RowLayout != null && SameFieldLayout(field.RowLayout, other.RowLayout));
 
     internal static Field[] LiteralFields(int id, Compiler c, bool allowNested = false, int budget = 16,
         Func<int, string> leafStorage = null, Func<int, int> literalMethod = null, Func<int, int> storedClosure = null,
@@ -159,7 +161,13 @@ internal sealed partial class MlirPlainClasses
              IsNestedRecordList(type.element, c) ||
              prototypePushArguments.Count != 0 && get_type(type.element, c).kind == TypeKind.Any) &&
             !Lists.ContainsKey(binding.Storage.symbol)).ToArray();
-        if (candidates.Length == 0) return;
+        var fieldCandidates = captures.Declarations.Values.Where(binding => LocalConstant(binding) &&
+            binding.Source.left != 0 && binding.Storage.type != 0 &&
+            get_type(binding.Storage.type, c).kind == TypeKind.Shape && N(binding.Source.left).kind == NodeKind.Object &&
+            !LocalInstances.ContainsKey(binding.Storage.symbol) && !RecordLiterals.ContainsKey(binding.Source.left))
+            .Select(binding => (Binding: binding, Literal: NestedFieldLiteral(binding, c)))
+            .Where(candidate => candidate.Literal != 0).ToArray();
+        if (candidates.Length == 0 && fieldCandidates.Length == 0) return;
 
         int Parent(int id) => captures.Parents.at(id);
         var ids = Enumerable.Range(1, c.node_store.count());
@@ -177,10 +185,17 @@ internal sealed partial class MlirPlainClasses
             {
                 if (binding.Scope == 0 || N(binding.Source.left) is not { kind: NodeKind.Array, children: 0 }) continue;
                 density ??= new(c, captures, names, declarations, incoming);
-                if (PlanNestedRows(binding, c, captures, names, declarations, incoming, density) is {} rows)
+                if (PlanNestedRows(binding, binding.Source.left, names[binding.Storage.symbol],
+                    c, captures, names, declarations, incoming, density) is {} rows)
                     literalLists.Add(rows);
             }
             else SelectList(binding);
+        }
+        foreach (var (binding, literal) in fieldCandidates)
+        {
+            density ??= new(c, captures, names, declarations, incoming);
+            if (PlanNestedRowField(binding, literal, c, captures, names, declarations, incoming, density) is {} rows)
+                literalLists.Add(rows);
         }
 
         void SelectList(MlirLexicalBinding binding)
@@ -508,7 +523,16 @@ internal sealed partial class MlirPlainClasses
     {
         if (list.Rows is {} rows)
         {
-            NestedRowBindings.Add(list.Symbol, layout);
+            if (rows.Owner is {} holder)
+            {
+                var fields = holder.Fields.Select(field => field.Initializer == list.Literal
+                    ? field with { RowLayout = layout } : field).ToArray();
+                RecordLiterals.Add(holder.Literal, fields);
+                LocalInstances.Add(list.Symbol, fields);
+                var byName = fields.ToDictionary(field => field.Name);
+                foreach (var (read, name) in holder.Reads) Reads.Add(read, byName[name]);
+            }
+            else NestedRowBindings.Add(list.Symbol, layout);
             NestedRowLiterals.Add(list.Literal, layout);
             foreach (int read in rows.Reads) NestedRowReads.Add(read, layout);
             foreach (var (call, map) in rows.Maps) PublishRecordMap(call, map, layout);
