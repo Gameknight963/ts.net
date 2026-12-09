@@ -21,7 +21,8 @@ internal sealed partial class MlirFrontend
             int Candidate(int operand)
             {
                 if (N(operand) is not { kind: NodeKind.Name, symbol: not 0 } local ||
-                    Captured(local.symbol) || definedLoopLocals.Contains(local.symbol) ||
+                    Captured(local.symbol) || owner.captures.LocalArrowCells.ContainsKey(local.symbol) ||
+                    definedLoopLocals.Contains(local.symbol) ||
                     !initialized.Contains(local.symbol) || !slots.TryGetValue(local.symbol, out var slot) ||
                     owner.StorageType(slot) != "f64") return 0;
                 return WritesLocal(local.symbol) ? 0 : local.symbol;

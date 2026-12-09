@@ -8,9 +8,11 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, LocalArrow> LocalArrowCalls = [];
     internal readonly Dictionary<int, LocalArrow> LocalArrowFunctions = [];
     internal readonly HashSet<int> LocalArrowDeclarations = [];
+    internal readonly Dictionary<int, MlirPlainClasses.Field> LocalArrowCells = [];
 
     readonly Dictionary<int, LocalArrow> localArrowCandidates = [];
     readonly Dictionary<int, HashSet<int>> localArrowReaders = [];
+    readonly Dictionary<int, MlirPlainClasses.Field> localArrowCellCandidates = [];
 
     bool CapturedOnlyByLocalArrows(int symbol) => localArrowReaders.ContainsKey(symbol);
 
@@ -63,22 +65,33 @@ internal sealed partial class MlirCapturePlan
                 var (outerId, outer) = group.Single();
                 // Local bindings of the arrow are not incoming captures.
                 if (Owner(outerId) == value.left) continue;
+                bool mutable = !outer.IsParameter && !outer.Source.constant;
                 if (Owner(outerId) != owner || outer.IsVar || outer.Storage.type == 0 ||
                     (outer.IsParameter ? !OrdinaryForwardingParameter(outer.Source) :
-                        outer.Source is not { kind: NodeKind.Variable, constant: true, left: not 0,
+                        outer.Source is not { kind: NodeKind.Variable, left: not 0,
                             right: 0, third: 0, fourth: 0 } || !sites.Calls.All(call => Precedes(outerId, call))) ||
-                    names[symbol].Any(read => incoming[read] != 1 || IsWithin(read, outerId) || WritesBinding(read)))
+                    names[symbol].Any(read => incoming[read] != 1 || IsWithin(read, outerId) ||
+                        UnsupportedBindingUse(read, mutable) ||
+                        mutable && Owner(read) == owner && !Precedes(outerId, read)))
                 {
                     valid = false;
                     break;
                 }
                 var type = get_type(outer.Storage.type, c);
+                if (mutable && (Parent(outerId) != N(owner).left || type.kind is not (TypeKind.Number or TypeKind.Boolean)))
+                {
+                    valid = false;
+                    break;
+                }
                 if (type.kind is not (TypeKind.Number or TypeKind.Boolean) && ++arrayCaptures != 1)
                 {
                     valid = false;
                     break;
                 }
                 captures.Add(outer.Storage);
+                if (mutable)
+                    localArrowCellCandidates.TryAdd(symbol, new(get_symbol(symbol, c).name, 0,
+                        type.kind == TypeKind.Number ? "!tsnet.number" : "!tsnet.optional_boolean"));
             }
             if (valid) localArrowCandidates.Add(local.symbol, new(sites, captures.ToArray()));
         }
@@ -129,14 +142,15 @@ internal sealed partial class MlirCapturePlan
                 if (sibling == call) return true;
             return false;
         }
-        bool WritesBinding(int read)
+        bool UnsupportedBindingUse(int read, bool mutable)
         {
             for (int child = read, id = Parent(read); id != 0; child = id, id = Parent(id))
             {
                 var context = N(id);
                 if (context.kind is NodeKind.Function or NodeKind.Property or NodeKind.Index) return false;
                 if (context.kind == NodeKind.Destructure && context.left != child ||
-                    context.left == child && context.kind is NodeKind.Assign or NodeKind.Update or NodeKind.ForOf or NodeKind.ForIn)
+                    context.left == child && (context.kind is NodeKind.ForOf or NodeKind.ForIn ||
+                        !mutable && context.kind is (NodeKind.Assign or NodeKind.Update)))
                     return true;
             }
             return false;
@@ -145,16 +159,34 @@ internal sealed partial class MlirCapturePlan
 
     void FinalizeLocalArrows(Compiler c)
     {
+        var eligible = localArrowCandidates.Values.Where(arrow => arrow.Captures.All(node =>
+            get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean ||
+            OwnedIntegerStorage(TypedArrayBindings.GetValueOrDefault(node.symbol))))
+            .Select(arrow => arrow.Sites.Function.symbol).ToHashSet();
+        // One rejected arrow can invalidate other arrows through their shared cells.
+        bool removed;
+        do
+        {
+            removed = false;
+            foreach (var arrow in localArrowCandidates.Values)
+                if (eligible.Contains(arrow.Sites.Function.symbol) && arrow.Captures.Any(binding =>
+                    localArrowCellCandidates.ContainsKey(binding.symbol) &&
+                    (!localArrowReaders.TryGetValue(binding.symbol, out var readers) || !readers.IsSubsetOf(eligible))))
+                    removed |= eligible.Remove(arrow.Sites.Function.symbol);
+        } while (removed);
         foreach (var (binding, arrow) in localArrowCandidates)
         {
-            if (arrow.Captures.Any(node => get_type(node.type, c).kind is not (TypeKind.Number or TypeKind.Boolean) &&
-                !OwnedIntegerStorage(TypedArrayBindings.GetValueOrDefault(node.symbol)))) continue;
+            if (!eligible.Contains(arrow.Sites.Function.symbol)) continue;
             LocalArrowDeclarations.Add(binding);
             LocalArrowFunctions.Add(arrow.Sites.Function.symbol, arrow);
             foreach (int call in arrow.Sites.Calls) LocalArrowCalls.Add(call, arrow);
         }
         foreach (var (symbol, readers) in localArrowReaders)
-            if (readers.All(LocalArrowFunctions.ContainsKey)) Captured.Remove(symbol);
+        {
+            if (!readers.IsSubsetOf(eligible)) continue;
+            if (localArrowCellCandidates.TryGetValue(symbol, out var field)) LocalArrowCells.Add(symbol, field);
+            Captured.Remove(symbol);
+        }
     }
 }
 
@@ -166,12 +198,41 @@ internal sealed partial class MlirFrontend
             owner.captures.LocalArrowFunctions.TryGetValue(function.symbol, out var arrow) ? arrow.Captures : [];
 
         IEnumerable<string> LocalArrowParameters(Node function) =>
-            LocalArrowCaptures(function).Select(binding => $"%capture{binding.symbol}: {owner.AbiType(binding)}");
+            LocalArrowCaptures(function).Select(binding => $"%capture{binding.symbol}: {LocalArrowCaptureType(binding)}");
+
+        string LocalArrowCaptureType(Node binding) => owner.captures.LocalArrowCells.TryGetValue(binding.symbol, out var field)
+            ? owner.PlainClassType([field]) : owner.AbiType(binding);
 
         void InitializeLocalArrowCaptures(Node function)
         {
             foreach (var binding in LocalArrowCaptures(function))
-                packedValues.Add(binding.symbol, Unpack(new($"%capture{binding.symbol}", owner.AbiType(binding))));
+                if (!owner.captures.LocalArrowCells.ContainsKey(binding.symbol))
+                    packedValues.Add(binding.symbol, Unpack(new($"%capture{binding.symbol}", owner.AbiType(binding))));
+        }
+
+        Value ReadLocalArrowCell(Node binding)
+        {
+            string type = LocalArrowCaptureType(binding);
+            if (HasLocalArrowCellParameter(binding.symbol))
+                return new($"%capture{binding.symbol}", type);
+            Ready(binding);
+            return Instruction($"memref.load %s{binding.symbol}[%zero_index] : memref<1x{type}>", type);
+        }
+
+        bool HasLocalArrowCellParameter(int symbol) => owner.captures.LocalArrowCells.ContainsKey(symbol) &&
+            function is { } fn && LocalArrowCaptures(fn).Any(capture => capture.symbol == symbol);
+
+        void StoreLocalArrowCell(Node binding, MlirPlainClasses.Field field, Value value, bool initialize)
+        {
+            Value cell;
+            if (initialize)
+            {
+                string type = LocalArrowCaptureType(binding);
+                cell = Instruction($"\"tsnet.clr_record_new\"() : () -> {type}", type);
+                Line($"memref.store {cell.Name}, %s{binding.symbol}[%zero_index] : memref<1x{type}>");
+            }
+            else cell = ReadLocalArrowCell(binding);
+            WriteClrField(cell, field, value, binding);
         }
     }
 }

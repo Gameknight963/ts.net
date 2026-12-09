@@ -56,6 +56,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         PlanIntegerLoops();
         PlanClrListCapacities();
         bool Local(int symbol) => !captures.Captured.Contains(symbol) && !captures.StaticBindings.ContainsKey(symbol) &&
+            !captures.LocalArrowCells.ContainsKey(symbol) &&
             captures.Bindings.TryGetValue(symbol, out var binding) &&
             !binding.IsVar && !binding.IsParameter && !binding.Storage.constant;
         // The array binding itself may be const. Counter and accumulator
@@ -2015,6 +2016,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             foreach (var slot in slots)
             {
                 if (Captured(slot.Key) || owner.captures.StringOrRegExpParameters.Contains(slot.Key)) continue;
+                if (owner.captures.LocalArrowCells.ContainsKey(slot.Key))
+                {
+                    Line($"%s{slot.Key} = \"tsnet.local\"() : () -> memref<1x{LocalArrowCaptureType(slot.Value)}>");
+                    continue;
+                }
                 Line($"%s{slot.Key} = \"tsnet.local\"() : () -> memref<1x{owner.StorageType(slot.Value)}>");
                 if (Paired(owner.StorageType(slot.Value))) Line($"%d{slot.Key} = \"tsnet.local\"() : () -> memref<1xi1>");
             }
@@ -2141,7 +2147,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         void Ready(Node node)
         {
-            if (ClosureMethod?.State.ContainsKey(node.symbol) == true) return;
+            if (ClosureMethod?.State.ContainsKey(node.symbol) == true || HasLocalArrowCellParameter(node.symbol)) return;
             if (Captured(node.symbol) || owner.StaticBindingType(node.symbol) != null ||
                 switchBindings.ContainsKey(node.symbol)) return;
             if (!slots.ContainsKey(node.symbol) || !initialized.Contains(node.symbol))
@@ -2162,6 +2168,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             if (owner.StaticBindingType(node.symbol) is { } staticType)
                 return Unpack(Instruction($"\"tsnet.static_read\"() {{slot = \"{node.symbol}\"}} : () -> {staticType}", staticType));
+            if (owner.captures.LocalArrowCells.TryGetValue(node.symbol, out var cellField))
+                return ReadClrField(ReadLocalArrowCell(node), cellField);
             if (packedValues.TryGetValue(node.symbol, out var packed)) return packed;
             if (stableCaptureValues.TryGetValue(node.symbol, out var stable)) return ProducerResult(stable, Binding(node.symbol));
             if (function is { } fn && owner.constantCaptures.TryGetValue(fn.symbol, out var constants) &&
@@ -2195,6 +2203,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (ClosureMethod is { } closure && closure.State.TryGetValue(symbol, out var field))
             {
                 WriteClrField(ClosureReceiver(closure), field, value, binding);
+                return value;
+            }
+            if (owner.captures.LocalArrowCells.TryGetValue(symbol, out var cellField))
+            {
+                StoreLocalArrowCell(binding, cellField, value, initialize);
                 return value;
             }
             if (owner.StaticBindingType(symbol) is { } staticType)
@@ -3182,7 +3195,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     ? new("%parent_environment", "!tsnet.value") : Call("__tsnet_frame_root", "!tsnet.value", Environment()));
             if (callee.fourth != 0) arguments.Add(Undefined());
             foreach (var binding in LocalArrowCaptures(callee))
-                arguments.Add(DirectArgument(Read(binding), binding, n));
+                arguments.Add(owner.captures.LocalArrowCells.ContainsKey(binding.symbol)
+                    ? ReadLocalArrowCell(binding) : DirectArgument(Read(binding), binding, n));
             for (int i = 0; i < parameters.Length; i++)
             {
                 var parameter = parameters[i]; Value argument;

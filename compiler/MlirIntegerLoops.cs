@@ -33,7 +33,8 @@ internal sealed partial class MlirFrontend
             var binding = get_node(declaration, compiler);
             if (binding.kind != NodeKind.Variable || binding.constant || binding.left == 0 ||
                 !captures.Bindings.TryGetValue(binding.symbol, out var lexical) || lexical.IsVar || lexical.IsParameter ||
-                captures.Captured.Contains(binding.symbol) || StorageType(binding) != "f64") continue;
+                captures.Captured.Contains(binding.symbol) || captures.LocalArrowCells.ContainsKey(binding.symbol) ||
+                StorageType(binding) != "f64") continue;
             var initial = get_node(binding.left, compiler);
             if (initial.kind != NodeKind.Number ||
                 BitConverter.DoubleToInt64Bits(number(get_token(initial.token, compiler).text, compiler)) != 0) continue;
