@@ -91,3 +91,13 @@ try {
 const Bytes = Uint8Array;
 const ready = rebuildWithAlias(3);
 console.log(ready.length, ready[0], lengths);
+
+function writeLengths(count: number): number {
+    const codes = new Uint16Array(count);
+    let index: number = 0, initial: number = 12 + index;
+    const write = (value: number): void => { codes[index++] = value; };
+    for (let i: number = 0; i < count; ++i) write(initial + i), initial += 10;
+    console.log(codes[0], codes[count - 1]);
+    return index;
+}
+console.log(writeLengths(3), writeLengths(1), writeLengths(0));

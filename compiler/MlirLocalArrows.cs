@@ -92,7 +92,9 @@ internal sealed partial class MlirCapturePlan
                 }
                 var type = get_type(outer.Storage.type, c);
                 bool scalar = type.kind is TypeKind.Number or TypeKind.Boolean;
-                if (mutable && (outer.IsParameter ? scalar : Parent(outerId) != N(owner).left))
+                int block = Parent(outerId), body = N(owner).left;
+                bool bodyDeclaration = block == body || Parent(block) == body && IsDeclaratorGroup(block, incoming, c);
+                if (mutable && (outer.IsParameter ? scalar : !bodyDeclaration))
                 {
                     valid = false;
                     break;
@@ -157,10 +159,7 @@ internal sealed partial class MlirCapturePlan
         int block = Parent(declaration);
         if (N(block).kind != NodeKind.Block || incoming[block] != 1 || incoming[declaration] != 1) return false;
         if (LaterStatement(declaration, block, call)) return true;
-        if (N(block).name != 0 || N(Parent(block)).kind != NodeKind.Block) return false;
-        // The frontend groups multiple declarators in a transparent block.
-        for (int child = N(block).children; child != 0; child = N(child).next)
-            if (N(child).kind != NodeKind.Variable) return false;
+        if (N(Parent(block)).kind != NodeKind.Block || !IsDeclaratorGroup(block, incoming, c)) return false;
         return LaterStatement(block, Parent(block), call);
 
         bool LaterStatement(int declaration, int block, int call)
@@ -175,6 +174,20 @@ internal sealed partial class MlirCapturePlan
                 if (sibling == call) return true;
             return false;
         }
+    }
+
+    static bool IsDeclaratorGroup(int block, int[] incoming, Compiler c)
+    {
+        // The frontend groups multiple declarators without a new scope.
+        var group = get_node(block, c);
+        if (group is not { kind: NodeKind.Block, name: 0, children: not 0 } || incoming[block] != 1) return false;
+        for (int child = group.children; child != 0;)
+        {
+            var declaration = get_node(child, c);
+            if (declaration.kind != NodeKind.Variable) return false;
+            child = declaration.next;
+        }
+        return true;
     }
 
     void FinalizeLocalArrows(Compiler c)
@@ -208,9 +221,10 @@ internal sealed partial class MlirCapturePlan
         }
         foreach (var (symbol, arrow) in LocalArrowFunctions)
         {
-            if (arrow.Captures.Any(capture => LocalArrowArrayReferences.Contains(capture.symbol)) &&
-                arrow.Sites.Calls.All(call => get_node(Parents.at(call), c) is { kind: NodeKind.Expression } statement &&
-                    statement.left == call) &&
+            if (arrow.Captures.Any(capture => LocalArrowArrayReferences.Contains(capture.symbol) ||
+                    LocalArrowCells.ContainsKey(capture.symbol)) &&
+                arrow.Sites.Calls.All(call => get_node(Parents.at(call), c) is
+                    { kind: NodeKind.Expression or NodeKind.Sequence } use && use.left == call) &&
                 HasOnlyBareReturns(arrow.Sites.Function.left)) VoidLocalArrows.Add(symbol);
         }
 
