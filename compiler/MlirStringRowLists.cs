@@ -49,8 +49,9 @@ internal sealed partial class MlirCapturePlan
             .ToDictionary(site => site.Function.symbol);
         var calls = targets.Values.SelectMany(group => group.Calls.Select((call, index) => (call, index, group)))
             .ToDictionary(site => site.call);
-        var closureCalls = PlainClasses.Calls.Where(call => PlainClasses.ClosureMethods.ContainsKey(call.Value))
-            .ToLookup(call => call.Value, call => call.Key);
+        var closureSites = PlainClasses.Calls.Where(call => PlainClasses.ClosureMethods.ContainsKey(call.Value))
+            .ToDictionary(call => call.Key, call => call.Value);
+        var closureCalls = closureSites.ToLookup(call => call.Value, call => call.Key);
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(Owner);
         foreach (var root in roots) Select(root);
 
@@ -234,20 +235,29 @@ internal sealed partial class MlirCapturePlan
                 {
                     int argument = arguments[position];
                     if (argument == 0) return false;
-                    requiredArguments.Add(argument);
+                    if (!requiredArguments.Add(argument)) continue;
+                    // Other calls to this consumer may get their rows from a
+                    // different producer. Prove its returns in this transaction.
+                    int producer = calls.TryGetValue(argument, out var source) ? source.group.Function.symbol :
+                        closureSites.GetValueOrDefault(argument);
+                    if (producer != 0 && !PlanFunctionResult(producer)) return false;
                 }
                 QueueListReferences(symbol);
                 return true;
             }
             bool PlanReturn(int statement, int value)
             {
-                int owner = Owner(statement);
-                int symbol = N(owner).symbol;
+                resultExpressions.Add(value);
+                return PlanFunctionResult(N(Owner(statement)).symbol);
+            }
+
+            bool PlanFunctionResult(int symbol)
+            {
                 if (OwnedArrayReturns.ContainsKey(symbol) || PlainClasses.RecordResults.ContainsKey(symbol)) return false;
                 IEnumerable<int> callers = targets.TryGetValue(symbol, out var target) ? target.Calls : closureCalls[symbol];
                 if (!callers.Any()) return false;
-                resultExpressions.Add(value);
                 if (!resultFunctions.Add(symbol)) return true;
+                int owner = get_symbol(symbol, c).function;
                 if (!MlirPlainClasses.AlwaysReturnsOrThrows(N(owner).left, c)) return false;
                 foreach (int exit in returns[owner])
                 {

@@ -23,3 +23,27 @@ function work(): string {
 }
 
 console.log(work());
+
+function describe(rows: string[][]): string {
+    return rows[0][0] + ":" + rows.length;
+}
+
+function createReader(label: string) {
+    function read(): string[][] {
+        const rows: string[][] = [];
+        rows.push([label]);
+        return rows;
+    }
+    function close(): string[][] {
+        const rows: string[][] = [[label + " end"]];
+        return rows;
+    }
+    return { read, close };
+}
+
+function readBoth(): string {
+    const reader = createReader("start");
+    return describe(reader.read()) + "," + describe(reader.close());
+}
+
+console.log(readBoth());
