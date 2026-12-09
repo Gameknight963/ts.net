@@ -218,3 +218,35 @@ function assignOptionalWeight(index: number): number {
 }
 assignOptionalWeight(0);
 assignOptionalWeight(9);
+
+type MappedCell = { text: string; width: number };
+
+function mapCells(csv: string, padding: number): number {
+    const cells = csv.split(",");
+    const row: MappedCell[] = cells.map((cell: string, index: number): MappedCell => {
+        return { text: cell, width: padding + index };
+    });
+    const first = row[0];
+    first.width = 42;
+    console.log(first.text, first.width, row[1].width);
+    return first.text.length + row[1].width;
+}
+console.log(mapCells("one,two", 5), mapCells("x,y", 1));
+
+function mappedIndex(index: number, stop: number): number {
+    console.log("visit", index);
+    if (index === stop) throw new Error("stop mapping");
+    return index;
+}
+
+function mapWithEffects(text: string, stop: number): number {
+    const row: MappedCell[] = text.split("").map((cell: string, index: number): MappedCell => ({
+        text: cell,
+        width: mappedIndex(index, stop),
+    }));
+    if (row.length === 0) return 0;
+    return row[0].text.charCodeAt(0) + row.length;
+}
+console.log(mapWithEffects("", -1));
+try { console.log(mapWithEffects("abc", 1)); } catch { console.log("stopped"); }
+console.log(mapWithEffects("\uD83D\uDE00", -1));

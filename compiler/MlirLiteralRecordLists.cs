@@ -16,7 +16,8 @@ internal sealed partial class MlirPlainClasses
     internal sealed record RecordSort(Node Comparator, int[] Reads, int Capture);
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, Dictionary<int, int> Copies,
-        Dictionary<int, RecordSort> Sorts, List<int> DeferredItems, Dictionary<int, int?> Replacements);
+        Dictionary<int, RecordSort> Sorts, List<int> DeferredItems, Dictionary<int, int?> Replacements,
+        RecordMap Map);
     readonly List<RecordList> literalLists = [];
 
     internal static int[] RecordIncomingEdges(Compiler c)
@@ -151,7 +152,8 @@ internal sealed partial class MlirPlainClasses
         var candidates = captures.Declarations.Where(entry =>
             entry.Value.Scope == 0 ? module.Contains(entry.Key) && ConstantBinding(entry.Value) : LocalConstant(entry.Value))
             .Select(entry => entry.Value).Where(binding =>
-            binding.Storage.type != 0 && binding.Source.left != 0 && N(binding.Source.left).kind == NodeKind.Array &&
+            binding.Storage.type != 0 && binding.Source.left != 0 &&
+            (N(binding.Source.left).kind == NodeKind.Array || binding.Scope > 0 && N(binding.Source.left).kind == NodeKind.Call) &&
             get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } type &&
             (get_type(type.element, c).kind == TypeKind.Shape ||
              prototypePushArguments.Count != 0 && get_type(type.element, c).kind == TypeKind.Any) &&
@@ -214,7 +216,16 @@ internal sealed partial class MlirPlainClasses
                 return true;
             }
 
-            if (!IncludeItems(N(literal).children)) return;
+            RecordMap map = null;
+            if (N(literal).kind == NodeKind.Call)
+            {
+                map = PlanRecordMap(literal, c, captures, names, declarations, incoming);
+                if (map == null) return;
+                layout = map.Fields;
+                foreach (var field in layout) fieldsByName.Add(field.Name, field);
+                records.Add(map.Element, layout);
+            }
+            else if (!IncludeItems(N(literal).children)) return;
             var pending = new Queue<int>(names[list]);
             while (pending.TryDequeue(out int reference))
             {
@@ -280,11 +291,11 @@ internal sealed partial class MlirPlainClasses
                     !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number")))) return;
             // Fixed numeric records already have a lowering that can eliminate
             // list storage and checked index conversions.
-            if (deferredItems.Count == 0 && binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 &&
+            if (map == null && deferredItems.Count == 0 && binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 &&
                 sorts.Count == 0 && replacements.Count == 0 &&
                 layout.All(field => field.Storage == "!tsnet.number")) return;
             literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies, sorts,
-                deferredItems, replacements));
+                deferredItems, replacements, map));
 
             bool Standalone(int expression) => expression != 0 && incoming[expression] == 1 &&
                 N(Parent(expression)) is { kind: NodeKind.Expression } statement && statement.left == expression;
@@ -299,7 +310,7 @@ internal sealed partial class MlirPlainClasses
 
             long MinimumCount(int before)
             {
-                long minimum = ItemCount(N(literal).children);
+                long minimum = map == null ? ItemCount(N(literal).children) : 0;
                 foreach (int push in pushes)
                     if (N(N(N(push).left).left).symbol == list && Standalone(push) &&
                         captures.BindingPrecedes(Parent(push), before, incoming, c))
@@ -494,7 +505,12 @@ internal sealed partial class MlirPlainClasses
             int count = FixedRecordCount(list);
             if (count != 0) FixedRecordArrays.Add(list.Literal, count);
         }
-        ListLiterals.Add(list.Literal, layout);
+        if (list.Map == null) ListLiterals.Add(list.Literal, layout);
+        else
+        {
+            RecordMaps.Add(list.Literal, (list.Map, layout));
+            ErasedFunctions.Add(list.Map.FunctionSymbol);
+        }
         ListLengths.UnionWith(list.Lengths);
         ListPushes.UnionWith(list.Pushes);
         foreach (int id in list.Indices) ListReads.Add(id, layout);

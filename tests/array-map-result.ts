@@ -20,3 +20,20 @@ Reflect.deleteProperty(Array.prototype, '0');
 Reflect.deleteProperty(Array.prototype, '1');
 console.log('private map result', setters, mapped.length, Object.keys(mapped).join(','), JSON.stringify(mapped));
 console.log('own mapped values', Object.hasOwn(mapped, '0'), Object.hasOwn(mapped, '1'), Object.hasOwn(mapped, '2'));
+
+type Cell = { text: string; index: number };
+const sparse: string[] = new Array<string>(3);
+sparse[1] = "present";
+const sparseCells: Cell[] = sparse.map((text: string, index: number): Cell => ({ text, index }));
+console.log(sparseCells.length, Object.keys(sparseCells).join(","), sparseCells[1].text);
+
+function mapWithAliasedInput(text: string): number {
+    const parts = text.split(",");
+    const alias = parts;
+    const cells: Cell[] = parts.map((text: string, index: number): Cell => {
+        if (index === 0) alias.pop();
+        return { text, index };
+    });
+    return cells.length + Object.keys(cells).length;
+}
+console.log(mapWithAliasedInput("a,b,c"));
