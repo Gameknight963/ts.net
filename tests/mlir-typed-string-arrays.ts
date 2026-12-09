@@ -166,3 +166,22 @@ function sharedArray(): string[] { return returned; }
 const sharedReturn = sharedArray();
 sharedReturn[3] = "end";
 console.log(sharedArray().join("|"), returned.at(-1));
+
+function lines(text: string): string[] {
+    if (text === "") return [];
+    return text.trim() ? text.split("\n") : [];
+}
+function arrayChoice(flag: boolean): boolean {
+    console.log("condition", flag);
+    return flag;
+}
+const firstEmpty = lines("");
+const secondEmpty = lines(" ");
+firstEmpty.push("own");
+console.log(firstEmpty.join("|"), secondEmpty.length, lines("a\nb").join("|"));
+const selected: string[] = arrayChoice(false) ? [effect()] : (arrayChoice(true) ? lines("row") : []);
+console.log(selected.join("|"));
+function chosenSlice(flag: boolean): string[] {
+    return (flag ? lines("a\nb") : []).slice(1);
+}
+console.log(chosenSlice(true).join("|"), chosenSlice(false).length);
