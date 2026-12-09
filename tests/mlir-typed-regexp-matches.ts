@@ -27,3 +27,17 @@ while (null !== item) {
     console.log(item.index);
     item = iteration.exec("aba");
 }
+
+function unexpectedReplacement(): string {
+    console.log("unexpected replacement argument");
+    return "replacement";
+}
+const capturePattern = /(x)(y)?/;
+const match = capturePattern.exec("x");
+const replaceCapture = /x/g;
+if (match) {
+    console.log(match[1].replace(replaceCapture, "ok"), match.input.replace(replaceCapture, "input"));
+    console.log(match[1].split(replaceCapture).length, match[2]?.trim() === undefined);
+    try { console.log(match[2].replace(replaceCapture, unexpectedReplacement())); }
+    catch { console.log("unmatched receiver"); }
+}

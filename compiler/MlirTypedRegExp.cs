@@ -114,6 +114,7 @@ internal sealed partial class MlirCapturePlan
         // Array reads are the only sources of a missing reference in this representation.
         var regexFlow = new List<(int From, int To)>();
         var needsPresent = new HashSet<int>();
+        var requiredMatchCaptures = new HashSet<int>();
         var undefinedComparisons = new Dictionary<int, int>();
         foreach (int initializer in storedClosures.Keys)
             if (!AddRecordLiteral(Parent(Parent(initializer)))) return;
@@ -504,9 +505,31 @@ internal sealed partial class MlirCapturePlan
             if (call.children != argument || call.right != 0 || call.third != 0 || call.fourth != 0 ||
                 List(call.children).Any(id => N(id).kind == NodeKind.Spread)) return false;
             var method = N(call.left);
-            return method is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
-                (is_text(method.name, "replace", c) || is_text(method.name, "split", c)) &&
-                N(method.left).kind != NodeKind.Undefined && Scalar(method.left, TypeKind.String);
+            if (method is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                !(is_text(method.name, "replace", c) || is_text(method.name, "split", c))) return false;
+            if (N(method.left).kind != NodeKind.Undefined && Scalar(method.left, TypeKind.String)) return true;
+            int invocation = Parent(argument);
+            if (PlainClasses.Calls.ContainsKey(invocation) || recordMethodCalls.ContainsKey(invocation) ||
+                !MayReadMatchCapture(method.left)) return false;
+            requiredMatchCaptures.Add(method.left);
+            return true;
+        }
+
+        bool MayReadMatchCapture(int id)
+        {
+            var index = N(id);
+            if (index is not { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                !Scalar(index.right, TypeKind.Number)) return false;
+            var receiver = N(index.left);
+            if (receiver.kind != NodeKind.Name || declarations[receiver.symbol].Count() != 1) return false;
+            var binding = declarations[receiver.symbol].Single().Value;
+            if (binding.IsVar || binding.IsParameter || binding.Source is not
+                { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 }) return false;
+            var call = N(binding.Source.left);
+            var method = N(call.left);
+            return call is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } &&
+                method is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                is_text(method.name, "exec", c);
         }
 
         bool StringArgument(int id) => N(id) is { kind: not NodeKind.Undefined, type: not 0 } value &&
@@ -1011,7 +1034,8 @@ internal sealed partial class MlirCapturePlan
                 }
                 else return false;
             }
-            if (stores.Any(pair => !matchBindings.Contains(pair.Value) || !matchValues.Contains(N(pair.Key).right)))
+            if (stores.Any(pair => !matchBindings.Contains(pair.Value) || !matchValues.Contains(N(pair.Key).right)) ||
+                requiredMatchCaptures.Any(id => !members.TryGetValue(id, out var member) || member != RegExpMatchMember.Capture))
                 return false;
             RegExpMatchBindings.UnionWith(matchBindings);
             RegExpMatchAssertions.UnionWith(assertions);

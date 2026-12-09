@@ -95,7 +95,7 @@ internal sealed partial class MlirFrontend
         {
             result = default;
             if (!owner.NoDynamic || node is not { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
-                !owner.IsStringReceiver(N(node.left))) return false;
+                !HasTypedStringReceiver(node.left)) return false;
             var key = N(node.right);
             if (key.kind != NodeKind.Undefined && (key.type == 0 || get_type(key.type, C).kind != TypeKind.Number) &&
                 (key.kind != NodeKind.Name || owner.captures.RegexCallbackScalars.GetValueOrDefault(key.symbol) != "f64")) return false;
@@ -105,6 +105,10 @@ internal sealed partial class MlirFrontend
             return true;
         }
 
+        bool HasTypedStringReceiver(int id) => owner.IsStringReceiver(N(id)) ||
+            owner.captures.RegExpMatchReads.TryGetValue(id, out var member) &&
+                member is MlirCapturePlan.RegExpMatchMember.Capture or MlirCapturePlan.RegExpMatchMember.Input;
+
         bool TryTypedStringMethod(Node call, out Value result)
         {
             result = default;
@@ -112,7 +116,7 @@ internal sealed partial class MlirFrontend
                 return false;
             var target = N(call.left);
             if (target is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
-                !owner.IsStringReceiver(N(target.left))) return false;
+                !HasTypedStringReceiver(target.left)) return false;
             string method = owner.Text(target.name);
             string transform = StringTransform(method);
             if (transform == null && method is not ("repeat" or "slice" or "substring" or "charAt" or "charCodeAt" or "codePointAt" or "replace" or "split"))
