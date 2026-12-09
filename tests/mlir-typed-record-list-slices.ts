@@ -268,3 +268,31 @@ function scoreDenseRow(text: string, count: number): number {
     return total;
 }
 console.log(scoreDenseRow(" a | b ; c ", 0), scoreDenseRow(" a | b ; c ", 2), scoreDenseRow(" z ", 4));
+
+function nestedCellIndex(): number {
+    console.log("evaluate column");
+    return 1.5;
+}
+function collectRows(first: string, second: string, padding: number): number {
+    const rows: MappedCell[][] = [];
+    rows.push(
+        makeDenseRow(first, 2).map((text: string, index: number): MappedCell => ({ text, width: index + padding })),
+        makeDenseRow(second, 1).map((text: string, index: number): MappedCell => ({ text, width: index + padding })),
+    );
+    const firstCell = rows[0][0];
+    firstCell.width = 42;
+    console.log(rows.length, rows[0].length, rows[1].length, rows[0][0].width, rows[1][0].width);
+    try { console.log(rows[-1][nestedCellIndex()].text); }
+    catch { console.log("missing row for index"); }
+    try { console.log(rows[1.5].length); }
+    catch { console.log("missing row for length"); }
+    return rows[0][1].text.length + rows[1][0].width;
+}
+console.log(collectRows("a|title", "b", 3), collectRows("one|two", "", 1));
+
+function missingNestedCell(): boolean {
+    const rows: MappedCell[][] = [];
+    rows.push("a".split("|").map((text: string, index: number): MappedCell => ({ text, width: index })));
+    return rows[0][nestedCellIndex()] === undefined;
+}
+console.log(missingNestedCell());

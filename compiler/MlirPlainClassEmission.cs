@@ -284,6 +284,7 @@ internal sealed partial class MlirFrontend
             if (classListLoop is { } loop && N(node.left) is { kind: NodeKind.Name } receiver &&
                 receiver.symbol == loop.Symbol) return FromInt32(loop.Count, false);
             var array = Expression(node.left);
+            RequireNestedRow(node.left, array, () => Literal(node.name));
             int count = owner.FixedRecordLength(N(node.left).symbol);
             return count != 0 ? Constant(count) : ClrListCount(array);
         }
@@ -319,7 +320,11 @@ internal sealed partial class MlirFrontend
         Value ReadClrList(Node node, string type, bool nullOnMissing = false)
         {
             var list = Expression(node.left);
-            var key = NumericValue(Expression(node.right), node);
+            var input = Expression(node.right);
+            RequireNestedRow(node.left, list, () => input.Defined == null
+                ? Call("__tsnet_number_text", "!tsnet.string", input)
+                : Merge(Defined(input), () => Call("__tsnet_number_text", "!tsnet.string", input), () => Text("undefined"), node));
+            var key = NumericValue(input, node);
             var index = ToInt32(key);
             int count = owner.FixedRecordLength(N(node.left).symbol);
             if (count != 0 && MlirPlainClasses.RecordIndexInBounds(N(node.right), count, C))

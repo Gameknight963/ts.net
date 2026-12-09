@@ -53,3 +53,12 @@ function shrinkWhileWriting(value: string): string[] {
 }
 const interrupted: Cell[] = shrinkWhileWriting("a,b,c").map((text: string, index: number): Cell => ({ text, index }));
 console.log(interrupted.length, Object.keys(interrupted).join(","), interrupted[1].text);
+
+function mixedNestedRows(a: string, b: string): number {
+    type WideCell = { text: string; index: number; extra?: number };
+    const rows: WideCell[][] = [];
+    rows.push(a.split("|").map((text: string, index: number): WideCell => ({ text, index })));
+    rows.push(b.split("|").map((text: string, index: number): WideCell => ({ text, index, extra: 7 })));
+    return (rows[0][0].extra ?? 0) + (rows[1][0].extra ?? 0);
+}
+console.log(mixedNestedRows("first", "second"));

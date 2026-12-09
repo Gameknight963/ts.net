@@ -9,6 +9,12 @@ internal sealed partial class MlirPlainClasses
 
     internal readonly Dictionary<int, (RecordMap Map, Field[] Layout)> RecordMaps = [];
 
+    void PublishRecordMap(int call, RecordMap map, Field[] layout)
+    {
+        RecordMaps.Add(call, (map, layout));
+        ErasedFunctions.Add(map.FunctionSymbol);
+    }
+
     static RecordMap PlanRecordMap(int callId, Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, int[] incoming,
         DenseStringArrayProof density)

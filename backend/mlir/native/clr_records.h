@@ -61,6 +61,23 @@ public:
     mlir::DictionaryAttr getFields() const { return getImpl()->fields; }
     ClrRecordType getElementType() const { return ClrRecordType::get(getContext(), getFields()); }
 };
+struct ClrListStorage final : mlir::TypeStorage {
+    using KeyTy = mlir::Type;
+    explicit ClrListStorage(KeyTy element) : element(element) {}
+    bool operator==(const KeyTy &key) const { return element == key; }
+    static ClrListStorage *construct(mlir::TypeStorageAllocator &allocator, const KeyTy &key) {
+        return new (allocator.allocate<ClrListStorage>()) ClrListStorage(key);
+    }
+    KeyTy element;
+};
+class ClrListType : public mlir::Type::TypeBase<ClrListType, mlir::Type, ClrListStorage,
+    mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrListType)
+    static constexpr llvm::StringLiteral name = "tsnet.clr_list";
+    mlir::Type getElementType() const { return getImpl()->element; }
+};
 class ClrNumberDelegateType : public mlir::Type::TypeBase<ClrNumberDelegateType, mlir::Type, mlir::TypeStorage> {
 public:
     using Base::Base;

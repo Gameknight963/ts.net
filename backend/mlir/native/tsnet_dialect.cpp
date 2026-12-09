@@ -34,7 +34,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     // Promotion creates ub.poison even when the input has no UB operations.
     context->getOrLoadDialect<mlir::ub::UBDialect>();
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType, CollectionViewType>();
-    addTypes<ClrRecordType, ClrRecordListType, ClrDelegateType, ClrNumberDelegateType, ClrNumberDelegateListType>();
+    addTypes<ClrRecordType, ClrRecordListType, ClrListType, ClrDelegateType, ClrNumberDelegateType, ClrNumberDelegateListType>();
     addTypes<ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType, ClrNumberExecutorType>();
     addTypes<ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrNumberArrayDelegateType, ClrStringArrayListType>();
     addTypes<Uint8ArrayType, Uint32ArrayType, NumericArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringOrRegExpType, StringArrayType>();
@@ -311,6 +311,16 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     if (tag == "clr_string_array_list") return ClrStringArrayListType::get(getContext());
     if (tag == "clr_number_array_promise") return ClrNumberArrayPromiseType::get(getContext());
     if (tag == "clr_number_array_delegate") return ClrNumberArrayDelegateType::get(getContext());
+    if (tag == "clr_list") {
+        mlir::Type element;
+        if (mlir::failed(parser.parseLess()) || mlir::failed(parser.parseType(element)) ||
+            mlir::failed(parser.parseGreater())) return {};
+        if (!mlir::isa<ClrRecordType, ClrRecordListType, ClrListType, StringArrayType>(element)) {
+            parser.emitError(parser.getNameLoc(), "CLR list requires a supported reference element type");
+            return {};
+        }
+        return ClrListType::get(getContext(), element);
+    }
     if (tag == "clr_record" || tag == "clr_record_list") {
         mlir::DictionaryAttr fields;
         if (mlir::failed(parser.parseLess()) || mlir::failed(parser.parseAttribute(fields)) ||
@@ -323,7 +333,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
             auto value = type.getValue();
             return value.isF64() || value.isSignlessInteger(1) ||
                 mlir::isa<NumberType, StringType, OptionalBooleanType, OptionalStringType, ClrNumberResolverType,
-                    RegExpType, RegExpArrayType, ClrDelegateType, ClrRecordType,
+                    RegExpType, RegExpArrayType, ClrDelegateType, ClrRecordType, ClrRecordListType, ClrListType,
                     Uint8ArrayType, Uint16ArrayType, Int32ArrayType, ByteViewType, Uint16ViewType>(value);
         })) {
             parser.emitError(parser.getNameLoc(), "CLR record requires supported named fields");
@@ -379,6 +389,9 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
     if (auto record = mlir::dyn_cast<ClrRecordType>(type)) {
         printer << "clr_record<" << record.getFields() << '>'; return;
     }
+    if (auto list = mlir::dyn_cast<ClrListType>(type)) {
+        printer << "clr_list<" << list.getElementType() << '>'; return;
+    }
     if (auto list = mlir::dyn_cast<ClrRecordListType>(type)) {
         printer << "clr_record_list<" << list.getFields() << '>'; return;
     }
@@ -387,6 +400,7 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
 
 namespace {
 mlir::Type clrListElement(mlir::Type type) {
+    if (auto list = mlir::dyn_cast<ClrListType>(type)) return list.getElementType();
     if (auto list = mlir::dyn_cast<ClrRecordListType>(type)) return list.getElementType();
     if (mlir::isa<ClrNumberDelegateListType>(type)) return ClrNumberDelegateType::get(type.getContext());
     if (mlir::isa<ClrNumberPromiseListType>(type)) return ClrNumberPromiseType::get(type.getContext());
@@ -511,16 +525,16 @@ mlir::LogicalResult ClrRecordNewOp::verify() {
 }
 mlir::LogicalResult ClrRecordMissingOp::verify() {
     auto *op = getOperation();
-    if (!op->getAttrs().empty() || !mlir::isa<ClrRecordType>(op->getResult(0).getType()))
-        return emitOpError("requires a CLR record result");
+    if (!op->getAttrs().empty() || !mlir::isa<ClrRecordType, ClrRecordListType, ClrListType>(op->getResult(0).getType()))
+        return emitOpError("requires a CLR record or list result");
     return mlir::success();
 }
 mlir::LogicalResult ClrRecordEqualOp::verify() {
     auto *op = getOperation();
-    if (!op->getAttrs().empty() || !mlir::isa<ClrRecordType>(op->getOperand(0).getType()) ||
+    if (!op->getAttrs().empty() || !mlir::isa<ClrRecordType, ClrRecordListType, ClrListType>(op->getOperand(0).getType()) ||
         op->getOperand(0).getType() != op->getOperand(1).getType() ||
         !op->getResult(0).getType().isSignlessInteger(1))
-        return emitOpError("requires a pair of matching CLR record types and a boolean result");
+        return emitOpError("requires matching CLR record or list operands and a boolean result");
     return mlir::success();
 }
 mlir::OpFoldResult ClrRecordEqualOp::fold(llvm::ArrayRef<mlir::Attribute>) {
@@ -569,8 +583,9 @@ mlir::LogicalResult ClrListReadOp::verify() {
         return emitOpError("requires an i32 index and a matching CLR list element result");
     auto missing = op->getAttrOfType<mlir::BoolAttr>("null_on_missing");
     if (!op->getAttrs().empty() &&
-        (op->getAttrs().size() != 1 || !missing || !missing.getValue() || !mlir::isa<ClrRecordType, StringArrayType>(element)))
-        return emitOpError("null_on_missing requires a CLR record or string array list");
+        (op->getAttrs().size() != 1 || !missing || !missing.getValue() ||
+            !mlir::isa<ClrRecordType, ClrRecordListType, ClrListType, StringArrayType>(element)))
+        return emitOpError("null_on_missing requires a supported reference element");
     return mlir::success();
 }
 mlir::LogicalResult ClrListWriteOp::verify() {
@@ -747,7 +762,7 @@ mlir::LogicalResult LocalOp::verify() {
         return emitOpError("requires the default memory space or a typed array byref slot");
     if (!element.isF64() && !element.isSignlessInteger(1) &&
         !mlir::isa<StringType, ValueType, Uint8ArrayType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrRecordType, ClrRecordListType,
-            ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
+            ClrListType, ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
             ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrStringArrayListType>(element))
         return emitOpError("requires a supported local element type");
     if (!getOperation()->getAttrs().empty()) return emitOpError("does not support attributes");

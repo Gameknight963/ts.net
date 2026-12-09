@@ -171,6 +171,22 @@ public static class ObjectRecords
                 %entries = "tsnet.clr_list_new"() {capacity = 12 : i32} : () -> !tsnet.clr_record_list<{value = f64}>
                 return %entries : !tsnet.clr_record_list<{value = f64}>
               }
+              func.func @build_rows(%value: f64) -> !tsnet.clr_list<!tsnet.clr_record_list<{value = f64}>> {
+                %rows = "tsnet.clr_list_new"() : () -> !tsnet.clr_list<!tsnet.clr_record_list<{value = f64}>>
+                %entry = func.call @build(%value) : (f64) -> !tsnet.clr_record_list<{value = f64}>
+                "tsnet.clr_list_append"(%rows, %entry) : (!tsnet.clr_list<!tsnet.clr_record_list<{value = f64}>>, !tsnet.clr_record_list<{value = f64}>) -> ()
+                return %rows : !tsnet.clr_list<!tsnet.clr_record_list<{value = f64}>>
+              }
+              func.func @read_row(%rows: !tsnet.clr_list<!tsnet.clr_record_list<{value = f64}>>, %index: i32) -> !tsnet.clr_record_list<{value = f64}> {
+                %row = "tsnet.clr_list_read"(%rows, %index) {null_on_missing = true} : (!tsnet.clr_list<!tsnet.clr_record_list<{value = f64}>>, i32) -> !tsnet.clr_record_list<{value = f64}>
+                return %row : !tsnet.clr_record_list<{value = f64}>
+              }
+              func.func @build_table(%value: f64) -> !tsnet.clr_record<{rows = !tsnet.clr_list<!tsnet.clr_record_list<{value = f64}>>}> {
+                %table = "tsnet.clr_record_new"() : () -> !tsnet.clr_record<{rows = !tsnet.clr_list<!tsnet.clr_record_list<{value = f64}>>}>
+                %rows = func.call @build_rows(%value) : (f64) -> !tsnet.clr_list<!tsnet.clr_record_list<{value = f64}>>
+                "tsnet.clr_record_write"(%table, %rows) {field = "rows"} : (!tsnet.clr_record<{rows = !tsnet.clr_list<!tsnet.clr_record_list<{value = f64}>>}>, !tsnet.clr_list<!tsnet.clr_record_list<{value = f64}>>) -> ()
+                return %table : !tsnet.clr_record<{rows = !tsnet.clr_list<!tsnet.clr_record_list<{value = f64}>>}>
+              }
               func.func @build_array(%value: f64) -> memref<1x!tsnet.clr_record<{value = f64}>> {
                 %zero = arith.constant 0 : index
                 %array = memref.alloc() : memref<1x!tsnet.clr_record<{value = f64}>>
@@ -210,6 +226,19 @@ public static class ObjectRecords
                 Require(record.BaseType == typeof(object) && field.FieldType == typeof(double) &&
                     build.ReturnType == typeof(List<>).MakeGenericType(record),
                     "Record and list signatures lost their CLR types across calls");
+                var buildRows = program.GetMethod("build_rows")!;
+                var readRow = program.GetMethod("read_row")!;
+                Require(buildRows.ReturnType == typeof(List<>).MakeGenericType(build.ReturnType) &&
+                    readRow.ReturnType == build.ReturnType, "Nested list lost its inner CLR type");
+                var rows = (System.Collections.IList)buildRows.Invoke(null, [42d])!;
+                Require(rows.Count == 1 && ReferenceEquals(rows[0], readRow.Invoke(null, [rows, 0])) &&
+                    readRow.Invoke(null, [rows, -1]) == null && readRow.Invoke(null, [rows, 1]) == null,
+                    "Reading a nested list lost row identity or missing-index behavior");
+                var table = program.GetMethod("build_table")!.Invoke(null, [5d])!;
+                var tableRows = table.GetType().GetField("rows")!;
+                Require(tableRows.FieldType == buildRows.ReturnType &&
+                    tableRows.GetValue(table) is System.Collections.IList { Count: 1 },
+                    "A nested list field lost its CLR type or stored row");
                 object entries = build.Invoke(null, [-0d])!;
                 var list = (System.Collections.IList)entries;
                 var read = program.GetMethod("read")!;
@@ -235,6 +264,17 @@ public static class ObjectRecords
         {
             session.OptimizeSnapshot(source.Replace("field = \"value\"", "field = \"missing\""));
             throw new Exception("Accepted an unknown field on a typed record");
+        }
+        catch (MlirException) { }
+        string incompatibleRow = source
+            .Replace("""%entry = func.call @build(%value) : (f64) -> !tsnet.clr_record_list<{value = f64}>""",
+                """%entry = "tsnet.clr_list_new"() : () -> !tsnet.clr_record_list<{different = f64}>""")
+            .Replace("""(%rows, %entry) : (!tsnet.clr_list<!tsnet.clr_record_list<{value = f64}>>, !tsnet.clr_record_list<{value = f64}>)""",
+                """(%rows, %entry) : (!tsnet.clr_list<!tsnet.clr_record_list<{value = f64}>>, !tsnet.clr_record_list<{different = f64}>)""");
+        try
+        {
+            session.OptimizeSnapshot(incompatibleRow);
+            throw new Exception("Accepted an incompatible row in a nested CLR list");
         }
         catch (MlirException) { }
     }

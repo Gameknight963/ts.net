@@ -17,7 +17,7 @@ internal sealed partial class MlirPlainClasses
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, Dictionary<int, int> Copies,
         Dictionary<int, RecordSort> Sorts, List<int> DeferredItems, Dictionary<int, int?> Replacements,
-        RecordMap Map);
+        RecordMap Map, NestedRows Rows = null);
     readonly List<RecordList> literalLists = [];
 
     internal static int[] RecordIncomingEdges(Compiler c)
@@ -156,6 +156,7 @@ internal sealed partial class MlirPlainClasses
             (N(binding.Source.left).kind == NodeKind.Array || binding.Scope > 0 && N(binding.Source.left).kind == NodeKind.Call) &&
             get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } type &&
             (get_type(type.element, c).kind == TypeKind.Shape ||
+             IsNestedRecordList(type.element, c) ||
              prototypePushArguments.Count != 0 && get_type(type.element, c).kind == TypeKind.Any) &&
             !Lists.ContainsKey(binding.Storage.symbol)).ToArray();
         if (candidates.Length == 0) return;
@@ -169,7 +170,18 @@ internal sealed partial class MlirPlainClasses
 
         bool ReadOnly(int id) => ReadOnlyUse(id, c, captures.Parents);
 
-        foreach (var binding in candidates) SelectList(binding);
+        foreach (var binding in candidates)
+        {
+            var type = get_type(binding.Storage.type, c);
+            if (IsNestedRecordList(type.element, c))
+            {
+                if (binding.Scope == 0 || N(binding.Source.left) is not { kind: NodeKind.Array, children: 0 }) continue;
+                density ??= new(c, captures, names, declarations, incoming);
+                if (PlanNestedRows(binding, c, captures, names, declarations, incoming, density) is {} rows)
+                    literalLists.Add(rows);
+            }
+            else SelectList(binding);
+        }
 
         void SelectList(MlirLexicalBinding binding)
         {
@@ -494,7 +506,14 @@ internal sealed partial class MlirPlainClasses
 
     void SelectRecordList(RecordList list, Field[] layout, MlirCapturePlan captures, Compiler c)
     {
-        Lists.Add(list.Symbol, layout);
+        if (list.Rows is {} rows)
+        {
+            NestedRowBindings.Add(list.Symbol, layout);
+            NestedRowLiterals.Add(list.Literal, layout);
+            foreach (int read in rows.Reads) NestedRowReads.Add(read, layout);
+            foreach (var (call, map) in rows.Maps) PublishRecordMap(call, map, layout);
+        }
+        else Lists.Add(list.Symbol, layout);
         foreach (var (symbol, call) in list.Copies)
         {
             Lists.Add(symbol, layout);
@@ -507,11 +526,10 @@ internal sealed partial class MlirPlainClasses
             int count = FixedRecordCount(list);
             if (count != 0) FixedRecordArrays.Add(list.Literal, count);
         }
-        if (list.Map == null) ListLiterals.Add(list.Literal, layout);
-        else
+        if (list.Rows == null)
         {
-            RecordMaps.Add(list.Literal, (list.Map, layout));
-            ErasedFunctions.Add(list.Map.FunctionSymbol);
+            if (list.Map == null) ListLiterals.Add(list.Literal, layout);
+            else PublishRecordMap(list.Literal, list.Map, layout);
         }
         ListLengths.UnionWith(list.Lengths);
         ListPushes.UnionWith(list.Pushes);

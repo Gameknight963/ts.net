@@ -494,6 +494,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.NumberResolverParameters.Contains(node.symbol)) return NumberResolverType;
         if (captures.PlainClasses.Receivers.TryGetValue(node.symbol, out var fields)) return PlainClassType(fields);
         if (captures.PlainClasses.LocalInstances.TryGetValue(node.symbol, out fields)) return PlainClassType(fields);
+        if (captures.PlainClasses.NestedRowBindings.TryGetValue(node.symbol, out fields)) return NestedRowType(fields);
         if (captures.PlainClasses.Lists.TryGetValue(node.symbol, out fields)) return RecordCollectionType(node.symbol, fields);
         return get_type(node.type, compiler).kind switch
         {
@@ -2910,6 +2911,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return CreateClrList(id, n, MlirCapturePlan.StringRowListStorage);
                     if (owner.captures.RegExpArrayLiterals.Contains(id)) return RegExpArrayLiteral(n);
                     if (owner.captures.NumberPromiseListLiterals.Contains(id)) return CreateClrList(id, n, NumberPromiseListType);
+                    if (owner.captures.PlainClasses.NestedRowLiterals.TryGetValue(id, out var nestedLiteralFields))
+                        return CreateClrList(id, n, owner.NestedRowType(nestedLiteralFields));
                     if (owner.captures.PlainClasses.ListLiterals.TryGetValue(id, out var listFields))
                         return owner.captures.PlainClasses.FixedRecordArrays.TryGetValue(id, out int count)
                             ? CreateFixedArray(n, FixedRecordArrayType(count, owner.PlainClassType(listFields)))
@@ -2925,6 +2928,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.StringRowReads.Contains(id)) return ReadClrList(n, StringArrayStorage, nullOnMissing: true);
                     if (owner.captures.RegExpMatchReads.TryGetValue(id, out var capture)) return ReadTypedRegExpMatch(n, capture);
                     if (IsTypedByteRead(n)) return ReadTypedByte(n);
+                    if (owner.captures.PlainClasses.NestedRowReads.TryGetValue(id, out var rowFields))
+                        return ReadClrList(n, owner.PlainClassType(rowFields, list: true), nullOnMissing: true);
                     if (owner.captures.PlainClasses.ListReads.TryGetValue(id, out var elementFields))
                         return ReadTypedClassList(id, n, owner.PlainClassType(elementFields),
                             owner.captures.PlainClasses.NullableListReads.Contains(id));
