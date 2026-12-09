@@ -64,7 +64,8 @@ internal sealed partial class MlirFrontend
                         throw RejectTyped(N(search), "This replacement callback requires a typed RegExp");
                     Value? state = owner.captures.PlainClasses.ClosureMethods.TryGetValue(callback.symbol, out var closure)
                         ? ConstructClosureObject(N(template), closure) : null;
-                    replacement = CreateTypedCallback(callback, state);
+                    replacement = N(template).kind == NodeKind.Name
+                        ? Expression(template) : CreateTypedCallback(callback, state);
                 }
                 else replacement = StringOperandOr(template, "undefined");
                 for (int id = template == 0 ? 0 : N(template).next; id != 0; id = N(id).next)

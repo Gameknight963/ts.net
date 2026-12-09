@@ -30,24 +30,55 @@ internal sealed partial class MlirCapturePlan
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var selected = new Dictionary<int, MlirPlainClasses.ClosureObject>();
 
+        bool IsReplacementOperand(int id)
+        {
+            var call = N(Parent(id));
+            return incoming[id] == 1 &&
+                call is { kind: NodeKind.Call, children: not 0, right: 0, third: 0, fourth: 0 } &&
+                N(call.children).next == id && N(call.left) is
+                    { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } member &&
+                Text(member.name, "replace") && StringType(N(member.left));
+        }
+
+        bool IsStringCallback(int arrow, out Node function)
+        {
+            int functionId = N(arrow).left;
+            function = N(functionId);
+            var parameter = N(function.children);
+            return Parent(functionId) == arrow && incoming[functionId] == 1 &&
+                function is { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0, internal_continuation: false } &&
+                StringType(function) && parameter is { kind: NodeKind.Variable, next: 0, constant: false } &&
+                OrdinaryForwardingParameter(parameter) && StringType(parameter) &&
+                !PlainClasses.ClosureMethods.ContainsKey(function.symbol);
+        }
+
+        var moduleDeclarations = ModuleVariableDeclarations(c.statements, c).ToHashSet();
         foreach (int id in arrows)
         {
-            int invocation = Parent(id);
-            var call = N(invocation);
-            if (incoming[id] != 1 ||
-                call is not { kind: NodeKind.Call, children: not 0, right: 0, third: 0, fourth: 0 } ||
-                N(call.children).next != id || N(call.left) is not
-                    { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } member ||
-                !Text(member.name, "replace") || !StringType(N(member.left))) continue;
-            int functionId = N(id).left;
-            var function = N(functionId);
-            var parameter = N(function.children);
-            if (Parent(functionId) != id || incoming[functionId] != 1 ||
-                function is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0, internal_continuation: false } ||
-                !StringType(function) || parameter is not { kind: NodeKind.Variable, next: 0, constant: false } ||
-                !OrdinaryForwardingParameter(parameter) || !StringType(parameter) ||
-                PlainClasses.ClosureMethods.ContainsKey(function.symbol)) continue;
+            int declaration = Parent(id);
+            if (!moduleDeclarations.Contains(declaration)) continue;
+            var source = N(declaration);
+            if (source is not { constant: true, right: 0, third: 0, fourth: 0 } || source.left != id ||
+                incoming[id] != 1 || !c.ModuleLocalArrowBindings.Contains(source.symbol) ||
+                declarations[source.symbol].Count() != 1 || ModuleArrows.ContainsKey(source.symbol) ||
+                TypedCallbackBindings.ContainsKey(source.symbol) || !IsStringCallback(id, out var callback) ||
+                TypedCallbackTargets.Contains(callback.symbol) || TypedClosures.ContainsKey(callback.symbol) ||
+                LoopClosureSnapshots.ContainsKey(callback.symbol)) continue;
+            var uses = names[source.symbol].ToArray();
+            if (uses.Length == 0 || !uses.All(IsReplacementOperand)) continue;
 
+            TypedCallbackBindings.Add(source.symbol, callback);
+            TypedCallbackTargets.Add(callback.symbol);
+            StaticCallbacks.Add(source.symbol);
+            Captured.Remove(source.symbol);
+            foreach (int use in uses) ReplacementCallbacks.Add(use, callback);
+        }
+
+        foreach (int id in arrows)
+        {
+            if (!IsReplacementOperand(id) || !IsStringCallback(id, out var function)) continue;
+            int invocation = Parent(id);
+            int functionId = N(id).left;
             int owner = Owner(invocation);
             var fields = FindCaptures(invocation, owner, functionId);
             if (fields == null) continue;

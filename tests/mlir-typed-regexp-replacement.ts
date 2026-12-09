@@ -33,3 +33,13 @@ function search(label: string): RegExp {
     return /a/;
 }
 console.log(input("receiver", "aba").replace(search("search"), input("replacement", "!")));
+
+function replaceBeforeInitialization(): string {
+    return "aba".replace(search("pattern before initialization"), translate);
+}
+
+try { console.log(replaceBeforeInitialization()); }
+catch { console.log("uninitialized callback"); }
+
+const translate = (letter: string): string => letter === "b" ? "" : "A";
+console.log("aba".replace(/a/g, translate), "aba".replace(/b/g, translate));
