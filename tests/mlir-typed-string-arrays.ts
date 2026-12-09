@@ -112,3 +112,28 @@ console.log("a,,b,".split(/,/).slice(1).join("|"), "a,b,c".split(/,/, 4294967297
 console.log("".split(/(?:)/).length, "".split(/,/).length, "ab".split(/(?=b)/).join("|"));
 console.log("\ud83d\ude00".split(/(?:)/).length, "\ud83d\ude00".split(/(?:)/u).length);
 console.log("a\u212Ab".split(/(k)/iu)[1] === "\u212A", "ab".split(/()/)[1] === "");
+
+const edits = "a,b,c,d".split(",");
+const editsAlias = edits;
+// @ts-expect-error The extra argument is evaluated even though shift takes none.
+console.log(edits.shift(effect()), editsAlias.at(-1.5), edits.at(Infinity));
+const removed = editsAlias.splice(-2);
+removed[0] = "new";
+console.log(edits.join("|"), removed.join("|"), edits.at(NaN));
+// @ts-expect-error No arguments remove nothing.
+console.log(edits.splice().length, edits.length);
+// @ts-expect-error An explicit undefined starts at zero.
+console.log(edits.splice(undefined).join("|"), edits.length, edits.shift());
+
+const distant: string[] = new Array<string>(65538);
+distant[32768] = "formerly sparse";
+distant[8191] = "grow";
+distant[16383] = "grow";
+distant[32767] = "dense";
+distant[65537] = "last";
+distant[-1] = "own property";
+console.log(distant.shift(), distant.at(32766), distant.at(32767), distant.at(-1), distant[-1]);
+console.log(distant.splice(-2).join("|"), distant.length, distant.at(-1));
+const huge: string[] = new Array<string>(4294967294);
+huge[4294967293] = "wide end";
+console.log(huge.at(-1), huge.splice(-1).join("|"), huge.length);

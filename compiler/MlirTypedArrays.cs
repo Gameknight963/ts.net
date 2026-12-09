@@ -36,7 +36,7 @@ internal sealed partial class MlirCapturePlan
                 var text = get_node(receiver, c);
                 return text.type != 0 && get_type(text.type, c).kind == TypeKind.String;
             }
-            id = MethodReceiver(node, "slice", c);
+            id = StringArraySliceReceiver(node, c);
         }
         return false;
     }
@@ -47,6 +47,13 @@ internal sealed partial class MlirCapturePlan
         var target = get_node(call.left, c);
         return target is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
             is_text(target.name, name, c) ? target.left : 0;
+    }
+
+    static int StringArraySliceReceiver(Node call, Compiler c)
+    {
+        int receiver = MethodReceiver(call, "slice", c);
+        if (receiver != 0) return receiver;
+        return call.children == 0 || get_node(call.children, c).next == 0 ? MethodReceiver(call, "splice", c) : 0;
     }
 
     internal bool SupportsTypedArrayIteration(int id, Node loop, TypeKind element, Compiler c)
@@ -131,8 +138,8 @@ internal sealed partial class MlirCapturePlan
                 initializer = get_node(expression, compiler);
                 requiredStorage = NumericArrayStorage;
             }
-            for (int receiver = MethodReceiver(initializer, "slice", compiler); receiver != 0;
-                receiver = MethodReceiver(initializer, "slice", compiler))
+            for (int receiver = StringArraySliceReceiver(initializer, compiler); receiver != 0;
+                receiver = StringArraySliceReceiver(initializer, compiler))
             {
                 if (requiredStorage == NumericArrayStorage) break;
                 expression = receiver;
@@ -374,14 +381,32 @@ internal sealed partial class MlirFrontend
                 owner.captures.IsTypedStringArrayExpression(target.left, C));
             if (!strings && !IsNumericArrayExpression(target.left)) return false;
             string method = owner.Text(target.name);
-            if (method is not ("push" or "pop" or "copyWithin" or "join" or "slice")) return false;
-            if (method == "slice" && !strings || method == "copyWithin" && strings) return false;
+            if (method is not ("push" or "pop" or "join") &&
+                !(strings ? method is "slice" or "at" or "shift" or "splice" : method == "copyWithin")) return false;
 
             var array = CheckStringRow(Expression(target.left), target.left, method);
             if (method == "slice")
             {
                 var (start, end) = BoundedArguments(call.children, call);
                 result = Call("__tsnet_slice_string_array", StringArrayStorage, array, start, end);
+                return true;
+            }
+            if (method == "shift")
+            {
+                EvaluateIgnoredArguments(call.children);
+                result = Unpack(Call("__tsnet_shift_string_array", "!tsnet.optional_string", array));
+                return true;
+            }
+            if (method is "at" or "splice")
+            {
+                var argument = call.children == 0 ? default : N(call.children);
+                if (argument.kind == NodeKind.Spread || method == "splice" && argument.next != 0)
+                    throw RejectTyped(call, "This array call requires the compatibility path");
+                var index = Pack(OptionalNumberOperand(call.children, call));
+                EvaluateIgnoredArguments(argument.next);
+                result = method == "at"
+                    ? Unpack(Call("__tsnet_at_string_array", "!tsnet.optional_string", array, index))
+                    : Call("__tsnet_splice_string_array_tail", StringArrayStorage, array, index, Boolean(call.children != 0));
                 return true;
             }
             string family = strings ? "string" : "numeric";

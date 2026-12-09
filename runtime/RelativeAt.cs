@@ -55,7 +55,7 @@ public static partial class Js
         return StringValue(receiver);
     }
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    static double AtIndex(double index, double length)
+    internal static double AtIndex(double index, double length)
     {
         double integer = double.IsNaN(index) ? 0 : Math.Truncate(index);
         return integer < 0 ? length + integer : integer;

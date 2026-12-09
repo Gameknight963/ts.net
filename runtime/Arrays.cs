@@ -94,6 +94,31 @@ partial struct ArrayStorage<T, TEmpty> where TEmpty : struct, IArrayMissing<T>
         if(index<(uint)dense.Length)dense[index]=missing;
         else sparse?.Remove(index);
     }
+    public T ShiftFirst()
+    {
+        if (Length == 0) return missing;
+        T first = Get(0);
+        int used = (int)Math.Min(Length, (uint)dense.Length);
+        if (used > 0)
+        {
+            Array.Copy(dense, 1, dense, 0, used - 1);
+            dense[used - 1] = missing;
+        }
+        if (sparse != null)
+        {
+            Dictionary<uint, T> shifted = null;
+            foreach (var (index, value) in sparse)
+            {
+                if (index == 0 || index >= Length) continue;
+                uint target = index - 1;
+                if (target < dense.Length) dense[target] = value;
+                else (shifted ??= new(sparse.Count))[target] = value;
+            }
+            sparse = shifted;
+        }
+        Length--;
+        return first;
+    }
     internal uint NextSparseIndex(uint start, uint limit)
     {
         uint next = limit;

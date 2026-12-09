@@ -58,6 +58,24 @@ public sealed class TypedStringArray
         return new(elements.Slice(first, last > first ? last - first : 0));
     }
 
+    public static string At(TypedStringArray array, double? index)
+    {
+        ref var elements = ref array.storage.Elements;
+        double position = Js.AtIndex(index.GetValueOrDefault(), elements.Length);
+        return position >= 0 && position < elements.Length ? elements.Get((uint)position) : null;
+    }
+
+    public static string Shift(TypedStringArray array) => array.storage.Elements.ShiftFirst();
+
+    public static TypedStringArray SpliceTail(TypedStringArray array, double? start, bool hasStart)
+    {
+        ref var elements = ref array.storage.Elements;
+        uint first = hasStart ? JsArray.SliceBound(start.GetValueOrDefault(), elements.Length) : elements.Length;
+        var removed = new TypedStringArray(elements.Slice(first, elements.Length - first));
+        elements.Resize(first);
+        return removed;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static TypedStringArray RequireReceiver(TypedStringArray array, string name)
     {
