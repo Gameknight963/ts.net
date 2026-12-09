@@ -93,6 +93,7 @@ internal sealed partial class MlirCapturePlan
         Node N(int id) => id == 0 ? default : get_node(id, c);
         var ids = Enumerable.Range(1, c.node_store.count());
         var constructors = new Dictionary<int, string>();
+        foreach (int call in TextEncoderCalls.Keys) constructors.Add(call, Uint8ArrayStorage);
         var byteLiterals = new Dictionary<int, string>();
         var byteCopies = new Dictionary<int, ByteWindow>();
         var windowCalls = new Dictionary<int, ByteWindow>();

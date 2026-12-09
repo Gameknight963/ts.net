@@ -26,3 +26,25 @@ const detected = typeof TextDecoder !== "undefined" && new TextDecoder();
 if (detected) console.log(detected.decode(view, { stream: (bytes[1] = 73, true) }));
 console.log(decoder.decode(undefined, { stream: false }).length);
 console.log(new TextDecoder().decode(bytes));
+
+function encodeBeforeInitialization(): number {
+    if (encoder) return encoder.encode(encodeArgument()).length;
+    return 0;
+}
+function encodeArgument(): string {
+    console.log("encode argument");
+    return "A";
+}
+try { console.log(encodeBeforeInitialization()); } catch { console.log("encoder uninitialized"); }
+
+const encoder = typeof TextEncoder !== "undefined" && new TextEncoder();
+console.log(encodeBeforeInitialization());
+if (encoder) {
+    const left = encoder.encode("A😀");
+    const right = encoder.encode("A😀");
+    left[0] = 0;
+    console.log(left[0], right[0], right.length, right[1], right[4]);
+}
+const invalidSurrogates = new TextEncoder().encode("\ud800Y\udc00");
+console.log(invalidSurrogates.length, invalidSurrogates[0], invalidSurrogates[3], invalidSurrogates[6]);
+console.log(new TextEncoder().encode().length, new TextEncoder().encode(undefined).length);

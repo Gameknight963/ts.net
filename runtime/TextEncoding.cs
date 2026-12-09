@@ -28,6 +28,12 @@ public static partial class Js
     static TextEncoderValue RequireTextEncoder(object receiver) => receiver as TextEncoderValue ?? throw new InvalidOperationException("TextEncoder receiver required");
     static TextDecoderValue RequireTextDecoder(object receiver) => receiver as TextDecoderValue ?? throw new InvalidOperationException("TextDecoder receiver required");
     static string EncoderText(object value) => IsUndefined(value) ? "" : StringValue(value);
+    public static byte[] MlirEncodeUtf8(string value)
+    {
+        var bytes = new byte[Encoding.UTF8.GetByteCount(value)];
+        Encoding.UTF8.GetBytes(value, bytes);
+        return bytes;
+    }
     sealed class TextEncoderConstructor : NativeNamespaceFunction
     {
         internal TextEncoderConstructor() : base("TextEncoder", static _ => throw new InvalidOperationException("TextEncoder requires new"), 0)

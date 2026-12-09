@@ -157,6 +157,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_write_uint32_array({Uint32ArrayStorage}, f64, f64)");
         DeclareOwnedArrayHelpers();
         DeclareTextDecoderHelpers();
+        DeclareTextEncoderHelper();
         DeclareTypedErrors();
         module.AppendLine($"  func.func private @__tsnet_new_numeric_array(!tsnet.number) -> {NumericArrayStorage}");
         module.AppendLine($"  func.func private @__tsnet_numeric_array_length({NumericArrayStorage}) -> f64");
@@ -458,6 +459,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (node.kind == NodeKind.Function && captures.ErrorResults.Contains(node.symbol)) return ErrorStorage;
         if (captures.ErrorBindings.Contains(node.symbol)) return ErrorLayoutType(captures.ErrorBindingOrigins.GetValueOrDefault(node.symbol));
         if (captures.NumericArrayLocals.Contains(node.symbol)) return "f64";
+        if (captures.TextEncoderBindings.Contains(node.symbol)) return "i1";
         if (captures.TextDecoderBindings.Contains(node.symbol)) return TextDecoderStorage;
         if (captures.RegExpMatchBindings.Contains(node.symbol)) return MlirCapturePlan.RegExpMatchStorage;
         if (captures.StringOrRegExpParameters.Contains(node.symbol)) return MlirCapturePlan.StringOrRegExpStorage;
@@ -847,6 +849,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         BindTypedRegExp(bindings);
         BindOwnedArrayHelpers(bindings);
         BindTextDecoderHelpers(bindings);
+        BindTextEncoderHelper(bindings);
         BindTypedErrors(bindings);
         bindings.Add("__tsnet_join_numeric_array", new("Tsnet.Runtime", "", "TypedNumberArray", "Join"));
         bindings.Add("__tsnet_uint8_literal", new("System.Runtime", "System", "Convert", "FromHexString"));
@@ -2712,6 +2715,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return MissingOwnedArray(missingArray, explicitNull: N(id).kind == NodeKind.Null);
             if (owner.captures.OptionalOwnedArrayProjections.TryGetValue(id, out string projectedArray))
                 return OptionalOwnedArrayProjection(N(id), projectedArray);
+            if (owner.captures.TextEncoderInitializers.Contains(id)) return Boolean(true);
             if (owner.captures.TextDecoderConstructions.Contains(id)) return Call("__tsnet_new_text_decoder", TextDecoderStorage);
             if (classAppendReferences != null && classAppendReferences.TryGetValue(id, out var appendReference)) return appendReference;
             if (classArrayProjections.TryGetValue(id, out var projected)) return projected;
@@ -3039,6 +3043,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 {
                     if (owner.captures.PlainClasses.PrototypeCreations.TryGetValue(id, out var prototype))
                         return ConstructPrototypeRecord(n, prototype);
+                    if (owner.captures.TextEncoderCalls.TryGetValue(id, out var encoder)) return EncodeText(id, encoder, n);
                     if (owner.captures.TextDecoderCalls.TryGetValue(id, out var decoder)) return DecodeText(decoder, n);
                     if (owner.captures.OwnedByteSets.TryGetValue(id, out var transfer))
                         return SetByteWindow(transfer, n);
