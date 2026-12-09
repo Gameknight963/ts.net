@@ -2,9 +2,9 @@ package main
 
 import "github.com/microsoft/typescript-go/internal/ast"
 
-// Imported ES modules keep their initialization order. Only discard function
-// values whose bindings are unobservable from the entry or a live namespace.
-func (b *irBuilder) unusedModuleFunctions(entry *ast.SourceFile, files []*ast.SourceFile) map[*ast.Node]bool {
+// Imported ES modules keep their initialization order. Only discard declarations
+// whose initialization is unobservable and whose bindings cannot be reached.
+func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast.SourceFile) map[*ast.Node]bool {
 	if len(files) < 2 || b.moduleLoader {
 		return nil
 	}
@@ -22,7 +22,7 @@ func (b *irBuilder) unusedModuleFunctions(entry *ast.SourceFile, files []*ast.So
 			if file == entry {
 				continue
 			}
-			declaration := importedFunctionDeclaration(statement)
+			declaration := removableModuleDeclaration(statement)
 			if declaration == nil {
 				continue
 			}
@@ -107,10 +107,14 @@ func (b *irBuilder) unusedModuleFunctions(entry *ast.SourceFile, files []*ast.So
 	return unused
 }
 
-func importedFunctionDeclaration(statement *ast.Node) *ast.Node {
+func removableModuleDeclaration(statement *ast.Node) *ast.Node {
 	switch statement.Kind {
 	case ast.KindFunctionDeclaration:
 		if statement.Name() != nil && statement.Body() != nil {
+			return statement
+		}
+	case ast.KindClassDeclaration:
+		if statement.Name() != nil && classDefinitionHasNoEffects(statement) {
 			return statement
 		}
 	case ast.KindVariableStatement:
@@ -127,4 +131,34 @@ func importedFunctionDeclaration(statement *ast.Node) *ast.Node {
 		}
 	}
 	return nil
+}
+
+func classDefinitionHasNoEffects(class *ast.Node) bool {
+	if legacyClassDecorated(class) {
+		return false
+	}
+	if heritage := class.ClassLikeData().HeritageClauses; heritage != nil {
+		for _, clause := range heritage.Nodes {
+			if clause.AsHeritageClause().Token != ast.KindImplementsKeyword {
+				return false
+			}
+		}
+	}
+	for _, member := range class.Members() {
+		if name := member.Name(); name != nil && ast.IsComputedPropertyName(name) {
+			return false
+		}
+		switch member.Kind {
+		case ast.KindConstructor, ast.KindMethodDeclaration, ast.KindGetAccessor, ast.KindSetAccessor:
+		case ast.KindPropertyDeclaration:
+			// Instance initializers run only when the class is constructed.
+			if ast.IsStatic(member) {
+				return false
+			}
+		case ast.KindSemicolonClassElement, ast.KindIndexSignature:
+		default:
+			return false
+		}
+	}
+	return true
 }

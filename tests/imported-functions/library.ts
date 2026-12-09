@@ -18,6 +18,20 @@ export function dormantFunction(): number {
     return counter() + counter();
 }
 
+class Reader {
+    read(): number {
+        return dormantFunction();
+    }
+}
+
+export class DormantReader {
+    private reader: Reader = new Reader();
+
+    read(): number {
+        return this.reader.read();
+    }
+}
+
 function dormantCycleA(): number {
     return dormantCycleB();
 }
