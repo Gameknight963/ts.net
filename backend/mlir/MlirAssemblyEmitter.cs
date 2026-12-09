@@ -347,6 +347,22 @@ internal static partial class MlirAssemblyEmitter
         }
         foreach (var function in functions) FindCallableTargets(function.Source.Blocks);
         instanceCaptureTargets.ExceptWith(otherSymbolUses);
+        int nullableType = 0;
+        var nullableProjections = new Dictionary<(Kind Payload, bool ReadPayload), int>();
+        int NullableProjection(Kind payload, bool readPayload)
+        {
+            var key = (payload, readPayload);
+            if (nullableProjections.TryGetValue(key, out int method)) return method;
+            if (nullableType == 0)
+                nullableType = plan.Ref("System.Runtime", "System", "Nullable`1", valueType: true);
+            int type = plan.GenericType(nullableType, IlType(new(payload)));
+            // GetValueOrDefault's return type is the declaring type's !0.
+            method = plan.Method(6, type, readPayload ? "GetValueOrDefault" : "get_HasValue",
+                readPayload ? -17 : -2, [], flags: 1);
+            nullableProjections.Add(key, method);
+            return method;
+        }
+
         var numberAbi = new Dictionary<string, int>();
         int NumberAbiMethod(string name)
         {
@@ -354,11 +370,7 @@ internal static partial class MlirAssemblyEmitter
             int js = plan.Ref("Tsnet.Runtime", "", "Js");
             method = name switch {
                 "tsnet.number_pack" => plan.Method(6, js, "MlirNumberPack", -10, [-3, -2]),
-                "tsnet.number_payload" => plan.Method(6, js, "MlirNumberPayload", -3, [-10]),
-                "tsnet.number_defined" => plan.Method(6, js, "MlirNumberDefined", -2, [-10]),
                 "tsnet.boolean_pack" => plan.Method(6, js, "MlirBooleanPack", -11, [-2, -2]),
-                "tsnet.boolean_payload" => plan.Method(6, js, "MlirBooleanPayload", -2, [-11]),
-                "tsnet.boolean_defined" => plan.Method(6, js, "MlirBooleanDefined", -2, [-11]),
                 "tsnet.string_pack" => plan.Method(6, js, "MlirPackNullableString", -4, [-4, -2]),
                 "tsnet.string_payload" => plan.Method(6, js, "MlirNullableStringPayload", -4, [-4]),
                 "tsnet.string_defined" => plan.Method(6, js, "MlirNullableStringDefined", -2, [-4]),
@@ -996,13 +1008,20 @@ internal static partial class MlirAssemblyEmitter
                         case "tsnet.string_pack": case "tsnet.string_payload": case "tsnet.string_defined":
                         {
                             bool pack = op.Name.EndsWith("_pack", StringComparison.Ordinal);
+                            bool readPayload = op.Name.EndsWith("_payload", StringComparison.Ordinal);
                             Kind payload = op.Name.StartsWith("tsnet.number_", StringComparison.Ordinal) ? Kind.Double :
                                 op.Name.StartsWith("tsnet.boolean_", StringComparison.Ordinal) ? Kind.Boolean : Kind.String;
                             Kind optional = payload == Kind.Double ? Kind.Number : payload == Kind.Boolean ? Kind.OptionalBoolean : Kind.OptionalString;
                             Arity(pack ? 2 : 1, 1);
                             Expect(op.Operands[0], new(pack ? payload : optional));
                             if (pack) Expect(op.Operands[1], new(Kind.Boolean));
-                            Expect(op.Results[0].Id, new(pack ? optional : op.Name.EndsWith("_payload", StringComparison.Ordinal) ? payload : Kind.Boolean));
+                            Expect(op.Results[0].Id, new(pack ? optional : readPayload ? payload : Kind.Boolean));
+                            if (!pack && payload != Kind.String)
+                            {
+                                Ins(0xfe0d, f.Values[op.Operands[0]].Slot); // ldloca for the nullable instance call.
+                                Ins(0x28, NullableProjection(payload, readPayload));
+                                break;
+                            }
                             foreach (int operand in op.Operands) Load(operand);
                             Ins(0x28, NumberAbiMethod(op.Name)); break;
                         }

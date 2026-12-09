@@ -29,6 +29,7 @@ console.log(numberOr(undefined));
 console.log(numberOr(void effect()));
 console.log(numberOr(returnMissing()));
 console.log(numberOr(0));
+console.log(1 / numberOr(-0), numberOr(NaN));
 console.log(booleanOr());
 console.log(booleanOr(undefined));
 console.log(booleanOr(false));
