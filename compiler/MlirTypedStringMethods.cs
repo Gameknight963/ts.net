@@ -53,6 +53,38 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
+        static string StringTransform(string method) => method switch
+        {
+            "trim" => "__tsnet_trim_text",
+            "trimStart" => "__tsnet_trim_start_text",
+            "trimEnd" => "__tsnet_trim_end_text",
+            "toLowerCase" => "__tsnet_lower_text",
+            "toUpperCase" => "__tsnet_upper_text",
+            _ => null
+        };
+
+        bool TryTypedOptionalStringTransform(Node node, out Value result)
+        {
+            result = default;
+            if (!owner.NoDynamic || node.constant || node.left == 0 || node.children == 0) return false;
+            var property = N(node.children);
+            if (property is not { kind: NodeKind.ChainProperty, constant: true, left: 0, next: not 0, fourth: not 0 })
+                return false;
+            var call = N(property.next);
+            var receiverType = N(property.fourth);
+            string transform = StringTransform(owner.Text(property.name));
+            if (transform == null || call is not { kind: NodeKind.ChainCall, constant: false, next: 0 } ||
+                receiverType.type == 0 || get_type(receiverType.type, C).kind != TypeKind.String) return false;
+
+            var receiver = Convert(Expression(node.left), "!tsnet.string", property);
+            result = Merge(Defined(receiver), () =>
+            {
+                EvaluateIgnoredArguments(call.children);
+                return Call(transform, "!tsnet.string", receiver);
+            }, () => StringOperand(0), node);
+            return true;
+        }
+
         bool TryTypedStringIndex(Node node, out Value result)
         {
             result = default;
@@ -75,15 +107,7 @@ internal sealed partial class MlirFrontend
             if (target is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
                 !owner.IsStringReceiver(N(target.left))) return false;
             string method = owner.Text(target.name);
-            string transform = method switch
-            {
-                "trim" => "__tsnet_trim_text",
-                "trimStart" => "__tsnet_trim_start_text",
-                "trimEnd" => "__tsnet_trim_end_text",
-                "toLowerCase" => "__tsnet_lower_text",
-                "toUpperCase" => "__tsnet_upper_text",
-                _ => null
-            };
+            string transform = StringTransform(method);
             if (transform == null && method is not ("repeat" or "slice" or "substring" or "charAt" or "charCodeAt" or "codePointAt" or "replace" or "split"))
                 return false;
 

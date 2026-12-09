@@ -137,3 +137,14 @@ console.log(distant.splice(-2).join("|"), distant.length, distant.at(-1));
 const huge: string[] = new Array<string>(4294967294);
 huge[4294967293] = "wide end";
 console.log(huge.at(-1), huge.splice(-1).join("|"), huge.length);
+
+function reportIndex(index: number): number {
+    console.log(index);
+    return index;
+}
+const optionalText = " , label".split(",");
+// @ts-expect-error A present empty result still evaluates the extra argument.
+console.log(optionalText.at(reportIndex(0))?.trim(void effect()) === "");
+// @ts-expect-error An absent receiver skips argument evaluation.
+console.log(optionalText.at(reportIndex(9))?.trim(void effect()) ?? "missing");
+console.log(optionalText.at(-1)?.trimStart(), optionalText.at(9)?.toUpperCase() === undefined);

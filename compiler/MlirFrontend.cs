@@ -2782,7 +2782,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var target = Boxed(n.left, n); var receiver = Boxed(n.right, n);
                     return InvokeResult(target, receiver, n.children, n);
                 }
-                case NodeKind.OptionalChain: return ProducerResult(OptionalChain(n).Value, n);
+                case NodeKind.OptionalChain:
+                    return TryTypedOptionalStringTransform(n, out var transform) ? transform : ProducerResult(OptionalChain(n).Value, n);
                 case NodeKind.Number: return Constant(number(get_token(n.token, C).text, C));
                 case NodeKind.String:
                     return Instruction($"\"tsnet.string_constant\"() {{value = \"{owner.LiteralBytes(get_token(n.token, C).text)}\"}} : () -> !tsnet.string", "!tsnet.string");
