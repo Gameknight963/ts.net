@@ -18,6 +18,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, string> MissingOwnedArrayLiterals = [];
     internal readonly Dictionary<int, string> GuardedOwnedArrayReads = [];
     internal readonly Dictionary<int, string> OptionalOwnedArrayProjections = [];
+    internal readonly Dictionary<int, (int Pattern, string Storage)> RequiredRecordArrayBindings = [];
     internal readonly HashSet<int> OwnedArrayFallbacks = [];
     internal readonly Dictionary<int, string> OwnedArrayRecordFields = [];
     internal readonly HashSet<int> OwnedArrayAssertions = [];
@@ -50,6 +51,13 @@ internal sealed partial class MlirCapturePlan
             if (fields.TryGetValue(site, out var field) && field.Storage == storage) continue;
             var token = get_token(node.token, c);
             throw new MlirTypedRejectionException($"Dynamic code is disabled. The array property at {token.line}:{token.column} needs a proven record layout.");
+        }
+        foreach (var (symbol, (pattern, storage)) in RequiredRecordArrayBindings)
+        {
+            if (PlainClasses.RecordPatterns.TryGetValue(pattern, out var fields) &&
+                fields.Any(field => field.Symbol == symbol && field.Field.Storage == storage)) continue;
+            var token = get_token(get_node(pattern, c).token, c);
+            throw new MlirTypedRejectionException($"Dynamic code is disabled. The array binding at {token.line}:{token.column} needs a proven record layout.");
         }
     }
 
@@ -155,6 +163,7 @@ internal sealed partial class MlirCapturePlan
         var values = new Dictionary<int, string>();
         var bindings = new Dictionary<int, string>();
         var required = new Dictionary<int, string>();
+        var patternBindings = new Dictionary<int, (int Pattern, string Storage, int[] Producers)>();
         var pending = new Queue<int>();
         foreach (var (id, storage) in constructors) Queue(id, storage);
         foreach (int id in byteLiterals.Keys) Queue(id, Uint8ArrayStorage);
@@ -171,7 +180,8 @@ internal sealed partial class MlirCapturePlan
             copySources.Add(copy.Source);
         }
 
-        while (pending.TryDequeue(out int id))
+        // A destructured field can supply a required argument once all of its producers are known.
+        while (pending.TryDequeue(out int id) || QueueRequiredRecordPattern() && pending.TryDequeue(out id))
         {
             if (incoming[id] != 1) return;
             string storage = values[id];
@@ -293,7 +303,8 @@ internal sealed partial class MlirCapturePlan
         if (viewValues.Count != 0 &&
             (bindings.Keys.Any(symbol => viewValues.Contains(declarations[symbol].Single().Key) &&
                 (optional.ContainsKey(symbol) || nullableLocals.Contains(symbol) || uninitialized.Contains(symbol) || CanBorrowCapturedArray(symbol))) ||
-             recordFields.Keys.Any(viewValues.Contains))) return;
+             recordFields.Keys.Any(viewValues.Contains) ||
+             patternBindings.Values.Any(binding => binding.Producers.Any(viewValues.Contains)))) return;
         foreach (var (id, view) in arrayViews) OwnedArrayViews.Add(id, view);
         foreach (int id in viewValues)
             if (values.TryGetValue(id, out string storage)) viewValueStorage.Add(id, ViewStorageForArray(storage));
@@ -318,6 +329,7 @@ internal sealed partial class MlirCapturePlan
         foreach (var (id, storage) in missingLiterals) MissingOwnedArrayLiterals.Add(id, storage);
         foreach (var (id, storage) in guardedReads) GuardedOwnedArrayReads.Add(id, storage);
         foreach (var (id, storage) in projections) OptionalOwnedArrayProjections.Add(id, storage);
+        foreach (var (symbol, binding) in patternBindings) RequiredRecordArrayBindings.Add(symbol, (binding.Pattern, binding.Storage));
         OwnedArrayFallbacks.UnionWith(fallbacks);
         foreach (var (id, storage) in recordFields) OwnedArrayRecordFields.Add(id, storage);
         OwnedArrayAssertions.UnionWith(assertions);
@@ -390,6 +402,54 @@ internal sealed partial class MlirCapturePlan
         }
 
         bool Require(int id, string storage) => required.TryAdd(id, storage) || required[id] == storage;
+
+        bool QueueRequiredRecordPattern()
+        {
+            foreach (var (reference, storage) in required)
+            {
+                if (values.ContainsKey(reference) || N(reference) is not { kind: NodeKind.Name } name ||
+                    patternBindings.ContainsKey(name.symbol) || bindings.ContainsKey(name.symbol) ||
+                    TypedArrayBindings.ContainsKey(name.symbol) || declarations[name.symbol].Count() != 1) continue;
+                var (declaration, binding) = declarations[name.symbol].Single();
+                int pattern = Parents.at(declaration);
+                var destructure = N(pattern);
+                int key = MlirPlainClasses.RecordPatternKey(binding.Source, c);
+                if (key == 0 || binding.IsVar || binding.IsParameter || incoming[declaration] != 1 || incoming[pattern] != 1 ||
+                    !MlirPlainClasses.CanDestructureRecord(pattern, destructure.left, destructure, c, this) ||
+                    incoming[destructure.left] != 1 || !calls.TryGetValue(destructure.left, out var site) ||
+                    !MlirPlainClasses.AlwaysReturnsOrThrows(site.group.Function.left, c)) continue;
+
+                int owner = get_symbol(site.group.Function.symbol, c).function;
+                var producers = returns[owner].Select(statement => RecordArrayProducer(statement, owner, key)).ToArray();
+                if (producers.Length == 0 || producers.Any(id => values.GetValueOrDefault(id) != storage) ||
+                    names[name.symbol].Any(read => values.TryGetValue(read, out string found) && found != storage)) continue;
+
+                patternBindings.Add(name.symbol, (pattern, storage, producers));
+                foreach (int read in names[name.symbol]) Queue(read, storage);
+                return true;
+            }
+            return false;
+        }
+
+        int RecordArrayProducer(int statement, int owner, int key)
+        {
+            int result = N(statement).left;
+            if (incoming[statement] != 1 || result == 0 || incoming[result] != 1) return 0;
+            for (int parent = Parents.at(statement); parent != owner; parent = Parents.at(parent))
+                if (parent == 0 || N(parent).kind == NodeKind.Try) return 0;
+            if (N(result) is not { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false } record) return 0;
+            int producer = 0;
+            for (int child = record.children; child != 0; child = N(child).next)
+            {
+                var field = N(child);
+                if (field is not { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0, fourth: 0,
+                    children: 0, constant: false }) return 0;
+                if (field.name != key) continue;
+                if (producer != 0 || incoming[field.left] != 1) return 0;
+                producer = field.left;
+            }
+            return producer;
+        }
 
         bool IsArrayFallback(Node node) =>
             node is { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&

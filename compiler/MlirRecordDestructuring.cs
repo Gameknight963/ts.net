@@ -10,7 +10,7 @@ internal sealed partial class MlirPlainClasses
     static bool RecordArrayField(Field field) => MlirCapturePlan.OwnedIntegerStorage(field.Storage) ||
         MlirCapturePlan.ArrayViewStorage(field.Storage);
 
-    static bool CanDestructureRecord(int id, int source, Node pattern, Compiler c, MlirCapturePlan captures)
+    internal static bool CanDestructureRecord(int id, int source, Node pattern, Compiler c, MlirCapturePlan captures)
     {
         if (pattern is not { kind: NodeKind.Destructure, constant: true, children: not 0, right: 0, third: 0, fourth: 0 } ||
             pattern.left != source) return false;
@@ -19,6 +19,12 @@ internal sealed partial class MlirPlainClasses
             return false;
         return true;
     }
+
+    internal static int RecordPatternKey(Node binding, Compiler c) =>
+        binding is { kind: NodeKind.Binding, symbol: not 0, third: not 0, left: 0, right: 0,
+            fourth: 0, children: 0, constant: false } &&
+        get_node(binding.third, c) is { kind: NodeKind.String, token: not 0, left: 0, right: 0, third: 0, fourth: 0, children: 0 } key
+            ? get_token(key.token, c).text : 0;
 
     static RecordPatternField[] MatchRecordPattern(int id, Dictionary<int, Field> fields, Compiler c,
         MlirCapturePlan captures, ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
@@ -29,10 +35,8 @@ internal sealed partial class MlirPlainClasses
         for (int child = pattern.children; child != 0; child = get_node(child, c).next)
         {
             var bind = get_node(child, c);
-            if (bind is not { kind: NodeKind.Binding, symbol: not 0, third: not 0, left: 0, right: 0,
-                    fourth: 0, children: 0, constant: false } ||
-                get_node(bind.third, c) is not { kind: NodeKind.String, token: not 0, left: 0, right: 0, third: 0, fourth: 0, children: 0 } key ||
-                !fields.TryGetValue(get_token(key.token, c).text, out var field) ||
+            int key = RecordPatternKey(bind, c);
+            if (key == 0 || !fields.TryGetValue(key, out var field) ||
                 !captures.Declarations.TryGetValue(child, out var binding) || binding.IsVar || binding.IsParameter ||
                 declarations[bind.symbol].Count() != 1 || captures.TypedArrayBindings.ContainsKey(bind.symbol) ||
                 captures.StaticBindings.ContainsKey(bind.symbol))
@@ -45,8 +49,12 @@ internal sealed partial class MlirPlainClasses
                 if ((field.Storage, kind) is not (("!tsnet.number", TypeKind.Number) or ("!tsnet.optional_boolean", TypeKind.Boolean)))
                     return null;
             }
-            if (names[bind.symbol].Any(read => incoming[read] != 1 ||
-                !(array ? captures.OwnedArrayUse(read, c) : ReadOnlyUse(read, c, captures.Parents)))) return null;
+            if (captures.RequiredRecordArrayBindings.TryGetValue(bind.symbol, out var required))
+            {
+                if (required != (id, field.Storage)) return null;
+            }
+            else if (names[bind.symbol].Any(read => incoming[read] != 1 ||
+                     !(array ? captures.OwnedArrayUse(read, c) : ReadOnlyUse(read, c, captures.Parents)))) return null;
             bool module = binding.Scope == 0;
             if (module ? !IsModuleStatement(id, c, captures) : captures.Captured.Contains(bind.symbol)) return null;
             matches.Add(new(bind.symbol, field, module));

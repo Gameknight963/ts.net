@@ -61,8 +61,23 @@ function makeBytes(size: number): { buffer: Uint8Array; alias: Uint8Array; first
     return { second: noteInitializer(3), alias: buffer, first: noteInitializer(4), buffer };
 }
 
+function bumpBytes(bytes: Uint8Array, increase: number): number {
+    bytes[0] += increase;
+    return bytes[0];
+}
+function bumpReused(): number {
+    return bumpBytes(reused, 1);
+}
+function bumpLocal(): number {
+    const { buffer } = makeBytes(2);
+    return bumpBytes(buffer, 2);
+}
+
+console.log(bumpBytes(new Uint8Array([5]), 1));
+try { console.log(bumpReused()); } catch { console.log("uninitialized bytes"); }
 const { buffer: reused, alias: sameBytes, first: zeroFirst, second: zeroSecond } = makeBytes(0);
 reused[0] = 8;
 const { buffer: freshBytes, first: freshFirst, second: freshSecond } = makeBytes(2);
 console.log(sharedBytes[0], sameBytes[0], zeroFirst, zeroSecond, freshBytes[0], freshFirst, freshSecond, initializerOrder);
+console.log(bumpReused(), sharedBytes[0], sameBytes[0], bumpLocal());
 try { makeBytes(-1); } catch { console.log("caught invalid size"); }
