@@ -233,7 +233,8 @@ internal sealed partial class MlirCapturePlan
                 int callId = Parent(parent);
                 var call = N(callId);
                 if (call is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0, children: not 0 } ||
-                    call.left != parent || N(call.children).next != 0 || !Scalar(call.children, TypeKind.String)) return;
+                    call.left != parent || N(call.children).next != 0 ||
+                    !Scalar(call.children, TypeKind.String) && !RequireMatchCapture(call.children)) return;
                 (exec ? execs : tests).Add(callId);
             }
             else if (is_text(use.name, "source", c))
@@ -509,13 +510,11 @@ internal sealed partial class MlirCapturePlan
                 !(is_text(method.name, "replace", c) || is_text(method.name, "split", c))) return false;
             if (N(method.left).kind != NodeKind.Undefined && Scalar(method.left, TypeKind.String)) return true;
             int invocation = Parent(argument);
-            if (PlainClasses.Calls.ContainsKey(invocation) || recordMethodCalls.ContainsKey(invocation) ||
-                !MayReadMatchCapture(method.left)) return false;
-            requiredMatchCaptures.Add(method.left);
-            return true;
+            return !PlainClasses.Calls.ContainsKey(invocation) && !recordMethodCalls.ContainsKey(invocation) &&
+                RequireMatchCapture(method.left);
         }
 
-        bool MayReadMatchCapture(int id)
+        bool RequireMatchCapture(int id)
         {
             var index = N(id);
             if (index is not { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
@@ -527,9 +526,11 @@ internal sealed partial class MlirCapturePlan
                 { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 }) return false;
             var call = N(binding.Source.left);
             var method = N(call.left);
-            return call is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } &&
-                method is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
-                is_text(method.name, "exec", c);
+            if (call is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } ||
+                method is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                !is_text(method.name, "exec", c)) return false;
+            requiredMatchCaptures.Add(id);
+            return true;
         }
 
         bool StringArgument(int id) => N(id) is { kind: not NodeKind.Undefined, type: not 0 } value &&

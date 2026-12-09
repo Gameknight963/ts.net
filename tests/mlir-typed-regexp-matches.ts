@@ -41,3 +41,19 @@ if (match) {
     try { console.log(match[2].replace(replaceCapture, unexpectedReplacement())); }
     catch { console.log("unmatched receiver"); }
 }
+
+const hasUndefinedText = /^undefined$/;
+const emptyText = /^$/;
+const captureText = /^(.*)$/;
+const captureKinds = /(x)()(y)?/.exec("x");
+if (captureKinds) {
+    console.log(hasUndefinedText.test(captureKinds[3]), emptyText.test(captureKinds[2]));
+    const chained = captureText.exec(captureKinds[3]);
+    if (chained) console.log(chained[1], hasUndefinedText.test(chained[1]));
+}
+
+const noCapture = /z/.exec("x");
+try {
+    // @ts-expect-error Exercise the null match separately from a missing capture.
+    console.log(hasUndefinedText.test(noCapture[1]));
+} catch { console.log("missing match"); }
