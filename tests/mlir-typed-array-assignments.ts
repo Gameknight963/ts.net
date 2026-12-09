@@ -146,3 +146,16 @@ function assignInSequence(first: boolean): number {
     return 100 * left[0] + right[1] + a[0] + b[0];
 }
 console.log(assignInSequence(true), assignInSequence(false));
+
+function replaceParameter(input: Uint8Array, replace: boolean): number {
+    if (replace) {
+        const next = new Uint8Array(1);
+        next[0] = input[0] + 20;
+        input = next;
+    }
+    input[0]++;
+    return input[0];
+}
+const originalParameter = new Uint8Array([7]);
+console.log(replaceParameter(originalParameter, true), originalParameter[0]);
+console.log(replaceParameter(originalParameter, false), originalParameter[0]);

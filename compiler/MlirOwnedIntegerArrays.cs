@@ -526,7 +526,7 @@ internal sealed partial class MlirCapturePlan
             if (!bindings.TryAdd(symbol, storage)) return bindings[symbol] == storage;
             foreach (int use in names[symbol]) LinkByteValue(storage, id, use);
             bool borrow = CanBorrowCapturedArray(symbol);
-            if (binding.Storage.constant || binding.IsParameter && !borrow)
+            if (binding.Storage.constant && !binding.IsParameter)
                 return names[symbol].All(read => Queue(read, storage));
             if (!binding.IsParameter && (binding.Scope <= 0 || binding.IsVar || binding.Source is not
                 { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 })) return false;
@@ -560,7 +560,9 @@ internal sealed partial class MlirCapturePlan
                     if (!borrow || FunctionOwner(reference) == owner) reads.Add(reference);
                 }
             }
-            return OwnedArrayReadsAreAssigned(id, !uninitialized.Contains(symbol), reads, writes, c, incoming,
+            // Required parameters and parameters with an array default are
+            // present on entry. Every assignment above requires another array.
+            return binding.IsParameter && !borrow || OwnedArrayReadsAreAssigned(id, !uninitialized.Contains(symbol), reads, writes, c, incoming,
                 parameterBody: binding.IsParameter ? N(owner).left : 0);
         }
 
