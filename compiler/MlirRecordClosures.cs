@@ -8,12 +8,15 @@ internal sealed partial class MlirCapturePlan
 
     sealed record RecordClosure(Node Factory, Node Function, int Creation,
         int[] State, int[] Bindings, int[] Calls, int[] StoredValues,
-        int FactoryBinding, LocalArrow DirectFactory);
+        Dictionary<int, LocalArrow> DirectFunctions);
+
+    sealed record LocalRecordFactory(int Declaration, int Owner, int[] EntryCalls,
+        Dictionary<int, MlirPlainClasses.RootCallSites> Siblings);
 
     Dictionary<int, RecordClosure> FindRecordClosures(Compiler c,
         MlirPlainClasses.RootCallSites[] roots, ILookup<int, int> names, ILookup<int, int> functionValues,
         ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, HashSet<int> module, int[] incoming,
-        Dictionary<int, int> localFactories = null)
+        Dictionary<int, LocalRecordFactory> localFactories = null)
     {
         bool mutableScalars = localFactories != null;
         var closures = new Dictionary<int, RecordClosure>();
@@ -64,40 +67,65 @@ internal sealed partial class MlirCapturePlan
                     !state.All(id => ScalarClosureStorage(N(id), c) != null)) ||
                 !state.All(ValidCapture)) continue;
 
-            int factoryDeclaration = localFactories?.GetValueOrDefault(factory.symbol) ?? 0;
-            LocalArrow directFactory = null;
-            if (factoryDeclaration != 0)
+            Dictionary<int, LocalArrow> directFunctions = null;
+            if (localFactories?.GetValueOrDefault(factory.symbol) is {} local)
             {
-                int outer = Owner(factoryDeclaration);
-                if (!sites.All(call => Follows(factoryDeclaration, call))) continue;
+                int outer = local.Owner;
+                int bindingSymbol = N(local.Declaration).symbol;
+                if (!local.EntryCalls.All(call => Follows(local.Declaration, call))) continue;
                 var oldCaptures = LocalArrowFunctions.GetValueOrDefault(factory.symbol)?.Captures ?? [];
                 var forwarded = new List<Node>(oldCaptures);
                 var fields = new List<int>(state);
+                var siblingCaptures = local.Siblings.ToDictionary(
+                    pair => get_symbol(pair.Value.Function.symbol, c).function,
+                    pair => new List<Node>(LocalArrowFunctions.GetValueOrDefault(pair.Value.Function.symbol)?.Captures ?? []));
+                if (siblingCaptures.Count != 0 && forwarded.Concat(siblingCaptures.Values.SelectMany(nodes => nodes))
+                    .Any(node => LocalArrowCells.ContainsKey(node.symbol) || ScalarClosureStorage(node, c) == null))
+                    continue;
+                var groupOwners = siblingCaptures.Keys.ToHashSet();
+                groupOwners.Add(factoryId);
+                groupOwners.Add(value.left);
+                groupOwners.Add(outer);
                 bool valid = true;
-                foreach (int symbol in namesByOwner[factoryId].Concat(namesByOwner[value.left])
-                    .Select(read => N(read).symbol).Distinct())
+                foreach (int symbol in groupOwners.Where(id => id != outer).SelectMany(id => namesByOwner[id])
+                    .Select(read => N(read).symbol).Where(symbol => symbol != bindingSymbol).Distinct())
                 {
-                    if (!Captured.Contains(symbol) || !declarations.Contains(symbol)) continue;
+                    if (siblingCaptures.Count == 0 && !Captured.Contains(symbol) || !declarations.Contains(symbol)) continue;
                     var group = declarations[symbol];
                     if (group.Count() != 1) { valid = false; break; }
                     var (id, declared) = group.Single();
                     if (Owner(id) != outer) continue;
                     if (declared.IsVar || ScalarClosureStorage(declared.Storage, c) == null ||
                         (declared.IsParameter ? !OrdinaryForwardingParameter(declared.Source) :
-                            !declared.Source.constant || !LocalDeclaration(id) || !sites.All(call => Follows(id, call))) ||
+                            !declared.Source.constant || !LocalDeclaration(id) || !local.EntryCalls.All(call => Follows(id, call))) ||
                         names[symbol].Any(read => incoming[read] != 1 || WritesBinding(read, allowWrite: false) ||
                             !declared.IsParameter && Owner(read) == outer && !Follows(id, read) ||
-                            Owner(read) != outer && Owner(read) != factoryId && Owner(read) != value.left))
+                            !groupOwners.Contains(Owner(read))))
                     {
                         valid = false;
                         break;
                     }
-                    if (forwarded.All(binding => binding.symbol != symbol)) forwarded.Add(declared.Storage);
-                    if (names[symbol].Any(read => Owner(read) == value.left)) fields.Add(id);
+                    var readers = names[symbol].Select(Owner).ToHashSet();
+                    if (readers.Contains(factoryId) || readers.Contains(value.left)) forwarded.Add(declared.Storage);
+                    if (readers.Contains(value.left)) fields.Add(id);
+                    foreach (var (caller, captures) in siblingCaptures)
+                        if (readers.Contains(caller)) captures.Add(declared.Storage);
                 }
                 if (!valid || fields.Select(id => N(id).name).Distinct().Count() != fields.Count) continue;
                 state = fields.ToArray();
-                directFactory = new(factorySites, forwarded.ToArray());
+                directFunctions = new() { [bindingSymbol] = new(factorySites, forwarded.DistinctBy(node => node.symbol).ToArray()) };
+                foreach (var (binding, sibling) in local.Siblings)
+                {
+                    int caller = get_symbol(sibling.Function.symbol, c).function;
+                    if (!sibling.Calls.All(call => Follows(declarations[binding].Single().Key, call)))
+                    {
+                        valid = false;
+                        break;
+                    }
+                    directFunctions.Add(binding, new(sibling,
+                        siblingCaptures[caller].Concat(forwarded).DistinctBy(node => node.symbol).ToArray()));
+                }
+                if (!valid) continue;
             }
 
             var calls = new HashSet<int>();
@@ -129,8 +157,7 @@ internal sealed partial class MlirCapturePlan
             }
             if (closed && (calls.Count != 0 || storedValues.Count != 0))
                 closures.Add(function.symbol, new(factory, function, creation,
-                    state, bindings.ToArray(), calls.ToArray(), storedValues.ToArray(),
-                    N(factoryDeclaration).symbol, directFactory));
+                    state, bindings.ToArray(), calls.ToArray(), storedValues.ToArray(), directFunctions));
 
             bool ValidCapture(int id)
             {
@@ -235,41 +262,56 @@ internal sealed partial class MlirCapturePlan
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var roots = MlirPlainClasses.FindRootCallSites(c, this, names, functions, incoming)
             .Where(arrow => HasMutableState(arrow.Function)).ToList();
-        var localFactories = new Dictionary<int, int>();
+        var localFactories = new Dictionary<int, LocalRecordFactory>();
         foreach (var (id, declaration) in nested)
         {
             var binding = declaration.Source;
-            var value = N(binding.left);
-            var factory = N(value.left);
-            int outer = Parents.at(id);
-            while (outer != 0 && N(outer).kind != NodeKind.Function) outer = Parents.at(outer);
-            if (outer == 0 || N(outer) is { right: not 0 } or { fourth: not 0 } or { internal_continuation: true } ||
-                Captured.Contains(binding.symbol) || declarations[binding.symbol].Count() != 1 ||
-                value is not { symbol: not 0, left: not 0, right: 0, third: 0, fourth: 0, children: 0, constant: false } ||
-                incoming[binding.left] != 1 || Parents.at(binding.left) != id ||
-                functions[factory.symbol].Count() != 1 || names.Contains(factory.symbol) ||
-                factory.symbol != value.symbol || get_symbol(factory.symbol, c).function != value.left ||
-                Parents.at(value.left) != binding.left ||
-                factory is not { kind: NodeKind.Function, constant: false, right: 0, fourth: 0, internal_continuation: false } ||
-                factory.third != 0 && !is_text(get_token(N(factory.third).token, c).text, "function prototype", c) ||
-                MlirPlainClasses.OrdinaryCallSites(c, this, binding.symbol, factory, names, incoming) is not {} sites ||
-                sites.Calls.Length == 0) continue;
-            localFactories.Add(factory.symbol, id);
+            int outer = Owner(id);
+            if (!DirectLocalSites(id, outer, out var sites)) continue;
+            var entries = new HashSet<int>();
+            var siblings = new Dictionary<int, MlirPlainClasses.RootCallSites>();
+            bool valid = true;
+            foreach (int call in sites.Calls)
+            {
+                int caller = Owner(call);
+                if (caller == outer) { entries.Add(call); continue; }
+                if (caller == 0 || Parents.at(caller) == 0) { valid = false; break; }
+                int siblingDeclaration = Parents.at(Parents.at(caller));
+                int siblingBinding = N(siblingDeclaration).symbol;
+                if (siblingBinding == binding.symbol || Captured.Contains(siblingBinding) ||
+                    !DirectLocalSites(siblingDeclaration, outer, out var sibling) ||
+                    get_symbol(sibling.Function.symbol, c).function != caller ||
+                    sibling.Calls.Any(entry => Owner(entry) != outer))
+                {
+                    valid = false;
+                    break;
+                }
+                siblings.TryAdd(siblingBinding, sibling);
+                entries.UnionWith(sibling.Calls);
+            }
+            if (!valid) continue;
+            localFactories.Add(sites.Function.symbol, new(id, outer, entries.ToArray(), siblings));
             roots.Add(sites);
         }
-        foreach (var closure in FindRecordClosures(c, roots.ToArray(), names, functions, declarations, module, incoming,
-            localFactories).Values)
+        var planned = FindRecordClosures(c, roots.ToArray(), names, functions, declarations, module, incoming,
+            localFactories).Values;
+        var directUses = planned.Where(closure => closure.DirectFunctions != null)
+            .SelectMany(closure => closure.DirectFunctions.Keys).ToLookup(symbol => symbol);
+        foreach (var closure in planned)
         {
-            if (closure.Bindings.Any(id => PlainClasses.Instances.ContainsKey(N(id).symbol) ||
+            if (closure.DirectFunctions?.Keys.Any(symbol => directUses[symbol].Count() != 1) == true ||
+                closure.Bindings.Any(id => PlainClasses.Instances.ContainsKey(N(id).symbol) ||
                 PlainClasses.LocalInstances.ContainsKey(N(id).symbol))) continue;
             var state = closure.State.Select(N).ToDictionary(binding => binding.symbol,
                 binding => new MlirPlainClasses.Field(binding.name, 0, ScalarClosureStorage(binding, c)));
             SelectRecordClosure(closure, state, module, c);
-            if (closure.DirectFactory is {} directFactory)
-            {
-                SelectDirectLocalFunction(closure.FactoryBinding, directFactory);
-                Captured.ExceptWith(directFactory.Captures.Select(binding => binding.symbol));
-            }
+            if (closure.DirectFunctions != null)
+                foreach (var (binding, direct) in closure.DirectFunctions)
+                {
+                    SelectDirectLocalFunction(binding, direct);
+                    Captured.Remove(binding);
+                    Captured.ExceptWith(direct.Captures.Select(capture => capture.symbol));
+                }
             for (int id = closure.Function.children; id != 0; id = N(id).next)
             {
                 var parameter = N(id);
@@ -277,6 +319,36 @@ internal sealed partial class MlirCapturePlan
                 TypedArrayBindings.Add(parameter.symbol, StringArrayStorage);
                 NullableStringRowBindings.Add(parameter.symbol);
             }
+        }
+
+        int Owner(int id)
+        {
+            while (id != 0 && N(id).kind != NodeKind.Function) id = Parents.at(id);
+            return id;
+        }
+
+        bool DirectLocalSites(int id, int outer, out MlirPlainClasses.RootCallSites sites)
+        {
+            sites = default;
+            if (id == 0 || outer == 0 || Owner(id) != outer ||
+                N(outer) is { right: not 0 } or { fourth: not 0 } or { internal_continuation: true } ||
+                !Declarations.TryGetValue(id, out var declaration) ||
+                declaration is not { IsParameter: false, IsVar: false,
+                    Source: { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } binding } ||
+                declarations[binding.symbol].Count() != 1) return false;
+            var value = N(binding.left);
+            if (value is not { kind: NodeKind.FunctionValue, symbol: not 0, left: not 0, right: 0, third: 0, fourth: 0,
+                    children: 0, constant: false } || incoming[binding.left] != 1 || Parents.at(binding.left) != id ||
+                functions[value.symbol].Count() != 1 || names.Contains(value.symbol) ||
+                get_symbol(value.symbol, c).function != value.left || Parents.at(value.left) != binding.left) return false;
+            var function = N(value.left);
+            if (function is not { kind: NodeKind.Function, constant: false, right: 0, fourth: 0, internal_continuation: false } ||
+                function.symbol != value.symbol ||
+                function.third != 0 && !is_text(get_token(N(function.third).token, c).text, "function prototype", c) ||
+                MlirPlainClasses.OrdinaryCallSites(c, this, binding.symbol, function, names, incoming) is not {} direct ||
+                direct.Calls.Length == 0) return false;
+            sites = direct;
+            return true;
         }
     }
 

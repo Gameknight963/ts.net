@@ -30,6 +30,7 @@ internal sealed partial class MlirCapturePlan
         var functions = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var targets = MlirPlainClasses.FindRootCallSites(c, this, names, functions, incoming)
+            .Concat(LocalArrowFunctions.Values.Select(arrow => arrow.Sites))
             .ToDictionary(site => site.Function.symbol);
         var calls = targets.Values.SelectMany(group => group.Calls.Select((call, index) => (call, index, group)))
             .ToDictionary(site => site.call);
