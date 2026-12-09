@@ -14,6 +14,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> OptionalOwnedArrayParameters = [];
     internal readonly HashSet<int> OwnedArrayFallbacks = [];
     internal readonly HashSet<int> OwnedArrayAssertions = [];
+    internal readonly Dictionary<int, (int Operand, bool PresentOnTrue)> OwnedArrayPresenceComparisons = [];
     readonly Dictionary<int, string> ownedArrayCalls = [];
     internal bool HasOwnedByteArrays => Uint8ArrayLiterals.Count != 0 || OwnedByteConversions.Count != 0 ||
         OwnedIntegerConstructions.ContainsValue(Uint8ArrayStorage);
@@ -109,6 +110,7 @@ internal sealed partial class MlirCapturePlan
         var optional = new Dictionary<int, string>();
         var fallbacks = new HashSet<int>();
         var assertions = new HashSet<int>();
+        var presenceComparisons = new Dictionary<int, (int Operand, bool PresentOnTrue)>();
         var uninitialized = new HashSet<int>();
         var values = new Dictionary<int, string>();
         var bindings = new Dictionary<int, string>();
@@ -209,6 +211,7 @@ internal sealed partial class MlirCapturePlan
         OptionalOwnedArrayParameters.UnionWith(optional.Keys);
         OwnedArrayFallbacks.UnionWith(fallbacks);
         OwnedArrayAssertions.UnionWith(assertions);
+        foreach (var (id, comparison) in presenceComparisons) OwnedArrayPresenceComparisons.Add(id, comparison);
         foreach (var (symbol, _) in aliases)
         {
             OwnedArrayConstructorAliases.Add(symbol);
@@ -351,6 +354,8 @@ internal sealed partial class MlirCapturePlan
                     fallbacks.Add(parent);
                     if (!Require(use.right, storage) || !Queue(parent, storage)) return false;
                 }
+                else if (incoming[parent] == 1 && PresenceComparison(use) is {} comparison && comparison.Operand == reference)
+                    presenceComparisons.TryAdd(parent, comparison);
                 else if (use.left != reference || !IsNegation(use) &&
                     use.kind is not (NodeKind.If or NodeKind.Conditional))
                 {
@@ -366,18 +371,37 @@ internal sealed partial class MlirCapturePlan
             {
                 var node = N(id);
                 if (IsNegation(node)) return !PresenceOnTrue(node.left, test, allowSnapshot);
+                if (id != 0 && incoming[id] == 1 && PresenceComparison(node) is {} comparison) return comparison.PresentOnTrue;
                 if (node.kind != NodeKind.Name) return null;
                 if (node.symbol == symbol) return true;
                 if (!allowSnapshot || declarations[node.symbol].Count() != 1 || Captured.Contains(node.symbol)) return null;
                 var (declarationId, declaration) = declarations[node.symbol].Single();
                 if (declaration.IsParameter || declaration.IsVar ||
                     declaration.Source is not { kind: NodeKind.Variable, constant: true, left: not 0 } snapshot ||
-                    !IsNegation(N(snapshot.left)) || !EarlierStatement(declarationId, test)) return null;
+                    !EarlierStatement(declarationId, test)) return null;
+                var initializer = N(snapshot.left);
+                if (!IsNegation(initializer) && PresenceComparison(initializer) == null) return null;
 
                 // Every write stores a proven non-null array. A snapshot that
                 // saw a present array therefore still proves presence.
                 return PresenceOnTrue(snapshot.left, test, allowSnapshot: false);
             }
+
+            (int Operand, bool PresentOnTrue)? PresenceComparison(Node comparison)
+            {
+                if (comparison is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 })
+                    return null;
+                int token = get_token(comparison.token, c).text;
+                bool present = is_text(token, "!==", c);
+                if (!present && !is_text(token, "===", c)) return null;
+                if (ArrayName(comparison.left) && IsMissingOwnedArrayArgument(comparison.right, c))
+                    return (comparison.left, present);
+                if (ArrayName(comparison.right) && IsMissingOwnedArrayArgument(comparison.left, c))
+                    return (comparison.right, present);
+                return null;
+            }
+
+            bool ArrayName(int id) => N(id) is { kind: NodeKind.Name } name && name.symbol == symbol;
 
             bool EarlierStatement(int declaration, int test)
             {

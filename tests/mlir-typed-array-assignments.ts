@@ -102,3 +102,15 @@ function onlyPresent(buffer?: Uint8Array): Uint8Array {
 const destination = new Uint8Array([5]);
 console.log(guardedOutput(true).length, guardedOutput(false)[0], guardedOutput(false, destination)[0], destination[0]);
 console.log(onlyPresent()[0], onlyPresent(destination)[0], destination[0]);
+
+function compareUndefined(buffer?: Uint16Array): Uint16Array {
+    const missing = undefined === buffer;
+    if (missing) buffer = new Uint16Array([45]);
+    return buffer!;
+}
+function suppliedLength(buffer?: Uint16Array): number {
+    if (buffer !== undefined) return buffer.length;
+    return 9;
+}
+const emptyWords = new Uint16Array(0);
+console.log(compareUndefined()[0], compareUndefined(emptyWords).length, suppliedLength(), suppliedLength(emptyWords));

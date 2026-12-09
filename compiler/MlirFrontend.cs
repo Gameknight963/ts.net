@@ -2564,6 +2564,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 : Unpack(Call("__tsnet_uint8_read", "!tsnet.number", reference.Receiver, index));
         }
         bool EagerBinary(Node node, int id) => node.kind == NodeKind.Binary && owner.Op(node) is not ("&&" or "||") &&
+            !owner.captures.OwnedArrayPresenceComparisons.ContainsKey(id) &&
             !owner.captures.PlainClasses.RecordComparisons.Contains(id) &&
             !owner.captures.RegExpNullComparisons.ContainsKey(id) && !owner.captures.RegExpMissingCaptures.ContainsKey(id) &&
             !owner.captures.RegExpUndefinedComparisons.ContainsKey(id);
@@ -2873,6 +2874,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Binary:
                 {
                     string op = owner.Op(n);
+                    if (owner.captures.OwnedArrayPresenceComparisons.TryGetValue(id, out var arrayPresence))
+                    {
+                        var present = OwnedArrayPresent(Expression(arrayPresence.Operand));
+                        return arrayPresence.PresentOnTrue ? present : Not(present);
+                    }
                     if (owner.captures.RegExpUndefinedComparisons.TryGetValue(id, out int regex))
                     {
                         var present = RegExpPresent(Expression(regex));
