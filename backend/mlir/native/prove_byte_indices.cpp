@@ -6,6 +6,7 @@
 #include "mlir/IR/Matchers.h"
 #include "mlir/IR/SymbolTable.h"
 #include "mlir/Pass/Pass.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include <cmath>
@@ -69,6 +70,64 @@ Bound byteLiteralLength(Value array) {
     return data.size() / 2;
 }
 
+template <typename Check>
+bool checkIncoming(BlockArgument argument, Check check) {
+    Block *block = argument.getOwner();
+    bool hasIncoming = false;
+    for (Block *predecessor : block->getPredecessors()) {
+        auto edge = dyn_cast<BranchOpInterface>(predecessor->getTerminator());
+        if (!edge) return false;
+        for (unsigned i = 0; i < edge->getNumSuccessors(); ++i) {
+            if (edge->getSuccessor(i) != block) continue;
+            auto operands = edge.getSuccessorOperands(i);
+            unsigned index = argument.getArgNumber();
+            if (index >= operands.size() || operands.isOperandProduced(index) ||
+                !check(operands[index], predecessor)) return false;
+            hasIncoming = true;
+        }
+    }
+    return hasIncoming;
+}
+
+bool nonnegativeIntegral(Value start) {
+    llvm::SmallDenseSet<Value, 32> seen;
+    SmallVector<Value, 32> work{start};
+    while (!work.empty()) {
+        Value value = work.pop_back_val();
+        if (!seen.insert(value).second) continue;
+        if (seen.size() > 128 || !value.getType().isF64()) return false;
+        FloatAttr literal;
+        if (matchPattern(value, m_Constant(&literal))) {
+            double number = literal.getValueAsDouble();
+            // An ordered upper bound rejects NaN and positive infinity.
+            if (std::isnan(number) || (number >= 0 && number == std::trunc(number))) continue;
+            return false;
+        }
+        if (auto argument = dyn_cast<BlockArgument>(value)) {
+            // A cycle preserves the invariant only when every incoming
+            // definition is part of this proof. Entry parameters are unknown.
+            if (argument.getOwner()->isEntryBlock() ||
+                !checkIncoming(argument, [&](Value input, Block *) { work.push_back(input); return true; }))
+                return false;
+        } else if (auto add = value.getDefiningOp<arith::AddFOp>();
+            add && add.getFastmath() == arith::FastMathFlags::none) {
+            work.append({add.getLhs(), add.getRhs()});
+        } else if (auto select = value.getDefiningOp<arith::SelectOp>()) {
+            work.append({select.getTrueValue(), select.getFalseValue()});
+        } else if (auto payload = value.getDefiningOp<tsnet::NumberPayloadOp>()) {
+            auto pack = payload->getOperand(0).getDefiningOp<tsnet::NumberPackOp>();
+            if (!pack) return false;
+            work.push_back(pack->getOperand(0));
+        } else {
+            auto call = value.getDefiningOp<func::CallOp>();
+            if (isIntrinsic(call, "__tsnet_math_max", 2)) work.append(call.getOperands().begin(), call.getOperands().end());
+            else if (!isIntrinsic(call, "__tsnet_uint8_array_length", 1) &&
+                     !isIntrinsic(call, "__tsnet_byte_view_length", 1)) return false;
+        }
+    }
+    return true;
+}
+
 std::pair<Value, int64_t> counterAndOffset(Value value) {
     auto offset = value.getDefiningOp<arith::AddFOp>();
     if (!offset || !value.getType().isF64() || offset.getFastmath() != arith::FastMathFlags::none)
@@ -83,51 +142,37 @@ std::pair<Value, int64_t> counterAndOffset(Value value) {
 Value loopBound(Value index, Block *use, DominanceInfo &dominance) {
     if (auto extend = index.getDefiningOp<arith::ExtSIOp>()) index = extend.getIn();
     auto [base, readOffset] = counterAndOffset(index);
-    auto counter = dyn_cast<BlockArgument>(base);
-    if (!counter) return {};
-    auto *header = counter.getOwner();
+    auto *header = base.getParentBlock();
     auto branch = dyn_cast<cf::CondBranchOp>(header->getTerminator());
     if (!branch) return {};
     auto *body = branch.getTrueDest();
     if (body == header || body == branch.getFalseDest() || body->getSinglePredecessor() != header ||
         body->getParent() != use->getParent() || !dominance.dominates(body, use)) return {};
-    Value bound;
-    if (auto test = branch.getCondition().getDefiningOp<arith::CmpIOp>();
-        test && test.getPredicate() == arith::CmpIPredicate::slt && test.getLhs() == base &&
-        readOffset == 0 && base.getType().isSignlessInteger(32)) {
-        bound = test.getRhs();
-    } else if (auto test = branch.getCondition().getDefiningOp<arith::CmpFOp>();
-        test && test.getPredicate() == arith::CmpFPredicate::OLT) {
+    if (auto test = branch.getCondition().getDefiningOp<arith::CmpFOp>();
+        test && test.getPredicate() == arith::CmpFPredicate::OLT &&
+        test.getFastmath() == arith::FastMathFlags::none) {
         auto [guardBase, guardOffset] = counterAndOffset(test.getLhs());
-        if (guardBase == base && guardOffset >= readOffset) bound = test.getRhs();
+        if (guardBase == base && guardOffset >= readOffset && nonnegativeIntegral(base)) return test.getRhs();
+        return {};
     }
-    if (!bound) return {};
-    // The header may reach the limit. Only the true edge establishes an
-    // in-bounds index. Check all incoming edges, including backedges.
+
+    auto counter = dyn_cast<BlockArgument>(base);
+    auto test = branch.getCondition().getDefiningOp<arith::CmpIOp>();
+    if (!counter || !test || test.getPredicate() != arith::CmpIPredicate::slt ||
+        test.getLhs() != base || readOffset != 0 || !base.getType().isSignlessInteger(32)) return {};
+    // Signed integer increments can wrap. Require the increment to run
+    // on the true edge, where the counter is strictly below the bound.
     bool hasInitialValue = false;
-    for (Block *predecessor : header->getPredecessors()) {
-        auto edge = dyn_cast<BranchOpInterface>(predecessor->getTerminator());
-        if (!edge) return {};
-        for (unsigned i = 0; i < edge->getNumSuccessors(); ++i) {
-            if (edge->getSuccessor(i) != header) continue;
-            auto operands = edge.getSuccessorOperands(i);
-            if (counter.getArgNumber() >= operands.size() || operands.isOperandProduced(counter.getArgNumber())) return {};
-            Value input = operands[counter.getArgNumber()];
-            if (!dominance.dominates(body, predecessor)) {
-                if (!constant(input)) return {};
-                hasInitialValue = true;
-                continue;
-            }
-            if (constant(input) == 0) continue;
-            if (auto add = input.getDefiningOp<arith::AddIOp>();
-                add && add.getLhs() == base && constant(add.getRhs()) == 1) continue;
-            if (auto add = input.getDefiningOp<arith::AddFOp>();
-                add && add.getFastmath() == arith::FastMathFlags::none &&
-                add.getLhs() == base && constant(add.getRhs()) == 1) continue;
-            return {};
+    bool valid = checkIncoming(counter, [&](Value input, Block *predecessor) {
+        if (!dominance.dominates(body, predecessor)) {
+            hasInitialValue = true;
+            return constant(input).has_value();
         }
-    }
-    return hasInitialValue ? bound : Value{};
+        if (constant(input) == 0) return true;
+        auto add = input.getDefiningOp<arith::AddIOp>();
+        return add && add.getLhs() == base && constant(add.getRhs()) == 1;
+    });
+    return valid && hasInitialValue ? test.getRhs() : Value{};
 }
 
 bool isArrayLength(Value bound, Value array) {
@@ -170,7 +215,7 @@ struct ProveByteIndices final : PassWrapper<ProveByteIndices, OperationPass<Modu
                 return;
             }
             // Both accepted bounds are exact integers no greater than
-            // int.MaxValue, so incrementing on the true edge cannot wrap.
+            // int.MaxValue. Guarded f64 offsets stay exact in that range.
             if (auto bound = loopBound(index, read->getBlock(), dominance)) {
                 auto upper = length ? upperBound(bound) : Bound{};
                 if (isArrayLength(bound, array) || (upper && *upper <= *length))

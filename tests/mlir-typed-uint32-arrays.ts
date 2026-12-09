@@ -47,6 +47,33 @@ function countFromIntMax(input: Uint8Array): number {
 }
 console.log(countFromIntMax(new Uint8Array([255])));
 
+function countByteSuffix(input: Uint8Array, dictionary: Uint8Array, present: boolean): number {
+    const counts = new Uint32Array(256);
+    let wait: number = present ? dictionary.length : 0;
+    let i: number = 0;
+    for (; i + 2 < input.length; ++i) {
+        if ((i & 1) === 0) {
+            let matched: number = 0;
+            for (; matched < 2; ++matched) {}
+            wait = Math.max(wait, i + matched);
+        }
+    }
+    for (i = Math.max(i, wait); i < input.length; ++i) ++counts[input[i]];
+    return counts[0] + counts[255] * 10;
+}
+console.log(countByteSuffix(new Uint8Array([255, 255, 0, 255]), new Uint8Array(3), false));
+console.log(countByteSuffix(new Uint8Array([255, 255, 0, 255]), new Uint8Array(3), true));
+
+function countFromOptionalStart(input: Uint8Array, skip: boolean, infinite: boolean): number {
+    const counts = new Uint32Array(256);
+    const start: number = skip ? (infinite ? Infinity : NaN) : 1;
+    for (let i: number = Math.max(0, start); i < input.length; ++i) ++counts[input[i]];
+    return counts[255];
+}
+console.log(countFromOptionalStart(new Uint8Array([255, 255]), false, false));
+console.log(countFromOptionalStart(new Uint8Array([255, 255]), true, false));
+console.log(countFromOptionalStart(new Uint8Array([255, 255]), true, true));
+
 function mark(value: number): number {
     console.log("write RHS", value);
     return value;
