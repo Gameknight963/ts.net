@@ -160,6 +160,15 @@ internal sealed partial class MlirCapturePlan
                 arrayWork.Enqueue(parent);
                 continue;
             }
+            if (use is { kind: NodeKind.Conditional, left: not 0, right: not 0, third: not 0, fourth: 0, children: 0 } &&
+                incoming[parent] == 1 && (use.right == id || use.third == id))
+            {
+                requiredValues.Add(use.right);
+                requiredValues.Add(use.third);
+                regexFlow.Add((id, parent));
+                pending.Enqueue(parent);
+                continue;
+            }
             if (use is { kind: NodeKind.Variable, right: 0, third: 0, fourth: 0 } && use.left == id)
             {
                 if (!Declarations.TryGetValue(parent, out var binding) || binding.IsVar || binding.IsParameter ||

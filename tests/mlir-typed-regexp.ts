@@ -89,3 +89,29 @@ try {
 } catch {
     console.log("callback threw", replaceGlobal.lastIndex);
 }
+
+const whitespace = { spaces: / +/g, tabsAndSpaces: /[ \t]+/g };
+function collapseWhitespace(text: string, pedantic: boolean): string {
+    const spaces = pedantic ? whitespace.spaces : whitespace.tabsAndSpaces;
+    return text.replace(spaces, " ");
+}
+console.log("[" + collapseWhitespace("a \t b", true) + "]", "[" + collapseWhitespace("a \t b", false) + "]");
+
+function chooseRegExp(pedantic: boolean): boolean {
+    console.log("choose", pedantic);
+    return pedantic;
+}
+function observedRegExp(label: string, regex: RegExp): RegExp {
+    console.log(label);
+    return regex;
+}
+function setPosition(pedantic: boolean): number {
+    const selected = chooseRegExp(pedantic)
+        ? observedRegExp("spaces", whitespace.spaces)
+        : observedRegExp("tabs and spaces", whitespace.tabsAndSpaces);
+    selected.lastIndex = pedantic ? 3 : 5;
+    return selected.lastIndex;
+}
+setPosition(true);
+setPosition(false);
+console.log(whitespace.spaces.lastIndex, whitespace.tabsAndSpaces.lastIndex);
