@@ -67,8 +67,8 @@ static class OptionalPrimitives
         string optimized = session.Optimize(source);
         string booleanRoundtrip = optimized[optimized.IndexOf("@bool_roundtrip", StringComparison.Ordinal)..optimized.IndexOf("@bool_projection", StringComparison.Ordinal)];
         string stringRoundtripBody = optimized[optimized.IndexOf("@string_roundtrip", StringComparison.Ordinal)..optimized.IndexOf("@string_projection", StringComparison.Ordinal)];
-        if (booleanRoundtrip.Contains("tsnet.boolean_") || !stringRoundtripBody.Contains("tsnet.string_payload"))
-            throw new Exception("Expected boolean repacking to disappear and string validation to remain");
+        if (booleanRoundtrip.Contains("tsnet.boolean_") || stringRoundtripBody.Contains("tsnet.string_"))
+            throw new Exception("Expected redundant boolean and string repacking to disappear");
         string folded = optimized[optimized.IndexOf("@false_bool", StringComparison.Ordinal)..optimized.IndexOf("@length", StringComparison.Ordinal)];
         if (folded.Contains("tsnet.boolean_") || folded.Contains("tsnet.string_pack") || folded.Contains("tsnet.string_payload"))
             throw new Exception("Known missing bool/string payloads did not materialize constants");
@@ -84,12 +84,12 @@ static class OptionalPrimitives
                 var type = context.LoadFromStream(stream).GetType("Program", true)!;
                 var boolRoundtrip = type.GetMethod("bool_roundtrip")!.CreateDelegate<Func<bool?, bool?>>();
                 var boolProjection = type.GetMethod("bool_projection")!.CreateDelegate<Func<bool, bool, bool>>();
-                var stringRoundtrip = type.GetMethod("string_roundtrip")!.CreateDelegate<Func<object, object>>();
+                var stringRoundtrip = type.GetMethod("string_roundtrip")!.CreateDelegate<Func<string?, string?>>();
                 var stringProjection = type.GetMethod("string_projection")!.CreateDelegate<Func<string, bool, string>>();
                 var falseBool = type.GetMethod("false_bool")!.CreateDelegate<Func<bool, bool>>();
                 var falseString = type.GetMethod("false_string")!.CreateDelegate<Func<string, string>>();
-                var length = type.GetMethod("length")!.CreateDelegate<Func<object, bool, double>>();
-                var unused = type.GetMethod("unused_length")!.CreateDelegate<Action<object>>();
+                var length = type.GetMethod("length")!.CreateDelegate<Func<string?, bool, double>>();
+                var unused = type.GetMethod("unused_length")!.CreateDelegate<Action<string?>>();
                 foreach (bool? value in new bool?[] { true, false, null })
                     if (boolRoundtrip(value) != value) throw new Exception("Optional bool ABI lost value/presence");
                 foreach (bool value in new[] { true, false })
@@ -99,11 +99,11 @@ static class OptionalPrimitives
                     if (!ReferenceEquals(stringRoundtrip(value), value) || stringProjection(value, true) != value ||
                         stringProjection(value, false) != "" || falseString(value) != "")
                         throw new Exception("Optional string ABI/projection changed");
-                if (!ReferenceEquals(stringRoundtrip(Js.Undefined), Js.Undefined))
-                    throw new Exception("Optional string ABI lost singleton identity");
-                if (length(Js.Undefined, false) != -1 || length("hello", true) != 5 || length("", true) != 0)
+                if (stringRoundtrip(null) != null)
+                    throw new Exception("Optional string ABI lost the missing state");
+                if (length(null, false) != -1 || length("hello", true) != 5 || length("", true) != 0)
                     throw new Exception("Length changed or throwing guard moved onto skipped path");
-                foreach (Action action in new Action[] { () => length(Js.Undefined, true), () => unused(Js.Undefined) })
+                foreach (Action action in new Action[] { () => length(null, true), () => unused(null) })
                 {
                     try { action(); throw new Exception("Missing string length did not throw"); }
                     catch (InvalidOperationException error) when (error.Message.Contains("undefined")) { }
@@ -155,6 +155,6 @@ static class OptionalPrimitives
             """;
         try { session.CompileAssembly(loopProof, "CircularProof"); throw new Exception("Loop proved its own initial obligation from backedge"); }
         catch (MlirStringRepresentationException) { }
-        Console.WriteLine("PASS optional bool/string ABI, singleton identity, canonical payloads and projection folds");
+        Console.WriteLine("PASS optional bool/string ABI, missing values, canonical payloads and projection folds");
     }
 }
