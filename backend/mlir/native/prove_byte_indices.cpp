@@ -69,19 +69,21 @@ Bound byteLiteralLength(Value array) {
     return data.size() / 2;
 }
 
-bool lowerBoundedByCounter(Value compared, Value counter) {
-    if (compared == counter) return true;
-    auto offset = compared.getDefiningOp<arith::AddFOp>();
-    if (!offset || offset.getFastmath() != arith::FastMathFlags::none) return false;
+std::pair<Value, int64_t> counterAndOffset(Value value) {
+    auto offset = value.getDefiningOp<arith::AddFOp>();
+    if (!offset || !value.getType().isF64() || offset.getFastmath() != arith::FastMathFlags::none)
+        return {value, 0};
     // The int32-range counter and integral offset add exactly in f64.
     // Integer addition is deliberately excluded because it could wrap.
-    return (offset.getLhs() == counter && constant(offset.getRhs())) ||
-           (offset.getRhs() == counter && constant(offset.getLhs()));
+    if (auto amount = constant(offset.getRhs())) return {offset.getLhs(), *amount};
+    if (auto amount = constant(offset.getLhs())) return {offset.getRhs(), *amount};
+    return {value, 0};
 }
 
 Value loopBound(Value index, Block *use, DominanceInfo &dominance) {
     if (auto extend = index.getDefiningOp<arith::ExtSIOp>()) index = extend.getIn();
-    auto counter = dyn_cast<BlockArgument>(index);
+    auto [base, readOffset] = counterAndOffset(index);
+    auto counter = dyn_cast<BlockArgument>(base);
     if (!counter) return {};
     auto *header = counter.getOwner();
     auto branch = dyn_cast<cf::CondBranchOp>(header->getTerminator());
@@ -91,12 +93,13 @@ Value loopBound(Value index, Block *use, DominanceInfo &dominance) {
         body->getParent() != use->getParent() || !dominance.dominates(body, use)) return {};
     Value bound;
     if (auto test = branch.getCondition().getDefiningOp<arith::CmpIOp>();
-        test && test.getPredicate() == arith::CmpIPredicate::slt && test.getLhs() == index &&
-        index.getType().isSignlessInteger(32)) {
+        test && test.getPredicate() == arith::CmpIPredicate::slt && test.getLhs() == base &&
+        readOffset == 0 && base.getType().isSignlessInteger(32)) {
         bound = test.getRhs();
     } else if (auto test = branch.getCondition().getDefiningOp<arith::CmpFOp>();
-        test && test.getPredicate() == arith::CmpFPredicate::OLT && lowerBoundedByCounter(test.getLhs(), index)) {
-        bound = test.getRhs();
+        test && test.getPredicate() == arith::CmpFPredicate::OLT) {
+        auto [guardBase, guardOffset] = counterAndOffset(test.getLhs());
+        if (guardBase == base && guardOffset >= readOffset) bound = test.getRhs();
     }
     if (!bound) return {};
     // The header may reach the limit. Only the true edge establishes an
@@ -110,16 +113,17 @@ Value loopBound(Value index, Block *use, DominanceInfo &dominance) {
             auto operands = edge.getSuccessorOperands(i);
             if (counter.getArgNumber() >= operands.size() || operands.isOperandProduced(counter.getArgNumber())) return {};
             Value input = operands[counter.getArgNumber()];
-            if (constant(input) == 0) {
+            if (!dominance.dominates(body, predecessor)) {
+                if (!constant(input)) return {};
                 hasInitialValue = true;
                 continue;
             }
-            if (!dominance.dominates(body, predecessor)) return {};
+            if (constant(input) == 0) continue;
             if (auto add = input.getDefiningOp<arith::AddIOp>();
-                add && add.getLhs() == index && constant(add.getRhs()) == 1) continue;
+                add && add.getLhs() == base && constant(add.getRhs()) == 1) continue;
             if (auto add = input.getDefiningOp<arith::AddFOp>();
                 add && add.getFastmath() == arith::FastMathFlags::none &&
-                add.getLhs() == index && constant(add.getRhs()) == 1) continue;
+                add.getLhs() == base && constant(add.getRhs()) == 1) continue;
             return {};
         }
     }

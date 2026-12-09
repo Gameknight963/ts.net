@@ -29,6 +29,24 @@ function countBytePrefix(input: Uint8Array): number {
 }
 console.log(countBytePrefix(new Uint8Array([255])), countBytePrefix(new Uint8Array([0, 255, 255, 255])));
 
+function countByteWindow(input: Uint8Array): number {
+    const counts = new Uint32Array(256);
+    for (let i: number = 2; i + 2 < input.length; ++i) {
+        ++counts[input[i]];
+        ++counts[input[2 + i]];
+    }
+    return counts[0] + counts[255] * 10;
+}
+console.log(countByteWindow(new Uint8Array([255, 255, 0, 255])));
+console.log(countByteWindow(new Uint8Array([255, 255, 0, 1, 255, 255])));
+
+function countFromIntMax(input: Uint8Array): number {
+    const counts = new Uint32Array(256);
+    for (let i: number = 2147483647; i < input.length; ++i) ++counts[input[i]];
+    return counts[255];
+}
+console.log(countFromIntMax(new Uint8Array([255])));
+
 function mark(value: number): number {
     console.log("write RHS", value);
     return value;
