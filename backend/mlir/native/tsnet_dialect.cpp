@@ -645,9 +645,12 @@ mlir::LogicalResult LocalOp::verify() {
         return emitOpError("requires an identity-layout memref<1xT>");
     auto space = type.getMemorySpace();
     auto integer = mlir::dyn_cast_or_null<mlir::IntegerAttr>(space);
-    if (space && (!integer || !integer.getValue().isZero()))
-        return emitOpError("requires the default memory space");
     auto element = type.getElementType();
+    auto reference = mlir::dyn_cast_or_null<mlir::StringAttr>(space);
+    if (space && (!integer || !integer.getValue().isZero()) &&
+        (!reference || reference.getValue() != "tsnet.byref" ||
+         !mlir::isa<Uint8ArrayType, Uint16ArrayType, Int32ArrayType>(element)))
+        return emitOpError("requires the default memory space or a typed array byref slot");
     if (!element.isF64() && !element.isSignlessInteger(1) &&
         !mlir::isa<StringType, ValueType, Uint8ArrayType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrRecordType, ClrRecordListType,
             ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,

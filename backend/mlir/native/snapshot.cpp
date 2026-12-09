@@ -99,6 +99,10 @@ Object type(mlir::Type t) {
         Array shape;
         for (int64_t dim : memref.getShape()) shape.push_back(mlir::ShapedType::isDynamic(dim) ? -1 : dim);
         auto space = memref.getMemorySpace();
+        auto reference = mlir::dyn_cast_or_null<mlir::StringAttr>(space);
+        if (reference && reference.getValue() == "tsnet.byref")
+            return Object{{"kind", "clr_array_ref"}, {"shape", std::move(shape)},
+                {"element", type(memref.getElementType())}, {"identityLayout", memref.getLayout().isIdentity()}};
         auto integer = mlir::dyn_cast_or_null<mlir::IntegerAttr>(space);
         bool defaultSpace = !space || (integer && integer.getValue().isZero());
         return Object{{"kind", "memref"}, {"shape", std::move(shape)},

@@ -9,6 +9,7 @@ public static class TestSupport
     public static double[] Data() => data;
     public static bool Equal(string? a, string? b) => string.Equals(a, b, StringComparison.Ordinal);
     public static double Length(string text) => text.Length;
+    public static void FailAfterReplacement() => throw new InvalidOperationException("after replacement");
 }
 
 static class StructuralChecks
@@ -74,9 +75,77 @@ static class StructuralChecks
         catch (MlirException error) when (error.Status == 7 || (allowParseFailure && error.Status == 2)) { return; }
         throw new Exception("Unsupported emission was accepted");
     }
+
+    delegate void ReplaceArray(ref byte[] current, byte[] replacement);
+
+    static void ArrayReferences(MlirSession session)
+    {
+        const string source = """
+            module {
+              func.func private @fail()
+              func.func @replace(%slot: memref<1x!tsnet.uint8_array, "tsnet.byref">, %replacement: !tsnet.uint8_array) {
+                %zero = arith.constant 0 : index
+                memref.store %replacement, %slot[%zero] : memref<1x!tsnet.uint8_array, "tsnet.byref">
+                return
+              }
+              func.func @replace_and_fail(%slot: memref<1x!tsnet.uint8_array, "tsnet.byref">, %replacement: !tsnet.uint8_array) {
+                func.call @replace(%slot, %replacement) : (memref<1x!tsnet.uint8_array, "tsnet.byref">, !tsnet.uint8_array) -> ()
+                func.call @fail() : () -> ()
+                return
+              }
+              func.func @round_trip(%original: !tsnet.uint8_array, %replacement: !tsnet.uint8_array) -> !tsnet.uint8_array {
+                %zero = arith.constant 0 : index
+                %slot = "tsnet.local"() : () -> memref<1x!tsnet.uint8_array, "tsnet.byref">
+                memref.store %original, %slot[%zero] : memref<1x!tsnet.uint8_array, "tsnet.byref">
+                func.call @replace(%slot, %replacement) : (memref<1x!tsnet.uint8_array, "tsnet.byref">, !tsnet.uint8_array) -> ()
+                %result = memref.load %slot[%zero] : memref<1x!tsnet.uint8_array, "tsnet.byref">
+                return %result : !tsnet.uint8_array
+              }
+            }
+            """;
+        var bindings = new Dictionary<string, MlirExternalBinding>
+        {
+            ["fail"] = new("MlirBridge.Tests", "", "TestSupport", "FailAfterReplacement")
+        };
+        foreach (var pipeline in new[] { "builtin.module()", MlirSession.DefaultPipeline })
+            Execute(session.CompileAssembly(source, "ArrayReferences", bindings: bindings, pipeline: pipeline), program =>
+            {
+                byte[] original = [1], replacement = [2, 3];
+                var roundTrip = Bind<Func<byte[], byte[], byte[]>>(program, "round_trip");
+                Require(ReferenceEquals(roundTrip(original, replacement), replacement), "Replacement lost across the byref call");
+                var failing = Bind<ReplaceArray>(program, "replace_and_fail");
+                try
+                {
+                    failing(ref original, replacement);
+                    throw new Exception("Expected replace_and_fail to throw");
+                }
+                catch (InvalidOperationException error) when (error.Message == "after replacement")
+                {
+                    Require(ReferenceEquals(original, replacement), "Replacement lost before throw");
+                }
+            });
+
+        Reject(session, """
+            module {
+              func.func @escape(%slot: memref<1x!tsnet.uint8_array, "tsnet.byref">) -> memref<1x!tsnet.uint8_array, "tsnet.byref"> {
+                return %slot : memref<1x!tsnet.uint8_array, "tsnet.byref">
+              }
+            }
+            """);
+        Reject(session, """
+            module {
+              func.func @nonzero(%slot: memref<1x!tsnet.uint8_array, "tsnet.byref">, %index: index) -> !tsnet.uint8_array {
+                %result = memref.load %slot[%index] : memref<1x!tsnet.uint8_array, "tsnet.byref">
+                return %result : !tsnet.uint8_array
+              }
+            }
+            """);
+    }
+
     public static void Run(string fixtures, string? output)
     {
         using var session = new MlirSession();
+        ArrayReferences(session);
         var metrics = new List<object>();
         var cold = session.OptimizeSnapshotMeasured("module { func.func @warmup() { return } }");
         metrics.Add(new { phase = "first snapshot in this process", cold.Metrics });

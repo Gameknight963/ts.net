@@ -69,7 +69,7 @@ internal static partial class MlirAssemblyEmitter
 
     static void CheckType(MlirType type, string function, MlirSourceLocation? source)
     {
-        if (type.Kind == "memref" && type.Element is {} element)
+        if (type.Kind is "memref" or "clr_array_ref" && type.Element is {} element)
         {
             CheckType(element, function, source);
             return;

@@ -20,7 +20,7 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding UndefinedBinding = new("Tsnet.Runtime", "", "Js", "GetUndefined");
     static readonly MlirExternalBinding BoxStringBinding = new("Tsnet.Runtime", "", "Js", "MlirBoxString");
     static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
-    enum Kind { Double, Boolean, Int32, Int64, Index, Array, ByteReadBuffer, String, Value, Number, OptionalBoolean, OptionalString,
+    enum Kind { Double, Boolean, Int32, Int64, Index, Array, ClrArrayReference, ByteReadBuffer, String, Value, Number, OptionalBoolean, OptionalString,
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList, ClrStringArrayList,
         ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, StringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, Void }
@@ -84,8 +84,8 @@ internal static partial class MlirAssemblyEmitter
         "regexp_match" => new(Kind.RegExpMatch),
         "string_or_regexp" => new(Kind.StringOrRegExp),
         "clr_delegate" when !t.Inputs.IsDefault && t.Inputs.Length <= 16 && !t.Outputs.IsDefault && t.Outputs.Length <= 1 =>
-            new(Kind.ClrDelegate, Signature: new(t.Inputs.Select(Type).ToArray(),
-                t.Outputs.IsEmpty ? new(Kind.Void) : Type(t.Outputs[0]))),
+            new(Kind.ClrDelegate, Signature: new(t.Inputs.Select(UnborrowedType).ToArray(),
+                t.Outputs.IsEmpty ? new(Kind.Void) : UnborrowedType(t.Outputs[0]))),
         "clr_number_delegate" => new(Kind.ClrNumberDelegate),
         "clr_number_delegate_list" => new(Kind.ClrNumberDelegateList),
         "clr_number_unary_delegate" => new(Kind.ClrNumberUnaryDelegate),
@@ -97,15 +97,24 @@ internal static partial class MlirAssemblyEmitter
         "clr_number_array_promise" => new(Kind.ClrNumberArrayPromise),
         "clr_number_array_delegate" => new(Kind.ClrNumberArrayDelegate),
         "clr_record" or "clr_record_list" => new(t.Kind == "clr_record" ? Kind.ClrRecord : Kind.ClrRecordList,
-            Layout: new RecordLayout(t.Fields.Select(field => (Text(field.NameHex), Type(field.Type))))),
+            Layout: new RecordLayout(t.Fields.Select(field => (Text(field.NameHex), UnborrowedType(field.Type))))),
         "index" => new(Kind.Index),
         "integer" when t.Signedness == "signless" && t.Width == 1 => new(Kind.Boolean),
         "integer" when t.Signedness == "signless" && t.Width == 32 => new(Kind.Int32),
         "integer" when t.Signedness == "signless" && t.Width == 64 => new(Kind.Int64),
         "memref" => ArrayType(t),
+        "clr_array_ref" when t.IdentityLayout && t.Shape is [1] && t.Element is
+            { Kind: "uint8_array" or "uint16_array" or "int32_array" } element =>
+            new(Kind.ClrArrayReference, Element: Type(element).Kind),
         "opaque" when Text(t.NamespaceHex) == "poc" && Text(t.DataHex) == "string" => new(Kind.String),
         _ => throw Unsupported($"Unsupported type or memory layout ({t.Kind})")
     };
+    static Storage UnborrowedType(MlirType type)
+    {
+        var storage = Type(type);
+        return storage.Kind != Kind.ClrArrayReference ? storage :
+            throw Unsupported("Array byref slots cannot be stored in records or delegates");
+    }
     static Storage ArrayType(MlirType type)
     {
         if (!type.IdentityLayout || !type.DefaultMemorySpace || type.Shape.Length != 1 ||
@@ -143,6 +152,9 @@ internal static partial class MlirAssemblyEmitter
             throw Unsupported("Requires snapshot version 3 and the 64-bit index target");
         if (!module.Attributes.IsEmpty) throw Unsupported("Module attributes/data-layout overrides are unsupported");
         var functions = module.Functions.Select(f => new Function(f)).ToArray();
+        if (functions.Any(f => f.Output.Kind == Kind.ClrArrayReference ||
+            f.Source.Blocks.IsEmpty && f.Inputs.Any(type => type.Kind == Kind.ClrArrayReference)))
+            throw Unsupported("Array byref slots may only be parameters of internal functions");
         var byName = functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         if (bindings != null)
             foreach (var function in functions)
@@ -205,8 +217,16 @@ internal static partial class MlirAssemblyEmitter
             _ => throw Unsupported("Expected CLR list storage")
         };
         int collectionBlock = 0, collectionView = 0, numberReference = 0, collectionRead = 0, collectionReadKey = 0, collectionGetBlock = 0;
+        var arrayReferences = new Dictionary<Kind, int>();
+        int ArrayReferenceType(Kind element)
+        {
+            if (!arrayReferences.TryGetValue(element, out int reference))
+                arrayReferences.Add(element, reference = plan.ByReference(IlType(new(element))));
+            return reference;
+        }
         int IlType(Storage storage) => storage.Kind switch
         {
+            Kind.ClrArrayReference => ArrayReferenceType(storage.Element),
             Kind.CollectionBlock => collectionBlock != 0 ? collectionBlock : collectionBlock = plan.Ref("Tsnet.Runtime", "", "CollectionNumberBlock", valueType: true),
             Kind.CollectionView => collectionView != 0 ? collectionView : collectionView = plan.Ref("Tsnet.Runtime", "", "CollectionNumberView", valueType: true),
             Kind.ClrRecord => clrRecords.Record(storage.Layout!).Type,
@@ -673,10 +693,19 @@ internal static partial class MlirAssemblyEmitter
                 I(0x25); I(0x80, body); I(-1, ready);
             }
             int Local(Storage storage) { int slot = f.NextLocal++; plan.Local(f.Method, IlType(storage)); return slot; }
-            void Define(MlirValue value)
+            var refOrigins = new Dictionary<int, (int Slot, bool IsArgument)>();
+            void Define(MlirValue value, int parameter = -1, bool local = false)
             {
                 if (value.Id < 0) throw Unsupported("Negative SSA value ID");
                 var storage = Type(value.Type);
+                if (storage.Kind == Kind.ClrArrayReference)
+                {
+                    if (parameter < 0 && !local) throw Unsupported("Array byref must originate at a local slot or parameter");
+                    int slot = parameter >= 0 ? parameter : Local(new(storage.Element));
+                    refOrigins.Add(value.Id, (slot, parameter >= 0));
+                    f.Values.Add(value.Id, (storage, slot));
+                    return;
+                }
                 f.Values.Add(value.Id, (storage, Local(storage)));
             }
             void Allocate(IEnumerable<MlirBlock> blocks)
@@ -685,11 +714,12 @@ internal static partial class MlirAssemblyEmitter
                 {
                     f.Blocks.Add(block.Id, block);
                     f.Labels.Add(block.Id, f.NextLabel++);
-                    foreach (var value in block.Arguments) Define(value);
+                    for (int index = 0; index < block.Arguments.Length; index++)
+                        Define(block.Arguments[index], ReferenceEquals(block, f.Source.Blocks[0]) ? index : -1);
                     foreach (var op in block.Operations)
                     {
                         foreach (var value in op.Results) {
-                            Define(value);
+                            Define(value, local: op.Name == "tsnet.local");
                             if (op.Name is "arith.constant" or "tsnet.string_constant" or "tsnet.number_pack" or "arith.sitofp" or "arith.uitofp")
                                 definitions.Add(value.Id, op);
                         }
@@ -705,7 +735,12 @@ internal static partial class MlirAssemblyEmitter
             var first = f.Source.Blocks[0];
             if (first.Arguments.Length != f.Inputs.Length) throw Unsupported("Entry argument count mismatch");
             void Ins(int code, int operand = 0) => plan.Instruction(f.Method, code, operand);
-            void Load(int id) => Ins(0xfe0c, f.Values[id].Slot);
+            void Load(int id)
+            {
+                if (refOrigins.TryGetValue(id, out var origin))
+                    Ins(origin.IsArgument ? 0xfe09 : 0xfe0d, origin.Slot);
+                else Ins(0xfe0c, f.Values[id].Slot);
+            }
             void Store(int id) => Ins(0xfe0e, f.Values[id].Slot);
             void Expect(int id, Storage expected)
             {
@@ -713,7 +748,9 @@ internal static partial class MlirAssemblyEmitter
             }
             for (int i = 0; i < f.Inputs.Length; i++)
             {
-                Expect(first.Arguments[i].Id, f.Inputs[i]); Ins(0xfe09, i); Store(first.Arguments[i].Id);
+                Expect(first.Arguments[i].Id, f.Inputs[i]);
+                if (f.Inputs[i].Kind == Kind.ClrArrayReference) continue;
+                Ins(0xfe09, i); Store(first.Arguments[i].Id);
             }
             void Edge(MlirSuccessor edge)
             {
@@ -760,6 +797,8 @@ internal static partial class MlirAssemblyEmitter
                     Storage Result() => f.Values[op.Results[0].Id].Type;
                     if (!op.Regions.IsEmpty && op.Name is not ("tsnet.try" or "tsnet.try_catch"))
                         throw Unsupported("Unexpected nested regions on " + op.Name);
+                    if (op.Operands.Any(refOrigins.ContainsKey) && op.Name is not ("memref.load" or "memref.store" or "func.call"))
+                        throw Unsupported("Unsupported use of an array byref slot");
                     switch (op.Name)
                     {
                         case "tsnet.make_numeric_capture":
@@ -1047,6 +1086,13 @@ internal static partial class MlirAssemblyEmitter
                         }
                         case "memref.alloc": case "memref.alloca": case "tsnet.local":
                         {
+                            if (op.Results.Length == 1 && Result().Kind == Kind.ClrArrayReference && op.Name == "tsnet.local")
+                            {
+                                Arity(0, 1);
+                                Ins(0x14);
+                                Store(op.Results[0].Id);
+                                break;
+                            }
                             if (op.Results.Length != 1 || Result().Kind != Kind.Array)
                                 throw Unsupported("Expected a rank-one array allocation");
                             bool dynamic = Result().Length < 0;
@@ -1106,10 +1152,21 @@ internal static partial class MlirAssemblyEmitter
                                 (hint.Kind != "integer" || hint.Width != 1 || Bits(hint) != 0))
                                 throw Unsupported("Unsupported non-temporal memory access");
                             int array = op.Operands[store ? 1 : 0], index = op.Operands[store ? 2 : 1];
-                            if (f.Values[array].Type.Kind != Kind.Array) throw Unsupported("Expected array storage");
                             Expect(index, new(Kind.Index));
                             var storage = f.Values[array].Type;
                             var element = new Storage(storage.Element, Layout: storage.Layout, Signature: storage.Signature);
+                            if (storage.Kind == Kind.ClrArrayReference)
+                            {
+                                if (!definitions.TryGetValue(index, out var offset) || offset.Name != "arith.constant" ||
+                                    offset.Attributes.Length != 1 || offset.Attributes[0].Value.Kind != "integer" ||
+                                    Bits(offset.Attributes[0].Value) != 0) throw Unsupported("Array byref slot requires constant index zero");
+                                if (store) Expect(op.Operands[0], element); else Expect(op.Results[0].Id, element);
+                                Load(array);
+                                if (store) Load(op.Operands[0]);
+                                Ins(store ? 0x51 : 0x50);
+                                break;
+                            }
+                            if (storage.Kind != Kind.Array) throw Unsupported("Expected array storage");
                             if (store) Expect(op.Operands[0], element); else Expect(op.Results[0].Id, element);
                             Load(array); Load(index); Ins(0xb7);
                             if (store) Load(op.Operands[0]);
@@ -1612,7 +1669,7 @@ internal static partial class MlirAssemblyEmitter
                         default: throw Unsupported("Unsupported operation " + op.Name);
                     }
                     if (attrs.Count != 0) throw Unsupported($"Unsupported attributes on {op.Name}: {string.Join(", ", attrs.Keys)}");
-                    if (op.Results.Length == 1) Store(op.Results[0].Id);
+                    if (op.Results.Length == 1 && !refOrigins.ContainsKey(op.Results[0].Id)) Store(op.Results[0].Id);
                 }
             }
         }
