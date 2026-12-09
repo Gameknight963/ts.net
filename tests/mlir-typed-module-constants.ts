@@ -16,3 +16,10 @@ console.log(sum());
 console.log(isEnabled());
 console.log(label(true));
 console.log(label(false).length);
+
+let phase = 0;
+queueMicrotask(() => {
+    console.log("queued", phase, adjustment);
+});
+phase = 1;
+console.log("scheduled", phase);

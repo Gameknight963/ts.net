@@ -85,7 +85,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 !captures.ImmediateArrows.ContainsKey(node.symbol) &&
                 !captures.PlainClasses.ErasedFunctions.Contains(node.symbol) && !captures.NumericCollectionVisitorFunctions.Contains(node.symbol) && !captures.TypedClosures.ContainsKey(node.symbol) &&
                 !captures.TypedCallbackTargets.Contains(node.symbol) && !captures.StoredClosureResults.ContainsKey(node.symbol) &&
-                !captures.NumberPromiseHandlers.Contains(node.symbol) && !captures.NumberPromiseExecutors.ContainsKey(node.symbol)) adapters.Add(node.symbol);
+                !captures.NumberPromiseHandlers.Contains(node.symbol) && !captures.NumberPromiseExecutors.ContainsKey(node.symbol) &&
+                !captures.TypedMicrotaskCallbacks.Contains(node.symbol)) adapters.Add(node.symbol);
         }
         for (int id = compiler.functions; id != 0; id = get_node(id, compiler).next)
         {
@@ -133,6 +134,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             module.AppendLine($"  func.func private @__tsnet_typed_promise_then_array({NumberArrayPromiseType}, {NumberArrayDelegateType}) -> {NumberPromiseType}");
             module.AppendLine($"  func.func private @__tsnet_typed_promise_then_discarded({NumberPromiseType}, {NumberResolverType})");
         }
+        if (captures.TypedMicrotaskCalls.Count != 0)
+            module.AppendLine($"  func.func private @__tsnet_typed_microtask_enqueue({MicrotaskActionType})");
         module.AppendLine("  func.func private @__tsnet_log(%value: f64)");
         module.AppendLine("  func.func private @__tsnet_log_boolean(%value: i1)");
         module.AppendLine("  func.func private @__tsnet_log_string(%value: !tsnet.string)");
@@ -557,6 +560,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_typed_promise_all"] = new("Tsnet.Runtime", "", "TypedPromiseRuntime", "AllNumbers"),
             ["__tsnet_typed_promise_then_array"] = new("Tsnet.Runtime", "", "TypedPromiseRuntime", "ThenNumberArray"),
             ["__tsnet_typed_promise_then_discarded"] = new("Tsnet.Runtime", "", "TypedPromiseRuntime", "ThenNumberDiscarded"),
+            ["__tsnet_typed_microtask_enqueue"] = new("Tsnet.Runtime", "", "TypedPromiseRuntime", "EnqueueMicrotask"),
             ["__tsnet_log"] = new("Tsnet.Runtime", "", "Js", "MlirWriteNumber"),
             ["__tsnet_log_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirWriteBoolean"),
             ["__tsnet_log_string"] = new("Tsnet.Runtime", "", "Js", "MlirWriteString"),
@@ -3045,6 +3049,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.ReturnedClosureCalls.TryGetValue(id, out int returnedClosure))
                         return CallReturnedClosure(n, returnedClosure);
                     if (owner.captures.NumberResolverCalls.Contains(id)) return CallPromiseResolver(n);
+                    if (owner.captures.TypedMicrotaskCalls.TryGetValue(id, out var microtask)) return EnqueueMicrotask(microtask);
                     if (owner.captures.NumberPromiseResolves.Contains(id))
                         return Call("__tsnet_typed_promise_resolve", NumberPromiseType, Pack(Convert(Expression(n.children), "f64", n)));
                     if (owner.captures.NumberPromiseAll.Contains(id))

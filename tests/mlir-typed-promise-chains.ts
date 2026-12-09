@@ -47,4 +47,13 @@ function settleFromCallback(): number {
 }
 
 settleFromCallback();
+queueMicrotask(() => {
+    console.log("microtask");
+    queueMicrotask(() => { console.log("nested microtask"); });
+});
+Promise.resolve(30).then((value: number): number => {
+    console.log(value);
+    return value;
+});
+queueMicrotask(() => { console.log("sibling microtask"); });
 console.log("after");

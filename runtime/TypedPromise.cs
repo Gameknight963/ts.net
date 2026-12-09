@@ -156,6 +156,11 @@ public static class TypedPromiseRuntime
         internal readonly List<Rejection> Errors = [];
     }
 
+    sealed class Microtask(Action callback) : Job
+    {
+        internal override void Run() => callback();
+    }
+
     [ThreadStatic] static Jobs jobs;
     static Jobs Current => jobs ??= new();
 
@@ -183,6 +188,7 @@ public static class TypedPromiseRuntime
 
     internal static void Enqueue(Job reaction) => Current.Queue.Append(reaction);
     internal static void Enqueue(ReactionQueue reactions) => Current.Queue.Append(reactions);
+    public static void EnqueueMicrotask(Action callback) => Enqueue(new Microtask(callback));
 
     internal static Rejection Unhandled(Exception failure)
     {

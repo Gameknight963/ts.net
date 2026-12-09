@@ -278,7 +278,8 @@ internal sealed partial class MlirFrontend
     sealed partial class Body
     {
         bool IsVoidTypedBody => IsVoidPromiseCallback ||
-            function is {} fn && owner.captures.VoidLocalArrows.Contains(fn.symbol);
+            function is {} fn && (owner.captures.VoidLocalArrows.Contains(fn.symbol) ||
+                owner.captures.TypedMicrotaskCallbacks.Contains(fn.symbol));
 
         Node[] LocalArrowCaptures(Node function) =>
             owner.captures.LocalArrowFunctions.TryGetValue(function.symbol, out var arrow) ? arrow.Captures :

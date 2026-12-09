@@ -245,6 +245,9 @@ internal static partial class MlirAssemblyEmitter
                 "AllNumbers" => Signature(Kind.ClrNumberArrayPromise, Kind.ClrNumberPromiseList),
                 "ThenNumberArray" => Signature(Kind.ClrNumberPromise, Kind.ClrNumberArrayPromise, Kind.ClrNumberArrayDelegate),
                 "ThenNumberDiscarded" => Signature(Kind.Void, Kind.ClrNumberPromise, Kind.ClrNumberResolver),
+                "EnqueueMicrotask" => function.Output.Kind == Kind.Void && function.Inputs.SequenceEqual([
+                    new Storage(Kind.ClrDelegate, Signature: new([], new Storage(Kind.Void)))
+                ]),
                 _ => false
             };
         if (binding is not { Assembly: "Tsnet.Runtime", Namespace: "", Type: "Js" }) return false;

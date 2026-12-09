@@ -275,6 +275,7 @@ internal sealed partial class MlirCapturePlan
             result.PlainClasses.SelectLiteralLists(c, result);
             result.PlanTypedClosures(c);
             result.PlanTypedPromises(c);
+            result.PlanTypedMicrotasks(c);
             result.PlainClasses.SelectRecordArguments(c, result);
             result.FinalizeFixedViewArrays(c);
             result.PlainClasses.ValidatePrototypeRecordLists();
