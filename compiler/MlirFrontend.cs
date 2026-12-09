@@ -2922,6 +2922,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     {
                         var value = op == "~" && IsTypedByteRead(N(n.left), bitwise: true)
                             ? ReadTypedByte(N(n.left), integer: true) : Expression(n.left);
+                        if (owner.NoDynamic && value.Type == "i1")
+                            value = Instruction($"arith.uitofp {value.Name} : i1 to f64", "f64") with { Defined = value.Defined };
                         if (value.Type != "f64")
                         {
                             value = Convert(value, "!tsnet.value", n);

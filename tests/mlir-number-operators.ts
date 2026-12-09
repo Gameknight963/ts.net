@@ -59,3 +59,16 @@ console.log(bitwiseRoundtrip(-1, 0));
 console.log(bitwiseRoundtrip(-2147483648, 1));
 console.log(bitwiseRoundtrip(4294967295, 31));
 console.log(bitwiseRoundtrip(0 / 0, 1 / 0));
+
+function blockType(dynamicCost: number, fixedCost: number): number {
+    return 1 + +(dynamicCost < fixedCost);
+}
+
+function booleanOperands(input: boolean): number {
+    console.log(+input, 1 / -input, ~input);
+    return +input;
+}
+
+console.log(blockType(8, 9), blockType(8, 8), blockType(9, 8));
+booleanOperands(true);
+booleanOperands(false);

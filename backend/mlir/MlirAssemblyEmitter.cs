@@ -1012,7 +1012,10 @@ internal static partial class MlirAssemblyEmitter
                             foreach (int operand in op.Operands) { Expect(operand, new(Kind.Int32)); Load(operand); }
                             Ins(op.Name switch { "arith.shli" => 0x62, "arith.shrsi" => 0x63, _ => 0x64 }); break;
                         case "arith.sitofp": case "arith.uitofp":
-                            Arity(1, 1); Expect(op.Operands[0], new(Kind.Int32)); Expect(op.Results[0].Id, new(Kind.Double));
+                            Arity(1, 1);
+                            if (op.Name != "arith.uitofp" || f.Values[op.Operands[0]].Type.Kind != Kind.Boolean)
+                                Expect(op.Operands[0], new(Kind.Int32));
+                            Expect(op.Results[0].Id, new(Kind.Double));
                             Load(op.Operands[0]); if (op.Name == "arith.uitofp") Ins(0x76); Ins(0x6c); break;
                         case "arith.fptosi":
                             Arity(1, 1); Expect(op.Operands[0], new(Kind.Double)); Expect(op.Results[0].Id, new(Kind.Int32));
