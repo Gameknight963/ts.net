@@ -1698,6 +1698,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             => value.Defined == null ? result : Instruction($"arith.andi {value.Defined}, {result.Name} : i1", "i1");
         Value Truthy(Value value, Node node)
         {
+            if (owner.captures.OptionalOwnedArrayParameters.Contains(node.symbol) &&
+                MlirCapturePlan.OwnedIntegerStorage(value.Type)) return OwnedArrayPresent(value);
             if (value.Type == MlirCapturePlan.RegExpStorage) return RegExpPresent(value);
             if (value.Type == MlirCapturePlan.RegExpMatchStorage) return Call("__tsnet_match_present", "i1", value);
             if (value.Addition is {} addition)
@@ -2750,6 +2752,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return Call("__tsnet_super_call", "!tsnet.value", receiver, constructor, ArgumentArray(n.children));
                 }
                 case NodeKind.Assert: return owner.captures.PlainClasses.RecordAssertions.Contains(id) ||
+                    owner.captures.OwnedArrayAssertions.Contains(id) ||
                     owner.captures.RegExpMatchAssertions.Contains(id) ? Expression(n.left) : Assertion(n);
                 case NodeKind.BuiltinNamespace: return Builtin(n);
                 case NodeKind.BuiltinError: return Call("__tsnet_error_constructor", "!tsnet.value", Text(owner.Op(n)));

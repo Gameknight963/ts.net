@@ -8,16 +8,17 @@ internal sealed partial class MlirCapturePlan
         node is { kind: NodeKind.Assign, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
         is_text(get_token(node.token, c).text, "=", c);
 
-    bool OwnedArrayReadsAreAssigned(int declaration, bool initializer, HashSet<int> reads, HashSet<int> writes, Compiler c)
+    bool OwnedArrayReadsAreAssigned(int declaration, bool initializer, HashSet<int> reads, HashSet<int> writes, Compiler c,
+        int parameterBody = 0, Func<int, bool?> presenceOnTrue = null)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
-        int block = Parents.at(declaration);
-        while (N(block) is { kind: NodeKind.Block, name: 0 }) block = Parents.at(block);
+        int block = parameterBody == 0 ? Parents.at(declaration) : parameterBody;
+        while (parameterBody == 0 && N(block) is { kind: NodeKind.Block, name: 0 }) block = Parents.at(block);
         if (N(block).kind != NodeKind.Block) return false;
         if (!reads.Concat(writes).All(InBlock)) return false;
 
-        bool declared = false;
-        bool assigned = false;
+        bool declared = parameterBody != 0;
+        bool assigned = declared && initializer;
         return Walk(block, ref assigned);
 
         bool InBlock(int id)
@@ -50,10 +51,13 @@ internal sealed partial class MlirCapturePlan
             if (node.kind == NodeKind.If)
             {
                 if (!ReadsAreAssigned(node.left, assigned)) return false;
-                var yes = assigned;
-                var no = assigned;
+                bool? present = presenceOnTrue?.Invoke(node.left);
+                var yes = assigned || present == true;
+                var no = assigned || present == false;
                 if (!Walk(node.right, ref yes) || !Walk(node.third, ref no)) return false;
-                assigned = yes && no;
+                assigned = presenceOnTrue == null ? yes && no :
+                    (yes || MlirPlainClasses.AlwaysReturnsOrThrows(node.right, c)) &&
+                    (no || MlirPlainClasses.AlwaysReturnsOrThrows(node.third, c));
                 return true;
             }
             if (node.kind == NodeKind.Expression && writes.Contains(node.left))

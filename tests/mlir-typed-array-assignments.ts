@@ -86,3 +86,19 @@ const bothDefaults = withDefaults();
 const provided = new Uint8Array([20]);
 withDefaults(provided);
 console.log(defaultOutput[0], bothDefaults[0], provided[0], order);
+
+function guardedOutput(early: boolean, buffer?: Uint8Array): Uint8Array {
+    if (early) return buffer || new Uint8Array(0);
+    const missing = !buffer;
+    if (missing) buffer = new Uint8Array(1);
+    buffer![0] = 37;
+    return buffer!;
+}
+function onlyPresent(buffer?: Uint8Array): Uint8Array {
+    if (!buffer) return new Uint8Array([42]);
+    buffer[0]++;
+    return buffer;
+}
+const destination = new Uint8Array([5]);
+console.log(guardedOutput(true).length, guardedOutput(false)[0], guardedOutput(false, destination)[0], destination[0]);
+console.log(onlyPresent()[0], onlyPresent(destination)[0], destination[0]);

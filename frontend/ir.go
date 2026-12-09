@@ -996,7 +996,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		id = b.node(11, n, operators[expr.Operator])
 		row = b.nodes[id-1]
 		row.left = b.lower(expr.Operand)
-	case ast.KindAsExpression, ast.KindTypeAssertionExpression, ast.KindNonNullExpression, ast.KindSatisfiesExpression:
+	case ast.KindNonNullExpression:
+		id = b.node(9, n, "non-null assertion")
+		row = b.nodes[id-1]
+		row.left = b.lower(n.Expression())
+	case ast.KindAsExpression, ast.KindTypeAssertionExpression, ast.KindSatisfiesExpression:
 		id = b.node(9, n, "as")
 		row = b.nodes[id-1]
 		row.left = b.lower(n.Expression())
