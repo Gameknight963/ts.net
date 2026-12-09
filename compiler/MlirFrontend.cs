@@ -3496,6 +3496,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.If:
                 {
+                    if (owner.captures.OmittedStackCaptureGuards.Contains(id)) break;
                     var condition = Condition(n.left); var before = new HashSet<int>(initialized);
                     string yes = Label(), no = Label(), done = Label();
                     Line($"cf.cond_br {condition.Name}, ^{yes}, ^{no}");

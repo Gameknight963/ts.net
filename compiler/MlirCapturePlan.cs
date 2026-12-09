@@ -55,6 +55,7 @@ internal sealed partial class MlirCapturePlan
     {
         var parents = il_node_parents(c);
         var result = new MlirCapturePlan { Parents = parents };
+        if (typedModuleStorage) result.PlanOptionalStackCapture(c);
         var declarations = new List<MlirLexicalBinding>();
         var declarationOwners = new Dictionary<int, int>();
         string Text(int id)
@@ -180,7 +181,8 @@ internal sealed partial class MlirCapturePlan
         for (int id = 1; id <= c.node_store.count(); id++)
         {
             var node = get_node(id, c);
-            if (node.kind == NodeKind.Name && node.symbol != 0) referencedSymbols.Add(node.symbol);
+            if (node.kind == NodeKind.Name && node.symbol != 0 && !result.IsOmittedStackCaptureRead(id))
+                referencedSymbols.Add(node.symbol);
         }
         foreach (var (symbol, source) in asyncScopes)
         {
@@ -199,7 +201,8 @@ internal sealed partial class MlirCapturePlan
         for (int id = 1; id <= c.node_store.count(); id++)
         {
             var node = get_node(id, c);
-            if (node.kind != NodeKind.Name || node.symbol == 0 || snapshotReads.Contains(id)) continue;
+            if (node.kind != NodeKind.Name || node.symbol == 0 || snapshotReads.Contains(id) ||
+                result.IsOmittedStackCaptureRead(id)) continue;
             int parentId = parents.at(id); var parent = parentId == 0 ? default : get_node(parentId, c);
             bool direct = parent.kind == NodeKind.Call && parent.left == id;
             bool written = parent.kind is NodeKind.Assign or NodeKind.Update && parent.left == id;

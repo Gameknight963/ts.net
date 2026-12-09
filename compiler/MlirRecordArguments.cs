@@ -102,7 +102,8 @@ internal sealed partial class MlirPlainClasses
         var ids = Enumerable.Range(1, c.node_store.count());
         bool canDestructureArrays = captures.OwnedIntegerConstructions.Count != 0 || captures.OwnedArrayViews.Count != 0;
         var functionReturns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(ReturnOwner);
-        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        var names = ids.Where(id => N(id).kind == NodeKind.Name && !captures.IsOmittedStackCaptureRead(id))
+            .ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var incoming = RecordIncomingEdges(c);

@@ -23,7 +23,7 @@ internal sealed partial class MlirCapturePlan
         }).ToArray();
         if (candidates.Length == 0 && immediate.Length == 0) return;
 
-        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        var names = ids.Where(id => N(id).kind == NodeKind.Name && !IsOmittedStackCaptureRead(id)).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var declarationCounts = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
