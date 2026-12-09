@@ -22,6 +22,13 @@ public static partial class Js
     public static ushort[] MlirNewUint16Array(double length) => new ushort[OwnedTypedArrayLength(length, sizeof(ushort))];
     public static int[] MlirNewInt32Array(double length) => new int[OwnedTypedArrayLength(length, sizeof(int))];
 
+    public static byte[] MlirMissingUint8Array() => null;
+    public static ushort[] MlirMissingUint16Array() => null;
+    public static int[] MlirMissingInt32Array() => null;
+    public static bool MlirUint8ArrayPresent(byte[] values) => values is not null;
+    public static bool MlirUint16ArrayPresent(ushort[] values) => values is not null;
+    public static bool MlirInt32ArrayPresent(int[] values) => values is not null;
+
     public static byte[] MlirCopyByteWindow(byte[] values, double? start, double? end)
     {
         var window = ByteRange(values, start, end);

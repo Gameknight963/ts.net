@@ -38,7 +38,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly record struct RootCallSites(Node Function, int[] Calls, int[][] Arguments);
 
     internal static IEnumerable<RootCallSites> FindRootCallSites(Compiler c, MlirCapturePlan captures,
-        ILookup<int, int> names, ILookup<int, int> functionValues, int[] incoming)
+        ILookup<int, int> names, ILookup<int, int> functionValues, int[] incoming, Func<Node, bool> canOmit = null)
     {
         foreach (var sites in captures.ModuleArrows.Values) yield return sites;
         foreach (var (symbol, function) in captures.RootFunctions)
@@ -46,13 +46,13 @@ internal sealed partial class MlirPlainClasses
             if (function.right != 0 || function.fourth != 0 || function.internal_continuation ||
                 captures.Captured.Contains(symbol) || captures.WrittenFunctions.Contains(symbol) ||
                 functionValues.Contains(symbol)) continue;
-            if (OrdinaryCallSites(c, captures, symbol, function, names, incoming) is {} sites)
+            if (OrdinaryCallSites(c, captures, symbol, function, names, incoming, canOmit) is {} sites)
                 yield return sites;
         }
     }
 
     internal static RootCallSites? OrdinaryCallSites(Compiler c, MlirCapturePlan captures, int binding, Node function,
-        ILookup<int, int> names, int[] incoming)
+        ILookup<int, int> names, int[] incoming, Func<Node, bool> canOmit = null)
     {
         Node N(int id) => get_node(id, c);
         var parameters = CallbackNodes(c, function.children).ToArray();
@@ -67,12 +67,12 @@ internal sealed partial class MlirPlainClasses
                 call.left != name || call.right != 0 || call.third != 0 || call.fourth != 0) return null;
             var arguments = CallbackNodes(c, call.children).ToArray();
             if (arguments.Length > parameters.Length || arguments.Any(arg => N(arg).kind == NodeKind.Spread)) return null;
-            // A missing argument has no owned storage. Only pad the optional
-            // numeric parameters whose existing ABI can carry undefined.
+            // The caller may prove another ABI that can carry a missing argument.
             for (int index = arguments.Length; index < parameters.Length; index++)
             {
                 var parameter = N(parameters[index]);
-                if (!parameter.constant || parameter.type == 0 || get_type(parameter.type, c).kind != TypeKind.Number)
+                if (!parameter.constant || !(parameter.type != 0 && get_type(parameter.type, c).kind == TypeKind.Number ||
+                    canOmit?.Invoke(parameter) == true))
                     return null;
             }
             if (arguments.Length != parameters.Length) Array.Resize(ref arguments, parameters.Length);

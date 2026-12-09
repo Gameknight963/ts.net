@@ -15,3 +15,9 @@ function branch(flag: boolean): Uint16Array | Int32Array {
 }
 
 console.log(branch(true)[0], branch(false)[0]);
+
+function output(value?: Uint16Array | Int32Array): Uint16Array | Int32Array {
+    return value || new Uint16Array([65537]);
+}
+
+console.log(output(new Int32Array([65537]))[0], output()[0]);

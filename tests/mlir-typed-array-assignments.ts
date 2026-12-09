@@ -50,3 +50,24 @@ function selectBranch(): boolean {
 }
 const branch = selectBranch() ? makeBranch(10) : makeBranch(2);
 console.log(seed[0], fresh[0], branch.length, selectionEffects);
+
+let allocations = 0;
+function allocateOutput(): Uint8Array {
+    allocations++;
+    return new Uint8Array([7, 9]);
+}
+function outputOr(value?: Uint8Array): Uint8Array {
+    return value || allocateOutput();
+}
+function outputNullish(value?: Uint16Array): Uint16Array {
+    return value ?? new Uint16Array([513]);
+}
+const emptyOutput = outputOr(new Uint8Array(0));
+const sourceOutput = new Uint8Array([17]);
+const selectedOutput = outputOr(sourceOutput);
+selectedOutput[0] = 21;
+const firstOutput = outputOr();
+const secondOutput = outputOr(undefined);
+firstOutput[0] = 31;
+console.log(emptyOutput.length, sourceOutput[0], secondOutput[0], allocations);
+console.log(outputNullish()[0], outputNullish(new Uint16Array([3]))[0]);

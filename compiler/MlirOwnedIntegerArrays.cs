@@ -11,6 +11,8 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> OwnedArrayConstructorAliases = [];
     internal readonly HashSet<int> UninitializedOwnedArrays = [];
     internal readonly Dictionary<int, string> OwnedArrayReturns = [];
+    internal readonly HashSet<int> OptionalOwnedArrayParameters = [];
+    internal readonly HashSet<int> OwnedArrayFallbacks = [];
     readonly Dictionary<int, string> ownedArrayCalls = [];
     internal bool HasOwnedByteArrays => Uint8ArrayLiterals.Count != 0 || OwnedByteConversions.Count != 0 ||
         OwnedIntegerConstructions.ContainsValue(Uint8ArrayStorage);
@@ -95,13 +97,15 @@ internal sealed partial class MlirCapturePlan
         }
         if (constructors.Count == 0 && byteLiterals.Count == 0 && byteCopies.Count == 0) return;
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
-        var functions = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming)
+        var functions = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming, CanUseOptionalArray)
             .ToDictionary(group => group.Function.symbol);
         var calls = functions.Values
             .SelectMany(group => group.Calls.Select((call, index) => (call, index, group)))
             .ToDictionary(site => site.call);
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(FunctionOwner);
         var returned = new Dictionary<int, string>();
+        var optional = new Dictionary<int, string>();
+        var fallbacks = new HashSet<int>();
         var uninitialized = new HashSet<int>();
         var values = new Dictionary<int, string>();
         var bindings = new Dictionary<int, string>();
@@ -154,6 +158,19 @@ internal sealed partial class MlirCapturePlan
             {
                 if (!Require(use.right, storage) || !Require(use.third, storage) || !Queue(parent, storage)) return;
             }
+            else if (use.right == id && IsArrayFallback(use) && N(use.left) is { kind: NodeKind.Name } input)
+            {
+                if (!functions.TryGetValue(N(FunctionOwner(parent)).symbol, out var group)) return;
+                int position = 0;
+                int parameter = group.Function.children;
+                while (parameter != 0 && N(parameter).symbol != input.symbol)
+                {
+                    parameter = N(parameter).next;
+                    position++;
+                }
+                if (parameter == 0 || !CanUseOptionalArray(N(parameter)) ||
+                    !BindParameter(group, position, N(parameter), storage)) return;
+            }
             else if (use.kind == NodeKind.Return && use.left == id)
             {
                 if (!BindReturn(parent, storage)) return;
@@ -164,9 +181,7 @@ internal sealed partial class MlirCapturePlan
                 if (position < 0) return;
                 int parameter = site.group.Function.children;
                 for (int index = 0; index < position; index++) parameter = N(parameter).next;
-                if (!Bind(N(parameter).symbol, storage)) return;
-                foreach (var arguments in site.group.Arguments)
-                    if (!Require(arguments[position], storage)) return;
+                if (!BindParameter(site.group, position, N(parameter), storage)) return;
             }
             else if (!OwnedArrayUse(id, c, allowRecordField: true)) return;
         }
@@ -184,6 +199,8 @@ internal sealed partial class MlirCapturePlan
             foreach (int call in functions[symbol].Calls) ownedArrayCalls.Add(call, storage);
         }
         UninitializedOwnedArrays.UnionWith(uninitialized);
+        OptionalOwnedArrayParameters.UnionWith(optional.Keys);
+        OwnedArrayFallbacks.UnionWith(fallbacks);
         foreach (var (symbol, _) in aliases)
         {
             OwnedArrayConstructorAliases.Add(symbol);
@@ -245,6 +262,44 @@ internal sealed partial class MlirCapturePlan
         }
 
         bool Require(int id, string storage) => required.TryAdd(id, storage) || required[id] == storage;
+
+        bool IsArrayFallback(Node node) =>
+            node is { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+            (node.kind == NodeKind.Nullish ||
+             node.kind == NodeKind.Binary && is_text(get_token(node.token, c).text, "||", c));
+
+        bool CanUseOptionalArray(Node parameter) =>
+            parameter.constant && OrdinaryForwardingParameter(parameter) && !Captured.Contains(parameter.symbol) &&
+            names.Contains(parameter.symbol) && names[parameter.symbol].All(read =>
+            {
+                var parent = N(Parents.at(read));
+                return incoming[read] == 1 && parent.left == read && IsArrayFallback(parent);
+            });
+
+        bool BindParameter(MlirPlainClasses.RootCallSites group, int position, Node parameter, string storage)
+        {
+            bool mayBeMissing = CanUseOptionalArray(parameter);
+            if (mayBeMissing)
+            {
+                if (!optional.TryAdd(parameter.symbol, storage)) return optional[parameter.symbol] == storage;
+                if (TypedArrayBindings.ContainsKey(parameter.symbol) || !bindings.TryAdd(parameter.symbol, storage)) return false;
+                foreach (int read in names[parameter.symbol])
+                {
+                    int expression = Parents.at(read);
+                    fallbacks.Add(expression);
+                    if (!Require(N(expression).right, storage) || !Queue(expression, storage)) return false;
+                }
+            }
+            else if (!Bind(parameter.symbol, storage)) return false;
+
+            foreach (var arguments in group.Arguments)
+            {
+                int argument = arguments[position];
+                if (mayBeMissing && IsMissingOwnedArrayArgument(argument, c)) continue;
+                if (!Require(argument, storage)) return false;
+            }
+            return true;
+        }
 
         bool Bind(int symbol, string storage)
         {
@@ -308,6 +363,10 @@ internal sealed partial class MlirCapturePlan
             return sites.Calls.All(call => Queue(call, storage));
         }
     }
+
+    internal static bool IsMissingOwnedArrayArgument(int id, Compiler c) =>
+        id == 0 || get_node(id, c) is { kind: NodeKind.Undefined, left: 0 } node &&
+            is_text(get_token(node.token, c).text, "undefined", c);
 }
 
 internal sealed partial class MlirFrontend
@@ -328,6 +387,12 @@ internal sealed partial class MlirFrontend
 
     void DeclareOwnedArrayHelpers()
     {
+        foreach (string type in captures.OptionalOwnedArrayParameters.Select(symbol => captures.TypedArrayBindings[symbol]).Distinct())
+        {
+            string family = IntegerArrayFamily(type);
+            module.AppendLine($"  func.func private @__tsnet_missing_{family}_array() -> {type}");
+            module.AppendLine($"  func.func private @__tsnet_{family}_array_present({type}) -> i1");
+        }
         if (captures.OwnedByteCopies.Count != 0)
             module.AppendLine("  func.func private @__tsnet_copy_byte_window(!tsnet.uint8_array, !tsnet.number, !tsnet.number) -> !tsnet.uint8_array");
         if (captures.OwnedByteSets.Count != 0)
@@ -357,6 +422,7 @@ internal sealed partial class MlirFrontend
 
     static void BindOwnedArrayHelpers(Dictionary<string, MlirExternalBinding> bindings)
     {
+        BindPresence("uint8", "Uint8");
         bindings.Add("__tsnet_copy_byte_window", new("Tsnet.Runtime", "", "Js", "MlirCopyByteWindow"));
         bindings.Add("__tsnet_set_byte_window", new("Tsnet.Runtime", "", "Js", "MlirSetByteWindow"));
         bindings.Add("__tsnet_clone_byte_array", new("Tsnet.Runtime", "", "Js", "MlirCloneByteArray"));
@@ -367,15 +433,35 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_write_uint8_array", new("Tsnet.Runtime", "", "Js", "MlirWriteUint8Array"));
         foreach (var (_, family, runtimeName) in OwnedArrayFamilies)
         {
+            BindPresence(family, runtimeName);
             bindings.Add($"__tsnet_new_{family}_array", new("Tsnet.Runtime", "", "Js", $"MlirNew{runtimeName}Array"));
             bindings.Add($"__tsnet_{family}_array_length", new("Tsnet.Runtime", "", "Js", $"Mlir{runtimeName}ArrayLength"));
             bindings.Add($"__tsnet_read_{family}_array", new("Tsnet.Runtime", "", "Js", $"MlirRead{runtimeName}Array"));
             bindings.Add($"__tsnet_write_{family}_array", new("Tsnet.Runtime", "", "Js", $"MlirWrite{runtimeName}Array"));
         }
+
+        void BindPresence(string family, string runtimeName)
+        {
+            bindings.Add($"__tsnet_missing_{family}_array", new("Tsnet.Runtime", "", "Js", $"MlirMissing{runtimeName}Array"));
+            bindings.Add($"__tsnet_{family}_array_present", new("Tsnet.Runtime", "", "Js", $"Mlir{runtimeName}ArrayPresent"));
+        }
     }
 
     sealed partial class Body
     {
+        Value OwnedArrayFallback(Node node)
+        {
+            var value = Expression(node.left);
+            var present = Call($"__tsnet_{IntegerArrayFamily(value.Type)}_array_present", "i1", value);
+            return Merge(present, () => value, () => Expression(node.right), node);
+        }
+
+        Value MissingOwnedArrayArgument(Node parameter)
+        {
+            string storage = owner.StorageType(parameter);
+            return Call($"__tsnet_missing_{IntegerArrayFamily(storage)}_array", storage);
+        }
+
         Value ConstructOwnedIntegerArray(Node node, string storage)
         {
             var argument = node.children == 0 ? default : N(node.children);

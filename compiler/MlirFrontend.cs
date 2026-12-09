@@ -2834,6 +2834,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     Expression(n.left); return Expression(n.right);
                 case NodeKind.Nullish:
                 {
+                    if (owner.captures.OwnedArrayFallbacks.Contains(id)) return OwnedArrayFallback(n);
                     var left = Expression(n.left);
                     if (left.Addition != null) left = Convert(left, "!tsnet.value", n);
                     var isNullish = Paired(left.Type) ? Not(Defined(left))
@@ -2887,6 +2888,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return CompareRecords(n, op == "!==");
                     if (op is "&&" or "||")
                     {
+                        if (owner.captures.OwnedArrayFallbacks.Contains(id)) return OwnedArrayFallback(n);
                         var value = Expression(n.left);
                         if (value.Addition != null) value = Convert(value, "!tsnet.value", n);
                         var condition = Truthy(value, n);
@@ -3244,6 +3246,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value DirectSourceArgument(int id, Node parameter)
         {
+            if (owner.captures.OptionalOwnedArrayParameters.Contains(parameter.symbol) &&
+                MlirCapturePlan.IsMissingOwnedArrayArgument(id, C))
+                return MissingOwnedArrayArgument(parameter);
             if ((id == 0 || N(id).kind == NodeKind.Undefined) && owner.StorageType(parameter) == "f64")
                 return OptionalNumberOperand(id, parameter);
             if (owner.captures.StringDefaultParameters.Contains(parameter.symbol) && (id == 0 || N(id).kind == NodeKind.Undefined))
