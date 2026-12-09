@@ -73,3 +73,11 @@ for (let i = 0; i < 1; ++i) {
 }
 changingPrototype.inherited = 9;
 console.log(observedRows[0]["inherited"], Object.hasOwn(observedRows[0], "inherited"));
+
+interface Chain { value: number; next?: Chain }
+function follow(chain: Chain): number {
+    return chain.value < 0 ? follow(chain.next!) + 1 : chain.value;
+}
+const end: Chain = { value: 9 };
+const hooked: Chain = { value: -1, get next() { console.log("next getter"); return end; } };
+console.log(follow(hooked));

@@ -36,7 +36,9 @@ internal sealed partial class MlirPlainClasses
         {
             var node = get_node(outer, c);
             if (node.kind == NodeKind.Function) break;
-            // A receiver or key is evaluated even when the outer access is a write.
+            // Writing an indexed slot still reads its key.
+            if (node.kind == NodeKind.Index && node.right == child && node.left != child) break;
+            // A receiver is evaluated even when the outer access is a write.
             if (stopAtOuterProperty && node.kind is NodeKind.Property or NodeKind.Index) break;
             if (node.kind == NodeKind.Destructure || node.left == child &&
                 (node.kind is NodeKind.Assign or NodeKind.Update or NodeKind.ForIn or NodeKind.ForOf ||

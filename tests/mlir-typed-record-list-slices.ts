@@ -175,3 +175,26 @@ function replaceUntilThrow(count: number): number {
     return write;
 }
 console.log(replaceUntilThrow(0), replaceUntilThrow(3));
+
+const walkWeight = (node: LinkedLeaf, added: number): number =>
+    node.s < 0 ? walkWeight(node.child!, added + 1) : node.f + added;
+
+let visits = 0;
+function nextVisit(): number { return ++visits; }
+
+function walkChild(parent: LinkedLeaf): number {
+    return walkWeight(parent.child!, nextVisit());
+}
+
+function walkList(): number {
+    const leaf: LinkedLeaf = { s: 0, f: 4 };
+    const branch: LinkedLeaf = { s: -1, f: 6, child: leaf };
+    const root: LinkedLeaf = { s: -1, f: 8, child: branch };
+    const nodes: LinkedLeaf[] = [leaf, branch, root];
+    const score = walkWeight(nodes[2], 0);
+    console.log(walkChild(nodes[1]));
+    try { walkChild(nodes[0]); } catch { console.log("missing child", visits); }
+    try { walkChild(nodes[9]); } catch { console.log("missing parent", visits); }
+    return score;
+}
+console.log(walkList());
