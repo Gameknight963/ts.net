@@ -74,6 +74,27 @@ console.log(countFromOptionalStart(new Uint8Array([255, 255]), false, false));
 console.log(countFromOptionalStart(new Uint8Array([255, 255]), true, false));
 console.log(countFromOptionalStart(new Uint8Array([255, 255]), true, true));
 
+function countUnsignedSuffix(input: Uint8Array, start: number): number {
+    const counts = new Uint32Array(256);
+    for (let i: number = start >>> 0; i < input.length; ++i) ++counts[input[i]];
+    return counts[255];
+}
+console.log(countUnsignedSuffix(new Uint8Array([255, 255]), 1));
+console.log(countUnsignedSuffix(new Uint8Array([255, 255]), -1));
+
+function matchedBytes(input: Uint8Array, start: number, distance: number, limit: number): number {
+    let count: number = 0;
+    for (; count < limit && input[start + count] === input[start + count - distance]; ++count);
+    return count;
+}
+
+const prefixInput = new Uint8Array([1, 2, 3, 1, 2, 4, 1, 2, 3]);
+console.log(matchedBytes(prefixInput, 3, 3, 3), matchedBytes(prefixInput, 6, 6, 3));
+console.log(matchedBytes(prefixInput, 3, 3, 6), matchedBytes(prefixInput, 0, -6, 3));
+console.log(matchedBytes(prefixInput, 99, 2, 4), matchedBytes(prefixInput, 0, 2, 3));
+console.log(matchedBytes(prefixInput, 3, 3, 1.5), matchedBytes(prefixInput, 3.5, 3, 3));
+console.log(matchedBytes(prefixInput, 2, 2, Infinity), matchedBytes(prefixInput, 3, 3, NaN), matchedBytes(prefixInput, 3, 3, -1));
+
 function mark(value: number): number {
     console.log("write RHS", value);
     return value;

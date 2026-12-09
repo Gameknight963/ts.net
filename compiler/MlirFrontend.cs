@@ -343,6 +343,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_try_forward_byte_copy(!tsnet.value, f64, i1, f64, f64) -> i1");
         module.AppendLine("  func.func private @__tsnet_try_frame_forward_byte_copy(!tsnet.value, i32, i32, f64, i1, f64, f64) -> i1");
         module.AppendLine("  func.func private @__tsnet_byte_prefix(!tsnet.value, f64, f64, f64) -> i32");
+        module.AppendLine("  func.func private @__tsnet_typed_byte_prefix(!tsnet.uint8_array, f64, f64, f64) -> i32");
         module.AppendLine("  func.func private @__tsnet_frame_byte_prefix(!tsnet.value, i32, i32, f64, f64, f64) -> i32");
         module.AppendLine("  func.func private @__tsnet_index_get_number_value(%receiver: !tsnet.value, %key: !tsnet.value) -> !tsnet.number");
         module.AppendLine("  func.func private @__tsnet_property_get_number(%receiver: !tsnet.value, %key: !tsnet.string) -> !tsnet.number");
@@ -753,6 +754,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_try_forward_byte_copy"] = new("Tsnet.Runtime", "", "Js", "MlirTryForwardByteCopy"),
             ["__tsnet_try_frame_forward_byte_copy"] = new("Tsnet.Runtime", "", "Js", "MlirTryFrameForwardByteCopy"),
             ["__tsnet_byte_prefix"] = new("Tsnet.Runtime", "", "Js", "MlirBytePrefix"),
+            ["__tsnet_typed_byte_prefix"] = new("Tsnet.Runtime", "", "Js", "MlirTypedBytePrefix"),
             ["__tsnet_frame_byte_prefix"] = new("Tsnet.Runtime", "", "Js", "MlirFrameBytePrefix"),
             ["__tsnet_index_get_number_value"] = new("Tsnet.Runtime", "", "Js", "IndexGetNumberValue"),
             ["__tsnet_property_get_number"] = new("Tsnet.Runtime", "", "Js", "GetNumber"),

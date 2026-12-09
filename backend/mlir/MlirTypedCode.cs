@@ -269,6 +269,7 @@ internal static partial class MlirAssemblyEmitter
         {
             "ToInt32" => Signature(Kind.Int32, Kind.Double),
             "MlirReadByteNumber" => Signature(Kind.Number, Kind.ByteReadBuffer, Kind.Double),
+            "MlirTypedBytePrefix" => Signature(Kind.Int32, Kind.ByteReadBuffer, Kind.Double, Kind.Double, Kind.Double),
             "MlirReadByteOrZero" => Signature(Kind.Int32, Kind.ByteReadBuffer, Kind.Double),
             "MlirReadByteNumberAtLong" => Signature(Kind.Number, Kind.ByteReadBuffer, Kind.Int64),
             "MlirReadByteOrZeroAtLong" => Signature(Kind.Int32, Kind.ByteReadBuffer, Kind.Int64),

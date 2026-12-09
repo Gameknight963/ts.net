@@ -244,7 +244,7 @@ struct ForwardByteCopies final : PassWrapper<ForwardByteCopies, OperationPass<Mo
 };
 
 struct PrefixImports {
-    func::FuncOp read, frameRead, prefix, framePrefix;
+    func::FuncOp read, frameRead, prefix, framePrefix, typedRead, typedPrefix;
 };
 
 bool readEquality(Value condition, Value first, Value second) {
@@ -271,7 +271,8 @@ bool readEquality(Value condition, Value first, Value second) {
     return left && right && left->getOperand(0) == first && right->getOperand(0) == second;
 }
 
-bool tryPrefixLoop(CFGLoop &loop, DominanceInfo &dominance, const PrefixImports &imports) {
+bool tryPrefixLoop(CFGLoop &loop, DominanceInfo &dominance, const PrefixImports &imports, func::FuncOp read) {
+    bool typed = read == imports.typedRead;
     Block *header = loop.getHeader();
     if (loop.getNumBlocks() != 4 || header->getNumArguments() != 1) return false;
     Value count = header->getArgument(0);
@@ -284,8 +285,11 @@ bool tryPrefixLoop(CFGLoop &loop, DominanceInfo &dominance, const PrefixImports 
         reads->getSinglePredecessor() != header) return false;
     auto compare = bound.getCondition().getDefiningOp<arith::CmpFOp>();
     if (!compare || compare->getBlock() != header || compare.getPredicate() != arith::CmpFPredicate::OLT ||
-        compare.getFastmath() != arith::FastMathFlags::none || compare.getLhs() != count ||
-        bound.getFalseDestOperands().front() != compare.getResult()) return false;
+        compare.getFastmath() != arith::FastMathFlags::none || compare.getLhs() != count) return false;
+    Value whenOutOfRange = bound.getFalseDestOperands().front();
+    IntegerAttr flag;
+    if (whenOutOfRange != compare.getResult() &&
+        !(matchPattern(whenOutOfRange, m_Constant(&flag)) && flag.getValue().isZero())) return false;
     auto match = dyn_cast<cf::CondBranchOp>(join->getTerminator());
     if (!match || &join->front() != match.getOperation() || match.getCondition() != join->getArgument(0) ||
         !match.getTrueDestOperands().empty() || !match.getFalseDestOperands().empty()) return false;
@@ -306,7 +310,7 @@ bool tryPrefixLoop(CFGLoop &loop, DominanceInfo &dominance, const PrefixImports 
     if (!entryBlock) return false;
     if (llvm::any_of(*entryBlock, [&](Operation &op) {
         auto call = dyn_cast<func::CallOp>(op);
-        return calls(call, imports.prefix) || calls(call, imports.framePrefix);
+        return calls(call, imports.prefix) || calls(call, imports.framePrefix) || calls(call, imports.typedPrefix);
     })) return false;
     auto entry = dyn_cast<BranchOpInterface>(entryBlock->getTerminator());
     if (!entry) return false;
@@ -331,8 +335,8 @@ bool tryPrefixLoop(CFGLoop &loop, DominanceInfo &dominance, const PrefixImports 
     llvm::SmallVector<func::CallOp, 2> loads, frameReads;
     for (Operation &op : *reads) {
         if (auto call = dyn_cast<func::CallOp>(op)) {
-            if (calls(call, imports.read) && loads.size() < 2) loads.push_back(call);
-            else if (calls(call, imports.frameRead) && frameReads.size() < 2) frameReads.push_back(call);
+            if (calls(call, read) && loads.size() < 2) loads.push_back(call);
+            else if (!typed && calls(call, imports.frameRead) && frameReads.size() < 2) frameReads.push_back(call);
             else return false;
         } else if (!isa<cf::BranchOp, arith::ConstantOp, arith::SelectOp, arith::AddFOp, arith::SubFOp,
                         arith::CmpFOp, arith::AndIOp, arith::OrIOp, arith::XOrIOp,
@@ -340,11 +344,16 @@ bool tryPrefixLoop(CFGLoop &loop, DominanceInfo &dominance, const PrefixImports 
     }
     if (loads.size() != 2 || !readEquality(test.getDestOperands().front(), loads[0].getResult(0), loads[1].getResult(0)))
         return false;
-    auto first = loads[0].getOperand(1).getDefiningOp<tsnet::NumberPackOp>();
-    auto second = loads[1].getOperand(1).getDefiningOp<tsnet::NumberPackOp>();
-    if (!first || !second || !trueValue(first->getOperand(1)) || !trueValue(second->getOperand(1))) return false;
-    auto index = first->getOperand(0).getDefiningOp<arith::AddFOp>();
-    auto prior = second->getOperand(0).getDefiningOp<arith::SubFOp>();
+    auto indexOperand = [typed](func::CallOp load) -> Value {
+        Value key = load.getOperand(1);
+        if (typed) return key;
+        auto pack = key.getDefiningOp<tsnet::NumberPackOp>();
+        return pack && trueValue(pack->getOperand(1)) ? pack->getOperand(0) : Value{};
+    };
+    Value first = indexOperand(loads[0]), second = indexOperand(loads[1]);
+    if (!first || !second) return false;
+    auto index = first.getDefiningOp<arith::AddFOp>();
+    auto prior = second.getDefiningOp<arith::SubFOp>();
     if (!index || !prior || index.getFastmath() != arith::FastMathFlags::none ||
         prior.getFastmath() != arith::FastMathFlags::none || prior.getLhs() != index.getResult()) return false;
     Value base = index.getRhs() == count ? index.getLhs() : index.getLhs() == count ? index.getRhs() : Value{};
@@ -352,7 +361,7 @@ bool tryPrefixLoop(CFGLoop &loop, DominanceInfo &dominance, const PrefixImports 
 
     llvm::SmallVector<Value> inputs;
     if (!receiverOperands(loads[0].getOperand(0), loads[1].getOperand(0), frameReads, invariant, inputs)) return false;
-    auto probe = frameReads.empty() ? imports.prefix : imports.framePrefix;
+    auto probe = typed ? imports.typedPrefix : frameReads.empty() ? imports.prefix : imports.framePrefix;
     if (!probe) return false;
 
     for (auto &use : count.getUses())
@@ -381,7 +390,11 @@ bool tryPrefixLoop(CFGLoop &loop, DominanceInfo &dominance, const PrefixImports 
     Value length = builder.create<func::CallOp>(loc, probe, inputs).getResult(0);
     Value zero = builder.create<arith::ConstantIntOp>(loc, 0, 32);
     Value matched = builder.create<arith::CmpIOp>(loc, arith::CmpIPredicate::sge, length, zero);
-    Value result = builder.create<arith::SIToFPOp>(loc, count.getType(), length);
+    // The signed check keeps the failure sentinel off the success edge.
+    // An unsigned conversion exposes the nonnegative count to later proofs.
+    Value result = typed
+        ? builder.create<arith::UIToFPOp>(loc, count.getType(), length).getResult()
+        : builder.create<arith::SIToFPOp>(loc, count.getType(), length).getResult();
     Value merged = exit->addArgument(count.getType(), count.getLoc());
     count.replaceUsesWithIf(merged, [&](OpOperand &use) { return !loop.contains(use.getOwner()->getBlock()); });
     match.getFalseDestOperandsMutable().append(count);
@@ -403,6 +416,7 @@ struct BytePrefixes final : PassWrapper<BytePrefixes, OperationPass<ModuleOp>> {
         auto module = getOperation();
         auto *context = &getContext();
         auto value = tsnet::ValueType::get(context);
+        auto byteArray = tsnet::Uint8ArrayType::get(context);
         auto number = tsnet::NumberType::get(context);
         auto i32 = IntegerType::get(context, 32);
         auto f64 = Float64Type::get(context);
@@ -410,12 +424,16 @@ struct BytePrefixes final : PassWrapper<BytePrefixes, OperationPass<ModuleOp>> {
             external(module, "__tsnet_index_get_number", {value, number}, {number}),
             external(module, "__tsnet_frame_read_slot", {value, i32, i32}, {value}),
             external(module, "__tsnet_byte_prefix", {value, f64, f64, f64}, {i32}),
-            external(module, "__tsnet_frame_byte_prefix", {value, i32, i32, f64, f64, f64}, {i32})
+            external(module, "__tsnet_frame_byte_prefix", {value, i32, i32, f64, f64, f64}, {i32}),
+            external(module, "__tsnet_uint8_read", {byteArray, f64}, {number}),
+            external(module, "__tsnet_typed_byte_prefix", {byteArray, f64, f64, f64}, {i32})
         };
-        if (!imports.read || !imports.prefix) return;
-        versionByteLoops(module, imports.read, [&](CFGLoop &loop, DominanceInfo &dominance) {
-            return tryPrefixLoop(loop, dominance, imports);
-        });
+        for (auto read : {imports.read, imports.typedRead}) {
+            if (!read || !(read == imports.typedRead ? imports.typedPrefix : imports.prefix)) continue;
+            versionByteLoops(module, read, [&](CFGLoop &loop, DominanceInfo &dominance) {
+                return tryPrefixLoop(loop, dominance, imports, read);
+            });
+        }
     }
 };
 } // namespace

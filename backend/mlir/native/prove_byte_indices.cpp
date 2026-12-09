@@ -103,6 +103,8 @@ bool nonnegativeIntegral(Value start) {
             if (std::isnan(number) || (number >= 0 && number == std::trunc(number))) continue;
             return false;
         }
+        if (auto convert = value.getDefiningOp<arith::UIToFPOp>();
+            convert && convert.getIn().getType().isSignlessInteger(32)) continue;
         if (auto argument = dyn_cast<BlockArgument>(value)) {
             // A cycle preserves the invariant only when every incoming
             // definition is part of this proof. Entry parameters are unknown.

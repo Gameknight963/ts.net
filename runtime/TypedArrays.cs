@@ -233,9 +233,24 @@ public static partial class Js
 
     public static int MlirBytePrefix(object receiver, double first, double distance, double limit)
     {
-        int left = unchecked((int)first), gap = unchecked((int)distance), count = unchecked((int)limit);
-        if (left < 0 || count <= 0 || first != left || distance != gap || limit != count) return -1;
-        byte[] bytes = MlirProbeByteReadBuffer(receiver);
+        if (!TryBytePrefixIndices(first, distance, limit, out int left, out int gap, out int count)) return -1;
+        return BytePrefix(MlirProbeByteReadBuffer(receiver), left, gap, count);
+    }
+
+    public static int MlirTypedBytePrefix(byte[] bytes, double first, double distance, double limit) =>
+        TryBytePrefixIndices(first, distance, limit, out int left, out int gap, out int count)
+            ? BytePrefix(bytes, left, gap, count) : -1;
+
+    static bool TryBytePrefixIndices(double first, double distance, double limit, out int left, out int gap, out int count)
+    {
+        left = unchecked((int)first);
+        gap = unchecked((int)distance);
+        count = unchecked((int)limit);
+        return left >= 0 && count > 0 && first == left && distance == gap && limit == count;
+    }
+
+    static int BytePrefix(byte[] bytes, int left, int gap, int count)
+    {
         long right = (long)left - gap;
         if (bytes == null || right < 0 || right > bytes.Length - count || left > bytes.Length - count) return -1;
         return bytes.AsSpan(left, count).CommonPrefixLength(bytes.AsSpan((int)right, count));
