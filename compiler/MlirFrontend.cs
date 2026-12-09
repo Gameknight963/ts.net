@@ -1576,7 +1576,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return LogicalAssignment(op, old, () => StorePropertyResult(reference, Expression(node.right), target, node), node);
                 if (!op.EndsWith('=')) throw Error(node, "Unsupported property assignment " + op);
                 string arithmetic = op[..^1];
-                value = Arithmetic(arithmetic, old, ArithmeticOperand(node.right, IsNumericOperator(arithmetic)), node);
+                value = Arithmetic(arithmetic, old, ArithmeticOperand(node.right, IsNumericOperator(arithmetic), arithmetic == "+"), node);
             }
             return StorePropertyResult(reference, value, target, node);
         }
@@ -2595,11 +2595,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         static bool IsNumericOperator(string op) =>
             op is "-" or "*" or "/" or "%" or "**" or "&" or "|" or "^" or "<<" or ">>" or ">>>";
 
-        Value ArithmeticOperand(int id, bool coercePrimitive)
+        Value ArithmeticOperand(int id, bool coercePrimitive, bool addition = false)
         {
             // Numeric operators can coerce a boolean even when TypeScript needed
-            // an assertion to allow the expression. Addition can concatenate.
-            if (!coercePrimitive) return Expression(id);
+            // an assertion to allow the expression. Keep the boolean for addition
+            // until we know whether it will be added or concatenated.
+            if (!coercePrimitive && !addition) return Expression(id);
             var assertion = N(id);
             bool assertedNumber = assertion.kind == NodeKind.Assert && owner.Op(assertion) == "as" &&
                 get_type(assertion.type, C).kind == TypeKind.Number;
@@ -2611,10 +2612,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 input = operand.left;
                 operand = N(input);
             }
-            if (ImmediateDate(operand)) return owner.NoDynamic ? DateTimestamp(operand) : Expression(input);
+            if (coercePrimitive && ImmediateDate(operand)) return owner.NoDynamic ? DateTimestamp(operand) : Expression(input);
             if (!assertedNumber || get_type(operand.type, C).kind != TypeKind.Boolean) return Expression(id);
             var value = Expression(input);
-            return value.Type == "i1" ? BooleanNumber(value) : Assertion(assertion, value);
+            if (value.Type != "i1") return Assertion(assertion, value);
+            return addition ? value : BooleanNumber(value);
         }
 
         Value Arithmetic(string op, Value left, Value right, Node node)
@@ -2636,6 +2638,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     isString = Instruction($"arith.ori {isString.Name}, {other.Name} : i1", "i1");
                 }
                 return new("", "!tsnet.value", Addition: new(left, right, isString, node));
+            }
+            if (op == "+")
+            {
+                if (left.Type == "i1") left = BooleanNumber(left);
+                if (right.Type == "i1") right = BooleanNumber(right);
             }
             left = NumericValue(left, node); right = NumericValue(right, node);
             if (op is "%" or "**")
@@ -2713,8 +2720,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 Value value;
                 if (op is ("&" or "|" or "^" or "<<" or ">>" or ">>>") && TryReadBitwiseArrayOperand(node, out var bits))
                     value = bits;
-                else if (node.kind is NodeKind.Assert or NodeKind.Construct && IsNumericOperator(op))
-                    value = ArithmeticOperand(current, coercePrimitive: true);
+                else if (node.kind is NodeKind.Assert or NodeKind.Construct && (IsNumericOperator(op) || op == "+"))
+                    value = ArithmeticOperand(current, IsNumericOperator(op), op == "+");
                 else value = ExpressionCore(current);
                 while (true)
                 {
@@ -3103,7 +3110,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         "++" or "+=" => "+", "--" or "-=" => "-", "*=" => "*", "/=" => "/", "%=" => "%", "**=" => "**",
                         "&=" => "&", "|=" => "|", "^=" => "^", "<<=" => "<<", ">>=" => ">>", ">>>=" => ">>>", _ => throw Error(n, "Unsupported assignment " + op)
                     };
-                    var rhs = n.kind == NodeKind.Update ? Constant(1) : ArithmeticOperand(n.right, IsNumericOperator(arithmetic));
+                    var rhs = n.kind == NodeKind.Update ? Constant(1) :
+                        ArithmeticOperand(n.right, IsNumericOperator(arithmetic), arithmetic == "+");
                     var next = Arithmetic(arithmetic, previous, rhs, n); var storedNext = Store(target.symbol, next);
                     if (next.Addition != null && storedNext.Type == "!tsnet.string") next = storedNext;
                     return n.kind == NodeKind.Update && !n.constant ? previous : next;

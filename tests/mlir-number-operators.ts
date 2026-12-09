@@ -84,6 +84,30 @@ function countTerminators(): number {
 }
 console.log(countTerminators(), 9 - (true as unknown as number), -(false as unknown as number));
 
+function countFlags(first: boolean, second: boolean, third: boolean): number {
+    return (first as unknown as number) + (second as unknown as number) + (third as unknown as number);
+}
+
+function addFlag(value: number, flag: boolean): number {
+    value += flag as unknown as number;
+    return value;
+}
+
+function showFlag(flag: boolean, prefix: boolean): string {
+    if (prefix) return "flag=" + (flag as unknown as number);
+    return (flag as unknown as number) + "=flag";
+}
+
+function addOptionalFlag(flag?: boolean): number {
+    return (flag as unknown as number) + 1;
+}
+
+for (let mask = 0; mask < 8; mask++) {
+    console.log(countFlags(!!(mask & 1), !!(mask & 2), !!(mask & 4)));
+}
+console.log(addFlag(8, true), addFlag(8, false), addOptionalFlag(), addOptionalFlag(true));
+console.log(showFlag(true, true), showFlag(false, false));
+
 console.log(+new Date(1.9), +new Date(-1.9), 1 / +new Date(-0.9));
 console.log(+new Date(8640000000000000), +new Date(8640000000000001), +new Date(Infinity));
 console.log(+new Date("1970-01-01T00:00:01.234Z"), +new Date("not a date"));
