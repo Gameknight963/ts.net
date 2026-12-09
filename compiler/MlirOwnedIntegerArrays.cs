@@ -188,11 +188,21 @@ internal sealed partial class MlirCapturePlan
         ArrayAllocation? PlanAllocation(Node construct, string storage)
         {
             if (NumericLength(construct)) return new(storage);
+            if (storage is Uint16ArrayStorage or Int32ArrayStorage && NumericArrayLiteral(construct.children))
+                return new(storage);
             if (storage != Uint8ArrayStorage || construct.children == 0 ||
                 N(construct.children) is { next: not 0 } or { kind: NodeKind.Spread }) return null;
             if (TryEncodeByteLiteral(construct, c, out string bytes)) return new(storage, Bytes: bytes);
             if (ByteWindowArgument(construct.children, c) is {} copy) return new(storage, Window: copy);
             return new(storage, ArraySource: construct.children);
+        }
+
+        bool NumericArrayLiteral(int id)
+        {
+            if (N(id) is not { kind: NodeKind.Array, next: 0 } literal) return false;
+            for (int item = literal.children; item != 0; item = N(item).next)
+                if (!scalar_class_literal(item, TypeKind.Number, c)) return false;
+            return true;
         }
 
         void AddAllocation(int id, ArrayAllocation allocation)
@@ -364,6 +374,17 @@ internal sealed partial class MlirFrontend
         Value ConstructOwnedIntegerArray(Node node, string storage)
         {
             var argument = node.children == 0 ? default : N(node.children);
+            string family = IntegerArrayFamily(storage);
+            if (argument.kind == NodeKind.Array)
+            {
+                int count = 0;
+                for (int item = argument.children; item != 0; item = N(item).next) count++;
+                var array = Call($"__tsnet_new_{family}_array", storage, Constant(count));
+                int index = 0;
+                for (int item = argument.children; item != 0; item = N(item).next)
+                    Effect($"__tsnet_write_{family}_array", array, Constant(index++), Expression(item));
+                return array;
+            }
             Value length;
             if (argument.kind == NodeKind.Undefined)
             {
@@ -371,7 +392,7 @@ internal sealed partial class MlirFrontend
                 length = Constant(0);
             }
             else length = node.children == 0 ? Constant(0) : NumericValue(Convert(Expression(node.children), "f64", node), node);
-            return Call($"__tsnet_new_{IntegerArrayFamily(storage)}_array", storage, length);
+            return Call($"__tsnet_new_{family}_array", storage, length);
         }
     }
 }
