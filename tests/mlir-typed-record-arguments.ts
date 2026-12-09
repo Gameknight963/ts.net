@@ -392,6 +392,16 @@ console.log(testTableTruth({}, false));
 console.log(testTableTruth({ table: null }, true));
 console.log(testTableTruth({ table: new Uint16Array(0) }, false));
 
+function checkWindowCondition(state: WindowState, length: number): number {
+    const table = state.table || new Uint16Array(0);
+    if (!length || state.limit && !state.table) return 1;
+    return table.length;
+}
+console.log(checkWindowCondition({ finished: 0 }, 0));
+console.log(checkWindowCondition({ finished: 0, limit: 1 }, 4));
+console.log(checkWindowCondition({ finished: 0, limit: 1, table: new Uint16Array(3) }, 4));
+console.log(checkWindowCondition({ finished: 0 }, 4));
+
 interface LevelOptions { level?: number }
 let levelDefaults = 0;
 function nextLevelDefault(): number { ++levelDefaults; return 4; }
