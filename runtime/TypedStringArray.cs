@@ -19,6 +19,10 @@ public sealed class TypedStringArray
     public static TypedStringArray Create(double? length) =>
         new(length is double size ? JsArray.CheckedLength(size) : 1);
 
+    public static TypedStringArray Missing() => null;
+
+    public static bool IsMissing(TypedStringArray array) => array == null;
+
     public static TypedStringArray Split(string text, string separator, double? limit)
     {
         uint count = limit.HasValue ? unchecked((uint)Js.ToInt32(limit.Value)) : uint.MaxValue;

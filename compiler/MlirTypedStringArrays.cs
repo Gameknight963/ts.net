@@ -11,6 +11,8 @@ internal sealed partial class MlirFrontend
         if (!NoDynamic) return;
         module.AppendLine("""
           func.func private @__tsnet_new_string_array(!tsnet.number) -> !tsnet.string_array
+          func.func private @__tsnet_missing_string_array() -> !tsnet.string_array
+          func.func private @__tsnet_string_array_is_missing(!tsnet.string_array) -> i1
           func.func private @__tsnet_split_text(!tsnet.string, !tsnet.optional_string, !tsnet.number) -> !tsnet.string_array
           func.func private @__tsnet_split_regexp(!tsnet.string, !tsnet.regexp, !tsnet.number) -> !tsnet.string_array
           func.func private @__tsnet_split_union(!tsnet.string, !tsnet.string_or_regexp, !tsnet.number) -> !tsnet.string_array
@@ -36,7 +38,8 @@ internal sealed partial class MlirFrontend
     {
         foreach (var (symbol, method) in new (string, string)[]
         {
-            ("new_string_array", "Create"), ("split_text", "Split"), ("slice_string_array", "Slice"),
+            ("new_string_array", "Create"), ("missing_string_array", "Missing"), ("string_array_is_missing", "IsMissing"),
+            ("split_text", "Split"), ("slice_string_array", "Slice"),
             ("at_string_array", "At"), ("shift_string_array", "Shift"), ("splice_string_array_tail", "SpliceTail"),
             ("string_array_length", "Length"), ("read_string_array", "Read"),
             ("write_string_array", "Write"), ("push_string_array", "Push"), ("pop_string_array", "Pop"),

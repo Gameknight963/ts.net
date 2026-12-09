@@ -13,6 +13,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> NumericArrayLiterals = [];
     internal readonly HashSet<int> StringArrayConstructions = [];
     internal readonly HashSet<int> StringArrayLiterals = [];
+    internal readonly HashSet<int> OptionalStringArrayLocals = [];
     readonly HashSet<int> stringArrayCalls = [];
     readonly HashSet<int> stringArrayConditionals = [];
 
@@ -118,20 +119,29 @@ internal sealed partial class MlirCapturePlan
     {
         var aliases = new Dictionary<int, List<(int Symbol, string RequiredStorage)>>();
         var pendingInitializers = new List<(int Symbol, int Expression)>();
+        var uninitializedLocals = new List<(int Symbol, int Declaration)>();
         var typed = new Queue<int>();
         void Record(int symbol, string storage)
         {
             if (TypedArrayBindings.TryAdd(symbol, storage)) typed.Enqueue(symbol);
         }
-        foreach (var group in Declarations.Values.GroupBy(binding => binding.Storage.symbol))
+        foreach (var group in Declarations.GroupBy(entry => entry.Value.Storage.symbol))
         {
             if (group.Count() != 1) continue;
-            var binding = group.Single();
+            var (declarationId, binding) = group.Single();
             var declaration = binding.Source;
             if (binding.IsVar || binding.IsParameter || declaration.kind != NodeKind.Variable ||
-                !declaration.constant || declaration.left == 0 || declaration.fourth != 0 ||
+                declaration.left == 0 || declaration.fourth != 0 ||
                 binding.Scope != 0 && Captured.Contains(declaration.symbol))
                 continue;
+            if (!declaration.constant)
+            {
+                if (binding.Scope > 0 && declaration is { right: 0, third: 0, children: 0 } &&
+                    get_node(declaration.left, compiler) is { kind: NodeKind.Undefined, constant: true } &&
+                    IsExplicitUndefined(declaration.left, compiler))
+                    uninitializedLocals.Add((declaration.symbol, declarationId));
+                continue;
+            }
 
             int expression = declaration.left;
             var initializer = get_node(expression, compiler);
@@ -222,13 +232,17 @@ internal sealed partial class MlirCapturePlan
         bool canReturnStrings = RootFunctions.Values.Any(function => HasStringArrayElements(function, compiler)) ||
             ModuleArrows.Values.Any(arrow => HasStringArrayElements(arrow.Function, compiler)) ||
             ImmediateArrows.Values.Any(arrow => HasStringArrayElements(arrow.Function, compiler));
-        if (!canReturnStrings && pendingInitializers.Count == 0) return;
+        if (!canReturnStrings && pendingInitializers.Count == 0 && uninitializedLocals.Count == 0) return;
 
         Node N(int id) => get_node(id, compiler);
         var ids = Enumerable.Range(1, compiler.node_store.count());
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", compiler))) return;
         var incoming = MlirPlainClasses.RecordIncomingEdges(compiler);
+        var optionalLocals = new List<(int Symbol, int[] Writes)>();
+        foreach (var (symbol, declaration) in uninitializedLocals)
+            if (OptionalLocalWrites(symbol, declaration) is { Length: > 0 } writes)
+                optionalLocals.Add((symbol, writes));
         var pending = new List<(MlirPlainClasses.RootCallSites Sites, int[] Exits)>();
         if (canReturnStrings)
         {
@@ -268,7 +282,46 @@ internal sealed partial class MlirCapturePlan
                 pending.RemoveAt(i);
                 changed = true;
             }
-        } while (changed && (pending.Count != 0 || pendingInitializers.Count != 0));
+            for (int i = optionalLocals.Count - 1; i >= 0; i--)
+            {
+                var (symbol, writes) = optionalLocals[i];
+                if (TypedArrayBindings.ContainsKey(symbol) || !SelectStringArrayValues(writes)) continue;
+                TypedArrayBindings.Add(symbol, StringArrayStorage);
+                OptionalStringArrayLocals.Add(symbol);
+                NullableStringRowBindings.Add(symbol);
+                optionalLocals.RemoveAt(i);
+                changed = true;
+            }
+        } while (changed);
+
+        int[] OptionalLocalWrites(int symbol, int declaration)
+        {
+            var writes = new List<int>();
+            foreach (int read in names[symbol])
+            {
+                if (!BindingPrecedes(declaration, read, incoming, compiler)) return null;
+                int parent = Parents.at(read);
+                var node = N(parent);
+                if (node.kind == NodeKind.ForOf && node.right == read &&
+                    SupportsTypedArrayIteration(parent, node, TypeKind.String, compiler)) continue;
+                if (node.left != read || node.third != 0 || node.fourth != 0 || node.children != 0) return null;
+                if (node.kind == NodeKind.Assign && node.right != 0 && IsExpressionStatement(parent) &&
+                    (PlainAssignment(node, compiler) || is_text(get_token(node.token, compiler).text, "??=", compiler)))
+                {
+                    writes.Add(node.right);
+                    continue;
+                }
+                if (!MlirPlainClasses.ReadOnlyUse(parent, compiler, Parents)) return null;
+                if (node.kind == NodeKind.Property && node.right == 0 && is_text(node.name, "length", compiler)) continue;
+                if (node.kind == NodeKind.Index && node.right != 0 && N(node.right).type != 0 &&
+                    get_type(N(node.right).type, compiler).kind == TypeKind.Number) continue;
+                return null;
+            }
+            return writes.ToArray();
+        }
+
+        bool IsExpressionStatement(int id) =>
+            N(Parents.at(id)) is { kind: NodeKind.Expression } statement && statement.left == id;
 
         bool SelectStringArrayValues(IEnumerable<int> roots)
         {

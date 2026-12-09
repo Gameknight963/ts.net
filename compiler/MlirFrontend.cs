@@ -1579,8 +1579,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value LogicalAssignment(string op, Value previous, Func<Value> assign, Node node)
         {
             if (previous.Addition != null) previous = Convert(previous, "!tsnet.value", node);
-            var condition = op == "??=" ? (Paired(previous.Type) ? Not(Defined(previous))
-                : Call("__tsnet_nullish", "i1", Convert(previous, "!tsnet.value", node))) : Truthy(previous, node);
+            var condition = op != "??=" ? Truthy(previous, node) : previous.Type switch
+            {
+                StringArrayStorage => Call("__tsnet_string_array_is_missing", "i1", previous),
+                _ when Paired(previous.Type) => Not(Defined(previous)),
+                _ => Call("__tsnet_nullish", "i1", Convert(previous, "!tsnet.value", node))
+            };
             if (op == "||=") condition = Not(condition);
             return Merge(condition, assign, () => previous, node);
         }
@@ -3449,7 +3453,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var initializer = N(n.left);
                     var type = get_type(n.type, C);
                     Value value;
-                    if (owner.captures.NumberResolverBindings.Contains(n.symbol)) value = DeclarePromiseResolver();
+                    if (owner.captures.OptionalStringArrayLocals.Contains(n.symbol))
+                        value = Call("__tsnet_missing_string_array", StringArrayStorage);
+                    else if (owner.captures.NumberResolverBindings.Contains(n.symbol)) value = DeclarePromiseResolver();
                     else if (initializer.kind == NodeKind.Array && !owner.captures.NumericArrayLiterals.Contains(n.left) &&
                         type.kind == TypeKind.Array && type.element != 0 && get_type(type.element, C).kind == TypeKind.Number) {
                         using var initializerSource = AtSource(initializer);

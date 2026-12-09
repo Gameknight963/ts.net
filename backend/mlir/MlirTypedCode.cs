@@ -215,6 +215,8 @@ internal static partial class MlirAssemblyEmitter
             return binding.Method switch
             {
                 "Create" => Signature(Kind.StringArray, Kind.Number),
+                "Missing" => Signature(Kind.StringArray),
+                "IsMissing" => Signature(Kind.Boolean, Kind.StringArray),
                 "Split" => Signature(Kind.StringArray, Kind.String, Kind.OptionalString, Kind.Number),
                 "Slice" => Signature(Kind.StringArray, Kind.StringArray, Kind.Number, Kind.Number),
                 "At" => Signature(Kind.OptionalString, Kind.StringArray, Kind.Number),

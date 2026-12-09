@@ -185,3 +185,43 @@ function chosenSlice(flag: boolean): string[] {
     return (flag ? lines("a\nb") : []).slice(1);
 }
 console.log(chosenSlice(true).join("|"), chosenSlice(false).length);
+
+function fallbackHeaders(text: string): string[] {
+    console.log("fallback", text);
+    if (text === "fail") throw new Error(text);
+    return text.split("|");
+}
+
+function headerLengths(usePrimary: boolean): number {
+    let total = 0;
+    for (let iteration = 0; iteration < 2; iteration++) {
+        let headers: string[] | undefined;
+        if (usePrimary && iteration === 0) headers = [];
+        try {
+            headers ??= fallbackHeaders("fail");
+        } catch {
+            console.log("retry");
+        }
+        headers ??= fallbackHeaders("one|two");
+        total += headers.length;
+        console.log(headers.length, headers[0] === undefined);
+        for (const name of headers) console.log(name);
+    }
+    return total;
+}
+
+function readHeadersEarly(ready: boolean): number {
+    let headers: string[] | undefined;
+    if (ready) headers = fallbackHeaders("present");
+    try {
+        // @ts-expect-error Exercise the missing receiver, including key evaluation.
+        console.log(headers[reportIndex(0)]);
+    } catch {
+        console.log("missing headers");
+    }
+    headers ??= fallbackHeaders("late");
+    return headers.length;
+}
+
+console.log(headerLengths(true), headerLengths(false));
+console.log(readHeadersEarly(false), readHeadersEarly(true));
