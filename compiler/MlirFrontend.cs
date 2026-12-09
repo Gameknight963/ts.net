@@ -3120,6 +3120,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.RecordSortComparators.TryGetValue(id, out var comparator))
                         return SortRecordList(n, comparator);
                     if (owner.captures.ClosureListCalls.Contains(id)) return CallStoredClosure(N(n.left));
+                    if (owner.captures.ByteArrayToNumbers.Contains(id))
+                    {
+                        var input = Expression(n.children);
+                        if (input.Type == ByteViewStorage)
+                            return Call("__tsnet_number_array_from_byte_view", NumericArrayStorage, input);
+                        return Call("__tsnet_number_array_from_bytes", NumericArrayStorage, Expect(input, RawByteArray, n));
+                    }
                     if (owner.captures.NumericArrayConstructions.Contains(id)) return NumericArrayConstructor(n);
                     if (IsStringArrayConstruction(id, n)) return StringArrayConstructor(n);
                     if (TryTypedArrayMethodCall(n, out var arrayResult)) return arrayResult;

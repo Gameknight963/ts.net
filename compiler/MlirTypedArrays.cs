@@ -11,6 +11,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, int> Uint32Constructions = [];
     internal readonly HashSet<int> NumericArrayConstructions = [];
     internal readonly HashSet<int> NumericArrayLiterals = [];
+    internal readonly HashSet<int> ByteArrayToNumbers = [];
     internal readonly HashSet<int> StringArrayConstructions = [];
     internal readonly HashSet<int> StringArrayLiterals = [];
     internal readonly HashSet<int> OptionalStringArrayLocals = [];
@@ -54,6 +55,15 @@ internal sealed partial class MlirCapturePlan
         var target = get_node(call.left, c);
         return target is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
             is_text(target.name, name, c) ? target.left : 0;
+    }
+
+    static int ArrayFromSource(Node call, Compiler c)
+    {
+        int receiver = MethodReceiver(call, "from", c);
+        if (receiver == 0 || get_node(receiver, c) is not { kind: NodeKind.BuiltinNamespace } array ||
+            !is_text(get_token(array.token, c).text, "Array", c) || call.children == 0 ||
+            get_node(call.children, c) is not { kind: not NodeKind.Spread, next: 0 }) return 0;
+        return call.children;
     }
 
     static int StringArraySliceReceiver(Node call, Compiler c)
@@ -183,6 +193,12 @@ internal sealed partial class MlirCapturePlan
             }
             if (strings && initializer.kind is NodeKind.Call or NodeKind.Conditional)
                 pendingInitializers.Add((declaration.symbol, expression));
+            // The owned-array pass proves the source before the emitter accepts this call.
+            if (numeric && ArrayFromSource(initializer, compiler) != 0)
+            {
+                Record(declaration.symbol, storage);
+                continue;
+            }
             if ((numeric || strings) && initializer.kind == NodeKind.Array)
             {
                 bool spread = false;
@@ -536,6 +552,7 @@ internal sealed partial class MlirFrontend
                 receiver = MlirCapturePlan.NumericArrayMutationReceiver(N(id), C)) id = receiver;
             var node = N(id);
             return owner.captures.NumericArrayConstructions.Contains(id) || owner.captures.NumericArrayLiterals.Contains(id) ||
+                owner.captures.ByteArrayToNumbers.Contains(id) ||
                 node.kind == NodeKind.Name && owner.captures.TypedArrayBindings.GetValueOrDefault(node.symbol) == NumericArrayStorage;
         }
 

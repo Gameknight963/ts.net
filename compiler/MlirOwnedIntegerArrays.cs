@@ -162,6 +162,7 @@ internal sealed partial class MlirCapturePlan
         var recordFields = new Dictionary<int, string>();
         var recordArrayTests = new HashSet<int>();
         var decodeInputs = new HashSet<int>();
+        var byteArrayToNumbers = new HashSet<int>();
         var assertions = new HashSet<int>();
         var presenceComparisons = new Dictionary<int, (int Operand, bool PresentOnTrue)>();
         var uninitialized = new HashSet<int>();
@@ -210,6 +211,11 @@ internal sealed partial class MlirCapturePlan
             if (storage == Uint8ArrayStorage && TextDecoderCalls.TryGetValue(parent, out var decode) && decode.Input == id)
             {
                 decodeInputs.Add(id);
+                continue;
+            }
+            if (storage == Uint8ArrayStorage && incoming[parent] == 1 && ArrayFromSource(use, c) == id)
+            {
+                byteArrayToNumbers.Add(parent);
                 continue;
             }
             int windowCall = use.kind == NodeKind.Property ? Parents.at(parent) : 0;
@@ -329,6 +335,7 @@ internal sealed partial class MlirCapturePlan
         foreach (int id in viewValues)
             if (values.TryGetValue(id, out string storage)) viewValueStorage.Add(id, ViewStorageForArray(storage));
         typedDecodeInputs.UnionWith(decodeInputs);
+        ByteArrayToNumbers.UnionWith(byteArrayToNumbers);
         foreach (var (symbol, storage) in bindings)
             TypedArrayBindings.Add(symbol, viewValues.Contains(declarations[symbol].Single().Key)
                 ? ViewStorageForArray(storage) : storage);
@@ -997,6 +1004,11 @@ internal sealed partial class MlirFrontend
     void DeclareOwnedArrayHelpers()
     {
         DeclareByteViewHelpers();
+        if (captures.ByteArrayToNumbers.Count != 0)
+        {
+            module.AppendLine($"  func.func private @__tsnet_number_array_from_bytes({RawByteArray}) -> {NumericArrayStorage}");
+            module.AppendLine($"  func.func private @__tsnet_number_array_from_byte_view({ByteViewStorage}) -> {NumericArrayStorage}");
+        }
         foreach (string type in captures.OptionalOwnedArrayParameters.Concat(captures.NullableOwnedArrayLocals)
                      .Select(symbol => captures.TypedArrayBindings[symbol])
                      .Concat(captures.OwnedArrayRecordFields.Values).Distinct())
@@ -1039,6 +1051,8 @@ internal sealed partial class MlirFrontend
     static void BindOwnedArrayHelpers(Dictionary<string, MlirExternalBinding> bindings)
     {
         BindByteViewHelpers(bindings);
+        bindings.Add("__tsnet_number_array_from_bytes", new("Tsnet.Runtime", "", "TypedNumberArray", "FromBytes"));
+        bindings.Add("__tsnet_number_array_from_byte_view", new("Tsnet.Runtime", "", "TypedNumberArray", "FromByteView"));
         BindPresence("uint8", "Uint8");
         bindings.Add("__tsnet_copy_byte_window", new("Tsnet.Runtime", "", "Js", "MlirCopyByteWindow"));
         bindings.Add("__tsnet_set_byte_window", new("Tsnet.Runtime", "", "Js", "MlirSetByteWindow"));

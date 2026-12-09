@@ -31,3 +31,11 @@ console.log(original[0], original[1], clone[0], clone[1], clone[2]);
 const empty: Uint8Array = new Bytes(0);
 const emptyClone: Uint8Array = new Bytes(empty);
 console.log(emptyClone.length);
+
+const values: number[] = Array.from(original);
+const alias = values;
+original[0] = 11;
+alias[1] = 500;
+console.log(values.join(","), original[0], original[1], alias.length);
+console.log(Array.from(original.subarray(1, 3)).join("-"));
+console.log(Array.from(empty).length);

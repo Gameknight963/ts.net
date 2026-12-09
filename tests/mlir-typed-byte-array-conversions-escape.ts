@@ -12,3 +12,16 @@ const bytes: Uint8Array = new Bytes({
     }
 });
 console.log(narrowed[0], bytes[0]);
+
+const mapped = Array.from(narrowed, (value: number, index: number): number => value + index + 10);
+console.log(mapped[0]);
+const from = Array.from;
+try {
+    Array.from = (() => [42]) as typeof Array.from;
+    console.log(Array.from(narrowed).join(","));
+} finally {
+    Array.from = from;
+}
+
+narrowed[Symbol.iterator] = () => [97].values();
+console.log(Array.from(narrowed).join(","));

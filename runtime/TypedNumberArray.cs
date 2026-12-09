@@ -19,8 +19,28 @@ public sealed class TypedNumberArray
         elements = new NumberArrayStorage((int)Math.Min(length, int.MaxValue)) { Length = length };
     }
 
+    TypedNumberArray(double[] values) => elements = new NumberArrayStorage(values);
+
     public static TypedNumberArray Create(double? length) =>
         new(length is double size ? JsArray.CheckedLength(size) : 1);
+
+    public static TypedNumberArray FromBytes(byte[] values)
+    {
+        if (!Js.MlirUint8ArrayPresent(values))
+            throw Js.MakeThrown(new JsCaughtError("TypeError", values == null
+                ? "undefined is not iterable (cannot read property Symbol(Symbol.iterator))"
+                : "object null is not iterable (cannot read property Symbol(Symbol.iterator))"));
+        return FromByteSpan(values);
+    }
+
+    public static TypedNumberArray FromByteView(ArraySegment<byte> values) => FromByteSpan(values.AsSpan());
+
+    static TypedNumberArray FromByteSpan(ReadOnlySpan<byte> values)
+    {
+        var copy = new double[values.Length];
+        for (int i = 0; i < copy.Length; i++) copy[i] = values[i];
+        return new(copy);
+    }
 
     public static double Length(TypedNumberArray array) => array.elements.Length;
 
