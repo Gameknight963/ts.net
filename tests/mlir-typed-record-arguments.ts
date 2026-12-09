@@ -25,3 +25,33 @@ function run(): number {
     return forward(alias, 1) + read({ value: observe(6), active: observe(8) > 0, name: "direct" });
 }
 console.log(run());
+
+interface State { total: number; ready: boolean }
+
+function update(state: State, other: State, next: number): number {
+    const assigned: number = (other.total = (state.total = observe(next)));
+    state.ready = !state.ready;
+    return assigned;
+}
+
+function interruptedValue(): number { throw new Error("update interrupted"); }
+
+function updateState(useFirst: boolean): number {
+    const first: State = { total: 4, ready: false };
+    const second: State = { ready: true, total: 8 };
+    const state: State = useFirst ? first : second;
+    const alias: State = state;
+    console.log(update(state, second, 12), alias.total, alias.ready, second.total);
+    try { state.total = interruptedValue(); } catch { console.log(alias.total); }
+    return first.total + second.total;
+}
+console.log(updateState(true), updateState(false));
+
+function copyArrayValue(index: number): number {
+    const data = new Uint16Array(2);
+    const state: State = { total: 13, ready: false };
+    const assigned: number = (state.total = data[index]);
+    console.log(state.total, assigned);
+    return state.total;
+}
+console.log(copyArrayValue(1), copyArrayValue(99));

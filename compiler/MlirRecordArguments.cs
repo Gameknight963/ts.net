@@ -16,6 +16,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly List<RecordBinding> Connected = [];
         internal readonly Dictionary<int, Field[]> Literals = list?.Records ?? [];
         internal readonly List<int> Reads = [];
+        internal readonly List<int> Assignments = [];
         internal readonly List<int> Patterns = [];
         internal readonly HashSet<int> Missing = [];
         internal readonly HashSet<int> Comparisons = [];
@@ -235,12 +236,22 @@ internal sealed partial class MlirPlainClasses
                 binding.Unsupported = true;
                 return;
             }
-            if (access.kind == NodeKind.Property && access.left == reference &&
-                access.right == 0 && access.third == 0 && access.fourth == 0 &&
-                ReadOnlyUse(id, c, captures.Parents))
+            if (access is { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } &&
+                access.left == reference)
             {
-                binding.Reads.Add(id);
-                return;
+                int parent = captures.Parents.at(id);
+                if (parent != 0 && incoming[parent] == 1 &&
+                    N(parent) is { kind: NodeKind.Assign, right: not 0, third: 0, fourth: 0, children: 0 } write &&
+                    write.left == id && is_text(get_token(write.token, c).text, "=", c))
+                {
+                    binding.Assignments.Add(parent);
+                    return;
+                }
+                if (ReadOnlyUse(id, c, captures.Parents))
+                {
+                    binding.Reads.Add(id);
+                    return;
+                }
             }
             if (functionReturns != null && CanDestructureRecord(id, reference, access, c, captures))
             {
@@ -262,6 +273,20 @@ internal sealed partial class MlirPlainClasses
                 }
             }
             binding.Unsupported = true;
+        }
+
+        bool ScalarAssignmentFits(Node write, Dictionary<int, Field> fields)
+        {
+            if (!fields.TryGetValue(N(write.left).name, out var field)) return false;
+            var value = N(write.right);
+            if (value.type == 0 || value.kind == NodeKind.Assert) return false;
+            var kind = get_type(value.type, c).kind;
+            return field.Storage switch
+            {
+                "!tsnet.number" => kind == TypeKind.Number,
+                "!tsnet.optional_boolean" => kind == TypeKind.Boolean,
+                _ => false
+            };
         }
 
         var visited = new HashSet<RecordBinding>();
@@ -286,6 +311,10 @@ internal sealed partial class MlirPlainClasses
                 continue;
             if (component.SelectMany(binding => binding.Reads).Any(id => !fields.ContainsKey(N(id).name) || Reads.ContainsKey(id)))
                 continue;
+            var assignments = component.SelectMany(binding => binding.Assignments).ToArray();
+            if (assignments.Length != 0 &&
+                (component.Any(binding => binding.List != null || binding.Missing.Count != 0) ||
+                 assignments.Any(id => Writes.ContainsKey(id) || !ScalarAssignmentFits(N(id), fields)))) continue;
             if (component.Any(binding => binding.Patterns.Count != 0))
             {
                 if (component.Any(binding => binding.List != null || binding.Missing.Count != 0)) continue;
@@ -339,6 +368,8 @@ internal sealed partial class MlirPlainClasses
             }
             else LocalInstances.Add(binding.Lexical.Storage.symbol, layout);
             foreach (int read in binding.Reads) Reads.Add(read, layout.First(field => field.Name == N(read).name));
+            foreach (int id in binding.Assignments)
+                Writes.Add(id, layout.First(field => field.Name == N(N(id).left).name));
             foreach (var (literal, sourceOrder) in binding.Literals) RecordLiterals.Add(literal, sourceOrder);
             foreach (int missing in binding.Missing) MissingRecords.TryAdd(missing, layout);
             RecordComparisons.UnionWith(binding.Comparisons);
