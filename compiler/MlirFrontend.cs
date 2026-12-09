@@ -137,6 +137,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.TypedMicrotaskCalls.Count != 0)
             module.AppendLine($"  func.func private @__tsnet_typed_microtask_enqueue({MicrotaskActionType})");
         module.AppendLine("  func.func private @__tsnet_log(%value: f64)");
+        module.AppendLine("  func.func private @__tsnet_clock_now() -> f64");
         module.AppendLine("  func.func private @__tsnet_log_boolean(%value: i1)");
         module.AppendLine("  func.func private @__tsnet_log_string(%value: !tsnet.string)");
         module.AppendLine("  func.func private @__tsnet_log_optional_number(%value: !tsnet.number)");
@@ -577,6 +578,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_typed_promise_then_discarded"] = new("Tsnet.Runtime", "", "TypedPromiseRuntime", "ThenNumberDiscarded"),
             ["__tsnet_typed_microtask_enqueue"] = new("Tsnet.Runtime", "", "TypedPromiseRuntime", "EnqueueMicrotask"),
             ["__tsnet_log"] = new("Tsnet.Runtime", "", "Js", "MlirWriteNumber"),
+            ["__tsnet_clock_now"] = new("Tsnet.Runtime", "", "Js", "Now"),
             ["__tsnet_log_boolean"] = new("Tsnet.Runtime", "", "Js", "MlirWriteBoolean"),
             ["__tsnet_log_string"] = new("Tsnet.Runtime", "", "Js", "MlirWriteString"),
             ["__tsnet_log_optional_number"] = new("Tsnet.Runtime", "", "Js", "MlirWriteOptionalNumber"),
@@ -3224,6 +3226,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return value.Type == "f64" ? StringValue(value, n)
                             : Call("__tsnet_template_text", "!tsnet.string", Convert(value, "!tsnet.value", n));
                     }
+                    if (owner.NoDynamic && n.children == 0 && target.kind == NodeKind.Property && N(target.left).type == 0 &&
+                        builtin(n.left, text_performance, text_now, C))
+                        return Call("__tsnet_clock_now", "f64");
                     if (target.kind == NodeKind.Property && owner.Text(target.name) == "log" &&
                         N(target.left).kind == NodeKind.Name && N(target.left).symbol == 0 && owner.Text(N(target.left).name) == "console")
                     {

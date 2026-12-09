@@ -9,6 +9,11 @@ performance.now = () => 123;
 output('clock', performance.now(), performance.now.call(performance));
 performance.now = originalNow;
 output('clock restored', performance.now() >= 0);
+function shadowedClock(): number {
+    const performance = { now(): number { return 42; } };
+    return performance.now();
+}
+output('shadowed clock', shadowedClock());
 const originalHasOwn = Object.hasOwn;
 Object.hasOwn = (_value: unknown, key: PropertyKey) => key === 'override';
 output('hasOwn', Object.hasOwn({a: 1}, 'a'), Object.hasOwn({}, 'override'));

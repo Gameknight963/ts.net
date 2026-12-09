@@ -290,6 +290,7 @@ internal static partial class MlirAssemblyEmitter
         return binding.Method switch
         {
             "ToInt32" => Signature(Kind.Int32, Kind.Double),
+            "Now" => Signature(Kind.Double),
             "MlirReadByteNumber" => Signature(Kind.Number, Kind.ByteReadBuffer, Kind.Double),
             "MlirTypedBytePrefix" => Signature(Kind.Int32, Kind.ByteReadBuffer, Kind.Double, Kind.Double, Kind.Double),
             "MlirReadByteAt" => Signature(Kind.Int32, Kind.ByteReadBuffer, Kind.Int32),

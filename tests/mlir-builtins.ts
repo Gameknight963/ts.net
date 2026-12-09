@@ -67,3 +67,14 @@ Math.min = min;
 let convertedAfterNaN = false;
 Math.min(NaN, {valueOf() { convertedAfterNaN = true; return 0; }} as any, 2);
 console.log(convertedAfterNaN);
+
+const clockName: string = ["per", "formance"].join("");
+const clock = (globalThis as any)[clockName] as Performance;
+const originalNow = Object.getOwnPropertyDescriptor(clock, "now");
+try {
+    clock.now = (): number => 137;
+    console.log("clock through global alias", performance.now());
+} finally {
+    if (originalNow) Object.defineProperty(clock, "now", originalNow);
+    else Reflect.deleteProperty(clock, "now");
+}
