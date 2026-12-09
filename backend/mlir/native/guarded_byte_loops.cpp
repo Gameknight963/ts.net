@@ -13,7 +13,7 @@ namespace {
 using namespace mlir;
 
 struct CopyImports {
-    func::FuncOp read, write, frameRead, copy, frameCopy;
+    func::FuncOp read, write, frameRead, copy, frameCopy, typedRead, typedWrite, typedCopy;
 };
 
 func::FuncOp external(ModuleOp module, StringRef name, TypeRange inputs, TypeRange results) {
@@ -63,8 +63,18 @@ bool oneValue(Value value) {
     return matchPattern(value, m_Constant(&number)) && number.getValueAsDouble() == 1.0;
 }
 
-bool copiesReadResult(Value stored, Value loaded) {
+bool copiesReadResult(Value stored, Value loaded, bool typed) {
     if (stored == loaded) return true;
+    if (typed) {
+        auto select = stored.getDefiningOp<arith::SelectOp>();
+        if (!select) return false;
+        auto payload = select.getTrueValue().getDefiningOp<tsnet::NumberPayloadOp>();
+        auto presence = select.getCondition().getDefiningOp<tsnet::NumberDefinedOp>();
+        FloatAttr zero;
+        return payload && presence && payload->getOperand(0) == loaded && presence->getOperand(0) == loaded &&
+            (nanValue(select.getFalseValue()) ||
+                (matchPattern(select.getFalseValue(), m_Constant(&zero)) && zero.getValueAsDouble() == 0.0));
+    }
     auto pack = stored.getDefiningOp<tsnet::NumberPackOp>();
     if (!pack) return false;
     auto payload = pack->getOperand(0).getDefiningOp<tsnet::NumberPayloadOp>();
@@ -88,7 +98,7 @@ bool receiverOperands(Value first, Value second, ArrayRef<func::CallOp> frameRea
     return true;
 }
 
-bool tryCopyLoop(CFGLoop &loop, DominanceInfo &dominance, const CopyImports &imports) {
+bool tryCopyLoop(CFGLoop &loop, DominanceInfo &dominance, const CopyImports &imports, bool typed) {
     Block *header = loop.getHeader();
     if (loop.getNumBlocks() != 2 || header->getNumArguments() != 2) return false;
     Value index = header->getArgument(0), present = header->getArgument(1);
@@ -118,7 +128,8 @@ bool tryCopyLoop(CFGLoop &loop, DominanceInfo &dominance, const CopyImports &imp
         if (!isa<cf::BranchOp, cf::CondBranchOp>(end)) return false;
         if (auto branch = dyn_cast<cf::CondBranchOp>(end)) {
             auto priorProbe = branch.getCondition().getDefiningOp<func::CallOp>();
-            if (calls(priorProbe, imports.copy) || calls(priorProbe, imports.frameCopy)) return false;
+            if (calls(priorProbe, imports.copy) || calls(priorProbe, imports.frameCopy) ||
+                calls(priorProbe, imports.typedCopy)) return false;
         }
         for (unsigned i = 0; i < end->getNumSuccessors(); i++)
             if (end->getSuccessor(i) == header && !llvm::is_contained(incoming, std::make_pair(end, i)))
@@ -143,27 +154,36 @@ bool tryCopyLoop(CFGLoop &loop, DominanceInfo &dominance, const CopyImports &imp
     llvm::SmallVector<func::CallOp, 2> frameReads;
     for (Operation &op : *body) {
         if (auto call = dyn_cast<func::CallOp>(op)) {
-            if (calls(call, imports.read) && !read) read = call;
-            else if (calls(call, imports.write) && !write) write = call;
-            else if (calls(call, imports.frameRead) && frameReads.size() < 2) frameReads.push_back(call);
+            if (calls(call, typed ? imports.typedRead : imports.read) && !read) read = call;
+            else if (calls(call, typed ? imports.typedWrite : imports.write) && !write) write = call;
+            else if (!typed && calls(call, imports.frameRead) && frameReads.size() < 2) frameReads.push_back(call);
             else return false;
         } else if (!isa<cf::BranchOp, arith::ConstantOp, arith::SelectOp, arith::AddFOp, arith::SubFOp,
                         tsnet::NumberPackOp, tsnet::NumberPayloadOp, tsnet::NumberDefinedOp>(op)) return false;
     }
     if (!read || !write || !read->isBeforeInBlock(write) ||
-        !copiesReadResult(write.getOperand(2), read.getResult(0))) return false;
-    auto destinationIndex = write.getOperand(1).getDefiningOp<tsnet::NumberPackOp>();
-    auto sourceIndex = read.getOperand(1).getDefiningOp<tsnet::NumberPackOp>();
-    if (!destinationIndex || destinationIndex->getOperand(0) != index ||
-        destinationIndex->getOperand(1) != present || !sourceIndex ||
-        !trueValue(sourceIndex->getOperand(1))) return false;
-    auto previous = sourceIndex->getOperand(0).getDefiningOp<arith::SubFOp>();
+        !copiesReadResult(write.getOperand(2), read.getResult(0), typed)) return false;
+    auto currentIndex = [&](Value candidate) {
+        return candidate == selected.getResult() || (typed && candidate == index);
+    };
+    Value sourceKey = read.getOperand(1);
+    if (typed) {
+        if (!currentIndex(write.getOperand(1))) return false;
+    } else {
+        auto destinationIndex = write.getOperand(1).getDefiningOp<tsnet::NumberPackOp>();
+        auto sourceIndex = sourceKey.getDefiningOp<tsnet::NumberPackOp>();
+        if (!destinationIndex || destinationIndex->getOperand(0) != index ||
+            destinationIndex->getOperand(1) != present || !sourceIndex ||
+            !trueValue(sourceIndex->getOperand(1))) return false;
+        sourceKey = sourceIndex->getOperand(0);
+    }
+    auto previous = sourceKey.getDefiningOp<arith::SubFOp>();
     if (!previous || previous.getFastmath() != arith::FastMathFlags::none ||
-        previous.getLhs() != selected.getResult() || !canMove(previous.getRhs())) return false;
+        !currentIndex(previous.getLhs()) || !canMove(previous.getRhs())) return false;
 
     llvm::SmallVector<Value> inputs;
     if (!receiverOperands(read.getOperand(0), write.getOperand(0), frameReads, invariant, inputs)) return false;
-    auto probe = frameReads.empty() ? imports.copy : imports.frameCopy;
+    auto probe = typed ? imports.typedCopy : frameReads.empty() ? imports.copy : imports.frameCopy;
     if (!probe) return false;
 
     auto carried = [&](Value value) { return value == index || value == present || value == selected.getResult(); };
@@ -229,17 +249,25 @@ struct ForwardByteCopies final : PassWrapper<ForwardByteCopies, OperationPass<Mo
         auto i32 = IntegerType::get(context, 32);
         auto i1 = IntegerType::get(context, 1);
         auto f64 = Float64Type::get(context);
+        auto bytes = tsnet::Uint8ArrayType::get(context);
         CopyImports imports{
             external(module, "__tsnet_index_get_number", {value, number}, {number}),
             external(module, "__tsnet_index_set_number_key", {value, number, number}, {}),
             external(module, "__tsnet_frame_read_slot", {value, i32, i32}, {value}),
             external(module, "__tsnet_try_forward_byte_copy", {value, f64, i1, f64, f64}, {i1}),
-            external(module, "__tsnet_try_frame_forward_byte_copy", {value, i32, i32, f64, i1, f64, f64}, {i1})
+            external(module, "__tsnet_try_frame_forward_byte_copy", {value, i32, i32, f64, i1, f64, f64}, {i1}),
+            external(module, "__tsnet_uint8_read", {bytes, f64}, {number}),
+            external(module, "__tsnet_write_uint8_array", {bytes, f64, f64}, {}),
+            external(module, "__tsnet_try_typed_forward_byte_copy", {bytes, f64, i1, f64, f64}, {i1})
         };
-        if (!imports.read || !imports.write || !imports.copy) return;
-        versionByteLoops(module, imports.write, [&](CFGLoop &loop, DominanceInfo &dominance) {
-            return tryCopyLoop(loop, dominance, imports);
-        });
+        if (imports.read && imports.write && imports.copy)
+            versionByteLoops(module, imports.write, [&](CFGLoop &loop, DominanceInfo &dominance) {
+                return tryCopyLoop(loop, dominance, imports, false);
+            });
+        if (imports.typedRead && imports.typedWrite && imports.typedCopy)
+            versionByteLoops(module, imports.typedWrite, [&](CFGLoop &loop, DominanceInfo &dominance) {
+                return tryCopyLoop(loop, dominance, imports, true);
+            });
     }
 };
 

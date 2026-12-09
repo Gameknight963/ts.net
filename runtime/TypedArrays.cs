@@ -208,10 +208,18 @@ public static partial class Js
         double start, bool present, double end, double distance) =>
         receiver is MlirFrame frame && MlirTryForwardByteCopy(frame.ProbeOwnValue(symbol, slot), start, present, end, distance);
 
-    public static bool MlirTryForwardByteCopy(object receiver, double start, bool present, double end, double distance)
+    public static bool MlirTryForwardByteCopy(object receiver, double start, bool present, double end, double distance) =>
+        CanCopyForward(start, present, end, distance) &&
+        TryCopyBytesForward(MlirProbeByteReadBuffer(receiver), start, end, distance);
+
+    public static bool MlirTryTypedForwardByteCopy(byte[] bytes, double start, bool present, double end, double distance) =>
+        CanCopyForward(start, present, end, distance) && TryCopyBytesForward(bytes, start, end, distance);
+
+    static bool CanCopyForward(double start, bool present, double end, double distance) =>
+        present && start >= 0 && start < end && distance > 0 && distance <= start;
+
+    static bool TryCopyBytesForward(byte[] bytes, double start, double end, double distance)
     {
-        if (!present || start < 0 || !(start < end) || !(distance > 0 && distance <= start)) return false;
-        byte[] bytes = MlirProbeByteReadBuffer(receiver);
         if (bytes == null || end > bytes.Length) return false;
         int first = (int)start, last = (int)end, previous = (int)distance;
         if (start != first || end != last || distance != previous) return false;

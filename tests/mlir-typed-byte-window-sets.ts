@@ -65,3 +65,29 @@ console.log(buffer[0], buffer[1], buffer[2], buffer[3], buffer[4]);
 const empty = inner.subarray(9, 1 / 0);
 const whole = inner.subarray(-1 / 0, undefined);
 console.log(empty.length, empty[0], whole.length, whole[0], inner.subarray(0 / 0).length);
+
+function forwardCopy(bytes: Uint8Array, starts: Uint8Array, key: number, end: number, distance: number): number {
+    let i = starts[key];
+    for (; i < end; ++i) bytes[i] = bytes[i - distance];
+    return i;
+}
+
+function reportCopy(start: number, key: number, end: number, distance: number): number {
+    const target = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+    const starts = new Uint8Array(1);
+    starts[0] = start;
+    const finish = forwardCopy(target, starts, key, end, distance);
+    console.log(finish, target[0], target[1], target[2], target[3], target[4], target[5], target[6], target[7]);
+    return target.length;
+}
+
+reportCopy(1, 0, 8, 1);
+reportCopy(3, 0, 8, 3);
+reportCopy(4, 0, 6, 4);
+reportCopy(2, 0, 8, 0);
+reportCopy(2, 0, 8, -1);
+reportCopy(2, 0, 8, 1.5);
+reportCopy(2, 0, 10, 3);
+reportCopy(2, 0, 2, 1);
+reportCopy(2, 1, 8, 1);
+reportCopy(2, 0, 0 / 0, 1);

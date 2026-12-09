@@ -1032,6 +1032,7 @@ internal sealed partial class MlirFrontend
         }
         if (captures.HasOwnedByteArrays)
         {
+            module.AppendLine("  func.func private @__tsnet_try_typed_forward_byte_copy(!tsnet.uint8_array, f64, i1, f64, f64) -> i1");
             module.AppendLine("  func.func private @__tsnet_uint8_array_length(!tsnet.uint8_array) -> f64");
             module.AppendLine("  func.func private @__tsnet_write_uint8_array(!tsnet.uint8_array, f64, f64)");
             if (captures.OwnedIntegerConstructions.ContainsValue(MlirCapturePlan.Uint8ArrayStorage))
@@ -1051,6 +1052,7 @@ internal sealed partial class MlirFrontend
     static void BindOwnedArrayHelpers(Dictionary<string, MlirExternalBinding> bindings)
     {
         BindByteViewHelpers(bindings);
+        bindings.Add("__tsnet_try_typed_forward_byte_copy", new("Tsnet.Runtime", "", "Js", "MlirTryTypedForwardByteCopy"));
         bindings.Add("__tsnet_number_array_from_bytes", new("Tsnet.Runtime", "", "TypedNumberArray", "FromBytes"));
         bindings.Add("__tsnet_number_array_from_byte_view", new("Tsnet.Runtime", "", "TypedNumberArray", "FromByteView"));
         BindPresence("uint8", "Uint8");
