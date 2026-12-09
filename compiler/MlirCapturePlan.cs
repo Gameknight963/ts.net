@@ -256,7 +256,6 @@ internal sealed partial class MlirCapturePlan
             result.PlanTypedArrays(c);
             result.FindLocalArrows(c);
             result.PlanOwnedIntegerArrays(c);
-            result.PlanStringRowLists(c);
             result.FinalizeLocalArrows(c);
             result.PlanTypedCollections(c);
             result.PlanStringDefaults(c);
@@ -264,6 +263,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanTypedRegExp(c);
             result.PlanReturnedClosures(c);
             result.PlanMutableReturnedClosures(c);
+            result.PlanStringRowLists(c);
             result.PlanStaticBindings(c);
             result.FinalizeReturnedClosures();
             result.PlainClasses.Select(c, result);

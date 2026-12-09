@@ -88,7 +88,8 @@ internal sealed partial class MlirFrontend
             arguments[0] = state;
             for (int i = 0; i < inputs.Length; i++)
             {
-                if (!inputs[i].Missing && inputs[i].Type != owner.StorageType(parameters[i]))
+                string storage = owner.StorageType(parameters[i]);
+                if (inputs[i].Type != storage && (!inputs[i].Missing || storage == StringArrayStorage))
                     throw RejectTyped(call, "A returned closure argument needs general value storage");
                 arguments[i + 1] = DirectArgument(inputs[i], parameters[i], call);
             }

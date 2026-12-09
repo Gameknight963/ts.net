@@ -140,7 +140,17 @@ internal sealed partial class MlirCapturePlan
             {
                 if (incoming[id] != 1) return false;
                 if (allowedArguments.Contains(id)) return true;
-                var parent = N(Parent(id));
+                int parentId = Parent(id);
+                var parent = N(parentId);
+                if (RecordClosureCalls.TryGetValue(parentId, out int closure))
+                {
+                    int parameter = N(get_symbol(closure, c).function).children;
+                    for (int argument = parent.children; argument != 0 && parameter != 0;
+                        argument = N(argument).next, parameter = N(parameter).next)
+                        if (argument == id)
+                            return TypedArrayBindings.GetValueOrDefault(N(parameter).symbol) == StringArrayStorage;
+                    return false;
+                }
                 return parent.left == id && parent.kind is (NodeKind.Property or NodeKind.Index or NodeKind.Expression) &&
                     MlirPlainClasses.ReadOnlyUse(id, c, Parents);
             }

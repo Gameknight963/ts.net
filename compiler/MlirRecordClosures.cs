@@ -49,7 +49,7 @@ internal sealed partial class MlirCapturePlan
                     function.type == 0 || ScalarClosureStorage(function, c) == null ||
                     !is_text(get_token(value.token, c).text, "arrow function", c)) ||
                 parameters.Any(p => !OrdinaryForwardingParameter(p) || p.type == 0 ||
-                    get_type(p.type, c).kind is not (TypeKind.Number or TypeKind.Boolean or TypeKind.String))) continue;
+                    ScalarClosureStorage(p, c) == null && (!mutableScalars || !ReadOnlyRowParameter(p)))) continue;
 
             int factoryId = get_symbol(factory.symbol, c).function;
             var state = List(factory.children).Concat(statements.Take(statements.Length - 1))
@@ -106,6 +106,19 @@ internal sealed partial class MlirCapturePlan
                 }
                 return usedByClosure;
             }
+
+            bool ReadOnlyRowParameter(Node parameter) =>
+                HasStringArrayElements(parameter, c) && declarations[parameter.symbol].Count() == 1 &&
+                !Captured.Contains(parameter.symbol) && !TypedArrayBindings.ContainsKey(parameter.symbol) &&
+                names[parameter.symbol].All(read =>
+                {
+                    var use = N(Parent(read));
+                    return incoming[read] == 1 && Owner(read) == value.left && use.left == read &&
+                        (use.kind == NodeKind.Index && N(use.right).type != 0 &&
+                            get_type(N(use.right).type, c).kind == TypeKind.Number ||
+                         use.kind == NodeKind.Property && is_text(use.name, "length", c)) &&
+                        MlirPlainClasses.ReadOnlyUse(read, c, Parents);
+                });
         }
         return closures;
 
@@ -179,6 +192,13 @@ internal sealed partial class MlirCapturePlan
             var state = closure.State.Select(N).ToDictionary(binding => binding.symbol,
                 binding => new MlirPlainClasses.Field(binding.name, 0, ScalarClosureStorage(binding, c)));
             SelectRecordClosure(closure, state, module, c);
+            for (int id = closure.Function.children; id != 0; id = N(id).next)
+            {
+                var parameter = N(id);
+                if (!HasStringArrayElements(parameter, c)) continue;
+                TypedArrayBindings.Add(parameter.symbol, StringArrayStorage);
+                NullableStringRowBindings.Add(parameter.symbol);
+            }
         }
     }
 
