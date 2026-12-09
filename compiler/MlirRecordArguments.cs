@@ -30,12 +30,13 @@ internal sealed partial class MlirPlainClasses
     }
 
     sealed class RecordBinding(MlirLexicalBinding lexical = null, int result = 0, RecordList list = null,
-        OptionalRecordParameter optional = null)
+        OptionalRecordParameter optional = null, bool allReturnsPresent = false)
     {
         internal readonly MlirLexicalBinding Lexical = lexical;
         internal readonly int Result = result;
         internal readonly RecordList List = list;
         internal readonly OptionalRecordParameter Optional = optional;
+        internal readonly bool AllReturnsPresent = allReturnsPresent;
         internal readonly List<RecordBinding> Connected = [];
         internal readonly Dictionary<int, Field[]> Literals = list?.Records ?? [];
         internal readonly List<int> Reads = [];
@@ -92,8 +93,8 @@ internal sealed partial class MlirPlainClasses
             literalLists.Count == 0) return;
 
         var ids = Enumerable.Range(1, c.node_store.count());
-        var functionReturns = captures.OwnedIntegerConstructions.Count == 0 && captures.OwnedArrayViews.Count == 0 ? null :
-            ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(ReturnOwner);
+        bool canDestructureArrays = captures.OwnedIntegerConstructions.Count != 0 || captures.OwnedArrayViews.Count != 0;
+        var functionReturns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(ReturnOwner);
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
@@ -102,7 +103,7 @@ internal sealed partial class MlirPlainClasses
         var suppliedParameters = new HashSet<int>();
         var results = new Dictionary<int, RecordBinding>();
         var resultCalls = new Dictionary<int, RecordBinding>();
-        var returned = new Dictionary<RecordBinding, int>();
+        var returned = new List<(RecordBinding Binding, int Expression)>();
         var elementOrigins = new Dictionary<int, RecordBinding>();
         var listOrigins = new List<RecordBinding>();
         int ReturnOwner(int id)
@@ -111,17 +112,22 @@ internal sealed partial class MlirPlainClasses
             return id;
         }
 
-        int RecordReturn(Node function)
+        int[] RecordReturns(Node function)
         {
             int single = SoleReturn(function);
-            if (single != 0 || functionReturns == null) return single;
-            var body = N(function.left);
-            if (body.kind != NodeKind.Block) return 0;
-            int last = Nodes(body.children).LastOrDefault();
-            var statements = functionReturns[get_symbol(function.symbol, c).function];
-            if (N(last).kind != NodeKind.Return || statements.Count() != 1 || statements.Single() != last)
-                return 0;
-            return N(last).left;
+            if (single != 0) return [single];
+            if (!AlwaysReturnsOrThrows(function.left, c)) return [];
+            int owner = get_symbol(function.symbol, c).function;
+            var expressions = new List<int>();
+            foreach (int statement in functionReturns[owner])
+            {
+                var node = N(statement);
+                if (node.left == 0 || incoming[statement] != 1) return [];
+                for (int parent = captures.Parents.at(statement); parent != owner; parent = captures.Parents.at(parent))
+                    if (parent == 0 || N(parent).kind == NodeKind.Try) return [];
+                expressions.Add(node.left);
+            }
+            return expressions.ToArray();
         }
 
         foreach (var list in literalLists)
@@ -192,13 +198,13 @@ internal sealed partial class MlirPlainClasses
         {
             int symbol = function.symbol;
             var parameters = Nodes(function.children).Select(N).ToArray();
-            int expression = CouldBeRecord(function) && !captures.RegExpReturns.Contains(symbol) &&
-                !RecordResults.ContainsKey(symbol) ? RecordReturn(function) : 0;
-            if (expression != 0)
+            int[] expressions = CouldBeRecord(function) && !captures.RegExpReturns.Contains(symbol) &&
+                !captures.OwnedArrayReturns.ContainsKey(symbol) && !RecordResults.ContainsKey(symbol) ? RecordReturns(function) : [];
+            if (expressions.Length != 0)
             {
-                var result = new RecordBinding(result: symbol);
+                var result = new RecordBinding(result: symbol, allReturnsPresent: expressions.Length > 1);
                 results.Add(symbol, result);
-                returned.Add(result, expression);
+                foreach (int expression in expressions) returned.Add((result, expression));
                 foreach (int call in callIds) resultCalls.Add(call, result);
             }
             for (int i = 0; i < parameters.Length; i++)
@@ -240,7 +246,7 @@ internal sealed partial class MlirPlainClasses
                     int symbol = group.Targets[i].symbol;
                     var result = i == 0 ? representative : new RecordBinding(result: symbol);
                     results.Add(symbol, result);
-                    returned.Add(result, returns[i]);
+                    returned.Add((result, returns[i]));
                     records.Add(result);
                     Connect(representative, result);
                 }
@@ -332,6 +338,7 @@ internal sealed partial class MlirPlainClasses
                 binding.Unsupported = true;
                 return;
             }
+            if (access.kind == NodeKind.Expression && access.left == reference) return;
             if (access is { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } &&
                 access.left == reference)
             {
@@ -349,7 +356,7 @@ internal sealed partial class MlirPlainClasses
                 binding.Reads.Add(id);
                 return;
             }
-            if (functionReturns != null && CanDestructureRecord(id, reference, access, c, captures))
+            if (canDestructureArrays && CanDestructureRecord(id, reference, access, c, captures))
             {
                 binding.Patterns.Add(id);
                 return;
@@ -411,6 +418,8 @@ internal sealed partial class MlirPlainClasses
                 foreach (var other in component[i].Connected)
                     if (visited.Add(other)) component.Add(other);
             if (component.Any(binding => binding.Unsupported)) continue;
+            if (component.Any(binding => binding.AllReturnsPresent) &&
+                component.Any(binding => binding.HasMissingInput || binding.Optional?.MayBeMissing == true)) continue;
             // An erased required parameter can also receive undefined. Only
             // admit it through concrete inputs; a CLR field load needs a receiver.
             if (component.Any(binding => binding.HasMissingInput) &&

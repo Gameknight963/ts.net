@@ -44,3 +44,25 @@ const sourceView = words.subarray(1, 3);
 const narrowed = new Uint8Array(sourceView);
 sourceView[1] = 999;
 console.log(narrowed.length, narrowed[0], narrowed[1], words[2]);
+
+const sharedBytes = new Uint8Array([7]);
+let initializerOrder = 0;
+function noteInitializer(digit: number): number {
+    initializerOrder = initializerOrder * 10 + digit;
+    return digit;
+}
+
+function makeBytes(size: number): { buffer: Uint8Array; alias: Uint8Array; first: number; second: number } {
+    if (size === 0)
+        return { buffer: sharedBytes, first: noteInitializer(1), alias: sharedBytes, second: noteInitializer(2) };
+    if (size < 0) throw new Error("invalid size");
+    const buffer = new Uint8Array(size);
+    buffer[0] = ((value: number): number => value + 1)(size);
+    return { second: noteInitializer(3), alias: buffer, first: noteInitializer(4), buffer };
+}
+
+const { buffer: reused, alias: sameBytes, first: zeroFirst, second: zeroSecond } = makeBytes(0);
+reused[0] = 8;
+const { buffer: freshBytes, first: freshFirst, second: freshSecond } = makeBytes(2);
+console.log(sharedBytes[0], sameBytes[0], zeroFirst, zeroSecond, freshBytes[0], freshFirst, freshSecond, initializerOrder);
+try { makeBytes(-1); } catch { console.log("caught invalid size"); }
