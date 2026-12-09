@@ -28,7 +28,7 @@ internal sealed partial class MlirCapturePlan
     {
         var candidates = Declarations.Where(entry => entry.Value.Scope > 0 && !entry.Value.IsVar &&
             !entry.Value.IsParameter && entry.Value.Source is
-                { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } &&
+                { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } &&
             N(entry.Value.Source.left).kind == NodeKind.FunctionValue).ToArray();
         if (candidates.Length == 0) return;
 
@@ -50,15 +50,19 @@ internal sealed partial class MlirCapturePlan
             var value = N(local.left);
             if (value is not { symbol: not 0, left: not 0, right: 0, third: 0, fourth: 0, children: 0, constant: false } ||
                 LoopClosureSnapshots.ContainsKey(value.symbol) ||
-                !is_text(get_token(value.token, c).text, "arrow function", c) ||
                 Parent(value.left) != local.left || get_symbol(value.symbol, c).function != value.left ||
                 functionValues[value.symbol].Count() != 1 || names.Contains(value.symbol)) continue;
 
             int owner = Owner(id);
             var enclosing = N(owner);
             var function = N(value.left);
+            var form = get_token(value.token, c).text;
+            bool arrow = local.constant && function.third == 0 && is_text(form, "arrow function", c);
+            bool ordinary = is_text(form, "function", c) && N(function.third) is { kind: NodeKind.Undefined } prototype &&
+                is_text(get_token(prototype.token, c).text, "function prototype", c);
             if (owner == 0 || enclosing is { right: not 0 } or { internal_continuation: true } ||
-                function is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0, internal_continuation: false } ||
+                function is not { kind: NodeKind.Function, left: not 0, right: 0, fourth: 0, constant: false, internal_continuation: false } ||
+                !arrow && !ordinary ||
                 function.symbol != value.symbol ||
                 MlirPlainClasses.OrdinaryCallSites(c, this, local.symbol, function, names, incoming) is not {} sites ||
                 !sites.Calls.All(call => Owner(call) == owner && Precedes(id, call))) continue;

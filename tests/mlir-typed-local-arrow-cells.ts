@@ -101,3 +101,18 @@ function writeLengths(count: number): number {
     return index;
 }
 console.log(writeLengths(3), writeLengths(1), writeLengths(0));
+
+function countBatches(initial: number): number {
+    let count: number = initial;
+    const first = append(3);
+    function append(size: number): number {
+        count += size;
+        return count;
+    }
+    function current(): number { return count; }
+    const second = append(4);
+    console.log(first, second);
+    return current();
+}
+
+console.log(countBatches(5), countBatches(20));
