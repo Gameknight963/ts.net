@@ -537,3 +537,14 @@ function filenameLength(options: NameOptions): number {
 console.log(filenameLength({ filename: "" }));
 try { console.log(filenameLength({})); }
 catch { console.log("missing filename"); }
+
+interface TimestampOptions { mtime?: number | string | Date }
+
+function numericTimestamp(options: TimestampOptions): number {
+    const stamp = (options.mtime as number | undefined);
+    console.log(stamp === 0, stamp === undefined);
+    return stamp || 42;
+}
+
+console.log(numericTimestamp({}), numericTimestamp({ mtime: 0 }), numericTimestamp({ mtime: 123 }));
+console.log(8 as unknown, "text" as unknown, true as unknown);

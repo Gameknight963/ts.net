@@ -1063,7 +1063,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             // Assertions use the source target type, even if the surrounding
             // module uses general string storage. An inferred generic result
             // is different: it must retain the representation fallback below.
-            string type = get_type(node.type, C).kind switch {
+            var kind = get_type(node.type, C).kind;
+            if (owner.NoDynamic && owner.Op(node) == "as" && kind is TypeKind.Any or TypeKind.Unknown &&
+                Paired(value.Type) && value.Addition == null) return value;
+            string type = kind switch {
                 TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => "!tsnet.string", _ => null
             };
             if (type == null) return Convert(value, "!tsnet.value", node);

@@ -673,6 +673,8 @@ internal sealed partial class MlirPlainClasses
             {
                 var stringFields = literals.SelectMany(literal => literal.Value)
                     .Where(field => field.Storage == "!tsnet.string").Select(field => field.Name).ToHashSet();
+                var numberFields = literals.SelectMany(literal => literal.Value)
+                    .Where(field => field.Storage == "!tsnet.number").Select(field => field.Name).ToHashSet();
                 foreach (int id in reads.Concat(assignments))
                 {
                     var use = N(id);
@@ -682,6 +684,8 @@ internal sealed partial class MlirPlainClasses
                     if (!write && (storage == null && stringFields.Contains(name) ||
                         use.type != 0 && get_type(use.type, c).kind == TypeKind.String))
                         storage = "!tsnet.optional_string";
+                    if (!write && storage == null && numberFields.Contains(name))
+                        storage = "!tsnet.number";
                     if (storage == null || name == 0 || arrayFields.ContainsKey(name) || InheritedObjectProperty(name, c) ||
                         literals.All(literal => literal.Value.Any(field => field.Name == name && field.Storage != missingField))) continue;
                     if (!optionalFields.TryAdd(name, new(name, 0, storage)) && optionalFields[name].Storage != storage)
