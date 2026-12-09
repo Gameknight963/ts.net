@@ -13,6 +13,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> NumericArrayLiterals = [];
     internal readonly HashSet<int> StringArrayConstructions = [];
     internal readonly HashSet<int> StringArrayLiterals = [];
+    readonly HashSet<int> stringArrayCalls = [];
 
     internal static bool HasStringArrayElements(Node node, Compiler c)
     {
@@ -27,7 +28,7 @@ internal sealed partial class MlirCapturePlan
         {
             var node = get_node(id, c);
             if (StringArrayConstructions.Contains(id) || StringArrayLiterals.Contains(id) ||
-                StringRowReads.Contains(id) ||
+                StringRowReads.Contains(id) || stringArrayCalls.Contains(id) ||
                 node.kind == NodeKind.Name && TypedArrayBindings.GetValueOrDefault(node.symbol) == StringArrayStorage)
                 return true;
             int receiver = MethodReceiver(node, "split", c);
@@ -113,6 +114,7 @@ internal sealed partial class MlirCapturePlan
     void PlanTypedArrays(Compiler compiler)
     {
         var aliases = new Dictionary<int, List<(int Symbol, string RequiredStorage)>>();
+        var callInitializers = new Dictionary<int, List<int>>();
         var typed = new Queue<int>();
         void Record(int symbol, string storage)
         {
@@ -164,6 +166,12 @@ internal sealed partial class MlirCapturePlan
                 Record(declaration.symbol, storage);
                 continue;
             }
+            if (strings && initializer.kind == NodeKind.Call)
+            {
+                if (!callInitializers.TryGetValue(expression, out var destinations))
+                    callInitializers.Add(expression, destinations = []);
+                destinations.Add(declaration.symbol);
+            }
             if ((numeric || strings) && initializer.kind == NodeKind.Array)
             {
                 bool spread = false;
@@ -211,11 +219,74 @@ internal sealed partial class MlirCapturePlan
             Uint32Constructions.TryAdd(declaration.left, length);
             Record(declaration.symbol, Uint32ArrayStorage);
         }
-        while (typed.TryDequeue(out int symbol))
-            if (aliases.TryGetValue(symbol, out var destinations))
-                foreach (var (destination, requiredStorage) in destinations)
-                    if (requiredStorage == null || TypedArrayBindings[symbol] == requiredStorage)
-                        Record(destination, TypedArrayBindings[symbol]);
+        PropagateAliases();
+        if (!RootFunctions.Values.Any(function => HasStringArrayElements(function, compiler)) &&
+            !ModuleArrows.Values.Any(arrow => HasStringArrayElements(arrow.Function, compiler)) &&
+            !ImmediateArrows.Values.Any(arrow => HasStringArrayElements(arrow.Function, compiler))) return;
+
+        Node N(int id) => get_node(id, compiler);
+        var ids = Enumerable.Range(1, compiler.node_store.count());
+        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", compiler))) return;
+        var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
+        var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(ReturnOwner);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(compiler);
+        var pending = new List<(MlirPlainClasses.RootCallSites Sites, int[] Exits)>();
+        foreach (var sites in MlirPlainClasses.FindRootCallSites(compiler, this, names, functionValues, incoming))
+        {
+            var function = sites.Function;
+            if (!HasStringArrayElements(function, compiler) || OwnedArrayReturns.ContainsKey(function.symbol) ||
+                !MlirPlainClasses.AlwaysReturnsOrThrows(function.left, compiler)) continue;
+            int owner = get_symbol(function.symbol, compiler).function;
+            var exits = returns[owner].ToArray();
+            if (exits.Length == 0 || exits.Any(exit => !OrdinaryReturn(exit, owner))) continue;
+            pending.Add((sites, exits.Select(exit => N(exit).left).ToArray()));
+        }
+
+        bool changed;
+        do
+        {
+            changed = false;
+            for (int i = pending.Count - 1; i >= 0; i--)
+            {
+                var (sites, exits) = pending[i];
+                if (!exits.All(exit => IsTypedStringArrayExpression(exit, compiler))) continue;
+                OwnedArrayReturns.Add(sites.Function.symbol, StringArrayStorage);
+                foreach (int call in sites.Calls)
+                {
+                    stringArrayCalls.Add(call);
+                    if (callInitializers.TryGetValue(call, out var destinations))
+                        foreach (int symbol in destinations) Record(symbol, StringArrayStorage);
+                }
+                PropagateAliases();
+                pending.RemoveAt(i);
+                changed = true;
+            }
+        } while (changed && pending.Count != 0);
+
+        void PropagateAliases()
+        {
+            while (typed.TryDequeue(out int symbol))
+                if (aliases.TryGetValue(symbol, out var destinations))
+                    foreach (var (destination, requiredStorage) in destinations)
+                        if (requiredStorage == null || TypedArrayBindings[symbol] == requiredStorage)
+                            Record(destination, TypedArrayBindings[symbol]);
+        }
+
+        int ReturnOwner(int id)
+        {
+            for (int parent = Parents.at(id); parent != 0; parent = Parents.at(parent))
+                if (N(parent).kind == NodeKind.Function) return parent;
+            return 0;
+        }
+
+        bool OrdinaryReturn(int id, int owner)
+        {
+            if (N(id).left == 0 || incoming[N(id).left] != 1) return false;
+            for (int parent = Parents.at(id); parent != owner; parent = Parents.at(parent))
+                if (N(parent).kind == NodeKind.Try) return false;
+            return true;
+        }
     }
 }
 

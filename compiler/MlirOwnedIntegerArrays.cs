@@ -942,7 +942,8 @@ internal sealed partial class MlirCapturePlan
             int owner = FunctionOwner(id);
             if (owner == 0) return false;
             int symbol = N(owner).symbol;
-            if (PlainClasses.RecordResults.ContainsKey(symbol) || !functions.TryGetValue(symbol, out var sites)) return false;
+            if (OwnedArrayReturns.ContainsKey(symbol) || PlainClasses.RecordResults.ContainsKey(symbol) ||
+                !functions.TryGetValue(symbol, out var sites)) return false;
             if (!returned.TryAdd(symbol, storage)) return returned[symbol] == storage;
             if (!MlirPlainClasses.AlwaysReturnsOrThrows(N(owner).left, c)) return false;
             foreach (int statement in returns[owner])

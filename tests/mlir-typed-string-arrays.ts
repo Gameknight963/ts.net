@@ -148,3 +148,21 @@ console.log(optionalText.at(reportIndex(0))?.trim(void effect()) === "");
 // @ts-expect-error An absent receiver skips argument evaluation.
 console.log(optionalText.at(reportIndex(9))?.trim(void effect()) ?? "missing");
 console.log(optionalText.at(-1)?.trimStart(), optionalText.at(9)?.toUpperCase() === undefined);
+
+function arrayResult(input: string, clipped: boolean): string[] {
+    const result = input.split(",");
+    if (clipped) return result.slice(1);
+    return result;
+}
+function forwardArray(input: string): string[] {
+    return arrayResult(input, true);
+}
+const returned = forwardArray("a,b,c");
+const returnedAlias = returned;
+console.log(returnedAlias.shift(), returned.join("|"), arrayResult("x", false).at(0));
+console.log(forwardArray("a,b,c").join("|"));
+
+function sharedArray(): string[] { return returned; }
+const sharedReturn = sharedArray();
+sharedReturn[3] = "end";
+console.log(sharedArray().join("|"), returned.at(-1));
