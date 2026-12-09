@@ -5,13 +5,15 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal readonly Dictionary<int, string> ClosedScalarParameters = [];
+    internal readonly HashSet<int> OmittedParameters = [];
+    internal readonly HashSet<int> OmittedOptionAliases = [];
 
     void PlanClosedScalarParameters(Compiler c)
     {
         Node N(int id) => get_node(id, c);
-        bool Candidate(Node parameter) => parameter.type != 0 && !parameter.constant &&
-            get_type(parameter.type, c).kind == TypeKind.Any && OrdinaryForwardingParameter(parameter) &&
-            !Captured.Contains(parameter.symbol);
+        bool Candidate(Node parameter) => parameter.type != 0 && !Captured.Contains(parameter.symbol) &&
+            (parameter.constant ? MlirPlainClasses.OptionalRecordCandidate(parameter, c)
+                : get_type(parameter.type, c).kind == TypeKind.Any && OrdinaryForwardingParameter(parameter));
         if (!Declarations.Values.Any(binding => binding.IsParameter && Candidate(binding.Source))) return;
 
         var ids = Enumerable.Range(1, c.node_store.count());
@@ -31,11 +33,41 @@ internal sealed partial class MlirCapturePlan
                 if (!Candidate(parameter) || declarations[symbol].Count() != 1 ||
                     !names[symbol].All(read => incoming[read] == 1 && MlirPlainClasses.ReadOnlyUse(read, c, Parents)))
                     continue;
+                if (parameter.constant)
+                {
+                    if (!PlainClasses.OptionalRecordParameters.Contains(symbol) &&
+                        !OptionalOwnedArrayParameters.Contains(symbol) &&
+                        !StringDefaultParameters.Contains(symbol) && !StringFallbackParameters.Contains(symbol) &&
+                        !StringOrRegExpParameters.Contains(symbol) && !RegExpBindings.Contains(symbol) &&
+                        !TypedArrayBindings.ContainsKey(symbol) && !TypedCallbackBindings.ContainsKey(symbol) &&
+                        !PlainClasses.LocalInstances.ContainsKey(symbol) &&
+                        arguments.All(site => IsMissingOwnedArrayArgument(site[position], c)))
+                    {
+                        // Keep the existing argument position using an absent scalar.
+                        // Reads still have the meaning of undefined.
+                        OmittedParameters.Add(symbol);
+                        ClosedScalarParameters.TryAdd(symbol, "i1");
+                    }
+                    continue;
+                }
                 string storage = ScalarArgument(arguments[0][position]);
                 if (storage != null && arguments.All(site => ScalarArgument(site[position]) == storage))
                     ClosedScalarParameters.TryAdd(symbol, storage);
             }
         }
+
+        if (OmittedParameters.Count != 0)
+            foreach (var (id, declaration) in Declarations.OrderBy(entry => entry.Key))
+            {
+                var node = declaration.Source;
+                if (declaration.Scope <= 0 || declaration.IsParameter || declaration.IsVar ||
+                    node is not { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } ||
+                    Captured.Contains(node.symbol) || declarations[node.symbol].Count() != 1 ||
+                    !IsOmittedOption(node.left, c) ||
+                    !names[node.symbol].All(read => BindingPrecedes(id, read, incoming, c) &&
+                        MlirPlainClasses.ReadOnlyUse(read, c, Parents))) continue;
+                OmittedOptionAliases.Add(node.symbol);
+            }
 
         string ScalarArgument(int id)
         {
@@ -46,6 +78,40 @@ internal sealed partial class MlirCapturePlan
                 TypeKind.Number => "f64",
                 _ => null,
             };
+        }
+    }
+
+    internal bool IsOmittedOptionBinding(int symbol) =>
+        OmittedParameters.Contains(symbol) || OmittedOptionAliases.Contains(symbol);
+
+    bool IsOmittedOption(int id, Compiler c)
+    {
+        // A missing left operand prevents every right operand from running.
+        for (; id != 0;)
+        {
+            var node = get_node(id, c);
+            if (node.kind == NodeKind.Name) return IsOmittedOptionBinding(node.symbol);
+            if (node.kind != NodeKind.Binary || !is_text(get_token(node.token, c).text, "&&", c)) return false;
+            id = node.left;
+        }
+        return false;
+    }
+}
+
+internal sealed partial class MlirFrontend
+{
+    sealed partial class Body
+    {
+        bool? OmittedOptionCondition(int id, int budget = 64)
+        {
+            if (budget == 0 || owner.captures.OmittedParameters.Count == 0) return null;
+            var node = N(id);
+            if (node.kind == NodeKind.Name && owner.captures.IsOmittedOptionBinding(node.symbol)) return false;
+            if (node.kind == NodeKind.Unary && owner.Op(node) == "!")
+                return !OmittedOptionCondition(node.left, budget - 1);
+            if (node.kind != NodeKind.Binary || owner.Op(node) is not ("&&" or "||")) return null;
+            if (OmittedOptionCondition(node.left, budget - 1) is not bool left) return null;
+            return left == (owner.Op(node) == "||") ? left : OmittedOptionCondition(node.right, budget - 1);
         }
     }
 }

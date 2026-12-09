@@ -612,3 +612,24 @@ function readTupleOffsets(wide: boolean) {
 
 const [tupleOffset, tupleSize, , tupleWide] = readTupleOffsets(true);
 console.log(tupleOffset, tupleSize, tupleWide);
+
+type ScanOptions = { filter?: (value: number) => boolean };
+
+function filterInput(value: number): number {
+    console.log("unexpected filter input", value);
+    return value;
+}
+
+function traceScan(value: number): boolean {
+    console.log("scan", value);
+    return value > 0;
+}
+
+function scanWithOptions(value: number, options?: ScanOptions): number {
+    const supplied = options;
+    const filter = supplied && supplied.filter;
+    if (traceScan(value) && (!filter || filter(filterInput(value)))) return value * 2;
+    return 0;
+}
+
+console.log(scanWithOptions(3), scanWithOptions(5, undefined), scanWithOptions(-1));

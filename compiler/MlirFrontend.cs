@@ -1772,6 +1772,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value Condition(int id)
         {
+            if (OmittedOptionCondition(id) is bool known) return Boolean(known);
             var node = N(id);
             if (owner.captures.GuardedRecordArrayTests.Contains(id) || owner.captures.PlainClasses.RecordArrayTruthReads.Contains(id))
                 return OwnedArrayPresent(Expression(id));
@@ -1993,6 +1994,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Block: for (int child = n.children; child != 0; child = N(child).next) Collect(child); break;
                 case NodeKind.Variable:
                     if (owner.StaticBindingType(n.symbol) == null &&
+                        !owner.captures.OmittedOptionAliases.Contains(n.symbol) &&
                         !owner.captures.ModuleArrows.ContainsKey(n.symbol) &&
                         !owner.captures.TypedMicrotaskAliases.ContainsKey(n.symbol) &&
                         !owner.captures.LocalArrowDeclarations.Contains(n.symbol) &&
@@ -2232,6 +2234,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value Read(Node node)
         {
+            if (owner.captures.IsOmittedOptionBinding(node.symbol)) return Undefined();
             if (ClosureMethod is { } closure)
             {
                 var receiver = ClosureReceiver(closure);
@@ -3462,6 +3465,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value DirectSourceArgument(int id, Node parameter)
         {
+            if (owner.captures.OmittedParameters.Contains(parameter.symbol) &&
+                MlirCapturePlan.IsMissingOwnedArrayArgument(id, C))
+                return Boolean(false) with { Defined = Boolean(false).Name };
             if (owner.captures.PlainClasses.OptionalRecordParameters.Contains(parameter.symbol) &&
                 MlirCapturePlan.IsMissingOwnedArrayArgument(id, C))
                 return MissingRecord(owner.StorageType(parameter));
@@ -3511,6 +3517,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Variable:
                 {
+                    if (owner.captures.OmittedOptionAliases.Contains(n.symbol)) break;
                     if (owner.captures.LocalArrowDeclarations.Contains(n.symbol)) break;
                     if (owner.captures.PlainClasses.ErasedConstructorDeclarations.Contains(id)) break;
                     if (owner.captures.TypedMicrotaskAliases.TryGetValue(n.symbol, out bool moduleMicrotaskAlias) &&
@@ -3629,6 +3636,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.If:
                 {
                     if (owner.captures.OmittedStackCaptureGuards.Contains(id)) break;
+                    if (OmittedOptionCondition(n.left) is bool known)
+                    {
+                        Statement(known ? n.right : n.third);
+                        break;
+                    }
                     var condition = Condition(n.left); var before = new HashSet<int>(initialized);
                     string yes = Label(), no = Label(), done = Label();
                     Line($"cf.cond_br {condition.Name}, ^{yes}, ^{no}");

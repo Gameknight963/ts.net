@@ -796,6 +796,10 @@ try {
             if($typedOutput -notmatch 'func\.call @readTupleHeader_f\d+\([^\r\n]+ -> !tsnet.clr_record<'){
                 throw 'Expected tuple destructuring to use a direct call with a typed result'
             }
+            $scan=[regex]::Match($typedOutput,'(?ms)^  func.func (?:private )?@scanWithOptions_f\d+\(.*?^  \}').Value
+            if(!$scan -or $scan -match '@__tsnet_(index_get|call_function|truthy)|func.call @filterInput_'){
+                throw 'Expected the omitted filter lookup and call to be skipped'
+            }
         }
         if($fixture -eq 'mlir-typed-regexp-record-results'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
