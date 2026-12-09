@@ -15,6 +15,13 @@ function updateFromHeader(header: number, extra: boolean): number {
 }
 console.log(updateFromHeader(0, false), updateFromHeader(7, true), updateFromHeader(-1, false));
 
+function countByteValues(input: Uint8Array): number {
+    const counts = new Uint32Array(256);
+    for (let i = 0; i < input.length; i++) ++counts[input[i]];
+    return counts[0] + counts[255] * 10;
+}
+console.log(countByteValues(new Uint8Array(0)), countByteValues(new Uint8Array([0, 255, 1, 255])));
+
 function mark(value: number): number {
     console.log("write RHS", value);
     return value;

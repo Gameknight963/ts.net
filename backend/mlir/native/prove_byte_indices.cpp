@@ -4,6 +4,7 @@
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/Dominance.h"
 #include "mlir/IR/Matchers.h"
+#include "mlir/IR/SymbolTable.h"
 #include "mlir/Pass/Pass.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
@@ -15,6 +16,12 @@ namespace {
 using namespace mlir;
 using Bound = std::optional<int64_t>;
 constexpr int64_t maxCounter = std::numeric_limits<int32_t>::max();
+
+bool isIntrinsic(func::CallOp call, StringRef name, unsigned arity) {
+    if (!call || call.getCallee() != name || call.getNumOperands() != arity) return false;
+    auto function = SymbolTable::lookupNearestSymbolFrom<func::FuncOp>(call, call.getCalleeAttr());
+    return function && function.isExternal() && function.isPrivate();
+}
 
 // Recognize exact nonnegative integers, including f64 values that came
 // from an integer calculation. A negative or fractional bound is unknown.
@@ -34,10 +41,9 @@ Bound constant(Value value) {
 Bound upperBound(Value value, unsigned depth = 8) {
     if (!depth) return {};
     if (auto literal = constant(value)) return literal;
-    if (auto call = value.getDefiningOp<func::CallOp>(); call && call.getNumOperands() == 1) {
-        if (call.getCallee() == "__tsnet_int32") return constant(call.getOperand(0));
-        if (call.getCallee() == "__tsnet_packed_loop_limit") return upperBound(call.getOperand(0), depth - 1);
-    }
+    auto call = value.getDefiningOp<func::CallOp>();
+    if (isIntrinsic(call, "__tsnet_int32", 1)) return constant(call.getOperand(0));
+    if (isIntrinsic(call, "__tsnet_packed_loop_limit", 1)) return upperBound(call.getOperand(0), depth - 1);
     if (auto mask = value.getDefiningOp<arith::AndIOp>(); mask && value.getType().isSignlessInteger(32)) {
         auto knownMask = upperBound(mask.getRhs(), depth - 1);
         if (!knownMask) knownMask = upperBound(mask.getLhs(), depth - 1);
@@ -54,7 +60,7 @@ Bound upperBound(Value value, unsigned depth = 8) {
 
 Bound byteLiteralLength(Value array) {
     auto create = array.getDefiningOp<func::CallOp>();
-    if (!create || create.getCallee() != "__tsnet_uint8_literal" || create.getNumOperands() != 1) return {};
+    if (!isIntrinsic(create, "__tsnet_uint8_literal", 1)) return {};
     auto string = create.getOperand(0).getDefiningOp<tsnet::StringConstantOp>();
     if (!string) return {};
     auto data = string->getAttrOfType<StringAttr>("value").getValue();
@@ -63,8 +69,7 @@ Bound byteLiteralLength(Value array) {
     return data.size() / 2;
 }
 
-Bound maximumIndex(Value index, Block *use, DominanceInfo &dominance) {
-    if (auto known = constant(index)) return known;
+Value loopBound(Value index, Block *use, DominanceInfo &dominance) {
     if (auto extend = index.getDefiningOp<arith::ExtSIOp>()) index = extend.getIn();
     auto counter = dyn_cast<BlockArgument>(index);
     if (!counter) return {};
@@ -84,9 +89,6 @@ Bound maximumIndex(Value index, Block *use, DominanceInfo &dominance) {
         bound = test.getRhs();
     }
     if (!bound) return {};
-    auto limit = upperBound(bound);
-    if (!limit || *limit == 0) return {};
-
     // The header may reach the limit. Only the true edge establishes an
     // in-bounds index. Check all incoming edges, including backedges.
     bool hasInitialValue = false;
@@ -111,7 +113,14 @@ Bound maximumIndex(Value index, Block *use, DominanceInfo &dominance) {
             return {};
         }
     }
-    return hasInitialValue ? Bound(*limit - 1) : Bound{};
+    return hasInitialValue ? bound : Value{};
+}
+
+bool isArrayLength(Value bound, Value array) {
+    auto length = bound.getDefiningOp<func::CallOp>();
+    if (isIntrinsic(length, "__tsnet_packed_loop_limit", 1))
+        length = length.getOperand(0).getDefiningOp<func::CallOp>();
+    return isIntrinsic(length, "__tsnet_uint8_array_length", 1) && length.getOperand(0) == array;
 }
 
 struct ProveByteIndices final : PassWrapper<ProveByteIndices, OperationPass<ModuleOp>> {
@@ -136,15 +145,23 @@ struct ProveByteIndices final : PassWrapper<ProveByteIndices, OperationPass<Modu
         llvm::SmallVector<tsnet::NumberDefinedOp> proven;
         module.walk([&](tsnet::NumberDefinedOp present) {
             auto read = present->getOperand(0).getDefiningOp<func::CallOp>();
-            if (!read || read.getNumOperands() != 2 ||
-                (read.getCallee() != "__tsnet_uint8_read" && read.getCallee() != "__tsnet_uint8_read_index")) return;
+            if (!isIntrinsic(read, "__tsnet_uint8_read", 2) && !isIntrinsic(read, "__tsnet_uint8_read_index", 2)) return;
             Value array = read.getOperand(0);
             auto length = byteLiteralLength(array);
             if (auto *load = array.getDefiningOp(); load && load->getName().getStringRef() == "tsnet.static_read")
                 if (auto slot = load->getAttrOfType<StringAttr>("slot")) length = slots.lookup(slot.getValue());
-            if (!length || !*length) return;
-            auto upper = maximumIndex(read.getOperand(1), read->getBlock(), dominance);
-            if (upper && *upper < *length) proven.push_back(present);
+            Value index = read.getOperand(1);
+            if (auto literal = constant(index); length && literal && *literal < *length) {
+                proven.push_back(present);
+                return;
+            }
+            // Both accepted bounds are exact integers no greater than
+            // int.MaxValue, so incrementing on the true edge cannot wrap.
+            if (auto bound = loopBound(index, read->getBlock(), dominance)) {
+                auto upper = length ? upperBound(bound) : Bound{};
+                if (isArrayLength(bound, array) || (upper && *upper <= *length))
+                    proven.push_back(present);
+            }
         });
         for (auto present : proven) {
             OpBuilder builder(present);
