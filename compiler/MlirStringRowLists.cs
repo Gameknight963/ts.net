@@ -21,7 +21,7 @@ internal sealed partial class MlirCapturePlan
             get_type(element.element, c).kind == TypeKind.String;
         var roots = Declarations.Values.Where(binding => binding is { Scope: > 0, IsParameter: false, IsVar: false } &&
             binding.Source is { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } &&
-            IsRows(binding.Storage.type) && N(binding.Source.left) is { kind: NodeKind.Array, children: 0 }).ToArray();
+            IsRows(binding.Storage.type) && N(binding.Source.left).kind == NodeKind.Array).ToArray();
         if (roots.Length == 0) return;
 
         var ids = Enumerable.Range(1, c.node_store.count()).ToArray();
@@ -35,6 +35,8 @@ internal sealed partial class MlirCapturePlan
             .ToDictionary(site => site.Function.symbol);
         var calls = targets.Values.SelectMany(group => group.Calls.Select((call, index) => (call, index, group)))
             .ToDictionary(site => site.call);
+        var closureCalls = PlainClasses.Calls.Where(call => PlainClasses.ClosureMethods.ContainsKey(call.Value))
+            .ToLookup(call => call.Value, call => call.Key);
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(Owner);
         foreach (var root in roots) Select(root);
 
@@ -48,6 +50,7 @@ internal sealed partial class MlirCapturePlan
         {
             var pending = new Queue<int>();
             var lists = new HashSet<int>();
+            var listLiterals = new HashSet<int>();
             var lengths = new HashSet<int>();
             var pushes = new HashSet<int>();
             var reads = new HashSet<int>();
@@ -63,7 +66,7 @@ internal sealed partial class MlirCapturePlan
             var requiredArguments = new HashSet<int>();
             var readsWithBindings = new HashSet<int>();
 
-            if (!BindList(root)) return;
+            if (!BindList(root) || !RegisterListLiteral(root.Source.left)) return;
             while (pending.TryDequeue(out int id))
             {
                 if (!listExpressions.Add(id)) continue;
@@ -143,7 +146,7 @@ internal sealed partial class MlirCapturePlan
             foreach (int function in resultFunctions) OwnedArrayReturns.Add(function, StringRowListStorage);
             foreach (int symbol in rowBindings.Concat(nullableRows))
                 TypedArrayBindings.TryAdd(symbol, StringArrayStorage);
-            StringRowListLiterals.Add(root.Source.left);
+            StringRowListLiterals.UnionWith(listLiterals);
             StringRowListPushes.UnionWith(pushes);
             StringRowListLengths.UnionWith(lengths);
             StringRowReads.UnionWith(reads);
@@ -184,6 +187,19 @@ internal sealed partial class MlirCapturePlan
                 QueueListReferences(symbol);
                 return true;
             }
+
+            bool RegisterListLiteral(int id)
+            {
+                if (incoming[id] != 1 || N(id) is not { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0 })
+                    return false;
+                if (!listLiterals.Add(id)) return true;
+                for (int item = N(id).children; item != 0; item = N(item).next)
+                {
+                    if (incoming[item] != 1 || N(item).kind is NodeKind.Undefined or NodeKind.Spread) return false;
+                    rowArguments.Add(item);
+                }
+                return true;
+            }
             void QueueListReferences(int symbol)
             {
                 if (lists.Add(symbol))
@@ -213,18 +229,33 @@ internal sealed partial class MlirCapturePlan
             {
                 int owner = Owner(statement);
                 int symbol = N(owner).symbol;
-                if (!targets.TryGetValue(symbol, out var target) || OwnedArrayReturns.ContainsKey(symbol)) return false;
+                if (OwnedArrayReturns.ContainsKey(symbol) || PlainClasses.RecordResults.ContainsKey(symbol)) return false;
+                IEnumerable<int> callers = targets.TryGetValue(symbol, out var target) ? target.Calls : closureCalls[symbol];
+                if (!callers.Any()) return false;
                 resultExpressions.Add(value);
                 if (!resultFunctions.Add(symbol)) return true;
                 if (!MlirPlainClasses.AlwaysReturnsOrThrows(N(owner).left, c)) return false;
                 foreach (int exit in returns[owner])
                 {
-                    if (N(exit).left == 0) return false;
+                    int producer = N(exit).left;
+                    if (producer == 0) return false;
                     for (int parent = Parent(exit); parent != owner; parent = Parent(parent))
                         if (N(parent).kind == NodeKind.Try) return false;
-                    requiredResults.Add(N(exit).left);
+                    requiredResults.Add(producer);
+                    switch (N(producer))
+                    {
+                        case { kind: NodeKind.Array }:
+                            if (!RegisterListLiteral(producer)) return false;
+                            pending.Enqueue(producer);
+                            break;
+                        case { kind: NodeKind.Name } name when !lists.Contains(name.symbol) &&
+                            declarations[name.symbol].Count() == 1 && declarations[name.symbol].Single() is { } binding &&
+                            N(binding.Source.left).kind == NodeKind.Array:
+                            if (!BindList(binding) || !RegisterListLiteral(binding.Source.left)) return false;
+                            break;
+                    }
                 }
-                foreach (int call in target.Calls) pending.Enqueue(call);
+                foreach (int call in callers) pending.Enqueue(call);
                 return true;
             }
             bool RowLiteral(int id)

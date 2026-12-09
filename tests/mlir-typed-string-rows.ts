@@ -34,3 +34,32 @@ function run(): number {
     return rows.length;
 }
 console.log(run());
+
+function makeReader(label: string) {
+    function read(mode: number): string[][] {
+        if (mode === 0) return [];
+        let row: string[] = [label];
+        if (mode === 1) {
+            const rows: string[][] = [row];
+            row.push("same row");
+            row = ["next row"];
+            console.log(row[0]);
+            return rows;
+        }
+        const rows: string[][] = [];
+        rows.push(row);
+        return rows;
+    }
+    return { read };
+}
+
+function readRows(): number {
+    const reader = makeReader("row");
+    const empty = reader.read(0);
+    const literal = reader.read(1);
+    const appended = reader.read(2);
+    console.log(empty.length, literal[0][1], appended[0][0]);
+    return literal.length;
+}
+
+console.log(readRows());
