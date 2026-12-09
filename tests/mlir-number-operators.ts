@@ -72,3 +72,14 @@ function booleanOperands(input: boolean): number {
 console.log(blockType(8, 9), blockType(8, 8), blockType(9, 8));
 booleanOperands(true);
 booleanOperands(false);
+
+function countTerminators(): number {
+    const data = new Uint8Array([97, 98, 0, 33]);
+    let index = 0;
+    let remaining = 1;
+    for (; remaining > 0; remaining -= !data[index++] as unknown as number) {}
+    const counts: number[] = [4];
+    counts[0] *= (data[index] === 33) as unknown as number;
+    return index * 10 + counts[0];
+}
+console.log(countTerminators(), 9 - (true as unknown as number), -(false as unknown as number));
