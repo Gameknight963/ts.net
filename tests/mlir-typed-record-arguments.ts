@@ -604,3 +604,11 @@ function readHeaderName(bytes: Uint8Array): number {
 const tupleInput = new Uint8Array([5]);
 const [tupleMethod, , tupleExtended, tupleNext] = readTupleHeader(tupleInput, false);
 console.log(tupleMethod, tupleExtended, tupleNext, readHeaderName(tupleInput), tupleReads);
+
+function readTupleOffsets(wide: boolean) {
+    if (wide) return [10, 20, 30, 1] as const;
+    return [1, 2, 3, 0] as const;
+}
+
+const [tupleOffset, tupleSize, , tupleWide] = readTupleOffsets(true);
+console.log(tupleOffset, tupleSize, tupleWide);

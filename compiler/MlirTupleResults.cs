@@ -19,7 +19,10 @@ internal sealed partial class MlirPlainClasses
         foreach (var (function, calls, _) in sites)
         {
             int symbol = function.symbol;
-            if (!ArrayType(function) || RecordResults.ContainsKey(symbol) || ListResults.ContainsKey(symbol) ||
+            // Inferred unions of tuples can arrive as Any. The literals and
+            // their consumers establish the physical layout in either case.
+            if (function.type == 0 || get_type(function.type, c).kind is not (TypeKind.Array or TypeKind.Any) ||
+                RecordResults.ContainsKey(symbol) || ListResults.ContainsKey(symbol) ||
                 captures.OwnedArrayReturns.ContainsKey(symbol) || calls.Length == 0) continue;
             // No call may observe the result as a JavaScript array. An array
             // iterator override also prevents the typed module from being emitted.
