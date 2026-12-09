@@ -376,8 +376,16 @@ mlir::LogicalResult ClrDelegateOp::verify() {
     if (!delegate || !callee || op->getAttrs().size() != 1)
         return emitOpError("requires a delegate type and flat callee");
     auto target = mlir::SymbolTable::lookupNearestSymbolFrom<mlir::func::FuncOp>(op, callee);
-    if (!target || target.isExternal() || target.getFunctionType() != delegate.getSignature())
+    if (!target || target.isExternal())
         return emitOpError("requires a defined function with the matching signature");
+    auto captures = op->getOperandTypes();
+    auto signature = target.getFunctionType();
+    if (captures.size() > 1 || (!captures.empty() &&
+        (!mlir::isa<Uint8ArrayType, Uint16ArrayType, Int32ArrayType>(captures.front()) ||
+         signature.getNumInputs() == 0 || signature.getInput(0) != captures.front())) ||
+        signature.getInputs().drop_front(captures.size()) != delegate.getSignature().getInputs() ||
+        signature.getResults() != delegate.getSignature().getResults())
+        return emitOpError("requires a matching signature with at most one bound typed array");
     return mlir::success();
 }
 

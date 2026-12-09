@@ -12,7 +12,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, int> FixedRecordArrays = [];
     internal readonly HashSet<int> RecordListCopies = [];
     internal readonly Dictionary<int, Node> RecordSortComparators = [];
-    sealed record RecordSort(Node Comparator, int[] Reads);
+    internal sealed record RecordSort(Node Comparator, int[] Reads, int Capture);
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, Dictionary<int, int> Copies,
         Dictionary<int, RecordSort> Sorts);
@@ -236,7 +236,8 @@ internal sealed partial class MlirPlainClasses
                     int call = Parent(id);
                     if (call == 0 || incoming[call] != 1 || N(call).left != id ||
                         N(Parent(call)) is not { kind: NodeKind.Expression } statement || statement.left != call ||
-                        PlanSort(N(call)) is not {} sort) return;
+                        PlanRecordSort(N(call), c, captures, incoming) is not {} sort ||
+                        sort.Capture != 0 && !captures.CanBindSortCapture(sort.Capture, call)) return;
                     sorts.Add(call, sort);
                 }
                 else return;
@@ -250,53 +251,63 @@ internal sealed partial class MlirPlainClasses
                 layout.All(field => field.Storage == "!tsnet.number")) return;
             literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies, sorts));
         }
+    }
 
-        RecordSort PlanSort(Node call)
+    internal static RecordSort PlanRecordSort(Node call, Compiler c, MlirCapturePlan captures, int[] incoming)
+    {
+        Node N(int id) => get_node(id, c);
+        if (call is not { kind: NodeKind.Call, children: not 0, right: 0, third: 0, fourth: 0 } ||
+            incoming[call.children] != 1 ||
+            N(call.children) is not { kind: NodeKind.FunctionValue, left: not 0, next: 0, constant: false } value ||
+            !is_text(get_token(value.token, c).text, "arrow function", c) ||
+            N(value.left) is not { kind: NodeKind.Function, children: not 0, left: not 0, right: 0, third: 0, fourth: 0,
+                internal_continuation: false } comparator || get_type(comparator.type, c).kind != TypeKind.Number)
+            return null;
+        var first = N(comparator.children);
+        if (first.next == 0 || !OrdinaryForwardingParameter(first) || first.constant ||
+            N(first.next) is not { next: 0, constant: false } second || !OrdinaryForwardingParameter(second) ||
+            captures.Captured.Contains(first.symbol) || captures.Captured.Contains(second.symbol)) return null;
+
+        var body = N(comparator.left);
+        if (body.kind == NodeKind.Block && body.children != 0) body = N(body.children);
+        if (body is not { kind: NodeKind.Return, left: not 0, next: 0 }) return null;
+
+        var reads = new List<int>();
+        var pending = new Stack<int>();
+        int capture = 0;
+        pending.Push(body.left);
+        while (pending.TryPop(out int id))
         {
-            if (call is not { kind: NodeKind.Call, children: not 0, right: 0, third: 0, fourth: 0 } ||
-                incoming[call.children] != 1 ||
-                N(call.children) is not { kind: NodeKind.FunctionValue, left: not 0, next: 0, constant: false } value ||
-                !is_text(get_token(value.token, c).text, "arrow function", c) ||
-                N(value.left) is not { kind: NodeKind.Function, children: not 0, left: not 0, right: 0, third: 0, fourth: 0,
-                    internal_continuation: false } comparator || get_type(comparator.type, c).kind != TypeKind.Number)
-                return null;
-            var first = N(comparator.children);
-            if (first.next == 0 || !OrdinaryForwardingParameter(first) || first.constant ||
-                N(first.next) is not { next: 0, constant: false } second || !OrdinaryForwardingParameter(second) ||
-                captures.Captured.Contains(first.symbol) || captures.Captured.Contains(second.symbol)) return null;
-
-            var body = N(comparator.left);
-            if (body.kind == NodeKind.Block && body.children != 0) body = N(body.children);
-            if (body is not { kind: NodeKind.Return, left: not 0, next: 0 }) return null;
-
-            var reads = new List<int>();
-            var pending = new Stack<int>();
-            pending.Push(body.left);
-            while (pending.TryPop(out int id))
+            var node = N(id);
+            if (node.kind == NodeKind.Number) continue;
+            if (node is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                N(node.left) is { kind: NodeKind.Name } receiver &&
+                (receiver.symbol == first.symbol || receiver.symbol == second.symbol))
             {
-                var node = N(id);
-                if (node.kind == NodeKind.Number) continue;
-                if (node is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
-                    N(node.left) is { kind: NodeKind.Name } receiver &&
-                    (receiver.symbol == first.symbol || receiver.symbol == second.symbol))
-                {
-                    reads.Add(id);
-                    continue;
-                }
-                int token = get_token(node.token, c).text;
-                if (node.kind == NodeKind.Unary && (is_text(token, "+", c) || is_text(token, "-", c)))
-                {
-                    pending.Push(node.left);
-                    continue;
-                }
-                if (node.kind != NodeKind.Binary ||
-                    !(is_text(token, "-", c) || is_text(token, "+", c) || is_text(token, "*", c) ||
-                      is_text(token, "/", c) || is_text(token, "%", c) || is_text(token, "||", c))) return null;
-                pending.Push(node.left);
-                pending.Push(node.right);
+                reads.Add(id);
+                continue;
             }
-            return new RecordSort(comparator, reads.ToArray());
+            if (node is { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                N(node.left) is { kind: NodeKind.Name, symbol: not 0 } array &&
+                captures.Captured.Contains(array.symbol) && (capture == 0 || capture == array.symbol))
+            {
+                capture = array.symbol;
+                pending.Push(node.right);
+                continue;
+            }
+            int token = get_token(node.token, c).text;
+            if (node.kind == NodeKind.Unary && (is_text(token, "+", c) || is_text(token, "-", c)))
+            {
+                pending.Push(node.left);
+                continue;
+            }
+            if (node.kind != NodeKind.Binary ||
+                !(is_text(token, "-", c) || is_text(token, "+", c) || is_text(token, "*", c) ||
+                  is_text(token, "/", c) || is_text(token, "%", c) || is_text(token, "||", c))) return null;
+            pending.Push(node.left);
+            pending.Push(node.right);
         }
+        return new RecordSort(comparator, reads.ToArray(), capture);
     }
 
     void SelectRecordList(RecordList list, Field[] layout, MlirCapturePlan captures, Compiler c)

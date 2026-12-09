@@ -15,10 +15,10 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
-        Value CreateTypedCallback(Node function)
+        Value CreateTypedCallback(Node function, Value? captured = null)
         {
             string type = owner.CallbackType(function);
-            return Instruction($"\"tsnet.clr_delegate\"() {{callee = @{owner.FunctionName(function)}}} : () -> {type}", type);
+            return Instruction($"\"tsnet.clr_delegate\"({captured?.Name}) {{callee = @{owner.FunctionName(function)}}} : ({captured?.Type}) -> {type}", type);
         }
 
         Value InvokeTypedCallback(Node call, Node target, bool direct)

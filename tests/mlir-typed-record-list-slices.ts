@@ -50,3 +50,23 @@ function sortSmall(count: number): number {
     return leaves.length;
 }
 console.log(sortSmall(0), sortSmall(1));
+
+type HuffmanLeaf = { s: number; f: number };
+
+function sortByCodeLength(): number {
+    const leaves: HuffmanLeaf[] = [{ s: 0, f: 2 }, { s: 1, f: 3 }, { s: 2, f: 1 }, { s: 3, f: 3 }];
+    const copied: HuffmanLeaf[] = leaves.slice();
+    const lengths: Uint16Array = new Uint16Array(4);
+    lengths[1] = 7;
+    lengths[2] = 7;
+    lengths[3] = 7;
+    copied.sort((a: HuffmanLeaf, b: HuffmanLeaf): number => lengths[b.s] - lengths[a.s] || a.f - b.f);
+    console.log(copied[0].s, copied[1].s, copied[2].s, copied[3].s, leaves[0].s);
+    lengths[0] = 9;
+    lengths[2] = 0;
+    copied.sort((a: HuffmanLeaf, b: HuffmanLeaf): number => lengths[b.s] - lengths[a.s] || a.f - b.f);
+    console.log(copied[0].s, copied[1].s, copied[2].s, copied[3].s, leaves[0].s);
+    return copied.length;
+}
+
+console.log(sortByCodeLength());

@@ -122,7 +122,7 @@ public:
 template<typename Concrete, template<typename> class Operands, template<typename> class Results>
 using RecordOp = mlir::Op<Concrete, Operands, Results, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors>;
 
-class ClrDelegateOp : public RecordOp<ClrDelegateOp, mlir::OpTrait::ZeroOperands, mlir::OpTrait::OneResult> {
+class ClrDelegateOp : public RecordOp<ClrDelegateOp, mlir::OpTrait::VariadicOperands, mlir::OpTrait::OneResult> {
 public:
     using Op::Op;
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrDelegateOp)

@@ -240,7 +240,8 @@ internal sealed partial class MlirFrontend
         Value SortRecordList(Node call, Node comparator)
         {
             var list = Expression(N(call.left).left);
-            var compare = CreateTypedCallback(comparator);
+            var compare = owner.captures.RecordSortCaptures.TryGetValue(comparator.symbol, out var array)
+                ? CreateTypedCallback(comparator, Read(array)) : CreateTypedCallback(comparator);
             Line($"\"tsnet.clr_list_sort\"({list.Name}, {compare.Name}) : ({list.Type}, {compare.Type}) -> ()");
             return new("", "void");
         }

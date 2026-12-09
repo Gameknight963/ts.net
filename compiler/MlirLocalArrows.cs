@@ -134,17 +134,35 @@ internal sealed partial class MlirCapturePlan
                 if (id == ancestor) return true;
             return false;
         }
-        bool Precedes(int declaration, int call)
+        bool Precedes(int declaration, int call) => BindingPrecedes(declaration, call, incoming, c);
+
+        bool UnsupportedBindingUse(int read, bool mutable)
         {
-            int block = Parent(declaration);
-            if (N(block).kind != NodeKind.Block || incoming[block] != 1 || incoming[declaration] != 1) return false;
-            if (LaterStatement(declaration, block, call)) return true;
-            if (N(block).name != 0 || N(Parent(block)).kind != NodeKind.Block) return false;
-            // The frontend groups multiple declarators in a transparent block.
-            for (int child = N(block).children; child != 0; child = N(child).next)
-                if (N(child).kind != NodeKind.Variable) return false;
-            return LaterStatement(block, Parent(block), call);
+            for (int child = read, id = Parent(read); id != 0; child = id, id = Parent(id))
+            {
+                var context = N(id);
+                if (context.kind is NodeKind.Function or NodeKind.Property or NodeKind.Index) return false;
+                if (context.kind == NodeKind.Destructure && context.left != child ||
+                    context.left == child && (context.kind is NodeKind.ForOf or NodeKind.ForIn ||
+                        !mutable && context.kind is (NodeKind.Assign or NodeKind.Update))) return true;
+            }
+            return false;
         }
+    }
+
+    bool BindingPrecedes(int declaration, int call, int[] incoming, Compiler c)
+    {
+        int Parent(int id) => Parents.at(id);
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        int block = Parent(declaration);
+        if (N(block).kind != NodeKind.Block || incoming[block] != 1 || incoming[declaration] != 1) return false;
+        if (LaterStatement(declaration, block, call)) return true;
+        if (N(block).name != 0 || N(Parent(block)).kind != NodeKind.Block) return false;
+        // The frontend groups multiple declarators in a transparent block.
+        for (int child = N(block).children; child != 0; child = N(child).next)
+            if (N(child).kind != NodeKind.Variable) return false;
+        return LaterStatement(block, Parent(block), call);
+
         bool LaterStatement(int declaration, int block, int call)
         {
             while (call != 0 && Parent(call) != block)
@@ -155,19 +173,6 @@ internal sealed partial class MlirCapturePlan
             if (call == 0 || incoming[call] != 1) return false;
             for (int sibling = N(declaration).next; sibling != 0; sibling = N(sibling).next)
                 if (sibling == call) return true;
-            return false;
-        }
-        bool UnsupportedBindingUse(int read, bool mutable)
-        {
-            for (int child = read, id = Parent(read); id != 0; child = id, id = Parent(id))
-            {
-                var context = N(id);
-                if (context.kind is NodeKind.Function or NodeKind.Property or NodeKind.Index) return false;
-                if (context.kind == NodeKind.Destructure && context.left != child ||
-                    context.left == child && (context.kind is NodeKind.ForOf or NodeKind.ForIn ||
-                        !mutable && context.kind is (NodeKind.Assign or NodeKind.Update)))
-                    return true;
-            }
             return false;
         }
     }
@@ -240,7 +245,8 @@ internal sealed partial class MlirFrontend
             function is {} fn && owner.captures.VoidLocalArrows.Contains(fn.symbol);
 
         Node[] LocalArrowCaptures(Node function) =>
-            owner.captures.LocalArrowFunctions.TryGetValue(function.symbol, out var arrow) ? arrow.Captures : [];
+            owner.captures.LocalArrowFunctions.TryGetValue(function.symbol, out var arrow) ? arrow.Captures :
+            owner.captures.RecordSortCaptures.TryGetValue(function.symbol, out var array) ? [array] : [];
 
         IEnumerable<string> LocalArrowParameters(Node function) =>
             LocalArrowCaptures(function).Select(binding => $"%capture{binding.symbol}: {LocalArrowCaptureType(binding)}");

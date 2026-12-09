@@ -98,6 +98,7 @@ internal sealed partial class MlirCapturePlan
             aliases.Add((binding.symbol, sites.Where(site => site.Allocation.ArraySource != 0).Select(site => site.Id).ToArray()));
         }
         if (constructors.Count == 0 && byteLiterals.Count == 0 && byteCopies.Count == 0) return;
+        FindRecordSortCaptures(c, names, incoming);
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var functions = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming,
                 parameter => CanUseOptionalArray(parameter) || CanUseArrayDefault(parameter), CanUseArrayDefault)
@@ -430,7 +431,8 @@ internal sealed partial class MlirCapturePlan
         {
             if (declarations[symbol].Count() != 1 || TypedArrayBindings.ContainsKey(symbol)) return false;
             var (id, binding) = declarations[symbol].Single();
-            if (binding.Scope == 0 ? !module.Contains(id) : Captured.Contains(symbol) && !CapturedOnlyByLocalArrows(symbol)) return false;
+            if (binding.Scope == 0 ? !module.Contains(id) : Captured.Contains(symbol) &&
+                !CapturedOnlyByLocalArrows(symbol) && !CapturedOnlyByRecordSorts(symbol)) return false;
             if (!bindings.TryAdd(symbol, storage)) return bindings[symbol] == storage;
             bool borrow = CanBorrowCapturedArray(symbol);
             if (binding.Storage.constant || binding.IsParameter && !borrow)

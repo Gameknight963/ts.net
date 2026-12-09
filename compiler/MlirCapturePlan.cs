@@ -271,6 +271,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanTypedClosures(c);
             result.PlanTypedPromises(c);
             result.PlainClasses.SelectRecordArguments(c, result);
+            result.FinalizeRecordSortCaptures();
         }
         if (!result.Enabled) return result;
         // All declaration objects are created once per entry run. Even a direct

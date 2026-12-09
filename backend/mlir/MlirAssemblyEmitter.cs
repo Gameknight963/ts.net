@@ -1454,14 +1454,24 @@ internal static partial class MlirAssemblyEmitter
                         }
                         case "tsnet.clr_delegate":
                         {
-                            Arity(0, 1);
+                            int captures = op.Operands.Length;
+                            Arity(captures, 1);
                             var symbol = Take("callee");
                             if (Result().Signature is not { } signature || Result().Kind != Kind.ClrDelegate ||
                                 symbol.Kind != "symbol" || !byName.TryGetValue(Text(symbol.Hex), out var target) ||
-                                target.Source.Blocks.IsEmpty || !target.Inputs.AsSpan().SequenceEqual(signature.Parameters) ||
+                                target.Source.Blocks.IsEmpty || captures > 1 || target.Inputs.Length < captures ||
+                                !target.Inputs.AsSpan()[captures..].SequenceEqual(signature.Parameters) ||
                                 target.Output != signature.Result)
                                 throw Unsupported("Invalid CLR delegate target");
-                            Ins(0x14);
+                            if (captures == 0) Ins(0x14);
+                            else
+                            {
+                                var state = f.Values[op.Operands[0]].Type;
+                                if (state.Kind is not (Kind.ByteReadBuffer or Kind.Uint16Array or Kind.Int32Array) ||
+                                    target.Inputs[0] != state)
+                                    throw Unsupported("Invalid bound array for CLR delegate");
+                                Load(op.Operands[0]);
+                            }
                             Ins(0xfe06, target.Method);
                             Ins(0x73, DelegateConstructor(IlType(Result())));
                             break;
