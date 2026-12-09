@@ -308,7 +308,8 @@ internal sealed partial class MlirCapturePlan
             }
             else if (!IsFixedViewElement(id) && !OwnedArrayUse(id, c, allowRecordField: true)) return;
         }
-        if (required.Any(entry => values.GetValueOrDefault(entry.Key) != entry.Value) ||
+        if (!BindArrayPresenceParameters() ||
+            required.Any(entry => values.GetValueOrDefault(entry.Key) != entry.Value) ||
             aliases.Any(alias => alias.Conversions.Any(site => !byteConversions.ContainsKey(site)))) return;
         // Representation follows values into their destinations. In particular a
         // view parameter does not force the caller's original array off byte[].
@@ -618,6 +619,56 @@ internal sealed partial class MlirCapturePlan
             if (!recordFields.TryAdd(field, storage)) return false;
             projections.Add(id, storage);
             return true;
+        }
+
+        bool BindArrayPresenceParameters()
+        {
+            if (projections.Count == 0) return true;
+            // A presence-only parameter cannot discover array storage from
+            // its body. Reuse a layout the main worklist already proved.
+            var fields = new Dictionary<(int Receiver, int Name), string>();
+            foreach (var (projection, storage) in projections)
+            {
+                var field = FieldKey(N(projection).right);
+                if (!fields.TryAdd(field, storage) && fields[field] != storage) fields[field] = null;
+            }
+            foreach (var group in functions.Values)
+            {
+                int position = 0;
+                for (int id = group.Function.children; id != 0; id = N(id).next, position++)
+                {
+                    var parameter = N(id);
+                    if (optional.ContainsKey(parameter.symbol) || bindings.ContainsKey(parameter.symbol) ||
+                        TypedArrayBindings.ContainsKey(parameter.symbol) || Captured.Contains(parameter.symbol) ||
+                        !CanUseOptionalArray(parameter) || !names[parameter.symbol].All(PresenceTest)) continue;
+
+                    string storage = null;
+                    foreach (var arguments in group.Arguments)
+                    {
+                        int argument = arguments[position];
+                        if (IsMissingOwnedArrayArgument(argument, c)) continue;
+                        int field = OptionalRecordProjectionField(argument);
+                        var incomingStorage = field == 0 ? null : fields.GetValueOrDefault(FieldKey(field));
+                        if (incomingStorage == null || (storage != null && storage != incomingStorage))
+                        {
+                            storage = null;
+                            break;
+                        }
+                        storage = incomingStorage;
+                    }
+                    if (storage != null && !BindParameter(group, position, parameter, storage)) return false;
+                }
+            }
+            return true;
+
+            (int Receiver, int Name) FieldKey(int id) => (N(N(id).left).symbol, N(id).name);
+
+            bool PresenceTest(int reference)
+            {
+                var use = N(Parents.at(reference));
+                return incoming[reference] == 1 && use.left == reference &&
+                    (IsNegation(use) || use.kind is NodeKind.If or NodeKind.Conditional);
+            }
         }
 
         bool ProveOptionalArrayUses(int owner, int body, int symbol, string storage, bool presentOnEntry)

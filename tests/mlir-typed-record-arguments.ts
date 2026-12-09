@@ -329,6 +329,22 @@ const suppliedOutput = new Uint8Array(2);
 console.log(fillOutput(), fillOutput({}), fillOutput({ out: suppliedOutput }), suppliedOutput[0]);
 console.log(fillOutput({ out: new Uint8Array(0) }), outputAllocations);
 
+function missingDictionary(dictionary?: unknown): boolean { return !dictionary; }
+
+function dictionaryLength(dictionary?: Uint8Array): number {
+    const present = dictionary || new Uint8Array(3);
+    return present.length;
+}
+
+function readDictionaryOptions(options?: BufferOptions): number {
+    const missing = missingDictionary(options && options.dictionary);
+    return dictionaryLength(options && options.dictionary) + (missing ? 100 : 0);
+}
+
+console.log(readDictionaryOptions(), readDictionaryOptions({}));
+console.log(readDictionaryOptions({ dictionary: new Uint8Array(0) }),
+    readDictionaryOptions({ dictionary: new Uint8Array(4) }));
+
 interface WordOptions { words?: Uint16Array }
 function readOptionalWord(words?: Uint16Array): number {
     return words![tableIndex(-0)];

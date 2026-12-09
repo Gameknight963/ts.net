@@ -37,6 +37,14 @@ function readOptionalSlots(state?: ArrayHook): number {
 }
 console.log(readOptionalSlots(), readOptionalSlots(arrayHook));
 
+function missingSlots(slots?: unknown): boolean { return !slots; }
+function slotCount(slots?: Uint16Array): number { return (slots || new Uint16Array(2)).length; }
+function readSlotOptions(state?: ArrayHook): number {
+    const missing = missingSlots(state && state.slots);
+    return slotCount(state && state.slots) + (missing ? 10 : 0);
+}
+console.log(readSlotOptions(), readSlotOptions({ slots: new Uint16Array(0) }), missingSlots(0), missingSlots(1));
+
 function inheritedSlots(state: { __lookupGetter__?: Uint16Array }): number {
     const slots = state.__lookupGetter__ || new Uint16Array(7);
     return slots.length;
