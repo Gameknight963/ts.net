@@ -97,7 +97,8 @@ internal sealed partial class MlirCapturePlan
         }
         if (constructors.Count == 0 && byteLiterals.Count == 0 && byteCopies.Count == 0) return;
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
-        var functions = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming, CanUseOptionalArray)
+        var functions = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming,
+                parameter => CanUseOptionalArray(parameter) || CanUseArrayDefault(parameter), CanUseArrayDefault)
             .ToDictionary(group => group.Function.symbol);
         var calls = functions.Values
             .SelectMany(group => group.Calls.Select((call, index) => (call, index, group)))
@@ -143,10 +144,13 @@ internal sealed partial class MlirCapturePlan
                 if (!Queue(parent, Uint8ArrayStorage)) return;
             }
             else if (use is { kind: NodeKind.Variable, right: 0, third: 0, fourth: 0 } &&
-                use.left == id && Declarations.TryGetValue(parent, out var declaration) &&
-                !declaration.IsVar && !declaration.IsParameter)
+                use.left == id && Declarations.TryGetValue(parent, out var declaration) && !declaration.IsVar)
             {
-                if (!Bind(use.symbol, storage)) return;
+                if (declaration.IsParameter)
+                {
+                    if (!CanUseArrayDefault(use) || !BindParameterInFunction(parent, use.symbol, storage)) return;
+                }
+                else if (!Bind(use.symbol, storage)) return;
             }
             else if (use.kind == NodeKind.Assign && use.right == id && N(use.left) is { kind: NodeKind.Name } target &&
                 PlainArrayAssignment(use, c))
@@ -160,16 +164,8 @@ internal sealed partial class MlirCapturePlan
             }
             else if (use.right == id && IsArrayFallback(use) && N(use.left) is { kind: NodeKind.Name } input)
             {
-                if (!functions.TryGetValue(N(FunctionOwner(parent)).symbol, out var group)) return;
-                int position = 0;
-                int parameter = group.Function.children;
-                while (parameter != 0 && N(parameter).symbol != input.symbol)
-                {
-                    parameter = N(parameter).next;
-                    position++;
-                }
-                if (parameter == 0 || !CanUseOptionalArray(N(parameter)) ||
-                    !BindParameter(group, position, N(parameter), storage)) return;
+                if (!Bindings.TryGetValue(input.symbol, out var binding) || !binding.IsParameter ||
+                    !CanUseOptionalArray(binding.Source) || !BindParameterInFunction(parent, input.symbol, storage)) return;
             }
             else if (use.kind == NodeKind.Return && use.left == id)
             {
@@ -276,18 +272,49 @@ internal sealed partial class MlirCapturePlan
                 return incoming[read] == 1 && parent.left == read && IsArrayFallback(parent);
             });
 
+        bool CanUseArrayDefault(Node parameter) =>
+            parameter is { left: not 0, constant: true } && OrdinaryForwardingParameter(parameter with { left = 0 }) &&
+            !Captured.Contains(parameter.symbol) && names[parameter.symbol].All(ReadsInBody);
+
+        bool ReadsInBody(int read)
+        {
+            for (int id = read; id != 0; id = Parents.at(id))
+            {
+                if (Declarations.TryGetValue(id, out var declaration) && declaration.IsParameter) return false;
+                if (N(id).kind == NodeKind.Function) return true;
+            }
+            return false;
+        }
+
+        bool BindParameterInFunction(int use, int symbol, string storage)
+        {
+            if (!functions.TryGetValue(N(FunctionOwner(use)).symbol, out var group)) return false;
+            int position = 0;
+            for (int parameter = group.Function.children; parameter != 0; parameter = N(parameter).next, position++)
+                if (N(parameter).symbol == symbol) return BindParameter(group, position, N(parameter), storage);
+            return false;
+        }
+
         bool BindParameter(MlirPlainClasses.RootCallSites group, int position, Node parameter, string storage)
         {
-            bool mayBeMissing = CanUseOptionalArray(parameter);
+            bool hasArrayDefault = CanUseArrayDefault(parameter);
+            bool mayBeMissing = hasArrayDefault || CanUseOptionalArray(parameter);
             if (mayBeMissing)
             {
                 if (!optional.TryAdd(parameter.symbol, storage)) return optional[parameter.symbol] == storage;
-                if (TypedArrayBindings.ContainsKey(parameter.symbol) || !bindings.TryAdd(parameter.symbol, storage)) return false;
-                foreach (int read in names[parameter.symbol])
+                if (hasArrayDefault)
                 {
-                    int expression = Parents.at(read);
-                    fallbacks.Add(expression);
-                    if (!Require(N(expression).right, storage) || !Queue(expression, storage)) return false;
+                    if (!Require(parameter.left, storage) || !Bind(parameter.symbol, storage)) return false;
+                }
+                else
+                {
+                    if (TypedArrayBindings.ContainsKey(parameter.symbol) || !bindings.TryAdd(parameter.symbol, storage)) return false;
+                    foreach (int read in names[parameter.symbol])
+                    {
+                        int expression = Parents.at(read);
+                        fallbacks.Add(expression);
+                        if (!Require(N(expression).right, storage) || !Queue(expression, storage)) return false;
+                    }
                 }
             }
             else if (!Bind(parameter.symbol, storage)) return false;
@@ -452,9 +479,10 @@ internal sealed partial class MlirFrontend
         Value OwnedArrayFallback(Node node)
         {
             var value = Expression(node.left);
-            var present = Call($"__tsnet_{IntegerArrayFamily(value.Type)}_array_present", "i1", value);
-            return Merge(present, () => value, () => Expression(node.right), node);
+            return Merge(OwnedArrayPresent(value), () => value, () => Expression(node.right), node);
         }
+
+        Value OwnedArrayPresent(Value value) => Call($"__tsnet_{IntegerArrayFamily(value.Type)}_array_present", "i1", value);
 
         Value MissingOwnedArrayArgument(Node parameter)
         {

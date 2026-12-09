@@ -2046,7 +2046,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     }
                     if (p.left != 0)
                     {
-                        var missing = Paired(argument.Type) ? Not(Defined(argument))
+                        var missing = owner.captures.OptionalOwnedArrayParameters.Contains(p.symbol) ? Not(OwnedArrayPresent(argument))
+                            : Paired(argument.Type) ? Not(Defined(argument))
                             : Call("__tsnet_is_undefined", "i1", argument);
                         // The present arm is known defined by the default's
                         // undefined-only test, even when the argument flag is

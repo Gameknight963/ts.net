@@ -38,7 +38,8 @@ internal sealed partial class MlirPlainClasses
     internal readonly record struct RootCallSites(Node Function, int[] Calls, int[][] Arguments);
 
     internal static IEnumerable<RootCallSites> FindRootCallSites(Compiler c, MlirCapturePlan captures,
-        ILookup<int, int> names, ILookup<int, int> functionValues, int[] incoming, Func<Node, bool> canOmit = null)
+        ILookup<int, int> names, ILookup<int, int> functionValues, int[] incoming,
+        Func<Node, bool> canOmit = null, Func<Node, bool> supportsDefault = null)
     {
         foreach (var sites in captures.ModuleArrows.Values) yield return sites;
         foreach (var (symbol, function) in captures.RootFunctions)
@@ -46,17 +47,17 @@ internal sealed partial class MlirPlainClasses
             if (function.right != 0 || function.fourth != 0 || function.internal_continuation ||
                 captures.Captured.Contains(symbol) || captures.WrittenFunctions.Contains(symbol) ||
                 functionValues.Contains(symbol)) continue;
-            if (OrdinaryCallSites(c, captures, symbol, function, names, incoming, canOmit) is {} sites)
+            if (OrdinaryCallSites(c, captures, symbol, function, names, incoming, canOmit, supportsDefault) is {} sites)
                 yield return sites;
         }
     }
 
     internal static RootCallSites? OrdinaryCallSites(Compiler c, MlirCapturePlan captures, int binding, Node function,
-        ILookup<int, int> names, int[] incoming, Func<Node, bool> canOmit = null)
+        ILookup<int, int> names, int[] incoming, Func<Node, bool> canOmit = null, Func<Node, bool> supportsDefault = null)
     {
         Node N(int id) => get_node(id, c);
         var parameters = CallbackNodes(c, function.children).ToArray();
-        if (!parameters.All(id => OrdinaryForwardingParameter(N(id)))) return null;
+        if (!parameters.All(id => OrdinaryForwardingParameter(N(id)) || supportsDefault?.Invoke(N(id)) == true)) return null;
         var sites = new List<int[]>();
         var callIds = new List<int>();
         foreach (int name in names[binding])

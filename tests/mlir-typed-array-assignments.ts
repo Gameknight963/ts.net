@@ -71,3 +71,18 @@ const secondOutput = outputOr(undefined);
 firstOutput[0] = 31;
 console.log(emptyOutput.length, sourceOutput[0], secondOutput[0], allocations);
 console.log(outputNullish()[0], outputNullish(new Uint16Array([3]))[0]);
+
+let order = "";
+function makeDefault(label: string): Uint8Array {
+    order += label;
+    return new Uint8Array([5]);
+}
+function withDefaults(first: Uint8Array = makeDefault("a"), second: Uint8Array = makeDefault("b")): Uint8Array {
+    first[0] += second[0];
+    return first;
+}
+const defaultOutput = withDefaults(undefined, makeDefault("x"));
+const bothDefaults = withDefaults();
+const provided = new Uint8Array([20]);
+withDefaults(provided);
+console.log(defaultOutput[0], bothDefaults[0], provided[0], order);
