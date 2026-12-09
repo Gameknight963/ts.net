@@ -111,14 +111,39 @@ static class TypedCodeChecks
                 %result = "tsnet.clr_record_read"(%alias) {field = "value"} : ({{record}}) -> f64
                 return %result : f64
               }
+              func.func @earlier() -> f64 {
+                %fresh = "tsnet.clr_record_new"() : () -> {{record}}
+                %result = "tsnet.clr_record_read"(%fresh) {field = "value"} : ({{record}}) -> f64
+                %value = arith.constant 9.0 : f64
+                "tsnet.clr_record_write"(%fresh, %value) {field = "value"} : ({{record}}, f64) -> ()
+                return %result : f64
+              }
+              func.func @loop() -> f64 {
+                %fresh = "tsnet.clr_record_new"() : () -> {{record}}
+                %first = arith.constant true
+                %finished = arith.constant false
+                %value = arith.constant 9.0 : f64
+                cf.br ^body(%first : i1)
+              ^body(%again: i1):
+                %result = "tsnet.clr_record_read"(%fresh) {field = "value"} : ({{record}}) -> f64
+                "tsnet.clr_record_write"(%fresh, %value) {field = "value"} : ({{record}}, f64) -> ()
+                cf.cond_br %again, ^body(%finished : i1), ^exit(%result : f64)
+              ^exit(%answer: f64):
+                return %answer : f64
+              }
             }
             """;
         const string pipeline = "builtin.module(tsnet-scalar-records,canonicalize)";
         string optimized = session.Optimize(source, pipeline);
         int boundary = optimized.IndexOf("func.func @conditional", StringComparison.Ordinal);
+        int earlier = optimized.IndexOf("func.func @earlier", StringComparison.Ordinal);
+        int loop = optimized.IndexOf("func.func @loop", StringComparison.Ordinal);
         if (boundary < 0 || optimized[..boundary].Contains("tsnet.clr_record_read", StringComparison.Ordinal) ||
             !optimized[boundary..].Contains("tsnet.clr_record_read", StringComparison.Ordinal) ||
-            !optimized[boundary..].Contains("tsnet.clr_record_equal", StringComparison.Ordinal))
+            !optimized[boundary..].Contains("tsnet.clr_record_equal", StringComparison.Ordinal) ||
+            earlier < boundary || loop < earlier ||
+            optimized[earlier..loop].Contains("tsnet.clr_record_read", StringComparison.Ordinal) ||
+            !optimized[loop..].Contains("tsnet.clr_record_read", StringComparison.Ordinal))
             throw new InvalidOperationException("Fresh record forwarding missed a proven field or rewrote an unknown reference");
         var context = new AssemblyLoadContext("FreshRecordFields", isCollectible: true);
         try
@@ -128,8 +153,10 @@ static class TypedCodeChecks
             var run = program.GetMethod("run")!.CreateDelegate<Func<bool, double>>();
             var conditional = program.GetMethod("conditional")!.CreateDelegate<Func<bool, double>>();
             var mixed = program.GetMethod("mixed")!.CreateDelegate<Func<bool, double>>();
+            var firstRead = program.GetMethod("earlier")!.CreateDelegate<Func<double>>();
+            var loopRead = program.GetMethod("loop")!.CreateDelegate<Func<double>>();
             if (run(false) != 7 || run(true) != 7 || conditional(false) != 0 || conditional(true) != 9 ||
-                mixed(false) != 11 || mixed(true) != 0)
+                mixed(false) != 11 || mixed(true) != 0 || firstRead() != 0 || loopRead() != 9)
                 throw new InvalidOperationException("Fresh record forwarding changed the branch result");
         }
         finally { context.Unload(); }

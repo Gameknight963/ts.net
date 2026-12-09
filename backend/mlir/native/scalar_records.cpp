@@ -32,6 +32,25 @@ bool sameRecordOnEveryEdge(BlockArgument argument, const llvm::DenseSet<Value> &
     return true;
 }
 
+bool writeCanReachRead(Operation *write, Operation *read,
+                       llvm::DenseMap<Block *, llvm::DenseSet<Block *>> &reachability) {
+    Block *entry = write->getBlock();
+    Block *destination = read->getBlock();
+    if (entry == destination && write->isBeforeInBlock(read)) return true;
+    auto [cached, fresh] = reachability.try_emplace(entry);
+    auto &reachable = cached->second;
+    if (fresh) {
+        // Seed successors so that returning to the entry requires a real cycle.
+        SmallVector<Block *> work(entry->getSuccessors().begin(), entry->getSuccessors().end());
+        while (!work.empty()) {
+            Block *block = work.pop_back_val();
+            if (reachable.insert(block).second)
+                work.append(block->getSuccessors().begin(), block->getSuccessors().end());
+        }
+    }
+    return reachable.contains(destination);
+}
+
 void forwardRecordFields(tsnet::ClrRecordNewOp allocation, DominanceInfo &dominance) {
     Value fresh = allocation->getResult(0);
     llvm::DenseSet<Value> aliases{fresh};
@@ -71,15 +90,21 @@ void forwardRecordFields(tsnet::ClrRecordNewOp allocation, DominanceInfo &domina
         for (Value alias : work) joins.erase(cast<BlockArgument>(alias));
     }
 
+    llvm::DenseMap<Block *, llvm::DenseSet<Block *>> reachability;
     for (auto read : reads) {
         if (!dominance.properlyDominates(allocation.getOperation(), read.getOperation())) continue;
         Value result = read->getResult(0);
         Value replacement;
         auto field = read->getAttrOfType<StringAttr>("field");
         if (auto entry = writes.find(field); entry != writes.end()) {
-            if (!entry->second || !dominance.properlyDominates(entry->second, read.getOperation())) continue;
-            replacement = entry->second->getOperand(1);
-        } else {
+            auto *write = entry->second;
+            if (!write) continue;
+            if (dominance.properlyDominates(write, read.getOperation()))
+                replacement = write->getOperand(1);
+            else if (writeCanReachRead(write, read.getOperation(), reachability))
+                continue;
+        }
+        if (!replacement) {
             OpBuilder builder(read);
             if (result.getType().isF64())
                 replacement = builder.create<arith::ConstantFloatOp>(read.getLoc(), APFloat(0.0), builder.getF64Type());
