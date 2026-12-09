@@ -31,6 +31,12 @@ const arrayHook: ArrayHook = {
 };
 console.log(readSlots(arrayHook));
 
+function readOptionalSlots(state?: ArrayHook): number {
+    const slots = (state && state.slots) || new Uint16Array(2);
+    return slots.length;
+}
+console.log(readOptionalSlots(), readOptionalSlots(arrayHook));
+
 function inheritedSlots(state: { __lookupGetter__?: Uint16Array }): number {
     const slots = state.__lookupGetter__ || new Uint16Array(7);
     return slots.length;

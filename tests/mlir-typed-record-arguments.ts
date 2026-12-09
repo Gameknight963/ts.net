@@ -313,6 +313,22 @@ console.log(forwardBuffers(new Uint8Array([6]), { dictionary: new Uint8Array([4]
 console.log(forwardBuffers(new Uint8Array([7]), { out: new Uint8Array(0), dictionary: undefined }));
 console.log(forwardOmittedBuffers(new Uint8Array([8])), forwardOmittedBuffers(new Uint8Array([9]), undefined));
 
+let outputAllocations = 0;
+function outputSize(): number {
+    outputAllocations++;
+    return 3;
+}
+
+function fillOutput(options?: BufferOptions): number {
+    const output = (options && options.out) || new Uint8Array(outputSize());
+    output[0] = 17;
+    return output.length;
+}
+
+const suppliedOutput = new Uint8Array(2);
+console.log(fillOutput(), fillOutput({}), fillOutput({ out: suppliedOutput }), suppliedOutput[0]);
+console.log(fillOutput({ out: new Uint8Array(0) }), outputAllocations);
+
 interface WordOptions { words?: Uint16Array }
 function readOptionalWord(words?: Uint16Array): number {
     return words![tableIndex(-0)];

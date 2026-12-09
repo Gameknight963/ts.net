@@ -273,6 +273,12 @@ internal sealed partial class MlirCapturePlan
                 fallbacks.Add(parent);
                 LinkArrayValue(storage, id, parent);
             }
+            else if (use.right == id && IsArrayFallback(use) && OptionalRecordProjectionField(use.left) != 0)
+            {
+                if (!PlanOptionalRecordProjection(use.left, storage) || !Queue(parent, storage)) return;
+                fallbacks.Add(parent);
+                LinkArrayValue(storage, id, parent);
+            }
             else if (use.right == id && PlainAssignment(use, c) && PlainProperty(use.left))
             {
                 if (!recordFields.TryAdd(parent, storage)) return;
