@@ -16,6 +16,9 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding NumericIndexReadBinding = new("Tsnet.Runtime", "", "Js", "IndexGetNumber");
     static readonly MlirExternalBinding NumericIndexStoreBinding = new("Tsnet.Runtime", "", "Js", "IndexSetNumberKeyValue");
     static readonly MlirExternalBinding Uint32ArrayStoreBinding = new("Tsnet.Runtime", "", "Js", "MlirWriteUint32Array");
+    static readonly MlirExternalBinding Uint8ArrayStoreBinding = new("Tsnet.Runtime", "", "Js", "MlirWriteUint8Array");
+    static readonly MlirExternalBinding Uint16ArrayStoreBinding = new("Tsnet.Runtime", "", "Js", "MlirWriteUint16Array");
+    static readonly MlirExternalBinding Int32ArrayStoreBinding = new("Tsnet.Runtime", "", "Js", "MlirWriteInt32Array");
     static readonly MlirExternalBinding EqualBinding = new("Tsnet.Runtime", "", "Js", "Equal");
     static readonly MlirExternalBinding UndefinedBinding = new("Tsnet.Runtime", "", "Js", "GetUndefined");
     static readonly MlirExternalBinding BoxStringBinding = new("Tsnet.Runtime", "", "Js", "MlirBoxString");
@@ -399,7 +402,7 @@ internal static partial class MlirAssemblyEmitter
         var objectStorage = new ObjectStorageEmitter(plan, program, jsRuntime);
         var frameSlots = new FrameSlots(plan, jsRuntime, functions, bindings);
         int indexGetInt32 = 0, indexGetInt32Number = 0, indexSetInt32 = 0, stringArrayReadAt = 0;
-        int uint32StoreConversion = 0;
+        int integerStoreConversion = 0;
         int recordNumberRead = 0, recordNumberProbe = 0, invokeNumber1 = 0, equalsString = 0;
         foreach (var f in functions)
         {
@@ -621,26 +624,46 @@ internal static partial class MlirAssemblyEmitter
                 Ins(0x20, (int)number);
                 return true;
             }
-            bool TryEmitUint32Store(Function callee, MlirOperation call)
+            bool TryEmitIntegerArrayStore(Function callee, MlirOperation call)
             {
                 if (callee.Output.Kind != Kind.Void ||
-                    callee.Inputs is not [{ Kind: Kind.Uint32Array }, { Kind: Kind.Double }, { Kind: Kind.Double }] ||
-                    !Binds(callee, Uint32ArrayStoreBinding) || !TryProjectedInt32(call.Operands[1], out int index))
+                    callee.Inputs is not [{ Kind: var array }, { Kind: Kind.Double }, { Kind: Kind.Double }] ||
+                    !TryProjectedInt32(call.Operands[1], out int index))
                     return false;
+
+                int opcode = array switch
+                {
+                    Kind.ByteReadBuffer when Binds(callee, Uint8ArrayStoreBinding) => 0x9c, // stelem.i1
+                    Kind.Uint16Array when Binds(callee, Uint16ArrayStoreBinding) => 0x9d, // stelem.i2
+                    Kind.Int32Array when Binds(callee, Int32ArrayStoreBinding) => 0x9e, // stelem.i4
+                    Kind.Uint32Array when Binds(callee, Uint32ArrayStoreBinding) => 0x9e,
+                    _ => 0
+                };
+                if (opcode == 0) return false;
 
                 // Out-of-range writes are ignored, including negative signed
                 // indices and unsigned values above the largest CLR array.
                 int skip = f.NextLabel++;
+                if (array == Kind.ByteReadBuffer && definitions[call.Operands[1]].Name == "arith.uitofp")
+                {
+                    // The byte helper rejects indices above int.MaxValue before reading the length.
+                    Load(index); Ins(0x16); Ins(0xfe04); Ins(0x3a, skip);
+                }
                 Load(index); Load(call.Operands[0]);
                 Ins(0x8e); // ldlen
                 Ins(0x69); // conv.i4
                 Ins(0xfe05); // clt.un
                 Ins(0x39, skip);
-                Load(call.Operands[0]); Load(index); Load(call.Operands[2]);
-                if (uint32StoreConversion == 0)
-                    uint32StoreConversion = plan.Method(6, jsRuntime, "ToInt32", -6, [-3]);
-                Ins(0x28, uint32StoreConversion);
-                Ins(0x9e); // stelem.i4
+                Load(call.Operands[0]); Load(index);
+                if (TryProjectedInt32(call.Operands[2], out int value)) Load(value);
+                else
+                {
+                    Load(call.Operands[2]);
+                    if (integerStoreConversion == 0)
+                        integerStoreConversion = plan.Method(6, jsRuntime, "ToInt32", -6, [-3]);
+                    Ins(0x28, integerStoreConversion);
+                }
+                Ins(opcode);
                 Ins(-1, skip);
                 return true;
             }
@@ -1270,7 +1293,7 @@ internal static partial class MlirAssemblyEmitter
                             }
                             if (TryEmitKnownEquality(callee, op)) break;
                             if (TryEmitInt32Conversion(callee, op)) break;
-                            if (TryEmitUint32Store(callee, op)) break;
+                            if (TryEmitIntegerArrayStore(callee, op)) break;
                             if (TryEmitStringArrayRead(callee, op)) break;
                             if (callee.Inputs.Length == 2 && callee.Inputs[0].Kind == Kind.CollectionView &&
                                 callee.Inputs[1].Kind == Kind.Int32 && callee.Output.Kind == Kind.CollectionBlock &&

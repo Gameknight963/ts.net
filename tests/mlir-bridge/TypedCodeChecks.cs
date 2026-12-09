@@ -41,6 +41,7 @@ static class TypedCodeChecks
         CheckRecursiveRecords(session);
         CheckFreshRecordFields(session);
         CheckTypedInlining(session);
+        CheckProjectedByteStores(session);
         Console.WriteLine("PASS typed emission and rejection of dynamic storage, runtime calls, and entry points");
 
         void Reject(string source, MlirExternalBinding? externalBinding = null, bool runtimeEntry = false)
@@ -57,6 +58,41 @@ static class TypedCodeChecks
             }
             throw new InvalidOperationException("A dynamic assembly passed typed-only validation");
         }
+    }
+
+    static void CheckProjectedByteStores(MlirSession session)
+    {
+        const string source = """
+            module {
+              func.func private @write(!tsnet.uint8_array, f64, f64)
+              func.func @store(%array: !tsnet.uint8_array, %index: i32, %value: i32) {
+                %key = arith.uitofp %index : i32 to f64
+                %item = arith.uitofp %value : i32 to f64
+                func.call @write(%array, %key, %item) : (!tsnet.uint8_array, f64, f64) -> ()
+                return
+              }
+            }
+            """;
+        var bindings = new Dictionary<string, MlirExternalBinding>
+        {
+            ["write"] = new("Tsnet.Runtime", "", "Js", "MlirWriteUint8Array")
+        };
+        var image = session.CompileAssembly(source, "ProjectedByteStores", bindings, pipeline: "builtin.module()", noDynamic: true);
+        var context = new AssemblyLoadContext("ProjectedByteStores", isCollectible: true);
+        try
+        {
+            var program = context.LoadFromStream(new MemoryStream(image)).GetType("Program", true)!;
+            var store = program.GetMethod("store")!.CreateDelegate<Action<byte[], int, int>>();
+            byte[] array = [0];
+            store(array, 0, -2);
+            store(array, -1, 0);
+            if (array[0] != 254) throw new InvalidOperationException("Projected unsigned byte store wrote the wrong value");
+            store(null!, -1, 0);
+            try { store(null!, 0, 0); }
+            catch (NullReferenceException) { return; }
+            throw new InvalidOperationException("A valid index into a null byte array did not throw");
+        }
+        finally { context.Unload(); }
     }
 
     static void CheckTypedInlining(MlirSession session)

@@ -93,3 +93,21 @@ const writeBits = (destination: Uint8Array, position: number, value: number) => 
 const packet = new Uint8Array(5);
 writeBits(packet, 5, 32767), writeBits(packet, 20, 3);
 console.log(packet[0], packet[1], packet[2], packet[3]);
+
+function projectedStores(key: number, input: number): number {
+    const bytes = new Uint8Array(1);
+    const words = new Uint16Array(1);
+    const signed = new Int32Array(1);
+    const unsigned = new Uint32Array(1);
+    bytes[key >>> 0] = input >>> 0;
+    words[key | 0] = input | 0;
+    signed[key | 0] = input >>> 0;
+    unsigned[key >>> 0] = input | 0;
+    console.log(bytes[0], words[0], signed[0], unsigned[0]);
+    words[key >>> 0] = value() | 0;
+    return words[0];
+}
+console.log(projectedStores(0, 2147549441));
+console.log(projectedStores(0, -1));
+console.log(projectedStores(-1, 2147549441));
+console.log(projectedStores(1, -1));
