@@ -2854,6 +2854,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.StringArrayLiterals.Contains(id)) return StringArrayLiteral(n);
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
                 case NodeKind.Index:
+                    if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var recordField))
+                        return ReadRecordProperty(id, n, recordField);
                     if (owner.captures.StringRowReads.Contains(id)) return ReadClrList(n, StringArrayStorage, nullOnMissing: true);
                     if (owner.captures.RegExpMatchReads.TryGetValue(id, out var capture)) return ReadTypedRegExpMatch(n, capture);
                     if (IsTypedByteRead(n)) return ReadTypedByte(n);
@@ -2985,6 +2987,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.PlainClasses.PrototypeCreations.TryGetValue(id, out var prototype))
+                        return ConstructPrototypeRecord(n, prototype);
                     if (owner.captures.TextDecoderCalls.TryGetValue(id, out var decoder)) return DecodeText(decoder, n);
                     if (owner.captures.OwnedByteSets.TryGetValue(id, out var transfer))
                         return SetByteWindow(transfer, n);
@@ -3221,13 +3225,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.NumberPromiseListLengths.Contains(id))
                         return ClrListCount(Expression(n.left));
                     if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var field))
-                    {
-                        var receiver = Expression(n.left);
-                        RequireClassReadReceiver(n.left, receiver, n.name);
-                        if (owner.captures.PlainClasses.ConstantFieldReads.TryGetValue(id, out int initializer))
-                            return Expression(initializer);
-                        return ReadClrField(receiver, field);
-                    }
+                        return ReadRecordProperty(id, n, field);
                     if (owner.Text(n.name) == "length" && n.fourth == 0 && owner.IsStringReceiver(N(n.left)))
                     {
                         var value = Expression(n.left);

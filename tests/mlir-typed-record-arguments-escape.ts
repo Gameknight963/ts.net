@@ -63,3 +63,13 @@ function printFallback(): void {
     console.log("table initializer");
 }
 console.log(readSlots({ slots: void printFallback() }));
+
+const changingPrototype = { inherited: 7 };
+const observedRows: any[] = [];
+for (let i = 0; i < 1; ++i) {
+    const row: any = Object.create(changingPrototype);
+    row.value = i;
+    observedRows.push(row);
+}
+changingPrototype.inherited = 9;
+console.log(observedRows[0]["inherited"], Object.hasOwn(observedRows[0], "inherited"));

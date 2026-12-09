@@ -47,6 +47,25 @@ internal sealed partial class MlirFrontend
             return Unpack(Instruction($"\"tsnet.clr_record_read\"({receiver.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({receiver.Type}) -> {storage}", storage));
         }
 
+        Value ReadRecordProperty(int id, Node node, MlirPlainClasses.Field field)
+        {
+            var receiver = Expression(node.left);
+            RequireClassReadReceiver(node.left, receiver, field.Name);
+            if (owner.captures.PlainClasses.ConstantFieldReads.TryGetValue(id, out int initializer))
+                return Expression(initializer);
+            return ReadClrField(receiver, field);
+        }
+
+        Value ConstructPrototypeRecord(Node call, MlirPlainClasses.PrototypeCreation plan)
+        {
+            var prototype = Expression(call.children);
+            string type = owner.PlainClassType(plan.Layout);
+            var instance = Instruction($"\"tsnet.clr_record_new\"() : () -> {type}", type);
+            foreach (var field in plan.Inherited)
+                WriteClrField(instance, field, ReadClrField(prototype, field), call);
+            return instance;
+        }
+
         static string ClassParameterSlot(int classSymbol, int parameter) => $"{classSymbol}.{parameter}";
 
         void InitializePlainClass(int declaration, int classSymbol)

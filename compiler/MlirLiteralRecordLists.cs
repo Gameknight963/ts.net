@@ -152,7 +152,9 @@ internal sealed partial class MlirPlainClasses
             .Select(entry => entry.Value).Where(binding =>
             binding.Storage.type != 0 && binding.Source.left != 0 && N(binding.Source.left).kind == NodeKind.Array &&
             get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } type &&
-            get_type(type.element, c).kind == TypeKind.Shape && !Lists.ContainsKey(binding.Storage.symbol)).ToArray();
+            (get_type(type.element, c).kind == TypeKind.Shape ||
+             prototypePushArguments.Count != 0 && get_type(type.element, c).kind == TypeKind.Any) &&
+            !Lists.ContainsKey(binding.Storage.symbol)).ToArray();
         if (candidates.Length == 0) return;
 
         int Parent(int id) => captures.Parents.at(id);
@@ -181,7 +183,15 @@ internal sealed partial class MlirPlainClasses
             {
                 for (int item = first; item != 0; item = N(item).next)
                 {
-                    var fields = incoming[item] == 1 ? LiteralFields(item, c) : null;
+                    if (incoming[item] != 1) return false;
+                    int initializer = item;
+                    Field[] fields;
+                    if (prototypePushArguments.TryGetValue(item, out var prototype))
+                    {
+                        initializer = prototype.Creation;
+                        fields = PrototypeCreations[initializer].Layout;
+                    }
+                    else fields = LiteralFields(item, c);
                     if (fields == null) return false;
                     if (layout == null)
                     {
@@ -191,7 +201,7 @@ internal sealed partial class MlirPlainClasses
                     else if (fields.Length != layout.Length || fields.Any(field =>
                         !fieldsByName.TryGetValue(field.Name, out var expected) || expected.Storage != field.Storage))
                         return false;
-                    if (!records.TryAdd(item, fields)) return false;
+                    if (!records.TryAdd(initializer, fields)) return false;
                 }
                 return true;
             }

@@ -9,6 +9,16 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> RecordComparisons = [];
     internal readonly HashSet<int> OptionalRecordParameters = [];
 
+    internal static int RecordReadName(Node node, Compiler c)
+    {
+        if (node is not { left: not 0, third: 0, fourth: 0, children: 0 }) return 0;
+        if (node is { kind: NodeKind.Property, right: 0 }) return node.name;
+        if (node.kind != NodeKind.Index || node.right == 0) return 0;
+        var key = get_node(node.right, c);
+        return key is { kind: NodeKind.String, left: 0, right: 0, third: 0, fourth: 0, children: 0 }
+            ? get_token(key.token, c).text : 0;
+    }
+
     sealed class OptionalRecordParameter(int body)
     {
         internal readonly int Body = body;
@@ -321,11 +331,11 @@ internal sealed partial class MlirPlainClasses
                     binding.Assignments.Add(parent);
                     return;
                 }
-                if (ReadOnlyUse(id, c, captures.Parents))
-                {
-                    binding.Reads.Add(id);
-                    return;
-                }
+            }
+            if (access.left == reference && RecordReadName(access, c) != 0 && ReadOnlyUse(id, c, captures.Parents))
+            {
+                binding.Reads.Add(id);
+                return;
             }
             if (functionReturns != null && CanDestructureRecord(id, reference, access, c, captures))
             {
@@ -416,8 +426,8 @@ internal sealed partial class MlirPlainClasses
                 literal.Value.Any(field => field.Storage != missingArrayField &&
                     (!fields.TryGetValue(field.Name, out var expected) || field.Storage != expected.Storage))))
                 continue;
-            if (reads.Any(id => !fields.ContainsKey(N(id).name) || Reads.ContainsKey(id) ||
-                arrayFields.ContainsKey(N(id).name) && !captures.OwnedArrayRecordFields.ContainsKey(id)))
+            if (reads.Any(id => !fields.ContainsKey(RecordReadName(N(id), c)) || Reads.ContainsKey(id) ||
+                arrayFields.ContainsKey(RecordReadName(N(id), c)) && !captures.OwnedArrayRecordFields.ContainsKey(id)))
                 continue;
             if (assignments.Length != 0 &&
                 (component.Any(binding => binding.List != null || binding.Missing.Count != 0) ||
@@ -476,7 +486,7 @@ internal sealed partial class MlirPlainClasses
             }
             else LocalInstances.Add(binding.Lexical.Storage.symbol, layout);
             if (binding.Optional != null) OptionalRecordParameters.Add(binding.Lexical.Source.symbol);
-            foreach (int read in binding.Reads) Reads.Add(read, layout.First(field => field.Name == N(read).name));
+            foreach (int read in binding.Reads) Reads.Add(read, layout.First(field => field.Name == RecordReadName(N(read), c)));
             foreach (int id in binding.Assignments)
                 Writes.Add(id, layout.First(field => field.Name == N(N(id).left).name));
             foreach (var (literal, sourceFields) in binding.Literals)

@@ -194,3 +194,27 @@ function readInitializedTable(state: TableState & { first: number; second: numbe
 console.log(readInitializedTable({ first: markInitialization(1), table: null, second: markInitialization(2) }));
 console.log(readInitializedTable({ second: markInitialization(3), table: undefined, first: markInitialization(4) }));
 console.log(readInitializedTable({ first: 1, table: new Uint16Array(0), second: 2 }), initializationOrder);
+
+const baseRow = { inherited: 7, label: "base" };
+const inheritedRows: any[] = [];
+function recordArgument(label: string, value: number): number {
+    console.log(label);
+    return value;
+}
+function pushRow(value: number): number {
+    const row: any = Object.create(baseRow);
+    row.first = recordArgument("first own field", value);
+    row.second = recordArgument("second own field", value + 1);
+    inheritedRows.push(row);
+    return row.inherited;
+}
+function inheritedTotal(index: number): number {
+    return inheritedRows[index]["inherited"] + inheritedRows[index]["first"] + inheritedRows[index]["second"];
+}
+console.log(pushRow(9), pushRow(13));
+console.log(inheritedTotal(0), inheritedTotal(1), inheritedRows[1]["label"]);
+try {
+    console.log(inheritedTotal(4));
+} catch {
+    console.log("missing prototype row");
+}
