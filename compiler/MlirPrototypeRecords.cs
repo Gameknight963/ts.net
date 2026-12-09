@@ -65,6 +65,13 @@ internal sealed partial class MlirPlainClasses
                 inherited.Any(field => InheritedObjectProperty(field.Name, c) ||
                     !scalar_class_literal(field.Initializer, get_type(N(field.Initializer).type, c).kind, c))) return;
 
+            inherited = inherited.Select(field => field.Storage switch
+            {
+                "!tsnet.number" => field with { Storage = "f64" },
+                "!tsnet.optional_boolean" => field with { Storage = "i1" },
+                _ => field
+            }).ToArray();
+
             var creations = new Dictionary<int, PrototypeCreation>();
             var instances = new Dictionary<int, Field[]>();
             var reads = new Dictionary<int, Field>();

@@ -251,3 +251,14 @@ try {
     console.log("unbounded row still throws");
 }
 console.log(growThenSumRows());
+
+const scalarPrototype = { zero: -0, enabled: true, disabled: false };
+function readPrototypeScalars(index: number): number {
+    const values: number[] = [3, 4];
+    const row: any = Object.create(scalarPrototype);
+    row.own = values[index];
+    console.log(1 / row["zero"], row["enabled"], row["disabled"], row["own"]);
+    return 0;
+}
+readPrototypeScalars(2);
+readPrototypeScalars(1);
