@@ -80,6 +80,44 @@ void keepIndependentBodies(const CallCounts &counts, const llvm::DenseMap<Operat
         if (group.second.size() > 1) kept.insert(group.second.begin(), group.second.end());
 }
 
+bool callsBackInto(func::FuncOp function, Operation *caller, const DirectCalls &calls) {
+    SmallVector<Operation *> work{function};
+    llvm::SmallPtrSet<Operation *, 16> visited;
+    while (!work.empty()) {
+        auto *current = work.pop_back_val();
+        if (current == caller) return true;
+        if (!visited.insert(current).second) continue;
+        auto targets = calls.find(current);
+        if (targets != calls.end())
+            for (auto target : targets->second) work.push_back(target);
+    }
+    return false;
+}
+
+void keepRepeatedBodies(const CallCounts &counts, const DirectCalls &calls,
+                        const llvm::DenseSet<Operation *> &shared, llvm::DenseSet<Operation *> &kept) {
+    for (auto *caller : shared) {
+        auto targets = calls.find(caller);
+        if (targets == calls.end()) continue;
+        CallCounts localCounts;
+        for (auto callee : targets->second) ++localCounts[callee];
+        for (auto [target, sites] : localCounts) {
+            auto callee = cast<func::FuncOp>(target);
+            if (sites < 2 || sites != counts.lookup(target) || kept.contains(target) || !callee.isPrivate()) continue;
+            unsigned operations = 0;
+            bool hasTsnetOperation = false;
+            bool largeEnough = callee.walk([&](Operation *op) {
+                if (operations < largeBody / 2) ++operations;
+                hasTsnetOperation |= isa_and_nonnull<tsnet::Dialect>(op->getDialect());
+                return operations >= largeBody / 2 && hasTsnetOperation ? WalkResult::interrupt() : WalkResult::advance();
+            }).wasInterrupted();
+            // The marker affects the entire callee. Keep it separate only
+            // when all direct sites contribute to duplication in this caller.
+            if (largeEnough && !callsBackInto(callee, caller, calls)) kept.insert(callee);
+        }
+    }
+}
+
 struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(InlineTyped)
     InlineTyped() = default;
@@ -124,6 +162,7 @@ struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
         // that growth when independent large bodies would meet in one caller.
         // Keep the groups stable when the emitter retries one function inline.
         keepIndependentBodies(counts, callers, singleUse, kept);
+        keepRepeatedBodies(counts, calls, shared, kept);
 
         std::string keptNames;
         for (auto function : module.getOps<func::FuncOp>()) {

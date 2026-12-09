@@ -221,6 +221,60 @@ static class TypedCodeChecks
             if (inlined.Contains("call @needs_caller", StringComparison.Ordinal) ||
                 inlined.Contains("tsnet.proven_number", StringComparison.Ordinal))
                 throw new InvalidOperationException("An isolated large body should inline when its proof depends on the caller");
+
+            const int helperAdditions = 600;
+            string helperChain = string.Join('\n', chain.ToString().Split('\n').Take(helperAdditions));
+            string repeated = $$"""
+                module {
+                  func.func private @helper(%x: f64) -> !tsnet.number {
+                    %one = arith.constant 1.0 : f64
+                    %present = arith.constant true
+                {{helperChain}}
+                    %result = "tsnet.number_pack"(%sum599, %present) : (f64, i1) -> !tsnet.number
+                    return %result : !tsnet.number
+                  }
+                  func.func private @shared(%x: f64) -> !tsnet.number {
+                    %first = func.call @helper(%x) : (f64) -> !tsnet.number
+                    %left = "tsnet.number_payload"(%first) : (!tsnet.number) -> f64
+                    %second = func.call @helper(%left) : (f64) -> !tsnet.number
+                    %right = "tsnet.number_payload"(%second) : (!tsnet.number) -> f64
+                    %one = arith.constant 1.0 : f64
+                    %present = arith.constant true
+                {{chain}}
+                    %total = arith.addf {{previous}}, %right : f64
+                    %result = "tsnet.number_pack"(%total, %present) : (f64, i1) -> !tsnet.number
+                    return %result : !tsnet.number
+                  }
+                  func.func @run(%x: f64) -> f64 {
+                    %first = func.call @shared(%x) : (f64) -> !tsnet.number
+                    %left = "tsnet.number_payload"(%first) : (!tsnet.number) -> f64
+                    %second = func.call @shared(%left) : (f64) -> !tsnet.number
+                    %right = "tsnet.number_payload"(%second) : (!tsnet.number) -> f64
+                    return %right : f64
+                  }
+                }
+                """;
+            string withOtherCaller = repeated.Replace("func.func @run", """
+                func.func @other(%x: f64) -> !tsnet.number {
+                  %value = func.call @helper(%x) : (f64) -> !tsnet.number
+                  return %value : !tsnet.number
+                }
+                func.func @run
+                """, StringComparison.Ordinal);
+            foreach (string fixture in new[] { repeated, withOtherCaller })
+            {
+                string output = session.Optimize(fixture, MlirSession.TypedDefaultPipeline);
+                if (!output.Contains("call @shared", StringComparison.Ordinal) ||
+                    output.Contains("call @helper", StringComparison.Ordinal) != (fixture == repeated))
+                    throw new InvalidOperationException("Keep repeated calls separate only when they all belong to one retained method");
+            }
+
+            byte[] repeatedImage = session.CompileAssembly(repeated, "RepeatedTypedHelper",
+                pipeline: MlirSession.TypedDefaultPipeline, noDynamic: true);
+            var repeatedProgram = context.LoadFromStream(new MemoryStream(repeatedImage)).GetType("Program", true)!;
+            var repeatedRun = repeatedProgram.GetMethod("run")!.CreateDelegate<Func<double, double>>();
+            if (repeatedRun(5) != 4 * 5 + 3 * (additions + 2 * helperAdditions))
+                throw new InvalidOperationException("Keeping the repeated helper separate changed the result");
         }
         finally { context.Unload(); }
     }
