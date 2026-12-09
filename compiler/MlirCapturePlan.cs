@@ -287,6 +287,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanStringFallbacks(c);
             result.ValidateOwnedArrayRecordFields(c);
             result.FinalizeRecordSortCaptures();
+            result.PlanNumericArrayLocals(c);
         }
         if (!result.Enabled) return result;
         // All declaration objects are created once per entry run. Even a direct

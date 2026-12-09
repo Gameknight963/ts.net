@@ -457,6 +457,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     {
         if (node.kind == NodeKind.Function && captures.ErrorResults.Contains(node.symbol)) return ErrorStorage;
         if (captures.ErrorBindings.Contains(node.symbol)) return ErrorLayoutType(captures.ErrorBindingOrigins.GetValueOrDefault(node.symbol));
+        if (captures.NumericArrayLocals.Contains(node.symbol)) return "f64";
         if (captures.TextDecoderBindings.Contains(node.symbol)) return TextDecoderStorage;
         if (captures.RegExpMatchBindings.Contains(node.symbol)) return MlirCapturePlan.RegExpMatchStorage;
         if (captures.StringOrRegExpParameters.Contains(node.symbol)) return MlirCapturePlan.StringOrRegExpStorage;
@@ -2253,6 +2254,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value Store(int symbol, Value value, bool initialize = false)
         {
             var binding = Binding(symbol);
+            if (owner.captures.NumericArrayLocals.Contains(symbol) && (value.Type != "f64" || value.Addition != null))
+                throw RejectTyped(binding, "The numeric array local requires a numeric value");
             string type = owner.StorageType(binding); value = Convert(value, type, binding);
             if (owner.captures.FixedViewArrayBindings.ContainsKey(symbol))
             {
