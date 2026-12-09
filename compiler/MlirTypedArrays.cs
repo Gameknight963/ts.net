@@ -21,7 +21,7 @@ internal sealed partial class MlirCapturePlan
         return type.kind == TypeKind.Array && type.element != 0 && get_type(type.element, c).kind == TypeKind.String;
     }
 
-    internal bool SupportsStringArrayIteration(int id, Node loop, Compiler c)
+    internal bool SupportsTypedArrayIteration(int id, Node loop, TypeKind element, Compiler c)
     {
         if (loop is not { kind: NodeKind.ForOf, constant: true, left: not 0, third: 0 }) return false;
         int targetId = loop.left;
@@ -34,7 +34,7 @@ internal sealed partial class MlirCapturePlan
             if (target.next != 0) return false;
         }
         return target is { kind: NodeKind.Variable, symbol: not 0, type: not 0 } &&
-            get_type(target.type, c).kind == TypeKind.String && !Captured.Contains(target.symbol) &&
+            get_type(target.type, c).kind == element && !Captured.Contains(target.symbol) &&
             Declarations.TryGetValue(targetId, out var binding) && binding.Scope == id && !binding.IsVar;
     }
 

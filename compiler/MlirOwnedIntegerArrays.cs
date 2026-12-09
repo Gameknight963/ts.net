@@ -34,6 +34,7 @@ internal sealed partial class MlirCapturePlan
         int id = Parents.at(read);
         if (id == 0) return false;
         var use = get_node(id, c);
+        if (use.right == read && SupportsTypedArrayIteration(id, use, TypeKind.Number, c)) return true;
         if (use.left != read) return false;
         if (allowRecordField && use.kind == NodeKind.Property &&
             get_node(Parents.at(id), c).kind == NodeKind.Object) return true;

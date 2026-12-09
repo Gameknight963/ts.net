@@ -162,7 +162,7 @@ internal sealed partial class MlirCapturePlan
                 if (allowedArguments.Contains(id)) return true;
                 int parentId = Parent(id);
                 var parent = N(parentId);
-                if (parent.right == id && SupportsStringArrayIteration(parentId, parent, c)) return true;
+                if (parent.right == id && SupportsTypedArrayIteration(parentId, parent, TypeKind.String, c)) return true;
                 if (RecordClosureCalls.TryGetValue(parentId, out int closure))
                 {
                     int parameter = N(get_symbol(closure, c).function).children;
