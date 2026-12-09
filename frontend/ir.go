@@ -1528,7 +1528,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x38524954)
+	put(0x39524954)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -1595,6 +1595,11 @@ func exportIR(s *session) (result []byte, err error) {
 	put(len(hints) / 2)
 	for _, v := range hints {
 		put(v)
+	}
+	localArrows := b.moduleLocalArrows(files)
+	put(len(localArrows))
+	for _, binding := range localArrows {
+		put(binding)
 	}
 	return data.Bytes(), nil
 }

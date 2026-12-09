@@ -1,6 +1,73 @@
 package main
 
-import "github.com/microsoft/typescript-go/internal/ast"
+import (
+	"slices"
+
+	"github.com/microsoft/typescript-go/internal/ast"
+)
+
+func (b *irBuilder) moduleLocalArrows(files []*ast.SourceFile) []int {
+	if b.moduleLoader {
+		return nil
+	}
+	exported := map[*ast.Node]bool{}
+	for _, file := range files {
+		module := file.AsNode().Symbol()
+		if !ast.IsExternalModule(file) || module == nil || !module.IsExternalModule() {
+			return nil
+		}
+		for _, symbol := range b.c.GetExportsOfModule(module) {
+			if symbol.Flags&ast.SymbolFlagsAlias != 0 {
+				symbol = b.c.GetAliasedSymbol(symbol)
+				if symbol == nil || len(symbol.Declarations) == 0 {
+					return nil
+				}
+			}
+			for _, declaration := range symbol.Declarations {
+				exported[declaration] = true
+			}
+		}
+		for _, statement := range file.Statements.Nodes {
+			if statement.Kind != ast.KindExportAssignment {
+				continue
+			}
+			if statement.AsExportAssignment().IsExportEquals {
+				return nil
+			}
+			// A default export of a value can be a snapshot with its own symbol.
+			expression := statement.Expression()
+			if expression.Kind == ast.KindIdentifier {
+				if symbol := b.c.GetSymbolAtLocation(expression); symbol != nil {
+					for _, declaration := range symbol.Declarations {
+						exported[declaration] = true
+					}
+				}
+			}
+		}
+	}
+
+	var bindings []int
+	for _, file := range files {
+		for _, statement := range file.Statements.Nodes {
+			if statement.Kind != ast.KindVariableStatement {
+				continue
+			}
+			declaration := b.removableModuleDeclaration(statement)
+			if declaration == nil || exported[declaration] || declaration.Initializer().Kind != ast.KindArrowFunction {
+				continue
+			}
+			symbol := b.c.GetSymbolAtLocation(declaration.Name())
+			if symbol == nil || symbol.ExportSymbol != nil || !uniqueModuleImplementation(declaration, symbol.Declarations) {
+				continue
+			}
+			if id := b.symbolIDs[symbol]; id > 0 {
+				bindings = append(bindings, id)
+			}
+		}
+	}
+	slices.Sort(bindings)
+	return slices.Compact(bindings)
+}
 
 // Imported ES modules keep their initialization order. Only discard declarations
 // whose initialization is unobservable and whose bindings cannot be reached.

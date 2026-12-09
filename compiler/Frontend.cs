@@ -40,7 +40,7 @@ internal static partial class CompilerFunctions
     internal static void import_frontend(TextBytes path, Compiler c, bool experimentalDecorators = false, string project = null)
     {
         IrReader r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project));
-        if (r.integer() != 0x38524954) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x39524954) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -121,6 +121,16 @@ internal static partial class CompilerFunctions
                 throw new CompilationException("invalid frontend array parameter hint");
             c.ArrayParameterHints.Add(node, family);
             previous = node;
+        }
+        count = r.id();
+        previous = 0;
+        for (int i = 0; i < count; i++)
+        {
+            int binding = r.id();
+            if (binding <= previous || binding > c.next_symbol)
+                throw new CompilationException("invalid frontend module-local arrow binding");
+            c.ModuleLocalArrowBindings.Add(binding);
+            previous = binding;
         }
         if (!r.AtEnd) { print("tsnetc: trailing frontend IR data"); exit(1); }
     }

@@ -779,6 +779,8 @@ try {
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'tsnet.static_mark' -or $typedOutput -notmatch 'tsnet.static_check' -or
                 $typedOutput -notmatch 'func.call @matches_f\d+' -or $typedOutput -notmatch 'func.call @sum_f\d+' -or
+                $typedOutput -notmatch 'func.func private @matches_f\d+' -or
+                $typedOutput -notmatch 'func.func @sum_f\d+' -or $typedOutput -notmatch 'func.func @importedMatch_f\d+' -or
                 $typedOutput -match 'tsnet.make_function|tsnet.clr_delegate|func.call @__tsnet_(frame_|function_)'){
                 throw 'Expected initialized module const calls to use direct CLR methods'
             }

@@ -76,3 +76,10 @@ internal sealed partial class MlirCapturePlan
         }
     }
 }
+
+internal sealed partial class MlirFrontend
+{
+    bool IsModuleLocalArrow(int function) => NoDynamic &&
+        captures.ModuleArrowBindings.TryGetValue(function, out int binding) &&
+        compiler.ModuleLocalArrowBindings.Contains(binding);
+}

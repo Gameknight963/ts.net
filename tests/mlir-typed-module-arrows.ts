@@ -20,6 +20,7 @@ console.log(importedMatch(first.heading, "h1"), first.heading.lastIndex);
 console.log(importedMatch(second.heading, "h2"), second.heading.lastIndex);
 
 const sum = (count: number): number => count === 0 ? 0 : count + sum(count - 1);
+export { sum as sumFromModule };
 console.log(sum(4));
 
 const lookup = (() => {

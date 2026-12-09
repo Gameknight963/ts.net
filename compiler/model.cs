@@ -129,6 +129,7 @@ internal struct Symbol
 internal sealed class Compiler
 {
     internal readonly Dictionary<int, OwnedArrayFamily> ArrayParameterHints = [];
+    internal readonly HashSet<int> ModuleLocalArrowBindings = [];
     internal ClassFieldPlan ClassFields;
     internal readonly Dictionary<int,int> function_sources = [];
     internal readonly Dictionary<int,int> class_sources = [];
