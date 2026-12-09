@@ -69,6 +69,16 @@ Bound byteLiteralLength(Value array) {
     return data.size() / 2;
 }
 
+bool lowerBoundedByCounter(Value compared, Value counter) {
+    if (compared == counter) return true;
+    auto offset = compared.getDefiningOp<arith::AddFOp>();
+    if (!offset || offset.getFastmath() != arith::FastMathFlags::none) return false;
+    // The int32-range counter and integral offset add exactly in f64.
+    // Integer addition is deliberately excluded because it could wrap.
+    return (offset.getLhs() == counter && constant(offset.getRhs())) ||
+           (offset.getRhs() == counter && constant(offset.getLhs()));
+}
+
 Value loopBound(Value index, Block *use, DominanceInfo &dominance) {
     if (auto extend = index.getDefiningOp<arith::ExtSIOp>()) index = extend.getIn();
     auto counter = dyn_cast<BlockArgument>(index);
@@ -85,7 +95,7 @@ Value loopBound(Value index, Block *use, DominanceInfo &dominance) {
         index.getType().isSignlessInteger(32)) {
         bound = test.getRhs();
     } else if (auto test = branch.getCondition().getDefiningOp<arith::CmpFOp>();
-        test && test.getPredicate() == arith::CmpFPredicate::OLT && test.getLhs() == index) {
+        test && test.getPredicate() == arith::CmpFPredicate::OLT && lowerBoundedByCounter(test.getLhs(), index)) {
         bound = test.getRhs();
     }
     if (!bound) return {};
