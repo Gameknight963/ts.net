@@ -31,6 +31,8 @@ internal sealed partial class MlirCapturePlan
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var targets = MlirPlainClasses.FindRootCallSites(c, this, names, functions, incoming)
             .ToDictionary(site => site.Function.symbol);
+        var calls = targets.Values.SelectMany(group => group.Calls.Select((call, index) => (call, index, group)))
+            .ToDictionary(site => site.call);
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(Owner);
         foreach (var root in roots) Select(root);
 
@@ -54,17 +56,27 @@ internal sealed partial class MlirCapturePlan
             var resultFunctions = new HashSet<int>();
             var resultExpressions = new HashSet<int>();
             var requiredResults = new HashSet<int>();
+            var listExpressions = new HashSet<int>();
+            var requiredArguments = new HashSet<int>();
             var readsWithBindings = new HashSet<int>();
 
             if (!BindList(root)) return;
             while (pending.TryDequeue(out int id))
             {
+                if (!listExpressions.Add(id)) continue;
                 if (incoming[id] != 1) return;
                 int parent = Parent(id);
                 var reference = N(parent);
+                if (reference.kind == NodeKind.Call && reference.left != id && calls.TryGetValue(parent, out var site))
+                {
+                    if (!PassListArgument(id, site.group, site.index)) return;
+                    continue;
+                }
                 if (reference.left != id || reference.third != 0 || reference.fourth != 0) return;
                 switch (reference.kind)
                 {
+                    case NodeKind.Expression:
+                        break;
                     case NodeKind.Variable when reference.right == 0 && Declarations.TryGetValue(parent, out var binding):
                         if (!BindList(binding)) return;
                         break;
@@ -102,7 +114,8 @@ internal sealed partial class MlirCapturePlan
                         return;
                 }
             }
-            if (!requiredResults.IsSubsetOf(resultExpressions) || !rowArguments.All(RequireRow)) return;
+            if (!requiredResults.IsSubsetOf(resultExpressions) || !requiredArguments.IsSubsetOf(listExpressions) ||
+                !rowArguments.All(RequireRow)) return;
             var allowedArguments = rowArguments.ToHashSet();
             if (reads.Any(read => !readsWithBindings.Contains(read) && !SupportedRowUse(read)) ||
                 nullableRows.Any(symbol => !names[symbol].All(SupportedRowUse))) return;
@@ -136,8 +149,33 @@ internal sealed partial class MlirCapturePlan
             {
                 int symbol = binding.Storage.symbol;
                 if (!Local(binding) || !binding.Source.constant || TypedArrayBindings.ContainsKey(symbol) ||
-                    !IsRows(binding.Storage.type) || !lists.Add(symbol)) return false;
-                foreach (int name in names[symbol]) pending.Enqueue(name);
+                    !IsRows(binding.Storage.type)) return false;
+                QueueListReferences(symbol);
+                return true;
+            }
+            void QueueListReferences(int symbol)
+            {
+                if (lists.Add(symbol))
+                    foreach (int name in names[symbol]) pending.Enqueue(name);
+            }
+            bool PassListArgument(int id, MlirPlainClasses.RootCallSites target, int callIndex)
+            {
+                int position = Array.IndexOf(target.Arguments[callIndex], id);
+                if (position < 0) return false;
+                int parameterId = target.Function.children;
+                for (int index = 0; index < position; index++) parameterId = N(parameterId).next;
+                int symbol = N(parameterId).symbol;
+                if (declarations[symbol].Count() != 1 ||
+                    declarations[symbol].Single() is not { IsParameter: true, IsVar: false } parameter ||
+                    Captured.Contains(symbol) || TypedArrayBindings.ContainsKey(symbol) || !IsRows(parameter.Storage.type))
+                    return false;
+                foreach (var arguments in target.Arguments)
+                {
+                    int argument = arguments[position];
+                    if (argument == 0) return false;
+                    requiredArguments.Add(argument);
+                }
+                QueueListReferences(symbol);
                 return true;
             }
             bool PlanReturn(int statement, int value)
