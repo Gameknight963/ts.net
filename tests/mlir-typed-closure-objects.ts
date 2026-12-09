@@ -94,3 +94,22 @@ const makeMeter = (initial: string) => {
     };
 };
 console.log(measureText());
+
+const makeByteCounter = (initial: number) => {
+    let total: number = initial, reads: number = 0;
+    return {
+        add(bytes: Uint8Array, index: number): void {
+            total += bytes[index];
+            reads++;
+        },
+        read(): number { return total + reads; },
+    };
+};
+const bytes = new Uint8Array([9, 16]);
+const byteCounter = makeByteCounter(1);
+const otherCounter = makeByteCounter(20);
+byteCounter.add(bytes, 0);
+byteCounter.add(bytes, 1);
+console.log(byteCounter.read(), otherCounter.read());
+otherCounter.add(new Uint8Array(0), 0);
+console.log(otherCounter.read());

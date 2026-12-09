@@ -146,6 +146,7 @@ internal sealed partial class MlirCapturePlan
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var functions = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming,
                 parameter => CanUseOptionalArray(parameter) || CanUseArrayDefault(parameter), CanUseArrayDefault)
+            .Concat(ClosureCallSites())
             .ToDictionary(group => group.Function.symbol);
         var calls = functions.Values
             .SelectMany(group => group.Calls.Select((call, index) => (call, index, group)))
@@ -544,6 +545,26 @@ internal sealed partial class MlirCapturePlan
             parameter is { left: not 0, constant: true } && OrdinaryForwardingParameter(parameter with { left = 0 }) &&
             !Captured.Contains(parameter.symbol) && names[parameter.symbol].All(ReadsInBody);
 
+        IEnumerable<MlirPlainClasses.RootCallSites> ClosureCallSites()
+        {
+            foreach (var group in PlainClasses.Calls.Where(call => PlainClasses.ClosureMethods.ContainsKey(call.Value))
+                .ToLookup(call => call.Value, call => call.Key))
+            {
+                var method = N(get_symbol(group.Key, c).function);
+                var parameters = Children(method.children).Select(N).ToArray();
+                if (parameters.Length == 0 || !parameters.All(OrdinaryForwardingParameter)) continue;
+                var sites = group.ToArray();
+                var arguments = sites.Select(site => Children(N(site).children).ToArray()).ToArray();
+                if (arguments.Any(actuals => actuals.Length != parameters.Length)) continue;
+                yield return new(method, sites, arguments);
+            }
+
+            IEnumerable<int> Children(int first)
+            {
+                for (int child = first; child != 0; child = N(child).next) yield return child;
+            }
+        }
+
         bool ReadsInBody(int read)
         {
             for (int id = read; id != 0; id = Parents.at(id))
@@ -912,7 +933,7 @@ internal sealed partial class MlirCapturePlan
             int owner = FunctionOwner(id);
             if (owner == 0) return false;
             int symbol = N(owner).symbol;
-            if (!functions.TryGetValue(symbol, out var sites)) return false;
+            if (PlainClasses.RecordResults.ContainsKey(symbol) || !functions.TryGetValue(symbol, out var sites)) return false;
             if (!returned.TryAdd(symbol, storage)) return returned[symbol] == storage;
             if (!MlirPlainClasses.AlwaysReturnsOrThrows(N(owner).left, c)) return false;
             foreach (int statement in returns[owner])

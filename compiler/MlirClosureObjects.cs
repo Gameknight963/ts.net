@@ -113,7 +113,9 @@ internal sealed partial class MlirPlainClasses
                 declarationCount--;
             }
             var literal = N(objectId);
-            var stateDeclarations = statements.Take(declarationCount).ToArray();
+            var stateDeclarations = statements.Take(declarationCount)
+                .SelectMany(id => N(id) is { kind: NodeKind.Block, name: 0, children: not 0 } group ? List(group.children) : [id])
+                .ToArray();
             if (literal.right != 0 || literal.children == 0 || incoming[objectId] != 1 ||
                 RecordLiterals.ContainsKey(objectId) || ClosureObjects.ContainsKey(objectId) ||
                 !stateDeclarations.All(Declaration)) return;

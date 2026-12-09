@@ -261,12 +261,12 @@ internal sealed partial class MlirCapturePlan
             result.PlanTextEncoders(c);
             result.FindLocalArrows(c);
             result.FindFixedViewArrays(c);
+            result.PlanStringDefaults(c);
+            result.PlainClasses.SelectClosureObjects(c, result);
             result.PlanOwnedIntegerArrays(c);
             result.ValidateTextDecoders(c);
             result.FinalizeLocalArrows(c);
             result.PlanTypedCollections(c);
-            result.PlanStringDefaults(c);
-            result.PlainClasses.SelectClosureObjects(c, result);
             result.PlanTypedRegExp(c);
             result.PlanReturnedClosures(c);
             result.PlanMutableReturnedClosures(c);

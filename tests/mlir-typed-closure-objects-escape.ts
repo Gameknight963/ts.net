@@ -30,3 +30,15 @@ const readCount = counter.read;
 counter.add(4);
 counter.read = (): number => 100;
 console.log(readCount(), counter.read());
+
+const makeByteCounter = () => {
+    let count: number = 1;
+    return {
+        add(bytes: Uint8Array): void { count += bytes[0]; },
+        read(): number { return count; },
+    };
+};
+const byteCounter = makeByteCounter();
+byteCounter.add(new Uint8Array([2]));
+byteCounter.add(new Uint16Array([500]) as unknown as Uint8Array);
+console.log(byteCounter.read());
