@@ -49,3 +49,5 @@ function dormantCycleA(): number {
 function dormantCycleB(): number {
     return dormantCycleA() + dormantFunction();
 }
+
+export default (): number => dormantOverload(0);

@@ -34,3 +34,4 @@ function decorate(value: unknown): void {
 class Decorated {}
 
 export const result: number = 17;
+export default evaluated("default initializer");

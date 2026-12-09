@@ -26,7 +26,10 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 			if declaration == nil {
 				continue
 			}
-			symbol := b.c.GetSymbolAtLocation(declaration.Name())
+			symbol := declaration.Symbol()
+			if declaration.Kind != ast.KindExportAssignment {
+				symbol = b.c.GetSymbolAtLocation(declaration.Name())
+			}
 			if symbol == nil || !uniqueModuleImplementation(declaration, symbol.Declarations) {
 				continue
 			}
@@ -140,6 +143,10 @@ func (b *irBuilder) removableModuleDeclaration(statement *ast.Node) *ast.Node {
 		if statement.Name() != nil && b.classDefinitionHasNoEffects(statement) {
 			return statement
 		}
+	case ast.KindExportAssignment:
+		if !statement.AsExportAssignment().IsExportEquals && functionExpression(statement.Expression()) {
+			return statement
+		}
 	case ast.KindVariableStatement:
 		list := statement.AsVariableStatement().DeclarationList
 		if list.Flags&ast.NodeFlagsConst == 0 || len(list.AsVariableDeclarationList().Declarations.Nodes) != 1 {
@@ -148,12 +155,16 @@ func (b *irBuilder) removableModuleDeclaration(statement *ast.Node) *ast.Node {
 		declaration := list.AsVariableDeclarationList().Declarations.Nodes[0]
 		if declaration.Name().Kind == ast.KindIdentifier {
 			value := declaration.Initializer()
-			if value != nil && (value.Kind == ast.KindArrowFunction || value.Kind == ast.KindFunctionExpression) {
+			if functionExpression(value) {
 				return declaration
 			}
 		}
 	}
 	return nil
+}
+
+func functionExpression(node *ast.Node) bool {
+	return node != nil && (node.Kind == ast.KindArrowFunction || node.Kind == ast.KindFunctionExpression)
 }
 
 func (b *irBuilder) classDefinitionHasNoEffects(class *ast.Node) bool {
