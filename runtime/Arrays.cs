@@ -156,9 +156,10 @@ public partial class JsArray : TsObject
     protected virtual void Write(uint index, object value) { if (TryWriteDefinedElement(index, value)) return; CheckGrowth(index); values.Set(index, value); }
     protected virtual void Resize(uint length) { CheckLengthWritable(); RemoveDefinedElements(length); values.Resize(length); }
     public double Length() => Count;
-    internal static uint SliceBound(object value, uint length)
+    internal static uint SliceBound(object value, uint length) => SliceBound(Js.Number(value), length);
+    internal static uint SliceBound(double value, uint length)
     {
-        double index = Math.Truncate(Js.Number(value));
+        double index = Math.Truncate(value);
         if (double.IsNaN(index)) return 0;
         return (uint)(index < 0 ? Math.Max(length + index, 0) : Math.Min(index, length));
     }

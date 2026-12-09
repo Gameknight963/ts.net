@@ -11,8 +11,52 @@ public sealed class TypedStringArray
         storage = new(length);
     }
 
+    TypedStringArray(ArrayStorage<string, MissingReference<string>> elements)
+    {
+        storage.Elements = elements;
+    }
+
     public static TypedStringArray Create(double? length) =>
         new(length is double size ? JsArray.CheckedLength(size) : 1);
+
+    public static TypedStringArray Split(string text, string separator, double? limit)
+    {
+        uint count = limit.HasValue ? unchecked((uint)Js.ToInt32(limit.Value)) : uint.MaxValue;
+        if (count == 0) return new(0);
+        if (separator == null) return new(new ArrayStorage<string, MissingReference<string>>([text]));
+        if (separator.Length == 0)
+        {
+            var units = new string[(int)Math.Min(count, (uint)text.Length)];
+            for (int index = 0; index < units.Length; index++) units[index] = Iteration.CodeUnit(text[index]);
+            return new(new ArrayStorage<string, MissingReference<string>>(units));
+        }
+        if (count == uint.MaxValue)
+            return new(new ArrayStorage<string, MissingReference<string>>(text.Split(separator, StringSplitOptions.None)));
+
+        var result = new TypedStringArray(0);
+        int start = 0;
+        while (result.storage.Elements.Length < count)
+        {
+            int match = separator.Length == 1 ? text.IndexOf(separator[0], start) :
+                text.IndexOf(separator, start, StringComparison.Ordinal);
+            if (match < 0)
+            {
+                Push(result, text[start..]);
+                break;
+            }
+            Push(result, text.Substring(start, match - start));
+            start = match + separator.Length;
+        }
+        return result;
+    }
+
+    public static TypedStringArray Slice(TypedStringArray array, double? start, double? end)
+    {
+        ref var elements = ref array.storage.Elements;
+        uint first = JsArray.SliceBound(start.GetValueOrDefault(), elements.Length);
+        uint last = end.HasValue ? JsArray.SliceBound(end.Value, elements.Length) : elements.Length;
+        return new(elements.Slice(first, last > first ? last - first : 0));
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static TypedStringArray RequireReceiver(TypedStringArray array, string name)

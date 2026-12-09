@@ -83,3 +83,22 @@ console.log(noAppend());
 try { appendBeforeNames(); } catch { console.log("names not initialized"); }
 const late: string[] = ["defined"];
 console.log(appendBeforeNames());
+
+const fields = "a,,b,".split(",");
+const fieldAlias = fields;
+const tail = fieldAlias.slice(-3);
+fields[2] = "changed";
+console.log(fields.length, fields.join("|"), tail.join("|"));
+fields[7] = "far";
+console.log(fields.slice(3, 8).join("|"), fields.slice(8, 3).length);
+console.log("a::é::z".split("::", 2).join("|"));
+console.log("x:y:z".split(":", 1)[0], "x:y:z".split(":", 0).length);
+console.log("x:y:z".split(":", -1).length, "x:y:z".split(":", 4294967297).join("|"));
+console.log("x:y:z".split(":", NaN).length, "x:y:z".split(":", Infinity).length);
+console.log("".split("").length, "".split(",").length);
+// @ts-expect-error An omitted separator is valid at runtime.
+console.log("a,b".split().join("|"));
+// @ts-expect-error An undefined separator keeps the whole string.
+console.log("a,b".split(void effect(), undefined).join("|"));
+const units = "\uD83D\uDE00".split("");
+console.log(units.length, units[0].charCodeAt(0), units[1].charCodeAt(0));

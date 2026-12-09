@@ -203,6 +203,8 @@ internal static partial class MlirAssemblyEmitter
             return binding.Method switch
             {
                 "Create" => Signature(Kind.StringArray, Kind.Number),
+                "Split" => Signature(Kind.StringArray, Kind.String, Kind.OptionalString, Kind.Number),
+                "Slice" => Signature(Kind.StringArray, Kind.StringArray, Kind.Number, Kind.Number),
                 "Length" => Signature(Kind.Double, Kind.StringArray),
                 "Read" => Signature(Kind.OptionalString, Kind.StringArray, Kind.Number),
                 "Write" => Signature(Kind.Void, Kind.StringArray, Kind.Number, Kind.OptionalString),

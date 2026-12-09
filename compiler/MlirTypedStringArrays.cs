@@ -11,6 +11,8 @@ internal sealed partial class MlirFrontend
         if (!NoDynamic) return;
         module.AppendLine("""
           func.func private @__tsnet_new_string_array(!tsnet.number) -> !tsnet.string_array
+          func.func private @__tsnet_split_text(!tsnet.string, !tsnet.optional_string, !tsnet.number) -> !tsnet.string_array
+          func.func private @__tsnet_slice_string_array(!tsnet.string_array, !tsnet.number, !tsnet.number) -> !tsnet.string_array
           func.func private @__tsnet_string_array_length(!tsnet.string_array) -> f64
           func.func private @__tsnet_read_string_array(!tsnet.string_array, !tsnet.number) -> !tsnet.optional_string
           func.func private @__tsnet_write_string_array(!tsnet.string_array, !tsnet.number, !tsnet.optional_string)
@@ -29,7 +31,8 @@ internal sealed partial class MlirFrontend
     {
         foreach (var (symbol, method) in new (string, string)[]
         {
-            ("new_string_array", "Create"), ("string_array_length", "Length"), ("read_string_array", "Read"),
+            ("new_string_array", "Create"), ("split_text", "Split"), ("slice_string_array", "Slice"),
+            ("string_array_length", "Length"), ("read_string_array", "Read"),
             ("write_string_array", "Write"), ("push_string_array", "Push"), ("pop_string_array", "Pop"),
             ("join_string_array", "Join"), ("require_string_array", "RequireReceiver"),
             ("require_string_array_index", "RequireIndexReceiver"), ("require_string_array_iterable", "RequireIterable"),
@@ -61,6 +64,23 @@ internal sealed partial class MlirFrontend
                 if (source.left != 0) Expression(source.left);
             }
             return Text("") with { Defined = Boolean(false).Name };
+        }
+
+        (Value First, Value Second) BoundedArguments(int first, Node call, bool firstIsString = false)
+        {
+            int second = first == 0 ? 0 : N(first).next;
+            for (int id = first; id != 0; id = N(id).next)
+                if (N(id).kind == NodeKind.Spread)
+                    throw RejectTyped(N(id), "Spread arguments require the compatibility path");
+            var firstValue = Pack(firstIsString ? StringOperand(first) : OptionalNumberOperand(first, call));
+            var secondValue = Pack(OptionalNumberOperand(second, call));
+            for (int id = second == 0 ? 0 : N(second).next; id != 0; id = N(id).next)
+            {
+                var node = N(id);
+                if (node.kind != NodeKind.Undefined) Expression(id);
+                else if (node.left != 0) Expression(node.left);
+            }
+            return (firstValue, secondValue);
         }
 
         Value NewStringArray(Value length) => Call("__tsnet_new_string_array", StringArrayStorage, Pack(length));

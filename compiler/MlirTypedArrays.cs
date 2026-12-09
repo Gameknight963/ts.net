@@ -21,6 +21,34 @@ internal sealed partial class MlirCapturePlan
         return type.kind == TypeKind.Array && type.element != 0 && get_type(type.element, c).kind == TypeKind.String;
     }
 
+    internal bool IsTypedStringArrayExpression(int id, Compiler c)
+    {
+        while (id != 0)
+        {
+            var node = get_node(id, c);
+            if (StringArrayConstructions.Contains(id) || StringArrayLiterals.Contains(id) ||
+                StringRowReads.Contains(id) ||
+                node.kind == NodeKind.Name && TypedArrayBindings.GetValueOrDefault(node.symbol) == StringArrayStorage)
+                return true;
+            int receiver = MethodReceiver(node, "split", c);
+            if (receiver != 0)
+            {
+                var text = get_node(receiver, c);
+                return text.type != 0 && get_type(text.type, c).kind == TypeKind.String;
+            }
+            id = MethodReceiver(node, "slice", c);
+        }
+        return false;
+    }
+
+    static int MethodReceiver(Node call, string name, Compiler c)
+    {
+        if (call is not { kind: NodeKind.Call, left: not 0, right: 0, third: 0, fourth: 0 }) return 0;
+        var target = get_node(call.left, c);
+        return target is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+            is_text(target.name, name, c) ? target.left : 0;
+    }
+
     internal bool SupportsTypedArrayIteration(int id, Node loop, TypeKind element, Compiler c)
     {
         if (loop is not { kind: NodeKind.ForOf, constant: true, left: not 0, third: 0 }) return false;
@@ -77,7 +105,7 @@ internal sealed partial class MlirCapturePlan
 
     void PlanTypedArrays(Compiler compiler)
     {
-        var aliases = new Dictionary<int, List<(int Symbol, bool NumericMethod)>>();
+        var aliases = new Dictionary<int, List<(int Symbol, string RequiredStorage)>>();
         var typed = new Queue<int>();
         void Record(int symbol, string storage)
         {
@@ -95,27 +123,40 @@ internal sealed partial class MlirCapturePlan
 
             int expression = declaration.left;
             var initializer = get_node(expression, compiler);
-            bool numericMethod = false;
+            string requiredStorage = null;
             for (int receiver = NumericArrayMutationReceiver(initializer, compiler); receiver != 0;
                 receiver = NumericArrayMutationReceiver(initializer, compiler))
             {
                 expression = receiver;
                 initializer = get_node(expression, compiler);
-                numericMethod = true;
+                requiredStorage = NumericArrayStorage;
+            }
+            for (int receiver = MethodReceiver(initializer, "slice", compiler); receiver != 0;
+                receiver = MethodReceiver(initializer, "slice", compiler))
+            {
+                if (requiredStorage == NumericArrayStorage) break;
+                expression = receiver;
+                initializer = get_node(expression, compiler);
+                requiredStorage = StringArrayStorage;
             }
             if (initializer.kind == NodeKind.Name)
             {
                 if (!aliases.TryGetValue(initializer.symbol, out var destinations))
                     aliases.Add(initializer.symbol, destinations = []);
-                destinations.Add((declaration.symbol, numericMethod));
+                destinations.Add((declaration.symbol, requiredStorage));
                 continue;
             }
             var type = get_type(declaration.type, compiler);
             TypeKind element = type.kind == TypeKind.Array && type.element != 0
                 ? get_type(type.element, compiler).kind : TypeKind.Any;
-            bool numeric = element == TypeKind.Number;
-            bool strings = !numericMethod && element == TypeKind.String;
+            bool numeric = requiredStorage != StringArrayStorage && element == TypeKind.Number;
+            bool strings = requiredStorage != NumericArrayStorage && element == TypeKind.String;
             string storage = numeric ? NumericArrayStorage : StringArrayStorage;
+            if (strings && IsTypedStringArrayExpression(expression, compiler))
+            {
+                Record(declaration.symbol, storage);
+                continue;
+            }
             if ((numeric || strings) && initializer.kind == NodeKind.Array)
             {
                 bool spread = false;
@@ -144,7 +185,7 @@ internal sealed partial class MlirCapturePlan
                     continue;
                 }
             }
-            if (numericMethod) continue;
+            if (requiredStorage != null) continue;
             if (initializer.kind != NodeKind.Construct || initializer.left == 0) continue;
             var constructor = get_node(initializer.left, compiler);
             if (constructor.kind != NodeKind.BuiltinNamespace ||
@@ -165,8 +206,8 @@ internal sealed partial class MlirCapturePlan
         }
         while (typed.TryDequeue(out int symbol))
             if (aliases.TryGetValue(symbol, out var destinations))
-                foreach (var (destination, numericMethod) in destinations)
-                    if (!numericMethod || TypedArrayBindings[symbol] == NumericArrayStorage)
+                foreach (var (destination, requiredStorage) in destinations)
+                    if (requiredStorage == null || TypedArrayBindings[symbol] == requiredStorage)
                         Record(destination, TypedArrayBindings[symbol]);
     }
 }
@@ -329,16 +370,20 @@ internal sealed partial class MlirFrontend
             if (target.kind != NodeKind.Property || target.left == 0 || target.right != 0 || target.third != 0 ||
                 target.fourth != 0) return false;
             var sourceArray = N(target.left);
-            bool strings = IsStringArrayConstruction(target.left, sourceArray) ||
-                owner.captures.StringArrayLiterals.Contains(target.left) || owner.captures.StringRowReads.Contains(target.left) ||
-                sourceArray.kind == NodeKind.Name &&
-                owner.captures.TypedArrayBindings.GetValueOrDefault(sourceArray.symbol) == StringArrayStorage;
+            bool strings = owner.NoDynamic && (IsStringArrayConstruction(target.left, sourceArray) ||
+                owner.captures.IsTypedStringArrayExpression(target.left, C));
             if (!strings && !IsNumericArrayExpression(target.left)) return false;
             string method = owner.Text(target.name);
-            if (method is not ("push" or "pop" or "copyWithin" or "join")) return false;
-            if (strings && method == "copyWithin") return false;
+            if (method is not ("push" or "pop" or "copyWithin" or "join" or "slice")) return false;
+            if (method == "slice" && !strings || method == "copyWithin" && strings) return false;
 
             var array = CheckStringRow(Expression(target.left), target.left, method);
+            if (method == "slice")
+            {
+                var (start, end) = BoundedArguments(call.children, call);
+                result = Call("__tsnet_slice_string_array", StringArrayStorage, array, start, end);
+                return true;
+            }
             string family = strings ? "string" : "numeric";
             if (method == "join")
             {

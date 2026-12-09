@@ -46,9 +46,17 @@ internal sealed partial class MlirFrontend
             if (target is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
                 !owner.IsStringReceiver(N(target.left))) return false;
             string method = owner.Text(target.name);
-            if (method is not ("repeat" or "slice" or "substring" or "charCodeAt" or "replace")) return false;
+            if (method is not ("repeat" or "slice" or "substring" or "charCodeAt" or "replace" or "split")) return false;
 
             var receiver = Convert(Expression(target.left), "!tsnet.string", target);
+            if (method == "split")
+            {
+                if (receiver.Defined != null)
+                    Effect("__tsnet_require_property_receiver", Defined(receiver), Literal(target.name));
+                var (separator, limit) = BoundedArguments(call.children, call, firstIsString: true);
+                result = Call("__tsnet_split_text", StringArrayStorage, receiver, separator, limit);
+                return true;
+            }
             if (method == "replace")
             {
                 if (receiver.Defined != null)
