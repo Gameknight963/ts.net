@@ -125,3 +125,19 @@ console.log(typeof (assigned = "changed"));
 console.log(assigned);
 console.log(1 / numericAnd(-0, 3));
 console.log(numericAnd(0 / 0, 3));
+
+function range(text: string, start: number, end?: number): string {
+    return text.substring(start, end);
+}
+console.log(range("abcdef", 4, 1), range("abcdef", -2, 3.8), range("abcdef", NaN, 2));
+console.log(range("abcdef", Infinity, -Infinity), range("abcdef", 2), range("abcdef", 2, 0));
+console.log(same(range("\ud83d\ude00", 0, 1), "\ud83d"), same(range("\ud83d\ude00", 1), "\ude00"));
+// @ts-expect-error The extra operand is evaluated even though substring ignores it.
+console.log("abcdef".substring(2, void echo("missing end"), void echo("extra bound")));
+
+const missingString: string[] = new Array<string>(1);
+try {
+    console.log(missingString[0].substring(echo("unreachable bound").length));
+} catch {
+    console.log("missing range receiver");
+}

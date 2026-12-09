@@ -60,6 +60,8 @@ public static partial class Js
     }
     public static string MlirSliceText(string text, double? first, double? last) =>
         StringRange(text, first.GetValueOrDefault(), last ?? text.Length, false);
+    public static string MlirSubstringText(string text, double? first, double? last) =>
+        StringRange(text, first.GetValueOrDefault(), last ?? text.Length, true);
 
     static string StringRangePrimitive(StringRangeFunction method, object receiver, double? first, double? last)
     {
