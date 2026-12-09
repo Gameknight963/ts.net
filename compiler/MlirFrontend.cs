@@ -2433,10 +2433,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             bool lexical = EnterScope(id);
             var headFrame = lexical ? Environment() : default;
             var iterable = Expression(node.right);
-            if (iterable.Type == NumericArrayStorage && !keys && !lexical && target.kind == NodeKind.Variable &&
-                owner.StorageType(target) == "f64")
+            if (!keys && !lexical && target.kind == NodeKind.Variable &&
+                (iterable.Type == NumericArrayStorage && owner.StorageType(target) == "f64" ||
+                 iterable.Type == MlirCapturePlan.StringRowListStorage && owner.captures.StringRowIterations.Contains(id)))
             {
-                EmitNumericArrayForOf(id, node, target, iterable);
+                EmitTypedArrayForOf(id, node, target, iterable);
                 (environment, environmentSlot, initialized) = previous;
                 return;
             }

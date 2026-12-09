@@ -165,27 +165,34 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
-        void EmitNumericArrayForOf(int id, Node loop, Node target, Value array)
+        void EmitTypedArrayForOf(int id, Node loop, Node target, Value array)
         {
+            bool rows = array.Type == MlirCapturePlan.StringRowListStorage;
+            string indexType = rows ? "i32" : "f64";
             string check = Label(), body = Label(), step = Label(), done = Label();
             string index = "%v" + nextValue++;
-            var zero = Constant(0);
-            Jump($"{check}({zero.Name} : f64)");
-            Mark($"{check}({index}: f64)");
-            var length = Call("__tsnet_numeric_array_length", "f64", array);
-            var more = Instruction($"arith.cmpf olt, {index}, {length.Name} : f64", "i1");
+            var zero = rows ? Integer(0) : Constant(0);
+            Jump($"{check}({zero.Name} : {indexType})");
+            Mark($"{check}({index}: {indexType})");
+            // Array iteration observes growth after it has started.
+            var length = rows ? ClrListSize(array) : Call("__tsnet_numeric_array_length", "f64", array);
+            var more = rows ? Instruction($"arith.cmpi slt, {index}, {length.Name} : i32", "i1") :
+                Instruction($"arith.cmpf olt, {index}, {length.Name} : f64", "i1");
             Line($"cf.cond_br {more.Name}, ^{body}, ^{done}");
             Mark(body);
-            var value = Unpack(Call("__tsnet_read_numeric_array", "!tsnet.number", array, Pack(new(index, "f64"))));
+            var value = rows
+                ? Instruction($"\"tsnet.clr_list_read\"({array.Name}, {index}) : ({array.Type}, i32) -> {StringArrayStorage}",
+                    StringArrayStorage)
+                : Unpack(Call("__tsnet_read_numeric_array", "!tsnet.number", array, Pack(new(index, "f64"))));
             Store(target.symbol, value, initialize: !IsVar(target));
             initialized.Add(target.symbol);
             loops.Add(id, (done, step));
             Statement(loop.fourth);
             if (!terminated) Jump(step);
             Mark(step);
-            var one = Constant(1);
-            var next = Instruction($"arith.addf {index}, {one.Name} : f64", "f64");
-            Jump($"{check}({next.Name} : f64)");
+            var one = rows ? Integer(1) : Constant(1);
+            var next = Instruction($"arith.{(rows ? "addi" : "addf")} {index}, {one.Name} : {indexType}", indexType);
+            Jump($"{check}({next.Name} : {indexType})");
             Mark(done);
             loops.Remove(id);
             breakEdges.Remove(id);

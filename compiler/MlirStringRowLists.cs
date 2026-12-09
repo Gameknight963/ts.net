@@ -9,6 +9,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> StringRowListPushes = [];
     internal readonly HashSet<int> StringRowListLengths = [];
     internal readonly HashSet<int> StringRowReads = [];
+    internal readonly HashSet<int> StringRowIterations = [];
     internal readonly HashSet<int> NullableStringRowBindings = [];
 
     void PlanStringRowLists(Compiler c)
@@ -50,6 +51,7 @@ internal sealed partial class MlirCapturePlan
             var lengths = new HashSet<int>();
             var pushes = new HashSet<int>();
             var reads = new HashSet<int>();
+            var iterations = new HashSet<int>();
             var rowArguments = new List<int>();
             var nullableRows = new HashSet<int>();
             var rowLiterals = new HashSet<int>();
@@ -71,6 +73,22 @@ internal sealed partial class MlirCapturePlan
                 if (reference.kind == NodeKind.Call && reference.left != id && calls.TryGetValue(parent, out var site))
                 {
                     if (!PassListArgument(id, site.group, site.index)) return;
+                    continue;
+                }
+                if (reference is { kind: NodeKind.ForOf, constant: true, third: 0 } && reference.right == id)
+                {
+                    int target = reference.left;
+                    if (N(target).kind == NodeKind.Block)
+                    {
+                        target = N(target).children;
+                        if (N(target).next != 0) return;
+                    }
+                    if (N(target) is not { kind: NodeKind.Variable, constant: true, symbol: not 0 } row ||
+                        !Declarations.TryGetValue(target, out var binding) || binding.Scope != parent ||
+                        binding.IsParameter || binding.IsVar || Captured.Contains(row.symbol) ||
+                        declarations[row.symbol].Count() != 1 || !HasStringArrayElements(row, c)) return;
+                    iterations.Add(parent);
+                    nullableRows.Add(row.symbol);
                     continue;
                 }
                 if (reference.left != id || reference.third != 0 || reference.fourth != 0) return;
@@ -129,6 +147,7 @@ internal sealed partial class MlirCapturePlan
             StringRowListPushes.UnionWith(pushes);
             StringRowListLengths.UnionWith(lengths);
             StringRowReads.UnionWith(reads);
+            StringRowIterations.UnionWith(iterations);
             NullableStringRowBindings.UnionWith(nullableRows);
             StringArrayLiterals.UnionWith(rowLiterals);
 

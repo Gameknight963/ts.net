@@ -21,6 +21,8 @@ internal sealed partial class MlirPlainClasses
         for (int id = 1; id < incoming.Length; id++)
         {
             var node = get_node(id, c);
+            // A jump target is a control-flow edge, not a syntax child.
+            if (node.kind is NodeKind.Break or NodeKind.Continue) continue;
             incoming[node.left]++;
             incoming[node.right]++;
             incoming[node.third]++;
