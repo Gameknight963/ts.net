@@ -182,7 +182,7 @@ internal sealed partial class MlirPlainClasses
                 if (node.kind == NodeKind.Index &&
                     (binding.Lexical is { IsParameter: false } || directRecordParameters.Contains(binding)))
                 {
-                    binding.MayReceiveMissingRecord = true;
+                    binding.MayReceiveMissingRecord |= !HasBoundedFixedRecordIndex(input.List, node, c);
                     listAliasInputs.Add(id);
                 }
                 else binding.ValueInputs.Add(input);

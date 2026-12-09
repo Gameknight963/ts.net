@@ -33,3 +33,25 @@ function callLater(): number {
 try { callLater(); } catch { console.log(6); }
 const later: Read = (item: Item, extra: number): number => item.value - extra;
 console.log(callLater());
+
+interface Token { raw: string }
+type PickToken = (token: Token) => Token | undefined;
+try { readTokens(1); } catch { console.log("token table not initialized"); }
+const tokens: Token[] = [{ raw: "" }, { raw: "one" }, { raw: "two" }, { raw: "three" }];
+const pick: PickToken = (token: Token): Token | undefined => token.raw.length === 0 ? undefined : token;
+
+function invokeToken(callback: PickToken, token: Token): Token | undefined {
+    return callback(token);
+}
+
+function readTokens(key: number): number {
+    const token: Token = tokens[3 & key];
+    const selected: Token | undefined = invokeToken(pick, token);
+    console.log(selected === undefined, selected === token);
+    return key;
+}
+readTokens(0);
+readTokens(-1);
+readTokens(6);
+const firstToken: Token = tokens[1];
+console.log(invokeToken(pick, firstToken) === firstToken);

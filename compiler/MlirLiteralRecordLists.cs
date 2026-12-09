@@ -453,6 +453,32 @@ internal sealed partial class MlirPlainClasses
         return new RecordSort(comparator, reads.ToArray(), capture);
     }
 
+    static int FixedRecordCount(RecordList list) => list is
+        { Module: true, DeferredItems.Count: 0, Pushes.Count: 0, Copies.Count: 0, Sorts.Count: 0, Replacements.Count: 0 }
+        ? list.Records.Count : 0;
+
+    static bool HasBoundedFixedRecordIndex(RecordList list, Node read, Compiler c)
+    {
+        int count = FixedRecordCount(list);
+        if (count == 0 || get_node(read.left, c) is not { kind: NodeKind.Name } array ||
+            array.symbol != list.Symbol) return false;
+        return RecordIndexInBounds(get_node(read.right, c), count, c);
+    }
+
+    internal static bool RecordIndexInBounds(Node key, int count, Compiler c)
+    {
+        bool SmallInteger(Node node)
+        {
+            if (node.kind != NodeKind.Number) return false;
+            double value = number(get_token(node.token, c).text, c);
+            return value >= 0 && value < count && value == Math.Truncate(value);
+        }
+
+        // A nonnegative Int32 mask bounds the result independently of the other operand.
+        return SmallInteger(key) || key.kind == NodeKind.Binary && is_text(get_token(key.token, c).text, "&", c) &&
+            (SmallInteger(get_node(key.left, c)) || SmallInteger(get_node(key.right, c)));
+    }
+
     void SelectRecordList(RecordList list, Field[] layout, MlirCapturePlan captures, Compiler c)
     {
         Lists.Add(list.Symbol, layout);
@@ -465,8 +491,8 @@ internal sealed partial class MlirPlainClasses
         {
             ModuleLists.Add(list.Symbol);
             captures.Captured.Remove(list.Symbol);
-            if (list.DeferredItems.Count == 0 && list.Pushes.Count == 0 && list.Copies.Count == 0 && list.Sorts.Count == 0)
-                FixedRecordArrays.Add(list.Literal, list.Records.Count);
+            int count = FixedRecordCount(list);
+            if (count != 0) FixedRecordArrays.Add(list.Literal, count);
         }
         ListLiterals.Add(list.Literal, layout);
         ListLengths.UnionWith(list.Lengths);

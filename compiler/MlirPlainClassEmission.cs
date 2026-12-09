@@ -322,7 +322,7 @@ internal sealed partial class MlirFrontend
             var key = NumericValue(Expression(node.right), node);
             var index = ToInt32(key);
             int count = owner.FixedRecordLength(N(node.left).symbol);
-            if (count != 0 && RecordIndexInBounds(N(node.right), count))
+            if (count != 0 && MlirPlainClasses.RecordIndexInBounds(N(node.right), count, C))
                 return LoadFixedArrayItem(list, index, type);
             var roundTrip = FromInt32(index, false);
             var integral = Instruction($"arith.cmpf oeq, {key.Name}, {roundTrip.Name} : f64", "i1");
@@ -345,16 +345,5 @@ internal sealed partial class MlirFrontend
             return Instruction($"memref.load {array.Name}[{offset.Name}] : {array.Type}", element);
         }
 
-        bool RecordIndexInBounds(Node key, int count)
-        {
-            bool SmallInteger(Node node)
-            {
-                if (node.kind != NodeKind.Number) return false;
-                double value = number(get_token(node.token, C).text, C);
-                return value >= 0 && value < count && value == Math.Truncate(value);
-            }
-            return SmallInteger(key) || key.kind == NodeKind.Binary && owner.Op(key) == "&" &&
-                (SmallInteger(N(key.left)) || SmallInteger(N(key.right)));
-        }
     }
 }
