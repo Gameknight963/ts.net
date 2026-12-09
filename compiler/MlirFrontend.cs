@@ -2952,7 +2952,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return Merge(Condition(n.left), () => Expression(n.right), () => Expression(n.third), n);
                 case NodeKind.Assign: case NodeKind.Update:
                 {
-                    if (owner.captures.PlainClasses.RecordListWrites.TryGetValue(id, out int offset))
+                    if (owner.captures.PlainClasses.RecordListWrites.TryGetValue(id, out int? offset))
                         return WriteClrList(n, offset);
                     if (owner.captures.RegExpWrites.Contains(id)) return WriteTypedRegExp(n);
                     if (owner.captures.PlainClasses.Writes.TryGetValue(id, out var writtenField))

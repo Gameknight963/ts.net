@@ -307,10 +307,11 @@ internal sealed partial class MlirFrontend
             return ClrListCount(list);
         }
 
-        Value WriteClrList(Node assignment, int offset)
+        Value WriteClrList(Node assignment, int? offset)
         {
-            var list = Expression(N(assignment.left).left);
-            var index = Integer(offset);
+            var target = N(assignment.left);
+            var list = Expression(target.left);
+            var index = offset is int constant ? Integer(constant) : ToInt32(NumericValue(Expression(target.right), target));
             var value = Expression(assignment.right);
             Line($"\"tsnet.clr_list_write\"({list.Name}, {index.Name}, {value.Name}) : ({list.Type}, i32, {value.Type}) -> ()");
             return value;

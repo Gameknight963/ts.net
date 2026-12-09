@@ -197,7 +197,7 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
-    static bool IsDeclaratorGroup(int block, int[] incoming, Compiler c)
+    internal static bool IsDeclaratorGroup(int block, int[] incoming, Compiler c)
     {
         // The frontend groups multiple declarators without a new scope.
         var group = get_node(block, c);

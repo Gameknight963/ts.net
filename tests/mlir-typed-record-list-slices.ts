@@ -132,3 +132,46 @@ function replaceDenseRecord(): number {
     return items[0].code;
 }
 console.log(replaceDenseRecord());
+
+function mergeWeights(weights: Uint16Array): number {
+    const nodes: LinkedLeaf[] = [];
+    for (let i = 0; i < weights.length; ++i) {
+        if (weights[i]) nodes.push({ s: i, f: weights[i] });
+    }
+    const size = nodes.length;
+    if (!size) return 0;
+    if (size === 1) return nodes[0].f;
+    nodes.sort((a, b) => a.f - b.f);
+    nodes.push({ s: -1, f: 25001 });
+    let left = nodes[0], right = nodes[1], head = 0, write = 1, tail = 2;
+    nodes[0] = { s: -1, f: left.f + right.f, child: left };
+    while (write !== size - 1) {
+        left = nodes[nodes[head].f < nodes[tail].f ? head++ : tail++];
+        right = nodes[head !== write && nodes[head].f < nodes[tail].f ? head++ : tail++];
+        nodes[write++] = { s: -1, f: left.f + right.f, child: left };
+    }
+    return nodes[write - 1].f;
+}
+console.log(mergeWeights(new Uint16Array()), mergeWeights(new Uint16Array([3])),
+    mergeWeights(new Uint16Array([4, 5])), mergeWeights(new Uint16Array([2, 8, 1, 3, 1, 9])));
+
+function checkedLength(value: number): number {
+    if (value === 2) throw new Error("stop");
+    return value;
+}
+
+function replaceUntilThrow(count: number): number {
+    const items: Entry[] = [];
+    for (let i = 0; i < count; ++i) items.push({ code: i, length: 0 });
+    const size = items.length;
+    let skip = true;
+    let write = 0;
+    try {
+        while (write < size) {
+            if (skip) { skip = false; continue; }
+            items[write++] = { code: write, length: checkedLength(write) };
+        }
+    } catch { console.log(write, items[0].code, items[1].code); }
+    return write;
+}
+console.log(replaceUntilThrow(0), replaceUntilThrow(3));

@@ -28,3 +28,17 @@ function writeAfterConditionalPush(fill: boolean): number {
     return items.length * 10 + Number(items[0] === undefined);
 }
 console.log(writeAfterConditionalPush(false), writeAfterConditionalPush(true));
+
+function writePastLength(): number {
+    const items: Item[] = [{ value: 2 }];
+    const size = items.length;
+    if (!size) return 0;
+    if (size === 2) return 2;
+    let write = 1;
+    while (write !== size - 1) {
+        items[write++] = { value: 3 };
+        if (write >= 3) break;
+    }
+    return items.length;
+}
+console.log(writePastLength());

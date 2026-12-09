@@ -11,12 +11,12 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> ModuleLists = [];
     internal readonly Dictionary<int, int> FixedRecordArrays = [];
     internal readonly HashSet<int> RecordListCopies = [];
-    internal readonly Dictionary<int, int> RecordListWrites = [];
+    internal readonly Dictionary<int, int?> RecordListWrites = [];
     internal readonly Dictionary<int, Node> RecordSortComparators = [];
     internal sealed record RecordSort(Node Comparator, int[] Reads, int Capture);
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, Dictionary<int, int> Copies,
-        Dictionary<int, RecordSort> Sorts, List<int> DeferredItems, Dictionary<int, int> Replacements);
+        Dictionary<int, RecordSort> Sorts, List<int> DeferredItems, Dictionary<int, int?> Replacements);
     readonly List<RecordList> literalLists = [];
 
     internal static int[] RecordIncomingEdges(Compiler c)
@@ -141,7 +141,7 @@ internal sealed partial class MlirPlainClasses
     internal void SelectLiteralLists(Compiler c, MlirCapturePlan captures)
     {
         Node N(int id) => get_node(id, c);
-        var declarations = captures.Declarations.Values.ToLookup(binding => binding.Storage.symbol);
+        var declarations = captures.Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         bool ConstantBinding(MlirLexicalBinding binding) =>
             binding.Source.kind == NodeKind.Variable && binding.Source.constant && binding.Source.fourth == 0 &&
             !binding.IsVar && !binding.IsParameter && declarations[binding.Storage.symbol].Count() == 1;
@@ -180,7 +180,7 @@ internal sealed partial class MlirPlainClasses
             var copies = new Dictionary<int, int>();
             var sorts = new Dictionary<int, RecordSort>();
             var deferredItems = new List<int>();
-            var replacements = new Dictionary<int, int>();
+            var replacements = new Dictionary<int, int?>();
 
             bool IncludeItems(int first)
             {
@@ -230,14 +230,12 @@ internal sealed partial class MlirPlainClasses
                     {
                         int assignment = Parent(id);
                         var write = N(assignment);
-                        var key = N(member.right);
                         if (binding.Scope == 0 || N(reference).symbol != list ||
-                            key.kind != NodeKind.Number || write.left != id ||
-                            !MlirCapturePlan.PlainAssignment(write, c) ||
+                            write.left != id || !MlirCapturePlan.PlainAssignment(write, c) ||
                             !Standalone(assignment) || N(write.right).next != 0 || !IncludeItems(write.right)) return;
-                        double index = number(get_token(key.token, c).text, c);
-                        if (index < 0 || index >= int.MaxValue || index != Math.Truncate(index)) return;
-                        replacements.Add(assignment, (int)index);
+                        var index = LiteralIndex(member.right);
+                        if (index == null && N(member.right).kind != NodeKind.Update) return;
+                        replacements.Add(assignment, index);
                     }
                 }
                 else if (member.kind == NodeKind.Property && member.right == 0 &&
@@ -275,19 +273,8 @@ internal sealed partial class MlirPlainClasses
                 }
                 else return;
             }
-            if (replacements.Count != 0)
-            {
-                long initialCount = ItemCount(N(literal).children);
-                foreach (var (assignment, index) in replacements)
-                {
-                    long minimumCount = initialCount;
-                    foreach (int push in pushes)
-                        if (N(N(N(push).left).left).symbol == list && Standalone(push) &&
-                            captures.BindingPrecedes(Parent(push), assignment, incoming, c))
-                            minimumCount += ItemCount(N(push).children);
-                    if (index >= minimumCount) return;
-                }
-            }
+            foreach (var (assignment, index) in replacements)
+                if (index is int offset ? offset >= MinimumCount(assignment) : !BoundedPostIncrement(assignment)) return;
             if (indices.Count == 0 && sorts.Count == 0 && replacements.Count == 0 || deferredItems.Count == 0 &&
                 (layout == null || sorts.Values.Any(sort => sort.Reads.Any(read =>
                     !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number")))) return;
@@ -301,6 +288,104 @@ internal sealed partial class MlirPlainClasses
 
             bool Standalone(int expression) => expression != 0 && incoming[expression] == 1 &&
                 N(Parent(expression)) is { kind: NodeKind.Expression } statement && statement.left == expression;
+
+            int? LiteralIndex(int id)
+            {
+                var key = N(id);
+                if (key.kind != NodeKind.Number) return null;
+                double value = number(get_token(key.token, c).text, c);
+                return value >= 0 && value < int.MaxValue && value == Math.Truncate(value) ? (int)value : null;
+            }
+
+            long MinimumCount(int before)
+            {
+                long minimum = ItemCount(N(literal).children);
+                foreach (int push in pushes)
+                    if (N(N(N(push).left).left).symbol == list && Standalone(push) &&
+                        captures.BindingPrecedes(Parent(push), before, incoming, c))
+                        minimum += ItemCount(N(push).children);
+                return minimum;
+            }
+
+            bool BoundedPostIncrement(int assignment)
+            {
+                int body = Parent(Parent(assignment)), loop = Parent(body);
+                if (N(body).kind != NodeKind.Block || incoming[body] != 1 ||
+                    N(loop) is not { kind: NodeKind.While, left: not 0 } whileLoop ||
+                    whileLoop.right != body || incoming[loop] != 1) return false;
+                int block = Parent(loop), key = N(N(assignment).left).right;
+                if (N(block).kind != NodeKind.Block || incoming[block] != 1 ||
+                    N(key) is not { kind: NodeKind.Update, constant: false, left: not 0, right: 0, third: 0, fourth: 0 } update ||
+                    incoming[key] != 1 || incoming[update.left] != 1 || !Op(update, "++") ||
+                    N(update.left) is not { kind: NodeKind.Name, symbol: not 0 } counter ||
+                    !FindLocal(counter.symbol, mutable: true, out var counterBinding) ||
+                    LiteralIndex(counterBinding.Value.Source.left) is not int start ||
+                    names[counter.symbol].Any(reference => reference != update.left &&
+                        !ReadOnlyUse(reference, c, captures.Parents, stopAtOuterProperty: true))) return false;
+
+                var test = N(whileLoop.left);
+                if (test is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0 } ||
+                    !Name(test.left, counter.symbol)) return false;
+                bool increasing = Op(test, "<");
+                if (!increasing && !Op(test, "!=") && !Op(test, "!==")) return false;
+                int limit = test.right, offset = 0;
+                if (N(limit) is { kind: NodeKind.Binary, left: not 0, right: not 0 } difference && Op(difference, "-"))
+                {
+                    if (LiteralIndex(difference.right) is not int amount) return false;
+                    offset = amount;
+                    limit = difference.left;
+                }
+                if (N(limit) is not { kind: NodeKind.Name, symbol: not 0 } size ||
+                    !FindLocal(size.symbol, mutable: false, out var sizeBinding)) return false;
+                int length = sizeBinding.Value.Source.left;
+                if (!lengths.Contains(length) || N(N(length).left).symbol != list) return false;
+                if (increasing) return true;
+
+                // Both bindings are initialized in the block containing the
+                // while. A fresh length cannot be paired with an old counter.
+                int sizeStatement = InBlock(sizeBinding.Key);
+                if (sizeStatement == 0 || InBlock(counterBinding.Key) == 0) return false;
+                long minimum = MinimumCount(length);
+                var excluded = new HashSet<int>();
+                for (int id = sizeStatement; id != loop && id != 0; id = N(id).next)
+                {
+                    if (N(id) is not { kind: NodeKind.If, left: not 0 } guard ||
+                        !AlwaysReturnsOrThrows(guard.right, c)) continue;
+                    var condition = N(guard.left);
+                    if (condition.kind == NodeKind.Unary && Op(condition, "!") && Name(condition.left, size.symbol))
+                        excluded.Add(0);
+                    else if (condition.kind == NodeKind.Binary && (Op(condition, "==") || Op(condition, "===")))
+                    {
+                        if (Name(condition.left, size.symbol) && LiteralIndex(condition.right) is int value)
+                            excluded.Add(value);
+                        if (Name(condition.right, size.symbol) && LiteralIndex(condition.left) is int reverse)
+                            excluded.Add(reverse);
+                    }
+                }
+                while (minimum < int.MaxValue && excluded.Contains((int)minimum)) minimum++;
+                return minimum >= (long)start + offset;
+
+                bool FindLocal(int symbol, bool mutable, out KeyValuePair<int, MlirLexicalBinding> entry)
+                {
+                    entry = default;
+                    if (declarations[symbol].Count() != 1 || captures.Captured.Contains(symbol)) return false;
+                    entry = declarations[symbol].Single();
+                    return entry.Value is { IsVar: false, IsParameter: false, Source.kind: NodeKind.Variable,
+                        Source.left: not 0, Source.right: 0, Source.third: 0, Source.fourth: 0 } &&
+                        entry.Value.Source.constant != mutable &&
+                        captures.BindingPrecedes(entry.Key, loop, incoming, c);
+                }
+
+                int InBlock(int id)
+                {
+                    int parent = Parent(id);
+                    if (parent == block) return id;
+                    return Parent(parent) == block && MlirCapturePlan.IsDeclaratorGroup(parent, incoming, c) ? parent : 0;
+                }
+
+                bool Name(int id, int symbol) => N(id) is { kind: NodeKind.Name } value && value.symbol == symbol;
+                bool Op(Node node, string op) => is_text(get_token(node.token, c).text, op, c);
+            }
 
             int ItemCount(int first)
             {
