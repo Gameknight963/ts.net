@@ -137,8 +137,28 @@ function cycleTable(state: TableState, cycles: number): number {
     return total;
 }
 
+function sumTables(state: TableState, skipFirst: boolean, stopEarly: boolean): number {
+    let total = 0;
+    for (let i = 0; i < 3; ++i) {
+        let table = state.table;
+        if (!table) {
+            if (skipFirst && i === 0) {
+                continue;
+            } else if (stopEarly && i === 2) {
+                break;
+            } else {
+                table = new Uint16Array(1);
+                table[0] = i + 1;
+            }
+        }
+        total += table[0];
+    }
+    return total;
+}
+
 const savedTable = new Uint16Array([8]);
 const tableState: TableState = { table: savedTable };
 console.log(readAndClear(tableState, true), savedTable[0]);
 console.log(readAndClear(tableState, false), readAndClear(tableState, false));
 console.log(cycleTable({}, 3), cycleTable({ table: new Uint16Array(0) }, 1));
+console.log(sumTables({}, true, false), sumTables({}, false, true), sumTables({ table: savedTable }, true, true));

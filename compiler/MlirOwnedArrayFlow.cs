@@ -61,8 +61,8 @@ internal sealed partial class MlirCapturePlan
                 var no = assigned || present == false;
                 if (!Walk(node.right, ref yes) || !Walk(node.third, ref no)) return false;
                 assigned = presenceOnTrue == null ? yes && no :
-                    (yes || MlirPlainClasses.AlwaysReturnsOrThrows(node.right, c)) &&
-                    (no || MlirPlainClasses.AlwaysReturnsOrThrows(node.third, c));
+                    (yes || MlirPlainClasses.AlwaysLeavesBranch(node.right, c, includeJumps: clears != null)) &&
+                    (no || MlirPlainClasses.AlwaysLeavesBranch(node.third, c, includeJumps: clears != null));
                 return true;
             }
             if (node.kind == NodeKind.Expression) return WalkExpression(node.left, ref assigned);
@@ -150,15 +150,20 @@ internal sealed partial class MlirCapturePlan
 
 internal sealed partial class MlirPlainClasses
 {
-    internal static bool AlwaysReturnsOrThrows(int id, Compiler c)
+    internal static bool AlwaysReturnsOrThrows(int id, Compiler c) => AlwaysLeavesBranch(id, c, includeJumps: false);
+
+    internal static bool AlwaysLeavesBranch(int id, Compiler c, bool includeJumps)
     {
         if (id == 0) return false;
         var node = get_node(id, c);
         if (node.kind is NodeKind.Return or NodeKind.Throw) return true;
-        if (node.kind == NodeKind.If) return AlwaysReturnsOrThrows(node.right, c) && AlwaysReturnsOrThrows(node.third, c);
+        // Only look through constructs that cannot catch an enclosing jump.
+        if (includeJumps && node is { kind: NodeKind.Break or NodeKind.Continue, left: not 0 }) return true;
+        if (node.kind == NodeKind.If)
+            return AlwaysLeavesBranch(node.right, c, includeJumps) && AlwaysLeavesBranch(node.third, c, includeJumps);
         if (node.kind != NodeKind.Block) return false;
         int last = node.children;
         while (last != 0 && get_node(last, c).next != 0) last = get_node(last, c).next;
-        return AlwaysReturnsOrThrows(last, c);
+        return AlwaysLeavesBranch(last, c, includeJumps);
     }
 }
