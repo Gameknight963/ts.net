@@ -442,9 +442,10 @@ internal sealed partial class MlirPlainClasses
                 component.Any(binding => binding.List != null || binding.Missing.Count != 0 || binding.Patterns.Count != 0)) continue;
             if (literals.Any(literal => literal.Value.Any(field => field.Storage == missingArrayField &&
                 !arrayFields.ContainsKey(field.Name)))) continue;
-            if (projectedFields.Count != 0 && (assignments.Any(id => projectedFields.Contains(N(N(id).left).name)) ||
-                literals.Any(literal => literal.Value.Any(field => projectedFields.Contains(field.Name) &&
-                    field.Storage == missingArrayField && N(field.Initializer).kind == NodeKind.Null)))) continue;
+            var guardedFields = reads.Where(captures.GuardedRecordArrayTests.Contains).Select(read => N(read).name).ToHashSet();
+            if (assignments.Any(id => projectedFields.Contains(N(N(id).left).name) || guardedFields.Contains(N(N(id).left).name)) ||
+                projectedFields.Count != 0 && literals.Any(literal => literal.Value.Any(field => projectedFields.Contains(field.Name) &&
+                    field.Storage == missingArrayField && N(field.Initializer).kind == NodeKind.Null))) continue;
             var first = literals.Length == 0 ? Array.Empty<Field>() : literals[0].Value;
             var layout = arrayFields.Count == 0 ? first :
                 first.Where(field => !arrayFields.ContainsKey(field.Name)).Concat(arrayFields.Values).ToArray();

@@ -19,6 +19,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, string> GuardedOwnedArrayReads = [];
     internal readonly Dictionary<int, string> OptionalOwnedArrayProjections = [];
     internal readonly Dictionary<int, (int Pattern, string Storage)> RequiredRecordArrayBindings = [];
+    internal readonly HashSet<int> GuardedRecordArrayTests = [];
     internal readonly HashSet<int> OwnedArrayFallbacks = [];
     internal readonly Dictionary<int, string> OwnedArrayRecordFields = [];
     internal readonly HashSet<int> OwnedArrayAssertions = [];
@@ -156,6 +157,7 @@ internal sealed partial class MlirCapturePlan
         var projections = new Dictionary<int, string>();
         var fallbacks = new HashSet<int>();
         var recordFields = new Dictionary<int, string>();
+        var recordArrayTests = new HashSet<int>();
         var decodeInputs = new HashSet<int>();
         var assertions = new HashSet<int>();
         var presenceComparisons = new Dictionary<int, (int Operand, bool PresentOnTrue)>();
@@ -180,8 +182,8 @@ internal sealed partial class MlirCapturePlan
             copySources.Add(copy.Source);
         }
 
-        // A destructured field can supply a required argument once all of its producers are known.
-        while (pending.TryDequeue(out int id) || QueueRequiredRecordPattern() && pending.TryDequeue(out id))
+        // Find producers of still-required array inputs after the ordinary uses have been processed.
+        while (pending.TryDequeue(out int id) || QueueRequiredRecordInput() && pending.TryDequeue(out id))
         {
             if (incoming[id] != 1) return;
             string storage = values[id];
@@ -332,6 +334,7 @@ internal sealed partial class MlirCapturePlan
         foreach (var (symbol, binding) in patternBindings) RequiredRecordArrayBindings.Add(symbol, (binding.Pattern, binding.Storage));
         OwnedArrayFallbacks.UnionWith(fallbacks);
         foreach (var (id, storage) in recordFields) OwnedArrayRecordFields.Add(id, storage);
+        GuardedRecordArrayTests.UnionWith(recordArrayTests);
         OwnedArrayAssertions.UnionWith(assertions);
         foreach (var (id, comparison) in presenceComparisons) OwnedArrayPresenceComparisons.Add(id, comparison);
         foreach (var (symbol, _) in aliases)
@@ -403,7 +406,7 @@ internal sealed partial class MlirCapturePlan
 
         bool Require(int id, string storage) => required.TryAdd(id, storage) || required[id] == storage;
 
-        bool QueueRequiredRecordPattern()
+        bool QueueRequiredRecordInput()
         {
             foreach (var (reference, storage) in required)
             {
@@ -411,6 +414,7 @@ internal sealed partial class MlirCapturePlan
                     patternBindings.ContainsKey(name.symbol) || bindings.ContainsKey(name.symbol) ||
                     TypedArrayBindings.ContainsKey(name.symbol) || declarations[name.symbol].Count() != 1) continue;
                 var (declaration, binding) = declarations[name.symbol].Single();
+                if (QueueGuardedRecordWindow(declaration, binding, storage)) return true;
                 int pattern = Parents.at(declaration);
                 var destructure = N(pattern);
                 int key = MlirPlainClasses.RecordPatternKey(binding.Source, c);
@@ -427,6 +431,38 @@ internal sealed partial class MlirCapturePlan
                 patternBindings.Add(name.symbol, (pattern, storage, producers));
                 foreach (int read in names[name.symbol]) Queue(read, storage);
                 return true;
+            }
+            return false;
+        }
+
+        bool QueueGuardedRecordWindow(int declaration, MlirLexicalBinding binding, string storage)
+        {
+            if (ViewStorageForArray(storage) == null || incoming[declaration] != 1 ||
+                binding is not { Scope: > 0, IsVar: false, IsParameter: false, Source:
+                    { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } } ||
+                Captured.Contains(binding.Source.symbol) || !windowCalls.TryGetValue(binding.Source.left, out var window) ||
+                !ExactByteWindow(window, incoming, c) || !PlainProperty(window.Source) || values.ContainsKey(window.Source)) return false;
+
+            var field = N(window.Source);
+            var receiver = N(field.left);
+            if (incoming[field.left] != 1 || receiver.kind != NodeKind.Name || Captured.Contains(receiver.symbol) ||
+                declarations[receiver.symbol].Count() != 1 || names[receiver.symbol].Any(read =>
+                    !MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true))) return false;
+            for (int child = declaration, parent = Parents.at(child); parent != 0; child = parent, parent = Parents.at(child))
+            {
+                var branch = N(parent);
+                if (branch.kind == NodeKind.Function) return false;
+                if (branch.kind != NodeKind.If || branch.right != child || !PlainProperty(branch.left)) continue;
+                var test = N(branch.left);
+                if (test.name != field.name || incoming[test.left] != 1 ||
+                    N(test.left) is not { kind: NodeKind.Name } target || target.symbol != receiver.symbol) continue;
+
+                if (recordFields.TryGetValue(branch.left, out string existing) && existing != storage ||
+                    recordFields.TryGetValue(window.Source, out existing) && existing != storage) return false;
+                recordFields.TryAdd(branch.left, storage);
+                recordFields.TryAdd(window.Source, storage);
+                recordArrayTests.Add(branch.left);
+                return Queue(window.Source, storage);
             }
             return false;
         }

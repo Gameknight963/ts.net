@@ -313,3 +313,22 @@ console.log(forwardBuffers(new Uint8Array([5]), {}));
 console.log(forwardBuffers(new Uint8Array([6]), { dictionary: new Uint8Array([4]), out: bufferOutput }), bufferOutput[0]);
 console.log(forwardBuffers(new Uint8Array([7]), { out: new Uint8Array(0), dictionary: undefined }));
 console.log(forwardOmittedBuffers(new Uint8Array([8])), forwardOmittedBuffers(new Uint8Array([9]), undefined));
+
+interface DictionaryOptions { dictionary?: Uint8Array | null; level: number }
+function prependDictionary(data: Uint8Array, options: DictionaryOptions): number {
+    if (options.dictionary) {
+        const dictionary = options.dictionary.subarray(-2);
+        if (dictionary.length > 0) dictionary[0] += 1;
+        const output = new Uint8Array(dictionary.length + data.length);
+        output.set(dictionary);
+        output.set(data, dictionary.length);
+        return output.length * 100 + output[0];
+    }
+    return data[0] + options.level;
+}
+
+const dictionaryBytes = new Uint8Array([9, 4, 5]);
+console.log(prependDictionary(new Uint8Array([8]), { level: 1 }));
+console.log(prependDictionary(new Uint8Array([8]), { level: 1, dictionary: null }));
+console.log(prependDictionary(new Uint8Array([8]), { level: 1, dictionary: new Uint8Array(0) }));
+console.log(prependDictionary(new Uint8Array([8]), { level: 1, dictionary: dictionaryBytes }), dictionaryBytes[1]);
