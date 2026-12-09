@@ -421,6 +421,23 @@ const sharedOptions: LevelOptions = { level: 8 };
 console.log(forwardLevel(), forwardLevel(sharedOptions), sharedOptions.level, levelDefaults);
 console.log(forwardEmptyLevel(), forwardEmptyLevel(sharedOptions), sharedOptions.level);
 
+interface OptionalOffset { offset?: number }
+
+function localOffset(input: Uint8Array, present: boolean, replace: boolean): number {
+    const state: OptionalOffset = {};
+    if (present) {
+        state.offset = input.length;
+        if (replace) state.offset = 7;
+    }
+    try { state.offset = interruptedValue(); } catch {}
+    console.log(state.offset);
+    return state.offset || 0;
+}
+console.log(localOffset(new Uint8Array(3), false, true));
+console.log(localOffset(new Uint8Array(0), true, false));
+console.log(localOffset(new Uint8Array(3), true, false));
+console.log(localOffset(new Uint8Array(3), true, true));
+
 interface TreeNode { weight: number; child?: TreeNode }
 let childWriteEffects = 0;
 function markChildWrite(): number { ++childWriteEffects; return 21; }

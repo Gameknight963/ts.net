@@ -2,9 +2,12 @@
 #include "tsnet_dialect.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
+#include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/IR/Dominance.h"
+#include "mlir/Interfaces/DataLayoutInterfaces.h"
+#include "mlir/Transforms/Mem2Reg.h"
 #include "llvm/ADT/DenseSet.h"
-#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/STLExtras.h"
 #include "mlir/IR/BuiltinOps.h"
@@ -32,32 +35,81 @@ bool sameRecordOnEveryEdge(BlockArgument argument, const llvm::DenseSet<Value> &
     return true;
 }
 
-bool writeCanReachRead(Operation *write, Operation *read,
-                       llvm::DenseMap<Block *, llvm::DenseSet<Block *>> &reachability) {
-    Block *entry = write->getBlock();
-    Block *destination = read->getBlock();
-    if (entry == destination && write->isBeforeInBlock(read)) return true;
-    auto [cached, fresh] = reachability.try_emplace(entry);
-    auto &reachable = cached->second;
-    if (fresh) {
-        // Seed successors so that returning to the entry requires a real cycle.
-        SmallVector<Block *> work(entry->getSuccessors().begin(), entry->getSuccessors().end());
-        while (!work.empty()) {
-            Block *block = work.pop_back_val();
-            if (reachable.insert(block).second)
-                work.append(block->getSuccessors().begin(), block->getSuccessors().end());
-        }
-    }
-    return reachable.contains(destination);
+struct FieldAccesses {
+    SmallVector<tsnet::ClrRecordReadOp, 2> reads;
+    SmallVector<tsnet::ClrRecordWriteOp, 2> writes;
+};
+
+using Slots = SmallVectorImpl<PromotableAllocationOpInterface>;
+
+Value newFieldSlot(OpBuilder &builder, Location loc, Value index, Value initial, Slots &slots) {
+    OperationState state(loc, tsnet::LocalOp::getOperationName());
+    state.addTypes(MemRefType::get({1}, initial.getType()));
+    auto *allocation = builder.create(state);
+    slots.push_back(cast<PromotableAllocationOpInterface>(allocation));
+    Value slot = allocation->getResult(0);
+    builder.create<memref::StoreOp>(loc, initial, slot, ValueRange{index});
+    return slot;
 }
 
-void forwardRecordFields(tsnet::ClrRecordNewOp allocation, DominanceInfo &dominance) {
+void promoteField(tsnet::ClrRecordNewOp record, const FieldAccesses &field, Slots &slots) {
+    if (field.reads.empty()) return;
+    Type type = field.reads.front()->getResult(0).getType();
+    bool optional = isa<tsnet::NumberType>(type);
+    if (!type.isF64() && !optional) return;
+
+    OpBuilder builder(record);
+    const auto loc = record.getLoc();
+    Value index = builder.create<arith::ConstantIndexOp>(loc, 0);
+    Value zero = builder.create<arith::ConstantFloatOp>(loc, APFloat(0.0), builder.getF64Type());
+    // A record made inside a loop resets these slots on every allocation.
+    Value payloadSlot = newFieldSlot(builder, loc, index, zero, slots);
+    Value definedSlot;
+    if (optional) {
+        Value absent = builder.create<arith::ConstantIntOp>(loc, 0, 1);
+        definedSlot = newFieldSlot(builder, loc, index, absent, slots);
+    }
+
+    for (auto write : field.writes) {
+        builder.setInsertionPoint(write);
+        auto writeLoc = write.getLoc();
+        Value payload = write->getOperand(1);
+        if (optional) {
+            OperationState defined(writeLoc, tsnet::NumberDefinedOp::getOperationName());
+            defined.addOperands(payload);
+            defined.addTypes(builder.getI1Type());
+            builder.create<memref::StoreOp>(writeLoc, builder.create(defined)->getResult(0), definedSlot, ValueRange{index});
+            OperationState project(writeLoc, tsnet::NumberPayloadOp::getOperationName());
+            project.addOperands(payload);
+            project.addTypes(builder.getF64Type());
+            payload = builder.create(project)->getResult(0);
+        }
+        builder.create<memref::StoreOp>(writeLoc, payload, payloadSlot, ValueRange{index});
+        write.erase();
+    }
+
+    for (auto read : field.reads) {
+        builder.setInsertionPoint(read);
+        auto readLoc = read.getLoc();
+        Value value = builder.create<memref::LoadOp>(readLoc, payloadSlot, ValueRange{index});
+        if (optional) {
+            Value defined = builder.create<memref::LoadOp>(readLoc, definedSlot, ValueRange{index});
+            OperationState pack(readLoc, tsnet::NumberPackOp::getOperationName());
+            pack.addOperands({value, defined});
+            pack.addTypes(type);
+            value = builder.create(pack)->getResult(0);
+        }
+        read->getResult(0).replaceAllUsesWith(value);
+        read.erase();
+    }
+}
+
+void promoteRecordFields(tsnet::ClrRecordNewOp allocation, DominanceInfo &dominance, Slots &slots) {
     Value fresh = allocation->getResult(0);
     llvm::DenseSet<Value> aliases{fresh};
     SmallVector<Value> work{fresh};
     llvm::DenseSet<BlockArgument> joins;
-    SmallVector<tsnet::ClrRecordReadOp> reads;
-    llvm::DenseMap<StringAttr, Operation *> writes;
+    llvm::MapVector<StringAttr, FieldAccesses> fields;
     while (true) {
         while (!work.empty()) {
             for (auto &use : work.pop_back_val().getUses()) {
@@ -70,14 +122,13 @@ void forwardRecordFields(tsnet::ClrRecordNewOp allocation, DominanceInfo &domina
                     if (!aliases.contains(*target)) joins.insert(*target);
                     continue;
                 }
-                if (use.getOperandNumber() != 0) return;
+                if (use.getOperandNumber() != 0 || !dominance.properlyDominates(allocation.getOperation(), op)) return;
+                auto field = op->getAttrOfType<StringAttr>("field");
                 if (auto read = dyn_cast<tsnet::ClrRecordReadOp>(op))
-                    reads.push_back(read);
-                else if (isa<tsnet::ClrRecordWriteOp>(op)) {
-                    auto field = op->getAttrOfType<StringAttr>("field");
-                    auto [entry, single] = writes.try_emplace(field, op);
-                    if (!single) entry->second = nullptr;
-                } else return;
+                    fields[field].reads.push_back(read);
+                else if (auto write = dyn_cast<tsnet::ClrRecordWriteOp>(op))
+                    fields[field].writes.push_back(write);
+                else return;
             }
         }
         if (joins.empty()) break;
@@ -90,37 +141,7 @@ void forwardRecordFields(tsnet::ClrRecordNewOp allocation, DominanceInfo &domina
         for (Value alias : work) joins.erase(cast<BlockArgument>(alias));
     }
 
-    llvm::DenseMap<Block *, llvm::DenseSet<Block *>> reachability;
-    for (auto read : reads) {
-        if (!dominance.properlyDominates(allocation.getOperation(), read.getOperation())) continue;
-        Value result = read->getResult(0);
-        Value replacement;
-        auto field = read->getAttrOfType<StringAttr>("field");
-        if (auto entry = writes.find(field); entry != writes.end()) {
-            auto *write = entry->second;
-            if (!write) continue;
-            if (dominance.properlyDominates(write, read.getOperation()))
-                replacement = write->getOperand(1);
-            else if (writeCanReachRead(write, read.getOperation(), reachability))
-                continue;
-        }
-        if (!replacement) {
-            OpBuilder builder(read);
-            if (result.getType().isF64())
-                replacement = builder.create<arith::ConstantFloatOp>(read.getLoc(), APFloat(0.0), builder.getF64Type());
-            else if (isa<tsnet::NumberType>(result.getType())) {
-                Value payload = builder.create<arith::ConstantFloatOp>(read.getLoc(), APFloat(0.0), builder.getF64Type());
-                Value absent = builder.create<arith::ConstantIntOp>(read.getLoc(), 0, 1);
-                OperationState pack(read.getLoc(), tsnet::NumberPackOp::getOperationName());
-                pack.addOperands({payload, absent});
-                pack.addTypes(result.getType());
-                replacement = builder.create(pack)->getResult(0);
-            } else continue;
-        }
-        if (replacement.getType() != result.getType()) continue;
-        result.replaceAllUsesWith(replacement);
-        read.erase();
-    }
+    for (auto &[name, field] : fields) promoteField(allocation, field, slots);
 }
 
 void scalarizeRecord(tsnet::ClrRecordNewOp allocation) {
@@ -161,14 +182,22 @@ struct ScalarRecords final : PassWrapper<ScalarRecords, OperationPass<ModuleOp>>
     StringRef getArgument() const override { return "tsnet-scalar-records"; }
     StringRef getDescription() const override { return "Eliminate nonescaping CLR records with local field accesses"; }
 
+    void getDependentDialects(DialectRegistry &registry) const override {
+        registry.insert<memref::MemRefDialect>();
+    }
+
     void runOnOperation() override {
         SmallVector<tsnet::ClrRecordNewOp> allocations;
         getOperation().walk([&](tsnet::ClrRecordNewOp allocation) { allocations.push_back(allocation); });
         DominanceInfo dominance;
+        SmallVector<PromotableAllocationOpInterface> slots;
         for (auto allocation : allocations) {
-            forwardRecordFields(allocation, dominance);
+            promoteRecordFields(allocation, dominance, slots);
             scalarizeRecord(allocation);
         }
+        if (slots.empty()) return;
+        OpBuilder builder(&getContext());
+        (void)tryToPromoteMemorySlots(slots, builder, DataLayout::closest(getOperation()), dominance);
     }
 };
 }
