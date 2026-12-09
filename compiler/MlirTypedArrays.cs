@@ -17,6 +17,8 @@ internal sealed partial class MlirCapturePlan
     readonly HashSet<int> stringArrayCalls = [];
     readonly HashSet<int> stringArrayConditionals = [];
 
+    internal bool IsTypedStringArrayCall(int id) => stringArrayCalls.Contains(id);
+
     internal static bool HasStringArrayElements(Node node, Compiler c)
     {
         if (node.type == 0) return false;

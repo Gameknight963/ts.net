@@ -165,6 +165,7 @@ internal sealed partial class MlirPlainClasses
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = RecordIncomingEdges(c);
+        DenseStringArrayProof density = null;
 
         bool ReadOnly(int id) => ReadOnlyUse(id, c, captures.Parents);
 
@@ -219,7 +220,8 @@ internal sealed partial class MlirPlainClasses
             RecordMap map = null;
             if (N(literal).kind == NodeKind.Call)
             {
-                map = PlanRecordMap(literal, c, captures, names, declarations, incoming);
+                density ??= new(c, captures, names, declarations, incoming);
+                map = PlanRecordMap(literal, c, captures, names, declarations, incoming, density);
                 if (map == null) return;
                 layout = map.Fields;
                 foreach (var field in layout) fieldsByName.Add(field.Name, field);

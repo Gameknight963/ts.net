@@ -64,48 +64,8 @@ internal sealed partial class MlirCapturePlan
             return arity != 0;
         }
 
-        int ConstInitializer(Node reference)
-        {
-            if (reference.kind != NodeKind.Name || declarations[reference.symbol].Count() != 1) return 0;
-            var binding = declarations[reference.symbol].Single().Value;
-            return !binding.IsVar && !binding.IsParameter && binding.Source is
-                { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } ? binding.Source.left : 0;
-        }
-
-        bool CaptureFreePattern(int id)
-        {
-            // Resolve only immutable references to the exact literal, not
-            // arbitrary expressions with the same record layout.
-            var visited = new HashSet<int>();
-            while (id != 0 && visited.Add(id))
-            {
-                var node = N(id);
-                if (RegExpConstructions.Contains(id))
-                {
-                    var pattern = N(node.children);
-                    if (pattern.kind != NodeKind.String) return false;
-                    int text = get_token(pattern.token, c).text;
-                    for (int i = 0; i < text_size(text, c); i++)
-                        if (text_byte(text, i, c) == '(') return false;
-                    return true;
-                }
-                if (PlainClasses.Reads.TryGetValue(id, out var field) && field.Storage == RegExpStorage)
-                {
-                    int literal = ConstInitializer(N(node.left));
-                    if (!PlainClasses.RecordLiterals.TryGetValue(literal, out var fields) ||
-                        PlainClasses.RecordInitializers.TryGetValue(literal, out var steps) &&
-                            steps.Any(step => step.SpreadSource != 0)) return false;
-                    var matching = fields.Where(candidate => candidate.Name == field.Name).ToArray();
-                    if (matching.Length != 1) return false;
-                    id = matching[0].Initializer;
-                }
-                else id = ConstInitializer(node);
-            }
-            return false;
-        }
-
         bool SupportsReplacementAt(int use, int arity) =>
-            IsReplacementOperand(use) && (arity == 1 || CaptureFreePattern(N(Parent(use)).children));
+            IsReplacementOperand(use) && (arity == 1 || IsCaptureFreeRegExp(N(Parent(use)).children, c, declarations));
 
         void RecordScalars(Node callback, int arity)
         {

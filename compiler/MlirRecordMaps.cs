@@ -10,7 +10,8 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, (RecordMap Map, Field[] Layout)> RecordMaps = [];
 
     static RecordMap PlanRecordMap(int callId, Compiler c, MlirCapturePlan captures,
-        ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, int[] incoming)
+        ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, int[] incoming,
+        DenseStringArrayProof density)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         int Parent(int id) => captures.Parents.at(id);
@@ -25,7 +26,7 @@ internal sealed partial class MlirPlainClasses
         var method = N(call.left);
         if (incoming[callId] != 1 || call is not
             { kind: NodeKind.Call, children: not 0, right: 0, third: 0, fourth: 0 } ||
-            !Method(method, "map") || !IsClosedSplit(method.left)) return null;
+            !Method(method, "map") || !density.IsMapSource(method.left)) return null;
         var arrow = N(call.children);
         if (incoming[call.children] != 1 || arrow is not
             { kind: NodeKind.FunctionValue, constant: false, left: not 0, right: 0, third: 0, fourth: 0, children: 0, next: 0 } ||
@@ -71,25 +72,6 @@ internal sealed partial class MlirPlainClasses
         bool Method(Node member, string name) => member is
             { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
             is_text(member.name, name, c);
-
-        bool IsClosedSplit(int receiver)
-        {
-            var source = N(receiver);
-            if (source.kind == NodeKind.Name)
-            {
-                if (names[source.symbol].Count() != 1 || declarations[source.symbol].Count() != 1 ||
-                    captures.TypedArrayBindings.GetValueOrDefault(source.symbol) != MlirCapturePlan.StringArrayStorage)
-                    return false;
-                var (id, binding) = declarations[source.symbol].Single();
-                if (binding.Source is not { kind: NodeKind.Variable, constant: true, left: not 0 } declaration ||
-                    !captures.BindingPrecedes(id, receiver, incoming, c)) return false;
-                source = N(declaration.left);
-            }
-            var split = N(source.left);
-            return source is { kind: NodeKind.Call, children: not 0, right: 0, third: 0, fourth: 0 } &&
-                Method(split, "split") && Scalar(N(split.left), TypeKind.String) &&
-                N(source.children) is { kind: NodeKind.String, next: 0 };
-        }
 
         bool AcceptRead(int symbol)
         {
@@ -141,6 +123,8 @@ internal sealed partial class MlirFrontend
         Value EmitRecordMap(MlirPlainClasses.RecordMap map, MlirPlainClasses.Field[] layout)
         {
             var source = Expression(map.Receiver);
+            if (source.Type != StringArrayStorage)
+                throw RejectTyped(N(map.Receiver), "Mapping records requires a typed string array");
             string type = owner.PlainClassType(layout, list: true);
             var list = Instruction($"\"tsnet.clr_list_new\"() : () -> {type}", type);
             var length = Call("__tsnet_string_array_iteration_length", "i32", source);

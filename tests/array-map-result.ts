@@ -37,3 +37,19 @@ function mapWithAliasedInput(text: string): number {
     return cells.length + Object.keys(cells).length;
 }
 console.log(mapWithAliasedInput("a,b,c"));
+
+function splitWithCapture(value: string): string[] {
+    return value.split(/(-)|(,)/);
+}
+const captured: Cell[] = splitWithCapture("a,b").map((text: string, index: number): Cell => ({ text, index }));
+console.log(captured.length, Object.hasOwn(captured, 1), captured[1].text === undefined);
+
+function shrinkWhileWriting(value: string): string[] {
+    const parts = value.split(",");
+    for (let index = 0; index < parts.length; index++) {
+        parts[index] = (index === 1 ? parts.splice(0).join(",") : parts[index]).trim();
+    }
+    return parts;
+}
+const interrupted: Cell[] = shrinkWhileWriting("a,b,c").map((text: string, index: number): Cell => ({ text, index }));
+console.log(interrupted.length, Object.keys(interrupted).join(","), interrupted[1].text);

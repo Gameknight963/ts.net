@@ -250,3 +250,21 @@ function mapWithEffects(text: string, stop: number): number {
 console.log(mapWithEffects("", -1));
 try { console.log(mapWithEffects("abc", 1)); } catch { console.log("stopped"); }
 console.log(mapWithEffects("\uD83D\uDE00", -1));
+
+const denseSeparators = { field: /[|;]/ };
+function makeDenseRow(text: string, count: number): string[] {
+    const cells = text.split(denseSeparators.field);
+    if (cells.length > count) cells.splice(count);
+    while (cells.length < count) cells.push("");
+    for (let i = 0; i < cells.length; i++) cells[i] = cells[i].trim();
+    return cells;
+}
+
+function scoreDenseRow(text: string, count: number): number {
+    const cells = makeDenseRow(text, count);
+    const row: MappedCell[] = cells.map((cell: string, index: number): MappedCell => ({ text: cell, width: index }));
+    let total = 0;
+    for (let i = 0; i < row.length; i++) total += row[i].text.length + row[i].width;
+    return total;
+}
+console.log(scoreDenseRow(" a | b ; c ", 0), scoreDenseRow(" a | b ; c ", 2), scoreDenseRow(" z ", 4));
