@@ -155,6 +155,13 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(Uint8ArrayType)
     static constexpr llvm::StringLiteral name = "tsnet.uint8_array";
 };
+class ByteViewType : public mlir::Type::TypeBase<ByteViewType, mlir::Type,
+    mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ByteViewType)
+    static constexpr llvm::StringLiteral name = "tsnet.byte_view";
+};
 class Uint32ArrayType : public mlir::Type::TypeBase<Uint32ArrayType, mlir::Type,
     mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
 public:

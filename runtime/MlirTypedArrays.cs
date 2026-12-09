@@ -38,13 +38,51 @@ public static partial class Js
     }
 
     public static void MlirSetByteWindow(byte[] target, byte[] source, double? start, double? end, double? offset)
+        => SetByteRange(target, ByteRange(source, start, end), offset);
+
+    public static ArraySegment<byte> MlirWholeByteView(byte[] values) => new(values);
+
+    public static ArraySegment<byte> MlirSubarrayByteView(ArraySegment<byte> values, double? start, double? end)
     {
-        var window = ByteRange(source, start, end);
+        var (first, length) = ByteWindowBounds(values.Count, start, end);
+        return values.Slice(first, length);
+    }
+
+    public static double MlirByteViewLength(ArraySegment<byte> values) => values.Count;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double? MlirReadByteView(ArraySegment<byte> values, double key)
+    {
+        int index = unchecked((int)key);
+        return (uint)index < (uint)values.Count && index == key ? values.Array[values.Offset + index] : null;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void MlirWriteByteView(ArraySegment<byte> values, double key, double value)
+    {
+        int index = unchecked((int)key);
+        if ((uint)index < (uint)values.Count && index == key)
+            values.Array[values.Offset + index] = unchecked((byte)ToInt32(value));
+    }
+
+    public static byte[] MlirCopyByteView(ArraySegment<byte> values, double? start, double? end)
+    {
+        var window = MlirSubarrayByteView(values, start, end).AsSpan();
+        var copy = new byte[window.Length];
+        window.CopyTo(copy);
+        return copy;
+    }
+
+    public static void MlirSetByteView(ArraySegment<byte> target, ArraySegment<byte> source, double? start, double? end, double? offset)
+        => SetByteRange(target.AsSpan(), MlirSubarrayByteView(source, start, end).AsSpan(), offset);
+
+    static void SetByteRange(Span<byte> target, ReadOnlySpan<byte> source, double? offset)
+    {
         double first = Math.Truncate(offset.GetValueOrDefault());
         if (double.IsNaN(first)) first = 0;
-        if (first < 0 || first > target.Length - window.Length)
+        if (first < 0 || first > target.Length - source.Length)
             throw MakeThrown(new JsCaughtError("RangeError", "offset is out of bounds"));
-        window.CopyTo(target.AsSpan((int)first));
+        source.CopyTo(target[(int)first..]);
     }
 
     public static byte[] MlirCloneByteArray(byte[] values) => (byte[])values.Clone();
@@ -65,9 +103,15 @@ public static partial class Js
 
     static Span<byte> ByteRange(byte[] values, double? start, double? end)
     {
-        int first = BufferSliceIndex(start.GetValueOrDefault(), values.Length);
-        int last = end.HasValue ? BufferSliceIndex(end.Value, values.Length) : values.Length;
-        return values.AsSpan(first, Math.Max(last - first, 0));
+        var (first, length) = ByteWindowBounds(values.Length, start, end);
+        return values.AsSpan(first, length);
+    }
+
+    static (int First, int Length) ByteWindowBounds(int length, double? start, double? end)
+    {
+        int first = BufferSliceIndex(start.GetValueOrDefault(), length);
+        int last = end.HasValue ? BufferSliceIndex(end.Value, length) : length;
+        return (first, Math.Max(last - first, 0));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -12,7 +12,12 @@ internal sealed partial class MlirFrontend
     {
         Value ConvertOwnedArrayToBytes(MlirCapturePlan.ByteArrayConversion conversion, Node node)
         {
-            var source = Expect(Expression(conversion.Source), conversion.Storage, node);
+            var source = Expression(conversion.Source);
+            if (conversion.Storage == RawByteArray && source.Type == ByteViewStorage)
+            {
+                var omitted = Pack(OptionalNumberOperand(0, node));
+                return Call("__tsnet_copy_byte_view", RawByteArray, source, omitted, omitted);
+            }
             string helper = conversion.Storage switch
             {
                 MlirCapturePlan.Uint8ArrayStorage => "__tsnet_clone_byte_array",
@@ -20,7 +25,7 @@ internal sealed partial class MlirFrontend
                 MlirCapturePlan.Int32ArrayStorage => "__tsnet_int32_array_to_bytes",
                 _ => throw Error(node, "Unsupported owned array conversion")
             };
-            return Call(helper, MlirCapturePlan.Uint8ArrayStorage, source);
+            return Call(helper, RawByteArray, Expect(source, conversion.Storage, node));
         }
     }
 }

@@ -7,6 +7,7 @@ internal sealed partial class MlirCapturePlan
 {
     internal const string Uint16ArrayStorage = "!tsnet.uint16_array";
     internal const string Int32ArrayStorage = "!tsnet.int32_array";
+    internal const string ByteViewStorage = "!tsnet.byte_view";
     internal readonly Dictionary<int, string> OwnedIntegerConstructions = [];
     internal readonly HashSet<int> OwnedArrayConstructorAliases = [];
     internal readonly HashSet<int> UninitializedOwnedArrays = [];
@@ -69,10 +70,13 @@ internal sealed partial class MlirCapturePlan
         var constructors = new Dictionary<int, string>();
         var byteLiterals = new Dictionary<int, string>();
         var byteCopies = new Dictionary<int, ByteWindow>();
+        var windowCalls = new Dictionary<int, ByteWindow>();
         var possibleConversions = new Dictionary<int, int>();
         foreach (int id in ids)
         {
             var node = N(id);
+            if (node.kind == NodeKind.Call && ByteWindowArgument(id, c) is {} window)
+                windowCalls.Add(id, window);
             if (!PlainConstruction(node)) continue;
             string storage = BuiltinStorage(N(node.left));
             if (storage != null && PlanAllocation(node, storage) is {} allocation)
@@ -135,6 +139,8 @@ internal sealed partial class MlirCapturePlan
         foreach (int id in byteLiterals.Keys) Queue(id, Uint8ArrayStorage);
         var copySources = new HashSet<int>();
         var byteSets = new Dictionary<int, ByteSet>();
+        var byteViews = new Dictionary<int, ByteWindow>();
+        var viewSuccessors = new Dictionary<int, List<int>>();
         var byteConversions = new Dictionary<int, ByteArrayConversion>();
         foreach (var (id, copy) in byteCopies)
         {
@@ -157,7 +163,14 @@ internal sealed partial class MlirCapturePlan
             }
             int parent = Parents.at(id);
             var use = N(parent);
-            if (possibleConversions.GetValueOrDefault(parent) == id)
+            int windowCall = use.kind == NodeKind.Property ? Parents.at(parent) : 0;
+            if (storage == Uint8ArrayStorage && windowCalls.TryGetValue(windowCall, out var window) &&
+                window.Source == id && ExactByteWindow(window, incoming, c))
+            {
+                byteViews.TryAdd(windowCall, window);
+                if (!Queue(windowCall, storage)) return;
+            }
+            else if (possibleConversions.GetValueOrDefault(parent) == id)
             {
                 byteConversions.Add(parent, new(id, storage));
                 if (!Queue(parent, Uint8ArrayStorage)) return;
@@ -165,6 +178,7 @@ internal sealed partial class MlirCapturePlan
             else if (use is { kind: NodeKind.Variable, right: 0, third: 0, fourth: 0 } &&
                 use.left == id && Declarations.TryGetValue(parent, out var declaration) && !declaration.IsVar)
             {
+                LinkByteValue(storage, id, parent);
                 if (declaration.IsParameter)
                 {
                     if (!CanUseArrayDefault(use) || !BindParameterInFunction(use.symbol, storage)) return;
@@ -178,39 +192,52 @@ internal sealed partial class MlirCapturePlan
                     ? BindParameterInFunction(target.symbol, storage)
                     : Bind(target.symbol, storage);
                 if (!bound || !Queue(parent, storage)) return;
+                int slot = declarations[target.symbol].Single().Key;
+                LinkByteValue(storage, id, slot);
+                LinkByteValue(storage, slot, parent);
             }
             else if (use.left == id && use.kind == NodeKind.Assert &&
                 is_text(get_token(use.token, c).text, "non-null assertion", c))
             {
                 assertions.Add(parent);
                 if (!Queue(parent, storage)) return;
+                LinkByteValue(storage, id, parent);
             }
             else if (use is { kind: NodeKind.Conditional, left: not 0, right: not 0, third: not 0, fourth: 0, children: 0 } &&
                 (use.right == id || use.third == id))
             {
                 if (!Require(use.right, storage) || !Require(use.third, storage) || !Queue(parent, storage)) return;
+                LinkByteValue(storage, id, parent);
             }
             else if (use.right == id && IsArrayFallback(use) && N(use.left) is { kind: NodeKind.Name } input)
             {
                 if (!Bindings.TryGetValue(input.symbol, out var binding) || !binding.IsParameter ||
                     !CanUseOptionalArray(binding.Source) || !BindParameterInFunction(input.symbol, storage)) return;
+                LinkByteValue(storage, id, parent);
             }
             else if (use.right == id && IsArrayFallback(use) && PlainProperty(use.left))
             {
                 if (!recordFields.TryAdd(use.left, storage) || !Queue(parent, storage)) return;
                 fallbacks.Add(parent);
+                LinkByteValue(storage, id, parent);
             }
             else if (use.right == id && PlainArrayAssignment(use, c) && PlainProperty(use.left))
             {
                 if (!recordFields.TryAdd(parent, storage)) return;
+                LinkByteValue(storage, id, parent);
             }
             else if (incoming[parent] == 1 && PlainSequence(use) && (use.left == id || use.right == id))
             {
-                if (use.right == id && !Queue(parent, storage)) return;
+                if (use.right == id)
+                {
+                    if (!Queue(parent, storage)) return;
+                    LinkByteValue(storage, id, parent);
+                }
             }
             else if (use.kind == NodeKind.Return && use.left == id)
             {
                 if (!BindReturn(parent, storage)) return;
+                LinkByteValue(storage, id, FunctionOwner(parent));
             }
             else if (use.kind == NodeKind.Call && use.left != id && calls.TryGetValue(parent, out var site))
             {
@@ -219,12 +246,29 @@ internal sealed partial class MlirCapturePlan
                 int parameter = site.group.Function.children;
                 for (int index = 0; index < position; index++) parameter = N(parameter).next;
                 if (!BindParameter(site.group, position, N(parameter), storage)) return;
+                if (storage == Uint8ArrayStorage) LinkByteValue(storage, id, declarations[N(parameter).symbol].Single().Key);
             }
             else if (!OwnedArrayUse(id, c, allowRecordField: true)) return;
         }
         if (required.Any(entry => values.GetValueOrDefault(entry.Key) != entry.Value) ||
             aliases.Any(alias => alias.Conversions.Any(site => !byteConversions.ContainsKey(site)))) return;
-        foreach (var (symbol, storage) in bindings) TypedArrayBindings.Add(symbol, storage);
+        // Representation follows values into their destinations. In particular a
+        // view parameter does not force the caller's original array off byte[].
+        var viewValues = byteViews.Keys.ToHashSet();
+        var views = new Queue<int>(viewValues);
+        while (views.TryDequeue(out int current))
+            if (viewSuccessors.TryGetValue(current, out var destinations))
+                foreach (int destination in destinations)
+                    if (viewValues.Add(destination)) views.Enqueue(destination);
+        if (viewValues.Count != 0 &&
+            (bindings.Keys.Any(symbol => viewValues.Contains(declarations[symbol].Single().Key) &&
+                (optional.ContainsKey(symbol) || uninitialized.Contains(symbol) || CanBorrowCapturedArray(symbol))) ||
+             recordFields.Keys.Any(viewValues.Contains) || viewValues.Any(id => values.ContainsKey(id) &&
+                N(Parents.at(id)).kind == NodeKind.Property && N(Parents.at(Parents.at(id))).kind == NodeKind.Object))) return;
+        foreach (var (id, view) in byteViews) OwnedByteViews.Add(id, view);
+        foreach (var (symbol, storage) in bindings)
+            TypedArrayBindings.Add(symbol, storage == Uint8ArrayStorage && viewValues.Contains(declarations[symbol].Single().Key)
+                ? ByteViewStorage : storage);
         foreach (var (id, storage) in constructors) OwnedIntegerConstructions.Add(id, storage);
         foreach (var (id, bytes) in byteLiterals) Uint8ArrayLiterals.TryAdd(id, bytes);
         foreach (var (id, copy) in byteCopies) OwnedByteCopies.Add(id, copy);
@@ -232,8 +276,9 @@ internal sealed partial class MlirCapturePlan
         foreach (var (id, conversion) in byteConversions) OwnedByteConversions.Add(id, conversion);
         foreach (var (symbol, storage) in returned)
         {
-            OwnedArrayReturns.Add(symbol, storage);
-            foreach (int call in functions[symbol].Calls) ownedArrayCalls.Add(call, storage);
+            string physical = viewValues.Contains(get_symbol(symbol, c).function) ? ByteViewStorage : storage;
+            OwnedArrayReturns.Add(symbol, physical);
+            foreach (int call in functions[symbol].Calls) ownedArrayCalls.Add(call, physical);
         }
         UninitializedOwnedArrays.UnionWith(uninitialized);
         OptionalOwnedArrayParameters.UnionWith(optional.Keys);
@@ -299,6 +344,13 @@ internal sealed partial class MlirCapturePlan
             if (!values.TryAdd(id, storage)) return values[id] == storage;
             pending.Enqueue(id);
             return true;
+        }
+
+        void LinkByteValue(string storage, int source, int destination)
+        {
+            if (storage != Uint8ArrayStorage || windowCalls.Count == 0) return;
+            if (!viewSuccessors.TryGetValue(source, out var links)) viewSuccessors.Add(source, links = []);
+            links.Add(destination);
         }
 
         bool Require(int id, string storage) => required.TryAdd(id, storage) || required[id] == storage;
@@ -465,6 +517,7 @@ internal sealed partial class MlirCapturePlan
             if (binding.Scope == 0 ? !module.Contains(id) : Captured.Contains(symbol) &&
                 !CapturedOnlyByLocalArrows(symbol) && !CapturedOnlyByRecordSorts(symbol)) return false;
             if (!bindings.TryAdd(symbol, storage)) return bindings[symbol] == storage;
+            foreach (int use in names[symbol]) LinkByteValue(storage, id, use);
             bool borrow = CanBorrowCapturedArray(symbol);
             if (binding.Storage.constant || binding.IsParameter && !borrow)
                 return names[symbol].All(read => Queue(read, storage));
@@ -525,7 +578,12 @@ internal sealed partial class MlirCapturePlan
                 for (int parent = Parents.at(statement); parent != owner; parent = Parents.at(parent))
                     if (N(parent).kind == NodeKind.Try) return false;
             }
-            return sites.Calls.All(call => Queue(call, storage));
+            foreach (int call in sites.Calls)
+            {
+                if (!Queue(call, storage)) return false;
+                LinkByteValue(storage, owner, call);
+            }
+            return true;
         }
     }
 
@@ -552,6 +610,7 @@ internal sealed partial class MlirFrontend
 
     void DeclareOwnedArrayHelpers()
     {
+        DeclareByteViewHelpers();
         foreach (string type in captures.OptionalOwnedArrayParameters.Select(symbol => captures.TypedArrayBindings[symbol])
                      .Concat(captures.OwnedArrayRecordFields.Values).Distinct())
         {
@@ -588,6 +647,7 @@ internal sealed partial class MlirFrontend
 
     static void BindOwnedArrayHelpers(Dictionary<string, MlirExternalBinding> bindings)
     {
+        BindByteViewHelpers(bindings);
         BindPresence("uint8", "Uint8");
         bindings.Add("__tsnet_copy_byte_window", new("Tsnet.Runtime", "", "Js", "MlirCopyByteWindow"));
         bindings.Add("__tsnet_set_byte_window", new("Tsnet.Runtime", "", "Js", "MlirSetByteWindow"));

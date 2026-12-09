@@ -32,3 +32,36 @@ try {
 } catch {
     console.log("negative infinity");
 }
+
+function prefix(buffer: Uint8Array, end: number, copy: boolean): Uint8Array {
+    return copy ? new Uint8Array(buffer.subarray(0, end)) : buffer.subarray(0, end);
+}
+
+function writeFirst(buffer: Uint8Array, item: number): number {
+    buffer[0] = item;
+    return buffer[0];
+}
+
+function bound(label: string, value: number): number { console.log(label); return value; }
+
+const buffer = new Uint8Array([7, 8, 9, 10, 11]);
+const aliased = prefix(buffer, -1, false);
+const copied = prefix(buffer, -1, true);
+const inner = aliased.subarray(bound("start", 1), bound("end", 3));
+const snapshot = new Uint8Array(inner);
+inner[0] = 23;
+inner[2] = 50;
+copied[1] = 51;
+console.log(buffer[1], aliased[1], copied[1], snapshot[0], inner[2], buffer[3]);
+console.log(writeFirst(buffer, 34), writeFirst(inner, 42), buffer[0], buffer[1]);
+
+const from = buffer.subarray(0, 3);
+const to = buffer.subarray(1, 5);
+to.set(from, bound("offset", 0));
+console.log(buffer[0], buffer[1], buffer[2], buffer[3], buffer[4]);
+from.set(to.subarray(0, 3));
+console.log(buffer[0], buffer[1], buffer[2], buffer[3], buffer[4]);
+
+const empty = inner.subarray(9, 1 / 0);
+const whole = inner.subarray(-1 / 0, undefined);
+console.log(empty.length, empty[0], whole.length, whole[0], inner.subarray(0 / 0).length);

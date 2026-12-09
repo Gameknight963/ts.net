@@ -162,7 +162,8 @@ sealed class AssemblyPlan
         }
         if (constructedTypes.TryGetValue(type, out var instance))
         {
-            var arguments = encoder.GenericInstantiation(Handle(instance.Generic), instance.Arguments.Length, isValueType: false);
+            var arguments = encoder.GenericInstantiation(Handle(instance.Generic), instance.Arguments.Length,
+                isValueType: externalValueTypes.Contains(instance.Generic));
             foreach (int argument in instance.Arguments) EncodeType(arguments.AddArgument(), argument);
             return;
         }
