@@ -396,20 +396,19 @@ internal sealed partial class MlirPlainClasses
                         var parameters = routes.Where(route => index < route.Formals.Length)
                             .Select(route => (route.Argument, route.Owner, Formal: route.Formals[index])).ToArray();
                         int primitiveCount = parameters.Count(route => primitiveParameters?.ContainsKey(route.Formal.symbol) == true);
-                        if (primitiveCount == 0)
-                        {
-                            if (parameters.Any(route => get_type(route.Formal.type, c).kind != signature[index])) return false;
+                        if (primitiveCount == parameters.Length ||
+                            primitiveCount == 0 && parameters.All(route => get_type(route.Formal.type, c).kind == signature[index]))
                             continue;
-                        }
-                        if (primitiveCount == parameters.Length) continue;
 
-                        var supplied = calls.Select(call => N(Nodes(N(call).children).ElementAt(index)).symbol)
-                            .Distinct().ToArray();
-                        if (supplied.Length != 1) return false;
+                        var supplied = calls.Select(call => N(Nodes(N(call).children).ElementAt(index))).ToArray();
+                        int wrapperFormal = supplied[0].symbol;
+                        if (primitiveArguments?.Contains(wrapperFormal) != true ||
+                            supplied.Any(actual => actual.kind != NodeKind.Name || actual.symbol != wrapperFormal)) return false;
                         foreach (var (argument, targetOwner, formal) in parameters)
                         {
                             var kind = get_type(formal.type, c).kind;
-                            if (kind is TypeKind.Any or TypeKind.Unknown && primitiveParameters.ContainsKey(formal.symbol)) continue;
+                            if (kind is TypeKind.Any or TypeKind.Unknown && primitiveParameters?.ContainsKey(formal.symbol) == true)
+                                continue;
                             var storage = kind switch
                             {
                                 TypeKind.Number => "!tsnet.number",
@@ -417,13 +416,13 @@ internal sealed partial class MlirPlainClasses
                                 TypeKind.Boolean => "!tsnet.optional_boolean",
                                 _ => null
                             };
-                            if (storage == null || routedScalars.GetValueOrDefault((argument, supplied[0])) != storage ||
+                            if (storage == null || routedScalars.GetValueOrDefault((argument, wrapperFormal)) != storage ||
                                 declarations[formal.symbol].Count() != 1 || captures.Captured.Contains(formal.symbol) ||
                                 captures.ClosedScalarParameters.ContainsKey(formal.symbol)) return false;
                             var reads = names[formal.symbol];
                             if (!reads.All(read => incoming[read] == 1 && ReadOnlyUse(read, c, captures.Parents) &&
                                 CallbackOwner(read, c, captures) == targetOwner)) return false;
-                            primitiveParameters.TryAdd(formal.symbol, new(reads.ToDictionary(read => read, _ => kind), [],
+                            (primitiveParameters ??= []).TryAdd(formal.symbol, new(reads.ToDictionary(read => read, _ => kind), [],
                                 MayBeUndefined: true));
                         }
                     }

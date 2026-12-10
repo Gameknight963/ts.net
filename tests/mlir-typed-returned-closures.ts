@@ -707,3 +707,32 @@ function visitTokenLists(): number {
 }
 
 visitTokenLists();
+
+function visitDiagnostics(index: number, visitor: {
+    separator?: (name: string) => void;
+    error?: (code: number) => void;
+    flag?: (value: boolean) => void;
+}): void {
+    function wrap<T>(callback?: (value: T) => void): (value: T) => void {
+        return callback ? (value: T): void => { callback(value); } : (): void => {};
+    }
+    const separator = wrap(visitor.separator);
+    const error = wrap(visitor.error);
+    const flag = wrap(visitor.flag);
+    const codes: number[] = [-0];
+    separator(":");
+    error(codes[index]);
+    flag(false);
+}
+
+function reportDiagnostics(): void {
+    const callbacks = {
+        separator: (name: string): void => { console.log("separator", name); },
+        error: (code: number): void => { console.log("error", typeof code, 1 / code); },
+        flag: (value: boolean): void => { console.log("flag", typeof value, value); }
+    };
+    visitDiagnostics(0, callbacks);
+    visitDiagnostics(1, callbacks);
+}
+
+reportDiagnostics();
