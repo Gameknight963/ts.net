@@ -15,7 +15,7 @@ function makeCounter(seed: number): (delta: number) => number {
 }
 
 function run(seed: number): number {
-    const add: (delta: number) => number = makeCounter(seed);
+    let add: (delta: number) => number = makeCounter(seed);
     const other: (delta: number) => number = makeCounter(10);
     const alias: (delta: number) => number = add;
     const nested: number = add(alias(1));

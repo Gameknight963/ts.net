@@ -144,10 +144,10 @@ internal sealed partial class MlirCapturePlan
                     return true;
                 }
                 if (!Declarations.TryGetValue(consumer, out var binding) || binding.IsVar || binding.IsParameter ||
-                    binding.Source.kind != NodeKind.Variable || !binding.Source.constant ||
+                    binding.Source.kind != NodeKind.Variable ||
                     binding.Source.left != call || binding.Source.fourth != 0 ||
                     declarations[binding.Storage.symbol].Count() != 1 ||
-                    binding.Scope != 0 && Captured.Contains(binding.Storage.symbol)) return false;
+                    (binding.Scope == 0 ? !binding.Source.constant : Captured.Contains(binding.Storage.symbol))) return false;
                 foreach (int read in names[binding.Storage.symbol])
                 {
                     int invocation = Parents.at(read);

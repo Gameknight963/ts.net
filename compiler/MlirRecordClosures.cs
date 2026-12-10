@@ -147,12 +147,13 @@ internal sealed partial class MlirCapturePlan
                 }
                 if (!mutableScalars && consumer.kind == NodeKind.Property && N(Parent(parent)).kind == NodeKind.Object &&
                     incoming[parent] == 1 && storedValues.Add(id)) continue;
-                if (!consumer.constant || !LocalDeclaration(parent) || !bindings.Add(parent) ||
+                if (!LocalDeclaration(parent) || !bindings.Add(parent) ||
                     PlainClasses.Instances.ContainsKey(consumer.symbol) || PlainClasses.LocalInstances.ContainsKey(consumer.symbol))
                 { closed = false; break; }
                 var binding = Declarations[parent];
-                if (!module.Contains(parent) && (binding.Scope == 0 || Captured.Contains(consumer.symbol) ||
-                    !names[consumer.symbol].All(read => Follows(parent, read)))) { closed = false; break; }
+                if (module.Contains(parent) ? !consumer.constant : binding.Scope == 0 ||
+                    Captured.Contains(consumer.symbol) || !names[consumer.symbol].All(read => Follows(parent, read)))
+                { closed = false; break; }
                 foreach (int read in names[consumer.symbol]) uses.Enqueue(read);
             }
             if (closed && (calls.Count != 0 || storedValues.Count != 0))

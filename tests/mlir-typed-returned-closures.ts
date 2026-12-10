@@ -32,7 +32,7 @@ catch { console.log("uninitialized"); }
 const later = keep(40);
 
 function work(): number {
-    const local = make(20);
+    let local = make(20);
     console.log(seven(5), ten(5), local(2), make(30)(3));
     // @ts-expect-error The extra argument is evaluated and ignored.
     console.log(local(3, argument()));

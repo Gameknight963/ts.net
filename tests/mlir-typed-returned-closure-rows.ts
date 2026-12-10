@@ -16,7 +16,7 @@ function argument(index: number): number {
 function run(): number {
     const rows: string[][] = [];
     rows.push(["first", "second"]);
-    const process: (row: readonly string[], index: number, read: boolean) => number = makeProcessor();
+    let process: (row: readonly string[], index: number, read: boolean) => number = makeProcessor();
     const alias: (row: readonly string[], index: number, read: boolean) => number = process;
     console.log(process(rows[99], argument(1), false));
     try {
