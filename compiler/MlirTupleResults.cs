@@ -27,20 +27,29 @@ internal sealed partial class MlirPlainClasses
         var literals = new List<(int Expression, int[] Elements)>(returns.Length);
         foreach (int id in returns)
         {
-            var node = N(id);
-            if (incoming[id] != 1) return null;
-            if (node is { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
-                node.type != 0 && get_type(node.type, c).kind == TypeKind.Array &&
-                is_text(get_token(node.token, c).text, "as", c) && incoming[node.left] == 1)
-                node = N(node.left);
-            if (node is not { kind: NodeKind.Array, children: not 0, left: 0, right: 0, third: 0, fourth: 0 }) return null;
-            var elements = CallbackNodes(c, node.children).ToArray();
-            if (literals.Count != 0 && literals[0].Elements.Length != elements.Length ||
-                elements.Any(element => incoming[element] != 1 || N(element).kind is NodeKind.Spread or NodeKind.Undefined))
-                return null;
+            if (TupleLiteralElements(id, c, incoming) is not {} elements ||
+                literals.Count != 0 && literals[0].Elements.Length != elements.Length) return null;
             literals.Add((id, elements));
         }
         return new(patterns.ToArray(), literals.ToArray());
+    }
+
+    static int[] TupleLiteralElements(int id, Compiler c, int[] incoming)
+    {
+        if (id == 0 || incoming[id] != 1) return null;
+        var node = get_node(id, c);
+        // These assertions have no checked scalar conversion. The final literal still determines the layout.
+        while (node is { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0, type: not 0 } &&
+            get_type(node.type, c).kind is TypeKind.Array or TypeKind.Any or TypeKind.Unknown &&
+            is_text(get_token(node.token, c).text, "as", c))
+        {
+            if (incoming[node.left] != 1) return null;
+            node = get_node(node.left, c);
+        }
+        if (node is not { kind: NodeKind.Array, children: not 0, left: 0, right: 0, third: 0, fourth: 0 }) return null;
+        var elements = CallbackNodes(c, node.children).ToArray();
+        return elements.All(element => incoming[element] == 1 &&
+            get_node(element, c).kind is not (NodeKind.Spread or NodeKind.Undefined)) ? elements : null;
     }
 
     void SelectTupleResults(Compiler c, MlirCapturePlan captures, RootCallSites[] sites,

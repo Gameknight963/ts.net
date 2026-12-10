@@ -98,7 +98,7 @@ console.log(readLocalLabel(""), readLocalLabel("entry"));
 
 const headerBytes = new Uint8Array([1, 2]);
 function section(input: Uint8Array, reuse: boolean): readonly [Uint8Array, number] {
-    if (reuse) return [input, noteInitializer(1)] as const;
+    if (reuse) return [input, noteInitializer(1)] as unknown as readonly [Uint8Array, number];
     return [new Uint8Array([255, 7, 8]), noteInitializer(2)] as const;
 }
 
@@ -201,10 +201,15 @@ function optionLabel(label: string): string {
     return label;
 }
 
+type ManifestEntry = [Uint8Array, { level: number, label: string }];
+
 function readManifestOptions(directory: string): number {
-    const files: Record<string, [Uint8Array, { level: number, label: string }]> = {};
+    const files: Record<string, ManifestEntry> = {};
     const payload = new Uint8Array([9, 20, 30, 40]);
-    files[directory + "/first"] = [payload.subarray(1, 3), { level: noteInitializer(1), label: optionLabel("a") }];
+    files[directory + "/first"] = [payload.subarray(1, 3), {
+        level: noteInitializer(1),
+        label: optionLabel("a"),
+    }] as unknown as ManifestEntry;
     files[directory + "/second"] = [payload, { label: optionLabel("raw"), level: noteInitializer(2) }];
     let total = 0;
     for (const key in files) {

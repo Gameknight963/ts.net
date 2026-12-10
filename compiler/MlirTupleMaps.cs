@@ -83,13 +83,8 @@ internal sealed partial class MlirPlainClasses
                         N(captures.Parents.at(operation)) is not { kind: NodeKind.Expression } statement ||
                         statement.left != operation) return false;
                     int source = parent.right;
-                    var tuple = N(source);
-                    if (incoming[source] != 1 || tuple is not
-                        { kind: NodeKind.Array, children: not 0, left: 0, right: 0, third: 0, fourth: 0 }) return false;
-                    var elements = CallbackNodes(c, tuple.children).ToArray();
-                    if (literals.Count != 0 && literals[0].Elements.Length != elements.Length ||
-                        elements.Any(element => incoming[element] != 1 || N(element).kind is NodeKind.Spread or NodeKind.Undefined))
-                        return false;
+                    if (TupleLiteralElements(source, c, incoming) is not {} elements ||
+                        literals.Count != 0 && literals[0].Elements.Length != elements.Length) return false;
                     writes.Add(operation);
                     literals.Add((source, elements));
                     return true;
