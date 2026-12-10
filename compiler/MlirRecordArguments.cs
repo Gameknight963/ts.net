@@ -174,7 +174,8 @@ internal sealed partial class MlirPlainClasses
                 : source.IsVar || !node.constant && !mutableLocal && (source.Scope <= 0 || N(node.left).kind != NodeKind.Index) ||
                     node.fourth != 0 || node.left == 0 ||
                     N(node.left).kind is not (NodeKind.Object or NodeKind.Name or NodeKind.Call or NodeKind.Conditional or NodeKind.Index) &&
-                    !(mutableLocal && N(node.left).kind is (NodeKind.Property or NodeKind.Assert))) continue;
+                    !(mutableLocal && N(node.left).kind is (NodeKind.Property or NodeKind.Assert)) &&
+                    !(node.constant && source.Scope > 0 && Shape(source.Storage) && LinkedPropertyRead(node.left) != 0)) continue;
             bindings.Add(node.symbol, new(source, optional: optional ? new(N(ReturnOwner(id)).left) : null,
                 hasDefault: hasDefault));
             if (mutableLocal) mutableLocals.Add(node.symbol, id);
@@ -422,7 +423,7 @@ internal sealed partial class MlirPlainClasses
                 binding.Unsupported = true;
         }
 
-        bool AddLinkedInput(RecordBinding destination, int input)
+        int LinkedPropertyRead(int input)
         {
             int read = input;
             var access = N(read);
@@ -432,8 +433,15 @@ internal sealed partial class MlirPlainClasses
                 read = access.left;
                 access = N(read);
             }
-            if (RecordReadName(access, c) == 0 || incoming[read] != 1 ||
-                N(access.left).kind != NodeKind.Name || incoming[access.left] != 1 ||
+            return RecordReadName(access, c) != 0 && N(access.left).kind == NodeKind.Name ? read : 0;
+        }
+
+        bool AddLinkedInput(RecordBinding destination, int input)
+        {
+            int read = LinkedPropertyRead(input);
+            if (read == 0 || incoming[read] != 1) return false;
+            var access = N(read);
+            if (incoming[access.left] != 1 ||
                 Origin(access.left) is not {} receiver ||
                 consumed.Contains(access.left) || read != input && consumed.Contains(read)) return false;
             consumed.Add(read);

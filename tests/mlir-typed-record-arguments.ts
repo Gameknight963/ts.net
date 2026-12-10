@@ -605,6 +605,20 @@ function observeLinkedLabels(label: string): void {
 observeLinkedLabels("title");
 observeLinkedLabels("");
 
+function observeSavedParent(label: string): void {
+    const root: LabeledTreeEntry = { weight: 1, label, children: [] };
+    const child: LabeledTreeEntry = { weight: 2, parent: root };
+    root.children!.push(child);
+    const first = root.children![0];
+    const saved = child.parent!;
+    delete child.parent;
+    const missing = child.parent!;
+    console.log(saved === root, saved.label ?? "missing label", first === child, missing === undefined);
+}
+
+observeSavedParent("root");
+observeSavedParent("");
+
 function childCount(node: TreeEntry): number { return node.children!.length; }
 
 function markTreeOperand(label: string, value: number): number {
