@@ -302,6 +302,50 @@ static class TypedCodeChecks
                 inlined.Contains("tsnet.proven_number", StringComparison.Ordinal))
                 throw new InvalidOperationException("An isolated large body should inline when its proof depends on the caller");
 
+            foreach (int callerAdditions in new[] { 2, 270 })
+            {
+                string callerChain = string.Join('\n', chain.ToString().Split('\n').Take(callerAdditions));
+                string wrapped = $$"""
+                    module {
+                      func.func private @kernel(%argument: !tsnet.number) -> f64 {
+                        %one = arith.constant 1.0 : f64
+                        %x = "tsnet.number_payload"(%argument) : (!tsnet.number) -> f64
+                        %present = "tsnet.number_defined"(%argument) : (!tsnet.number) -> i1
+                    {{chain}}
+                        %checked = "tsnet.proven_number"({{previous}}, %present) : (f64, i1) -> f64
+                        return %checked : f64
+                      }
+                      func.func @wrapper(%x: f64) -> !tsnet.number {
+                        %present = arith.constant true
+                        %argument = "tsnet.number_pack"(%x, %present) : (f64, i1) -> !tsnet.number
+                        %result = func.call @kernel(%argument) : (!tsnet.number) -> f64
+                        %packed = "tsnet.number_pack"(%result, %present) : (f64, i1) -> !tsnet.number
+                        return %packed : !tsnet.number
+                      }
+                      func.func @run(%x: f64) -> f64 {
+                        %one = arith.constant 1.0 : f64
+                    {{callerChain}}
+                        %packed = func.call @wrapper(%sum{{callerAdditions - 1}}) : (f64) -> !tsnet.number
+                        %result = "tsnet.number_payload"(%packed) : (!tsnet.number) -> f64
+                        return %result : f64
+                      }
+                    }
+                    """;
+                string output = session.Optimize(wrapped, MlirSession.TypedDefaultPipeline);
+                bool keepsWrapper = output.Contains("call @wrapper", StringComparison.Ordinal);
+                bool keepsKernel = output.Contains("call @kernel", StringComparison.Ordinal);
+                bool unresolvedProof = output.Contains("tsnet.proven_number", StringComparison.Ordinal);
+                if (keepsWrapper != (callerAdditions == 270) || keepsKernel || unresolvedProof)
+                    throw new InvalidOperationException($"Unexpected inlining for caller with {callerAdditions} additions. " +
+                        $"Wrapper call: {keepsWrapper}, kernel call: {keepsKernel}, unresolved proof: {unresolvedProof}.");
+
+                byte[] image = session.CompileAssembly(wrapped, $"TypedWrapper{callerAdditions}",
+                    pipeline: MlirSession.TypedDefaultPipeline, noDynamic: true);
+                var program = context.LoadFromStream(new MemoryStream(image)).GetType("Program", true)!;
+                if (program.GetMethod("run")!.CreateDelegate<Func<double, double>>()(5) != 5 + additions + callerAdditions)
+                    throw new InvalidOperationException("Retaining the wrapper changed the result");
+            }
+
             const int helperAdditions = 600;
             string helperChain = string.Join('\n', chain.ToString().Split('\n').Take(helperAdditions));
             string repeated = $$"""

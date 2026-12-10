@@ -94,6 +94,35 @@ bool callsBackInto(func::FuncOp function, Operation *caller, const DirectCalls &
     return false;
 }
 
+void keepWrappersAroundLargeBodies(const CallCounts &counts, const DirectCalls &calls,
+                                   const llvm::DenseMap<Operation *, Operation *> &callers,
+                                   const llvm::DenseSet<Operation *> &singleUse,
+                                   llvm::DenseSet<Operation *> &kept) {
+    SmallVector<Operation *> wrappers;
+    for (auto *body : singleUse) {
+        if (kept.contains(body) || !cast<func::FuncOp>(body).isPrivate()) continue;
+        auto *wrapper = callers.lookup(body);
+        if (counts.lookup(wrapper) != 1 || kept.contains(wrapper) || singleUse.contains(wrapper)) continue;
+        auto *caller = callers.lookup(wrapper);
+        auto function = cast<func::FuncOp>(wrapper);
+        unsigned wrapperOperations = 0;
+        bool hasTsnetOperation = false;
+        if (function.walk([&](Operation *op) {
+                hasTsnetOperation |= isa_and_nonnull<tsnet::Dialect>(op->getDialect());
+                return ++wrapperOperations >= largeBody / 4 ? WalkResult::interrupt() : WalkResult::advance();
+            }).wasInterrupted() || !hasTsnetOperation) continue;
+        unsigned operations = 0;
+        if (!caller->walk([&](Operation *) {
+                return ++operations >= largeBody / 4 ? WalkResult::interrupt() : WalkResult::advance();
+            }).wasInterrupted()) continue;
+        if (callsBackInto(function, caller, calls) || callsBackInto(cast<func::FuncOp>(body), wrapper, calls)) continue;
+        wrappers.push_back(wrapper);
+    }
+    // Let the large body specialize inside its wrapper. Growing the outer
+    // method as well can make the CLR JIT skip optimizing the resulting body.
+    kept.insert(wrappers.begin(), wrappers.end());
+}
+
 void keepRepeatedBodies(const CallCounts &counts, const DirectCalls &calls,
                         const llvm::DenseSet<Operation *> &shared, llvm::DenseSet<Operation *> &kept) {
     for (auto *caller : shared) {
@@ -163,6 +192,7 @@ struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
         // Keep the groups stable when the emitter retries one function inline.
         keepIndependentBodies(counts, callers, singleUse, kept);
         keepRepeatedBodies(counts, calls, shared, kept);
+        keepWrappersAroundLargeBodies(counts, calls, callers, singleUse, kept);
 
         std::string keptNames;
         for (auto function : module.getOps<func::FuncOp>()) {
