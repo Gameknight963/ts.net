@@ -78,6 +78,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 
 	candidates := map[*ast.Node]*ast.Node{} // declaration to containing statement
 	unused := map[*ast.Node][]*ast.Node{}
+	pureNamespaces := b.pristineNamespaceInitializers(files, entry)
 	for _, file := range files {
 		if !ast.IsExternalModule(file) {
 			return nil
@@ -90,6 +91,9 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 				continue
 			}
 			declaration := b.removableModuleDeclaration(statement)
+			if pureNamespaces[statement] {
+				declaration = statement
+			}
 			var effects []*ast.Node
 			if declaration == nil {
 				if binding := singleModuleConst(statement); binding != nil {

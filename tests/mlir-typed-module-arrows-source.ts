@@ -1,4 +1,9 @@
 export const importedMatch = (pattern: RegExp, text: string): boolean => pattern.test(text);
+
+namespace UnusedSettings {
+    export const DEFAULT = { enabled: true };
+}
+
 function recordInitialization(label: string): number {
     console.log(label);
     return 2;
