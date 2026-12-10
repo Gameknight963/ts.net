@@ -131,3 +131,38 @@ class ObservedFrame {
 const observed = new ObservedFrame((value: number): number => value + 5);
 const plain = new ObservedFrame({ size: 9 });
 console.log(observed.publish(), plain.publish(), routingCount);
+
+class PartialDecoder {
+    private state!: { index: number };
+
+    constructor(skip: boolean) {
+        if (skip) return;
+        this.state = { index: 4 };
+    }
+
+    read(): number { return this.state.index; }
+}
+
+console.log(new PartialDecoder(false).read());
+try {
+    console.log(new PartialDecoder(true).read());
+} catch (error) {
+    console.log(error instanceof TypeError);
+}
+
+class EarlyDecoder {
+    private state: { index: number };
+
+    constructor() {
+        this.state = { index: this.read() };
+    }
+
+    read(): number { return this.state.index; }
+}
+
+try {
+    const early = new EarlyDecoder();
+    console.log(early.read());
+} catch (error) {
+    console.log(error instanceof TypeError);
+}

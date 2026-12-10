@@ -320,3 +320,22 @@ const optionsFirstFrame = new StreamFrame({ size: 4, dictionary: new Uint8Array(
     (bytes: Uint8Array): void => { streamBytesSeen += bytes[0]; });
 console.log(callbackFirstFrame.publish(), secondCallbackFrame.publish(), optionsFirstFrame.publish(),
     new StreamFrame().publish(), new StreamFrame(undefined).publish(), streamBytesSeen);
+
+class Decoder {
+    private state: { index: number };
+
+    constructor(initial: number) {
+        this.state = { index: initial + 1 };
+        this.advance(1);
+    }
+
+    advance(by: number): number {
+        const state = this.state;
+        state.index = state.index + by;
+        return state.index;
+    }
+}
+
+const firstDecoder = new Decoder(2);
+const secondDecoder = new Decoder(4);
+console.log(firstDecoder.advance(3), secondDecoder.advance(1), firstDecoder.advance(1));

@@ -308,6 +308,7 @@ internal sealed partial class MlirPlainClasses
             var uninitializedFields = new HashSet<int>();
             var arrayFields = new List<Field>();
             var callbackFields = new Dictionary<int, (int Argument, int Store, int Parameter, bool Optional)>();
+            var constructorRecordFields = new Dictionary<int, int>();
             var callbackParameters = new Dictionary<int, Node>();
             var missingCallbackValues = new Dictionary<int, Node>();
             var recordParameters = new HashSet<int>();
@@ -441,7 +442,14 @@ internal sealed partial class MlirPlainClasses
                             {
                                 TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => "!tsnet.string", _ => null
                             };
-                            if (storage == null) return;
+                            if (storage == null)
+                            {
+                                var (nested, write) = ConstructorRecordField(name);
+                                if (nested == null) return;
+                                fields[name] = field with { Nested = nested };
+                                constructorRecordFields.Add(name, write);
+                                continue;
+                            }
                         }
                         if (field.Nested == null)
                             fields[name] = field with { Storage = OptionalClassScalar(storage) };
@@ -470,6 +478,23 @@ internal sealed partial class MlirPlainClasses
                     if (resolve.kind != NodeKind.ResolveThis || resolve.constant || !IsName(resolve.left, thisSymbol)) return false;
                     copies.Add((left.name, parameter.Position, parameter.Storage, expression.left, right.symbol, parameter.Optional));
                     return true;
+                }
+
+                (Field[] Layout, int Write) ConstructorRecordField(int name)
+                {
+                    foreach (int statement in List(N(constructor.left).children))
+                    {
+                        var expression = N(statement);
+                        if (expression.kind != NodeKind.Expression || incoming[expression.left] != 1) continue;
+                        var assignment = N(expression.left);
+                        if (!MlirCapturePlan.PlainAssignment(assignment, c) ||
+                            N(assignment.left) is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } property ||
+                            property.name != name ||
+                            N(property.left) is not { kind: NodeKind.ResolveThis, constant: false } receiver ||
+                            !IsName(receiver.left, thisSymbol) || N(assignment.right).kind != NodeKind.Object) continue;
+                        return (LiteralFields(assignment.right, c, allowNested: true), expression.left);
+                    }
+                    return default;
                 }
             }
             if (uninitializedFields.Count != 0) return;
@@ -1017,6 +1042,15 @@ internal sealed partial class MlirPlainClasses
                         c, incoming, parameterBody: body, requiredOnExit: true)) return;
                 }
                 checkedArrays.Add(field.ArraySlot, new(field.Storage, initializer, fieldReads, fieldWrites));
+            }
+            foreach (var (name, write) in constructorRecordFields)
+            {
+                var field = fields[name];
+                var beforeInitialization = reads.Where(read => ReferenceEquals(read.Value, field)).Select(read => read.Key)
+                    .Concat(calls.Keys).Where(InConstructor).ToHashSet();
+                if (!writes.ContainsKey(write) ||
+                    !captures.ReadsHaveValue(0, false, beforeInitialization, [write], c, incoming,
+                        parameterBody: N(constructorId).left, requiredOnExit: true)) return;
             }
 
             var writtenFields = assignments.Select(assignment => assignment.Field)
