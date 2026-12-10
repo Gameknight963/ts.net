@@ -34,6 +34,7 @@ internal sealed partial class MlirCapturePlan
             var node = get_node(id, c);
             if (StringArrayConstructions.Contains(id) || StringArrayLiterals.Contains(id) ||
                 stringArrayCalls.Contains(id) || ByteRecordKeyCalls.Contains(id) || stringArrayConditionals.Contains(id) ||
+                node.kind == NodeKind.Call && FilledStringMaps.ContainsKey(node.children) ||
                 !requirePresent && StringRowReads.Contains(id) ||
                 node.kind == NodeKind.Name && TypedArrayBindings.GetValueOrDefault(node.symbol) == StringArrayStorage &&
                     (!requirePresent || !NullableStringRowBindings.Contains(node.symbol)))
@@ -129,6 +130,7 @@ internal sealed partial class MlirCapturePlan
 
     void PlanTypedArrays(Compiler compiler)
     {
+        PlanFilledStringMaps(compiler);
         var aliases = new Dictionary<int, List<(int Symbol, string RequiredStorage)>>();
         var pendingInitializers = new List<(int Symbol, int Expression)>();
         var uninitializedLocals = new List<(int Symbol, int Declaration)>();
@@ -610,6 +612,11 @@ internal sealed partial class MlirFrontend
         bool TryTypedArrayMethodCall(Node call, out Value result)
         {
             result = default;
+            if (owner.captures.FilledStringMaps.TryGetValue(call.children, out var mapping))
+            {
+                result = EmitFilledStringMap(mapping);
+                return true;
+            }
             var target = N(call.left);
             if (target.kind != NodeKind.Property || target.left == 0 || target.right != 0 || target.third != 0 ||
                 target.fourth != 0) return false;

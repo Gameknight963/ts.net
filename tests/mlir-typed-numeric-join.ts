@@ -35,3 +35,26 @@ let missing!: string;
 console.log(values.join(missing));
 function effect(): number { console.log("argument ran"); return 0; }
 try { missing.charCodeAt(effect()); } catch { console.log("receiver failed"); }
+
+const indentCount: number = 4;
+const indents: string[] = new Array(indentCount).fill(0).map((_, index: number): string => {
+    return "|" + " ".repeat(index);
+});
+console.log(indents.length, indents.join(","));
+
+function mapArgument(label: string, value: number): number {
+    console.log(label);
+    return value;
+}
+const mapped: string[] = new Array<number>(mapArgument("length", 3))
+    .fill(mapArgument("fill", 2))
+    .map((value: number, index: number): string => "x".repeat(value + index));
+console.log(mapped.join(","));
+
+const noResults: string[] = new Array<number>(0).fill(0).map((): string => "x".repeat(-1));
+console.log(noResults.length);
+try {
+    new Array<number>(-1).fill(mapArgument("not evaluated", 2)).map((): string => "unexpected");
+} catch {
+    console.log("invalid length");
+}
