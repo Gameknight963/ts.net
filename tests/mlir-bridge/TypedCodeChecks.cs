@@ -43,6 +43,7 @@ static class TypedCodeChecks
         CheckFreshRecordFields(session);
         CheckFreshRecordArguments(session);
         CheckTypedInlining(session);
+        CheckRecursiveInlining(session);
         CheckProjectedByteStores(session);
         CheckStringScanBindings(session);
         Console.WriteLine("PASS typed emission and rejection of dynamic storage, runtime calls, and entry points");
@@ -172,6 +173,56 @@ static class TypedCodeChecks
             try { store(null!, 0, 0); }
             catch (NullReferenceException) { return; }
             throw new InvalidOperationException("A valid index into a null byte array did not throw");
+        }
+        finally { context.Unload(); }
+    }
+
+    static void CheckRecursiveInlining(MlirSession session)
+    {
+        const int additions = 130;
+        string chain = string.Join('\n', Enumerable.Range(0, additions).Select(i =>
+            $"%sum{i} = arith.addf {(i == 0 ? "%x" : $"%sum{i - 1}")}, %one : f64"));
+        string Method(string name, string other) => $$"""
+            func.func private @{{name}}(%depth: f64, %x: f64) -> f64 {
+              %zero = arith.constant 0.0 : f64
+              %one = arith.constant 1.0 : f64
+              %done = arith.cmpf oeq, %depth, %zero : f64
+              cf.cond_br %done, ^base, ^step
+            ^base:
+              return %x : f64
+            ^step:
+              %next = arith.subf %depth, %one : f64
+              {{chain}}
+              %result = func.call @{{other}}(%next, %sum{{additions - 1}}) : (f64, f64) -> f64
+              return %result : f64
+            }
+            """;
+        string source = $$"""
+            module {
+              {{Method("even", "odd")}}
+              {{Method("odd", "even")}}
+              func.func @run(%depth: f64, %x: f64) -> f64 {
+                %result = func.call @even(%depth, %x) : (f64, f64) -> f64
+                return %result : f64
+              }
+            }
+            """;
+        var context = new AssemblyLoadContext("RecursiveInlining", isCollectible: true);
+        try {
+            foreach (var (name, pipeline) in new[] {
+                ("Typed", MlirSession.TypedDefaultPipeline),
+                ("Full", "builtin.module(tsnet-inline-typed{full-inlining=true})")
+            }) {
+                string optimized = session.Optimize(source, pipeline);
+                if (!optimized.Contains("call @odd", StringComparison.Ordinal) ||
+                    !optimized.Contains("call @even", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Large mutually recursive calls must stay separate");
+                byte[] bytes = session.CompileAssembly(source, name + "RecursiveInlining", pipeline: pipeline, noDynamic: true);
+                var program = context.LoadFromStream(new MemoryStream(bytes)).GetType("Program", true)!;
+                var run = program.GetMethod("run")!.CreateDelegate<Func<double, double, double>>();
+                if (run(0, 2) != 2 || run(3, 2) != 3 * additions + 2)
+                    throw new InvalidOperationException("Keeping mutually recursive calls changed the result");
+            }
         }
         finally { context.Unload(); }
     }

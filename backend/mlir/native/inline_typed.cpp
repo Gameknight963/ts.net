@@ -6,8 +6,12 @@
 #include "mlir/Pass/Pass.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Pass/PassRegistry.h"
+#include "mlir/Transforms/GreedyPatternRewriteDriver.h"
+#include "mlir/Transforms/Inliner.h"
+#include "mlir/Transforms/Passes.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SCCIterator.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/StringExtras.h"
@@ -18,6 +22,28 @@ using namespace mlir;
 using CallCounts = llvm::DenseMap<Operation *, unsigned>;
 using DirectCalls = llvm::DenseMap<Operation *, SmallVector<func::FuncOp, 4>>;
 constexpr unsigned largeBody = 1000;
+constexpr unsigned inliningIterations = 4;
+
+llvm::SmallPtrSet<CallGraphNode *, 8> largeRecursiveTargets(const CallGraph &graph) {
+    llvm::SmallPtrSet<CallGraphNode *, 8> targets;
+    // Repeated inlining can multiply the size of a mutually recursive group.
+    // Leave room for the ordinary four inliner sweeps when estimating its size.
+    constexpr unsigned limit = largeBody / inliningIterations;
+    for (auto component = llvm::scc_begin(&graph); !component.isAtEnd(); ++component) {
+        if (component->size() < 2) continue;
+        unsigned size = 0;
+        for (auto *node : *component) {
+            if (node->isExternal()) continue;
+            if (node->getCallableRegion()->walk([&](Operation *) {
+                    return ++size >= limit ? WalkResult::interrupt() : WalkResult::advance();
+                }).wasInterrupted()) {
+                targets.insert(component->begin(), component->end());
+                break;
+            }
+        }
+    }
+    return targets;
+}
 
 bool keepSeparate(func::FuncOp function, const CallCounts &counts, const DirectCalls &calls, bool &hasProof) {
     unsigned sites = counts.lookup(function);
@@ -232,11 +258,17 @@ struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
         llvm::cl::desc("Inline one otherwise retained function named by its hexadecimal symbol")};
     Option<unsigned> inliningThreshold{*this, "inlining-threshold",
         llvm::cl::desc("Maximum callee size as a percentage of the caller size"), llvm::cl::init(-1U)};
+    Option<bool> fullInlining{*this, "full-inlining",
+        llvm::cl::desc("Relax size limits outside large recursive groups"), llvm::cl::init(false)};
     StringRef getArgument() const override { return "tsnet-inline-typed"; }
     StringRef getDescription() const override { return "Inline typed calls while keeping large bodies separate"; }
 
     void runOnOperation() override {
         ModuleOp module = getOperation();
+        if (fullInlining) {
+            inlineCalls(module, -1U);
+            return;
+        }
         CallCounts counts;
         DirectCalls calls;
         llvm::DenseMap<Operation *, Operation *> callers;
@@ -286,8 +318,7 @@ struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
         }
         if (!keptNames.empty()) module->setAttr("tsnet.kept_large_calls", StringAttr::get(&getContext(), keptNames));
 
-        OpPassManager inliner(ModuleOp::getOperationName());
-        std::string pipeline = "inline{default-pipeline=\"canonicalize{top-down=false}\"";
+        unsigned threshold = -1U;
         if (inliningThreshold.getValue() != -1U) {
             bool hasLargeCallee = llvm::any_of(counts, [](const auto &entry) {
                 unsigned operations = 0;
@@ -296,15 +327,48 @@ struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
                 }).wasInterrupted();
             });
             if (hasLargeCallee)
-                pipeline += " inlining-threshold=" + std::to_string(inliningThreshold.getValue());
+                threshold = inliningThreshold.getValue();
             else if (!budgetApplied)
                 module->setAttr("tsnet.skipped_inlining_limit", UnitAttr::get(&getContext()));
         }
-        pipeline += '}';
-        auto result = parsePassPipeline(pipeline, inliner);
-        if (succeeded(result)) result = runPipeline(inliner, module);
-        if (failed(result)) return signalPassFailure();
+        inlineCalls(module, threshold);
         for (auto function : module.getOps<func::FuncOp>()) function->removeAttr(tsnet::keepCallAttr);
+    }
+
+    void inlineCalls(ModuleOp module, unsigned threshold) {
+        auto &graph = getAnalysis<CallGraph>();
+        auto recursive = largeRecursiveTargets(graph);
+        if (recursive.empty()) {
+            OpPassManager inliner(ModuleOp::getOperationName());
+            std::string pipeline = "inline{default-pipeline=\"canonicalize{top-down=false}\"";
+            if (threshold != -1U) pipeline += " inlining-threshold=" + std::to_string(threshold);
+            pipeline += '}';
+            if (failed(parsePassPipeline(pipeline, inliner)) || failed(runPipeline(inliner, module)))
+                signalPassFailure();
+            return;
+        }
+
+        InlinerConfig config([](OpPassManager &pipeline) {
+            GreedyRewriteConfig rewrite;
+            rewrite.useTopDownTraversal = false;
+            pipeline.addPass(createCanonicalizerPass(rewrite));
+        }, inliningIterations);
+        auto count = [](Region &region) {
+            uint64_t size = 0;
+            region.walk([&](Operation *) { ++size; });
+            return size;
+        };
+        Inliner inliner(module, graph, *this, getAnalysisManager(),
+            [this](Pass &, OpPassManager &pipeline, Operation *target) { return runPipeline(pipeline, target); },
+            config,
+            [&](const Inliner::ResolvedCall &call) {
+                if (recursive.contains(call.targetNode) || threshold == 0) return false;
+                if (threshold == -1U) return true;
+                auto callerSize = count(*call.sourceNode->getCallableRegion());
+                return callerSize == 0 ||
+                    count(*call.targetNode->getCallableRegion()) * 100 / callerSize <= threshold;
+            });
+        if (failed(inliner.doInlining())) signalPassFailure();
     }
 };
 }

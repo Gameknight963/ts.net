@@ -19,7 +19,7 @@ public sealed class MlirSession : IDisposable
     public const string DefaultPipeline = "builtin.module(" + InlinePass + AfterInlining + ")";
     public const string TypedDefaultPipeline = "builtin.module(tsnet-inline-typed" + AfterInlining + TypedCleanup;
     const string TypedBoundedInliningPipeline = "builtin.module(tsnet-inline-typed{inlining-threshold=100}" + AfterInlining + TypedCleanup;
-    const string TypedFullInliningPipeline = "builtin.module(" + InlinePass + AfterInlining + TypedCleanup;
+    const string TypedFullInliningPipeline = "builtin.module(tsnet-inline-typed{full-inlining=true}" + AfterInlining + TypedCleanup;
     static readonly string KeptCallsAttribute = Convert.ToHexString("tsnet.kept_large_calls"u8);
     static readonly string InlineLimitSkippedAttribute = Convert.ToHexString("tsnet.skipped_inlining_limit"u8);
     static readonly Encoding Utf8 = new UTF8Encoding(false, true);
