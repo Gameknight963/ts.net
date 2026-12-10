@@ -694,3 +694,25 @@ function passPresentRange(range: Bounds | undefined): number {
 }
 
 console.log(passPresentRange({ offset: 21, length: 1 }), passPresentRange({ offset: 2, length: 5 }));
+
+function readMixedRange(range: Bounds | undefined): number {
+    const read = (): number => {
+        // @ts-expect-error Exercise the runtime receiver check for undefined.
+        return range.offset;
+    };
+    const missing = (): boolean => range === undefined;
+    console.log(missing(), (range && range.length) === undefined);
+    return read();
+}
+
+function passMixedRange(range: Bounds | undefined): number {
+    return readMixedRange(range);
+}
+
+console.log(passMixedRange({ offset: 17, length: 0 }));
+try { passMixedRange(undefined); } catch { console.log("missing range receiver"); }
+function chooseRange(include: boolean): number {
+    return passMixedRange(include ? { offset: 23, length: 2 } : undefined);
+}
+console.log(chooseRange(true));
+try { chooseRange(false); } catch { console.log("missing chosen range receiver"); }

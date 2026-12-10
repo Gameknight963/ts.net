@@ -218,7 +218,9 @@ internal sealed partial class MlirCapturePlan
         bool HasIntegerArray(Node node) => OwnedIntegerStorage(TypedArrayBindings.GetValueOrDefault(node.symbol));
         bool UsesDirectValue(int symbol) => LocalRecordCaptures.Contains(symbol) || OmittedParameters.Contains(symbol);
         bool HasRecord(Node node) => LocalRecordCaptures.Contains(node.symbol) &&
-            !TypedArrayBindings.ContainsKey(node.symbol) && !PlainClasses.NullableRecordBindings.Contains(node.symbol);
+            !TypedArrayBindings.ContainsKey(node.symbol) &&
+            (!PlainClasses.NullableRecordBindings.Contains(node.symbol) ||
+                Bindings.TryGetValue(node.symbol, out var binding) && binding.IsParameter);
         var eligible = localArrowCandidates.Values.Where(arrow =>
             (!LocalArrowFunctions.TryGetValue(arrow.Sites.Function.symbol, out var selected) || ReferenceEquals(selected, arrow)) &&
             arrow.Captures.All(node => get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String ||

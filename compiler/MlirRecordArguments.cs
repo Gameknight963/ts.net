@@ -54,6 +54,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly HashSet<int> Missing = [];
         internal readonly HashSet<int> Comparisons = [];
         internal bool HasMissingInput;
+        internal bool HasUntrackedMissingInput;
         internal bool MayReceiveMissingRecord;
         internal bool Unsupported;
     }
@@ -247,6 +248,12 @@ internal sealed partial class MlirPlainClasses
             else if (IsMissing(node))
             {
                 binding.HasMissingInput = true;
+                // Required erased parameters can use null in the CLR slot
+                // for undefined. Other missing sources keep their existing rules.
+                bool tracked = directRecordParameters.Contains(binding) &&
+                    !Shape(binding.Lexical.Storage) && MlirCapturePlan.IsExplicitUndefined(id, c);
+                binding.MayReceiveMissingRecord |= tracked;
+                binding.HasUntrackedMissingInput |= !tracked;
                 binding.Missing.Add(id);
             }
             else
@@ -688,9 +695,8 @@ internal sealed partial class MlirPlainClasses
             }
             if (component.Any(binding => binding.AllReturnsPresent) &&
                 component.Any(binding => binding.HasMissingInput || binding.Optional?.MayBeMissing == true)) continue;
-            // An erased required parameter can also receive undefined. Only
-            // admit it through concrete inputs; a CLR field load needs a receiver.
-            if (component.Any(binding => binding.HasMissingInput) &&
+            // Every source of undefined must reach the receiver checks through ValueInputs.
+            if (component.Any(binding => binding.HasUntrackedMissingInput) &&
                 component.Any(binding => binding.Optional == null &&
                     binding.Lexical is { IsParameter: true } parameter && !Shape(parameter.Storage))) continue;
             if (component.Any(binding => binding.Optional != null) &&
