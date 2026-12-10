@@ -34,10 +34,7 @@ internal sealed partial class MlirCapturePlan
         TypeKind Element(int id)
         {
             if (c.ScalarArrayParameterHints.TryGetValue(id, out var hint)) return hint;
-            var node = N(id);
-            if (node.type == 0) return TypeKind.Any;
-            var type = get_type(node.type, c);
-            return type is { kind: TypeKind.Array, element: not 0 } ? get_type(type.element, c).kind : TypeKind.Any;
+            return ScalarArrayElement(N(id), c);
         }
 
         var candidates = LocalArrowFunctions.Values.SelectMany(arrow =>
@@ -93,6 +90,13 @@ internal sealed partial class MlirCapturePlan
         }
 
         Node N(int id) => get_node(id, c);
+    }
+
+    static TypeKind ScalarArrayElement(Node node, Compiler c)
+    {
+        if (node.type == 0) return TypeKind.Any;
+        var type = get_type(node.type, c);
+        return type is { kind: TypeKind.Array, element: not 0 } ? get_type(type.element, c).kind : TypeKind.Any;
     }
 }
 

@@ -216,3 +216,24 @@ function callGenericWrapperWithMixedTypes(text: string, amount: number): number 
     return amount;
 }
 console.log(callGenericWrapperWithMixedTypes("mixed", 7));
+
+function readCapturedArrayBeforeInitialization(value: number): number {
+    function read(): number { return values.length; }
+    try {
+        read();
+    } catch {
+        console.log("array unavailable");
+    }
+    const values: number[] = [value];
+    return read();
+}
+console.log(readCapturedArrayBeforeInitialization(10));
+
+function escapeCapturedArrayReader(value: number): () => number {
+    const values: number[] = [value];
+    function read(): number { return values[0]!; }
+    console.log(read());
+    return (): number => values.length;
+}
+const escapedArrayReader = escapeCapturedArrayReader(13);
+console.log(escapedArrayReader());

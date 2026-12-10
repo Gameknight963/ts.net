@@ -458,3 +458,26 @@ function callGenericWrapper(text: string): number {
     return parsePart(text);
 }
 console.log(callGenericWrapper("visitor"));
+
+function searchCapturedArray(value: number): number {
+    const stops: number[] = [2, 4];
+    function lookup(token: number): number { return search(token); }
+    function search(token: number): number {
+        const found: number = stops.indexOf(token);
+        if (found >= 0) return found;
+        stops.push(token);
+        return lookup(token);
+    }
+    return 10 * lookup(value) + stops.length;
+}
+console.log(searchCapturedArray(7), searchCapturedArray(4));
+
+function updateCapturedStrings(text: string): number {
+    const values: string[] = [text];
+    function append(): void { values.push("suffix"); }
+    function last(): string { return values[values.length - 1]!; }
+    append();
+    console.log(last(), values.length);
+    return values[0]!.length;
+}
+console.log(updateCapturedStrings("prefix"));

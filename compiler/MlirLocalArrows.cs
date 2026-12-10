@@ -7,6 +7,10 @@ internal sealed partial class MlirCapturePlan
 {
     internal sealed record LocalArrow(MlirPlainClasses.RootCallSites Sites, Node[] Captures);
     sealed record LocalFunctionCandidate(int Declaration, int Owner, int Body, MlirPlainClasses.RootCallSites Sites);
+    readonly record struct ScalarArrayCapture(int Literal, TypeKind Element)
+    {
+        internal string Storage => Element == TypeKind.Number ? NumericArrayStorage : StringArrayStorage;
+    }
     internal readonly Dictionary<int, LocalArrow> LocalArrowCalls = [];
     internal readonly Dictionary<int, LocalArrow> LocalArrowFunctions = [];
     internal readonly HashSet<int> ElidedLocalFunctionBindings = [];
@@ -21,6 +25,7 @@ internal sealed partial class MlirCapturePlan
     readonly Dictionary<int, HashSet<int>> localArrowReaders = [];
     readonly Dictionary<int, MlirPlainClasses.Field> localArrowCellCandidates = [];
     readonly HashSet<int> localArrowArrayReferenceCandidates = [];
+    readonly Dictionary<int, ScalarArrayCapture> localArrowScalarArrayCandidates = [];
 
     internal bool CapturedOnlyByLocalArrows(int symbol) => localArrowReaders.ContainsKey(symbol);
     bool CanBorrowCapturedArray(int symbol) =>
@@ -188,11 +193,18 @@ internal sealed partial class MlirCapturePlan
         var byFunction = localArrowCandidates.Values.ToDictionary(candidate => get_symbol(candidate.Sites.Function.symbol, c).function);
         foreach (var outer in localArrowCandidates.Values.SelectMany(arrow => arrow.Captures).DistinctBy(node => node.symbol))
         {
-            int owner = Owner(declarations[outer.symbol].Single().Key);
-            var readers = names[outer.symbol].Select(Owner).Where(id => id != owner).ToHashSet();
-            if (readers.Count != 0 && readers.All(id => byFunction.TryGetValue(id, out var arrow) &&
-                arrow.Captures.Any(binding => binding.symbol == outer.symbol)))
-                localArrowReaders.Add(outer.symbol, readers.Select(id => N(id).symbol).ToHashSet());
+            var (id, binding) = declarations[outer.symbol].Single();
+            int owner = Owner(id);
+            var readers = names[outer.symbol].Select(Owner).Where(reader => reader != owner).ToHashSet();
+            if (readers.Count == 0 || !readers.All(reader => byFunction.TryGetValue(reader, out var arrow) &&
+                arrow.Captures.Any(capture => capture.symbol == outer.symbol))) continue;
+            localArrowReaders.Add(outer.symbol, readers.Select(reader => N(reader).symbol).ToHashSet());
+
+            var element = ScalarArrayElement(outer, c);
+            if (element is TypeKind.Number or TypeKind.String && binding.Scope != 0 && !binding.IsParameter &&
+                !binding.IsVar && binding.Source is { kind: NodeKind.Variable, constant: true, left: not 0 } source &&
+                incoming[id] == 1 && incoming[source.left] == 1 && ScalarArrayLiteral(source.left, element, c))
+                localArrowScalarArrayCandidates.Add(outer.symbol, new(source.left, element));
         }
 
         Node N(int id) => id == 0 ? default : get_node(id, c);
@@ -268,11 +280,20 @@ internal sealed partial class MlirCapturePlan
     {
         if (afterRecordArguments && !LocalRecordCaptures.Overlaps(Captured) &&
             !OmittedParameters.Overlaps(Captured) && !LocalCallbackCaptures.Overlaps(Captured) &&
-            localArrowGroups.Count == 0) return;
+            localArrowGroups.Count == 0 && !localArrowScalarArrayCandidates.Keys.Any(Captured.Contains)) return;
 
         bool HasIntegerArray(Node node) => OwnedIntegerStorage(TypedArrayBindings.GetValueOrDefault(node.symbol));
         bool UsesDirectValue(int symbol) => LocalRecordCaptures.Contains(symbol) ||
-            OmittedParameters.Contains(symbol) || LocalCallbackCaptures.Contains(symbol);
+            OmittedParameters.Contains(symbol) || LocalCallbackCaptures.Contains(symbol) || HasScalarArray(symbol);
+        bool HasScalarArray(int symbol) =>
+            localArrowScalarArrayCandidates.TryGetValue(symbol, out var candidate) &&
+            (!TypedArrayBindings.TryGetValue(symbol, out string storage) || storage == candidate.Storage) &&
+            !PlainClasses.LocalInstances.ContainsKey(symbol) && !PlainClasses.Lists.ContainsKey(symbol) &&
+            !NullableStringRowBindings.Contains(symbol) &&
+            !PlainClasses.ListLiterals.ContainsKey(candidate.Literal) &&
+            !PlainClasses.TupleLiterals.ContainsKey(candidate.Literal) &&
+            !PlainClasses.RecordLiterals.ContainsKey(candidate.Literal) &&
+            !(candidate.Element == TypeKind.Number ? StringArrayLiterals : NumericArrayLiterals).Contains(candidate.Literal);
         bool HasRecord(Node node) => LocalRecordCaptures.Contains(node.symbol) &&
             !TypedArrayBindings.ContainsKey(node.symbol) &&
             (!PlainClasses.NullableRecordBindings.Contains(node.symbol) ||
@@ -282,7 +303,7 @@ internal sealed partial class MlirCapturePlan
             (!LocalArrowFunctions.TryGetValue(arrow.Sites.Function.symbol, out var selected) || ReferenceEquals(selected, arrow)) &&
             arrow.Captures.All(node => get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String ||
                 HasIntegerArray(node) || HasRecord(node) || OmittedParameters.Contains(node.symbol) ||
-                LocalCallbackCaptures.Contains(node.symbol)) &&
+                LocalCallbackCaptures.Contains(node.symbol) || HasScalarArray(node.symbol)) &&
             arrow.Captures.Count(HasIntegerArray) <= 1)
             .Select(arrow => arrow.Sites.Function.symbol).ToHashSet();
         // One rejected arrow can invalidate other arrows through their shared cells.
@@ -324,11 +345,18 @@ internal sealed partial class MlirCapturePlan
             if (localArrowCellCandidates.TryGetValue(symbol, out var field)) LocalArrowCells.Add(symbol, field);
             if (localArrowArrayReferenceCandidates.Contains(symbol) && !UsesDirectValue(symbol))
                 LocalArrowArrayReferences.Add(symbol);
+            if (HasScalarArray(symbol))
+            {
+                var array = localArrowScalarArrayCandidates[symbol];
+                SelectScalarArrayLiteral(array.Literal, array.Element, c);
+                TypedArrayBindings.TryAdd(symbol, array.Storage);
+            }
             Captured.Remove(symbol);
         }
         var localProcedures = LocalArrowFunctions.Values.Where(arrow => arrow.Captures.Any(capture =>
             LocalArrowArrayReferences.Contains(capture.symbol) || LocalArrowCells.ContainsKey(capture.symbol) ||
-            PlainClasses.Lists.ContainsKey(capture.symbol) || LocalCallbackCaptures.Contains(capture.symbol)) ||
+            PlainClasses.Lists.ContainsKey(capture.symbol) || LocalCallbackCaptures.Contains(capture.symbol) ||
+            HasScalarArray(capture.symbol)) ||
             MlirPlainClasses.CallbackNodes(c, arrow.Sites.Function.children)
                 .Any(id => c.ScalarArrayParameterHints.ContainsKey(id)));
         foreach (var sites in ModuleArrows.Values.Concat(ImmediateArrows.Values).Concat(localProcedures.Select(arrow => arrow.Sites)))
