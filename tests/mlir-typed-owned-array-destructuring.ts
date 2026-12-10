@@ -195,3 +195,24 @@ for (const key in manifest) {
 }
 const [added, addedCount] = manifest["added.txt"];
 console.log(added[0], addedCount);
+
+function optionLabel(label: string): string {
+    console.log("label", label);
+    return label;
+}
+
+function readManifestOptions(directory: string): number {
+    const files: Record<string, [Uint8Array, { level: number, label: string }]> = {};
+    const payload = new Uint8Array([9, 20, 30, 40]);
+    files[directory + "/first"] = [payload.subarray(1, 3), { level: noteInitializer(1), label: optionLabel("a") }];
+    files[directory + "/second"] = [payload, { label: optionLabel("raw"), level: noteInitializer(2) }];
+    let total = 0;
+    for (const key in files) {
+        const [bytes, options] = files[key];
+        console.log(key, options.label, bytes[0]);
+        total += options.label.length + options.level + bytes.length;
+    }
+    return total;
+}
+
+console.log(readManifestOptions("zip"), initializerOrder);

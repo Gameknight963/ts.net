@@ -27,9 +27,9 @@ internal sealed partial class MlirPlainClasses
         get_node(binding.third, c) is { kind: NodeKind.String, token: not 0, left: 0, right: 0, third: 0, fourth: 0, children: 0 } key
             ? get_token(key.token, c).text : 0;
 
-    static RecordPatternField[] MatchRecordPattern(int id, Dictionary<int, Field> fields, Compiler c,
+    RecordPatternField[] MatchRecordPattern(int id, Dictionary<int, Field> fields, Compiler c,
         MlirCapturePlan captures, ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
-        int[] incoming, Field[] tuple = null)
+        int[] incoming, Field[] tuple = null, Dictionary<int, Field> nestedReads = null)
     {
         var pattern = get_node(id, c);
         var matches = new List<RecordPatternField>();
@@ -56,7 +56,23 @@ internal sealed partial class MlirPlainClasses
                 captures.StaticBindings.ContainsKey(bind.symbol))
                 return null;
             bool array = RecordArrayField(field);
-            if (!array)
+            if (field.Nested != null)
+            {
+                if (nestedReads == null || binding.Scope <= 0 || captures.Captured.Contains(bind.symbol) ||
+                    LocalInstances.ContainsKey(bind.symbol)) return null;
+                foreach (int read in names[bind.symbol])
+                {
+                    int member = captures.Parents.at(read);
+                    if (member == 0 || incoming[read] != 1 || incoming[member] != 1 || Reads.ContainsKey(member)) return null;
+                    var access = get_node(member, c);
+                    int key = RecordReadName(access, c);
+                    var nestedField = field.Nested.FirstOrDefault(candidate => candidate.Name == key);
+                    if (access.left != read || nestedField == null ||
+                        !ReadOnlyUse(member, c, captures.Parents, stopAtOuterProperty: true) ||
+                        !nestedReads.TryAdd(member, nestedField)) return null;
+                }
+            }
+            else if (!array)
             {
                 if (binding.Storage.type == 0) return null;
                 var kind = get_type(binding.Storage.type, c).kind;
@@ -83,6 +99,7 @@ internal sealed partial class MlirPlainClasses
         RecordPatterns.Add(pattern, fields);
         foreach (var field in fields)
         {
+            if (field.Field.Nested != null) LocalInstances.Add(field.Symbol, field.Field.Nested);
             if (RecordArrayField(field.Field)) captures.TypedArrayBindings.Add(field.Symbol, field.Field.Storage);
             if (!field.Module) continue;
             captures.StaticBindings.Add(field.Symbol, field.Field.Storage);

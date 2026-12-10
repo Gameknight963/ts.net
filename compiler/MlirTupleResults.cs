@@ -55,13 +55,13 @@ internal sealed partial class MlirPlainClasses
             if (RecordResults.ContainsKey(symbol) || ListResults.ContainsKey(symbol) ||
                 captures.OwnedArrayReturns.ContainsKey(symbol) ||
                 FindTupleResult(c, captures, site, findReturns(site.Function), incoming) is not {} tuple ||
-                Select(tuple) is not {} layout) continue;
+                Select(tuple, allowNested: false) is not {} layout) continue;
             RecordResults.Add(symbol, layout);
         }
         foreach (var map in TupleMapCandidates)
         {
             if (map.Bindings.Any(symbol => captures.StaticBindings.ContainsKey(symbol) ||
-                LocalInstances.ContainsKey(symbol)) || Select(map.Values) is not {} layout) continue;
+                LocalInstances.ContainsKey(symbol)) || Select(map.Values, allowNested: true) is not {} layout) continue;
             var mapLayout = new TupleMapLayout(layout, map.Iterations.Length != 0);
             TupleMapCreations.Add(map.Creation, mapLayout);
             TupleMapReads.UnionWith(map.Reads);
@@ -78,35 +78,44 @@ internal sealed partial class MlirPlainClasses
             }
         }
 
-        Field[] Select(TupleResult tuple)
+        Field[] Select(TupleResult tuple, bool allowNested)
         {
             if (tuple.Patterns.Any(RecordPatterns.ContainsKey)) return null;
             var literals = new Dictionary<int, Field[]>();
             Field[] layout = null;
             foreach (var (id, elements) in tuple.Returns)
             {
-                var fields = TupleFields(elements);
+                var fields = TupleFields(elements, allowNested);
                 if (fields == null || layout != null && !SameFieldLayout(fields, layout)) break;
                 layout ??= fields;
                 literals.Add(id, fields);
             }
             if (literals.Count != tuple.Returns.Length) return null;
+            var nestedLiterals = literals.Values.SelectMany(fields => fields)
+                .Where(field => field.Nested != null).ToArray();
+            if (nestedLiterals.Any(field => RecordLiterals.TryGetValue(field.Initializer, out var existing) &&
+                !SameFieldLayout(existing, field.Nested))) return null;
 
             var bindings = new Dictionary<int, RecordPatternField[]>();
+            var nestedReads = allowNested ? new Dictionary<int, Field>() : null;
             foreach (int pattern in tuple.Patterns)
             {
-                var fields = MatchRecordPattern(pattern, null, c, captures, names, declarations, incoming, tuple: layout);
+                var fields = MatchRecordPattern(pattern, null, c, captures, names, declarations, incoming,
+                    tuple: layout, nestedReads: nestedReads);
                 if (fields == null) break;
                 bindings.Add(pattern, fields);
             }
             if (bindings.Count != tuple.Patterns.Length) return null;
 
             foreach (var (literal, fields) in literals) TupleLiterals.Add(literal, fields);
+            foreach (var field in nestedLiterals) RecordLiterals.TryAdd(field.Initializer, field.Nested);
             foreach (var (pattern, fields) in bindings) PublishRecordPattern(pattern, fields, captures);
+            if (nestedReads != null)
+                foreach (var (read, field) in nestedReads) Reads.Add(read, field);
             return layout;
         }
 
-        Field[] TupleFields(int[] elements)
+        Field[] TupleFields(int[] elements, bool allowNested)
         {
             var fields = new List<Field>();
             foreach (int id in elements)
@@ -119,7 +128,12 @@ internal sealed partial class MlirPlainClasses
                     TypeKind.String => "!tsnet.optional_string",
                     _ => null,
                 });
-                if (storage == null) return null;
+                Field[] nested = storage == null && allowNested && value.kind == NodeKind.Object
+                    ? LiteralFields(id, c, leafStorage: child => OptionalStringStorage(child, c))?
+                        .Select(field => field.Storage == "!tsnet.string" ?
+                            field with { Storage = "!tsnet.optional_string" } : field).ToArray()
+                    : null;
+                if (storage == null && nested == null) return null;
                 int index = fields.Count;
                 if (index == slotNames.Count)
                 {
@@ -128,7 +142,7 @@ internal sealed partial class MlirPlainClasses
                     c.source.append(bytes);
                     slotNames.Add(source_text(start, bytes.Length, c));
                 }
-                fields.Add(new(slotNames[index], id, storage));
+                fields.Add(new(slotNames[index], id, storage, nested));
             }
             return fields.ToArray();
         }
