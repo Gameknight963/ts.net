@@ -183,7 +183,7 @@ internal sealed partial class MlirPlainClasses
                     N(captures.Parents.at(call)) is { kind: NodeKind.Expression } statement && statement.left == call);
                 if (!argumentIds.All(IncludeTarget)) continue;
                 if (bindings.Keys.Any(binding => !names[binding].All(argumentIds.Contains))) continue;
-                if (calls.Any(call => Nodes(N(call).children).Count() != signature.Length ||
+                if (calls.Any(call => Nodes(N(call).children).Count() < signature.Length ||
                     Nodes(N(call).children).Any(arg => N(arg).kind == NodeKind.Spread))) continue;
                 groups.Add(new(parameter, calls, bindings, targets.Values.ToArray(), projection, resultKind == TypeKind.Void));
 

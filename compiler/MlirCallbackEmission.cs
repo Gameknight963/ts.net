@@ -36,8 +36,12 @@ internal sealed partial class MlirFrontend
         Value InvokeTypedCallback(Node call, Node target, bool direct)
         {
             var callback = Expression(call.left);
-            var inputs = EvaluateArguments(call.children);
             var parameters = owner.Parameters(target).ToArray();
+            var inputs = new Value[parameters.Length];
+            int argument = call.children;
+            for (int i = 0; i < inputs.Length; i++, argument = N(argument).next)
+                inputs[i] = Expression(argument);
+            EvaluateIgnoredArguments(argument);
             string result = owner.AbiType(target);
             for (int i = 0; i < inputs.Length; i++)
             {

@@ -199,3 +199,33 @@ function signalOptional(callback?: () => void): number {
 }
 
 console.log(signalOptional(), signalOptional((): void => { console.log("optional direct notice"); }));
+
+function maybeThrow(value: number): number {
+    console.log("extra argument", value);
+    if (value === 0) throw new Error("extra argument failed");
+    return value;
+}
+
+function send(callback: (code: number, extra: number) => void, extra: number): number {
+    callback(effect(51, 7), maybeThrow(extra));
+    return extra;
+}
+
+console.log(send((code: number): void => { console.log("received first", code); }, 1));
+try {
+    send((code: number): void => { console.log("received second", code); }, 0);
+} catch { console.log("callback skipped"); }
+
+function sendSignal(callback: (ignored: void) => void): number {
+    callback(void effect(52, 9));
+    return 3;
+}
+
+console.log(sendSignal((): void => { console.log("received signal"); }));
+
+function shouldEnter(offset: number, begin?: (offset: number, line: number) => boolean): boolean {
+    if (begin) return begin(offset, effect(53, 1));
+    return true;
+}
+
+console.log(shouldEnter(0), shouldEnter(0, (offset: number): boolean => offset > 0));
