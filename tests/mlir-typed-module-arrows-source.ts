@@ -1,5 +1,8 @@
 export const importedMatch = (pattern: RegExp, text: string): boolean => pattern.test(text);
 
+export function addOffset(value: number): number { return value + 2; }
+export function lookup(value: unknown, key: string): unknown { return (value as any)[key]; }
+
 namespace UnusedSettings {
     export const DEFAULT = { enabled: true };
 }

@@ -172,6 +172,9 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 	}
 
 	directEval := false
+	directCalls := map[*ast.Node]bool{}
+	var writes map[*ast.Symbol]bool
+	receiverFree := map[*ast.Symbol]bool{}
 	var visit func(*ast.Node) bool
 	visit = func(node *ast.Node) bool {
 		// A class base or a generic instantiation can refer to a runtime
@@ -180,12 +183,39 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 			return false
 		}
 		seenNodes[node] = true
-		if node.Kind == ast.KindPropertyAccessExpression && node.Parent != nil &&
-			node.Parent.Kind == ast.KindVariableDeclaration && node.Parent.Initializer() == node {
-			if member := b.hoistedNamespaceFunction(node); member != nil {
-				// Reading a single hoisted export does not expose the namespace.
-				keepSymbol(member)
-				return false
+		if node.Kind == ast.KindPropertyAccessExpression && node.Parent != nil {
+			if node.Parent.Kind == ast.KindVariableDeclaration && node.Parent.Initializer() == node {
+				if member := b.hoistedNamespaceFunction(node); member != nil {
+					// Reading a single hoisted export does not expose the namespace.
+					keepSymbol(member)
+					return false
+				}
+			}
+			if node.Parent.Kind == ast.KindCallExpression {
+				call := node.Parent.AsCallExpression()
+				if call.Expression == node && call.QuestionDotToken == nil {
+					if member := b.hoistedNamespaceFunction(node); member != nil {
+						target := b.moduleBinding(member)
+						safe, checked := receiverFree[target]
+						if !checked {
+							if writes == nil {
+								writes = b.moduleBindingWrites(files)
+							}
+							safe = !writes[target] && receiverFreeFunction(target.ValueDeclaration)
+							receiverFree[target] = safe
+						}
+						if safe {
+							keepSymbol(member)
+							directCalls[node] = true
+							return false
+						}
+						if writes[target] {
+							// A replacement can observe the namespace receiver
+							// even if the original declaration ignores it.
+							directCalls[node] = false
+						}
+					}
+				}
 			}
 		}
 		if node.Kind == ast.KindIdentifier {
@@ -208,7 +238,74 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 			return nil
 		}
 	}
+	b.directNamespaceCalls = directCalls
 	return unused
+}
+
+func (b *irBuilder) moduleBinding(symbol *ast.Symbol) *ast.Symbol {
+	if symbol != nil && symbol.Flags&ast.SymbolFlagsAlias != 0 {
+		symbol = b.c.GetAliasedSymbol(symbol)
+	}
+	if symbol != nil && symbol.ExportSymbol != nil {
+		symbol = symbol.ExportSymbol
+	}
+	return symbol
+}
+
+func (b *irBuilder) moduleBindingWrites(files []*ast.SourceFile) map[*ast.Symbol]bool {
+	writes := map[*ast.Symbol]bool{}
+	var mark func(*ast.Node) bool
+	mark = func(node *ast.Node) bool {
+		if node.Kind == ast.KindIdentifier {
+			symbol := b.c.GetSymbolAtLocation(node)
+			if node.Parent.Kind == ast.KindShorthandPropertyAssignment {
+				symbol = b.c.GetShorthandAssignmentValueSymbol(node.Parent)
+			}
+			writes[b.moduleBinding(symbol)] = true
+		}
+		return node.ForEachChild(mark)
+	}
+	var visit func(*ast.Node) bool
+	visit = func(node *ast.Node) bool {
+		switch node.Kind {
+		case ast.KindBinaryExpression:
+			expression := node.AsBinaryExpression()
+			if ast.IsAssignmentOperator(expression.OperatorToken.Kind) {
+				mark(expression.Left)
+			}
+		case ast.KindForInStatement, ast.KindForOfStatement:
+			mark(node.Initializer())
+		case ast.KindIdentifier:
+			if ast.IsWriteAccess(node) {
+				mark(node)
+			}
+		}
+		return node.ForEachChild(visit)
+	}
+	for _, file := range files {
+		visit(file.AsNode())
+	}
+	return writes
+}
+
+func receiverFreeFunction(function *ast.Node) bool {
+	if function == nil || function.Kind != ast.KindFunctionDeclaration || function.Body() == nil ||
+		generatorFunction(function) || ast.GetCombinedModifierFlags(function)&ast.ModifierFlagsAsync != 0 {
+		return false
+	}
+	var usesReceiver func(*ast.Node) bool
+	usesReceiver = func(node *ast.Node) bool {
+		switch node.Kind {
+		case ast.KindThisKeyword, ast.KindSuperKeyword, ast.KindMetaProperty:
+			return true
+		case ast.KindIdentifier:
+			if node.Text() == "arguments" || node.Text() == "eval" {
+				return true
+			}
+		}
+		return node.ForEachChild(usesReceiver)
+	}
+	return !function.ForEachChild(usesReceiver)
 }
 
 func singleModuleConst(statement *ast.Node) *ast.Node {

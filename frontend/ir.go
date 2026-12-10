@@ -88,6 +88,7 @@ type irBuilder struct {
 	importAliases         map[*ast.Node]bool
 	namespaceOwners       map[*ast.Symbol]int
 	moduleNamespaces      map[*ast.Node]int
+	directNamespaceCalls  map[*ast.Node]bool
 	moduleNamespaceOrder  []*ast.Symbol
 	moduleAssignments     map[*ast.SourceFile]int
 	thisSymbol            int
@@ -841,7 +842,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			b.unsupported(n)
 		}
 
-		if symbol := b.c.GetSymbolAtLocation(n.Expression()); symbol != nil && symbol.Flags&ast.SymbolFlagsAlias != 0 && b.c.GetAliasedSymbol(symbol).IsExternalModule() {
+		if direct, planned := b.directNamespaceCalls[n]; planned {
+			if direct {
+				return b.lower(n.Name())
+			}
+		} else if symbol := b.c.GetSymbolAtLocation(n.Expression()); symbol != nil && symbol.Flags&ast.SymbolFlagsAlias != 0 && b.c.GetAliasedSymbol(symbol).IsExternalModule() {
 			member := b.symbol(n.Name())
 			function := b.symbols[member-1].function
 			// Primitive exports and functions that never read this need no

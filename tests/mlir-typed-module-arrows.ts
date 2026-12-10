@@ -1,4 +1,10 @@
 import { importedMatch } from "./mlir-typed-module-arrows-source";
+import * as helpers from "./mlir-typed-module-arrows-source";
+
+function useNamespaceFunction(value: number): number {
+    return helpers.addOffset(value);
+}
+console.log(useNamespaceFunction(40));
 
 function argument(): RegExp {
     console.log("argument");

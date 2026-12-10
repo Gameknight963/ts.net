@@ -7,3 +7,4 @@ update();console.log(namespace.changing);
 try{(namespace as any).changing=3;}catch(error){console.log(error instanceof TypeError);}
 try{(namespace as any).added=3;}catch(error){console.log(error instanceof TypeError);}
 console.log(Object.hasOwn(namespace,'added'));
+console.log(namespace.readChanging());
