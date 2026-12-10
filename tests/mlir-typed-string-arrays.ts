@@ -245,3 +245,23 @@ console.log(sparseSearch.includes(undefined));
 
 const lineEndings = ["\n", "\r", "\r\n"] as const;
 console.log(lineEndings.includes("\r\n"), lineEndings.includes("\n", 1));
+
+function readLineCache(index: number): number {
+    const line = lineCache.blank["\r\n"][index];
+    return line === undefined ? -1 : line.length;
+}
+
+try { readLineCache(0); } catch { console.log("line cache before initialization"); }
+
+const lineCache = {
+    blank: {
+        "\r\n": new Array(3).fill(0).map((_: number, index: number): string => {
+            return "\r\n" + " ".repeat(index);
+        }),
+        "\n": ["first", "second"],
+    },
+    tab: { "\n": [""] },
+};
+
+console.log(lineCache.blank["\r\n"].length, lineCache.blank["\n"][1], lineCache.tab["\n"].length);
+console.log(readLineCache(0), readLineCache(2), readLineCache(3), readLineCache(-1), readLineCache(0.5));

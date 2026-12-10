@@ -9,3 +9,11 @@ console.log(words.shift(), words.at(0), words.splice(1).length);
 delete Array.prototype[1];
 console.log(1 in words);
 console.log("x1y2z".split(/\d/).join("|"));
+
+const nestedWords = { lines: { short: ["first"] } };
+Array.prototype[1] = "inherited";
+console.log(nestedWords.lines.short[1]);
+delete Array.prototype[1];
+const escaped = nestedWords.lines.short;
+escaped[0] = "changed";
+console.log(nestedWords.lines.short[0]);

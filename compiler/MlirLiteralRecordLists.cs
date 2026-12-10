@@ -171,7 +171,10 @@ internal sealed partial class MlirPlainClasses
             !LocalInstances.ContainsKey(binding.Storage.symbol) && !RecordLiterals.ContainsKey(binding.Source.left))
             .Select(binding => (Binding: binding, Literals: RecordListFieldLiterals(binding, c).ToArray()))
             .Where(candidate => candidate.Literals.Length != 0).ToArray();
-        if (candidates.Length == 0 && fieldCandidates.Length == 0) return;
+        var stringArrayRecords = module.Where(id => captures.Declarations.TryGetValue(id, out var binding) &&
+            ConstantBinding(binding) && binding.Source.left != 0 && N(binding.Source.left).kind == NodeKind.Object)
+            .Select(id => captures.Declarations[id]).ToArray();
+        if (candidates.Length == 0 && fieldCandidates.Length == 0 && stringArrayRecords.Length == 0) return;
 
         int Parent(int id) => captures.Parents.at(id);
         var ids = Enumerable.Range(1, c.node_store.count());
@@ -184,6 +187,8 @@ internal sealed partial class MlirPlainClasses
 
         bool ReadOnly(int id) => ReadOnlyUse(id, c, captures.Parents);
 
+        foreach (var binding in stringArrayRecords)
+            SelectStringArrayRecord(binding, c, captures, names, incoming);
         foreach (var binding in candidates)
         {
             var type = get_type(binding.Storage.type, c);
