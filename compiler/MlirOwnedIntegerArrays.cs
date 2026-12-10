@@ -481,6 +481,7 @@ internal sealed partial class MlirCapturePlan
              tupleElements.Any(id => viewValues.Contains(id) && !tupleViews.Contains(id)) ||
              patternBindings.Values.Any(binding => binding.Producers.Any(id =>
                  viewValues.Contains(id) && !tupleViews.Contains(id))))) return;
+        PlanUnobservedArrayMissingKeys(c, names, declarations, incoming, functions.Values, bindings, constructors, viewValues);
         foreach (var (id, view) in arrayViews) OwnedArrayViews.Add(id, view);
         foreach (var (slot, field) in PlainClasses.ArrayFields)
             ClassArrayFieldStorage.Add(slot, viewValues.Contains(slot) ? ViewStorageForArray(field.Storage) : field.Storage);

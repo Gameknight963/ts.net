@@ -70,7 +70,7 @@ internal sealed partial class MlirPlainClasses
         return true;
     }
 
-    static Func<int, bool> DefinedRecordNumbers(Compiler c, MlirCapturePlan captures, ILookup<int, int> names,
+    internal static Func<int, bool> DefinedRecordNumbers(Compiler c, MlirCapturePlan captures, ILookup<int, int> names,
         ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, int[] incoming, bool hasEval)
     {
         Node N(int id) => get_node(id, c);

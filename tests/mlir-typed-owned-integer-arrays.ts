@@ -148,3 +148,19 @@ try { dictionaryByte(new Uint8Array([1])); }
 catch { console.log("missing dictionary index", missingDictionaryKeyReads); }
 try { dictionaryLength(undefined); }
 catch { console.log("missing dictionary length"); }
+
+function sumFrequencyTable(table: Uint16Array): number {
+    let total: number = 0;
+    for (let i: number = 0; i < table.length; i++) total += table[i];
+    return total;
+}
+
+function fillFrequencyTable(): number {
+    const input = new Uint8Array([1, 2, 1, 6]);
+    const table = new Uint16Array(3);
+    for (let i: number = 0; i < input.length; i++) ++table[input[i]];
+    console.log(++table[input[9]], table[input[9]]--);
+    return sumFrequencyTable(table);
+}
+
+console.log(fillFrequencyTable());

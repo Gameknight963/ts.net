@@ -615,7 +615,9 @@ internal sealed partial class MlirFrontend
             }
             var key = reference.Key;
             if (key.Defined != null)
-                key = Instruction($"\"tsnet.proven_number\"({key.Name}, {key.Defined}) : (f64, i1) -> f64", "f64");
+                key = owner.captures.ArrayUpdatesWithUnobservedMissingKey.Contains(node.left)
+                    ? NumericValue(key, node)
+                    : Instruction($"\"tsnet.proven_number\"({key.Name}, {key.Defined}) : (f64, i1) -> f64", "f64");
             var number = NumericValue(scalar, node);
             string writer = MlirCapturePlan.ArrayViewStorage(reference.Receiver.Type) ? $"__tsnet_write_{ViewFamily(reference.Receiver.Type)}_view" :
                 $"__tsnet_write_{IntegerArrayFamily(reference.Receiver.Type)}_array";
