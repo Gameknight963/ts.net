@@ -398,6 +398,11 @@ internal sealed partial class MlirCapturePlan
             ByteRecordCreations.UnionWith(record.Creations);
             ByteRecordReads.UnionWith(record.Reads);
             ByteRecordWrites.UnionWith(record.Writes.Keys);
+            if (record.KeyCalls.Length != 0)
+            {
+                EnumerableByteRecordCreations.UnionWith(record.Creations);
+                ByteRecordKeyCalls.UnionWith(record.KeyCalls);
+            }
         }
         OwnedArrayFallbacks.UnionWith(fallbacks);
         foreach (var (id, storage) in recordFields) OwnedArrayRecordFields.Add(id, storage);

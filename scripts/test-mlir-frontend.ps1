@@ -831,6 +831,12 @@ try {
                 throw 'Expected rule-table methods to compile to direct calls without callable storage'
             }
         }
+        if($fixture -eq 'mlir-typed-byte-records'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func.call @__tsnet_byte_record_keys[^\r\n]+ -> !tsnet.string_array'){
+                throw 'Expected Object.keys on a byte record to return a typed string array'
+            }
+        }
         Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll "$directory/Tsnet.Runtime.dll" -Force
         $assemblies=@('App')
         if($options.Count -ne 0){

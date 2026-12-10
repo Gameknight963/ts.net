@@ -265,6 +265,8 @@ internal sealed partial class MlirCapturePlan
             result.PlainClasses.SelectClosureObjects(c, result);
             result.PlanOwnedIntegerArrays(c);
             result.ValidateTextDecoders(c);
+            // Object.keys becomes a typed string array only after all uses of its record are proved.
+            if (result.ByteRecordKeyCalls.Count != 0) result.PlanTypedArrays(c);
             result.FinalizeLocalArrows(c);
             result.PlanTypedCollections(c);
             result.PlanTypedRegExp(c);

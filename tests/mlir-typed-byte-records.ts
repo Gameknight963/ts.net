@@ -46,3 +46,29 @@ console.log(writeFile("other.txt", bytes, false), writeFile("length", bytes, tru
 try { console.log(writeFile("length", bytes, false)); } catch { console.log("inherited getter"); }
 try { console.log(writeFile("BYTES_PER_ELEMENT", bytes, false)); } catch { console.log("inherited read-only value"); }
 console.log(writes);
+
+function fileNames(data: Uint8Array): string[] {
+    const entries: Record<string, Uint8Array> = {};
+    entries["notes.txt"] = data;
+    entries["10"] = data;
+    entries["2"] = data;
+    entries["01"] = data;
+    entries["4294967294"] = data;
+    entries["4294967295"] = data;
+    entries["__proto__"] = data;
+    entries["0"] = data;
+    entries["20"] = data;
+    entries["-0"] = data;
+    entries["NaN"] = data;
+    entries["10"] = data;
+    entries["__proto__"] = data.subarray(0, 1);
+    entries["1"] = data;
+    entries["notes.txt"] = data;
+    const snapshot: string[] = Object.keys(entries);
+    entries["late.txt"] = data;
+    return snapshot;
+}
+
+const names: string[] = fileNames(bytes);
+console.log(names.length);
+for (const name of names) console.log(name);

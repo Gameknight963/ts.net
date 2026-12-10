@@ -108,7 +108,8 @@ internal static partial class MlirAssemblyEmitter
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedByteRecord" })
             return binding.Method switch
             {
-                "Create" => Signature(Kind.ByteRecord),
+                "Create" or "CreateEnumerable" => Signature(Kind.ByteRecord),
+                "Keys" => Signature(Kind.StringArray, Kind.ByteRecord),
                 "Get" => Signature(Kind.ByteView, Kind.ByteRecord, Kind.String),
                 "Set" => Signature(Kind.Void, Kind.ByteRecord, Kind.String, Kind.ByteView),
                 _ => false

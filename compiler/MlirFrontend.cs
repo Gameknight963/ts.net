@@ -2791,7 +2791,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value ExpressionCore(int id, bool discardResult = false)
         {
-            if (owner.captures.ByteRecordCreations.Contains(id)) return Call("__tsnet_new_byte_record", ByteRecordStorage);
+            if (owner.captures.ByteRecordCreations.Contains(id))
+                return Call(owner.captures.EnumerableByteRecordCreations.Contains(id)
+                    ? "__tsnet_new_enumerable_byte_record" : "__tsnet_new_byte_record", ByteRecordStorage);
+            if (owner.captures.ByteRecordKeyCalls.Contains(id))
+                return Call("__tsnet_byte_record_keys", StringArrayStorage,
+                    Expect(Expression(N(id).children), ByteRecordStorage, N(id)));
             if (owner.captures.ByteRecordReads.Contains(id)) return ReadByteRecord(N(id));
             if (owner.captures.ByteRecordWrites.Contains(id)) return WriteByteRecord(N(id));
             if (owner.captures.PlainClasses.TupleLiterals.TryGetValue(id, out var tuple))

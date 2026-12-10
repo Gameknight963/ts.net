@@ -33,7 +33,7 @@ internal sealed partial class MlirCapturePlan
         {
             var node = get_node(id, c);
             if (StringArrayConstructions.Contains(id) || StringArrayLiterals.Contains(id) ||
-                stringArrayCalls.Contains(id) || stringArrayConditionals.Contains(id) ||
+                stringArrayCalls.Contains(id) || ByteRecordKeyCalls.Contains(id) || stringArrayConditionals.Contains(id) ||
                 !requirePresent && StringRowReads.Contains(id) ||
                 node.kind == NodeKind.Name && TypedArrayBindings.GetValueOrDefault(node.symbol) == StringArrayStorage &&
                     (!requirePresent || !NullableStringRowBindings.Contains(node.symbol)))

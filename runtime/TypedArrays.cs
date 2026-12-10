@@ -7,6 +7,9 @@ using System.Runtime.InteropServices;
 
 public static partial class Js
 {
+    internal static bool IsTypedArrayNumericKey(string key, out double index) =>
+        TypedArrayValue.NumericKey(key, out index);
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void IncrementNumberIndex(object receiver, double? index)
     {

@@ -164,12 +164,12 @@ public sealed partial class ReversibleArray
 public static partial class Js
 {
     internal static object OrderOwnKeys(object[] names) => new JsArray(OrderOwnKeyNames(names));
-    internal static object[] OrderOwnKeyNames(object[] names)
+    internal static object[] OrderOwnKeyNames(object[] names, bool recognizeSymbols = true)
     {
         bool text = false, unordered = false, haveIndex = false, symbol = false;
         uint previous = 0;
         foreach (string name in names) {
-            if (IsSymbolKey(name)) { symbol = true; continue; }
+            if (recognizeSymbols && IsSymbolKey(name)) { symbol = true; continue; }
             if (symbol) unordered = true;
             if (JsArray.Index(name, out uint index)) {
                 if (text || haveIndex && index < previous) unordered = true;
@@ -181,7 +181,7 @@ public static partial class Js
         var strings = new List<object>();
         var symbols = new List<object>();
         foreach (string name in names)
-            if (IsSymbolKey(name)) symbols.Add(name);
+            if (recognizeSymbols && IsSymbolKey(name)) symbols.Add(name);
             else if (JsArray.Index(name, out uint index)) indices.Add(new KeyValuePair<uint, object>(index, name));
             else strings.Add(name);
         indices.Sort(static (a, b) => a.Key.CompareTo(b.Key));

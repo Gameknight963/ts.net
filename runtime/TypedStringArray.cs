@@ -19,6 +19,9 @@ public sealed class TypedStringArray
     public static TypedStringArray Create(double? length) =>
         new(length is double size ? JsArray.CheckedLength(size) : 1);
 
+    internal static TypedStringArray FromDense(string[] elements) =>
+        new(new ArrayStorage<string, MissingReference<string>>(elements));
+
     public static TypedStringArray Missing() => null;
 
     public static bool IsMissing(TypedStringArray array) => array == null;

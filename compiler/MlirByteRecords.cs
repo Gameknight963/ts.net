@@ -13,8 +13,11 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> ByteRecordCreations = [];
     internal readonly HashSet<int> ByteRecordReads = [];
     internal readonly HashSet<int> ByteRecordWrites = [];
+    internal readonly HashSet<int> EnumerableByteRecordCreations = [];
+    internal readonly HashSet<int> ByteRecordKeyCalls = [];
 
-    sealed record ByteRecordPlan(int Function, int[] Bindings, int[] Creations, int[] Reads, Dictionary<int, int> Writes);
+    sealed record ByteRecordPlan(int Function, int[] Bindings, int[] Creations, int[] Reads,
+        Dictionary<int, int> Writes, int[] KeyCalls);
 
     Dictionary<int, ByteRecordPlan> FindByteRecords(Compiler c, ILookup<int, int> names, ILookup<int, int> functionValues,
         ILookup<int, int> returns, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
@@ -33,6 +36,7 @@ internal sealed partial class MlirCapturePlan
             var creations = new List<int> { binding.Source.left };
             var reads = new HashSet<int>();
             var writes = new Dictionary<int, int>();
+            var keyCalls = new HashSet<int>();
             var seenReturns = new HashSet<int>();
             int function = 0;
             if (!AddBinding(id) || writes.Count == 0) continue;
@@ -47,7 +51,7 @@ internal sealed partial class MlirCapturePlan
             }
             if (writes.Keys.Any(plans.ContainsKey)) continue;
             var plan = new ByteRecordPlan(function == 0 ? 0 : sites[function].Function.symbol,
-                symbols.ToArray(), creations.ToArray(), reads.ToArray(), writes);
+                symbols.ToArray(), creations.ToArray(), reads.ToArray(), writes, keyCalls.ToArray());
             foreach (int write in writes.Keys) plans.Add(write, plan);
 
             bool AddBinding(int declaration)
@@ -65,7 +69,11 @@ internal sealed partial class MlirCapturePlan
             {
                 int parent = Parents.at(value);
                 var use = N(parent);
-                if (incoming[value] != 1 || incoming[parent] != 1 || use.left != value) return false;
+                if (incoming[value] != 1 || incoming[parent] != 1) return false;
+                if (use is { kind: NodeKind.Call, left: not 0, right: 0, third: 0, fourth: 0 } &&
+                    use.children == value && N(value).next == 0 && N(use.left).kind == NodeKind.ObjectKeysFunction)
+                    return keyCalls.Add(parent);
+                if (use.left != value) return false;
                 if (use.kind == NodeKind.Variable) return AddBinding(parent);
                 if (use.kind == NodeKind.Return && allowReturn)
                 {
@@ -123,6 +131,11 @@ internal sealed partial class MlirFrontend
     {
         if (captures.ByteRecordCreations.Count == 0) return;
         module.AppendLine($"  func.func private @__tsnet_new_byte_record() -> {ByteRecordStorage}");
+        if (captures.ByteRecordKeyCalls.Count != 0)
+        {
+            module.AppendLine($"  func.func private @__tsnet_new_enumerable_byte_record() -> {ByteRecordStorage}");
+            module.AppendLine($"  func.func private @__tsnet_byte_record_keys({ByteRecordStorage}) -> !tsnet.string_array");
+        }
         module.AppendLine($"  func.func private @__tsnet_get_byte_record({ByteRecordStorage}, !tsnet.string) -> {ByteViewStorage}");
         module.AppendLine($"  func.func private @__tsnet_set_byte_record({ByteRecordStorage}, !tsnet.string, {ByteViewStorage})");
         module.AppendLine($"  func.func private @__tsnet_checked_byte_view_length({ByteViewStorage}) -> f64");
@@ -132,6 +145,8 @@ internal sealed partial class MlirFrontend
     static void BindByteRecordHelpers(Dictionary<string, MlirExternalBinding> bindings)
     {
         bindings.Add("__tsnet_new_byte_record", new("Tsnet.Runtime", "", "TypedByteRecord", "Create"));
+        bindings.Add("__tsnet_new_enumerable_byte_record", new("Tsnet.Runtime", "", "TypedByteRecord", "CreateEnumerable"));
+        bindings.Add("__tsnet_byte_record_keys", new("Tsnet.Runtime", "", "TypedByteRecord", "Keys"));
         bindings.Add("__tsnet_get_byte_record", new("Tsnet.Runtime", "", "TypedByteRecord", "Get"));
         bindings.Add("__tsnet_set_byte_record", new("Tsnet.Runtime", "", "TypedByteRecord", "Set"));
         bindings.Add("__tsnet_checked_byte_view_length", new("Tsnet.Runtime", "", "Js", "MlirCheckedByteViewLength"));
