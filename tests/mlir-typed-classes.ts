@@ -531,6 +531,12 @@ console.log(retainedFrameOrder);
 interface ReaderState { count: number; empty?: boolean; }
 interface ReaderOptions { count?: number; limit?: number; }
 
+function advanceReaderState(state?: ReaderState): number {
+    if (!state) state = { count: 17 };
+    state.count = (state.count ?? 0) + 1;
+    return state.count;
+}
+
 class ResettableReader {
     private state: ReaderState;
     private options: ReaderOptions;
@@ -542,6 +548,7 @@ class ResettableReader {
     count(): number { return this.state.count ?? -1; }
     limit(): number { return this.options.limit ?? 10; }
     setCount(count: number): void { this.options.count = count; }
+    advance(): number { return advanceReaderState(this.state); }
 }
 
 const readerOptions: ReaderOptions = { limit: 12 };
@@ -554,3 +561,5 @@ resettableReader.setCount(6);
 console.log(resettableReader.count(), anotherReader.count());
 resettableReader.reset();
 console.log(resettableReader.count(), anotherReader.count());
+console.log(advanceReaderState(), resettableReader.advance(), anotherReader.advance(),
+    advanceReaderState(undefined), resettableReader.limit());

@@ -45,6 +45,18 @@ internal sealed partial class MlirPlainClasses
     internal static bool RecordDefaultArgumentMissing(int id, Compiler c) =>
         id == 0 || get_node(id, c) is { kind: NodeKind.Undefined, right: 0, third: 0, fourth: 0, children: 0 };
 
+    static (int Condition, bool PresentOnTrue) RecordPresenceTest(int reference, Compiler c, Vector<int> parents)
+    {
+        int parent = parents.at(reference);
+        var use = get_node(parent, c);
+        bool negated = use is { kind: NodeKind.Unary, right: 0, third: 0, fourth: 0, children: 0 } &&
+            use.left == reference && is_text(get_token(use.token, c).text, "!", c);
+        int condition = negated ? parent : reference;
+        var branch = get_node(parents.at(condition), c);
+        return branch.kind is NodeKind.If or NodeKind.Conditional && branch.left == condition
+            ? (condition, !negated) : default;
+    }
+
     sealed class OptionalRecordParameter(int body)
     {
         internal readonly int Body = body;
@@ -508,13 +520,10 @@ internal sealed partial class MlirPlainClasses
                 return true;
             }
 
-            bool negated = use is { kind: NodeKind.Unary, right: 0, third: 0, fourth: 0, children: 0 } &&
-                is_text(get_token(use.token, c).text, "!", c);
-            int condition = negated ? parent : reference;
-            var branch = N(captures.Parents.at(condition));
-            if (branch.kind is not (NodeKind.If or NodeKind.Conditional) || branch.left != condition) return false;
+            var (condition, presentOnTrue) = RecordPresenceTest(reference, c, captures.Parents);
+            if (condition == 0) return false;
             optional.GuardReferences.Add(reference);
-            optional.PresenceTests.Add(condition, !negated);
+            optional.PresenceTests.Add(condition, presentOnTrue);
             return true;
         }
 

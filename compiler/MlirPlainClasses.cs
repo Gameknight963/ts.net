@@ -317,6 +317,7 @@ internal sealed partial class MlirPlainClasses
             var payloadUses = new Queue<(int Syntax, Field[] Layout)>();
             var retainedOptions = new Dictionary<int, RetainedOptions>();
             var emptyRecordAssertions = new HashSet<int>();
+            var optionalPayloadParameters = new HashSet<int>();
             var deferredPayloadUses = new List<(int Syntax, Field[] Layout)>();
             var initialBrands = new HashSet<int>();
             var uninitializedFields = new HashSet<int>();
@@ -895,18 +896,36 @@ internal sealed partial class MlirPlainClasses
                 var parameter = N(parameterId);
                 if (payloadBindings.TryGetValue(parameter.symbol, out var existing))
                     return SameFieldLayout(existing.Layout, layout);
-                if (parameter is not { kind: NodeKind.Variable, constant: false, type: not 0 } ||
+                bool optional = OptionalRecordCandidate(parameter, c);
+                if (!OrdinaryForwardingParameter(parameter) || parameter.type == 0 || parameter.constant && !optional ||
                     get_type(parameter.type, c).kind is not (TypeKind.Shape or TypeKind.Any) ||
                     !captures.Declarations.TryGetValue(parameterId, out var binding) || !binding.IsParameter ||
                     declarations[parameter.symbol].Count() != 1 || captures.Captured.Contains(parameter.symbol) ||
                     Instances.ContainsKey(parameter.symbol) || LocalInstances.ContainsKey(parameter.symbol) ||
                     captures.TypedArrayBindings.ContainsKey(parameter.symbol) ||
-                    captures.TypedCallbackBindings.ContainsKey(parameter.symbol) ||
-                    !names[parameter.symbol].All(read => ReadOnlyUse(read, c, captures.Parents, stopAtOuterProperty: true)))
+                    captures.TypedCallbackBindings.ContainsKey(parameter.symbol))
                     return false;
                 payloadBindings.Add(parameter.symbol, (binding, layout));
-                foreach (int use in names[parameter.symbol]) payloadUses.Enqueue((use, layout));
-                if (!sites.Arguments.All(actuals => AcceptPayloadInput(actuals[position], layout))) return false;
+                bool mayBeMissing = false;
+                foreach (var actuals in sites.Arguments)
+                {
+                    int actual = actuals[position];
+                    if (optional && MlirCapturePlan.IsMissingOwnedArrayArgument(actual, c)) mayBeMissing = true;
+                    else if (!AcceptPayloadInput(actual, layout)) return false;
+                }
+                if (optional)
+                {
+                    if (!BindOptionalPayloadUses(parameter.symbol, sites.Function.left, layout, mayBeMissing)) return false;
+                    optionalPayloadParameters.Add(parameter.symbol);
+                }
+                else
+                {
+                    foreach (int use in names[parameter.symbol])
+                    {
+                        if (!ReadOnlyUse(use, c, captures.Parents, stopAtOuterProperty: true)) return false;
+                        payloadUses.Enqueue((use, layout));
+                    }
+                }
                 if (get_type(sites.Function.type, c).kind is TypeKind.Void or TypeKind.Any)
                 {
                     valueReturningFunctions ??= ValueReturningFunctions(c, captures);
@@ -914,6 +933,37 @@ internal sealed partial class MlirPlainClasses
                         voidFunctions.Add(sites.Function.symbol);
                 }
                 return true;
+            }
+            bool BindOptionalPayloadUses(int symbol, int body, Field[] layout, bool mayBeMissing)
+            {
+                var reads = new HashSet<int>();
+                var rebindings = new HashSet<int>();
+                var presence = new Dictionary<int, bool>();
+                foreach (int reference in names[symbol])
+                {
+                    int parent = Parent(reference);
+                    if (parent == 0 || incoming[reference] != 1 || incoming[parent] != 1) return false;
+                    var (condition, presentOnTrue) = RecordPresenceTest(reference, c, captures.Parents);
+                    if (condition != 0)
+                    {
+                        if (!presence.TryAdd(condition, presentOnTrue)) return false;
+                        continue;
+                    }
+                    var use = N(parent);
+                    if (use.left == reference && MlirCapturePlan.PlainAssignment(use, c))
+                    {
+                        var statement = N(Parent(parent));
+                        if (statement.kind != NodeKind.Expression || statement.left != parent ||
+                            N(use.right).kind != NodeKind.Object || !AcceptPayloadInput(use.right, layout)) return false;
+                        rebindings.Add(parent);
+                        continue;
+                    }
+                    if (!ReadOnlyUse(reference, c, captures.Parents, stopAtOuterProperty: true)) return false;
+                    reads.Add(reference);
+                    payloadUses.Enqueue((reference, layout));
+                }
+                return captures.ReadsHaveValue(0, !mayBeMissing, reads, rebindings, c, incoming, parameterBody: body,
+                    presenceOnTrue: condition => presence.TryGetValue(condition, out bool present) ? present : null);
             }
             bool AcceptPayloadInput(int syntax, Field[] expected, int budget = 48)
             {
@@ -1333,6 +1383,7 @@ internal sealed partial class MlirPlainClasses
             else if (constructorId != 0) ErasedFunctions.Add(N(constructorId).symbol);
             VoidFunctions.UnionWith(voidFunctions);
             ConstructorRecordParameters.UnionWith(recordParameters);
+            OptionalRecordParameters.UnionWith(optionalPayloadParameters);
             foreach (var option in retainedOptions.Values)
             {
                 OptionalRecordParameters.Add(N(option.Reference).symbol);

@@ -300,3 +300,16 @@ conflictingReset.clear();
 console.log(conflictingReset.hasValue());
 conflictingReset.write(4);
 console.log(conflictingReset.hasValue());
+
+interface BucketState { size: number; }
+function readBucketState(state?: BucketState): number { return state!.size; }
+
+class StateBucket {
+    private state: BucketState;
+    constructor() { this.state = { size: 7 }; }
+    read(): number { return readBucketState(this.state); }
+}
+
+console.log(new StateBucket().read());
+try { console.log(readBucketState()); }
+catch (error) { console.log(error instanceof TypeError); }
