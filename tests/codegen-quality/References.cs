@@ -28,7 +28,30 @@ static class References
         return sum;
     }
     static readonly uint[] typedStoreValues = new uint[16384];
+    static readonly ushort[] integerCopySource = CreateIntegerCopySource();
+    static readonly ushort[] integerCopyTarget = new ushort[16384];
     static readonly double[] arrayStoreValues = new double[16384];
+    static ushort[] CreateIntegerCopySource()
+    {
+        var values = new ushort[16384];
+        for (int i = 0; i < values.Length; i++) values[i] = unchecked((ushort)(i * 17));
+        return values;
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double IntegerArrayCopies()
+    {
+        var source = integerCopySource;
+        var target = integerCopyTarget;
+        double total = 0;
+        for (int pass = 0; pass < 20; pass++) {
+            for (int i = 0; i < target.Length; i++) {
+                int key = (i + pass * 97) & 32767;
+                target[i] = key < source.Length ? source[key] : (ushort)0;
+            }
+            total += target[0] + target[target.Length >> 1] + target[target.Length - 1];
+        }
+        return total;
+    }
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static double TypedStores()
     {

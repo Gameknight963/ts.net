@@ -290,7 +290,7 @@ static class QualityCommand
     internal static void ValidateContracts(ContractFile contracts)
     {
         if (contracts.Cases is not { Length: > 0 } || contracts.Cases.Select(c => c.Name).Distinct().Count() != contracts.Cases.Length ||
-            contracts.Cases.Any(c => c.Name is not ("capturefields" or "numbercalls" or "typedstores" or "arraystores" or "literalrecords" or "recordarrayloops" or "argumentcalls" or "tokencallbacks" or "copywithin" or "objects" or "escapingobjects" or "classstringwrites" or "classreferencewrites" or "classmethodreads" or "privatemethods" or "indexdispatch" or "inheritedproperties" or "stringconstructors" or "constructors" or "closures" or "callbackcalls" or "mapforeach" or "setforeach" or "maplifecycle" or "promises" or "numericjoin" or "stringswitch") || !double.IsFinite(c.Result) ||
+            contracts.Cases.Any(c => c.Name is not ("capturefields" or "numbercalls" or "typedstores" or "integerarraycopies" or "arraystores" or "literalrecords" or "recordarrayloops" or "argumentcalls" or "tokencallbacks" or "copywithin" or "objects" or "escapingobjects" or "classstringwrites" or "classreferencewrites" or "classmethodreads" or "privatemethods" or "indexdispatch" or "inheritedproperties" or "stringconstructors" or "constructors" or "closures" or "callbackcalls" or "mapforeach" or "setforeach" or "maplifecycle" or "promises" or "numericjoin" or "stringswitch") || !double.IsFinite(c.Result) ||
                 c.Batch < 1 || !double.IsFinite(c.MaxCSharpTimeRatio) || c.MaxCSharpTimeRatio <= 0 ||
                 !double.IsFinite(c.MaxNodeTimeRatio) || c.MaxNodeTimeRatio <= 0 ||
                 !double.IsFinite(c.MaxCSharpAllocationRatio) || c.MaxCSharpAllocationRatio <= 0 || c.AllocationSlackBytes < 0))
