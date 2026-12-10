@@ -87,6 +87,8 @@ type irBuilder struct {
 	namespaceExports      map[*ast.Symbol]*ast.Node
 	importAliases         map[*ast.Node]bool
 	namespaceOwners       map[*ast.Symbol]int
+	flatNamespaces        map[*ast.Node]bool
+	flatNamespaceReads    map[*ast.Node]int
 	moduleNamespaces      map[*ast.Node]int
 	directNamespaceCalls  map[*ast.Node]bool
 	moduleNamespaceOrder  []*ast.Symbol
@@ -449,6 +451,12 @@ func (b *irBuilder) lower(n *ast.Node) int {
 	case ast.KindInterfaceDeclaration, ast.KindTypeAliasDeclaration, ast.KindImportDeclaration, ast.KindExportDeclaration:
 		return 0
 	case ast.KindModuleDeclaration:
+		if b.flatNamespaces[n] {
+			block := b.node(12, n, "literal namespace")
+			children := b.list(enumNamespaceBody(n))
+			b.nodes[block-1].children = children
+			return block
+		}
 		return b.enumNamespace(n)
 	case ast.KindImportEqualsDeclaration:
 		return b.importEquals(n)
@@ -817,6 +825,14 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			row.left = b.lower(n.Name())
 		}
 	case ast.KindPropertyAccessExpression:
+		if symbol := b.flatNamespaceReads[n]; symbol != 0 {
+			id = b.node(3, n, n.Name().Text())
+			row = b.nodes[id-1]
+			row.name = b.symbols[symbol-1].name
+			row.symbol = symbol
+			row.typ = b.typ(b.c.GetTypeAtLocation(n))
+			break
+		}
 		if n.Name().Kind == ast.KindPrivateIdentifier {
 			return b.privateProperty(n)
 		}

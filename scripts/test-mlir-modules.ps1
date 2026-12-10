@@ -14,7 +14,7 @@ try {
         Copy-Item -LiteralPath $native -Destination $installedNative -Force
     }
     $destination=Join-Path $root 'artifacts/mlir-native/frontend'
-    foreach($fixture in @('mlir-modules','modules','default-modules','module-this','module-namespace-order','module-namespace-definition','closure-module-access','mlir-imported-class-effects','dynamic-import','dynamic-import-bindings','import-meta','top-level-await','top-level-await-cycle','top-level-await-siblings','top-level-await-errors','top-level-await-var','csharp-backend-module-await','await-class-definitions','await-class-context','decorators-modules','tagged-templates-modules','json-modules','using-modules','await-using-modules','disposable-stack-modules')) {
+    foreach($fixture in @('mlir-modules','modules','default-modules','module-this','module-namespace-order','module-namespace-definition','mlir-closed-namespace','mlir-closed-namespace-fallback','closure-module-access','mlir-imported-class-effects','dynamic-import','dynamic-import-bindings','import-meta','top-level-await','top-level-await-cycle','top-level-await-siblings','top-level-await-errors','top-level-await-var','csharp-backend-module-await','await-class-definitions','await-class-context','decorators-modules','tagged-templates-modules','json-modules','using-modules','await-using-modules','disposable-stack-modules')) {
         if($Cases -and $fixture -notin $Cases){continue}
         $directory=Join-Path $destination $fixture
         [IO.Directory]::CreateDirectory($directory) | Out-Null
@@ -37,6 +37,12 @@ try {
             '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}' | Set-Content "$output/App.runtimeconfig.json"
             $actual=(& dotnet "$output/App.dll") -join "`n"
             if($LASTEXITCODE -or $actual -cne $expected){throw "Module output mismatch: $fixture (optimized=$optimize)`nActual:`n$actual`nNode:`n$expected"}
+            if($fixture -eq 'mlir-closed-namespace') {
+                dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir @options --no-dynamic --emit-mlir "$output/typed.mlir" "tests/$fixture.ts" "$output/App.dll"
+                if($LASTEXITCODE -or (Get-FileHash "$output/typed.mlir").Hash -ne (Get-FileHash "$output/input.mlir").Hash){
+                    throw "Closed literal namespaces must use the same typed code in both modes"
+                }
+            }
             $actual | Set-Content "$output/output.txt" -Encoding UTF8
             Write-Host "PASS $fixture vs Node (optimized=$optimize)"
         }

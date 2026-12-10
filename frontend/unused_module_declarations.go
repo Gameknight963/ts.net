@@ -239,6 +239,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 		}
 	}
 	b.directNamespaceCalls = directCalls
+	b.prepareClosedLiteralNamespaces(files, pureNamespaces, unused)
 	return unused
 }
 
