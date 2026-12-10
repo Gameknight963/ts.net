@@ -766,3 +766,29 @@ function reportGates(): void {
 }
 
 reportGates();
+
+function invokeCounterVisitor(visitor: { onValue?: (value: number) => void }): void {
+    function wrap(callback?: (value: number) => void): (value: number) => void {
+        return callback ? (value: number): void => { callback(value); } : (): void => {};
+    }
+    const onValue = wrap(visitor.onValue);
+    onValue(2);
+    onValue(3);
+}
+
+function countVisitValues(start: number): number {
+    let total = start;
+    const visitor = {
+        onValue: (value: number): void => {
+            console.log("visit", total);
+            total += value;
+            if (value === 3) throw new Error("after update");
+        }
+    };
+    total += 10;
+    try { invokeCounterVisitor(visitor); }
+    catch { console.log("visit threw", total); }
+    return total;
+}
+
+console.log(countVisitValues(1), countVisitValues(5));

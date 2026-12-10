@@ -357,3 +357,22 @@ const unmatchedTokens = {
 };
 visitUnmatchedTokens(false, unmatchedTokens);
 visitUnmatchedTokens(true, unmatchedTokens);
+
+function invokeEscapingCounterVisitor(visitor: { onValue?: (value: number) => void }): void {
+    function wrap(callback?: (value: number) => void): (value: number) => void {
+        return callback ? (value: number): void => { callback(value); } : (): void => {};
+    }
+    const onValue = wrap(visitor.onValue);
+    onValue(3);
+}
+
+function makeEscapingCounter(start: number): () => number {
+    let total = start;
+    invokeEscapingCounterVisitor({
+        onValue: (value: number): void => { total += value; }
+    });
+    return (): number => ++total;
+}
+
+const countLater = makeEscapingCounter(2);
+console.log(countLater(), countLater());

@@ -422,6 +422,7 @@ internal sealed partial class MlirCapturePlan
         var ids = Enumerable.Range(1, c.node_store.count());
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        ILookup<int, int> referencesByFunction = null;
         var values = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var module = ModuleVariableDeclarations(c.statements, c).ToHashSet();
@@ -666,6 +667,7 @@ internal sealed partial class MlirCapturePlan
 
             // The record layout and every wrapper reading it share the same delegate ABI.
             var groups = pending.SelectMany(plan => plan.Groups).ToArray();
+            var callbackState = PlanInlineVisitorState(groups);
             var absent = pendingAbsent.Select(plan => plan.Choice.Parameter).ToHashSet();
             var proved = groups.Where(group => group.Projection is { RequiresDelegate: true })
                 .Select(group => group.Parameter).ToHashSet();
@@ -689,7 +691,7 @@ internal sealed partial class MlirCapturePlan
                     new[] { plan.Closure.Factory.symbol, plan.Closure.Function.symbol, plan.Choice.Parameter }
                         .Concat(plan.Closure.Bindings.Select(id => N(id).symbol))
                         .Concat(plan.DeadOwners.Select(id => N(id).symbol))))
-                .Concat(record.Bindings.Keys).Append(record.Parameter);
+                .Concat(record.Bindings.Keys).Append(record.Parameter).Concat(callbackState.Select(entry => entry.Symbol));
             var expressions = pending.SelectMany(plan => plan.Closure.Calls.Concat(plan.Closure.DeferredArguments)
                     .Concat(plan.Inactive?.Calls ?? []).Concat(plan.Inactive?.Creations ?? []))
                 .Concat(groups.SelectMany(group => group.Calls
@@ -701,6 +703,18 @@ internal sealed partial class MlirCapturePlan
                 .Concat(record.Reads.Keys);
             if (!fieldParameters.IsSubsetOf(proved) || !UniqueClaims(symbols) || !UniqueClaims(expressions))
                 return;
+            foreach (var (symbol, cell, targets) in callbackState)
+            {
+                LocalArrowCells.Add(symbol, cell);
+                Captured.Remove(symbol);
+                var receiver = new MlirPlainClasses.ClosureObject(null, new() { [symbol] = cell }, [cell]);
+                foreach (int target in targets)
+                {
+                    CallbackReceiverBindings.Add(target, symbol);
+                    PlainClasses.ClosureMethods.Add(target, receiver);
+                    PlainClasses.Methods.Add(target);
+                }
+            }
             record.Select(PlainClasses, callbacks, absent);
             Captured.ExceptWith(record.Bindings.Where(binding => binding.Value).Select(binding => binding.Key));
             foreach (var plan in pending)
@@ -716,6 +730,57 @@ internal sealed partial class MlirCapturePlan
                 var seen = new HashSet<int>();
                 return claims.All(id => id == 0 || seen.Add(id));
             }
+        }
+
+        (int Symbol, MlirPlainClasses.Field Cell, int[] Targets)[] PlanInlineVisitorState(
+            MlirPlainClasses.CallbackGroup[] groups)
+        {
+            if (groups.Length == 0) return [];
+            referencesByFunction ??= names.SelectMany(group => group).ToLookup(Owner);
+            var candidates = new List<(int Symbol, int Function, int Target)>();
+            foreach (var group in groups)
+            {
+                if (group.Projection is not { RequiresDelegate: true } projection) continue;
+                foreach (var target in group.Targets)
+                {
+                    if (values[target.symbol].Count() != 1 || PlainClasses.Methods.Contains(target.symbol) ||
+                        PlainClasses.ClosureMethods.ContainsKey(target.symbol) ||
+                        CallbackReceiverBindings.ContainsKey(target.symbol)) continue;
+                    int creation = values[target.symbol].Single();
+                    if (!projection.Values.ContainsKey(creation)) continue;
+                    int function = N(creation).left;
+                    int enclosing = Owner(creation);
+                    var stateSymbols = referencesByFunction[function].Select(read => N(read).symbol).Distinct()
+                        .Where(symbol => declarations[symbol].Any(declaration =>
+                            declaration.Value.Scope != 0 && Owner(declaration.Key) != function)).ToArray();
+                    if (stateSymbols.Length != 1 || declarations[stateSymbols[0]].Count() != 1) continue;
+                    int symbol = stateSymbols[0];
+                    var (declaration, binding) = declarations[symbol].Single();
+                    if (!Captured.Contains(symbol) || enclosing == 0 || Owner(declaration) != enclosing ||
+                        binding.IsParameter || binding.IsVar || binding.Source is not
+                            { kind: NodeKind.Variable, constant: false, left: not 0, right: 0, third: 0, fourth: 0 } ||
+                        LocalArrowCells.ContainsKey(symbol) || BindingAlreadyTyped(symbol) ||
+                        ScalarClosureStorage(binding.Storage, c) is not ("!tsnet.number" or "!tsnet.optional_boolean") ||
+                        !BindingPrecedes(declaration, creation, incoming, c)) continue;
+                    int block = Parents.at(declaration), body = N(enclosing).left;
+                    if (block != body && (Parents.at(block) != body || !IsDeclaratorGroup(block, incoming, c))) continue;
+                    candidates.Add((symbol, function, target.symbol));
+                }
+            }
+            var result = new List<(int, MlirPlainClasses.Field, int[])>();
+            foreach (var group in candidates.GroupBy(candidate => candidate.Symbol))
+            {
+                int symbol = group.Key;
+                var (declaration, binding) = declarations[symbol].Single();
+                int enclosing = Owner(declaration);
+                var readers = group.Select(candidate => candidate.Function).ToHashSet();
+                if (!names[symbol].All(read => incoming[read] == 1 &&
+                    (readers.Contains(Owner(read)) ||
+                        Owner(read) == enclosing && BindingPrecedes(declaration, read, incoming, c)))) continue;
+                var cell = new MlirPlainClasses.Field(binding.Storage.name, 0, ScalarClosureStorage(binding.Storage, c));
+                result.Add((symbol, cell, group.Select(candidate => candidate.Target).Distinct().ToArray()));
+            }
+            return result.ToArray();
         }
 
         Dictionary<(int Argument, int Formal), string> FindRoutedScalars(RecordClosure[] candidates,
