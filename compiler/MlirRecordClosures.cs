@@ -191,7 +191,10 @@ internal sealed partial class MlirCapturePlan
                 if (consumer is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } && incoming[parent] == 1)
                 {
                     var actuals = List(consumer.children).Select(N).ToArray();
-                    if (actuals.Length != parameters.Length || actuals.Any(arg => arg.kind == NodeKind.Spread) ||
+                    bool exactArity = absentClosures == null ||
+                        !is_text(get_token(value.token, c).text, "arrow function", c);
+                    if (actuals.Length < parameters.Length || exactArity && actuals.Length != parameters.Length ||
+                        actuals.Any(arg => arg.kind == NodeKind.Spread) ||
                         !calls.Add(parent)) { closed = false; break; }
                     continue;
                 }
@@ -675,7 +678,7 @@ internal sealed partial class MlirCapturePlan
             if (returnsVoid && !discardedReturns.Contains(owner)) return null;
             if (closure.Bindings.Any(id => BindingAlreadyTyped(N(id).symbol)) ||
                 closure.Calls.Any(call => RecordClosureCalls.ContainsKey(call) || TypedCallbackCalls.ContainsKey(call))) return null;
-            if (otherwise.symbol != 0 && (!SameCallbackParameters(closure.Function, otherwise) ||
+            if (otherwise.symbol != 0 && (!CompatibleCallbackParameters(closure.Function, otherwise, conditional.Creation) ||
                 TypedCallbackTargets.Contains(function) || TypedCallbackTargets.Contains(otherwise.symbol) ||
                 TypedClosures.ContainsKey(function) || TypedClosures.ContainsKey(otherwise.symbol) ||
                 BindingAlreadyTyped(factory) || OwnedArrayReturns.ContainsKey(factory) ||
@@ -771,6 +774,10 @@ internal sealed partial class MlirCapturePlan
                 binding => new MlirPlainClasses.Field(binding.name, 0, ScalarClosureStorage(binding, c)));
             foreach (var capture in parent)
                 if (capture.Alternate) alternateState.Add(capture.Binding.symbol, capture.Field);
+            var ignoredParameters = MlirPlainClasses.CallbackNodes(c, target.children)
+                .Skip(MlirPlainClasses.CallbackNodes(c, conditional.Otherwise.children).Count()).Select(N).ToArray();
+            if (ignoredParameters.Length != 0)
+                IgnoredCallbackParameters.Add(conditional.Otherwise.symbol, ignoredParameters);
             SelectArm(closure.Creation, target, state);
             SelectArm(conditional.Creation, conditional.Otherwise, alternateState);
             SelectWrapperConsumers(closure);
@@ -807,13 +814,16 @@ internal sealed partial class MlirCapturePlan
             foreach (int call in closure.Calls) TypedCallbackCalls.Add(call, target);
         }
 
-        bool SameCallbackParameters(Node first, Node second)
+        bool CompatibleCallbackParameters(Node first, Node second, int secondCreation)
         {
             var expected = MlirPlainClasses.CallbackNodes(c, first.children).Select(N).ToArray();
             var alternative = MlirPlainClasses.CallbackNodes(c, second.children).Select(N).ToArray();
-            return alternative.Length <= 16 && expected.Concat(alternative).All(parameter =>
+            return expected.Length <= 16 && alternative.Length <= expected.Length &&
+                (expected.Length == alternative.Length ||
+                    is_text(get_token(N(secondCreation).token, c).text, "arrow function", c)) &&
+                expected.Concat(alternative).All(parameter =>
                 !parameter.constant && OrdinaryForwardingParameter(parameter) && ScalarClosureStorage(parameter, c) != null) &&
-                expected.Select(parameter => ScalarClosureStorage(parameter, c))
+                expected.Take(alternative.Length).Select(parameter => ScalarClosureStorage(parameter, c))
                     .SequenceEqual(alternative.Select(parameter => ScalarClosureStorage(parameter, c)));
         }
 

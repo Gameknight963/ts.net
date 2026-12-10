@@ -414,3 +414,30 @@ function readStringsWithDefault(text: string): number {
     return text.length;
 }
 console.log(readStringsWithDefault("input"));
+
+function callShortWrapperFallback(prefix: string): number {
+    type Callback = (offset: number, text: string) => void;
+    function wrap(callback?: Callback): Callback {
+        return callback
+            ? (offset: number, text: string): void => { callback(offset, text); }
+            : (offset: number): void => { console.log(prefix, offset); };
+    }
+    const present = wrap((offset: number, text: string): void => { console.log(text, offset); });
+    const omitted = wrap();
+    present(1, "present");
+    omitted(2, (console.log("argument evaluated"), "ignored"));
+    return prefix.length;
+}
+console.log(callShortWrapperFallback("fallback"));
+
+function callOmittedShortWrapper(value: number): number {
+    function wrap(callback?: (offset: number) => void): (offset: number) => void {
+        return callback
+            ? (offset: number): void => { callback(offset); }
+            : () => true;
+    }
+    const omitted = wrap();
+    omitted((console.log("omitted argument", value), value));
+    return value;
+}
+console.log(callOmittedShortWrapper(3));

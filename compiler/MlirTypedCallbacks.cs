@@ -18,6 +18,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> IgnoredCallbackArrows = [];
     internal readonly HashSet<int> ComparedCallbackCalls = [];
     internal readonly HashSet<int> CallbackBooleanLocals = [];
+    internal readonly Dictionary<int, Node[]> IgnoredCallbackParameters = [];
 }
 
 internal sealed partial class MlirPlainClasses

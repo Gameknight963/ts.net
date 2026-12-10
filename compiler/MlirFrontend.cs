@@ -2091,7 +2091,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     .Append(string.Join(", ", ExecutorCaptureParameters().Concat(owner.captures.Enabled ? ["%parent_environment: !tsnet.value"] : [])
                         .Concat(ClosureParameters())
                         .Concat(LocalArrowParameters(f))
-                        .Concat(owner.Parameters(f).Select(p => $"%a{p.symbol}: {owner.ParameterType(p)}"))))
+                        .Concat(owner.Parameters(f).Select(p => $"%a{p.symbol}: {owner.ParameterType(p)}"))
+                        .Concat(owner.IgnoredCallbackParameters(f).Select((p, index) => $"%ignored{index}: {owner.ParameterType(p)}"))))
                     .Append(')');
                 if (!IsVoidTypedBody) owner.module.Append(" -> ").Append(owner.AbiType(f));
                 owner.module.AppendLine(" {");

@@ -2,8 +2,11 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirFrontend
 {
+    IEnumerable<Node> IgnoredCallbackParameters(Node function) =>
+        captures.IgnoredCallbackParameters.GetValueOrDefault(function.symbol) ?? [];
+
     string CallbackType(Node function) =>
-        $"!tsnet.clr_delegate<({string.Join(", ", Parameters(function).Select(ParameterType))}) -> " +
+        $"!tsnet.clr_delegate<({string.Join(", ", Parameters(function).Concat(IgnoredCallbackParameters(function)).Select(ParameterType))}) -> " +
         $"{(captures.VoidCallbackTargets.Contains(function.symbol) ? "()" : AbiType(function))}>";
 
     string StaticBindingType(int symbol)

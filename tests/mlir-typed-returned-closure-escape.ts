@@ -189,3 +189,16 @@ function observeDynamicArrayDefault(value: number): number {
     return choose(null as any) + choose();
 }
 console.log(observeDynamicArrayDefault(11));
+
+function observeShortWrapperArity(value: number): number {
+    function wrap(callback?: (offset: number) => void): (offset: number) => void {
+        return callback
+            ? (offset: number): void => { callback(offset); }
+            : (): void => { console.log("short fallback"); };
+    }
+    const report = wrap();
+    console.log(report.length);
+    report(value);
+    return value;
+}
+console.log(observeShortWrapperArity(12));
