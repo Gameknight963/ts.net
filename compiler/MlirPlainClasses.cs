@@ -316,6 +316,7 @@ internal sealed partial class MlirPlainClasses
             var payloadInputs = new Dictionary<int, Field[]>();
             var payloadUses = new Queue<(int Syntax, Field[] Layout)>();
             var retainedOptions = new Dictionary<int, RetainedOptions>();
+            var emptyRecordAssertions = new HashSet<int>();
             var deferredPayloadUses = new List<(int Syntax, Field[] Layout)>();
             var initialBrands = new HashSet<int>();
             var uninitializedFields = new HashSet<int>();
@@ -600,6 +601,85 @@ internal sealed partial class MlirPlainClasses
             if (!brands.SetEquals(privateMethods.Keys)) return;
             if (staticGetters.Count != 0 && names[inner.symbol].Any(read => read != staticInit.left && read != returned.left))
                 return;
+            if (constructorRecordFields.Count > 1 && !ShareRecordResetLayouts()) return;
+
+            bool ShareRecordResetLayouts()
+            {
+                // An assignment chain stores one record in each field. Give the
+                // participating fields a common layout before validating their inputs.
+                var groups = new List<HashSet<int>>();
+                foreach (int receiver in methodReceivers.Values)
+                {
+                    if (receiver == 0) continue;
+                    foreach (int reference in names[receiver])
+                    {
+                        int resolve = Parent(reference);
+                        int property = resolve == 0 ? 0 : Parent(resolve);
+                        int assignment = property == 0 ? 0 : Parent(property);
+                        if (assignment == 0 || !ResetStore(assignment, receiver)) continue;
+                        var members = new HashSet<int>();
+                        int value = assignment;
+                        while (ResetStore(value, receiver))
+                        {
+                            members.Add(N(N(value).left).name);
+                            value = N(value).right;
+                        }
+                        if (members.Count < 2) continue;
+                        bool asserted = IsEmptyRecordAssertion(value);
+                        if (!asserted && !EmptyPayloadLiteral(value)) continue;
+                        if (asserted) emptyRecordAssertions.Add(value);
+                        foreach (var group in groups.Where(members.Overlaps).ToArray())
+                        {
+                            members.UnionWith(group);
+                            groups.Remove(group);
+                        }
+                        groups.Add(members);
+                    }
+                }
+                foreach (var group in groups)
+                {
+                    var merged = new Dictionary<int, Field>();
+                    foreach (int member in group.Order())
+                    {
+                        foreach (var field in fields[member].Nested)
+                        {
+                            if (field.Nested != null ||
+                                !(PayloadArray(field) || field.Storage is "!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.optional_string"))
+                                return false;
+                            if (merged.TryGetValue(field.Name, out var previous) && !SameField(field, previous)) return false;
+                            merged[field.Name] = field with { Initializer = 0, Optional = true };
+                        }
+                    }
+                    var layout = merged.Values.ToArray();
+                    foreach (int member in group)
+                    {
+                        fields[member] = fields[member] with { Nested = layout };
+                        int initial = N(constructorRecordFields[member]).right;
+                        if (retainedOptions.TryGetValue(initial, out var option))
+                            retainedOptions[initial] = option with { Layout = layout };
+                    }
+                }
+                return true;
+            }
+
+            bool ResetStore(int syntax, int receiver)
+            {
+                var store = N(syntax);
+                if (incoming[syntax] != 1 || !MlirCapturePlan.PlainAssignment(store, c)) return false;
+                var target = N(store.left);
+                return target is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                    constructorRecordFields.ContainsKey(target.name) && incoming[store.left] == 1 &&
+                    N(target.left) is { kind: NodeKind.ResolveThis, constant: false } resolved &&
+                    incoming[target.left] == 1 && IsName(resolved.left, receiver);
+            }
+
+            bool IsEmptyRecordAssertion(int syntax)
+            {
+                var assertion = N(syntax);
+                return assertion is { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0, type: not 0 } &&
+                    HasOp(assertion, "as") && get_type(assertion.type, c).kind is TypeKind.Shape or TypeKind.Any &&
+                    incoming[syntax] == 1 && EmptyPayloadLiteral(assertion.left);
+            }
 
             var instanceSymbols = new HashSet<int>();
             var localInstances = new HashSet<int>();
@@ -842,6 +922,8 @@ internal sealed partial class MlirPlainClasses
                 payloadInputs.Add(syntax, expected);
                 if (retainedOptions.TryGetValue(syntax, out var option))
                     return SameFieldLayout(option.Layout, expected) && AcceptPayloadInput(option.Empty, expected, budget - 1);
+                if (emptyRecordAssertions.Contains(syntax))
+                    return AcceptPayloadInput(N(syntax).left, expected, budget - 1);
                 var value = N(syntax);
                 if (value.kind == NodeKind.Object)
                 {
@@ -1313,6 +1395,7 @@ internal sealed partial class MlirPlainClasses
             }
             NullableListReads.UnionWith(nullableIndices);
             RecordAssertions.UnionWith(assertions);
+            RecordAssertions.UnionWith(emptyRecordAssertions);
             foreach (var (write, field) in writes)
             {
                 Writes.Add(write, field);

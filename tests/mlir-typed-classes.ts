@@ -527,3 +527,30 @@ new RetainedFrame((bytes: Uint8Array): void => { retainedFrameOrder = bytes.leng
 new RetainedFrame({ size: ++retainedFrameOrder + 1 },
     (bytes: Uint8Array): void => { retainedFrameOrder = retainedFrameOrder * 10 + bytes.length; }).publish();
 console.log(retainedFrameOrder);
+
+interface ReaderState { count: number; empty?: boolean; }
+interface ReaderOptions { count?: number; limit?: number; }
+
+class ResettableReader {
+    private state: ReaderState;
+    private options: ReaderOptions;
+    constructor(options?: ReaderOptions) {
+        this.options = options || {};
+        this.state = { count: 8 };
+    }
+    reset(): void { this.state = this.options = {} as ReaderState & ReaderOptions; }
+    count(): number { return this.state.count ?? -1; }
+    limit(): number { return this.options.limit ?? 10; }
+    setCount(count: number): void { this.options.count = count; }
+}
+
+const readerOptions: ReaderOptions = { limit: 12 };
+const resettableReader = new ResettableReader(readerOptions);
+const anotherReader = new ResettableReader();
+console.log(resettableReader.count(), resettableReader.limit(), anotherReader.count());
+resettableReader.reset();
+console.log(resettableReader.count(), resettableReader.limit(), readerOptions.limit);
+resettableReader.setCount(6);
+console.log(resettableReader.count(), anotherReader.count());
+resettableReader.reset();
+console.log(resettableReader.count(), anotherReader.count());

@@ -278,3 +278,25 @@ let accessorValue: number = 3;
 const accessorOptions = { get size(): number { return ++accessorValue; } };
 const retainedAccessor = new RetainedAccessorOptions(accessorOptions);
 console.log(accessorValue, retainedAccessor.size(), retainedAccessor.size());
+
+interface NumericReset { value?: number; }
+interface BooleanReset { value?: boolean; }
+
+class ConflictingReset {
+    private numeric: NumericReset;
+    private flag: BooleanReset;
+    constructor() {
+        this.numeric = { value: 8 };
+        this.flag = { value: true };
+    }
+    clear(): void { this.numeric = this.flag = {} as NumericReset & BooleanReset; }
+    write(value: number): void { this.numeric.value = value; }
+    hasValue(): boolean { return "value" in this.flag; }
+}
+
+const conflictingReset = new ConflictingReset();
+console.log(conflictingReset.hasValue());
+conflictingReset.clear();
+console.log(conflictingReset.hasValue());
+conflictingReset.write(4);
+console.log(conflictingReset.hasValue());
