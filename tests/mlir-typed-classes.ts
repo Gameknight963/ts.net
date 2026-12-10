@@ -397,6 +397,20 @@ class OptionalStateDecoder {
     position(): number { return this.state.position ?? -1; }
     length(): number { return this.state.bytes; }
     finalStatus(): number { return this.state.finished === undefined ? 0 : this.state.finished ? 1 : 2; }
+
+    advancePosition(): number { return this.state.position!++; }
+    maskPosition(): number { return this.state.position! &= 7; }
+
+    private replaceState(): number {
+        this.state = { bytes: 50 };
+        return 4;
+    }
+
+    updateOriginal(): number {
+        const original = this.state;
+        this.state.bytes += this.replaceState();
+        return original.bytes * 100 + this.state.bytes;
+    }
 }
 
 const optionalStateDecoder = new OptionalStateDecoder();
@@ -405,3 +419,15 @@ optionalStateDecoder.advance();
 console.log(optionalStateDecoder.position(), optionalStateDecoder.finalStatus());
 optionalStateDecoder.clear();
 console.log(optionalStateDecoder.position(), optionalStateDecoder.length(), optionalStateDecoder.finalStatus());
+console.log(optionalStateDecoder.advancePosition(), optionalStateDecoder.maskPosition(), optionalStateDecoder.position(),
+    optionalStateDecoder.updateOriginal());
+
+class CompoundCounter { value = 1; }
+const compoundCounters = [new CompoundCounter()];
+let compoundEffects: number = 0;
+function increaseCounter(): number { compoundEffects++; return 2; }
+function addToCounter(index: number): number { return compoundCounters[index].value += increaseCounter(); }
+
+console.log(addToCounter(0), compoundEffects);
+try { addToCounter(3); }
+catch { console.log("missing counter", compoundEffects); }

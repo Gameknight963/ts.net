@@ -320,6 +320,21 @@ internal sealed partial class MlirFrontend
         {
             int target = N(node.left).left;
             var receiver = Expression(target);
+            string op = owner.Op(node);
+            if (node.kind == NodeKind.Update || op != "=")
+            {
+                RequireClassReadReceiver(target, receiver, field.Name);
+                var previous = NumericValue(ReadClrField(receiver, field), node);
+                bool update = node.kind == NodeKind.Update;
+                string operation = update ? (op == "++" ? "+" : "-") : op[..^1];
+                var operand = update ? Constant(1) : ArithmeticOperand(node.right, operation);
+                if (operand.Type != "f64" || operand.Addition != null)
+                    throw RejectTyped(node, "The field assignment needs a numeric operand");
+                var next = Arithmetic(operation, previous, operand, node);
+                WriteClrField(receiver, field, next, node);
+                return update && !node.constant ? previous : next;
+            }
+
             Value value;
             if (field.Storage is "!tsnet.number" or "!tsnet.optional_boolean" && MlirCapturePlan.IsExplicitUndefined(node.right, C))
                 value = (field.Storage == "!tsnet.number" ? Constant(0) : Boolean(false)) with { Defined = Boolean(false).Name };

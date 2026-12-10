@@ -28,6 +28,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> Methods = [];
     internal readonly HashSet<int> Constructors = [];
     internal readonly HashSet<int> VoidMethods = [];
+    static readonly string[] NumericFieldAssignments = ["+=", "-=", "*=", "/=", "%=", "**=", "&=", "|=", "^=", "<<=", ">>=", ">>>="];
 
     internal static bool CanOmitMethodParameter(Node parameter, Compiler c) =>
         parameter is { kind: NodeKind.Variable, constant: true, type: not 0 } &&
@@ -799,11 +800,25 @@ internal sealed partial class MlirPlainClasses
                         optionalCallbackInvocations.Add(writeId, (field.Name, CallbackReceiver(receiver)));
                     return valid;
                 }
-                if (write.kind == NodeKind.Assign && write.left == propertyId)
+                if (write.kind is NodeKind.Assign or NodeKind.Update && write.left == propertyId)
                 {
                     if (incoming[writeId] > 1 || property.third != 0 || property.children != 0 ||
-                        write.right == 0 || write.third != 0 || write.fourth != 0 || write.children != 0 ||
-                        !HasOp(write, "=")) return false;
+                        write.third != 0 || write.fourth != 0 || write.children != 0) return false;
+                    if (write.kind == NodeKind.Update || !HasOp(write, "="))
+                    {
+                        if (field.Nested != null || field.ArraySlot != 0 || field.Storage is not ("f64" or "!tsnet.number"))
+                            return false;
+                        if (write.kind == NodeKind.Update)
+                        {
+                            if (write.right != 0 || !HasOp(write, "++") && !HasOp(write, "--")) return false;
+                        }
+                        else if (write.right == 0 || N(write.right).type == 0 ||
+                            get_type(N(write.right).type, c).kind != TypeKind.Number ||
+                            !NumericFieldAssignments.Any(op => HasOp(write, op))) return false;
+                        if (N(receiver).kind == NodeKind.Index) nullableIndices.Add(receiver);
+                        return writes.TryAdd(writeId, field);
+                    }
+                    if (write.right == 0) return false;
                     var value = N(write.right);
                     if (value.type == 0) return false;
                     var kind = get_type(value.type, c).kind;
