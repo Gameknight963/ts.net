@@ -102,6 +102,7 @@ internal sealed partial class MlirFrontend
         {
             for (int id = first; id != 0; id = N(id).next)
             {
+                if (owner.captures.IgnoredCallbackArrows.Contains(id)) continue;
                 var node = N(id);
                 if (node.kind == NodeKind.Spread)
                     throw RejectTyped(node, "Spread arguments require the compatibility path");

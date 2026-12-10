@@ -9,7 +9,7 @@ internal sealed partial class MlirCapturePlan
 
     sealed record RecordClosure(Node Factory, Node Function, int Creation,
         int[] State, int[] Bindings, int[] Calls, int[] StoredValues,
-        Dictionary<int, LocalArrow> DirectFunctions);
+        Dictionary<int, LocalArrow> DirectFunctions, int[] DeferredArguments);
 
     sealed record LocalRecordFactory(int Declaration, int Owner, int[] EntryCalls,
         Dictionary<int, MlirPlainClasses.RootCallSites> Siblings);
@@ -88,7 +88,9 @@ internal sealed partial class MlirCapturePlan
             if (!ClosureArm(creation, out var function)) continue;
             var value = N(creation);
             // A lifted factory's own capture list excludes references from its returned arrows.
-            OuterCapture[] fromParent = lifted && absentClosures == null ? PlanOuterCaptures(factoryId, sites, value.left, otherwiseId) : [];
+            var deferredArguments = new HashSet<int>();
+            OuterCapture[] fromParent = lifted && absentClosures == null
+                ? PlanOuterCaptures(factoryId, sites, value.left, otherwiseId, deferredArguments) : [];
             if (fromParent == null) continue;
             if (absentClosures != null && names.SelectMany(group => group).Any(read =>
                 Inside(read, value.left) && declarations[N(read).symbol].Any(entry =>
@@ -207,7 +209,8 @@ internal sealed partial class MlirCapturePlan
             if (closed && (calls.Count != 0 || storedValues.Count != 0))
             {
                 closures.Add(function.symbol, new(factory, function, creation,
-                    state, bindings.ToArray(), calls.ToArray(), storedValues.ToArray(), directFunctions));
+                    state, bindings.ToArray(), calls.ToArray(), storedValues.ToArray(), directFunctions,
+                    deferredArguments.ToArray()));
                 if (conditional.Otherwise.symbol != 0) conditionalClosures.Add(function.symbol, conditional);
                 if (absentClosures != null) absentClosures.Add(function.symbol, absent);
                 if (fromParent.Length != 0) wrapperCaptures.Add(function.symbol, fromParent);
@@ -247,7 +250,8 @@ internal sealed partial class MlirCapturePlan
         }
         return closures;
 
-        OuterCapture[] PlanOuterCaptures(int factory, int[] sites, int primary, int alternate)
+        OuterCapture[] PlanOuterCaptures(int factory, int[] sites, int primary, int alternate,
+            HashSet<int> deferredArguments)
         {
             int enclosing = Owner(Parent(factory));
             var used = new Dictionary<int, (int Declaration, bool Primary, bool Alternate)>();
@@ -294,6 +298,7 @@ internal sealed partial class MlirCapturePlan
                     foreach (var (id, binding) in declarations[group.Key])
                     {
                         if (binding.Scope == 0 || Owner(id) == factory || Inside(id, arm)) continue;
+                        if (Owner(read) != arm && TryDeferArrow(read, arm)) continue;
                         if (Owner(id) != enclosing || Owner(read) != arm || declarations[group.Key].Count() != 1)
                             return false;
                         var existing = used.GetValueOrDefault(group.Key);
@@ -301,6 +306,23 @@ internal sealed partial class MlirCapturePlan
                     }
                 }
                 return true;
+            }
+
+            bool TryDeferArrow(int read, int arm)
+            {
+                for (int id = read; id != arm && id != 0; id = Parent(id))
+                {
+                    if (incoming[id] != 1) return false;
+                    int parent = Parent(id);
+                    if (N(parent) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } call ||
+                        N(call.left) is not { kind: NodeKind.Name } callback ||
+                        !List(N(factory).children).Any(parameter => N(parameter).symbol == callback.symbol) ||
+                        !List(call.children).Contains(id) || !ClosureArm(id, out _) ||
+                        !is_text(get_token(N(id).token, c).text, "arrow function", c)) continue;
+                    deferredArguments.Add(id);
+                    return true;
+                }
+                return false;
             }
         }
 
@@ -468,12 +490,12 @@ internal sealed partial class MlirCapturePlan
                     MlirPlainClasses.CallbackNodes(c, target.children).All(id => ScalarClosureStorage(N(id), c) != null)))
                 .ToDictionary(group => group.Parameter);
             var pending = new List<(RecordClosure Closure, Dictionary<int, MlirPlainClasses.Field> State,
-                List<MlirPlainClasses.CallbackGroup> Groups, ConditionalClosure Conditional, bool ReturnsVoid)>();
+                List<MlirPlainClasses.CallbackGroup> Groups, ConditionalClosure Conditional, bool ReturnsVoid, int[] DeadOwners)>();
             foreach (var closure in candidates)
             {
                 if (PlanClosure(closure, callbacks) is not {} plan) continue;
-                if (record == null) Publish(closure, plan.State, plan.Groups, plan.Conditional, plan.ReturnsVoid);
-                else pending.Add((closure, plan.State, plan.Groups, plan.Conditional, plan.ReturnsVoid));
+                if (record == null) Publish(closure, plan.State, plan.Groups, plan.Conditional, plan.ReturnsVoid, plan.DeadOwners);
+                else pending.Add((closure, plan.State, plan.Groups, plan.Conditional, plan.ReturnsVoid, plan.DeadOwners));
             }
             var pendingAbsent = new List<(RecordClosure Closure, AbsentClosure Choice, int[] ExplicitUndefined,
                 int[] DeadOwners, bool ReturnsVoid)>();
@@ -496,7 +518,8 @@ internal sealed partial class MlirCapturePlan
             proved.UnionWith(absent);
             var symbols = pending.SelectMany(plan =>
                     new[] { plan.Closure.Factory.symbol, plan.Closure.Function.symbol, plan.Conditional.Otherwise.symbol }
-                        .Concat(plan.Closure.Bindings.Select(id => N(id).symbol)))
+                        .Concat(plan.Closure.Bindings.Select(id => N(id).symbol))
+                        .Concat(plan.DeadOwners.Select(id => N(id).symbol)))
                 .Concat(groups.SelectMany(group => new[] { group.Parameter, group.Projection?.Alias ?? 0 }
                     .Concat(group.Targets.Select(target => target.symbol))
                     .Concat(group.Bindings.Keys)
@@ -506,7 +529,7 @@ internal sealed partial class MlirCapturePlan
                         .Concat(plan.Closure.Bindings.Select(id => N(id).symbol))
                         .Concat(plan.DeadOwners.Select(id => N(id).symbol))))
                 .Append(record.Parameter);
-            var expressions = pending.SelectMany(plan => plan.Closure.Calls)
+            var expressions = pending.SelectMany(plan => plan.Closure.Calls.Concat(plan.Closure.DeferredArguments))
                 .Concat(groups.SelectMany(group => group.Calls
                     .Concat(group.Projection?.Values.Keys ?? Enumerable.Empty<int>())
                     .Concat(group.NamedArguments?.Keys ?? Enumerable.Empty<int>())))
@@ -516,7 +539,7 @@ internal sealed partial class MlirCapturePlan
                 return;
             record.Select(PlainClasses, callbacks, absent);
             foreach (var plan in pending)
-                Publish(plan.Closure, plan.State, plan.Groups, plan.Conditional, plan.ReturnsVoid);
+                Publish(plan.Closure, plan.State, plan.Groups, plan.Conditional, plan.ReturnsVoid, plan.DeadOwners);
             foreach (var plan in pendingAbsent)
                 PublishAbsent(plan.Closure, plan.Choice, plan.ExplicitUndefined, plan.DeadOwners, plan.ReturnsVoid);
 
@@ -556,13 +579,7 @@ internal sealed partial class MlirCapturePlan
             bool returnsVoid = ScalarClosureStorage(closure.Function, c) == null;
             if (returnsVoid && closure.Calls.Any(call =>
                 !MlirPlainClasses.IsDiscardedExpression(call, c, this, incoming))) return null;
-            var dead = ids.Where(id => N(id).kind == NodeKind.Function && Inside(id, choice.DeadArm)).ToArray();
-            if (dead.Length == 0 || dead.Select(N).Any(function => PlainClasses.Methods.Contains(function.symbol) ||
-                TypedCallbackTargets.Contains(function.symbol) || LocalArrowFunctions.ContainsKey(function.symbol) ||
-                TypedClosures.ContainsKey(function.symbol) || ReturnedClosureFactories.ContainsKey(function.symbol) ||
-                values[function.symbol].Any(id => !Inside(id, choice.DeadArm)) ||
-                names[function.symbol].Any(id => !Inside(id, choice.DeadArm))))
-                return null;
+            if (DeadFunctions(choice.DeadArm) is not {} dead) return null;
             return (explicitUndefined.ToArray(), dead, returnsVoid);
 
             bool IncludeUndefined(int id)
@@ -572,11 +589,28 @@ internal sealed partial class MlirCapturePlan
                 return true;
             }
 
-            bool Inside(int id, int root)
+        }
+
+        int[] DeadFunctions(int root)
+        {
+            var dead = ids.Where(id => N(id).kind == NodeKind.Function && Inside(id)).ToArray();
+            return dead.Length != 0 && dead.Select(N).All(function =>
+                !PlainClasses.Methods.Contains(function.symbol) && !TypedCallbackTargets.Contains(function.symbol) &&
+                !LocalArrowFunctions.ContainsKey(function.symbol) && !TypedClosures.ContainsKey(function.symbol) &&
+                !ReturnedClosureFactories.ContainsKey(function.symbol) && !PlainClasses.ErasedFunctions.Contains(function.symbol) &&
+                values[function.symbol].All(Inside) && names[function.symbol].All(Inside)) ? dead : null;
+
+            bool Inside(int id)
             {
-                while (id != 0 && id != root) id = Parents.at(id);
+                while (id != 0 && id != root && incoming[id] == 1) id = Parents.at(id);
                 return id == root;
             }
+        }
+
+        void EraseFunctions(int[] dead)
+        {
+            erasedOwners.UnionWith(dead);
+            PlainClasses.ErasedFunctions.UnionWith(dead.Select(id => N(id).symbol));
         }
 
         void PublishAbsent(RecordClosure closure, AbsentClosure choice, int[] explicitUndefined, int[] deadOwners, bool returnsVoid)
@@ -585,8 +619,7 @@ internal sealed partial class MlirCapturePlan
             ProjectedCallbackBindings.Add(choice.Parameter);
             foreach (int id in explicitUndefined) ProjectedCallbackOptionValues.Add(id, (default, default));
             AbsentCallbackChoices.Add(choice.Choice);
-            erasedOwners.UnionWith(deadOwners);
-            PlainClasses.ErasedFunctions.UnionWith(deadOwners.Select(id => N(id).symbol));
+            EraseFunctions(deadOwners);
             var target = closure.Function;
             TypedCallbackTargets.Add(target.symbol);
             if (returnsVoid) VoidCallbackTargets.Add(target.symbol);
@@ -602,7 +635,7 @@ internal sealed partial class MlirCapturePlan
         }
 
         (Dictionary<int, MlirPlainClasses.Field> State, List<MlirPlainClasses.CallbackGroup> Groups,
-            ConditionalClosure Conditional, bool ReturnsVoid)? PlanClosure(RecordClosure closure,
+            ConditionalClosure Conditional, bool ReturnsVoid, int[] DeadOwners)? PlanClosure(RecordClosure closure,
             Dictionary<int, MlirPlainClasses.CallbackGroup> callbacks)
         {
             int function = closure.Function.symbol;
@@ -655,13 +688,25 @@ internal sealed partial class MlirCapturePlan
             if (state.Values.Select(field => field.Name).Distinct().Count() != state.Count ||
                 alternateNames.Distinct().Count() != (conditional.State?.Length ?? 0) + parent.Count(capture => capture.Alternate))
                 return null;
-            return (state, groups, conditional, returnsVoid);
+            var dead = new HashSet<int>();
+            foreach (int argument in closure.DeferredArguments)
+            {
+                int call = Parents.at(argument);
+                var group = groups.SingleOrDefault(group => group.Calls.Contains(call));
+                if (group == null || !MlirPlainClasses.CallbackNodes(c, N(call).children)
+                    .Skip(MlirPlainClasses.CallbackNodes(c, group.Targets[0].children).Count()).Contains(argument) ||
+                    DeadFunctions(argument) is not {} functions) return null;
+                dead.UnionWith(functions);
+            }
+            return (state, groups, conditional, returnsVoid, dead.ToArray());
         }
 
         void Publish(RecordClosure closure, Dictionary<int, MlirPlainClasses.Field> state,
-            List<MlirPlainClasses.CallbackGroup> groups, ConditionalClosure conditional, bool returnsVoid)
+            List<MlirPlainClasses.CallbackGroup> groups, ConditionalClosure conditional, bool returnsVoid, int[] deadOwners)
         {
             foreach (var group in groups) group.Select(this);
+            IgnoredCallbackArrows.UnionWith(closure.DeferredArguments);
+            EraseFunctions(deadOwners);
             var parent = ParentCaptures(closure);
             if (parent.Length != 0)
             {

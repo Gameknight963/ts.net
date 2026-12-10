@@ -274,3 +274,16 @@ function omittedWrapper(offset: number): number {
     return offset;
 }
 console.log(omittedWrapper(40));
+function observeIgnoredSupplier(text: string): number {
+    type Notice = (offset: number, path: () => number, length: number) => void;
+    function wrap(callback?: Notice): (offset: number) => void {
+        return callback
+            ? (offset: number): void => { callback(offset, () => path + 1, (console.log("length", offset + 1), offset + 1)); }
+            : (_offset: number): void => {};
+    }
+    const report = wrap((offset: number): void => { console.log("offset", offset); });
+    report(text.length);
+    const path: number = text.length;
+    return path;
+}
+console.log(observeIgnoredSupplier("sample"));

@@ -98,3 +98,34 @@ const hooks: Hooks = { onItem: (value: number): void => { console.log("before", 
 const alias = hooks;
 alias.onItem = (value: number): void => { console.log("after", value); };
 console.log(invokeHooks(1, hooks), invokeHooks(2, {}));
+function observeConsumedSupplier(text: string): number {
+    type Notice = (offset: number, path: () => string[]) => void;
+    const path: string[] = [text];
+    function wrap(callback?: Notice): (offset: number) => void {
+        return callback
+            ? (offset: number): void => { callback(offset, () => path.slice()); }
+            : (_offset: number): void => {};
+    }
+    const report = wrap((offset: number, supplied: () => string[]): void => {
+        console.log(offset, supplied()[0]);
+    });
+    report(text.length);
+    return text.length;
+}
+console.log(observeConsumedSupplier("kept"));
+
+function observeArguments(text: string): number {
+    type Notice = (offset: number, path: () => number) => void;
+    const length: number = text.length;
+    function wrap(callback?: Notice): (offset: number) => void {
+        return callback
+            ? (offset: number): void => { callback(offset, () => length + 1); }
+            : (_offset: number): void => {};
+    }
+    const report = wrap(function (offset: number): void {
+        console.log(offset, arguments.length, arguments[1]());
+    });
+    report(length);
+    return length;
+}
+console.log(observeArguments("kept"));
