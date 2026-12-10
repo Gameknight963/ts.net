@@ -2,7 +2,8 @@ export {};
 
 interface Item { value: number }
 function choose(item: Item, flag: boolean): Item | null {
-    return flag ? item : null;
+    if (!flag) return null;
+    return item;
 }
 function work(flag: boolean): void {
     const item = { value: 7 };

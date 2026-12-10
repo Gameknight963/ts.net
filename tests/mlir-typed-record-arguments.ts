@@ -717,7 +717,8 @@ function observeReturnedChild(weight: number): number {
 
 console.log(observeReturnedChild(7), observeReturnedChild(-2));
 
-function childAt(root: TreeEntry, index: number): TreeEntry {
+function childAt(root: TreeEntry, index: number): TreeEntry | undefined {
+    if (index < 0) return undefined;
     return root.children![index];
 }
 
@@ -732,14 +733,18 @@ function checkChildResult(index: number): number {
     const result = forwardChildAt(root, index);
     console.log(result === expected, result === undefined);
     if (childAt(root, index)) console.log("present");
-    try { childAt(root, index).weight = markTreeOperand("set child", 5); }
-    catch { console.log("missing child write"); }
-    try { console.log(childAt(root, index).weight); }
-    catch { console.log("missing child read"); }
+    try {
+        // @ts-expect-error Exercise a write through an undefined return.
+        childAt(root, index).weight = markTreeOperand("set child", 5);
+    } catch { console.log("missing child write"); }
+    try {
+        // @ts-expect-error Exercise a read through an undefined return.
+        console.log(childAt(root, index).weight);
+    } catch { console.log("missing child read"); }
     return expected.weight;
 }
 
-console.log(checkChildResult(0), checkChildResult(1), checkChildResult(0.5));
+console.log(checkChildResult(0), checkChildResult(1), checkChildResult(0.5), checkChildResult(-1));
 
 function detachTreeChild(index: number): number {
     const root: TreeEntry = { weight: 1, children: [] };

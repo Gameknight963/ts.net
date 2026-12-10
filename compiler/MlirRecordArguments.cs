@@ -464,10 +464,11 @@ internal sealed partial class MlirPlainClasses
             else if (IsMissing(node))
             {
                 binding.HasMissingInput = true;
-                // Required erased parameters can use null in the CLR slot
-                // for undefined. Other missing sources keep their existing rules.
-                bool tracked = directRecordParameters.Contains(binding) &&
-                    !Shape(binding.Lexical.Storage) && MlirCapturePlan.IsExplicitUndefined(id, c);
+                // A closed result or erased parameter can carry undefined as a
+                // null CLR reference, with receiver checks on subsequent uses.
+                bool tracked = (directRecordResults.Contains(binding) ||
+                    directRecordParameters.Contains(binding) && !Shape(binding.Lexical.Storage)) &&
+                    MlirCapturePlan.IsExplicitUndefined(id, c);
                 binding.MayReceiveMissingRecord |= tracked;
                 binding.HasUntrackedMissingInput |= !tracked;
                 binding.Missing.Add(id);
@@ -1023,6 +1024,8 @@ internal sealed partial class MlirPlainClasses
             }
             while (added);
         }
+        bool HasMissingInputOtherThanTrackedReturn(RecordBinding binding) => binding.HasMissingInput &&
+            (!directRecordResults.Contains(binding) || binding.HasUntrackedMissingInput);
         foreach (var root in bindings.Values.Concat(results.Values).Concat(listOrigins).Concat(recursiveElements.Values))
         {
             if (!visited.Add(root)) continue;
@@ -1051,7 +1054,8 @@ internal sealed partial class MlirPlainClasses
                         !ReadAfterDeclaration(declarations[binding.Lexical.Storage.symbol].Single().Key, read))))) continue;
             }
             if (component.Any(binding => binding.AllReturnsPresent) &&
-                component.Any(binding => binding.HasMissingInput || binding.Optional?.MayBeMissing == true)) continue;
+                component.Any(binding => HasMissingInputOtherThanTrackedReturn(binding) || binding.Optional?.MayBeMissing == true))
+                continue;
             // Every source of undefined must reach the receiver checks through ValueInputs.
             if (component.Any(binding => binding.HasUntrackedMissingInput) &&
                 component.Any(binding => binding.Optional == null &&
@@ -1096,7 +1100,8 @@ internal sealed partial class MlirPlainClasses
                 selfFields.Concat(selfListFields).Any(name => InheritedObjectProperty(name, c) || optionalFields.ContainsKey(name)) ||
                 component.Any(binding => (binding.List == null && !binding.RecursiveListElements &&
                     binding.Lexical is not { IsParameter: false } &&
-                    !directRecordParameters.Contains(binding) && !directRecordResults.Contains(binding)) || binding.HasMissingInput ||
+                    !directRecordParameters.Contains(binding) && !directRecordResults.Contains(binding)) ||
+                    HasMissingInputOtherThanTrackedReturn(binding) ||
                     binding.List is { } list && list.Indices.Any(UnauditedListIndex) ||
                     binding.Patterns.Count != 0))) continue;
             foreach (int name in selfFields) optionalFields.Add(name, new(name, 0, SelfRecordField));
@@ -1210,7 +1215,7 @@ internal sealed partial class MlirPlainClasses
                 continue;
             if (assignments.Length != 0 &&
                 (component.Any(binding => binding.List != null && binding.Assignments.Count != 0 ||
-                     (recursive ? binding.HasMissingInput : binding.Missing.Count != 0)) ||
+                     (recursive ? HasMissingInputOtherThanTrackedReturn(binding) : binding.Missing.Count != 0)) ||
                  assignments.Any(id => Writes.ContainsKey(id) || !captures.OwnedArrayRecordFields.ContainsKey(id) &&
                      !ScalarAssignmentFits(N(id), fields)))) continue;
             if (component.Any(binding => binding.Patterns.Count != 0))
