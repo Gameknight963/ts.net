@@ -66,3 +66,17 @@ console.log("b".replace(offsetSticky, (match, offset) => {
 
 const reportOffset = (match: string, offset: number): string => match + offset;
 console.log("aba".replace(/a/g, reportOffset), "aba".replace(/b/g, reportOffset));
+
+function replaceOptional(text: string, replacement?: string): string {
+    if (replacement === undefined) return text;
+    return text.replace(/a/g, replacement);
+}
+
+function absentReplacement(text: string, replacement?: string): string {
+    if (undefined !== replacement) return text.replace(/a/g, replacement);
+    return text;
+}
+
+console.log(replaceOptional("aba"), replaceOptional("aba", ""), replaceOptional("aba", "x"));
+console.log(replaceOptional(input("optional receiver", "aba"), void input("optional replacement", "")));
+console.log(absentReplacement("aba"), absentReplacement("ba", undefined));

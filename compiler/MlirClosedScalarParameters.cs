@@ -40,13 +40,20 @@ internal sealed partial class MlirCapturePlan
                         !StringDefaultParameters.Contains(symbol) && !StringFallbackParameters.Contains(symbol) &&
                         !StringOrRegExpParameters.Contains(symbol) && !RegExpBindings.Contains(symbol) &&
                         !TypedArrayBindings.ContainsKey(symbol) && !TypedCallbackBindings.ContainsKey(symbol) &&
-                        !PlainClasses.LocalInstances.ContainsKey(symbol) &&
-                        arguments.All(site => IsMissingOwnedArrayArgument(site[position], c)))
+                        !PlainClasses.LocalInstances.ContainsKey(symbol))
                     {
-                        // Keep the existing argument position using an absent scalar.
-                        // Reads still have the meaning of undefined.
-                        OmittedParameters.Add(symbol);
-                        ClosedScalarParameters.TryAdd(symbol, "i1");
+                        if (arguments.All(site => IsMissingOwnedArrayArgument(site[position], c)))
+                        {
+                            // Keep the existing argument position using an absent scalar.
+                            // Reads still have the meaning of undefined.
+                            OmittedParameters.Add(symbol);
+                            ClosedScalarParameters.TryAdd(symbol, "i1");
+                        }
+                        else if (parameter.left == 0 && get_type(parameter.type, c).kind == TypeKind.Any &&
+                            arguments.Any(site => StringArgument(site[position])) &&
+                            arguments.All(site => site[position] == 0 || N(site[position]).kind == NodeKind.Undefined ||
+                                StringArgument(site[position])))
+                            ClosedScalarParameters.TryAdd(symbol, "!tsnet.string");
                     }
                     continue;
                 }
@@ -79,6 +86,9 @@ internal sealed partial class MlirCapturePlan
                 _ => null,
             };
         }
+
+        bool StringArgument(int id) => id != 0 && incoming[id] == 1 && N(id).type != 0 &&
+            get_type(N(id).type, c).kind == TypeKind.String;
     }
 
     internal bool IsOmittedOptionBinding(int symbol) =>
@@ -109,9 +119,17 @@ internal sealed partial class MlirFrontend
             if (node.kind == NodeKind.Name && owner.captures.IsOmittedOptionBinding(node.symbol)) return false;
             if (node.kind == NodeKind.Unary && owner.Op(node) == "!")
                 return !OmittedOptionCondition(node.left, budget - 1);
-            if (node.kind != NodeKind.Binary || owner.Op(node) is not ("&&" or "||")) return null;
+            if (node.kind != NodeKind.Binary) return null;
+            string op = owner.Op(node);
+            if (op is "===" or "!==" && (IsAbsentComparison(node.left, node.right) || IsAbsentComparison(node.right, node.left)))
+                return op == "===";
+            if (op is not ("&&" or "||")) return null;
             if (OmittedOptionCondition(node.left, budget - 1) is not bool left) return null;
-            return left == (owner.Op(node) == "||") ? left : OmittedOptionCondition(node.right, budget - 1);
+            return left == (op == "||") ? left : OmittedOptionCondition(node.right, budget - 1);
+
+            bool IsAbsentComparison(int variable, int literal) =>
+                N(variable) is { kind: NodeKind.Name } name && owner.captures.IsOmittedOptionBinding(name.symbol) &&
+                N(literal) is { kind: NodeKind.Undefined, left: 0, right: 0, third: 0, fourth: 0, children: 0 };
         }
     }
 }

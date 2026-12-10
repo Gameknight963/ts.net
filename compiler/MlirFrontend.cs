@@ -533,6 +533,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         captures.ProjectedCallbackArguments.Contains(node.symbol) ? StorageType(node) : AbiType(node);
     bool IsStringReceiver(Node node) =>
         captures.StringDefaultParameters.Contains(node.symbol) || captures.PlainClasses.RecordStringLocals.Contains(node.symbol) ||
+        captures.ClosedScalarParameters.GetValueOrDefault(node.symbol) == "!tsnet.string" ||
         captures.RegexCallbackScalars.GetValueOrDefault(node.symbol) == "!tsnet.string" ||
         node.type != 0 && get_type(node.type, compiler).kind == TypeKind.String;
     int ReceiverSymbol(Node function) => function.fourth == 0 ? 0 : get_node(function.fourth, compiler).symbol;
@@ -3529,7 +3530,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return MissingOwnedArrayArgument(parameter);
             if ((id == 0 || N(id).kind == NodeKind.Undefined) && owner.StorageType(parameter) == "f64")
                 return OptionalNumberOperand(id, parameter);
-            if (owner.captures.StringDefaultParameters.Contains(parameter.symbol) && (id == 0 || N(id).kind == NodeKind.Undefined))
+            if ((id == 0 || N(id).kind == NodeKind.Undefined) &&
+                (owner.captures.StringDefaultParameters.Contains(parameter.symbol) ||
+                    owner.captures.ClosedScalarParameters.GetValueOrDefault(parameter.symbol) == "!tsnet.string"))
                 return StringOperand(id);
             if (owner.captures.StringFallbackParameters.Contains(parameter.symbol))
                 return StringFallbackArgument(id);
