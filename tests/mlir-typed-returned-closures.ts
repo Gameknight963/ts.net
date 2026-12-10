@@ -219,3 +219,35 @@ function checkedCount(value: number): void {
 }
 function trackedCount(value: number): void { console.log("after count", value); }
 console.log(sharedVisitor({ onValue: checkedCount, onAfter: trackedCount }));
+
+function makeCursor(start: number): { advance: () => number; position: () => number } {
+    let offset = start;
+    return {
+        advance: (): number => ++offset,
+        position: (): number => offset,
+    };
+}
+
+function cursorVisitor(start: number): number {
+    const cursor = makeCursor(start);
+    function advanceOwner(): number { return cursor.advance(); }
+    function readOwner(): number { return cursor.position(); }
+    function wrapAdvance(callback?: Notice): Notice {
+        return callback
+            ? (_delta: number): void => { callback(cursor.advance()); }
+            : (_delta: number): void => {};
+    }
+    function wrapRead(callback?: Notice): Notice {
+        return callback
+            ? (delta: number): void => { callback(cursor.position() + delta); }
+            : (_delta: number): void => {};
+    }
+    const advance = wrapAdvance((value: number): void => { console.log("advance", value); });
+    const read = wrapRead((value: number): void => { console.log("read", value); });
+    advanceOwner();
+    read(0);
+    advance(0);
+    read(10);
+    return readOwner();
+}
+console.log(cursorVisitor(5), cursorVisitor(30));

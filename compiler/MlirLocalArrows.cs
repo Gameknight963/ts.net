@@ -241,7 +241,8 @@ internal sealed partial class MlirCapturePlan
                     removed |= eligible.Remove(arrow.Sites.Function.symbol);
         } while (removed);
         if (afterRecordArguments && Captured.Any(symbol =>
-            UsesDirectValue(symbol) && !localArrowReaders[symbol].IsSubsetOf(eligible)))
+            UsesDirectValue(symbol) && (!localArrowReaders.TryGetValue(symbol, out var readers) ||
+                !readers.IsSubsetOf(eligible))))
             throw new MlirTypedRejectionException(
                 "Dynamic code is disabled. A local function capturing typed values requires a runtime lexical frame.");
 

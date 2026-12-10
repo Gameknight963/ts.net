@@ -355,8 +355,7 @@ internal sealed partial class MlirPlainClasses
                     int symbol = consumer.symbol;
                     var binding = captures.Declarations[parent];
                     bool moduleBinding = module.Contains(parent);
-                    if ((moduleBinding ? !consumer.constant : binding.Scope == 0 ||
-                        captures.Captured.Contains(symbol) && !captures.CapturedOnlyByLocalArrows(symbol)) ||
+                    if ((moduleBinding ? !consumer.constant : binding.Scope == 0) ||
                         Instances.ContainsKey(symbol) || LocalInstances.ContainsKey(symbol) ||
                         !aliases.TryAdd(symbol, moduleBinding)) return;
                     foreach (int reference in names[symbol]) uses.Enqueue(reference);
@@ -410,8 +409,7 @@ internal sealed partial class MlirPlainClasses
             captures.ElidedLocalFunctionBindings.UnionWith(localMethods.Keys);
             RecordComparisons.UnionWith(comparisons);
             captures.Captured.ExceptWith(state.Keys);
-            // The local function planner must still prove each capturing helper
-            // can receive this record directly before dropping the lexical slot.
+            // Keep the lexical slot until every capturing function has a typed way to receive this record.
             foreach (int symbol in aliases.Keys)
             {
                 if (captures.Captured.Contains(symbol) && !aliases[symbol])

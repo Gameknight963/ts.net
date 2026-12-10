@@ -385,17 +385,22 @@ internal sealed partial class MlirCapturePlan
         PlanWrappers();
         foreach (var record in PlainClasses.FindCallbackFieldRecords(c, this, roots, names, incoming, parameters))
             PlanWrappers(record);
+        var directCandidates = adopted.Count == 0 ? null :
+            localArrowCandidates.Values.ToLookup(arrow => arrow.Sites.Function.symbol);
         foreach (var (symbol, entry) in adopted)
         {
             var (capture, readers) = entry;
-            if (names[symbol].Any(read =>
+            var remaining = names[symbol].Select(Owner).Where(scope => scope != capture.Owner && !readers.Contains(scope))
+                .Select(scope => N(scope).symbol).Where(function =>
+                    !LocalArrowFunctions.TryGetValue(function, out var direct) ||
+                    !direct.Captures.Any(binding => binding.symbol == symbol)).ToHashSet();
+            if (remaining.Count != 0)
             {
-                int scope = Owner(read);
-                return scope != capture.Owner && !readers.Contains(scope) &&
-                    (!LocalArrowFunctions.TryGetValue(N(scope).symbol, out var direct) ||
-                        !direct.Captures.Any(binding => binding.symbol == symbol));
-            }))
-            {
+                // Keep the record capture pending until the remaining direct helpers are selected.
+                if (!capture.Field.SharedCell && LocalRecordCaptures.Contains(symbol) &&
+                    remaining.All(function => directCandidates[function].Count() == 1 &&
+                        directCandidates[function].Single().Captures.Any(binding => binding.symbol == symbol)))
+                    localArrowReaders[symbol] = remaining;
                 Captured.Add(symbol);
                 continue;
             }
