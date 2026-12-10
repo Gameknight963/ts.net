@@ -304,6 +304,7 @@ internal sealed partial class MlirPlainClasses
             var arrayFields = new List<Field>();
             var callbackFields = new Dictionary<int, (int Argument, int Store, int Parameter, bool Optional)>();
             var callbackParameters = new Dictionary<int, Node>();
+            var missingCallbackValues = new Dictionary<int, Node>();
             var callbackTargets = new HashSet<int>();
             var voidCallbackTargets = new HashSet<int>();
             var callbackCalls = new Dictionary<int, Node>();
@@ -553,11 +554,21 @@ internal sealed partial class MlirPlainClasses
                     (TypeKind Kind, OwnedArrayFamily Family)[] parameterKinds = null;
                     TypeKind? resultKind = null;
                     var fieldTargets = new List<Node>();
-                    foreach (var actuals in arguments)
+                    var missing = new List<int>();
+                    foreach (int actual in arguments.Select(actuals =>
+                        callback.Argument < actuals.Length ? actuals[callback.Argument] : 0).SelectMany(CallbackAlternatives))
                     {
-                        int actual = callback.Argument < actuals.Length ? actuals[callback.Argument] : 0;
-                        if (callback.Optional && (actual == 0 || MlirCapturePlan.IsExplicitUndefined(actual, c))) continue;
-                        if (actual == 0) return;
+                        if (actual == 0)
+                        {
+                            if (!callback.Optional) return;
+                            continue;
+                        }
+                        if (incoming[actual] != 1 || captures.ProjectedCallbackOptionValues.ContainsKey(actual)) return;
+                        if (callback.Optional && MlirCapturePlan.IsExplicitUndefined(actual, c))
+                        {
+                            missing.Add(actual);
+                            continue;
+                        }
                         var target = InlineCallback(actual, c, names, functionValues, incoming);
                         if (target is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0,
                             internal_continuation: false } || target.type == 0 ||
@@ -589,6 +600,8 @@ internal sealed partial class MlirPlainClasses
                         fieldTargets.Add(target);
                     }
                     if (signature.symbol == 0) return;
+                    foreach (int absent in missing)
+                        if (!missingCallbackValues.TryAdd(absent, signature)) return;
                     fields[field] = fields[field] with { CallbackSignature = signature };
                     if (callback.Parameter != 0) callbackParameters.Add(callback.Parameter, signature);
                     if (parameterKinds.Any(kind => kind.Family != 0))
@@ -1066,6 +1079,8 @@ internal sealed partial class MlirPlainClasses
             captures.VoidCallbackTargets.UnionWith(voidCallbackTargets);
             foreach (var (callbackCall, signature) in callbackCalls) captures.TypedCallbackCalls.Add(callbackCall, signature);
             foreach (var (parameter, signature) in callbackParameters) captures.TypedCallbackBindings.Add(parameter, signature);
+            foreach (var (value, signature) in missingCallbackValues)
+                captures.ProjectedCallbackOptionValues.Add(value, (signature, default));
             captures.Captured.ExceptWith(instanceSymbols);
             captures.Captured.ExceptWith(brands);
 
@@ -1080,6 +1095,22 @@ internal sealed partial class MlirPlainClasses
 
         bool ScalarCallbackKind(Node node) => node.type != 0 &&
             get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String;
+
+        IEnumerable<int> CallbackAlternatives(int expression)
+        {
+            var pending = new Stack<int>();
+            pending.Push(expression);
+            while (pending.TryPop(out int id))
+            {
+                if (id != 0 && incoming[id] == 1 && N(id) is { kind: NodeKind.Conditional, left: not 0,
+                    right: not 0, third: not 0, fourth: 0, children: 0 } condition && incoming[condition.left] == 1)
+                {
+                    pending.Push(condition.third);
+                    pending.Push(condition.right);
+                }
+                else yield return id;
+            }
+        }
 
         bool PureArrayInitializer(Node initializer)
         {

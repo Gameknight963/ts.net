@@ -232,3 +232,20 @@ class RequiredListener {
 }
 
 console.log(new RequiredListener(4, (value: number): number => value * 2).read());
+
+let selectionOrder: number = 0;
+function selects(mode: number, expected: number): boolean {
+    selectionOrder = selectionOrder * 10 + expected;
+    return mode === expected;
+}
+
+function publishSelected(mode: number): number {
+    const publisher = new BytePublisher(selects(mode, 1)
+        ? (bytes: Uint8Array): void => { bytes[0] += 3; }
+        : selects(mode, 2)
+            ? (bytes: Uint8Array): void => { bytes[0] *= 2; }
+            : undefined);
+    return publisher.publish(5);
+}
+
+console.log(publishSelected(1), publishSelected(2), publishSelected(0), selectionOrder);
