@@ -59,7 +59,7 @@ func (b *irBuilder) dynamicNamespaces() {
 	proveObjectKeys := !object && len(possibleConstructorReads) != 0
 	object = object || len(possibleConstructorReads) != 0
 	array = array || len(possibleConstructorReads) != 0
-	if !number && !object {
+	if !number && !object && !array {
 		return
 	}
 	count := len(b.nodes)

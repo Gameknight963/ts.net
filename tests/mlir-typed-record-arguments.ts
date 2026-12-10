@@ -600,6 +600,8 @@ function observeLinkedLabels(label: string): void {
     const last = branch.children![0];
     console.log(last.parent!.label ?? "missing branch", first.parent!.label ?? "missing root");
     console.log(last.label === undefined, first === branch, last === leaf);
+    console.log(Array.isArray(root.children), Array.isArray(leaf.children));
+    if (Array.isArray(root.children)) console.log(root.children.length);
 }
 
 observeLinkedLabels("title");

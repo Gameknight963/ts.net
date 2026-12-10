@@ -3201,6 +3201,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.PlainClasses.RecordListArrayTests.Contains(id))
+                    {
+                        var list = Expression(n.children);
+                        return Not(RecordsEqual(list, MissingRecord(list.Type)));
+                    }
                     if (IsPrimitiveArrayTest(n))
                     {
                         _ = Expression(n.children);

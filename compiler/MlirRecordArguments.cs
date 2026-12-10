@@ -20,6 +20,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> PrimitiveRecordInputs = [];
     internal readonly Dictionary<int, HashSet<int>> ProvisionalVisitorRecordCaptures = [];
     internal readonly HashSet<int> RecursiveListFields = [];
+    internal readonly HashSet<int> RecordListArrayTests = [];
     internal readonly Dictionary<int, Field> RecursiveFieldDeletes = [];
 
     internal static int RecordReadName(Node node, Compiler c)
@@ -101,7 +102,7 @@ internal sealed partial class MlirPlainClasses
         internal bool Unsupported;
     }
 
-    sealed record RecursiveListUse(int Field, int Assertion, RecordBinding Elements);
+    sealed record RecursiveListUse(int Field, int Assertion, RecordBinding Elements, bool ArrayTest);
 
     static int SoleReturn(Node function, Compiler c)
     {
@@ -301,36 +302,52 @@ internal sealed partial class MlirPlainClasses
             return elements;
         }
 
+        var arrayCheckedFields = new HashSet<(int Receiver, int Name)>();
+        foreach (int id in ids)
+        {
+            var test = N(id);
+            if (IsCertifiedArrayTest(test, c) &&
+                N(ListField(test.children)) is { kind: NodeKind.Property, right: 0 } property &&
+                N(property.left) is { kind: NodeKind.Name } receiver)
+                arrayCheckedFields.Add((receiver.symbol, property.name));
+        }
+
         foreach (int id in ids)
         {
             var operation = N(id);
+            bool arrayTest = IsCertifiedArrayTest(operation, c);
             int list = operation.kind switch
             {
                 NodeKind.Index when IsNumericIndex(operation.right) &&
                     ReadOnlyUse(id, c, captures.Parents, stopAtOuterProperty: true) => operation.left,
                 NodeKind.Property when is_text(operation.name, "length", c) &&
                     ReadOnlyUse(id, c, captures.Parents) => operation.left,
+                NodeKind.Call when arrayTest => operation.children,
                 NodeKind.Call when operation.left != 0 && N(operation.left) is { kind: NodeKind.Property, right: 0 } member &&
                     is_text(member.name, "push", c) && Nodes(operation.children).All(arg => N(arg).kind != NodeKind.Spread) =>
                     member.left,
                 _ => 0
             };
-            if (list == 0 || !IsRecordArray(list) || incoming[id] != 1 || incoming[list] != 1 ||
+            if (list == 0 || incoming[id] != 1 || incoming[list] != 1 ||
                 operation.right != 0 && operation.kind != NodeKind.Index || operation.third != 0 || operation.fourth != 0)
                 continue;
-            int assertion = N(list) is { kind: NodeKind.Assert } && NonNullAssertion(list) ? list : 0;
-            int field = assertion == 0 ? list : N(assertion).left;
+            int field = ListField(list);
+            int assertion = field == list ? 0 : list;
             if (incoming[field] != 1 || N(field) is not { kind: NodeKind.Property, right: 0 } access ||
                 RecordReadName(access, c) == 0 || Reads.ContainsKey(field) ||
-                N(access.left).kind != NodeKind.Name || incoming[access.left] != 1 ||
+                N(access.left) is not { kind: NodeKind.Name } receiver || incoming[access.left] != 1 ||
+                !arrayTest && !IsRecordArray(list) && !arrayCheckedFields.Contains((receiver.symbol, access.name)) ||
                 Origin(access.left) is not {} owner || !consumed.Add(access.left)) continue;
             var elements = RecursiveElements(owner);
             owner.Reads.Add(field);
             recursiveFieldNames.Add(access.name);
-            recursiveUses.Add(id, new(field, assertion, elements));
+            recursiveUses.Add(id, new(field, assertion, elements, arrayTest));
             if (operation.kind == NodeKind.Index) elementOrigins.Add(id, elements);
         }
         var recursiveFieldReads = recursiveUses.Values.Select(use => use.Field).ToHashSet();
+
+        int ListField(int id) => N(id) is { kind: NodeKind.Assert, left: not 0 } assertion &&
+            NonNullAssertion(id) ? assertion.left : id;
 
         bool NonNullAssertion(int id) =>
             is_text(get_token(N(id).token, c).text, "non-null assertion", c);
@@ -605,7 +622,7 @@ internal sealed partial class MlirPlainClasses
 
         foreach (var (result, expression) in returned) AddInput(result, expression);
         foreach (var (operation, use) in recursiveUses)
-            if (N(operation).kind == NodeKind.Call)
+            if (N(operation).kind == NodeKind.Call && !use.ArrayTest)
                 foreach (int item in Nodes(N(operation).children))
                     AddInput(use.Elements, item);
         foreach (var origin in listOrigins)
@@ -1324,7 +1341,9 @@ internal sealed partial class MlirPlainClasses
             }
             switch (N(operation).kind)
             {
-                case NodeKind.Call: ListPushes.Add(operation); break;
+                case NodeKind.Call:
+                    (use.ArrayTest ? RecordListArrayTests : ListPushes).Add(operation);
+                    break;
                 case NodeKind.Property: ListLengths.Add(operation); break;
                 case NodeKind.Index:
                     ListReads.Add(operation, layouts[valid[use.Elements]]);
