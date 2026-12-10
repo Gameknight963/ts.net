@@ -14,7 +14,8 @@ internal sealed partial class MlirCapturePlan
     sealed record LocalRecordFactory(int Declaration, int Owner, int[] EntryCalls,
         Dictionary<int, MlirPlainClasses.RootCallSites> Siblings);
 
-    readonly record struct ConditionalClosure(int Condition, int Parameter, Node Otherwise, int Creation, int[] State = null);
+    readonly record struct ConditionalClosure(int Condition, int Parameter, Node Otherwise, int Creation,
+        int[] State = null, Dictionary<int, string> ParameterStorage = null);
     readonly record struct AbsentClosure(int Choice, int Parameter, int DeadArm);
     sealed record OuterCapture(Node Binding, int Owner, bool Primary, bool Alternate, MlirPlainClasses.Field Field);
 
@@ -100,7 +101,8 @@ internal sealed partial class MlirCapturePlan
                     function.type == 0 || ScalarClosureStorage(function, c) == null ||
                     !is_text(get_token(value.token, c).text, "arrow function", c)) ||
                 parameters.Any(p => !OrdinaryForwardingParameter(p) || p.type == 0 ||
-                    ScalarClosureStorage(p, c) == null && (!mutableScalars || !ReadOnlyRowParameter(p)))) continue;
+                    ScalarClosureStorage(p, c) == null && (!mutableScalars || !ReadOnlyRowParameter(p)) &&
+                    (conditional.Otherwise.symbol == 0 || get_type(p.type, c).kind != TypeKind.Any))) continue;
 
             int[] state = absentClosures != null ? [] : List(factory.children).Concat(statements.Take(statements.Length - 1))
                 .Where(id => Captured.Contains(N(id).symbol)).ToArray();
@@ -557,6 +559,7 @@ internal sealed partial class MlirCapturePlan
             var symbols = pending.SelectMany(plan =>
                     new[] { plan.Closure.Factory.symbol, plan.Closure.Function.symbol, plan.Conditional.Otherwise.symbol }
                         .Concat(plan.Closure.Bindings.Select(id => N(id).symbol))
+                        .Concat(plan.Conditional.ParameterStorage?.Keys ?? Enumerable.Empty<int>())
                         .Concat(plan.DeadOwners.Select(id => N(id).symbol)))
                 .Concat(groups.SelectMany(group => new[] { group.Parameter, group.Projection?.Alias ?? 0 }
                     .Concat(group.Targets.Select(target => target.symbol))
@@ -678,15 +681,18 @@ internal sealed partial class MlirCapturePlan
             if (returnsVoid && !discardedReturns.Contains(owner)) return null;
             if (closure.Bindings.Any(id => BindingAlreadyTyped(N(id).symbol)) ||
                 closure.Calls.Any(call => RecordClosureCalls.ContainsKey(call) || TypedCallbackCalls.ContainsKey(call))) return null;
-            if (otherwise.symbol != 0 && (!CompatibleCallbackParameters(closure.Function, otherwise, conditional.Creation) ||
-                TypedCallbackTargets.Contains(function) || TypedCallbackTargets.Contains(otherwise.symbol) ||
-                TypedClosures.ContainsKey(function) || TypedClosures.ContainsKey(otherwise.symbol) ||
-                BindingAlreadyTyped(factory) || OwnedArrayReturns.ContainsKey(factory) ||
-                ReturnedClosureFactories.ContainsKey(factory) || PlainClasses.ListResults.ContainsKey(factory) ||
-                ByteRecordReturns.Contains(factory) || RegExpReturns.Contains(factory) || ErrorResults.Contains(factory) ||
-                conditional.State.Any(id => ScalarClosureStorage(N(id), c) == null) ||
-                !returnsVoid && ScalarClosureStorage(closure.Function, c) != ScalarClosureStorage(otherwise, c)))
-                return null;
+            if (otherwise.symbol != 0)
+            {
+                if (TypedCallbackTargets.Contains(function) || TypedCallbackTargets.Contains(otherwise.symbol) ||
+                    TypedClosures.ContainsKey(function) || TypedClosures.ContainsKey(otherwise.symbol) ||
+                    BindingAlreadyTyped(factory) || OwnedArrayReturns.ContainsKey(factory) ||
+                    ReturnedClosureFactories.ContainsKey(factory) || PlainClasses.ListResults.ContainsKey(factory) ||
+                    ByteRecordReturns.Contains(factory) || RegExpReturns.Contains(factory) || ErrorResults.Contains(factory) ||
+                    conditional.State.Any(id => ScalarClosureStorage(N(id), c) == null) ||
+                    !returnsVoid && ScalarClosureStorage(closure.Function, c) != ScalarClosureStorage(otherwise, c) ||
+                    CallbackParameterStorage(closure, otherwise, conditional.Creation) is not {} storage) return null;
+                conditional = conditional with { ParameterStorage = storage };
+            }
 
             var state = new Dictionary<int, MlirPlainClasses.Field>();
             var groups = new List<MlirPlainClasses.CallbackGroup>();
@@ -770,6 +776,7 @@ internal sealed partial class MlirCapturePlan
             ConditionalClosure conditional, bool returnsVoid, OuterCapture[] parent, HashSet<int> inherited)
         {
             var target = closure.Function;
+            foreach (var (symbol, storage) in conditional.ParameterStorage) ClosedScalarParameters.Add(symbol, storage);
             var alternateState = conditional.State.Select(N).ToDictionary(binding => binding.symbol,
                 binding => new MlirPlainClasses.Field(binding.name, 0, ScalarClosureStorage(binding, c)));
             foreach (var capture in parent)
@@ -814,17 +821,55 @@ internal sealed partial class MlirCapturePlan
             foreach (int call in closure.Calls) TypedCallbackCalls.Add(call, target);
         }
 
-        bool CompatibleCallbackParameters(Node first, Node second, int secondCreation)
+        Dictionary<int, string> CallbackParameterStorage(RecordClosure closure, Node second, int secondCreation)
         {
-            var expected = MlirPlainClasses.CallbackNodes(c, first.children).Select(N).ToArray();
+            var expected = MlirPlainClasses.CallbackNodes(c, closure.Function.children).Select(N).ToArray();
             var alternative = MlirPlainClasses.CallbackNodes(c, second.children).Select(N).ToArray();
-            return expected.Length <= 16 && alternative.Length <= expected.Length &&
-                (expected.Length == alternative.Length ||
-                    is_text(get_token(N(secondCreation).token, c).text, "arrow function", c)) &&
-                expected.Concat(alternative).All(parameter =>
-                !parameter.constant && OrdinaryForwardingParameter(parameter) && ScalarClosureStorage(parameter, c) != null) &&
-                expected.Take(alternative.Length).Select(parameter => ScalarClosureStorage(parameter, c))
-                    .SequenceEqual(alternative.Select(parameter => ScalarClosureStorage(parameter, c)));
+            if (expected.Length > 16 || alternative.Length > expected.Length ||
+                (expected.Length != alternative.Length &&
+                    !is_text(get_token(N(secondCreation).token, c).text, "arrow function", c)) ||
+                expected.Concat(alternative).Any(parameter =>
+                    parameter.constant || !OrdinaryForwardingParameter(parameter))) return null;
+            var inferred = new Dictionary<int, string>();
+            int[][] actuals = null;
+            for (int position = 0; position < expected.Length; position++)
+            {
+                var primary = expected[position];
+                var alternate = position < alternative.Length ? alternative[position] : default;
+                string primaryType = ScalarStorage(primary);
+                string alternateType = ScalarStorage(alternate);
+                if (primaryType == null || alternate.symbol != 0 && alternateType == null)
+                {
+                    actuals ??= closure.Calls.Select(call =>
+                        MlirPlainClasses.CallbackNodes(c, N(call).children).ToArray()).ToArray();
+                    string inputType = ScalarStorage(N(actuals[0][position]));
+                    if (inputType == null || !actuals.All(args =>
+                        incoming[args[position]] == 1 && ScalarStorage(N(args[position])) == inputType) ||
+                        !Accept(primary, primaryType, inputType) ||
+                        alternate.symbol != 0 && !Accept(alternate, alternateType, inputType)) return null;
+                }
+                else if (alternate.symbol != 0 && primaryType != alternateType) return null;
+            }
+            return inferred;
+
+            bool Accept(Node parameter, string declared, string input)
+            {
+                if (declared != null) return declared == input;
+                int symbol = parameter.symbol;
+                return parameter.type != 0 && get_type(parameter.type, c).kind == TypeKind.Any &&
+                    !Captured.Contains(symbol) && !BindingAlreadyTyped(symbol) &&
+                    !ClosedScalarParameters.ContainsKey(symbol) && declarations[symbol].Count() == 1 &&
+                    names[symbol].All(read => incoming[read] == 1 && MlirPlainClasses.ReadOnlyUse(read, c, Parents)) &&
+                    inferred.TryAdd(symbol, input);
+            }
+
+            string ScalarStorage(Node node) => node.type == 0 ? null : get_type(node.type, c).kind switch
+            {
+                TypeKind.Number => "f64",
+                TypeKind.Boolean => "i1",
+                TypeKind.String => "!tsnet.string",
+                _ => null
+            };
         }
 
         bool BindingAlreadyTyped(int symbol) =>

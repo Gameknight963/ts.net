@@ -202,3 +202,17 @@ function observeShortWrapperArity(value: number): number {
     return value;
 }
 console.log(observeShortWrapperArity(12));
+
+function callGenericWrapperWithMixedTypes(text: string, amount: number): number {
+    function wrap<T>(callback?: () => void): (value: T) => void {
+        return callback
+            ? (value: T): void => { callback(); console.log(value); }
+            : (value: T): void => { console.log("omitted", value); };
+    }
+    const numberReport = wrap<number>((): void => { console.log("supplied"); });
+    const textReport = wrap<string>();
+    numberReport(amount);
+    textReport(text);
+    return amount;
+}
+console.log(callGenericWrapperWithMixedTypes("mixed", 7));

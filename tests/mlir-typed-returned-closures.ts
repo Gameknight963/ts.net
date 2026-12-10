@@ -416,14 +416,14 @@ function readStringsWithDefault(text: string): number {
 console.log(readStringsWithDefault("input"));
 
 function callShortWrapperFallback(prefix: string): number {
-    type Callback = (offset: number, text: string) => void;
-    function wrap(callback?: Callback): Callback {
+    type Callback<T> = (offset: T, text: string) => void;
+    function wrap<T>(callback?: Callback<T>): Callback<T> {
         return callback
-            ? (offset: number, text: string): void => { callback(offset, text); }
-            : (offset: number): void => { console.log(prefix, offset); };
+            ? (offset: T, text: string): void => { callback(offset, text); }
+            : (offset: T): void => { console.log(prefix, offset); };
     }
     const present = wrap((offset: number, text: string): void => { console.log(text, offset); });
-    const omitted = wrap();
+    const omitted = wrap<number>();
     present(1, "present");
     omitted(2, (console.log("argument evaluated"), "ignored"));
     return prefix.length;
@@ -441,3 +441,20 @@ function callOmittedShortWrapper(value: number): number {
     return value;
 }
 console.log(callOmittedShortWrapper(3));
+
+function callGenericWrapper(text: string): number {
+    function wrap<T>(callback?: (value: T) => void): (value: T) => void {
+        return callback
+            ? (value: T): void => { callback(value); }
+            : (value: T): void => { console.log("omitted generic", value); };
+    }
+    const report = wrap((value: string): void => { console.log(value); });
+    const omitted = wrap<string>();
+    function parsePart(value: string): number {
+        report(value);
+        omitted(value);
+        return value.length;
+    }
+    return parsePart(text);
+}
+console.log(callGenericWrapper("visitor"));
