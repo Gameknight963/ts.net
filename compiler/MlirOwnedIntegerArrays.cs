@@ -617,12 +617,33 @@ internal sealed partial class MlirCapturePlan
                     var parameter = N(id);
                     if (!c.ArrayParameterHints.TryGetValue(id, out var family) || optional.ContainsKey(parameter.symbol) ||
                         !CanUseOptionalArray(parameter) ||
-                        !group.Arguments.Any(arguments => OptionalRecordProjectionField(arguments[position]) != 0)) continue;
+                        !group.Arguments.Any(arguments => OptionalRecordProjectionField(arguments[position]) != 0) &&
+                        !OmittedArrayPropertyUses(group, position, parameter.symbol)) continue;
                     string storage = OwnedArrayStorage(family);
                     if (!BindParameter(group, position, parameter, storage)) return false;
                 }
             }
             return true;
+        }
+
+        bool OmittedArrayPropertyUses(MlirPlainClasses.RootCallSites group, int position, int symbol)
+        {
+            if (Captured.Contains(symbol) || !group.Arguments.All(arguments =>
+                IsMissingOwnedArrayArgument(arguments[position], c))) return false;
+            bool propertyRead = false;
+            foreach (int reference in names[symbol])
+            {
+                if (incoming[reference] != 1) return false;
+                if (GuardedArrayReadReceiver(reference) != 0)
+                {
+                    propertyRead = true;
+                    continue;
+                }
+                var use = N(Parents.at(reference));
+                if (use.left != reference || !IsNegation(use) && use.kind is not (NodeKind.If or NodeKind.Conditional))
+                    return false;
+            }
+            return propertyRead;
         }
 
         // Null means the remaining inputs need a different proof.
@@ -1205,6 +1226,14 @@ internal sealed partial class MlirCapturePlan
 
         bool GuardArrayRead(int reference, string storage)
         {
+            int receiver = GuardedArrayReadReceiver(reference);
+            if (receiver == 0) return false;
+            guardedReads.TryAdd(receiver, storage);
+            return true;
+        }
+
+        int GuardedArrayReadReceiver(int reference)
+        {
             int receiver = reference;
             int parent = Parents.at(receiver);
             while (incoming[parent] == 1 && N(parent) is { kind: NodeKind.Assert } assertion &&
@@ -1216,16 +1245,15 @@ internal sealed partial class MlirCapturePlan
             var member = N(parent);
             if (incoming[parent] != 1 || member.left != receiver || member.third != 0 ||
                 member.fourth != 0 || member.children != 0 ||
-                !MlirPlainClasses.ReadOnlyUse(parent, c, Parents, stopAtOuterProperty: true)) return false;
+                !MlirPlainClasses.ReadOnlyUse(parent, c, Parents, stopAtOuterProperty: true)) return 0;
             if (member is { kind: NodeKind.Index, right: not 0 })
             {
                 var key = N(member.right);
                 if (key.kind != NodeKind.Undefined &&
-                    (key.type == 0 || get_type(key.type, c).kind != TypeKind.Number)) return false;
+                    (key.type == 0 || get_type(key.type, c).kind != TypeKind.Number)) return 0;
             }
-            else if (member is not { kind: NodeKind.Property, right: 0 } || !is_text(member.name, "length", c)) return false;
-            guardedReads.TryAdd(receiver, storage);
-            return true;
+            else if (member is not { kind: NodeKind.Property, right: 0 } || !is_text(member.name, "length", c)) return 0;
+            return receiver;
         }
 
         bool Bind(int symbol, string storage)

@@ -132,3 +132,19 @@ function maybeWord(words?: Uint16Array): number {
 console.log(maybeWord(new Uint16Array(1)));
 try { console.log(maybeWord()); }
 catch { console.log("missing receiver after key"); }
+
+let missingDictionaryKeyReads: number = 0;
+function missingDictionaryKey(): number { missingDictionaryKeyReads++; return 0; }
+
+function dictionaryByte(input: Uint8Array, dictionary?: Uint8Array): number {
+    if (input[0] !== 0) return dictionary![missingDictionaryKey()];
+    return dictionary ? dictionary.length : 0;
+}
+
+function dictionaryLength(dictionary?: Uint8Array): number { return dictionary!.length; }
+
+console.log(dictionaryByte(new Uint8Array(1)), missingDictionaryKeyReads);
+try { dictionaryByte(new Uint8Array([1])); }
+catch { console.log("missing dictionary index", missingDictionaryKeyReads); }
+try { dictionaryLength(undefined); }
+catch { console.log("missing dictionary length"); }
