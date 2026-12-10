@@ -25,3 +25,43 @@ console.log(Math.ceil(values[2]), Math.ceil(1 / 0), Math.ceil(-1 / 0));
 console.log(Math.log(mark("log", 1)), Math.log(-1), Math.log(-0), Math.log(0));
 console.log(Math.log(values[2]), Math.log(1 / 0), Math.log(-1 / 0));
 console.log(Math.ceil(Math.max(8, Math.min(13, Math.log(65536))) * 1.5));
+
+function parseNumber(text?: string): number {
+    return Number(text);
+}
+
+function inspectNaN(value?: number): boolean {
+    // @ts-expect-error JavaScript accepts undefined and coerces it to NaN.
+    return isNaN(value);
+}
+
+function inspectFinite(value?: number): boolean {
+    // @ts-expect-error JavaScript accepts undefined and coerces it to NaN.
+    return isFinite(value);
+}
+
+function printArgument(): number {
+    console.log("argument evaluated");
+    return 9;
+}
+
+function shadowed(): number {
+    function Number(value: number): number { return value + 1; }
+    return Number(4);
+}
+
+console.log(Number(), Number(undefined), Number(null), Number(true), Number(false));
+console.log(1 / Number(-0), 1 / Number("-0"));
+console.log(parseNumber(), parseNumber(""), parseNumber(" \t42.5e1 "), parseNumber("0x20"), parseNumber("4x"));
+console.log(inspectNaN(), inspectFinite());
+console.log(inspectNaN(Infinity), inspectFinite(Infinity));
+console.log(inspectNaN(-Infinity), inspectFinite(-Infinity));
+console.log(inspectNaN(-0), inspectFinite(-0));
+console.log(inspectNaN(42), inspectFinite(42));
+// @ts-expect-error The global predicates coerce strings in JavaScript.
+console.log(isNaN("40"), isFinite("40"), isNaN("forty"), isFinite("forty"));
+// @ts-expect-error Both global predicates accept omitted arguments in JavaScript.
+console.log(isNaN(), isFinite());
+// @ts-expect-error Extra arguments are evaluated and ignored in JavaScript.
+console.log(Number("10", printArgument()));
+console.log(Number(void printArgument()), shadowed());

@@ -356,6 +356,7 @@ internal static partial class MlirAssemblyEmitter
             "MlirStringDispatchCharacter" => Signature(Kind.Int32, Kind.String, Kind.Int32),
             "CheckInitialized" => Signature(Kind.Void, Kind.Boolean),
             "MlirNumberText" => Signature(Kind.String, Kind.Double),
+            "MlirParseNumber" => Signature(Kind.Double, Kind.OptionalString),
             "MlirConsoleNumberText" => Signature(Kind.String, Kind.Double),
             "MlirBooleanText" => Signature(Kind.String, Kind.Boolean),
             "MlirWriteNumber" => Signature(Kind.Void, Kind.Double),

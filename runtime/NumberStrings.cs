@@ -3,6 +3,8 @@ using System.Globalization;
 
 public static partial class Js
 {
+    public static double MlirParseNumber(string value) => value == null ? double.NaN : StringNumber(value);
+
     static bool NumberSpace(char value) => value is >= '\u0009' and <= '\u000D' or
         '\u0020' or '\u00A0' or '\u1680' or >= '\u2000' and <= '\u200A' or
         '\u2028' or '\u2029' or '\u202F' or '\u205F' or '\u3000' or '\uFEFF';

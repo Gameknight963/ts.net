@@ -428,6 +428,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_math_ceil(f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_math_log(f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_number_text(%value: f64) -> !tsnet.string");
+        module.AppendLine("  func.func private @__tsnet_parse_number(%value: !tsnet.optional_string) -> f64");
         module.AppendLine("  func.func private @__tsnet_boolean_text(%value: i1) -> !tsnet.string");
         foreach (var f in functions.Values)
             if (captures.TypedClosures.TryGetValue(f.symbol, out var typedClosure))
@@ -876,6 +877,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_math_floor"] = new("System.Runtime", "System", "Math", "Floor"),
             ["__tsnet_math_log"] = new("System.Runtime", "System", "Math", "Log"),
             ["__tsnet_number_text"] = new("Tsnet.Runtime", "", "Js", "MlirNumberText"),
+            ["__tsnet_parse_number"] = new("Tsnet.Runtime", "", "Js", "MlirParseNumber"),
             ["__tsnet_boolean_text"] = new("Tsnet.Runtime", "", "Js", "MlirBooleanText")
         };
         BindNumericCollections(bindings);
@@ -3255,6 +3257,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (TryTypedArrayMethodCall(n, out var arrayResult)) return arrayResult;
                     if (TryTypedStringMethod(n, out var stringResult)) return stringResult;
                     if (TryTypedMathCall(n, out var mathResult)) return mathResult;
+                    if (TryTypedNumberBuiltin(n, out var numberResult)) return numberResult;
                     int fillReceiver = owner.NoDynamic ? MlirCapturePlan.FillReceiver(n, C) : 0;
                     if (fillReceiver != 0 && IsNumericArrayExpression(fillReceiver))
                     {
