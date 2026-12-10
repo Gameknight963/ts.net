@@ -108,3 +108,27 @@ const received = wrapped["wrapped.txt"];
 bytes[0] = 73;
 console.log(Object.keys(wrapped).length, received.length, received[0]);
 console.log(Object.keys(relayFiles(bytes, 1, true)).length);
+
+function windowFiles(data: Uint8Array): Record<string, Uint8Array> {
+    console.log("create window");
+    const entries: Record<string, Uint8Array> = {};
+    entries["window.bin"] = data.subarray(1);
+    return entries;
+}
+
+function chooseWrapped(mode: number): boolean {
+    console.log("select files", mode);
+    return mode > 0;
+}
+
+function chooseFiles(data: Uint8Array, mode: number): Record<string, Uint8Array> {
+    return chooseWrapped(mode) ? wrappedFiles(data) : mode < 0 ? windowFiles(data) : {};
+}
+
+const chosen = chooseFiles(bytes, -1);
+const chosenWindow = chosen["window.bin"];
+const chosenAlias = chosen;
+chosenAlias["added.bin"] = bytes;
+bytes[1] = 89;
+console.log(Object.keys(chosen).length, chosenWindow[0], chosen["added.bin"][1]);
+console.log(chooseFiles(bytes, 1)["wrapped.txt"][0], Object.keys(chooseFiles(bytes, 0)).length);
