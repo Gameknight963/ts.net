@@ -923,15 +923,29 @@ internal static partial class MlirAssemblyEmitter
             {
                 var destination = f.Blocks[edge.Block].Arguments;
                 if (destination.Length != edge.Arguments.Length) throw Unsupported("Branch argument count mismatch");
-                int[] scratch = new int[destination.Length];
-                // Parallel copies: every source is read before a destination changes.
+                var copies = new List<(int Source, int Destination)>(destination.Length);
                 for (int i = 0; i < destination.Length; i++)
                 {
-                    var storage = f.Values[destination[i].Id].Type;
-                    Expect(edge.Arguments[i], storage); scratch[i] = Local(storage);
-                    Load(edge.Arguments[i]); Ins(0xfe0e, scratch[i]);
+                    int source = edge.Arguments[i], target = destination[i].Id;
+                    Expect(source, f.Values[target].Type);
+                    if (f.Values[source].Slot != f.Values[target].Slot) copies.Add((source, target));
                 }
-                for (int i = 0; i < destination.Length; i++) { Ins(0xfe0c, scratch[i]); Store(destination[i].Id); }
+                var writtenSlots = copies.Count > 1 ? copies.Select(copy => f.Values[copy.Destination].Slot).ToHashSet() : null;
+                if (writtenSlots != null && copies.Any(copy => writtenSlots.Contains(f.Values[copy.Source].Slot)))
+                {
+                    // Parallel copies: read all sources before any destination changes.
+                    var scratch = new int[copies.Count];
+                    for (int i = 0; i < copies.Count; i++)
+                    {
+                        scratch[i] = Local(f.Values[copies[i].Destination].Type);
+                        Load(copies[i].Source); Ins(0xfe0e, scratch[i]);
+                    }
+                    for (int i = 0; i < copies.Count; i++) { Ins(0xfe0c, scratch[i]); Store(copies[i].Destination); }
+                }
+                else
+                {
+                    foreach (var (source, target) in copies) { Load(source); Store(target); }
+                }
                 Ins(0x38, f.Labels[edge.Block]);
             }
             EmitBlocks(f.Source.Blocks, null, -1);

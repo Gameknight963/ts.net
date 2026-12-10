@@ -182,15 +182,22 @@ static class StructuralChecks
                 %zero = arith.constant 0 : index
                 %one = arith.constant 1 : index
                 %two = arith.constant 2 : index
-                cf.cond_br %condition, ^loop(%one, %two, %zero : index, index, index), ^loop(%two, %one, %zero : index, index, index)
-              ^loop(%a: index, %b: index, %i: index):
+                cf.cond_br %condition, ^loop(%one, %two, %zero, %two : index, index, index, index), ^loop(%two, %one, %zero, %one : index, index, index, index)
+              ^loop(%a: index, %b: index, %i: index, %carry: index):
                 %again = arith.cmpi slt, %i, %one : index
-                cf.cond_br %again, ^body, ^done(%a : index)
+                cf.cond_br %again, ^body, ^done(%a, %carry : index, index)
               ^body:
                 %next = arith.addi %i, %one : index
-                cf.br ^loop(%b, %a, %next : index, index, index)
-              ^done(%result: index):
+                cf.br ^loop(%b, %a, %next, %carry : index, index, index, index)
+              ^done(%swapped: index, %unchanged: index):
+                %result = arith.addi %swapped, %unchanged : index
                 return %result : index
+              }
+              func.func @duplicate(%source: index) -> index {
+                cf.br ^done(%source, %source : index, index)
+              ^done(%left: index, %right: index):
+                %sum = arith.addi %left, %right : index
+                return %sum : index
               }
               func.func @large() -> index {
                 %value = arith.constant 4294967297 : index
@@ -216,7 +223,11 @@ static class StructuralChecks
             Execute(session.CompileAssembly(swaps, "BranchCopies", pipeline: pipeline), program =>
             {
                 var swap = Bind<Func<bool, long>>(program, "swap");
-                Require(swap(true) == 2 && swap(false) == 1, "Branch parallel copies/edge arguments failed");
+                Require(swap(true) == 4 && swap(false) == 2, "Branch parallel copies/edge arguments failed");
+                var duplicate = Bind<Func<long, long>>(program, "duplicate");
+                Require(duplicate(23) == 46, "Branch copies lost a repeated source");
+                if (pipeline == "builtin.module()")
+                    Require(duplicate.Method.GetMethodBody()!.LocalVariables.Count == 4, "Independent copies used scratch locals");
                 Require(Bind<Func<long>>(program, "large")() == 4294967297, "Index truncated to int32");
                 Require(Bind<Func<bool>>(program, "truth")(), "i1 true bits were sign-extended");
                 Require(Bind<Func<long>>(program, "wrap")() == long.MinValue, "i64 wraparound changed");
