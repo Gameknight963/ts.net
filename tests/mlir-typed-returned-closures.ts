@@ -608,3 +608,25 @@ const logSharedNotice = (value: string): void => { console.log(value); };
 const sharedMixedNotices: MixedVisitor = { name: logSharedNotice };
 console.log(observeSharedVisitor(), observeSharedVisitor());
 console.log(observeDeclaredHandler());
+type SnapshotPath = (string | number)[];
+
+let snapshotCalls = 0;
+function markSnapshotCall(): number { return ++snapshotCalls; }
+
+function observeSnapshots(key: string): void {
+    const path: SnapshotPath = [key, 0];
+    function wrap(callback?: (call: number, read: () => SnapshotPath) => void): () => void {
+        return callback ? () => { callback(markSnapshotCall(), () => path.slice()); } : () => {};
+    }
+    const observe = wrap((call: number, read: () => SnapshotPath): void => {
+        const first = read();
+        first.push("extra");
+        const second = read();
+        console.log(call, snapshotCalls, first.length, second.length, typeof second[0], typeof second[1]);
+    });
+    observe();
+    path.push(7);
+    observe();
+}
+
+observeSnapshots("root");

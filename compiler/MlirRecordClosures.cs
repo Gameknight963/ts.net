@@ -20,6 +20,7 @@ internal sealed partial class MlirCapturePlan
         int[] State = null, Dictionary<int, string> ParameterStorage = null);
     readonly record struct AbsentClosure(int Choice, int Parameter, int DeadArm);
     sealed record OuterCapture(Node Binding, int Owner, bool Primary, bool Alternate, MlirPlainClasses.Field Field);
+    sealed record SnapshotSupplier(Node Function, Node Array, int Declaration);
 
     Dictionary<int, RecordClosure> FindRecordClosures(Compiler c,
         MlirPlainClasses.RootCallSites[] roots, ILookup<int, int> names, ILookup<int, int> functionValues,
@@ -443,6 +444,11 @@ internal sealed partial class MlirCapturePlan
             .ToArray();
         if (closures.Length == 0 && fallbacks.Length == 0) return;
         var sitesByFactory = roots.ToDictionary(sites => sites.Function.symbol);
+        var suppliers = new Dictionary<int, SnapshotSupplier>();
+        foreach (var closure in closures)
+            foreach (int argument in closure.DeferredArguments)
+                if (DescribeSupplier(closure, argument) is { } supplier) suppliers.TryAdd(argument, supplier);
+        var supplierArguments = suppliers.Keys.ToHashSet();
         var factories = closures.Select(closure => closure.Factory.symbol).ToHashSet();
         var parameters = closures.SelectMany(closure => closure.State)
             .Where(id => Declarations[id].IsParameter).Select(id => N(id).symbol).ToHashSet();
@@ -485,7 +491,8 @@ internal sealed partial class MlirCapturePlan
             if (remaining.Count != 0)
             {
                 // Keep the record capture pending until the remaining direct helpers are selected.
-                if (!capture.Field.SharedCell && LocalRecordCaptures.Contains(symbol) &&
+                if (!capture.Field.SharedCell && (LocalRecordCaptures.Contains(symbol) ||
+                    capture.Field.Storage == NumberStringArrayStorage) &&
                     remaining.All(function => directCandidates[function].Count() == 1 &&
                         directCandidates[function].Single().Captures.Any(binding => binding.symbol == symbol)))
                     localArrowReaders[symbol] = remaining;
@@ -516,8 +523,42 @@ internal sealed partial class MlirCapturePlan
             }
         }
 
-        OuterCapture[] ParentCaptures(RecordClosure closure) =>
-            wrapperCaptures.GetValueOrDefault(closure.Function.symbol) ?? [];
+        SnapshotSupplier DescribeSupplier(RecordClosure closure, int id)
+        {
+            var value = N(id);
+            var function = N(value.left);
+            if (function is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0,
+                    fourth: 0, children: 0, internal_continuation: false } || incoming[id] != 1 ||
+                function.symbol != value.symbol || !is_text(get_token(value.token, c).text, "arrow function", c))
+                return null;
+            var body = N(function.left);
+            var exit = body.kind == NodeKind.Block ? N(body.children) : body;
+            if (exit is not { kind: NodeKind.Return, left: not 0, next: 0 } || N(exit.left).children != 0) return null;
+            int receiver = MethodReceiver(N(exit.left), "slice", c);
+            if (receiver == 0 || incoming[N(exit.left).left] != 1 || incoming[receiver] != 1 ||
+                N(receiver) is not { kind: NodeKind.Name } name ||
+                declarations[name.symbol].Count() != 1) return null;
+            var declaration = declarations[name.symbol].Single();
+            int factory = get_symbol(closure.Factory.symbol, c).function;
+            if (Owner(declaration.Key) == 0 || Owner(declaration.Key) != Owner(Parents.at(factory)) ||
+                declaration.Value is not { IsParameter: false, IsVar: false, Source:
+                    { kind: NodeKind.Variable, constant: true, left: not 0, fourth: 0 } array } ||
+                !c.NumberStringArrayLiteralHints.Contains(declaration.Key) || !IsNumberStringArrayLiteral(array.left, c) ||
+                TypedArrayBindings.TryGetValue(array.symbol, out string arrayStorage) && arrayStorage != NumberStringArrayStorage ||
+                !sitesByFactory[closure.Factory.symbol].Calls.All(site => BindingPrecedes(declaration.Key, site, incoming, c)))
+                return null;
+            return new(function, array, declaration.Key);
+        }
+
+        OuterCapture[] ParentCaptures(RecordClosure closure, IEnumerable<MlirPlainClasses.CallbackGroup> groups)
+        {
+            var parent = wrapperCaptures.GetValueOrDefault(closure.Function.symbol) ?? [];
+            var arrays = groups.SelectMany(group => group.SupplierParameters?.Values ?? Enumerable.Empty<int>())
+                .Select(argument => suppliers[argument]).DistinctBy(supplier => supplier.Array.symbol)
+                .Where(supplier => !parent.Any(capture => capture.Binding.symbol == supplier.Array.symbol));
+            return [..parent, ..arrays.Select(supplier => new OuterCapture(supplier.Array, Owner(supplier.Declaration),
+                true, false, new(supplier.Array.name, 0, NumberStringArrayStorage)))];
+        }
 
         void SelectReleasedArray(int symbol)
         {
@@ -556,10 +597,12 @@ internal sealed partial class MlirCapturePlan
                 candidates.Select(closure => closure.Factory.symbol).ToHashSet();
             var callbacks = MlirPlainClasses.FindCallbacks(c, this, names, values, incoming, module,
                 roots.Where(root => candidateFactories.Contains(root.Function.symbol)), closureCaptures: parameters,
-                guardedCreations: guardedCreations, discardedReturns: discardedReturns, callbackFieldActuals: fieldActuals)
+                guardedCreations: guardedCreations, discardedReturns: discardedReturns, callbackFieldActuals: fieldActuals,
+                suppliers: supplierArguments)
                 .Where(group => parameters.Contains(group.Parameter) && group.Targets.All(target =>
                     (group.ReturnsVoid || ScalarClosureStorage(target, c) != null) &&
-                    MlirPlainClasses.CallbackNodes(c, target.children).All(id => ScalarClosureStorage(N(id), c) != null)))
+                    MlirPlainClasses.CallbackNodes(c, target.children).All(id => ScalarClosureStorage(N(id), c) != null ||
+                        group.SupplierParameters?.ContainsKey(N(id).symbol) == true)))
                 .ToDictionary(group => group.Parameter);
             var pending = new List<(RecordClosure Closure, Dictionary<int, MlirPlainClasses.Field> State,
                 List<MlirPlainClasses.CallbackGroup> Groups, ConditionalClosure Conditional, bool ReturnsVoid, int[] DeadOwners,
@@ -605,6 +648,9 @@ internal sealed partial class MlirCapturePlan
                     .Concat(group.Targets.Select(target => target.symbol))
                     .Concat(group.Bindings.Keys)
                     .Concat(group.BooleanResults?.Values ?? Enumerable.Empty<int>())
+                    .Concat(group.SupplierParameters?.Keys ?? Enumerable.Empty<int>())
+                    .Concat(group.SupplierParameters?.Values.Distinct().Select(id => suppliers[id].Function.symbol)
+                        ?? Enumerable.Empty<int>())
                     .Concat(group.Projection?.Options.Keys ?? Enumerable.Empty<int>())))
                 .Concat(pendingAbsent.SelectMany(plan =>
                     new[] { plan.Closure.Factory.symbol, plan.Closure.Function.symbol, plan.Choice.Parameter }
@@ -615,6 +661,8 @@ internal sealed partial class MlirCapturePlan
                     .Concat(plan.Inactive?.Calls ?? []).Concat(plan.Inactive?.Creations ?? []))
                 .Concat(groups.SelectMany(group => group.Calls
                     .Concat(group.Projection?.Values.Keys ?? Enumerable.Empty<int>())
+                    .Concat(group.SupplierParameters?.Keys.SelectMany(symbol => names[symbol].Select(Parents.at))
+                        ?? Enumerable.Empty<int>())
                     .Concat(group.NamedArguments?.Keys ?? Enumerable.Empty<int>())))
                 .Concat(pendingAbsent.SelectMany(plan => plan.Closure.Calls.Concat(plan.ExplicitUndefined)))
                 .Concat(record.Reads.Keys);
@@ -814,7 +862,14 @@ internal sealed partial class MlirCapturePlan
                 groups.SelectMany(group => group.Targets).GroupBy(target => target.symbol).Any(group => group.Count() != 1) ||
                 otherwise.symbol != 0 && !groups.Any(group => group.Parameter == conditional.Parameter && group.Projection != null))
                 return null;
-            var parent = ParentCaptures(closure);
+            var live = groups.SelectMany(group => group.SupplierParameters?.Values ?? Enumerable.Empty<int>()).ToHashSet();
+            if (!live.IsSubsetOf(closure.DeferredArguments) ||
+                live.Any(id => PlainClasses.ClosureObjects.ContainsKey(id) ||
+                    TypedCallbackTargets.Contains(suppliers[id].Function.symbol) ||
+                    OwnedArrayReturns.ContainsKey(suppliers[id].Function.symbol))) return null;
+            var parent = ParentCaptures(closure, groups);
+            if (live.Any(id => !parent.Any(capture => capture.Binding.symbol == suppliers[id].Array.symbol &&
+                capture.Primary && capture.Field.Storage == NumberStringArrayStorage))) return null;
             foreach (var capture in parent)
                 if (capture.Primary) state.Add(capture.Binding.symbol, capture.Field);
             var alternateNames = (conditional.State ?? []).Select(id => N(id).name)
@@ -825,6 +880,7 @@ internal sealed partial class MlirCapturePlan
             var dead = new HashSet<int>();
             foreach (int argument in closure.DeferredArguments)
             {
+                if (live.Contains(argument)) continue;
                 int call = Parents.at(argument);
                 var group = groups.SingleOrDefault(group => group.Calls.Contains(call));
                 if (group == null || !MlirPlainClasses.CallbackNodes(c, N(call).children)
@@ -839,9 +895,10 @@ internal sealed partial class MlirCapturePlan
             List<MlirPlainClasses.CallbackGroup> groups, ConditionalClosure conditional, bool returnsVoid, int[] deadOwners)
         {
             foreach (var group in groups) group.Select(this);
-            IgnoredCallbackArrows.UnionWith(closure.DeferredArguments);
+            var live = groups.SelectMany(group => group.SupplierParameters?.Values ?? Enumerable.Empty<int>()).ToHashSet();
+            IgnoredCallbackArrows.UnionWith(closure.DeferredArguments.Where(id => !live.Contains(id)));
             EraseFunctions(deadOwners);
-            var parent = ParentCaptures(closure);
+            var parent = ParentCaptures(closure, groups);
             if (parent.Length != 0)
             {
                 var arrow = LocalArrowFunctions[closure.Factory.symbol] with
@@ -855,6 +912,38 @@ internal sealed partial class MlirCapturePlan
                     if (!adopted.TryGetValue(symbol, out var entry)) adopted.Add(symbol, entry = (capture, []));
                     if (capture.Primary) entry.Readers.Add(get_symbol(closure.Function.symbol, c).function);
                     if (capture.Alternate) entry.Readers.Add(get_symbol(conditional.Otherwise.symbol, c).function);
+                }
+            }
+            foreach (int argument in live)
+            {
+                var supplier = suppliers[argument];
+                int symbol = supplier.Array.symbol;
+                var field = parent.Single(capture => capture.Binding.symbol == symbol).Field;
+                adopted[symbol].Readers.Add(get_symbol(supplier.Function.symbol, c).function);
+                if (TypedArrayBindings.TryAdd(symbol, NumberStringArrayStorage))
+                    NumberStringArrayLiterals.Add(supplier.Array.left);
+                var supplierState = new Dictionary<int, MlirPlainClasses.Field> { [symbol] = field };
+                var captured = new MlirPlainClasses.ClosureObject(null, supplierState, [field],
+                    DelegateTarget: supplier.Function.symbol);
+                PlainClasses.ClosureObjects.Add(argument, captured);
+                PlainClasses.ClosureMethods.Add(supplier.Function.symbol, captured);
+                PlainClasses.Methods.Add(supplier.Function.symbol);
+                TypedCallbackTargets.Add(supplier.Function.symbol);
+                OwnedArrayReturns.Add(supplier.Function.symbol, NumberStringArrayStorage);
+            }
+            foreach (var group in groups)
+            {
+                if (group.SupplierParameters == null) continue;
+                foreach (var (parameter, argument) in group.SupplierParameters)
+                {
+                    var target = suppliers[argument].Function;
+                    TypedCallbackBindings.Add(parameter, target);
+                    foreach (int reference in names[parameter])
+                    {
+                        int call = Parents.at(reference);
+                        TypedCallbackCalls.Add(call, target);
+                        numberStringArrayCalls.Add(call);
+                    }
                 }
             }
             var inherited = parent.Select(capture => capture.Binding.symbol).ToHashSet();

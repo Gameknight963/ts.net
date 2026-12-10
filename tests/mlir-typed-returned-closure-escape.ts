@@ -305,3 +305,16 @@ function reportWithMutableVisitor(key: string): number {
 console.log(reportWithMutableVisitor("before"));
 mutableVisitor.name = (value: string): void => { console.log("replacement", value); };
 console.log(reportWithMutableVisitor("after"));
+type RetainedSnapshot = (number | string)[];
+function retainSnapshot(): number {
+    const path: RetainedSnapshot = ["root", 0];
+    const saved: { read?: () => RetainedSnapshot } = {};
+    function wrap(callback?: (read: () => RetainedSnapshot) => void): () => void {
+        return callback ? () => { callback(() => path.slice()); } : () => {};
+    }
+    const capture = wrap((read: () => RetainedSnapshot): void => { saved.read = read; });
+    capture();
+    path.push(9);
+    return saved.read ? saved.read().length : 0;
+}
+console.log(retainSnapshot());

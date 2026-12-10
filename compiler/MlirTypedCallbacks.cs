@@ -30,7 +30,8 @@ internal sealed partial class MlirPlainClasses
 
     internal sealed record CallbackGroup(int Parameter, int[] Calls, Dictionary<int, MlirLexicalBinding> Bindings,
         Node[] Targets, CallbackProjection Projection = null, bool ReturnsVoid = false,
-        Dictionary<int, Node> NamedArguments = null, Dictionary<int, int> BooleanResults = null)
+        Dictionary<int, Node> NamedArguments = null, Dictionary<int, int> BooleanResults = null,
+        Dictionary<int, int> SupplierParameters = null)
     {
         internal bool PresenceOnly => Projection is { RequiresDelegate: false } && Targets.Length == 1;
 
@@ -205,7 +206,8 @@ internal sealed partial class MlirPlainClasses
         IReadOnlySet<int> closureCaptures = null,
         IReadOnlyDictionary<int, (int Condition, int Arm)> guardedCreations = null,
         IReadOnlySet<int> discardedReturns = null,
-        IReadOnlyDictionary<int, int[]> callbackFieldActuals = null)
+        IReadOnlyDictionary<int, int[]> callbackFieldActuals = null,
+        IReadOnlySet<int> suppliers = null)
     {
         var groups = new List<CallbackGroup>();
         Node N(int id) => get_node(id, c);
@@ -245,6 +247,7 @@ internal sealed partial class MlirPlainClasses
                 Dictionary<int, Node> namedArguments = null;
                 TypeKind[] signature = null;
                 TypeKind resultKind = TypeKind.Void;
+                Dictionary<int, int> supplierParameters = null;
                 bool discardedResults = (projection == null || projection.Alias == 0) && !regexResults && calls.All(call =>
                     IsDiscardedExpression(call, c, captures, incoming, discardedReturns));
                 var booleanResults = !discardedResults && !regexResults && closureCaptures != null
@@ -255,7 +258,7 @@ internal sealed partial class MlirPlainClasses
                     Nodes(N(call).children).Any(arg => N(arg).kind == NodeKind.Spread))) continue;
                 groups.Add(new(parameter, calls, bindings, targets.Values.ToArray(), projection,
                     resultKind == TypeKind.Void, namedArguments,
-                    resultKind is TypeKind.Void or TypeKind.Boolean ? booleanResults : null));
+                    resultKind is TypeKind.Void or TypeKind.Boolean ? booleanResults : null, supplierParameters));
 
                 bool IncludeTarget(int argument)
                 {
@@ -316,9 +319,25 @@ internal sealed partial class MlirPlainClasses
                         output = (discardedResults || booleanResults != null) && !ReturnsValue(target)
                             ? TypeKind.Void : TypeKind.Shape;
                     }
-                    if (types.Any(type => type is not (TypeKind.Shape or TypeKind.Number or TypeKind.Boolean or TypeKind.String)) ||
-                        output is not (TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Shape or TypeKind.Void))
+                    if (output is not (TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Shape or TypeKind.Void))
                         return false;
+                    for (int position = 0; position < parameters.Length; position++)
+                    {
+                        if (types[position] is TypeKind.Shape or TypeKind.Number or TypeKind.Boolean or TypeKind.String)
+                            continue;
+                        var formal = parameters[position];
+                        if (types[position] != TypeKind.Any || suppliers == null || captures.Captured.Contains(formal.symbol) ||
+                            captures.TypedCallbackBindings.ContainsKey(formal.symbol) ||
+                            captures.ProjectedCallbackBindings.Contains(formal.symbol))
+                            return false;
+                        var actuals = calls.Select(call => Nodes(N(call).children).ElementAtOrDefault(position))
+                            .Distinct().ToArray();
+                        if (actuals.Length != 1 || !suppliers.Contains(actuals[0]) || !names.Contains(formal.symbol) ||
+                            names[formal.symbol].Any(read => !ExactCall(captures.Parents.at(read), read) ||
+                                N(captures.Parents.at(read)).children != 0 ||
+                                captures.TypedCallbackCalls.ContainsKey(captures.Parents.at(read)))) return false;
+                        (supplierParameters ??= []).TryAdd(formal.symbol, actuals[0]);
+                    }
                     if (regexResults && (output != TypeKind.Shape || types.Contains(TypeKind.Shape))) return false;
                     if (signature == null)
                     {
