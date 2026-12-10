@@ -16,7 +16,7 @@ function run(index: number): number {
     const entry = entries[index];
     const alias = entry;
     console.log("after index", entries.length, index);
-    console.log(alias.label, entry.value, alias.active);
+    console.log((alias as Entry).label, entry.value, alias.active);
     return entry.value + alias.label.length;
 }
 

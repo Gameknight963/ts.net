@@ -92,7 +92,7 @@ catch { console.log("missing callback"); }
 class Frame {
     private value: number;
     constructor(options: { size: number }) {
-        this.value = options.size;
+        this.value = (options as { size: number }).size;
     }
     size(): number { return this.value; }
 }

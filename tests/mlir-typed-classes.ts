@@ -301,9 +301,9 @@ class StreamFrame {
     constructor(options?: StreamFrameOptions | FrameHandler, onData?: FrameHandler) {
         if (typeof options == "function") onData = options as FrameHandler, options = {};
         this.onData = onData;
-        this.bytes = new Uint8Array(options ? (options.size ?? 2) : 3);
-        if (options && options.dictionary) {
-            this.bytes.set(options.dictionary.subarray(0, 2));
+        this.bytes = new Uint8Array(options ? ((options as StreamFrameOptions).size ?? 2) : 3);
+        if (options && (options as StreamFrameOptions).dictionary) {
+            this.bytes.set((options as StreamFrameOptions).dictionary!.subarray(0, 2));
         }
     }
 

@@ -602,11 +602,13 @@ internal sealed partial class MlirCapturePlan
             foreach (var (reference, storage) in required)
             {
                 if (values.ContainsKey(reference)) continue;
-                if (PlainProperty(reference) &&
-                    (calls[Parents.at(reference)].Any(site => site.group.Arguments[site.index].Contains(reference)) ||
-                     storage == Uint8ArrayStorage && TryFindByteSetUse(reference, incoming, c, out int set, out _) &&
-                     byteSets.TryGetValue(set, out var transfer) && transfer.Window.Source == reference) &&
+                if (PlainProperty(reference) && calls[Parents.at(reference)].Any(site =>
+                    site.group.Arguments[site.index].Contains(reference)) &&
                     QueueGuardedRecordField(reference, reference, storage)) return true;
+                if (storage == Uint8ArrayStorage && N(reference).kind is NodeKind.Property or NodeKind.Assert &&
+                    TryFindByteSetUse(reference, incoming, c, out int set, out _) &&
+                    byteSets.TryGetValue(set, out var transfer) && transfer.Window.Source == reference &&
+                    QueueRequiredGuardedField(reference, reference, storage)) return true;
                 if (N(reference) is not { kind: NodeKind.Name } name ||
                     patternBindings.ContainsKey(name.symbol) || bindings.ContainsKey(name.symbol) ||
                     TypedArrayBindings.ContainsKey(name.symbol) || declarations[name.symbol].Count() != 1) continue;
@@ -690,16 +692,27 @@ internal sealed partial class MlirCapturePlan
                 binding is not { Scope: > 0, IsVar: false, IsParameter: false, Source:
                     { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } } ||
                 Captured.Contains(binding.Source.symbol) || !windowCalls.TryGetValue(binding.Source.left, out var window) ||
-                !ExactByteWindow(window, incoming, c) || !PlainProperty(window.Source) || values.ContainsKey(window.Source)) return false;
+                !ExactByteWindow(window, incoming, c)) return false;
 
-            return QueueGuardedRecordField(window.Source, declaration, storage);
+            return QueueRequiredGuardedField(window.Source, declaration, storage);
+        }
+
+        bool QueueRequiredGuardedField(int source, int start, string storage)
+        {
+            if (incoming[source] == 1 && N(source) is
+                { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } assertion &&
+                is_text(get_token(assertion.token, c).text, "non-null assertion", c))
+                source = assertion.left;
+            return PlainProperty(source) && !values.ContainsKey(source) && QueueGuardedRecordField(source, start, storage);
         }
 
         bool QueueGuardedRecordField(int fieldId, int start, string storage)
         {
             var field = N(fieldId);
-            var receiver = N(field.left);
-            if (incoming[field.left] != 1 || receiver.kind != NodeKind.Name || Captured.Contains(receiver.symbol) ||
+            int receiverId = MlirPlainClasses.RecordReceiverNameNode(field.left, incoming, c);
+            if (receiverId == 0) return false;
+            var receiver = N(receiverId);
+            if (Captured.Contains(receiver.symbol) ||
                 declarations[receiver.symbol].Count() != 1 || names[receiver.symbol].Any(read =>
                     !MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true))) return false;
             for (int child = start, parent = Parents.at(child); parent != 0; child = parent, parent = Parents.at(child))
@@ -710,8 +723,8 @@ internal sealed partial class MlirCapturePlan
                 int testId = PlainProperty(branch.left) ? branch.left : OptionalRecordProjectionField(branch.left);
                 if (testId == 0 || incoming[testId] != 1) continue;
                 var test = N(testId);
-                if (test.name != field.name || incoming[test.left] != 1 ||
-                    N(test.left) is not { kind: NodeKind.Name } target || target.symbol != receiver.symbol) continue;
+                int testReceiver = MlirPlainClasses.RecordReceiverNameNode(test.left, incoming, c);
+                if (test.name != field.name || testReceiver == 0 || N(testReceiver).symbol != receiver.symbol) continue;
 
                 if (recordFields.TryGetValue(testId, out string existing) && existing != storage ||
                     recordFields.TryGetValue(fieldId, out existing) && existing != storage) return false;
@@ -911,9 +924,9 @@ internal sealed partial class MlirCapturePlan
                 !is_text(get_token(node.token, c).text, "&&", c)) return 0;
             var record = N(node.left);
             var member = N(node.right);
-            if (record.kind != NodeKind.Name || !PlainProperty(node.right) ||
-                N(member.left) is not { kind: NodeKind.Name } receiver || receiver.symbol != record.symbol ||
-                incoming[node.left] != 1 || incoming[member.left] != 1 || declarations[record.symbol].Count() != 1 ||
+            int receiver = MlirPlainClasses.RecordReceiverNameNode(member.left, incoming, c);
+            if (record.kind != NodeKind.Name || !PlainProperty(node.right) || incoming[node.left] != 1 ||
+                receiver == 0 || N(receiver).symbol != record.symbol || declarations[record.symbol].Count() != 1 ||
                 declarations[record.symbol].Single().Value is not { IsParameter: true } binding ||
                 !MlirPlainClasses.OptionalRecordCandidate(binding.Source, c)) return 0;
             return node.right;
@@ -969,7 +982,8 @@ internal sealed partial class MlirCapturePlan
             }
             return true;
 
-            (int Receiver, int Name) FieldKey(int id) => (N(N(id).left).symbol, N(id).name);
+            (int Receiver, int Name) FieldKey(int id) =>
+                (N(MlirPlainClasses.RecordReceiverNameNode(N(id).left, incoming, c)).symbol, N(id).name);
 
             bool PresenceTest(int reference)
             {

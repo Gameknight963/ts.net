@@ -1164,7 +1164,14 @@ internal sealed partial class MlirPlainClasses
         bool RecordParameter(int symbol) => names[symbol].Any(read =>
         {
             int parent = Parent(read);
-            return parent != 0 && N(parent).left == read && RecordReadName(N(parent), c) != 0;
+            if (parent == 0) return false;
+            int receiver = read;
+            if (N(parent).kind == NodeKind.Assert && RecordReceiverNameNode(parent, incoming, c) == read)
+            {
+                receiver = parent;
+                parent = Parent(parent);
+            }
+            return parent != 0 && N(parent).left == receiver && RecordReadName(N(parent), c) != 0;
         });
 
         IEnumerable<int> CallbackAlternatives(int expression)

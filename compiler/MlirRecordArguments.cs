@@ -27,6 +27,21 @@ internal sealed partial class MlirPlainClasses
             ? get_token(key.token, c).text : 0;
     }
 
+    // The assertion identifies a candidate receiver. Its layout and presence still need proof.
+    internal static int RecordReceiverNameNode(int receiver, int[] incoming, Compiler c)
+    {
+        if (receiver == 0 || incoming[receiver] != 1) return 0;
+        var node = get_node(receiver, c);
+        if (node is { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0, type: not 0 } &&
+            get_type(node.type, c).kind == TypeKind.Shape && is_text(get_token(node.token, c).text, "as", c))
+        {
+            receiver = node.left;
+            if (incoming[receiver] != 1) return 0;
+            node = get_node(receiver, c);
+        }
+        return node.kind == NodeKind.Name ? receiver : 0;
+    }
+
     internal static bool RecordDefaultArgumentMissing(int id, Compiler c) =>
         id == 0 || get_node(id, c) is { kind: NodeKind.Undefined, right: 0, third: 0, fourth: 0, children: 0 };
 
@@ -53,6 +68,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly List<RecordBinding> ValueInputs = [];
         internal readonly Dictionary<int, Field[]> Literals = list?.Records ?? [];
         internal readonly List<int> Reads = [];
+        internal readonly List<int> ReceiverAssertions = [];
         internal readonly List<int> Assignments = [];
         internal readonly List<int> Patterns = [];
         internal readonly List<int> ScalarShortCircuits = [];
@@ -523,6 +539,18 @@ internal sealed partial class MlirPlainClasses
                 return;
             }
             if (access.kind == NodeKind.Expression && access.left == reference) return;
+            if (access.kind == NodeKind.Assert && RecordReceiverNameNode(id, incoming, c) == reference)
+            {
+                int member = captures.Parents.at(id);
+                var read = N(member);
+                if (incoming[member] == 1 && read.left == id && RecordReadName(read, c) != 0 &&
+                    ReadOnlyUse(member, c, captures.Parents))
+                {
+                    binding.Reads.Add(member);
+                    binding.ReceiverAssertions.Add(id);
+                    return;
+                }
+            }
             if ((binding.Lexical is { IsParameter: false } || directRecordParameters.Contains(binding)) && IsTruthRead(reference)) return;
             if (binding.Optional == null &&
                 access is { kind: NodeKind.Binary, right: not 0, third: 0, fourth: 0, children: 0 } &&
@@ -930,6 +958,7 @@ internal sealed partial class MlirPlainClasses
             if (nullableBindings.Contains(binding)) NullableRecordBindings.Add(binding.Lexical.Storage.symbol);
             if (binding.Optional != null) OptionalRecordParameters.Add(binding.Lexical.Source.symbol);
             if (binding.HasDefault) DefaultRecordParameters.Add(binding.Lexical.Source.symbol);
+            RecordAssertions.UnionWith(binding.ReceiverAssertions);
             foreach (int read in binding.Reads)
             {
                 var field = layout.First(field => field.Name == RecordReadName(N(read), c));

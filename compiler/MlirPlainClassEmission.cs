@@ -290,10 +290,15 @@ internal sealed partial class MlirFrontend
             Effect("__tsnet_require_property_receiver", Not(missing), Literal(name));
         }
 
-        bool MayBeMissingRecordReceiver(int source) => owner.captures.PlainClasses.RecursiveRecordReads.Contains(source) ||
-            owner.captures.PlainClasses.NullableRowResultCalls.Contains(source) ||
-            N(source) is { kind: NodeKind.Name } receiver && owner.captures.PlainClasses.NullableRecordBindings.Contains(receiver.symbol) ||
-            owner.captures.PlainClasses.NullableListReads.Contains(source) && !IsBoundedClassIndex(source);
+        bool MayBeMissingRecordReceiver(int source)
+        {
+            var classes = owner.captures.PlainClasses;
+            var receiver = N(source);
+            if (receiver.kind == NodeKind.Assert && classes.RecordAssertions.Contains(source)) receiver = N(receiver.left);
+            return classes.RecursiveRecordReads.Contains(source) || classes.NullableRowResultCalls.Contains(source) ||
+                receiver.kind == NodeKind.Name && classes.NullableRecordBindings.Contains(receiver.symbol) ||
+                classes.NullableListReads.Contains(source) && !IsBoundedClassIndex(source);
+        }
 
         void WriteClrField(Value instance, MlirPlainClasses.Field field, Value value, Node node)
         {
