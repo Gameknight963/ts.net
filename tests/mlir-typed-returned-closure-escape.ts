@@ -64,9 +64,11 @@ function outerCapture(): void {
     }
     const absent = wrap();
     const present = wrap((value: number): void => { console.log("outer callback", value); });
+    const observers = [(): number => offset];
     offset = 7;
     absent(4);
     present(4);
+    console.log(observers[0]());
 }
 outerCapture();
 

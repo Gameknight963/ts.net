@@ -15,13 +15,15 @@ internal sealed partial class MlirCapturePlan
         Dictionary<int, MlirPlainClasses.RootCallSites> Siblings);
 
     readonly record struct ConditionalClosure(int Condition, int Parameter, Node Otherwise, int Creation, int[] State = null);
+    sealed record OuterCapture(Node Binding, int Owner, bool Primary, bool Alternate, MlirPlainClasses.Field Field);
 
     Dictionary<int, RecordClosure> FindRecordClosures(Compiler c,
         MlirPlainClasses.RootCallSites[] roots, ILookup<int, int> names, ILookup<int, int> functionValues,
         ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, HashSet<int> module, int[] incoming,
         Dictionary<int, LocalRecordFactory> localFactories = null,
         Dictionary<int, ConditionalClosure> conditionalClosures = null,
-        IReadOnlySet<int> liftedFactories = null)
+        IReadOnlySet<int> liftedFactories = null,
+        Dictionary<int, OuterCapture[]> wrapperCaptures = null)
     {
         bool mutableScalars = localFactories != null;
         var closures = new Dictionary<int, RecordClosure>();
@@ -64,7 +66,7 @@ internal sealed partial class MlirCapturePlan
                     !ClosureArm(choice.third, out var otherwise)) continue;
                 otherwiseId = get_symbol(otherwise.symbol, c).function;
                 namesByOwner ??= names.SelectMany(group => group).ToLookup(Owner);
-                if (namesByOwner[otherwiseId].Any(read => declarations[N(read).symbol].Any(entry =>
+                if (!lifted && namesByOwner[otherwiseId].Any(read => declarations[N(read).symbol].Any(entry =>
                     entry.Value.Scope != 0 && Owner(entry.Key) != otherwiseId && Owner(entry.Key) != factoryId))) continue;
                 conditional = new(creation, condition.symbol, otherwise, choice.third);
                 creation = choice.right;
@@ -72,8 +74,8 @@ internal sealed partial class MlirCapturePlan
             if (!ClosureArm(creation, out var function)) continue;
             var value = N(creation);
             // A lifted factory's own capture list excludes references from its returned arrows.
-            if (lifted && (UsesOuterLocal(value.left, factoryId) ||
-                otherwiseId != 0 && UsesOuterLocal(otherwiseId, factoryId))) continue;
+            OuterCapture[] fromParent = lifted ? PlanOuterCaptures(factoryId, sites, value.left, otherwiseId) : [];
+            if (fromParent == null) continue;
             var parameters = List(function.children).Select(N).ToArray();
             if (mutableScalars && (TypedClosures.ContainsKey(function.symbol) ||
                     function.type == 0 || ScalarClosureStorage(function, c) == null ||
@@ -190,6 +192,7 @@ internal sealed partial class MlirCapturePlan
                 closures.Add(function.symbol, new(factory, function, creation,
                     state, bindings.ToArray(), calls.ToArray(), storedValues.ToArray(), directFunctions));
                 if (conditional.Otherwise.symbol != 0) conditionalClosures.Add(function.symbol, conditional);
+                if (fromParent.Length != 0) wrapperCaptures.Add(function.symbol, fromParent);
             }
 
             bool ValidCapture(int id)
@@ -226,9 +229,62 @@ internal sealed partial class MlirCapturePlan
         }
         return closures;
 
-        bool UsesOuterLocal(int arm, int factory) => names.SelectMany(group => group).Any(read =>
-            Inside(read, arm) && declarations[N(read).symbol].Any(entry =>
-                entry.Value.Scope != 0 && Owner(entry.Key) != factory && !Inside(entry.Key, arm)));
+        OuterCapture[] PlanOuterCaptures(int factory, int[] sites, int primary, int alternate)
+        {
+            int enclosing = Owner(Parent(factory));
+            var used = new Dictionary<int, (int Declaration, bool Primary, bool Alternate)>();
+            if (!AddArm(primary, true) || alternate != 0 && !AddArm(alternate, false)) return null;
+            var captures = new List<OuterCapture>();
+            foreach (var (symbol, use) in used)
+            {
+                var binding = Declarations[use.Declaration];
+                bool parameter = binding.IsParameter;
+                if (binding.IsVar || binding.Storage.name == 0 || OmittedParameters.Contains(symbol) ||
+                    (parameter ? !OrdinaryForwardingParameter(binding.Source) :
+                        !LocalDeclaration(use.Declaration) ||
+                        sites.Any(site => !BindingPrecedes(use.Declaration, site, incoming, c))) ||
+                    names[symbol].Any(read => incoming[read] != 1 || WritesBinding(read, allowWrite: true) ||
+                        !parameter && Owner(read) == enclosing && !BindingPrecedes(use.Declaration, read, incoming, c)))
+                    return null;
+
+                string storage = ScalarClosureStorage(binding.Storage, c);
+                var record = PlainClasses.LocalInstances.GetValueOrDefault(symbol);
+                bool mutable = names[symbol].Any(read => WritesBinding(read, allowWrite: false));
+                MlirPlainClasses.Field field;
+                int name = binding.Storage.name;
+                if (mutable)
+                {
+                    int block = Parent(use.Declaration), body = N(enclosing).left;
+                    if (parameter || binding.Source.constant || storage is not ("!tsnet.number" or "!tsnet.optional_boolean") ||
+                        block != body && (Parent(block) != body || !IsDeclaratorGroup(block, incoming, c))) return null;
+                    var cell = new MlirPlainClasses.Field(name, 0, storage);
+                    field = new(name, 0, "!tsnet.clr_record", Nested: [cell], SharedCell: true);
+                }
+                else if (storage != null) field = new(name, 0, storage);
+                else if (record != null) field = new(name, 0, "!tsnet.clr_record", Nested: record);
+                else return null;
+                captures.Add(new(binding.Storage, enclosing, use.Primary, use.Alternate, field));
+            }
+            return captures.ToArray();
+
+            bool AddArm(int arm, bool primaryArm)
+            {
+                foreach (var group in names)
+                foreach (int read in group)
+                {
+                    if (!Inside(read, arm) || !declarations.Contains(group.Key)) continue;
+                    foreach (var (id, binding) in declarations[group.Key])
+                    {
+                        if (binding.Scope == 0 || Owner(id) == factory || Inside(id, arm)) continue;
+                        if (Owner(id) != enclosing || Owner(read) != arm || declarations[group.Key].Count() != 1)
+                            return false;
+                        var existing = used.GetValueOrDefault(group.Key);
+                        used[group.Key] = (id, primaryArm || existing.Primary, !primaryArm || existing.Alternate);
+                    }
+                }
+                return true;
+            }
+        }
 
         bool Inside(int id, int region)
         {
@@ -310,8 +366,9 @@ internal sealed partial class MlirCapturePlan
         var roots = MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming)
             .Concat(localSites).DistinctBy(sites => sites.Function.symbol).ToArray();
         var conditionalClosures = new Dictionary<int, ConditionalClosure>();
+        var wrapperCaptures = new Dictionary<int, OuterCapture[]>();
         var closures = FindRecordClosures(c, roots, names, values, declarations, module, incoming,
-            conditionalClosures: conditionalClosures, liftedFactories: liftedFactories).Values
+            conditionalClosures: conditionalClosures, liftedFactories: liftedFactories, wrapperCaptures: wrapperCaptures).Values
             .Where(closure => closure.StoredValues.Length == 0 && closure.Calls.Length != 0 &&
                 closure.State.Any(id => Declarations[id].IsParameter && ScalarClosureStorage(N(id), c) == null))
             .ToArray();
@@ -324,9 +381,35 @@ internal sealed partial class MlirCapturePlan
         var discardedReturns = closures.Where(closure => ScalarClosureStorage(closure.Function, c) == null &&
             closure.Calls.All(call => MlirPlainClasses.IsDiscardedExpression(call, c, this, incoming)))
             .Select(closure => get_symbol(closure.Function.symbol, c).function).ToHashSet();
+        var adopted = new Dictionary<int, (OuterCapture Capture, HashSet<int> Readers)>();
         PlanWrappers();
         foreach (var record in PlainClasses.FindCallbackFieldRecords(c, this, roots, names, incoming, parameters))
             PlanWrappers(record);
+        foreach (var (symbol, entry) in adopted)
+        {
+            var (capture, readers) = entry;
+            if (names[symbol].Any(read =>
+            {
+                int scope = Owner(read);
+                return scope != capture.Owner && !readers.Contains(scope) &&
+                    (!LocalArrowFunctions.TryGetValue(N(scope).symbol, out var direct) ||
+                        !direct.Captures.Any(binding => binding.symbol == symbol));
+            }))
+            {
+                Captured.Add(symbol);
+                continue;
+            }
+            if (capture.Field.SharedCell && !LocalArrowCells.TryAdd(symbol, capture.Field.Nested[0]) &&
+                LocalArrowCells[symbol] != capture.Field.Nested[0])
+            {
+                Captured.Add(symbol);
+                continue;
+            }
+            Captured.Remove(symbol);
+        }
+
+        OuterCapture[] ParentCaptures(RecordClosure closure) =>
+            wrapperCaptures.GetValueOrDefault(closure.Function.symbol) ?? [];
 
         void PlanWrappers(MlirPlainClasses.CallbackFieldRecord record = null)
         {
@@ -432,6 +515,14 @@ internal sealed partial class MlirCapturePlan
                 groups.SelectMany(group => group.Targets).GroupBy(target => target.symbol).Any(group => group.Count() != 1) ||
                 otherwise.symbol != 0 && !groups.Any(group => group.Parameter == conditional.Parameter && group.Projection != null))
                 return null;
+            var parent = ParentCaptures(closure);
+            foreach (var capture in parent)
+                if (capture.Primary) state.Add(capture.Binding.symbol, capture.Field);
+            var alternateNames = (conditional.State ?? []).Select(id => N(id).name)
+                .Concat(parent.Where(capture => capture.Alternate).Select(capture => capture.Field.Name));
+            if (state.Values.Select(field => field.Name).Distinct().Count() != state.Count ||
+                alternateNames.Distinct().Count() != (conditional.State?.Length ?? 0) + parent.Count(capture => capture.Alternate))
+                return null;
             return (state, groups, conditional, returnsVoid);
         }
 
@@ -439,21 +530,40 @@ internal sealed partial class MlirCapturePlan
             List<MlirPlainClasses.CallbackGroup> groups, ConditionalClosure conditional, bool returnsVoid)
         {
             foreach (var group in groups) group.Select(this);
+            var parent = ParentCaptures(closure);
+            if (parent.Length != 0)
+            {
+                var arrow = LocalArrowFunctions[closure.Factory.symbol] with
+                {
+                    Captures = parent.Select(capture => capture.Binding).ToArray()
+                };
+                UpdateDirectLocalFunction(arrow);
+                foreach (var capture in parent)
+                {
+                    int symbol = capture.Binding.symbol;
+                    if (!adopted.TryGetValue(symbol, out var entry)) adopted.Add(symbol, entry = (capture, []));
+                    if (capture.Primary) entry.Readers.Add(get_symbol(closure.Function.symbol, c).function);
+                    if (capture.Alternate) entry.Readers.Add(get_symbol(conditional.Otherwise.symbol, c).function);
+                }
+            }
+            var inherited = parent.Select(capture => capture.Binding.symbol).ToHashSet();
             if (conditional.Otherwise.symbol == 0)
             {
-                SelectRecordClosure(closure, state, module, c);
+                SelectRecordClosure(closure, state, module, c, inherited);
                 if (returnsVoid) VoidRecordClosures.Add(closure.Function.symbol);
                 return;
             }
-            SelectConditionalClosure(closure, state, conditional, returnsVoid);
+            SelectConditionalClosure(closure, state, conditional, returnsVoid, parent, inherited);
         }
 
         void SelectConditionalClosure(RecordClosure closure, Dictionary<int, MlirPlainClasses.Field> state,
-            ConditionalClosure conditional, bool returnsVoid)
+            ConditionalClosure conditional, bool returnsVoid, OuterCapture[] parent, HashSet<int> inherited)
         {
             var target = closure.Function;
             var alternateState = conditional.State.Select(N).ToDictionary(binding => binding.symbol,
                 binding => new MlirPlainClasses.Field(binding.name, 0, ScalarClosureStorage(binding, c)));
+            foreach (var capture in parent)
+                if (capture.Alternate) alternateState.Add(capture.Binding.symbol, capture.Field);
             SelectArm(closure.Creation, target, state);
             SelectArm(conditional.Creation, conditional.Otherwise, alternateState);
             TypedCallbackBindings.Add(closure.Factory.symbol, target);
@@ -476,7 +586,7 @@ internal sealed partial class MlirCapturePlan
                 PlainClasses.ClosureObjects.Add(creation, captured);
                 PlainClasses.ClosureMethods.Add(function.symbol, captured);
                 PlainClasses.Methods.Add(function.symbol);
-                Captured.ExceptWith(fields.Keys);
+                Captured.ExceptWith(fields.Keys.Where(symbol => !inherited.Contains(symbol)));
             }
         }
 
@@ -622,7 +732,7 @@ internal sealed partial class MlirCapturePlan
     }
 
     void SelectRecordClosure(RecordClosure closure, Dictionary<int, MlirPlainClasses.Field> state,
-        HashSet<int> module, Compiler c)
+        HashSet<int> module, Compiler c, IReadOnlySet<int> inherited = null)
     {
         var layout = state.Values.ToArray();
         var captured = new MlirPlainClasses.ClosureObject(null, state, layout);
@@ -630,7 +740,7 @@ internal sealed partial class MlirCapturePlan
         PlainClasses.ClosureMethods.Add(closure.Function.symbol, captured);
         PlainClasses.Methods.Add(closure.Function.symbol);
         PlainClasses.RecordResults.Add(closure.Factory.symbol, layout);
-        Captured.ExceptWith(state.Keys);
+        Captured.ExceptWith(state.Keys.Where(symbol => inherited?.Contains(symbol) != true));
         foreach (int declaration in closure.Bindings)
         {
             int symbol = get_node(declaration, c).symbol;

@@ -298,6 +298,11 @@ internal sealed partial class MlirCapturePlan
         if (arrow.Captures.Any(capture => OmittedParameters.Contains(capture.symbol)))
             arrow = arrow with { Captures = arrow.Captures.Where(capture => !OmittedParameters.Contains(capture.symbol)).ToArray() };
         ElidedLocalFunctionBindings.Add(binding);
+        UpdateDirectLocalFunction(arrow);
+    }
+
+    void UpdateDirectLocalFunction(LocalArrow arrow)
+    {
         LocalArrowFunctions[arrow.Sites.Function.symbol] = arrow;
         foreach (int call in arrow.Sites.Calls) LocalArrowCalls[call] = arrow;
     }

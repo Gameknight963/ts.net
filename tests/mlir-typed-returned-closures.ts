@@ -185,3 +185,37 @@ console.log(observeVisitor(1, { onValue: firstValue, onBegin: suppressValue }));
 console.log(observeVisitor(2, { onAfter: firstValue, onValue: secondValue }));
 console.log(observeVisitor(3, { onBegin: undefined, onValue: firstValue }));
 console.log(observeVisitor(4, {}));
+
+function sharedVisitor(visitor: Visitor): number {
+    let count = 0;
+    let active = true;
+
+    function wrapValue(callback?: Notice): Notice {
+        return callback ? (value: number): void => {
+            count += value;
+            active = !active;
+            callback(count);
+        } : (_value: number): void => {};
+    }
+    function wrapAfter(callback?: Notice): Notice {
+        return callback ? (value: number): void => {
+            if (active) callback(count + value);
+        } : (_value: number): void => {};
+    }
+
+    const value = wrapValue(visitor.onValue);
+    const after = wrapAfter(visitor.onAfter);
+    value(1);
+    after(100);
+    try { value(2); } catch { console.log("caught", count); }
+    after(100);
+    value(4);
+    after(100);
+    return count;
+}
+function checkedCount(value: number): void {
+    console.log("count", value);
+    if (value === 3) throw new Error("stop");
+}
+function trackedCount(value: number): void { console.log("after count", value); }
+console.log(sharedVisitor({ onValue: checkedCount, onAfter: trackedCount }));

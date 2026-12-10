@@ -41,9 +41,24 @@ internal sealed partial class MlirFrontend
             foreach (var selector in closure.Selectors ?? [])
                 WriteClrField(instance, selector, Condition(selector.Initializer), node);
             foreach (var (symbol, field) in closure.State)
-                WriteClrField(instance, field, Read(Binding(symbol)), node);
+            {
+                var binding = Binding(symbol);
+                WriteClrField(instance, field, field.SharedCell ? ReadLocalArrowCell(binding) : Read(binding), node);
+            }
             return closure.DelegateTarget == 0
                 ? instance : CreateTypedCallback(owner.functions[closure.DelegateTarget], instance);
+        }
+
+        Value ReadClosureField(Value receiver, MlirPlainClasses.Field field)
+        {
+            var value = ReadClrField(receiver, field);
+            return field.SharedCell ? ReadClrField(value, field.Nested[0]) : value;
+        }
+
+        void WriteClosureField(Value receiver, MlirPlainClasses.Field field, Value value, Node node)
+        {
+            if (field.SharedCell) WriteClrField(ReadClrField(receiver, field), field.Nested[0], value, node);
+            else WriteClrField(receiver, field, value, node);
         }
 
         Value CallConditionalClosure(Node call, MlirPlainClasses.ClosureMethodChoice choice)

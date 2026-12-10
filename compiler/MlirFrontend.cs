@@ -2256,7 +2256,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 var receiver = ClosureReceiver(closure);
                 if (node.symbol == closure.Self) return receiver;
-                if (closure.State.TryGetValue(node.symbol, out var field)) return ReadClrField(receiver, field);
+                if (closure.State.TryGetValue(node.symbol, out var field)) return ReadClosureField(receiver, field);
             }
             if (owner.captures.PlainClasses.Instances.TryGetValue(node.symbol, out var fields))
             {
@@ -2318,7 +2318,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             if (ClosureMethod is { } closure && closure.State.TryGetValue(symbol, out var field))
             {
-                WriteClrField(ClosureReceiver(closure), field, value, binding);
+                WriteClosureField(ClosureReceiver(closure), field, value, binding);
                 return value;
             }
             if (owner.captures.LocalArrowCells.TryGetValue(symbol, out var cellField))
