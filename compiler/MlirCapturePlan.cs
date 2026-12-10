@@ -1,4 +1,5 @@
 using System.Text;
+using Tsnet.Mlir;
 using static Tsnet.Compiler.CompilerFunctions;
 
 namespace Tsnet.Compiler;
@@ -270,7 +271,12 @@ internal sealed partial class MlirCapturePlan
             if (result.ByteRecordKeyCalls.Count != 0) result.PlanTypedArrays(c);
             result.FinalizeLocalArrows(c);
             result.PlanTypedCollections(c);
+            // Return analysis needs to know which property reads call a closed getter.
+            result.PlainClasses.Select(c, result, beforeRegExp: true);
             result.PlanTypedRegExp(c);
+            if (result.PlainClasses.StaticGettersNeedingReturnTypes.Any(getter =>
+                !result.PlainClasses.RecordResults.ContainsKey(getter) && !result.RegExpReturns.Contains(getter)))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A static getter needs a proven return type.");
             result.PlanReturnedClosures(c);
             result.PlanMutableReturnedClosures(c);
             result.PlanStringRowLists(c);

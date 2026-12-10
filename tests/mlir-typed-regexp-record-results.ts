@@ -35,3 +35,15 @@ console.log(second.selected.heading.test("n"), normal.heading.lastIndex, second.
 console.log(second.selected.shared.marker.test("s"), alternative.selected.shared.marker.lastIndex);
 const combined = { ...forward(true), marker: new RegExp("^r") };
 console.log(combined.selected.heading.lastIndex, combined.marker.test("r"));
+
+class Grammar {
+    static get rules() {
+        return { heading: /^#/g, revision: 1 };
+    }
+    static get marker(): RegExp { return /^-/g; }
+}
+
+const before = Grammar.rules;
+console.log(before.heading.test("# heading"), before.heading.lastIndex, before.revision);
+console.log(Grammar.rules.heading.lastIndex);
+console.log(Grammar.marker.test("- item"), Grammar.marker.lastIndex);

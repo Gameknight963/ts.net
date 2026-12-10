@@ -30,6 +30,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field> Writes = [];
     internal readonly Dictionary<int, int> Calls = [];
     internal readonly Dictionary<int, (int ClassSymbol, int GetterSymbol)> StaticGetterReads = [];
+    internal readonly HashSet<int> StaticGettersNeedingReturnTypes = [];
 
     internal static bool ReadOnlyUse(int id, Compiler c, Vector<int> parents, bool stopAtOuterProperty = false)
     {
@@ -91,7 +92,7 @@ internal sealed partial class MlirPlainClasses
         }
     }
 
-    internal void Select(Compiler c, MlirCapturePlan captures)
+    internal void Select(Compiler c, MlirCapturePlan captures, bool beforeRegExp = false)
     {
         Node N(int id) => get_node(id, c);
         bool IsFieldName(int id)
@@ -175,7 +176,7 @@ internal sealed partial class MlirPlainClasses
         {
             var declaration = N(id);
             var call = N(declaration.left);
-            if (!Binding(id) || call.left == 0) return;
+            if (!Binding(id) || call.left == 0 || ClassDeclarations.ContainsKey(id)) return;
             var classSites = new Dictionary<int, FactoryArgument[]>();
             var factoryParameters = new Dictionary<int, string>();
             var parameterReads = new HashSet<int>();
@@ -264,6 +265,14 @@ internal sealed partial class MlirPlainClasses
             var klass = N(inner.left);
             if (klass.kind != NodeKind.ClassValue || klass.left == 0 ||
                 klass.third != 0 || !Marker(klass.fourth, "instance")) return;
+            if (beforeRegExp && (returningFactory != 0 || !List(klass.children).Any(member =>
+            {
+                var property = N(member);
+                if (!property.constant || property.left == 0 || !Marker(property.third, "accessor") ||
+                    !N(property.third).constant) return false;
+                int method = SoleFunction(property.left);
+                return method != 0 && get_type(N(method).type, c).kind is TypeKind.Shape or TypeKind.Any or TypeKind.Unknown;
+            }))) return;
             var staticInit = N(inner.next);
             if (staticInit.kind != NodeKind.ClassStatic || !IsName(staticInit.left, inner.symbol) ||
                 staticInit.right == 0 || staticInit.next == 0) return;
@@ -366,6 +375,7 @@ internal sealed partial class MlirPlainClasses
             var publicMethods = new Dictionary<int, int>();
             var privateMethods = new Dictionary<int, int>();
             var staticGetters = new Dictionary<int, int>();
+            var gettersNeedingTypes = new HashSet<int>();
             var methodReceivers = new Dictionary<int, int>();
             foreach (int methodId in List(klass.children))
             {
@@ -376,8 +386,9 @@ internal sealed partial class MlirPlainClasses
                 if (functionId == 0) return;
                 var fn = N(functionId);
                 int receiver = fn.fourth == 0 ? 0 : N(fn.fourth).symbol;
-                if (get_type(fn.type, c).kind is not (TypeKind.Number or TypeKind.Boolean or TypeKind.String) ||
-                    fn.third != 0 || fn.fourth != 0 && (fn.fourth != fn.children || N(fn.fourth).name != 0 || receiver == 0) ||
+                var resultKind = get_type(fn.type, c).kind;
+                bool scalar = resultKind is TypeKind.Number or TypeKind.Boolean or TypeKind.String;
+                if (fn.third != 0 || fn.fourth != 0 && (fn.fourth != fn.children || N(fn.fourth).name != 0 || receiver == 0) ||
                     !methodReceivers.TryAdd(fn.symbol, receiver)) return;
                 if (property.constant)
                 {
@@ -385,9 +396,14 @@ internal sealed partial class MlirPlainClasses
                         property.symbol != 0 || !Marker(property.third, "accessor") || !N(property.third).constant ||
                         fn.children != 0 || fn.fourth != 0 || fn.right != 0 || fn.internal_continuation ||
                         !staticGetters.TryAdd(property.name, fn.symbol)) return;
+                    if (!scalar)
+                    {
+                        if (!beforeRegExp || resultKind is not (TypeKind.Shape or TypeKind.Any or TypeKind.Unknown)) return;
+                        gettersNeedingTypes.Add(fn.symbol);
+                    }
                     continue;
                 }
-                if (property.third != 0) return;
+                if (!scalar || property.third != 0) return;
                 int firstParameter = fn.fourth == 0 ? fn.children : N(fn.fourth).next;
                 if (List(firstParameter).Any(param => N(param).kind != NodeKind.Variable || N(param).constant ||
                     N(param).left != 0 || N(param).right != 0 || N(param).third != 0)) return;
@@ -783,6 +799,7 @@ internal sealed partial class MlirPlainClasses
             foreach (var (construction, classSymbol) in constructionClasses)
                 Constructions.Add(construction, new(classSymbol, layout, initialAssignments));
             foreach (var (read, target) in staticReads) StaticGetterReads.Add(read, target);
+            StaticGettersNeedingReturnTypes.UnionWith(gettersNeedingTypes);
             foreach (int symbol in instanceSymbols) Instances.Add(symbol, layout);
             foreach (int symbol in localInstances) LocalInstances.Add(symbol, layout);
             foreach (var (symbol, literal) in lists)

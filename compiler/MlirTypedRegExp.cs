@@ -113,6 +113,7 @@ internal sealed partial class MlirCapturePlan
         var closureCalls = PlainClasses.Calls.ToLookup(call => call.Value, call => call.Key);
         var rootCalls = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming).ToArray();
         var directCallsByFunction = rootCalls.ToDictionary(group => group.Function.symbol, group => group.Calls);
+        var staticGetterSites = PlainClasses.StaticGetterReads.ToLookup(site => site.Value.GetterSymbol, site => site.Key);
         var returnedClosures = FindRecordClosures(c, rootCalls, names, functionValues, declarations, module, incoming);
         var storedClosures = returnedClosures.Values.SelectMany(closure =>
             closure.StoredValues.Select(id => (Id: id, Method: closure.Function.symbol)))
@@ -728,6 +729,11 @@ internal sealed partial class MlirCapturePlan
                 requiredValues.Add(expression);
                 regexFlow.Add((expression, owner));
             }
+            if (PlainClasses.StaticGettersNeedingReturnTypes.Contains(function.symbol))
+            {
+                foreach (int read in staticGetterSites[function.symbol]) AddCall(read);
+                return true;
+            }
             if (PlainClasses.ClosureMethods.ContainsKey(function.symbol))
             {
                 foreach (int call in closureCalls[function.symbol]) AddCall(call);
@@ -778,7 +784,8 @@ internal sealed partial class MlirCapturePlan
             int symbol = N(owner).symbol;
             if (recordResults.TryGetValue(symbol, out var existing))
                 return MlirPlainClasses.SameFieldLayout(existing, layout);
-            if (!directCallsByFunction.TryGetValue(symbol, out var sites) || declarations.Contains(symbol) ||
+            if ((!directCallsByFunction.TryGetValue(symbol, out var sites) &&
+                !PlainClasses.StaticGettersNeedingReturnTypes.Contains(symbol)) || declarations.Contains(symbol) ||
                 PlainClasses.RecordResults.ContainsKey(symbol) || !ReturnedValues(owner, out var expressions)) return false;
             recordResults.Add(symbol, layout);
             foreach (int expression in expressions)
@@ -786,7 +793,7 @@ internal sealed partial class MlirCapturePlan
                 requiredRecords.Add((expression, layout));
                 if (N(expression).kind == NodeKind.Object && !AddRecordLiteral(expression)) return false;
             }
-            return sites.All(call => QueueRecord(call, layout));
+            return (sites ?? staticGetterSites[symbol]).All(call => QueueRecord(call, layout));
         }
 
         bool AddRecordLiteral(int id)
