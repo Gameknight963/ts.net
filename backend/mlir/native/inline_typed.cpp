@@ -210,8 +210,18 @@ struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
 
         OpPassManager inliner(ModuleOp::getOperationName());
         std::string pipeline = "inline{default-pipeline=\"canonicalize{top-down=false}\"";
-        if (inliningThreshold.getValue() != -1U)
-            pipeline += " inlining-threshold=" + std::to_string(inliningThreshold.getValue());
+        if (inliningThreshold.getValue() != -1U) {
+            bool hasLargeCallee = llvm::any_of(counts, [](const auto &entry) {
+                unsigned operations = 0;
+                return entry.first->walk([&](Operation *) {
+                    return ++operations >= largeBody ? WalkResult::interrupt() : WalkResult::advance();
+                }).wasInterrupted();
+            });
+            if (hasLargeCallee)
+                pipeline += " inlining-threshold=" + std::to_string(inliningThreshold.getValue());
+            else
+                module->setAttr("tsnet.skipped_inlining_limit", UnitAttr::get(&getContext()));
+        }
         pipeline += '}';
         auto result = parsePassPipeline(pipeline, inliner);
         if (succeeded(result)) result = runPipeline(inliner, module);

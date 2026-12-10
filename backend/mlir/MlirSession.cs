@@ -21,6 +21,7 @@ public sealed class MlirSession : IDisposable
     const string TypedBoundedInliningPipeline = "builtin.module(tsnet-inline-typed{inlining-threshold=100}" + AfterInlining + TypedCleanup;
     const string TypedFullInliningPipeline = "builtin.module(" + InlinePass + AfterInlining + TypedCleanup;
     static readonly string KeptCallsAttribute = Convert.ToHexString("tsnet.kept_large_calls"u8);
+    static readonly string InlineLimitSkippedAttribute = Convert.ToHexString("tsnet.skipped_inlining_limit"u8);
     static readonly Encoding Utf8 = new UTF8Encoding(false, true);
     readonly object gate = new();
     readonly SessionHandle handle;
@@ -104,19 +105,24 @@ public sealed class MlirSession : IDisposable
             passes.Replace(",tsnet-string-scans,", scanPass, StringComparison.Ordinal), allowUnregisteredDialects);
 
         if (pipeline != TypedDefaultPipeline) return Emit(OptimizeForBindings(pipeline));
-        var bounded = OptimizeForBindings(TypedBoundedInliningPipeline);
-        try
+        var module = OptimizeForBindings(TypedBoundedInliningPipeline);
+        if (module.Attributes.FirstOrDefault(attribute =>
+            string.Equals(attribute.NameHex, InlineLimitSkippedAttribute, StringComparison.OrdinalIgnoreCase)) is { } skipped)
+            module = module with { Attributes = module.Attributes.Remove(skipped) };
+        else
         {
-            return Emit(KeptCalls(bounded) is { } retained
-                ? bounded with { Attributes = bounded.Attributes.Remove(retained) } : bounded);
-        }
-        catch (Exception error) when (error is MlirTypedRejectionException or MlirStringRepresentationException)
-        {
-            // An inlined call can be required for a typed argument or result proof.
-            // Retry with the ordinary inliner even when the size limit left no marker.
+            try
+            {
+                return Emit(KeptCalls(module) is { } retained
+                    ? module with { Attributes = module.Attributes.Remove(retained) } : module);
+            }
+            catch (Exception error) when (error is MlirTypedRejectionException or MlirStringRepresentationException)
+            {
+                // An inlined call can be required for a typed argument or result proof.
+                module = OptimizeForBindings(pipeline);
+            }
         }
 
-        var module = OptimizeForBindings(pipeline);
         var marker = KeptCalls(module);
         if (marker == null) return Emit(module);
         try
