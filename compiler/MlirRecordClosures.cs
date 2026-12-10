@@ -201,8 +201,14 @@ internal sealed partial class MlirCapturePlan
                     PlainClasses.Instances.ContainsKey(consumer.symbol) || PlainClasses.LocalInstances.ContainsKey(consumer.symbol))
                 { closed = false; break; }
                 var binding = Declarations[parent];
+                bool helperCapture = Captured.Contains(consumer.symbol) && consumer.constant &&
+                    (conditional.Otherwise.symbol != 0 || absentClosures != null) &&
+                    localArrowReaders.ContainsKey(consumer.symbol);
                 if (module.Contains(parent) ? !consumer.constant : binding.Scope == 0 ||
-                    Captured.Contains(consumer.symbol) || !names[consumer.symbol].All(read => Follows(parent, read)))
+                    Captured.Contains(consumer.symbol) && !helperCapture ||
+                    !names[consumer.symbol].All(read => Follows(parent, read) ||
+                        helperCapture && (Owner(read) == Owner(parent)
+                            ? BindingPrecedes(parent, read, incoming, c) : DirectConsumer(read))))
                 { closed = false; break; }
                 foreach (int read in names[consumer.symbol]) uses.Enqueue(read);
             }
@@ -234,6 +240,14 @@ internal sealed partial class MlirCapturePlan
             }
 
             bool ReadBy(int declaration, int function) => names[N(declaration).symbol].Any(read => Owner(read) == function);
+
+            bool DirectConsumer(int read)
+            {
+                int call = Parent(read);
+                return incoming[read] == 1 && incoming[call] == 1 &&
+                    N(call) is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } invocation &&
+                    invocation.left == read;
+            }
 
             bool ReadOnlyRowParameter(Node parameter) =>
                 HasStringArrayElements(parameter, c) && declarations[parameter.symbol].Count() == 1 &&
@@ -645,15 +659,7 @@ internal sealed partial class MlirCapturePlan
             var target = closure.Function;
             TypedCallbackTargets.Add(target.symbol);
             if (returnsVoid) VoidCallbackTargets.Add(target.symbol);
-            TypedCallbackBindings.Add(closure.Factory.symbol, target);
-            foreach (int declaration in closure.Bindings)
-            {
-                int symbol = N(declaration).symbol;
-                TypedCallbackBindings.Add(symbol, target);
-                if (module.Contains(declaration)) StaticCallbacks.Add(symbol);
-                Captured.Remove(symbol);
-            }
-            foreach (int call in closure.Calls) TypedCallbackCalls.Add(call, target);
+            SelectWrapperConsumers(closure);
         }
 
         (Dictionary<int, MlirPlainClasses.Field> State, List<MlirPlainClasses.CallbackGroup> Groups,
@@ -767,15 +773,7 @@ internal sealed partial class MlirCapturePlan
                 if (capture.Alternate) alternateState.Add(capture.Binding.symbol, capture.Field);
             SelectArm(closure.Creation, target, state);
             SelectArm(conditional.Creation, conditional.Otherwise, alternateState);
-            TypedCallbackBindings.Add(closure.Factory.symbol, target);
-            foreach (int declaration in closure.Bindings)
-            {
-                int symbol = N(declaration).symbol;
-                TypedCallbackBindings.Add(symbol, target);
-                if (module.Contains(declaration)) StaticCallbacks.Add(symbol);
-                Captured.Remove(symbol);
-            }
-            foreach (int call in closure.Calls) TypedCallbackCalls.Add(call, target);
+            SelectWrapperConsumers(closure);
 
             void SelectArm(int creation, Node function, Dictionary<int, MlirPlainClasses.Field> fields)
             {
@@ -789,6 +787,24 @@ internal sealed partial class MlirCapturePlan
                 PlainClasses.Methods.Add(function.symbol);
                 Captured.ExceptWith(fields.Keys.Where(symbol => !inherited.Contains(symbol)));
             }
+        }
+
+        void SelectWrapperConsumers(RecordClosure closure)
+        {
+            var target = closure.Function;
+            TypedCallbackBindings.Add(closure.Factory.symbol, target);
+            foreach (int declaration in closure.Bindings)
+            {
+                int symbol = N(declaration).symbol;
+                TypedCallbackBindings.Add(symbol, target);
+                if (module.Contains(declaration))
+                {
+                    StaticCallbacks.Add(symbol);
+                    Captured.Remove(symbol);
+                }
+                else if (Captured.Contains(symbol)) LocalCallbackCaptures.Add(symbol);
+            }
+            foreach (int call in closure.Calls) TypedCallbackCalls.Add(call, target);
         }
 
         bool SameCallbackParameters(Node first, Node second)

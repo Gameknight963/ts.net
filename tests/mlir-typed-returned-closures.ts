@@ -331,3 +331,36 @@ function observeVoidResult(value: number): number {
     return value;
 }
 console.log(observeVoidResult(8));
+
+function observeLocalWrapperHelpers(value: number): number {
+    type Callback = (value: number, index: number) => void;
+    function wrap(callback?: Callback): (value: number) => void {
+        return callback
+            ? (input: number): void => { callback(input, input + 1); }
+            : (input: number): void => { console.log("missing", input); };
+    }
+    const report = wrap((input: number): void => { console.log("report", input); });
+    const alias = report;
+    function readFirst(input: number): void { alias(input); }
+    function readSecond(input: number): number {
+        alias(input + 1);
+        return input + 1;
+    }
+    readFirst(value);
+    return readSecond(value);
+}
+console.log(observeLocalWrapperHelpers(10));
+
+function observeOmittedWrapperHelper(value: number): number {
+    type Callback = (value: number) => void;
+    function wrap(callback?: Callback): (value: number) => void {
+        return callback
+            ? (input: number): void => { callback(input); }
+            : (input: number): void => { console.log("omitted", input); };
+    }
+    const report = wrap();
+    function read(input: number): void { report(input); }
+    read(value);
+    return value;
+}
+console.log(observeOmittedWrapperHelper(20));

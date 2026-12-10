@@ -13,6 +13,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> LocalArrowArrayReferences = [];
     internal readonly HashSet<int> VoidDirectArrows = [];
     internal readonly HashSet<int> LocalRecordCaptures = [];
+    readonly HashSet<int> LocalCallbackCaptures = [];
 
     readonly Dictionary<int, LocalArrow> localArrowCandidates = [];
     readonly Dictionary<int, HashSet<int>> localArrowReaders = [];
@@ -213,10 +214,12 @@ internal sealed partial class MlirCapturePlan
 
     void FinalizeLocalArrows(Compiler c, bool afterRecordArguments = false)
     {
-        if (afterRecordArguments && !LocalRecordCaptures.Overlaps(Captured) && !OmittedParameters.Overlaps(Captured)) return;
+        if (afterRecordArguments && !LocalRecordCaptures.Overlaps(Captured) &&
+            !OmittedParameters.Overlaps(Captured) && !LocalCallbackCaptures.Overlaps(Captured)) return;
 
         bool HasIntegerArray(Node node) => OwnedIntegerStorage(TypedArrayBindings.GetValueOrDefault(node.symbol));
-        bool UsesDirectValue(int symbol) => LocalRecordCaptures.Contains(symbol) || OmittedParameters.Contains(symbol);
+        bool UsesDirectValue(int symbol) => LocalRecordCaptures.Contains(symbol) ||
+            OmittedParameters.Contains(symbol) || LocalCallbackCaptures.Contains(symbol);
         bool HasRecord(Node node) => LocalRecordCaptures.Contains(node.symbol) &&
             !TypedArrayBindings.ContainsKey(node.symbol) &&
             (!PlainClasses.NullableRecordBindings.Contains(node.symbol) ||
@@ -225,7 +228,8 @@ internal sealed partial class MlirCapturePlan
             !PlainClasses.ErasedFunctions.Contains(arrow.Sites.Function.symbol) &&
             (!LocalArrowFunctions.TryGetValue(arrow.Sites.Function.symbol, out var selected) || ReferenceEquals(selected, arrow)) &&
             arrow.Captures.All(node => get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String ||
-                HasIntegerArray(node) || HasRecord(node) || OmittedParameters.Contains(node.symbol)) &&
+                HasIntegerArray(node) || HasRecord(node) || OmittedParameters.Contains(node.symbol) ||
+                LocalCallbackCaptures.Contains(node.symbol)) &&
             arrow.Captures.Count(HasIntegerArray) <= 1)
             .Select(arrow => arrow.Sites.Function.symbol).ToHashSet();
         // One rejected arrow can invalidate other arrows through their shared cells.
@@ -262,7 +266,7 @@ internal sealed partial class MlirCapturePlan
         }
         var localProcedures = LocalArrowFunctions.Values.Where(arrow => arrow.Captures.Any(capture =>
             LocalArrowArrayReferences.Contains(capture.symbol) || LocalArrowCells.ContainsKey(capture.symbol) ||
-            PlainClasses.Lists.ContainsKey(capture.symbol)));
+            PlainClasses.Lists.ContainsKey(capture.symbol) || LocalCallbackCaptures.Contains(capture.symbol)));
         foreach (var sites in ModuleArrows.Values.Concat(ImmediateArrows.Values).Concat(localProcedures.Select(arrow => arrow.Sites)))
         {
             if (sites.Calls.All(DiscardsResult) && HasOnlyBareReturns(sites.Function.left))

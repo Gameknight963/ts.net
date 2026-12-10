@@ -145,3 +145,24 @@ function observeHiddenResult(value: number): number {
     return value;
 }
 console.log(observeHiddenResult(8));
+
+function observeWrapperHelperBeforeInitialization(value: number): number {
+    type Callback = (value: number) => void;
+    function wrap(callback?: Callback): (value: number) => void {
+        return callback
+            ? (input: number): void => { callback(input); }
+            : (_input: number): void => {};
+    }
+    function read(input: number): number {
+        report(input);
+        return input;
+    }
+    try {
+        read(value);
+    } catch {
+        console.log("wrapper unavailable");
+    }
+    const report = wrap((input: number): void => { console.log("report", input); });
+    return read(value);
+}
+console.log(observeWrapperHelperBeforeInitialization(10));
