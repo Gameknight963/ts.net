@@ -232,6 +232,7 @@ internal static partial class MlirAssemblyEmitter
                 "Split" => Signature(Kind.StringArray, Kind.String, Kind.OptionalString, Kind.Number),
                 "Slice" => Signature(Kind.StringArray, Kind.StringArray, Kind.Number, Kind.Number),
                 "At" => Signature(Kind.OptionalString, Kind.StringArray, Kind.Number),
+                "Includes" => Signature(Kind.Boolean, Kind.StringArray, Kind.OptionalString, Kind.Number),
                 "Shift" => Signature(Kind.OptionalString, Kind.StringArray),
                 "SpliceTail" => Signature(Kind.StringArray, Kind.StringArray, Kind.Number, Kind.Boolean),
                 "Length" => Signature(Kind.Double, Kind.StringArray),

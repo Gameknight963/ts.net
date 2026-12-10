@@ -225,3 +225,20 @@ function readHeadersEarly(ready: boolean): number {
 
 console.log(headerLengths(true), headerLengths(false));
 console.log(readHeadersEarly(false), readHeadersEarly(true));
+
+const searchable: string[] = new Array<string>(4);
+searchable[1] = "xyz";
+searchable[3] = "undefined";
+console.log(searchable.includes("xyz", -3.8), searchable.includes("xyz", -2));
+console.log(searchable.includes("xyz", 0 / 0), searchable.includes("xyz", 1 / 0));
+console.log(searchable.includes("undefined", -1));
+// @ts-expect-error Holes match undefined at runtime.
+console.log(searchable.includes(undefined, 2), searchable.includes(undefined, 3));
+// @ts-expect-error The extra argument appends the needle before the search.
+console.log(searchable.includes("tail", 4, searchable.push("tail")));
+
+const sparseSearch: string[] = [];
+sparseSearch[4294967294] = "far";
+console.log(sparseSearch.includes("far", -2), sparseSearch.includes("absent", -2));
+// @ts-expect-error A sparse hole is also undefined.
+console.log(sparseSearch.includes(undefined));

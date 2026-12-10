@@ -72,6 +72,19 @@ public sealed class TypedStringArray
         return position >= 0 && position < elements.Length ? elements.Get((uint)position) : null;
     }
 
+    readonly struct StringMatch(string value) : IArrayMatch<string>
+    {
+        public bool Matches(string candidate) => candidate == value;
+    }
+
+    public static bool Includes(TypedStringArray array, string value, double? fromIndex)
+    {
+        ref var elements = ref array.storage.Elements;
+        var start = JsArray.SliceBound(fromIndex.GetValueOrDefault(), elements.Length);
+        var match = new StringMatch(value);
+        return elements.Find(start, elements.Length, ref match) >= 0;
+    }
+
     public static string Shift(TypedStringArray array) => array.storage.Elements.ShiftFirst();
 
     public static TypedStringArray SpliceTail(TypedStringArray array, double? start, bool hasStart)

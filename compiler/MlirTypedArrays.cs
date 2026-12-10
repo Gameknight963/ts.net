@@ -653,9 +653,21 @@ internal sealed partial class MlirFrontend
             if (!strings && !IsNumericArrayExpression(target.left)) return false;
             string method = owner.Text(target.name);
             if (method is not ("push" or "pop" or "join") &&
-                !(strings ? method is "slice" or "at" or "shift" or "splice" : method == "copyWithin")) return false;
+                !(strings ? method is "slice" or "at" or "shift" or "splice" or "includes" : method == "copyWithin")) return false;
 
             var array = CheckStringRow(Expression(target.left), target.left, method);
+            if (method == "includes")
+            {
+                int search = call.children;
+                int start = search == 0 ? 0 : N(search).next;
+                if (search != 0 && N(search).kind == NodeKind.Spread || start != 0 && N(start).kind == NodeKind.Spread)
+                    throw RejectTyped(call, "Spread array arguments require the compatibility path");
+                var needle = Pack(StringOperand(search));
+                var index = Pack(OptionalNumberOperand(start, call));
+                EvaluateIgnoredArguments(start == 0 ? 0 : N(start).next);
+                result = Call("__tsnet_includes_string_array", "i1", array, needle, index);
+                return true;
+            }
             if (method == "slice")
             {
                 var (start, end) = BoundedArguments(call.children, call);
