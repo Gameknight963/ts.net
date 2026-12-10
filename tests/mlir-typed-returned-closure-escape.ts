@@ -22,3 +22,11 @@ function replaceNotice(action: (value: number) => void): (value: number) => void
 }
 const replaced = replaceNotice((value: number): void => { console.log("original", value); });
 replaced(2);
+
+function escapedNotice(value: number): void { console.log("escaped", value); }
+function wrapEscaped(action: (value: number) => void): (value: number) => void {
+    return (value: number): void => { action(value); };
+}
+const notices = [escapedNotice];
+wrapEscaped(escapedNotice)(3);
+notices[0](4);

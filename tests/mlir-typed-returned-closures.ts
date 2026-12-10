@@ -60,6 +60,16 @@ firstNotice(10);
 secondNotice(10);
 firstNotice(0);
 
+function namedNotice(value: number): void { console.log("named", value); }
+const thirdNotice = offsetNotice(namedNotice, 5);
+thirdNotice(10);
+
+function forwardNotice(callback: Notice): Notice {
+    return (value: number): void => { callback(value); };
+}
+function printForwarded(value: number): void { console.log("forwarded", value); }
+forwardNotice(printForwarded)(12);
+
 function guardedNotice(offset: number, callback?: Notice): Notice {
     return (value: number): void => {
         if (callback) callback(value + offset);
@@ -67,8 +77,11 @@ function guardedNotice(offset: number, callback?: Notice): Notice {
 }
 
 function printNotice(value: number): void { console.log("guarded", value); }
+function printOtherNotice(value: number): void { console.log("other", value); }
 const silentNotice = guardedNotice(90);
 const activeNotice = guardedNotice(20, printNotice);
+const otherNotice = guardedNotice(30, printOtherNotice);
 silentNotice(1);
 activeNotice(1);
+otherNotice(1);
 guardedNotice(40, undefined)(2);

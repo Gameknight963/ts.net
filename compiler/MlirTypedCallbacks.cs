@@ -21,7 +21,8 @@ internal sealed partial class MlirPlainClasses
     internal sealed record CallbackProjection(int Alias, int Read, Dictionary<int, int> Values, Dictionary<int, bool> Options);
 
     internal sealed record CallbackGroup(int Parameter, int[] Calls, Dictionary<int, MlirLexicalBinding> Bindings,
-        Node[] Targets, CallbackProjection Projection = null, bool ReturnsVoid = false)
+        Node[] Targets, CallbackProjection Projection = null, bool ReturnsVoid = false,
+        Dictionary<int, Node> NamedArguments = null)
     {
         internal void Select(MlirCapturePlan captures)
         {
@@ -55,6 +56,9 @@ internal sealed partial class MlirPlainClasses
                     else captures.TypedCallbackBindings.Add(symbol, signature);
                 }
             }
+            if (NamedArguments != null)
+                foreach (var (expression, target) in NamedArguments)
+                    captures.ProjectedCallbackOptionValues.Add(expression, (signature, target));
             foreach (int call in Calls)
             {
                 captures.TypedCallbackCalls.Add(call, signature);
@@ -64,8 +68,8 @@ internal sealed partial class MlirPlainClasses
             {
                 captures.TypedCallbackTargets.Add(target.symbol);
                 if (ReturnsVoid) captures.VoidCallbackTargets.Add(target.symbol);
-                // All references to this root were proved to be option values.
-                if (Projection != null && captures.RootFunctions.ContainsKey(target.symbol))
+                // Every reference to this root is a proved callback argument.
+                if ((Projection != null || NamedArguments != null) && captures.RootFunctions.ContainsKey(target.symbol))
                     captures.Captured.Remove(target.symbol);
             }
             foreach (var (symbol, binding) in Bindings)
@@ -179,6 +183,7 @@ internal sealed partial class MlirPlainClasses
                 }
                 var bindings = new Dictionary<int, MlirLexicalBinding>();
                 var targets = new Dictionary<int, Node>();
+                Dictionary<int, Node> namedArguments = null;
                 TypeKind[] signature = null;
                 TypeKind resultKind = TypeKind.Void;
                 bool discardedResults = (projection == null || projection.Alias == 0) && !regexResults && calls.All(call =>
@@ -187,7 +192,8 @@ internal sealed partial class MlirPlainClasses
                 if (bindings.Keys.Any(binding => !names[binding].All(argumentIds.Contains))) continue;
                 if (calls.Any(call => Nodes(N(call).children).Count() < signature.Length ||
                     Nodes(N(call).children).Any(arg => N(arg).kind == NodeKind.Spread))) continue;
-                groups.Add(new(parameter, calls, bindings, targets.Values.ToArray(), projection, resultKind == TypeKind.Void));
+                groups.Add(new(parameter, calls, bindings, targets.Values.ToArray(), projection,
+                    resultKind == TypeKind.Void, namedArguments));
 
                 bool IncludeTarget(int argument)
                 {
@@ -196,11 +202,15 @@ internal sealed partial class MlirPlainClasses
                     var actual = N(argument);
                     if (actual.kind == NodeKind.Name)
                     {
-                        if (projection != null)
-                            return captures.RootFunctions.TryGetValue(actual.symbol, out var root) &&
-                                !captures.WrittenFunctions.Contains(root.symbol) && !declarations.Contains(root.symbol) &&
-                                !functionValues.Contains(root.symbol) && names[root.symbol].All(argumentIds.Contains) &&
-                                IncludeFunction(root);
+                        if (!regexResults && captures.RootFunctions.TryGetValue(actual.symbol, out var root))
+                        {
+                            if (captures.WrittenFunctions.Contains(root.symbol) || declarations.Contains(root.symbol) ||
+                                functionValues.Contains(root.symbol) || !names[root.symbol].All(argumentIds.Contains) ||
+                                !IncludeFunction(root)) return false;
+                            if (projection == null) (namedArguments ??= []).Add(argument, root);
+                            return true;
+                        }
+                        if (projection != null) return false;
                         var definitions = declarations[actual.symbol];
                         if (definitions.Count() != 1) return false;
                         var (id, binding) = definitions.Single();
@@ -225,7 +235,7 @@ internal sealed partial class MlirPlainClasses
 
                 bool IncludeFunction(Node target)
                 {
-                    bool ordinaryPrototype = projection != null && captures.RootFunctions.ContainsKey(target.symbol) &&
+                    bool ordinaryPrototype = !regexResults && captures.RootFunctions.ContainsKey(target.symbol) &&
                         target.third != 0 && N(target.third) is { kind: NodeKind.Undefined } marker &&
                         is_text(get_token(marker.token, c).text, "function prototype", c);
                     if (target.kind != NodeKind.Function || target.left == 0 ||
