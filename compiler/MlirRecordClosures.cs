@@ -432,13 +432,17 @@ internal sealed partial class MlirCapturePlan
         PlanWrappers();
         foreach (var record in PlainClasses.FindCallbackFieldRecords(c, this, roots, names, incoming, parameters))
             PlanWrappers(record);
+        var released = new List<int>();
         if (erasedOwners.Count != 0)
             Captured.RemoveWhere(symbol =>
             {
                 if (!names[symbol].Any(read => erasedOwners.Contains(Owner(read))))
                     return declarations[symbol].Count() == 1 && erasedOwners.Contains(Owner(declarations[symbol].Single().Key));
                 int owner = declarations[symbol].Count() == 1 ? Owner(declarations[symbol].Single().Key) : 0;
-                return names[symbol].All(read => owner != 0 && Owner(read) == owner || erasedOwners.Contains(Owner(read)));
+                if (!names[symbol].All(read => owner != 0 && Owner(read) == owner || erasedOwners.Contains(Owner(read))))
+                    return false;
+                if (owner != 0 && !erasedOwners.Contains(owner)) released.Add(symbol);
+                return true;
             });
         var directCandidates = adopted.Count == 0 ? null :
             localArrowCandidates.Values.ToLookup(arrow => arrow.Sites.Function.symbol);
@@ -468,9 +472,26 @@ internal sealed partial class MlirCapturePlan
             }
             Captured.Remove(symbol);
         }
+        foreach (int symbol in released)
+            if (!Captured.Contains(symbol)) SelectReleasedArray(symbol);
 
         OuterCapture[] ParentCaptures(RecordClosure closure) =>
             wrapperCaptures.GetValueOrDefault(closure.Function.symbol) ?? [];
+
+        void SelectReleasedArray(int symbol)
+        {
+            var binding = declarations[symbol].Single().Value;
+            if (binding.IsParameter || binding.IsVar || binding.Scope == 0 ||
+                binding.Source is not { kind: NodeKind.Variable, constant: true, left: not 0, fourth: 0, type: not 0 } array ||
+                BindingAlreadyTyped(symbol) || PlainClasses.Lists.ContainsKey(symbol) ||
+                LocalArrowCells.ContainsKey(symbol) || incoming[array.left] != 1) return;
+            var type = get_type(array.type, c);
+            if (type is not { kind: TypeKind.Array, element: not 0 }) return;
+            var element = get_type(type.element, c).kind;
+            // The early array pass skipped this binding while its nested reader was still live.
+            if (SelectScalarArrayLiteral(array.left, element, c))
+                TypedArrayBindings.Add(symbol, element == TypeKind.Number ? NumericArrayStorage : StringArrayStorage);
+        }
 
         void PlanWrappers(MlirPlainClasses.CallbackFieldRecord record = null)
         {

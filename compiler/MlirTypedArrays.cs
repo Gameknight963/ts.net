@@ -129,6 +129,16 @@ internal sealed partial class MlirCapturePlan
             is_text(target.name, "copyWithin", compiler) ? target.left : 0;
     }
 
+    bool SelectScalarArrayLiteral(int id, TypeKind element, Compiler compiler)
+    {
+        if (element is not (TypeKind.Number or TypeKind.String) ||
+            get_node(id, compiler) is not { kind: NodeKind.Array } literal) return false;
+        for (int item = literal.children; item != 0; item = get_node(item, compiler).next)
+            if (get_node(item, compiler).kind == NodeKind.Spread) return false;
+        (element == TypeKind.Number ? NumericArrayLiterals : StringArrayLiterals).Add(id);
+        return true;
+    }
+
     void PlanTypedArrays(Compiler compiler)
     {
         PlanFilledStringMaps(compiler);
@@ -229,13 +239,8 @@ internal sealed partial class MlirCapturePlan
                 Record(declaration.symbol, storage);
                 continue;
             }
-            if ((numeric || strings) && initializer.kind == NodeKind.Array)
+            if (SelectScalarArrayLiteral(expression, numeric || strings ? element : TypeKind.Any, compiler))
             {
-                bool spread = false;
-                for (int item = initializer.children; item != 0; item = get_node(item, compiler).next)
-                    if (get_node(item, compiler).kind == NodeKind.Spread) { spread = true; break; }
-                if (spread) continue;
-                (numeric ? NumericArrayLiterals : StringArrayLiterals).Add(expression);
                 Record(declaration.symbol, storage);
                 continue;
             }

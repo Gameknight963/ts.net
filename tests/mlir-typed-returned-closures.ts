@@ -287,3 +287,17 @@ function observeIgnoredSupplier(text: string): number {
     return path;
 }
 console.log(observeIgnoredSupplier("sample"));
+
+function observeIgnoredArraySupplier(text: string): number {
+    type Notice = (offset: number, path: () => string[]) => void;
+    const path: string[] = [text];
+    function wrap(callback?: Notice): (offset: number) => void {
+        return callback
+            ? (offset: number): void => { callback(offset, () => path.slice()); }
+            : (_offset: number): void => {};
+    }
+    const report = wrap((offset: number): void => { console.log(offset); });
+    report(text.length);
+    return path[0]!.length;
+}
+console.log(observeIgnoredArraySupplier("sample"));
