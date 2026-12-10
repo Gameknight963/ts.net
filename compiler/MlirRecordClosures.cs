@@ -9,7 +9,9 @@ internal sealed partial class MlirCapturePlan
 
     sealed record RecordClosure(Node Factory, Node Function, int Creation,
         int[] State, int[] Bindings, int[] Calls, int[] StoredValues,
-        Dictionary<int, LocalArrow> DirectFunctions, int[] DeferredArguments);
+        Dictionary<int, LocalArrow> DirectFunctions, int[] DeferredArguments, Dictionary<int, int> Origins);
+
+    sealed record InactiveWrapper(int[] Creations, int[] Bindings, int[] Calls);
 
     sealed record LocalRecordFactory(int Declaration, int Owner, int[] EntryCalls,
         Dictionary<int, MlirPlainClasses.RootCallSites> Siblings);
@@ -183,10 +185,12 @@ internal sealed partial class MlirCapturePlan
             var calls = new HashSet<int>();
             var bindings = new HashSet<int>();
             var storedValues = new HashSet<int>();
-            var uses = new Queue<int>(sites);
+            Dictionary<int, int> origins = conditional.Otherwise.symbol != 0 ? [] : null;
+            var uses = new Queue<(int Use, int Origin)>(sites.Select(site => (site, site)));
             bool closed = true;
-            while (uses.TryDequeue(out int id))
+            while (uses.TryDequeue(out var use))
             {
+                var (id, origin) = use;
                 int parent = Parent(id);
                 var consumer = N(parent);
                 if (incoming[id] != 1 || consumer.left != id) { closed = false; break; }
@@ -198,6 +202,7 @@ internal sealed partial class MlirCapturePlan
                     if (actuals.Length < parameters.Length || exactArity && actuals.Length != parameters.Length ||
                         actuals.Any(arg => arg.kind == NodeKind.Spread) ||
                         !calls.Add(parent)) { closed = false; break; }
+                    origins?.Add(parent, origin);
                     continue;
                 }
                 if (!mutableScalars && consumer.kind == NodeKind.Property && N(Parent(parent)).kind == NodeKind.Object &&
@@ -215,13 +220,14 @@ internal sealed partial class MlirCapturePlan
                         helperCapture && (Owner(read) == Owner(parent)
                             ? BindingPrecedes(parent, read, incoming, c) : DirectConsumer(read))))
                 { closed = false; break; }
-                foreach (int read in names[consumer.symbol]) uses.Enqueue(read);
+                origins?.Add(parent, origin);
+                foreach (int read in names[consumer.symbol]) uses.Enqueue((read, origin));
             }
             if (closed && (calls.Count != 0 || storedValues.Count != 0))
             {
                 closures.Add(function.symbol, new(factory, function, creation,
                     state, bindings.ToArray(), calls.ToArray(), storedValues.ToArray(), directFunctions,
-                    deferredArguments.ToArray()));
+                    deferredArguments.ToArray(), origins));
                 if (conditional.Otherwise.symbol != 0) conditionalClosures.Add(function.symbol, conditional);
                 if (absentClosures != null) absentClosures.Add(function.symbol, absent);
                 if (fromParent.Length != 0) wrapperCaptures.Add(function.symbol, fromParent);
@@ -549,12 +555,19 @@ internal sealed partial class MlirCapturePlan
                     MlirPlainClasses.CallbackNodes(c, target.children).All(id => ScalarClosureStorage(N(id), c) != null)))
                 .ToDictionary(group => group.Parameter);
             var pending = new List<(RecordClosure Closure, Dictionary<int, MlirPlainClasses.Field> State,
-                List<MlirPlainClasses.CallbackGroup> Groups, ConditionalClosure Conditional, bool ReturnsVoid, int[] DeadOwners)>();
+                List<MlirPlainClasses.CallbackGroup> Groups, ConditionalClosure Conditional, bool ReturnsVoid, int[] DeadOwners,
+                InactiveWrapper Inactive)>();
             foreach (var closure in candidates)
             {
-                if (PlanClosure(closure, callbacks) is not {} plan) continue;
-                if (record == null) Publish(closure, plan.State, plan.Groups, plan.Conditional, plan.ReturnsVoid, plan.DeadOwners);
-                else pending.Add((closure, plan.State, plan.Groups, plan.Conditional, plan.ReturnsVoid, plan.DeadOwners));
+                var inactive = record == null ? null : PlanInactiveOrigins(closure, fieldActuals);
+                var active = inactive == null ? closure : closure with
+                {
+                    Calls = closure.Calls.Except(inactive.Calls).ToArray(),
+                    Bindings = closure.Bindings.Except(inactive.Bindings).ToArray()
+                };
+                if (PlanClosure(active, callbacks) is not {} plan) continue;
+                if (record == null) Publish(active, plan.State, plan.Groups, plan.Conditional, plan.ReturnsVoid, plan.DeadOwners);
+                else pending.Add((active, plan.State, plan.Groups, plan.Conditional, plan.ReturnsVoid, plan.DeadOwners, inactive));
             }
             var pendingAbsent = new List<(RecordClosure Closure, AbsentClosure Choice, int[] ExplicitUndefined,
                 int[] DeadOwners, bool ReturnsVoid)>();
@@ -578,6 +591,7 @@ internal sealed partial class MlirCapturePlan
             var symbols = pending.SelectMany(plan =>
                     new[] { plan.Closure.Factory.symbol, plan.Closure.Function.symbol, plan.Conditional.Otherwise.symbol }
                         .Concat(plan.Closure.Bindings.Select(id => N(id).symbol))
+                        .Concat(plan.Inactive?.Bindings.Select(id => N(id).symbol) ?? Enumerable.Empty<int>())
                         .Concat(plan.Conditional.ParameterStorage?.Keys ?? Enumerable.Empty<int>())
                         .Concat(plan.DeadOwners.Select(id => N(id).symbol)))
                 .Concat(groups.SelectMany(group => new[] { group.Parameter, group.Projection?.Alias ?? 0 }
@@ -590,7 +604,8 @@ internal sealed partial class MlirCapturePlan
                         .Concat(plan.Closure.Bindings.Select(id => N(id).symbol))
                         .Concat(plan.DeadOwners.Select(id => N(id).symbol))))
                 .Append(record.Parameter);
-            var expressions = pending.SelectMany(plan => plan.Closure.Calls.Concat(plan.Closure.DeferredArguments))
+            var expressions = pending.SelectMany(plan => plan.Closure.Calls.Concat(plan.Closure.DeferredArguments)
+                    .Concat(plan.Inactive?.Calls ?? []).Concat(plan.Inactive?.Creations ?? []))
                 .Concat(groups.SelectMany(group => group.Calls
                     .Concat(group.Projection?.Values.Keys ?? Enumerable.Empty<int>())
                     .Concat(group.NamedArguments?.Keys ?? Enumerable.Empty<int>())))
@@ -600,7 +615,10 @@ internal sealed partial class MlirCapturePlan
                 return;
             record.Select(PlainClasses, callbacks, absent);
             foreach (var plan in pending)
+            {
                 Publish(plan.Closure, plan.State, plan.Groups, plan.Conditional, plan.ReturnsVoid, plan.DeadOwners);
+                if (plan.Inactive != null) PublishInactive(plan.Inactive);
+            }
             foreach (var plan in pendingAbsent)
                 PublishAbsent(plan.Closure, plan.Choice, plan.ExplicitUndefined, plan.DeadOwners, plan.ReturnsVoid);
 
@@ -608,6 +626,57 @@ internal sealed partial class MlirCapturePlan
             {
                 var seen = new HashSet<int>();
                 return claims.All(id => id == 0 || seen.Add(id));
+            }
+        }
+
+        InactiveWrapper PlanInactiveOrigins(RecordClosure closure, Dictionary<int, int[]> fieldActuals)
+        {
+            if (closure.Origins == null || !conditionalClosures.TryGetValue(closure.Function.symbol, out var conditional)) return null;
+            var factory = closure.Factory;
+            if (N(factory.children) is not { next: 0 } parameter || parameter.symbol != conditional.Parameter ||
+                N(N(factory.left).children) is not { kind: NodeKind.Return, next: 0 } exit ||
+                N(exit.left).kind != NodeKind.Conditional ||
+                conditional.Otherwise.children != 0 ||
+                !is_text(get_token(N(conditional.Creation).token, c).text, "arrow function", c)) return null;
+            var fallback = N(conditional.Otherwise.left);
+            if (fallback is not { kind: NodeKind.Block, children: 0 })
+            {
+                if (fallback.kind == NodeKind.Block) fallback = N(fallback.children);
+                if (fallback is not { kind: NodeKind.Return, next: 0 } ||
+                    fallback.left != 0 && N(fallback.left).kind is not (NodeKind.Boolean or NodeKind.Number or NodeKind.String))
+                    return null;
+            }
+
+            var sites = sitesByFactory[factory.symbol];
+            var origins = new HashSet<int>();
+            for (int index = 0; index < sites.Calls.Length; index++)
+            {
+                int call = sites.Calls[index], input = sites.Arguments[index][0];
+                if (LocalArrowCalls.TryGetValue(call, out var arrow) && arrow.Sites.Function.symbol == factory.symbol &&
+                    fieldActuals.TryGetValue(input, out var fields) &&
+                    fields.All(field => IsExplicitUndefined(field, c)))
+                    origins.Add(call);
+            }
+            if (origins.Count == 0) return null;
+            var calls = closure.Calls.Where(call => origins.Contains(closure.Origins[call])).ToArray();
+            var bindings = closure.Bindings.Where(binding => origins.Contains(closure.Origins[binding])).ToArray();
+            if (calls.Length == 0 || calls.Length == closure.Calls.Length ||
+                calls.Any(call => TypedCallbackCalls.ContainsKey(call) || InactiveWrapperCalls.Contains(call) ||
+                    !MlirPlainClasses.IsDiscardedExpression(call, c, this, incoming)) ||
+                bindings.Any(binding => module.Contains(binding) || BindingAlreadyTyped(N(binding).symbol) ||
+                    ClosedScalarParameters.ContainsKey(N(binding).symbol))) return null;
+            return new(origins.ToArray(), bindings, calls);
+        }
+
+        void PublishInactive(InactiveWrapper inactive)
+        {
+            InactiveWrapperCreations.UnionWith(inactive.Creations);
+            InactiveWrapperCalls.UnionWith(inactive.Calls);
+            foreach (int binding in inactive.Bindings)
+            {
+                int symbol = N(binding).symbol;
+                ClosedScalarParameters.Add(symbol, "i1");
+                if (Captured.Contains(symbol)) LocalCallbackCaptures.Add(symbol);
             }
         }
 

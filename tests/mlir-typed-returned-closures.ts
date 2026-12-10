@@ -529,3 +529,40 @@ function updatePathWithIgnoredSupplier(key: string): number {
     return enter(9);
 }
 console.log(updatePathWithIgnoredSupplier("items"));
+
+type MixedVisitor = {
+    name?: (value: string) => void;
+    literal?: (value: number | boolean | null) => void;
+};
+
+function visitorArgument(value: number): number {
+    if (value < 0) throw new Error("argument failed");
+    return value;
+}
+
+function observeMixedVisitorField(key: string, visitor: MixedVisitor): number {
+    function wrap<T>(callback?: (value: T) => void): (value: T) => void {
+        return callback ? (value: T): void => { callback(value); } : () => true;
+    }
+    const onName = wrap(visitor.name);
+    const onLiteral = wrap(visitor.literal);
+    function read(): number {
+        onName(key);
+        onLiteral((console.log("evaluate number"), 1));
+        onLiteral(false);
+        onLiteral((console.log("evaluate null"), null));
+        try {
+            onLiteral(visitorArgument(-1));
+        } catch {
+            console.log("argument threw");
+        }
+        return key.length;
+    }
+    wrap(visitor.literal)((console.log("inline omitted field"), true));
+    return read();
+}
+console.log(observeMixedVisitorField("items", { name: (value: string): void => { console.log(value); } }));
+console.log(observeMixedVisitorField("second", {
+    name: (value: string): void => { console.log(value); },
+    literal: undefined
+}));

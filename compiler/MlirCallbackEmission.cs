@@ -24,9 +24,15 @@ internal sealed partial class MlirFrontend
         void DiscardExpression(int id)
         {
             var node = N(id);
-            if (node.kind == NodeKind.Undefined)
+            if (node.kind is NodeKind.Undefined or NodeKind.Null)
             {
                 if (node.left != 0) DiscardExpression(node.left);
+                return;
+            }
+            if (node.kind == NodeKind.Sequence)
+            {
+                DiscardExpression(node.left);
+                DiscardExpression(node.right);
                 return;
             }
             string op = node.kind == NodeKind.Binary ? owner.Op(node) : "";
@@ -58,6 +64,19 @@ internal sealed partial class MlirFrontend
             }
             if (EagerBinary(node, id)) BinaryExpression(id);
             else ExpressionCore(id, discardResult: true);
+        }
+
+        bool TryEmitInactiveWrapper(int id, Node call, out Value result)
+        {
+            result = default;
+            if (call.kind != NodeKind.Call) return false;
+            bool creation = owner.captures.InactiveWrapperCreations.Contains(id);
+            if (!creation && !owner.captures.InactiveWrapperCalls.Contains(id)) return false;
+            if (!creation) DiscardExpression(call.left);
+            foreach (int argument in MlirPlainClasses.CallbackNodes(C, call.children))
+                DiscardExpression(argument);
+            result = creation ? Boolean(false) : new("", "void");
+            return true;
         }
 
         Value CreateTypedCallback(Node function, Value? captured = null)

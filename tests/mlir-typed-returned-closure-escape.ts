@@ -264,3 +264,17 @@ function keepLivePathReader(key: string): () => number {
 }
 const readLivePath = keepLivePathReader("items");
 console.log(readLivePath());
+
+function observeOmittedFieldResult(key: string, visitor: {
+    name?: (value: string) => boolean;
+    literal?: (value: number) => boolean;
+}): number {
+    function wrap<T>(callback?: (value: T) => boolean): (value: T) => boolean {
+        return callback ? (value: T): boolean => callback(value) : () => true;
+    }
+    const onName = wrap(visitor.name);
+    const onLiteral = wrap(visitor.literal);
+    console.log(onName(key), onLiteral(7));
+    return key.length;
+}
+console.log(observeOmittedFieldResult("observed", { name: (value: string): boolean => value === "other" }));
