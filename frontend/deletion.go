@@ -229,12 +229,15 @@ func (b *irBuilder) reflectionDeletionValue(n *ast.Node, seen map[*ast.Node]bool
 // aliases passed across functions and modules. Unknown delete-expression keys
 // cover every literal. Dynamic reflection uses the target's known field names,
 // or covers every literal when an object/any parameter hides those names.
-func (b *irBuilder) prepareDeletion(files []*ast.SourceFile) {
+func (b *irBuilder) prepareDeletion(files []*ast.SourceFile, unusedDeclarations map[*ast.Node]bool) {
 	b.prepareReflectionSources(files)
 	b.deletedNames = map[string]bool{}
 	b.dynamicWriteLiterals = map[*ast.Node]bool{}
 	var visit func(*ast.Node)
 	visit = func(n *ast.Node) {
+		if unusedDeclarations[n] {
+			return
+		}
 		b.prepareDynamicPropertyWrite(n)
 		if ast.IsClassLike(n) {
 			b.prepareClassBaseReturns(n)

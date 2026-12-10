@@ -29,8 +29,14 @@ export function dormantFunction(): number {
 export function dormantOverload(value: 0): number;
 export function dormantOverload(value: number): number;
 export function dormantOverload(value: number): number {
+    const discarded: { read?: number } = { read: 1 };
+    delete discarded.read;
     const proxy = new Proxy({ value }, {});
     return dormantFunction() + proxy.value;
+}
+
+export function counterFrom(initial: number) {
+    return { read: (): number => ++initial };
 }
 
 class Reader {

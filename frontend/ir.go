@@ -1415,10 +1415,10 @@ func exportIR(s *session) (result []byte, err error) {
 	b.prepareJSONModules(files)
 	b.prepareExportAssignments(files)
 	b.prepareBuiltinMethodWrites(files)
-	b.prepareDeletion(files)
 	b.prepareEnumNamespaces(files)
 	b.prepareDynamicModules(files)
 	unusedDeclarations := b.unusedModuleDeclarations(s.file, files)
+	b.prepareDeletion(files, unusedDeclarations)
 	functions := map[*ast.Node]int{}
 	last := 0
 	for _, file := range files {
