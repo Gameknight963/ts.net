@@ -8,6 +8,48 @@ internal sealed partial class MlirCapturePlan
     internal const string PrimitiveValueStorage = "!tsnet.primitive_value";
     internal readonly Dictionary<int, (TypeKind Type, bool MayBeUndefined)> PrimitiveReads = [];
     internal readonly HashSet<int> PrimitiveMissingComparisons = [];
+    internal readonly HashSet<int> PrimitiveRecordLocals = [];
+
+    void PlanPrimitiveRecordLocals(Compiler c)
+    {
+        var fields = PlainClasses.Reads.Where(read => read.Value.Storage == PrimitiveValueStorage)
+            .Select(read => read.Key).ToHashSet();
+        if (fields.Count == 0) return;
+        Node N(int id) => get_node(id, c);
+        var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
+            .ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        foreach (int read in fields)
+            AddPrimitivePush(read);
+
+        foreach (var group in Declarations.GroupBy(entry => entry.Value.Storage.symbol))
+        {
+            if (group.Count() != 1) continue;
+            var (id, binding) = group.Single();
+            var local = binding.Source;
+            if (binding is not { IsParameter: false, IsVar: false, Scope: > 0 } ||
+                local is not { kind: NodeKind.Variable, constant: true, left: not 0, fourth: 0 } ||
+                !fields.Contains(local.left) || incoming[local.left] != 1 ||
+                Captured.Contains(local.symbol) || BindingAlreadyTyped(local.symbol)) continue;
+            var reads = names[local.symbol];
+            if (!reads.Any() || !reads.All(read => BindingPrecedes(id, read, incoming, c) &&
+                    MlirPlainClasses.ReadOnlyUse(read, c, Parents)) ||
+                MlirPlainClasses.PrimitiveCallbackReads(local.symbol, reads, c, this, incoming,
+                    allowRawRead: read => FindNumberStringArrayPush(read, c, incoming) != 0) is not {} uses) continue;
+            PrimitiveRecordLocals.Add(local.symbol);
+            foreach (var (read, type) in uses.Reads) PrimitiveReads.Add(read, (type, uses.MayBeUndefined));
+            PrimitiveMissingComparisons.UnionWith(uses.MissingComparisons);
+            foreach (int read in reads)
+                if (!uses.Reads.ContainsKey(read)) AddPrimitivePush(read);
+        }
+
+        void AddPrimitivePush(int read)
+        {
+            int push = FindNumberStringArrayPush(read, c, incoming);
+            if (push != 0) NumberStringPrimitivePushes.Add(push);
+        }
+    }
 }
 
 internal sealed partial class MlirPlainClasses
@@ -17,7 +59,7 @@ internal sealed partial class MlirPlainClasses
 
     internal static PrimitiveUse PrimitiveCallbackReads(int symbol, IEnumerable<int> references,
         Compiler c, MlirCapturePlan captures, int[] incoming, IReadOnlyDictionary<int, int> inspectorInputs = null,
-        bool numberOrString = false)
+        bool numberOrString = false, Func<int, bool> allowRawRead = null)
     {
         Node N(int id) => get_node(id, c);
         var result = new Dictionary<int, TypeKind>();
@@ -42,9 +84,10 @@ internal sealed partial class MlirPlainClasses
                 comparisons.Add(parentId);
                 continue;
             }
-            if (!ReadOnlyUse(read, c, captures.Parents) ||
-                TypeOfGuardedRead(read, symbol, c, captures.Parents, incoming, numberOrString) is not {} type) return null;
-            result.Add(read, type);
+            if (!ReadOnlyUse(read, c, captures.Parents)) return null;
+            if (TypeOfGuardedRead(read, symbol, c, captures.Parents, incoming, numberOrString) is {} type)
+                result.Add(read, type);
+            else if (allowRawRead?.Invoke(read) != true) return null;
         }
         return new(result, comparisons, MayBeUndefined: numberOrString, Inspectors: inspectors);
     }
@@ -102,7 +145,7 @@ internal sealed partial class MlirFrontend
     void DeclarePrimitiveValues()
     {
         if (!captures.ClosedScalarParameters.ContainsValue(PrimitiveValueStorage) &&
-            captures.NumberStringIterations.Count == 0) return;
+            captures.NumberStringIterations.Count == 0 && captures.PrimitiveRecordLocals.Count == 0) return;
         module.AppendLine("""
           func.func private @__tsnet_primitive_undefined() -> !tsnet.primitive_value
           func.func private @__tsnet_primitive_null() -> !tsnet.primitive_value
@@ -141,7 +184,8 @@ internal sealed partial class MlirFrontend
         bool IsPrimitiveArrayTest(Node call) => owner.NoDynamic &&
             MlirPlainClasses.IsCertifiedArrayTest(call, C) &&
             N(call.children) is { kind: NodeKind.Name } argument &&
-            (IsPrimitiveParameter(argument.symbol) || owner.captures.NumberStringIterationBindings.Contains(argument.symbol));
+            (IsPrimitiveParameter(argument.symbol) || owner.captures.NumberStringIterationBindings.Contains(argument.symbol) ||
+                owner.captures.PrimitiveRecordLocals.Contains(argument.symbol));
 
         bool IsProjectedPrimitiveString(int id) =>
             owner.captures.PrimitiveReads.TryGetValue(id, out var read) && read.Type == TypeKind.String;

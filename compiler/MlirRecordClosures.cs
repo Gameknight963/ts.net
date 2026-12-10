@@ -1158,6 +1158,7 @@ internal sealed partial class MlirCapturePlan
                 PlainClasses.Methods.Add(supplier.Function.symbol);
                 TypedCallbackTargets.Add(supplier.Function.symbol);
                 OwnedArrayReturns.Add(supplier.Function.symbol, NumberStringArrayStorage);
+                numberStringArrayReturnSources.Add(supplier.Function.symbol, [supplier.Array.left]);
             }
             foreach (var group in groups)
             {
@@ -1176,7 +1177,7 @@ internal sealed partial class MlirCapturePlan
                     {
                         int call = Parents.at(reference);
                         TypedCallbackCalls.Add(call, target);
-                        numberStringArrayCalls.Add(call);
+                        numberStringArrayCalls.Add(call, target.symbol);
                     }
                 }
             }

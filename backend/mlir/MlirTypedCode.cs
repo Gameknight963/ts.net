@@ -251,6 +251,7 @@ internal static partial class MlirAssemblyEmitter
                 "WriteString" => Signature(Kind.Void, Kind.NumberStringArray, Kind.Number, Kind.OptionalString),
                 "PushNumber" => Signature(Kind.Double, Kind.NumberStringArray, Kind.Number),
                 "PushString" => Signature(Kind.Double, Kind.NumberStringArray, Kind.OptionalString),
+                "PushPrimitive" => Signature(Kind.Double, Kind.NumberStringArray, Kind.PrimitiveValue),
                 "DiscardPop" => Signature(Kind.Void, Kind.NumberStringArray),
                 "Update" => Signature(Kind.Double, Kind.NumberStringArray, Kind.Number, Kind.Boolean, Kind.Boolean),
                 "TypeOf" => Signature(Kind.String, Kind.NumberStringArray, Kind.Number),

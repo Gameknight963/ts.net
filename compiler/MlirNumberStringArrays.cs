@@ -9,7 +9,9 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> NumberStringArrayLiterals = [];
     internal readonly HashSet<int> NumberStringIterations = [];
     internal readonly HashSet<int> NumberStringIterationBindings = [];
-    readonly HashSet<int> numberStringArrayCalls = [];
+    internal readonly HashSet<int> NumberStringPrimitivePushes = [];
+    readonly Dictionary<int, int> numberStringArrayCalls = [];
+    readonly Dictionary<int, int[]> numberStringArrayReturnSources = [];
 
     static bool IsNumberStringArrayLiteral(int id, Compiler c) =>
         get_node(id, c) is { kind: NodeKind.Array } literal &&
@@ -21,18 +23,7 @@ internal sealed partial class MlirCapturePlan
                 get_type(value.type, c).kind is TypeKind.Number or TypeKind.String;
         });
 
-    internal bool IsNumberStringArrayExpression(int id, Compiler c)
-    {
-        while (id != 0)
-        {
-            var node = get_node(id, c);
-            if (NumberStringArrayLiterals.Contains(id) || numberStringArrayCalls.Contains(id) ||
-                node.kind == NodeKind.Name && TypedArrayBindings.GetValueOrDefault(node.symbol) == NumberStringArrayStorage)
-                return true;
-            id = MethodReceiver(node, "slice", c);
-        }
-        return false;
-    }
+    internal bool IsNumberStringArrayExpression(int id, Compiler c) => NumberStringArraySource(id, c) != default;
 
     void PlanNumberStringArrayResults(Compiler c)
     {
@@ -91,7 +82,8 @@ internal sealed partial class MlirCapturePlan
             if (results.TryGetValue(symbol, out var result))
             {
                 OwnedArrayReturns.Add(symbol, NumberStringArrayStorage);
-                numberStringArrayCalls.UnionWith(result.Calls);
+                foreach (int call in result.Calls) numberStringArrayCalls.Add(call, symbol);
+                numberStringArrayReturnSources.Add(symbol, result.Returns);
             }
             else TypedArrayBindings.Add(symbol, NumberStringArrayStorage);
             foreach (var input in inputs)
@@ -126,6 +118,64 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
+    int FindNumberStringArrayPush(int argument, Compiler c, int[] incoming)
+    {
+        int id = Parents.at(argument);
+        if (id == 0 || incoming[argument] != 1 || incoming[id] != 1 ||
+            get_node(argument, c).next != 0 ||
+            get_node(id, c) is not { kind: NodeKind.Call, left: not 0, right: 0, third: 0, fourth: 0 } call ||
+            call.children != argument || incoming[call.left] != 1 ||
+            get_node(call.left, c) is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0 } member ||
+            !is_text(member.name, "push", c) || !IsNumberStringArrayExpression(member.left, c)) return 0;
+        return id;
+    }
+
+    (int Symbol, int Literal) NumberStringArraySource(int id, Compiler c)
+    {
+        while (id != 0)
+        {
+            var node = get_node(id, c);
+            if (NumberStringArrayLiterals.Contains(id)) return (0, id);
+            if (numberStringArrayCalls.TryGetValue(id, out int symbol)) return (symbol, 0);
+            if (node.kind == NodeKind.Name && TypedArrayBindings.GetValueOrDefault(node.symbol) == NumberStringArrayStorage)
+                return (node.symbol, 0);
+            id = MethodReceiver(node, "slice", c);
+        }
+        return default;
+    }
+
+    HashSet<(int Symbol, int Literal)> FindWidenedMixedArrays(Compiler c)
+    {
+        if (NumberStringPrimitivePushes.Count == 0) return [];
+        Node N(int id) => get_node(id, c);
+        var edges = new List<((int Symbol, int Literal) From, (int Symbol, int Literal) To)>();
+        foreach (var binding in Declarations.Values)
+            if (!binding.IsParameter && TypedArrayBindings.GetValueOrDefault(binding.Source.symbol) == NumberStringArrayStorage)
+                Link(binding.Source.symbol, binding.Source.left);
+        foreach (var (symbol, expressions) in numberStringArrayReturnSources)
+            foreach (int expression in expressions) Link(symbol, expression);
+
+        // A stored value is visible through aliases. A slice can copy the
+        // wider tags too, so both sides use the wider domain if either does.
+        var adjacent = edges.ToLookup(edge => edge.From, edge => edge.To);
+        var widened = NumberStringPrimitivePushes.Select(push =>
+            NumberStringArraySource(N(N(push).left).left, c)).ToHashSet();
+        if (adjacent.Contains(default)) widened.Add(default);
+        var pending = new Queue<(int Symbol, int Literal)>(widened);
+        while (pending.TryDequeue(out var array))
+            foreach (var alias in adjacent[array])
+                if (widened.Add(alias)) pending.Enqueue(alias);
+        return widened;
+
+        void Link(int symbol, int expression)
+        {
+            var from = (symbol, 0);
+            var to = NumberStringArraySource(expression, c);
+            edges.Add((from, to));
+            edges.Add((to, from));
+        }
+    }
+
     void PlanNumberStringArrayIterations(Compiler c)
     {
         Node N(int id) => get_node(id, c);
@@ -137,7 +187,7 @@ internal sealed partial class MlirCapturePlan
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
-        var candidates = new Dictionary<int, (int Symbol, MlirPlainClasses.PrimitiveUse Uses)>();
+        var targets = new Dictionary<int, int>();
         foreach (int id in loops)
         {
             var loop = N(id);
@@ -149,15 +199,15 @@ internal sealed partial class MlirCapturePlan
                 Captured.Contains(target.symbol) || BindingAlreadyTyped(target.symbol) ||
                 declarations[target.symbol].Count() != 1 ||
                 !Declarations.TryGetValue(declaration, out var binding) || binding.Scope != id || binding.IsVar ||
-                !names[target.symbol].All(read => MlirPlainClasses.ReadOnlyUse(read, c, Parents)) ||
-                MlirPlainClasses.PrimitiveCallbackReads(target.symbol, names[target.symbol], c, this, incoming,
-                    numberOrString: true) is not {} uses) continue;
-            candidates.Add(id, (target.symbol, uses));
+                !names[target.symbol].All(read => MlirPlainClasses.ReadOnlyUse(read, c, Parents))) continue;
+            targets.Add(id, target.symbol);
         }
-        if (candidates.Count == 0) return;
+        if (targets.Count == 0) return;
 
+        var formalSources = new Dictionary<int, int[]>();
         var values = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
-        foreach (var sites in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming))
+        foreach (var sites in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming)
+            .DistinctBy(sites => sites.Function.symbol))
         {
             int position = 0;
             foreach (int id in MlirPlainClasses.CallbackNodes(c, sites.Function.children))
@@ -168,14 +218,35 @@ internal sealed partial class MlirCapturePlan
                 if (parameter.constant || parameter.type == 0 ||
                     get_type(parameter.type, c).kind != TypeKind.Array || Captured.Contains(symbol) ||
                     BindingAlreadyTyped(symbol) || !names[symbol].Any() || !names[symbol].All(read =>
-                        candidates.ContainsKey(Parents.at(read)) && N(Parents.at(read)).right == read))
+                        targets.ContainsKey(Parents.at(read)) && N(Parents.at(read)).right == read))
                     continue;
                 int[] arguments = sites.Arguments.Select(actuals => actuals[slot]).ToArray();
                 if (!arguments.All(CompatibleArgument)) continue;
-                TypedArrayBindings.Add(symbol, NumberStringArrayStorage);
-                foreach (int argument in arguments)
-                    if (N(argument).kind == NodeKind.Array) NumberStringArrayLiterals.Add(argument);
+                formalSources.Add(symbol, arguments);
             }
+        }
+
+        var widened = FindWidenedMixedArrays(c);
+        bool MayContainOtherPrimitives(int source)
+        {
+            if (widened.Count == 0) return false;
+            if (N(source) is { kind: NodeKind.Name } name && formalSources.TryGetValue(name.symbol, out var arguments))
+                return arguments.Any(argument => IsNumberStringArrayExpression(argument, c) &&
+                    widened.Contains(NumberStringArraySource(argument, c)));
+            return widened.Contains(NumberStringArraySource(source, c));
+        }
+        var candidates = new Dictionary<int, (int Symbol, MlirPlainClasses.PrimitiveUse Uses)>();
+        foreach (var (id, symbol) in targets)
+            if (MlirPlainClasses.PrimitiveCallbackReads(symbol, names[symbol], c, this, incoming,
+                numberOrString: !MayContainOtherPrimitives(N(id).right)) is {} uses)
+                candidates.Add(id, (symbol, uses));
+
+        foreach (var (symbol, arguments) in formalSources)
+        {
+            if (!names[symbol].All(read => candidates.ContainsKey(Parents.at(read)))) continue;
+            TypedArrayBindings.Add(symbol, NumberStringArrayStorage);
+            foreach (int argument in arguments)
+                if (N(argument).kind == NodeKind.Array) NumberStringArrayLiterals.Add(argument);
         }
 
         foreach (var (id, (symbol, uses)) in candidates)
@@ -216,6 +287,8 @@ internal sealed partial class MlirFrontend
         """);
         if (captures.NumberStringArrayLiterals.Count != 0)
             module.AppendLine("  func.func private @__tsnet_slice_number_string_array(!tsnet.number_string_array, !tsnet.number, !tsnet.number) -> !tsnet.number_string_array");
+        if (captures.NumberStringPrimitivePushes.Count != 0)
+            module.AppendLine("  func.func private @__tsnet_number_string_push_primitive(!tsnet.number_string_array, !tsnet.primitive_value) -> f64");
         if (captures.NumberStringIterations.Count != 0)
             module.AppendLine("  func.func private @__tsnet_number_string_read_iteration(!tsnet.number_string_array, f64) -> !tsnet.primitive_value");
     }
@@ -228,6 +301,7 @@ internal sealed partial class MlirFrontend
             ("slice_number_string_array", "Slice"),
             ("number_string_write_number", "WriteNumber"), ("number_string_write_string", "WriteString"),
             ("number_string_push_number", "PushNumber"), ("number_string_push_string", "PushString"),
+            ("number_string_push_primitive", "PushPrimitive"),
             ("number_string_discard_pop", "DiscardPop"), ("number_string_update", "Update"), ("number_string_typeof", "TypeOf"),
             ("number_string_read_iteration", "ReadIteration")
         })
@@ -276,6 +350,8 @@ internal sealed partial class MlirFrontend
                     var array = Expression(method.left);
                     if (node.children == 0)
                         result = Call("__tsnet_number_string_array_length", "f64", array);
+                    else if (owner.captures.NumberStringPrimitivePushes.Contains(id))
+                        result = Call("__tsnet_number_string_push_primitive", "f64", array, Expression(node.children));
                     else
                     {
                         var value = NumberStringElement(node.children, node);

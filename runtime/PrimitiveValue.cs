@@ -1,10 +1,11 @@
 public readonly struct PrimitiveValue
 {
-    enum Tag : byte { Undefined, Null, Number, String, Boolean }
+    internal enum Tag : byte { Undefined, Null, Number, String, Boolean }
 
     readonly Tag tag;
     readonly double number;
     readonly string text;
+    internal Tag Kind => tag;
 
     PrimitiveValue(Tag tag, double number = 0, string text = null)
     {

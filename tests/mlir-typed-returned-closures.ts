@@ -945,12 +945,25 @@ function collectPayloads(): void {
     visitPayloads({
         literal: (value: unknown): void => { current.children!.push({ value, parent: current }); }
     });
+    const payloads: (number | string)[] = [];
+    const alias = payloads;
     for (let index = 0; index < root.children!.length; index++) {
         const entry = root.children![index];
         console.log(typeof entry.value, entry.value === null, entry.value === undefined);
         console.log(entry.value === 0, "text" === entry.value, entry.value !== false, entry.value === entry.value);
         if (entry.value) console.log("present value");
+        const saved = entry.value;
+        // @ts-expect-error The source can carry any primitive, including null or false.
+        alias.push(saved);
     }
+    const copied = payloads.slice();
+    for (const value of copied) {
+        console.log(typeof value, value === null);
+        if (typeof value === "boolean") console.log(value);
+        if (typeof value === "string") console.log(value);
+        if (typeof value === "number") console.log(value);
+    }
+    console.log(typeof copied[1], ++(copied[1] as number), typeof copied[1]);
 }
 
 collectPayloads();

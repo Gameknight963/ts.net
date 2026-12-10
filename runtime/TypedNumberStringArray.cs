@@ -2,7 +2,7 @@ using System.Collections.Generic;
 
 public sealed class TypedNumberStringArray
 {
-    enum SlotKind : byte { Hole, Undefined, Number, String }
+    enum SlotKind : byte { Hole, Undefined, Number, String, Null, Boolean }
 
     readonly struct Slot(SlotKind kind, double number = 0, string text = null)
     {
@@ -11,16 +11,29 @@ public sealed class TypedNumberStringArray
             value is double number ? new(SlotKind.Number, number) : new(SlotKind.Undefined);
         internal static Slot FromString(string value) =>
             value == null ? new(SlotKind.Undefined) : new(SlotKind.String, text: value);
+        internal static Slot FromPrimitive(PrimitiveValue value) => value.Kind switch
+        {
+            PrimitiveValue.Tag.Number => FromNumber(PrimitiveValue.AsNumber(value)),
+            PrimitiveValue.Tag.String => FromString(PrimitiveValue.AsString(value)),
+            PrimitiveValue.Tag.Boolean => new(SlotKind.Boolean, PrimitiveValue.AsBoolean(value) ? 1 : 0),
+            PrimitiveValue.Tag.Null => new(SlotKind.Null),
+            PrimitiveValue.Tag.Undefined => new(SlotKind.Undefined),
+            _ => throw new System.InvalidOperationException("Unsupported primitive value")
+        };
         internal double ToNumber() => kind switch
         {
             SlotKind.Number => number,
             SlotKind.String => Js.Number(text),
+            SlotKind.Boolean => number,
+            SlotKind.Null => 0,
             _ => double.NaN
         };
         internal PrimitiveValue ToPrimitive() => kind switch
         {
             SlotKind.Number => PrimitiveValue.Number(number),
             SlotKind.String => PrimitiveValue.String(text),
+            SlotKind.Boolean => PrimitiveValue.Boolean(number != 0),
+            SlotKind.Null => PrimitiveValue.Null(),
             _ => PrimitiveValue.Undefined()
         };
     }
@@ -85,6 +98,7 @@ public sealed class TypedNumberStringArray
     public static double PushNumber(TypedNumberStringArray array, double? value) => array.Push(Slot.FromNumber(value));
 
     public static double PushString(TypedNumberStringArray array, string value) => array.Push(Slot.FromString(value));
+    public static double PushPrimitive(TypedNumberStringArray array, PrimitiveValue value) => array.Push(Slot.FromPrimitive(value));
 
     public static void DiscardPop(TypedNumberStringArray array)
     {
@@ -106,6 +120,8 @@ public sealed class TypedNumberStringArray
     {
         SlotKind.Number => "number",
         SlotKind.String => "string",
+        SlotKind.Boolean => "boolean",
+        SlotKind.Null => "object",
         _ => "undefined"
     };
 }

@@ -2121,7 +2121,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             foreach (var slot in slots)
             {
                 if (Captured(slot.Key) || owner.captures.StringOrRegExpParameters.Contains(slot.Key) ||
-                    IsPrimitiveParameter(slot.Key) || owner.captures.NumberStringIterationBindings.Contains(slot.Key)) continue;
+                    IsPrimitiveParameter(slot.Key) || owner.captures.NumberStringIterationBindings.Contains(slot.Key) ||
+                    owner.captures.PrimitiveRecordLocals.Contains(slot.Key)) continue;
                 if (owner.captures.FixedViewArrayBindings.ContainsKey(slot.Key)) continue;
                 if (owner.captures.LocalArrowArrayReferences.Contains(slot.Key))
                 {
@@ -3690,7 +3691,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         using var initializerSource = AtSource(initializer);
                         value = ArgumentArray(initializer.children, type.element);
                     } else value = Expression(n.left);
-                    Store(n.symbol, value, initialize: true); initialized.Add(n.symbol); break;
+                    if (owner.captures.PrimitiveRecordLocals.Contains(n.symbol))
+                        packedValues[n.symbol] = Expect(value, PrimitiveValueStorage, n);
+                    else Store(n.symbol, value, initialize: true);
+                    initialized.Add(n.symbol);
+                    break;
                 }
                 case NodeKind.Expression: DiscardExpression(n.left); break;
                 case NodeKind.ClassStatic:
