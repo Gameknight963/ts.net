@@ -10,3 +10,17 @@ const bytes: Uint8Array = new Uint8Array([3, 4, 5]);
 const read = readAndReturn(bytes);
 bytes[1] = 20;
 console.log(read(1));
+
+function returnedThroughVoid(): number { return 17; }
+const valueObserved: () => void = returnedThroughVoid;
+console.log(valueObserved());
+
+function protectedReturn(leave: boolean): void {
+    try {
+        if (leave) return;
+        console.log("try");
+    } finally {
+        console.log("finally");
+    }
+}
+protectedReturn(true);

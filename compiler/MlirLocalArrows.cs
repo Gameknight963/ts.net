@@ -366,15 +366,10 @@ internal sealed partial class MlirCapturePlan
             }
             Captured.Remove(symbol);
         }
-        var localProcedures = LocalArrowFunctions.Values.Where(arrow => arrow.Captures.Any(capture =>
-            LocalArrowArrayReferences.Contains(capture.symbol) || LocalArrowCells.ContainsKey(capture.symbol) ||
-            PlainClasses.Lists.ContainsKey(capture.symbol) || LocalCallbackCaptures.Contains(capture.symbol) ||
-            HasScalarArray(capture.symbol)) ||
-            MlirPlainClasses.CallbackNodes(c, arrow.Sites.Function.children)
-                .Any(id => c.ScalarArrayParameterHints.ContainsKey(id)));
-        foreach (var sites in ModuleArrows.Values.Concat(ImmediateArrows.Values).Concat(localProcedures.Select(arrow => arrow.Sites)))
+        foreach (var sites in ModuleArrows.Values.Concat(ImmediateArrows.Values)
+            .Concat(LocalArrowFunctions.Values.Select(arrow => arrow.Sites)))
         {
-            if (sites.Calls.All(DiscardsResult) && HasOnlyBareReturns(sites.Function.left))
+            if (sites.Calls.All(DiscardsResult) && HasOnlyBareReturns(sites.Function.left, c))
                 VoidDirectArrows.Add(sites.Function.symbol);
         }
 
@@ -388,20 +383,20 @@ internal sealed partial class MlirCapturePlan
             }
             return false;
         }
+    }
 
-        bool HasOnlyBareReturns(int id)
-        {
-            if (id == 0) return true;
-            var node = get_node(id, c);
-            if (node.kind is NodeKind.Function or NodeKind.FunctionValue or NodeKind.Break or NodeKind.Continue) return true;
-            if (node.kind == NodeKind.Return) return node.left == 0;
-            if (node.kind == NodeKind.Try) return false;
-            if (!HasOnlyBareReturns(node.left) || !HasOnlyBareReturns(node.right) ||
-                !HasOnlyBareReturns(node.third) || !HasOnlyBareReturns(node.fourth)) return false;
-            for (int child = node.children; child != 0; child = get_node(child, c).next)
-                if (!HasOnlyBareReturns(child)) return false;
-            return true;
-        }
+    static bool HasOnlyBareReturns(int id, Compiler c)
+    {
+        if (id == 0) return true;
+        var node = get_node(id, c);
+        if (node.kind is NodeKind.Function or NodeKind.FunctionValue or NodeKind.Break or NodeKind.Continue) return true;
+        if (node.kind == NodeKind.Return) return node.left == 0;
+        if (node.kind == NodeKind.Try) return false;
+        if (!HasOnlyBareReturns(node.left, c) || !HasOnlyBareReturns(node.right, c) ||
+            !HasOnlyBareReturns(node.third, c) || !HasOnlyBareReturns(node.fourth, c)) return false;
+        for (int child = node.children; child != 0; child = get_node(child, c).next)
+            if (!HasOnlyBareReturns(child, c)) return false;
+        return true;
     }
 
     void SelectDirectLocalFunction(int binding, LocalArrow arrow)

@@ -16,10 +16,16 @@ internal sealed partial class MlirCapturePlan
         var values = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(ReturnOwner);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
-        foreach (var (function, _, _) in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming,
+        foreach (var (function, calls, _) in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming,
             canOmit: MlirPlainClasses.OrdinaryDefaultParameter, supportsDefault: MlirPlainClasses.OrdinaryDefaultParameter))
         {
             if (!RootFunctions.ContainsKey(function.symbol) || get_type(function.type, c).kind != TypeKind.Any) continue;
+            if (calls.All(IsStatementCall) && !PlainClasses.ErasedFunctions.Contains(function.symbol) &&
+                HasOnlyBareReturns(function.left, c))
+            {
+                PlainClasses.VoidFunctions.Add(function.symbol);
+                continue;
+            }
             var expressions = MlirPlainClasses.RecordReturnExpressions(function, c, this, returns, incoming);
             if (expressions.Length == 0) continue;
             NodeKind kind = N(expressions[0]).kind;
@@ -32,6 +38,13 @@ internal sealed partial class MlirCapturePlan
             if (storage != null && expressions.All(id => incoming[id] == 1 && N(id) is
                 { left: 0, right: 0, third: 0, fourth: 0, children: 0 } literal && literal.kind == kind))
                 ClosedScalarReturns.Add(function.symbol, storage);
+        }
+
+        bool IsStatementCall(int id)
+        {
+            int parent = Parents.at(id);
+            return incoming[id] == 1 && incoming[parent] == 1 &&
+                N(parent) is { kind: NodeKind.Expression } statement && statement.left == id;
         }
 
         int ReturnOwner(int id)
