@@ -484,6 +484,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             return PlainClassType(record);
         if (node.kind == NodeKind.Function && captures.OwnedArrayReturns.TryGetValue(node.symbol, out var arrayResult))
             return arrayResult;
+        if (captures.ProjectedCallbackBindings.Contains(node.symbol)) return "i1";
         if (captures.TypedCallbackBindings.TryGetValue(node.symbol, out var callback)) return CallbackType(callback);
         if (captures.FixedViewArrayBindings.TryGetValue(node.symbol, out var viewArray)) return viewArray.Storage;
         if (captures.TypedArrayBindings.TryGetValue(node.symbol, out var arrayType)) return arrayType;
@@ -2791,6 +2792,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value ExpressionCore(int id, bool discardResult = false)
         {
+            if (owner.captures.ProjectedCallbackReads.Contains(id)) return Expression(N(id).left);
             if (owner.captures.ByteRecordCreations.Contains(id))
                 return Call(owner.captures.EnumerableByteRecordCreations.Contains(id)
                     ? "__tsnet_new_enumerable_byte_record" : "__tsnet_new_byte_record", ByteRecordStorage);
@@ -3477,6 +3479,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value DirectSourceArgument(int id, Node parameter)
         {
+            if (owner.captures.ProjectedCallbackArguments.TryGetValue(parameter.symbol, out var provided))
+                return Boolean(provided.Contains(id));
             if (owner.captures.OmittedParameters.Contains(parameter.symbol) &&
                 MlirCapturePlan.IsMissingOwnedArrayArgument(id, C))
                 return Boolean(false) with { Defined = Boolean(false).Name };

@@ -9,16 +9,29 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, Node> TypedCallbackCalls = [];
     internal readonly HashSet<int> DirectCallbackCalls = [];
     internal readonly HashSet<int> StaticCallbacks = [];
+    internal readonly Dictionary<int, HashSet<int>> ProjectedCallbackArguments = [];
+    internal readonly HashSet<int> ProjectedCallbackReads = [];
+    internal readonly HashSet<int> ProjectedCallbackBindings = [];
 }
 
 internal sealed partial class MlirPlainClasses
 {
-    internal sealed record CallbackGroup(int Parameter, int[] Calls, Dictionary<int, MlirLexicalBinding> Bindings, Node[] Targets)
+    internal sealed record CallbackProjection(int Alias, int Read, HashSet<int> Supplied);
+
+    internal sealed record CallbackGroup(int Parameter, int[] Calls, Dictionary<int, MlirLexicalBinding> Bindings,
+        Node[] Targets, CallbackProjection Projection = null)
     {
         internal void Select(MlirCapturePlan captures)
         {
             var signature = Targets[0];
-            captures.TypedCallbackBindings.Add(Parameter, signature);
+            if (Projection == null) captures.TypedCallbackBindings.Add(Parameter, signature);
+            else
+            {
+                captures.ProjectedCallbackArguments.Add(Parameter, Projection.Supplied);
+                captures.ProjectedCallbackBindings.Add(Parameter);
+                captures.ProjectedCallbackBindings.Add(Projection.Alias);
+                captures.ProjectedCallbackReads.Add(Projection.Read);
+            }
             foreach (int call in Calls)
             {
                 captures.TypedCallbackCalls.Add(call, signature);
@@ -119,17 +132,24 @@ internal sealed partial class MlirPlainClasses
                 var uses = names[parameter].ToArray();
                 if (uses.Length == 0) continue;
                 var calls = uses.Select(captures.Parents.at).ToArray();
-                if (!uses.Zip(calls).All(pair => ExactCall(pair.Second, pair.First))) continue;
                 var argumentIds = sites.Select(site => site[ordinal]).ToHashSet();
+                CallbackProjection projection = null;
+                if (!uses.Zip(calls).All(pair => ExactCall(pair.Second, pair.First)))
+                {
+                    if (regexResults || closureCaptures != null ||
+                        ProjectOption(N(entry), uses, argumentIds) is not {} option) continue;
+                    (projection, calls, argumentIds) = option;
+                }
                 var bindings = new Dictionary<int, MlirLexicalBinding>();
                 var targets = new Dictionary<int, Node>();
                 TypeKind[] signature = null;
                 TypeKind resultKind = TypeKind.Void;
                 if (!argumentIds.All(IncludeTarget)) continue;
+                if (projection != null && targets.Count != 1) continue;
                 if (bindings.Keys.Any(binding => !names[binding].All(argumentIds.Contains))) continue;
                 if (calls.Any(call => Nodes(N(call).children).Count() != signature.Length ||
                     Nodes(N(call).children).Any(arg => N(arg).kind == NodeKind.Spread))) continue;
-                groups.Add(new(parameter, calls, bindings, targets.Values.ToArray()));
+                groups.Add(new(parameter, calls, bindings, targets.Values.ToArray(), projection));
 
                 bool IncludeTarget(int argument)
                 {
@@ -184,5 +204,65 @@ internal sealed partial class MlirPlainClasses
             }
         }
         return groups;
+
+        (CallbackProjection Projection, int[] Calls, HashSet<int> Arguments)? ProjectOption(
+            Node parameter, int[] reads, HashSet<int> actuals)
+        {
+            if (!OptionalRecordCandidate(parameter, c) || reads.Length != 2 ||
+                reads.Any(id => incoming[id] != 1)) return null;
+            int property = captures.Parents.at(reads[0]);
+            int read = captures.Parents.at(reads[1]);
+            if (N(property).kind != NodeKind.Property) (property, read) = (read, property);
+            var member = N(property);
+            var guard = N(read);
+            if (member is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } ||
+                InheritedObjectProperty(member.name, c) ||
+                guard.kind != NodeKind.Binary || guard.right != property ||
+                N(guard.left) is not { kind: NodeKind.Name } input || input.symbol != parameter.symbol ||
+                N(member.left).symbol != parameter.symbol || !is_text(get_token(guard.token, c).text, "&&", c) ||
+                incoming[property] != 1 || incoming[read] != 1) return null;
+            int binding = captures.Parents.at(read);
+            if (!captures.Declarations.TryGetValue(binding, out var lexical) || lexical.IsParameter || lexical.IsVar ||
+                lexical.Source is not { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } local ||
+                local.left != read || declarations[local.symbol].Count() != 1 ||
+                captures.Captured.Contains(local.symbol)) return null;
+
+            var calls = new List<int>();
+            foreach (int use in names[local.symbol])
+            {
+                if (!captures.BindingPrecedes(binding, use, incoming, c)) return null;
+                int parent = captures.Parents.at(use);
+                if (NegatesAlias(N(parent)) && N(parent).left == use) continue;
+                if (!ExactCall(parent, use)) return null;
+                var test = N(captures.Parents.at(parent));
+                // The argument and callback are evaluated only when the option is supplied.
+                if (test.kind != NodeKind.Binary || test.right != parent ||
+                    !is_text(get_token(test.token, c).text, "||", c) || !NegatesAlias(N(test.left))) return null;
+                calls.Add(parent);
+            }
+            if (calls.Count == 0) return null;
+
+            var supplied = new HashSet<int>();
+            var arguments = new HashSet<int>();
+            foreach (int actual in actuals)
+            {
+                if (MlirCapturePlan.IsMissingOwnedArrayArgument(actual, c)) continue;
+                var literal = N(actual);
+                if (incoming[actual] != 1 || literal is not
+                    { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false }) return null;
+                if (literal.children == 0) continue;
+                var field = N(literal.children);
+                if (field is not { kind: NodeKind.Property, left: not 0, next: 0,
+                    right: 0, third: 0, fourth: 0, children: 0, constant: false } ||
+                    field.name != member.name || N(field.left).kind != NodeKind.FunctionValue) return null;
+                supplied.Add(actual);
+                arguments.Add(field.left);
+            }
+            return arguments.Count == 1 ? (new(local.symbol, read, supplied), calls.ToArray(), arguments) : null;
+
+            bool NegatesAlias(Node node) => node.kind == NodeKind.Unary &&
+                is_text(get_token(node.token, c).text, "!", c) &&
+                N(node.left) is { kind: NodeKind.Name } name && name.symbol == local.symbol;
+        }
     }
 }

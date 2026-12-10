@@ -55,3 +55,24 @@ readTokens(-1);
 readTokens(6);
 const firstToken: Token = tokens[1];
 console.log(invokeToken(pick, firstToken) === firstToken);
+
+interface ArchiveEntry { name: string; size: number }
+interface ArchiveOptions { include?: (entry: ArchiveEntry) => boolean }
+
+function entryName(size: number): string {
+    console.log("entry", size);
+    return "sample";
+}
+
+function includeEntry(size: number, options?: ArchiveOptions): boolean {
+    const include = options && options.include;
+    return !include || include({ name: entryName(size), size });
+}
+
+function includeSample(size: number): boolean {
+    return includeEntry(size, {
+        include: (entry: ArchiveEntry): boolean => entry.name === "sample" && entry.size > 0
+    });
+}
+
+console.log(includeEntry(0), includeEntry(0, {}), includeEntry(0, undefined), includeSample(3), includeSample(0));
