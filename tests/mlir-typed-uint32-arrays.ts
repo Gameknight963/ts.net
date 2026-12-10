@@ -168,3 +168,18 @@ function writeIntegerExpressions(a: number, b: number): number {
 
 console.log(writeIntegerExpressions(-2147483648, 4294967295));
 console.log(writeIntegerExpressions(2147483647, 1));
+
+function convertBeforeAndAfterDivision(value: number): number {
+    const reduced = (value / 8) | 0;
+    const whole = value | 0;
+    console.log(whole, reduced);
+    return reduced;
+}
+
+convertBeforeAndAfterDivision(-7.99);
+convertBeforeAndAfterDivision(-15.99);
+convertBeforeAndAfterDivision(34359738376);
+convertBeforeAndAfterDivision(-9223372036854775808);
+convertBeforeAndAfterDivision(9223372036854775808);
+convertBeforeAndAfterDivision(Infinity);
+convertBeforeAndAfterDivision(NaN);

@@ -142,6 +142,22 @@ public static partial class Js
         return ToInt32Slow(value);
     }
 
+    public static long MlirInt32Pair(double value, int shift)
+    {
+        long divisor = 1L << shift;
+        long integer = System.Runtime.Intrinsics.X86.Sse2.X64.IsSupported
+            ? System.Runtime.Intrinsics.X86.Sse2.X64.ConvertToInt64WithTruncation(
+                System.Runtime.Intrinsics.Vector128.CreateScalar(value))
+            : value > long.MinValue && value < -(double)long.MinValue ? (long)value : long.MinValue;
+        if (integer != long.MinValue)
+        {
+            // Bias negative integers so the shift truncates toward zero.
+            long quotient = (integer + ((integer >> 63) & (divisor - 1))) >> shift;
+            return ((long)(uint)quotient << 32) | (uint)integer;
+        }
+        return ((long)(uint)ToInt32(value / divisor) << 32) | (uint)ToInt32(value);
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int ToInt32Slow(double value)
     {

@@ -426,6 +426,7 @@ internal static partial class MlirAssemblyEmitter
         var frameSlots = new FrameSlots(plan, jsRuntime, functions, bindings);
         int indexGetInt32 = 0, indexGetInt32Number = 0, indexSetInt32 = 0, stringArrayReadAt = 0;
         int integerStoreConversion = 0;
+        int integerPairConversion = 0;
         int recordNumberRead = 0, recordNumberProbe = 0, invokeNumber1 = 0, equalsString = 0;
         foreach (var f in functions)
         {
@@ -628,64 +629,99 @@ internal static partial class MlirAssemblyEmitter
                 return false;
             }
 
-            bool TryEmitInt32Conversion(Function callee, MlirOperation call)
-            {
-                if (!callee.Source.Blocks.IsEmpty || callee.Inputs.Length != 1 ||
-                    callee.Inputs[0] != new Storage(Kind.Double) || callee.Output != new Storage(Kind.Int32) ||
-                    bindings == null || !bindings.TryGetValue(callee.Name, out var binding) || binding != ToInt32Binding)
-                    return false;
-                return TryEmitExactInt32(call.Operands[0]);
-            }
+            bool IsInt32Conversion(Function callee) =>
+                callee.Inputs is [{ Kind: Kind.Double }] && callee.Output.Kind == Kind.Int32 && Binds(callee, ToInt32Binding);
 
+            const int LoadValue = -1;
+            const ulong MaxExactInteger = 1UL << 53;
             bool TryEmitExactInt32(int id)
             {
-                const int LoadValue = -1;
-                const ulong MaxExactInteger = 1UL << 53;
                 Span<(int Opcode, int Operand)> steps = stackalloc (int, int)[31];
                 int count = 0;
-                if (!Prove(id, 4, steps, ref count, out _)) return false;
+                if (!PlanExactInt32(id, 4, steps, ref count, out _)) return false;
                 foreach (var (opcode, operand) in steps[..count])
                     if (opcode == LoadValue) Load(operand);
                     else Ins(opcode, operand);
                 return true;
+            }
 
-                bool Prove(int value, int depth, Span<(int Opcode, int Operand)> instructions,
-                    ref int next, out ulong bound)
+            bool IsCheapInt32(int id)
+            {
+                Span<(int Opcode, int Operand)> steps = stackalloc (int, int)[31];
+                int count = 0;
+                return PlanExactInt32(id, 4, steps, ref count, out _);
+            }
+
+            bool ExactFloat(MlirOperation operation) => operation.Attributes.IsEmpty ||
+                operation.Attributes is [var flags] && Text(flags.NameHex) == "fastmath" &&
+                flags.Value is { Kind: "flags", Hex: "0" };
+
+            bool TryFloatLiteral(MlirOperation input, out double number)
+            {
+                number = 0;
+                if (input.Name != "arith.constant" || input.Attributes is not [var attribute] ||
+                    Text(attribute.NameHex) != "value" || attribute.Value is not { Kind: "float" } literal) return false;
+                number = BitConverter.Int64BitsToDouble(unchecked((long)Bits(literal)));
+                return true;
+            }
+
+            bool PlanExactInt32(int value, int depth, Span<(int Opcode, int Operand)> instructions,
+                ref int next, out ulong bound)
+            {
+                bound = 0;
+                if (next == instructions.Length || !definitions.TryGetValue(value, out var input)) return false;
+                if (TryProjectedInt32(value, out int integer))
                 {
-                    bound = 0;
-                    if (next == instructions.Length || !definitions.TryGetValue(value, out var input)) return false;
-                    if (TryProjectedInt32(value, out int integer))
-                    {
-                        bound = input.Name == "arith.sitofp" ? 1UL << 31 : uint.MaxValue;
-                        instructions[next++] = (LoadValue, integer);
-                        return true;
-                    }
-                    if (input.Name == "arith.constant" && input.Attributes.Length == 1 &&
-                        Text(input.Attributes[0].NameHex) == "value" &&
-                        input.Attributes[0].Value is { Kind: "float" } literal)
-                    {
-                        double number = BitConverter.Int64BitsToDouble(unchecked((long)Bits(literal)));
-                        if (!(Math.Abs(number) <= MaxExactInteger) || number != Math.Truncate(number)) return false;
-                        bound = (ulong)Math.Abs(number);
-                        instructions[next++] = (0x20, unchecked((int)(long)number));
-                        return true;
-                    }
-
-                    int opcode = input.Name switch { "arith.addf" => 0x58, "arith.subf" => 0x59, "arith.mulf" => 0x5a, _ => 0 };
-                    bool exactMath = input.Attributes.IsEmpty || input.Attributes is [var flags] &&
-                        Text(flags.NameHex) == "fastmath" && flags.Value is { Kind: "flags", Hex: "0" };
-                    if (opcode == 0 || depth == 0 || !exactMath || input.Operands.Length != 2 ||
-                        !Prove(input.Operands[0], depth - 1, instructions, ref next, out ulong left) ||
-                        !Prove(input.Operands[1], depth - 1, instructions, ref next, out ulong right) ||
-                        next == instructions.Length) return false;
-                    if (opcode == 0x5a && left != 0 && right > MaxExactInteger / left) return false;
-                    bound = opcode == 0x5a ? left * right : left + right;
-                    if (bound > MaxExactInteger) return false;
-                    // The double result is exact, and these integer operations
-                    // preserve its low 32 bits even if the CLR int wraps.
-                    instructions[next++] = (opcode, 0);
+                    bound = input.Name == "arith.sitofp" ? 1UL << 31 : uint.MaxValue;
+                    instructions[next++] = (LoadValue, integer);
                     return true;
                 }
+                if (TryFloatLiteral(input, out double number))
+                {
+                    if (!(Math.Abs(number) <= MaxExactInteger) || number != Math.Truncate(number)) return false;
+                    bound = (ulong)Math.Abs(number);
+                    instructions[next++] = (0x20, unchecked((int)(long)number));
+                    return true;
+                }
+
+                int opcode = input.Name switch { "arith.addf" => 0x58, "arith.subf" => 0x59, "arith.mulf" => 0x5a, _ => 0 };
+                if (opcode == 0 || depth == 0 || !ExactFloat(input) || input.Operands.Length != 2 ||
+                    !PlanExactInt32(input.Operands[0], depth - 1, instructions, ref next, out ulong left) ||
+                    !PlanExactInt32(input.Operands[1], depth - 1, instructions, ref next, out ulong right) ||
+                    next == instructions.Length) return false;
+                if (opcode == 0x5a && left != 0 && right > MaxExactInteger / left) return false;
+                bound = opcode == 0x5a ? left * right : left + right;
+                if (bound > MaxExactInteger) return false;
+                // The double result is exact, and these integer operations
+                // preserve its low 32 bits even if the CLR int wraps.
+                instructions[next++] = (opcode, 0);
+                return true;
+            }
+
+            Dictionary<int, (int Input, int Shift, bool Quotient)> FindInt32Pairs(MlirBlock block)
+            {
+                var calls = new Dictionary<int, int>();
+                foreach (var operation in block.Operations)
+                    if (operation.Name == "func.call" && operation.Operands is [int operand] &&
+                        operation.Results is [var result] && operation.Attributes is [var attribute] &&
+                        Text(attribute.NameHex) == "callee" && attribute.Value.Kind == "symbol" &&
+                        byName.TryGetValue(Text(attribute.Value.Hex), out var callee) && IsInt32Conversion(callee))
+                        calls.TryAdd(operand, result.Id);
+
+                var pairs = new Dictionary<int, (int, int, bool)>();
+                foreach (var (operand, quotient) in calls)
+                {
+                    if (!definitions.TryGetValue(operand, out var division) || division.Name != "arith.divf" ||
+                        division.Operands is not [int number, int divisor] || !calls.TryGetValue(number, out int whole) ||
+                        pairs.ContainsKey(whole) || pairs.ContainsKey(quotient) || !ExactFloat(division) ||
+                        !definitions.TryGetValue(divisor, out var constant) || !TryFloatLiteral(constant, out double denominator) ||
+                        !double.IsFinite(denominator) || denominator < 2 || denominator > (1L << 62)) continue;
+                    int shift = Math.ILogB(denominator);
+                    if (denominator != (1L << shift) || IsCheapInt32(number)) continue;
+                    pairs.Add(whole, (number, shift, false));
+                    pairs.Add(quotient, (number, shift, true));
+                }
+                return pairs;
             }
             bool TryEmitIntegerArrayStore(Function callee, MlirOperation call)
             {
@@ -849,7 +885,7 @@ internal static partial class MlirAssemblyEmitter
                         foreach (var value in op.Results) {
                             Define(value, local: op.Name == "tsnet.local");
                             if (op.Name is "arith.constant" or "tsnet.string_constant" or "tsnet.number_pack"
-                                or "arith.sitofp" or "arith.uitofp" or "arith.addf" or "arith.subf" or "arith.mulf")
+                                or "arith.sitofp" or "arith.uitofp" or "arith.addf" or "arith.subf" or "arith.mulf" or "arith.divf")
                                 definitions.Add(value.Id, op);
                         }
                         foreach (var region in op.Regions) Allocate(region.Blocks);
@@ -904,6 +940,8 @@ internal static partial class MlirAssemblyEmitter
             void EmitBlock(MlirBlock block, MlirOperation? protectedOp, int continuation)
             {
                 Ins(-1, f.Labels[block.Id]);
+                Dictionary<int, (int Input, int Shift, bool Quotient)> integerPairs = null!;
+                Dictionary<int, int> packedPairs = null!;
                 foreach (var op in block.Operations)
                 {
                     using var sourceScope = plan.Source(f.Method, op.Source);
@@ -1357,7 +1395,28 @@ internal static partial class MlirAssemblyEmitter
                                 }
                             }
                             if (TryEmitKnownEquality(callee, op)) break;
-                            if (TryEmitInt32Conversion(callee, op)) break;
+                            if (IsInt32Conversion(callee))
+                            {
+                                integerPairs ??= FindInt32Pairs(block);
+                                if (integerPairs.TryGetValue(op.Results[0].Id, out var pair))
+                                {
+                                    packedPairs ??= [];
+                                    if (!packedPairs.TryGetValue(pair.Input, out int slot))
+                                    {
+                                        slot = Local(new(Kind.Int64));
+                                        packedPairs.Add(pair.Input, slot);
+                                        if (integerPairConversion == 0)
+                                            integerPairConversion = plan.Method(6, jsRuntime, "MlirInt32Pair", -16, [-3, -6]);
+                                        Load(pair.Input); Ins(0x20, pair.Shift);
+                                        Ins(0x28, integerPairConversion); Ins(0xfe0e, slot);
+                                    }
+                                    Ins(0xfe0c, slot);
+                                    if (pair.Quotient) { Ins(0x20, 32); Ins(0x64); } // shr.un
+                                    Ins(0x69); // conv.i4
+                                    break;
+                                }
+                                if (TryEmitExactInt32(op.Operands[0])) break;
+                            }
                             if (TryEmitIntegerArrayStore(callee, op)) break;
                             if (TryEmitStringArrayRead(callee, op)) break;
                             if (callee.Inputs.Length == 2 && callee.Inputs[0].Kind == Kind.CollectionView &&
