@@ -414,7 +414,7 @@ internal sealed partial class MlirPlainClasses
             foreach (int symbol in aliases.Keys)
             {
                 if (captures.Captured.Contains(symbol) && !aliases[symbol])
-                    captures.LocalClosureCaptures.Add(symbol);
+                    captures.LocalRecordCaptures.Add(symbol);
                 else captures.Captured.Remove(symbol);
             }
             captures.Captured.ExceptWith(localMethods.Keys);

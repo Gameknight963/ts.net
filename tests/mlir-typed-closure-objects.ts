@@ -191,3 +191,13 @@ function advanceTogether(start: number): number {
     return advanceBoth() + readFirst() + second.read() + advanceBoth();
 }
 console.log(advanceTogether(1), advanceTogether(4));
+
+function advanceWith(options: { start: number, step: number }): number {
+    const cursor = makeCursor(options.start);
+    function advance(): number {
+        return cursor.advance(options.step);
+    }
+    advance();
+    return advance() + cursor.read();
+}
+console.log(advanceWith({ start: 1, step: 2 }), advanceWith({ start: 5, step: 3 }));

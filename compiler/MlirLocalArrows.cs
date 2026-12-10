@@ -12,7 +12,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, MlirPlainClasses.Field> LocalArrowCells = [];
     internal readonly HashSet<int> LocalArrowArrayReferences = [];
     internal readonly HashSet<int> VoidDirectArrows = [];
-    internal readonly HashSet<int> LocalClosureCaptures = [];
+    internal readonly HashSet<int> LocalRecordCaptures = [];
 
     readonly Dictionary<int, LocalArrow> localArrowCandidates = [];
     readonly Dictionary<int, HashSet<int>> localArrowReaders = [];
@@ -217,12 +217,17 @@ internal sealed partial class MlirCapturePlan
         return true;
     }
 
-    void FinalizeLocalArrows(Compiler c)
+    void FinalizeLocalArrows(Compiler c, bool afterRecordArguments = false)
     {
+        if (afterRecordArguments && LocalRecordCaptures.All(symbol => !Captured.Contains(symbol))) return;
+
         bool HasIntegerArray(Node node) => OwnedIntegerStorage(TypedArrayBindings.GetValueOrDefault(node.symbol));
-        var eligible = localArrowCandidates.Values.Where(arrow => arrow.Captures.All(node =>
-            get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String ||
-            HasIntegerArray(node) || LocalClosureCaptures.Contains(node.symbol) && !TypedArrayBindings.ContainsKey(node.symbol)) &&
+        bool HasRecord(Node node) => LocalRecordCaptures.Contains(node.symbol) &&
+            !TypedArrayBindings.ContainsKey(node.symbol) && !PlainClasses.NullableRecordBindings.Contains(node.symbol);
+        var eligible = localArrowCandidates.Values.Where(arrow =>
+            (!LocalArrowFunctions.TryGetValue(arrow.Sites.Function.symbol, out var selected) || ReferenceEquals(selected, arrow)) &&
+            arrow.Captures.All(node => get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String ||
+                HasIntegerArray(node) || HasRecord(node)) &&
             arrow.Captures.Count(HasIntegerArray) <= 1)
             .Select(arrow => arrow.Sites.Function.symbol).ToHashSet();
         // One rejected arrow can invalidate other arrows through their shared cells.
@@ -233,25 +238,26 @@ internal sealed partial class MlirCapturePlan
             foreach (var arrow in localArrowCandidates.Values)
                 if (eligible.Contains(arrow.Sites.Function.symbol) && arrow.Captures.Any(binding =>
                     (localArrowCellCandidates.ContainsKey(binding.symbol) || localArrowArrayReferenceCandidates.Contains(binding.symbol) ||
-                     LocalClosureCaptures.Contains(binding.symbol) ||
+                     LocalRecordCaptures.Contains(binding.symbol) ||
                      get_type(binding.type, c).kind == TypeKind.String) &&
                     (!localArrowReaders.TryGetValue(binding.symbol, out var readers) || !readers.IsSubsetOf(eligible))))
                     removed |= eligible.Remove(arrow.Sites.Function.symbol);
         } while (removed);
-        if (LocalClosureCaptures.Any(symbol => !localArrowReaders[symbol].IsSubsetOf(eligible)))
+        if (afterRecordArguments && LocalRecordCaptures.Any(symbol =>
+            Captured.Contains(symbol) && !localArrowReaders[symbol].IsSubsetOf(eligible)))
             throw new MlirTypedRejectionException(
-                "Dynamic code is disabled. A local function capturing a closure object requires a runtime lexical frame.");
+                "Dynamic code is disabled. A local function capturing a record requires a runtime lexical frame.");
 
         foreach (var (binding, arrow) in localArrowCandidates)
         {
-            if (!eligible.Contains(arrow.Sites.Function.symbol)) continue;
+            if (!eligible.Contains(arrow.Sites.Function.symbol) || LocalArrowFunctions.ContainsKey(arrow.Sites.Function.symbol)) continue;
             SelectDirectLocalFunction(binding, arrow);
         }
         foreach (var (symbol, readers) in localArrowReaders)
         {
-            if (!readers.IsSubsetOf(eligible)) continue;
+            if (!Captured.Contains(symbol) || !readers.IsSubsetOf(eligible)) continue;
             if (localArrowCellCandidates.TryGetValue(symbol, out var field)) LocalArrowCells.Add(symbol, field);
-            if (localArrowArrayReferenceCandidates.Contains(symbol) && !LocalClosureCaptures.Contains(symbol))
+            if (localArrowArrayReferenceCandidates.Contains(symbol) && !LocalRecordCaptures.Contains(symbol))
                 LocalArrowArrayReferences.Add(symbol);
             Captured.Remove(symbol);
         }

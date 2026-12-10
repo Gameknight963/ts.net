@@ -114,7 +114,8 @@ internal sealed partial class MlirPlainClasses
                 captures.TypedArrayBindings.ContainsKey(node.symbol) ||
                 captures.TypedCallbackBindings.ContainsKey(node.symbol) || rowOwners.Contains(node.symbol) ||
                 source.Scope == 0 && !flatModule.Contains(id) ||
-                source.Scope != 0 && captures.Captured.Contains(node.symbol) ||
+                source.Scope != 0 && captures.Captured.Contains(node.symbol) &&
+                    (!source.IsParameter || !Shape(source.Storage) || node.constant || !captures.CapturedOnlyByLocalArrows(node.symbol)) ||
                 Instances.ContainsKey(node.symbol) || LocalInstances.ContainsKey(node.symbol))
                 continue;
 
@@ -135,6 +136,10 @@ internal sealed partial class MlirPlainClasses
         var names = ids.Where(id => N(id).kind == NodeKind.Name && !captures.IsOmittedStackCaptureRead(id))
             .ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        foreach (var (symbol, binding) in bindings)
+            if (binding.Lexical.IsParameter && captures.Captured.Contains(symbol) &&
+                !names[symbol].All(read => ReadOnlyUse(read, c, captures.Parents, stopAtOuterProperty: true)))
+                binding.Unsupported = true;
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var incoming = RecordIncomingEdges(c);
         var hasDefinedNumber = DefinedRecordNumbers(c, captures, names, declarations, incoming, hasEval: false);
@@ -830,7 +835,12 @@ internal sealed partial class MlirPlainClasses
                 Instances.Add(symbol, layout);
                 captures.Captured.Remove(symbol);
             }
-            else LocalInstances.Add(binding.Lexical.Storage.symbol, layout);
+            else
+            {
+                int symbol = binding.Lexical.Storage.symbol;
+                LocalInstances.Add(symbol, layout);
+                if (captures.Captured.Contains(symbol)) captures.LocalRecordCaptures.Add(symbol);
+            }
             if (nullableBindings.Contains(binding)) NullableRecordBindings.Add(binding.Lexical.Storage.symbol);
             if (binding.Optional != null) OptionalRecordParameters.Add(binding.Lexical.Source.symbol);
             foreach (int read in binding.Reads)
