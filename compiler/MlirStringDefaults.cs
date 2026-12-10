@@ -25,7 +25,7 @@ internal sealed partial class MlirCapturePlan
             {
                 var parameter = N(id);
                 int symbol = parameter.symbol;
-                if (!CandidateType(parameter) || Captured.Contains(symbol) ||
+                if (!CandidateType(parameter) || Captured.Contains(symbol) || OmittedParameters.Contains(symbol) ||
                     TypedArrayBindings.ContainsKey(symbol) || TypedCallbackBindings.ContainsKey(symbol) ||
                     PlainClasses.LocalInstances.ContainsKey(symbol) || StringOrRegExpParameters.Contains(symbol) ||
                     RegExpBindings.Contains(symbol) || !names.Contains(symbol) || !names[symbol].All(IsFallbackRead)) continue;

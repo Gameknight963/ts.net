@@ -8,13 +8,17 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> OmittedParameters = [];
     internal readonly HashSet<int> OmittedOptionAliases = [];
 
-    void PlanClosedScalarParameters(Compiler c)
+    void PlanClosedScalarParameters(Compiler c, bool beforeLocalArrows = false)
     {
         Node N(int id) => get_node(id, c);
-        bool Candidate(Node parameter) => parameter.type != 0 && !Captured.Contains(parameter.symbol) &&
-            (parameter.constant ? MlirPlainClasses.OptionalRecordCandidate(parameter, c)
-                : get_type(parameter.type, c).kind == TypeKind.Any && OrdinaryForwardingParameter(parameter));
-        if (!Declarations.Values.Any(binding => binding.IsParameter && Candidate(binding.Source))) return;
+        bool ErasedRequired(Node parameter) => !parameter.constant && get_type(parameter.type, c).kind == TypeKind.Any &&
+            OrdinaryForwardingParameter(parameter);
+        bool Candidate(Node parameter) => parameter.type != 0 && (beforeLocalArrows
+            ? ErasedRequired(parameter) && CapturedOnlyByLocalArrows(parameter.symbol)
+            : !Captured.Contains(parameter.symbol) && !OmittedParameters.Contains(parameter.symbol) &&
+                (ErasedRequired(parameter) || MlirPlainClasses.OptionalRecordCandidate(parameter, c)));
+        if ((beforeLocalArrows || OmittedParameters.Count == 0) &&
+            !Declarations.Values.Any(binding => binding.IsParameter && Candidate(binding.Source))) return;
 
         var ids = Enumerable.Range(1, c.node_store.count());
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
@@ -33,6 +37,18 @@ internal sealed partial class MlirCapturePlan
                 if (!Candidate(parameter) || declarations[symbol].Count() != 1 ||
                     !names[symbol].All(read => incoming[read] == 1 && MlirPlainClasses.ReadOnlyUse(read, c, Parents)))
                     continue;
+                if (beforeLocalArrows)
+                {
+                    if (!PlainClasses.LocalInstances.ContainsKey(symbol) &&
+                        !StringOrRegExpParameters.Contains(symbol) && !RegExpBindings.Contains(symbol) &&
+                        !TypedArrayBindings.ContainsKey(symbol) && !TypedCallbackBindings.ContainsKey(symbol) &&
+                        arguments.All(site => IsExplicitUndefined(site[position], c) && incoming[site[position]] == 1))
+                    {
+                        OmittedParameters.Add(symbol);
+                        ClosedScalarParameters.Add(symbol, "i1");
+                    }
+                    continue;
+                }
                 if (parameter.constant)
                 {
                     if (!PlainClasses.OptionalRecordParameters.Contains(symbol) &&
@@ -63,7 +79,7 @@ internal sealed partial class MlirCapturePlan
             }
         }
 
-        if (OmittedParameters.Count != 0)
+        if (!beforeLocalArrows && OmittedParameters.Count != 0)
             foreach (var (id, declaration) in Declarations.OrderBy(entry => entry.Key))
             {
                 var node = declaration.Source;

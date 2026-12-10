@@ -23,3 +23,10 @@ function rebindFromArrow(source: string): number {
 }
 
 console.log(rebindFromArrow("ab"));
+
+function countWithRange(range: { offset: number } | undefined): number {
+    const read = (): number => range ? range.offset : 0;
+    return read();
+}
+
+console.log(countWithRange(undefined), countWithRange({ offset: 8 }));

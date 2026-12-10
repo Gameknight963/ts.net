@@ -116,3 +116,18 @@ function countBatches(initial: number): number {
 }
 
 console.log(countBatches(5), countBatches(20));
+
+function checkRange(label: number, allowed: boolean): boolean {
+    console.log("checked", label);
+    return allowed;
+}
+
+function countWithoutRange(range: { offset: number } | undefined, allowed: boolean): number {
+    const bounds = range;
+    if (bounds) return bounds.offset;
+    const visit = (): boolean =>
+        checkRange(1, allowed) && (!range || checkRange(2, allowed));
+    return visit() ? 4 : 2;
+}
+
+console.log(countWithoutRange(undefined, false), countWithoutRange(undefined, true));

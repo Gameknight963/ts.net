@@ -213,15 +213,16 @@ internal sealed partial class MlirCapturePlan
 
     void FinalizeLocalArrows(Compiler c, bool afterRecordArguments = false)
     {
-        if (afterRecordArguments && !LocalRecordCaptures.Overlaps(Captured)) return;
+        if (afterRecordArguments && !LocalRecordCaptures.Overlaps(Captured) && !OmittedParameters.Overlaps(Captured)) return;
 
         bool HasIntegerArray(Node node) => OwnedIntegerStorage(TypedArrayBindings.GetValueOrDefault(node.symbol));
+        bool UsesDirectValue(int symbol) => LocalRecordCaptures.Contains(symbol) || OmittedParameters.Contains(symbol);
         bool HasRecord(Node node) => LocalRecordCaptures.Contains(node.symbol) &&
             !TypedArrayBindings.ContainsKey(node.symbol) && !PlainClasses.NullableRecordBindings.Contains(node.symbol);
         var eligible = localArrowCandidates.Values.Where(arrow =>
             (!LocalArrowFunctions.TryGetValue(arrow.Sites.Function.symbol, out var selected) || ReferenceEquals(selected, arrow)) &&
             arrow.Captures.All(node => get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String ||
-                HasIntegerArray(node) || HasRecord(node)) &&
+                HasIntegerArray(node) || HasRecord(node) || OmittedParameters.Contains(node.symbol)) &&
             arrow.Captures.Count(HasIntegerArray) <= 1)
             .Select(arrow => arrow.Sites.Function.symbol).ToHashSet();
         // One rejected arrow can invalidate other arrows through their shared cells.
@@ -232,15 +233,15 @@ internal sealed partial class MlirCapturePlan
             foreach (var arrow in localArrowCandidates.Values)
                 if (eligible.Contains(arrow.Sites.Function.symbol) && arrow.Captures.Any(binding =>
                     (localArrowCellCandidates.ContainsKey(binding.symbol) || localArrowArrayReferenceCandidates.Contains(binding.symbol) ||
-                     LocalRecordCaptures.Contains(binding.symbol) ||
+                     UsesDirectValue(binding.symbol) ||
                      get_type(binding.type, c).kind == TypeKind.String) &&
                     (!localArrowReaders.TryGetValue(binding.symbol, out var readers) || !readers.IsSubsetOf(eligible))))
                     removed |= eligible.Remove(arrow.Sites.Function.symbol);
         } while (removed);
-        if (afterRecordArguments && LocalRecordCaptures.Any(symbol =>
-            Captured.Contains(symbol) && !localArrowReaders[symbol].IsSubsetOf(eligible)))
+        if (afterRecordArguments && Captured.Any(symbol =>
+            UsesDirectValue(symbol) && !localArrowReaders[symbol].IsSubsetOf(eligible)))
             throw new MlirTypedRejectionException(
-                "Dynamic code is disabled. A local function capturing typed records requires a runtime lexical frame.");
+                "Dynamic code is disabled. A local function capturing typed values requires a runtime lexical frame.");
 
         foreach (var (binding, arrow) in localArrowCandidates)
         {
@@ -251,7 +252,7 @@ internal sealed partial class MlirCapturePlan
         {
             if (!Captured.Contains(symbol) || !readers.IsSubsetOf(eligible)) continue;
             if (localArrowCellCandidates.TryGetValue(symbol, out var field)) LocalArrowCells.Add(symbol, field);
-            if (localArrowArrayReferenceCandidates.Contains(symbol) && !LocalRecordCaptures.Contains(symbol))
+            if (localArrowArrayReferenceCandidates.Contains(symbol) && !UsesDirectValue(symbol))
                 LocalArrowArrayReferences.Add(symbol);
             Captured.Remove(symbol);
         }
@@ -292,6 +293,8 @@ internal sealed partial class MlirCapturePlan
 
     void SelectDirectLocalFunction(int binding, LocalArrow arrow)
     {
+        if (arrow.Captures.Any(capture => OmittedParameters.Contains(capture.symbol)))
+            arrow = arrow with { Captures = arrow.Captures.Where(capture => !OmittedParameters.Contains(capture.symbol)).ToArray() };
         ElidedLocalFunctionBindings.Add(binding);
         LocalArrowFunctions[arrow.Sites.Function.symbol] = arrow;
         foreach (int call in arrow.Sites.Calls) LocalArrowCalls[call] = arrow;
