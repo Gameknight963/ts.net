@@ -837,6 +837,12 @@ try {
                 throw 'Expected Object.keys on a byte record to return a typed string array'
             }
         }
+        if($fixture -eq 'mlir-typed-callback-arguments'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func.func @includeEntry_f\d+\([^\r\n]+, %a\d+: i1\)'){
+                throw 'Expected a plain boolean for the optional callback presence'
+            }
+        }
         Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll "$directory/Tsnet.Runtime.dll" -Force
         $assemblies=@('App')
         if($options.Count -ne 0){

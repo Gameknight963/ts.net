@@ -525,7 +525,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         "!tsnet.string" or "!tsnet.optional_string" => "string", _ => throw new InvalidOperationException("Not a scalar representation")
     };
     string AbiType(Node node) => Abi(StorageType(node));
-    string ParameterType(Node node) => AbiType(node);
+    string ParameterType(Node node) =>
+        captures.ProjectedCallbackArguments.ContainsKey(node.symbol) ? "i1" : AbiType(node);
     bool IsStringReceiver(Node node) =>
         captures.StringDefaultParameters.Contains(node.symbol) || captures.PlainClasses.RecordStringLocals.Contains(node.symbol) ||
         captures.RegexCallbackScalars.GetValueOrDefault(node.symbol) == "!tsnet.string" ||
@@ -3475,7 +3476,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 (argument.Type != storage || argument.Addition != null))
                 throw RejectTyped(call, "The direct call needs a different argument representation");
             argument = Convert(argument, storage, call);
-            return Paired(argument.Type) ? Pack(argument) : argument;
+            return Paired(argument.Type) && !owner.captures.ProjectedCallbackArguments.ContainsKey(parameter.symbol)
+                ? Pack(argument) : argument;
         }
         Value DirectSourceArgument(int id, Node parameter)
         {
