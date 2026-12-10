@@ -631,11 +631,16 @@ function observeSnapshots(key: string): void {
 
 observeSnapshots("root");
 
+function describePrimitive(value: unknown): string {
+    return !value ? "empty " + typeof value : typeof value;
+}
+
 function observePrimitives(): void {
     function wrap(callback?: (value: unknown) => void): (value: any) => void {
         return callback ? (value: any): void => { callback(value); } : () => {};
     }
     const observe = wrap((value: unknown): void => {
+        console.log(describePrimitive(value));
         if (value === null) console.log("null", value !== undefined);
         else if (undefined === value) console.log("undefined");
         else if ("number" !== typeof value) {
@@ -663,6 +668,7 @@ function observePrimitives(): void {
 }
 
 observePrimitives();
+console.log(describePrimitive("direct"), describePrimitive(null));
 
 type TokenVisitor = {
     name?: (value: string, offset: number) => void;

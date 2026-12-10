@@ -13,20 +13,27 @@ internal sealed partial class MlirCapturePlan
 internal sealed partial class MlirPlainClasses
 {
     internal sealed record PrimitiveUse(Dictionary<int, TypeKind> Reads, HashSet<int> MissingComparisons,
-        bool MayBeUndefined = false);
+        bool MayBeUndefined = false, HashSet<int> Inspectors = null);
 
-    static PrimitiveUse PrimitiveCallbackReads(int symbol, IEnumerable<int> references,
-        Compiler c, MlirCapturePlan captures, int[] incoming)
+    internal static PrimitiveUse PrimitiveCallbackReads(int symbol, IEnumerable<int> references,
+        Compiler c, MlirCapturePlan captures, int[] incoming, IReadOnlyDictionary<int, int> inspectorInputs = null)
     {
         Node N(int id) => get_node(id, c);
         var result = new Dictionary<int, TypeKind>();
         var comparisons = new HashSet<int>();
+        HashSet<int> inspectors = null;
         foreach (int read in references)
         {
             if (incoming[read] != 1) return null;
             int parentId = captures.Parents.at(read);
             var parent = N(parentId);
             if (parent.kind == NodeKind.TypeOf && parent.left == read) continue;
+            if (IsTruthRead(read, c, captures.Parents, incoming)) continue;
+            if (inspectorInputs?.TryGetValue(read, out int inspector) == true)
+            {
+                (inspectors ??= []).Add(inspector);
+                continue;
+            }
             if (parent is { kind: NodeKind.Binary, third: 0, fourth: 0, children: 0 } &&
                 incoming[parentId] == 1 && (parent.left == read || parent.right == read) &&
                 (is_text(get_token(parent.token, c).text, "===", c) || is_text(get_token(parent.token, c).text, "!==", c)) &&
@@ -39,7 +46,7 @@ internal sealed partial class MlirPlainClasses
                 TypeOfGuardedRead(read, symbol, c, captures.Parents, incoming) is not {} type) return null;
             result.Add(read, type);
         }
-        return new(result, comparisons);
+        return new(result, comparisons, Inspectors: inspectors);
     }
 
     static TypeKind? TypeOfGuardedRead(int read, int symbol, Compiler c, Vector<int> parents, int[] incoming)
@@ -92,6 +99,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_primitive_as_boolean(!tsnet.primitive_value) -> i1
           func.func private @__tsnet_primitive_is_null(!tsnet.primitive_value) -> i1
           func.func private @__tsnet_primitive_is_undefined(!tsnet.primitive_value) -> i1
+          func.func private @__tsnet_primitive_truthy(!tsnet.primitive_value) -> i1
         """);
     }
 
@@ -102,7 +110,7 @@ internal sealed partial class MlirFrontend
             ("undefined", "Undefined"), ("null", "Null"), ("number", "Number"), ("string", "String"),
             ("boolean", "Boolean"), ("typeof", "TypeOf"),
             ("as_number", "AsNumber"), ("as_string", "AsString"), ("as_boolean", "AsBoolean"),
-            ("is_null", "IsNull"), ("is_undefined", "IsUndefined")
+            ("is_null", "IsNull"), ("is_undefined", "IsUndefined"), ("truthy", "IsTruthy")
         })
             bindings.Add($"__tsnet_primitive_{name}", new("Tsnet.Runtime", "", "PrimitiveValue", method));
     }

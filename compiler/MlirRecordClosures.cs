@@ -1,3 +1,4 @@
+using Tsnet.Mlir;
 using static Tsnet.Compiler.CompilerFunctions;
 
 namespace Tsnet.Compiler;
@@ -470,6 +471,29 @@ internal sealed partial class MlirCapturePlan
                 if (kinds.Length > 1 && !kinds.Contains(null)) primitiveArguments.Add(parameter.symbol);
             }
         }
+        var inspectors = new Dictionary<int, (int[] Inputs, MlirPlainClasses.PrimitiveUse Uses)>();
+        var inspectorInputs = new Dictionary<int, int>();
+        var requestedInspectors = new HashSet<int>();
+        if (primitiveArguments.Count != 0)
+        {
+            foreach (var sites in roots)
+            {
+                var function = sites.Function;
+                if (!RootFunctions.ContainsKey(function.symbol) || function.children == 0 ||
+                    ScalarClosureStorage(function, c) == null) continue;
+                var formal = N(function.children);
+                if (formal.next != 0 || formal.constant || !OrdinaryForwardingParameter(formal) ||
+                    formal.type == 0 || get_type(formal.type, c).kind is not (TypeKind.Any or TypeKind.Unknown) ||
+                    Captured.Contains(formal.symbol) || declarations[formal.symbol].Count() != 1 ||
+                    BindingAlreadyTyped(formal.symbol) ||
+                    sites.Arguments.Any(args => args.Length != 1 || args[0] == 0 || incoming[args[0]] != 1) ||
+                    MlirPlainClasses.PrimitiveCallbackReads(formal.symbol, names[formal.symbol], c, this, incoming) is not {} uses)
+                    continue;
+                var inputs = sites.Arguments.Select(args => args[0]).ToArray();
+                inspectors.Add(formal.symbol, (inputs, uses));
+                foreach (int input in inputs) inspectorInputs.Add(input, formal.symbol);
+            }
+        }
         var factories = closures.Select(closure => closure.Factory.symbol).ToHashSet();
         var parameters = closures.SelectMany(closure => closure.State)
             .Where(id => Declarations[id].IsParameter).Select(id => N(id).symbol).ToHashSet();
@@ -487,6 +511,14 @@ internal sealed partial class MlirCapturePlan
             .Concat(localSites).DistinctBy(sites => sites.Function.symbol);
         foreach (var record in PlainClasses.FindCallbackFieldRecords(c, this, roots, recordRoots, names, incoming, parameters))
             PlanWrappers(record);
+        foreach (int inspector in requestedInspectors)
+            if (ClosedScalarParameters.ContainsKey(inspector) || BindingAlreadyTyped(inspector) ||
+                inspectors[inspector].Inputs.Any(id => PrimitiveProducer(id) == null &&
+                    (N(id).kind != NodeKind.Name ||
+                        ClosedScalarParameters.GetValueOrDefault(N(id).symbol) != PrimitiveValueStorage)))
+                throw new MlirTypedRejectionException(
+                    "Dynamic code is disabled. A primitive inspection helper has a call that can receive a general value.");
+        foreach (int inspector in requestedInspectors) SelectPrimitiveParameter(inspector, inspectors[inspector].Uses);
         var released = new List<int>();
         if (erasedOwners.Count != 0)
             Captured.RemoveWhere(symbol =>
@@ -629,7 +661,8 @@ internal sealed partial class MlirCapturePlan
             var callbacks = MlirPlainClasses.FindCallbacks(c, this, names, values, incoming, module,
                 roots.Where(root => candidateFactories.Contains(root.Function.symbol)), closureCaptures: parameters,
                 guardedCreations: guardedCreations, discardedReturns: discardedReturns, callbackFieldActuals: fieldActuals,
-                suppliers: supplierArguments, primitiveArguments: primitiveArguments, routedScalars: routedScalars)
+                suppliers: supplierArguments, primitiveArguments: primitiveArguments, routedScalars: routedScalars,
+                inspectorInputs: inspectorInputs)
                 .Where(group => parameters.Contains(group.Parameter) && group.Targets.All(target =>
                     (group.ReturnsVoid || ScalarClosureStorage(target, c) != null ||
                         group.UndefinedBooleanTargets?.Contains(target.symbol) == true) &&
@@ -1116,9 +1149,8 @@ internal sealed partial class MlirCapturePlan
                 if (group.PrimitiveParameters != null)
                     foreach (var (parameter, uses) in group.PrimitiveParameters)
                     {
-                        ClosedScalarParameters.Add(parameter, PrimitiveValueStorage);
-                        foreach (var (read, type) in uses.Reads) PrimitiveReads.Add(read, (type, uses.MayBeUndefined));
-                        PrimitiveMissingComparisons.UnionWith(uses.MissingComparisons);
+                        SelectPrimitiveParameter(parameter, uses);
+                        if (uses.Inspectors != null) requestedInspectors.UnionWith(uses.Inspectors);
                     }
                 if (group.SupplierParameters == null) continue;
                 foreach (var (parameter, argument) in group.SupplierParameters)
@@ -1141,6 +1173,13 @@ internal sealed partial class MlirCapturePlan
                 return;
             }
             SelectConditionalClosure(closure, state, conditional, returnsVoid, parent, inherited);
+        }
+
+        void SelectPrimitiveParameter(int parameter, MlirPlainClasses.PrimitiveUse uses)
+        {
+            ClosedScalarParameters.Add(parameter, PrimitiveValueStorage);
+            foreach (var (read, type) in uses.Reads) PrimitiveReads.Add(read, (type, uses.MayBeUndefined));
+            PrimitiveMissingComparisons.UnionWith(uses.MissingComparisons);
         }
 
         void SelectConditionalClosure(RecordClosure closure, Dictionary<int, MlirPlainClasses.Field> state,

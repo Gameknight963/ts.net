@@ -1778,6 +1778,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             => value.Defined == null ? result : Instruction($"arith.andi {value.Defined}, {result.Name} : i1", "i1");
         Value Truthy(Value value, Node node)
         {
+            if (value.Type == PrimitiveValueStorage) return Call("__tsnet_primitive_truthy", "i1", value);
             if (value.Type.StartsWith("!tsnet.clr_delegate<", StringComparison.Ordinal))
                 return Instruction($"\"tsnet.clr_delegate_present\"({value.Name}) : ({value.Type}) -> i1", "i1");
             if (value.Type.StartsWith("!tsnet.clr_record<{", StringComparison.Ordinal))

@@ -446,3 +446,19 @@ function visitorBeforeHelperInitialization(): void {
 }
 
 visitorBeforeHelperInitialization();
+
+function inspectOpenValue(value: unknown): string {
+    return value ? typeof value : "empty " + typeof value;
+}
+
+function observeOpenInspection(): void {
+    function wrap(callback?: (value: unknown) => void): (value: any) => void {
+        return callback ? (value: any): void => { callback(value); } : () => {};
+    }
+    const observe = wrap((value: unknown): void => { console.log(inspectOpenValue(value)); });
+    observe("text");
+    observe(false);
+}
+
+observeOpenInspection();
+console.log(inspectOpenValue([1, 2]));

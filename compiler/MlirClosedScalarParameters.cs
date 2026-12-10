@@ -36,7 +36,8 @@ internal sealed partial class MlirCapturePlan
             {
                 var parameter = N(id);
                 int symbol = parameter.symbol;
-                if (!Candidate(parameter) || declarations[symbol].Count() != 1 ||
+                if (ClosedScalarParameters.GetValueOrDefault(symbol) == PrimitiveValueStorage ||
+                    !Candidate(parameter) || declarations[symbol].Count() != 1 ||
                     !names[symbol].All(read => incoming[read] == 1 && MlirPlainClasses.ReadOnlyUse(read, c, Parents)))
                     continue;
                 if (beforeLocalArrows)

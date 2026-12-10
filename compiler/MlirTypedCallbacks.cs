@@ -219,7 +219,8 @@ internal sealed partial class MlirPlainClasses
         IReadOnlySet<int> discardedReturns = null,
         IReadOnlyDictionary<int, int[]> callbackFieldActuals = null,
         IReadOnlySet<int> suppliers = null, IReadOnlySet<int> primitiveArguments = null,
-        IReadOnlyDictionary<(int Argument, int Formal), string> routedScalars = null)
+        IReadOnlyDictionary<(int Argument, int Formal), string> routedScalars = null,
+        IReadOnlyDictionary<int, int> inspectorInputs = null)
     {
         var groups = new List<CallbackGroup>();
         Node N(int id) => get_node(id, c);
@@ -367,7 +368,7 @@ internal sealed partial class MlirPlainClasses
                             !captures.ClosedScalarParameters.ContainsKey(formal.symbol) &&
                             calls.All(call => N(Nodes(N(call).children).ElementAtOrDefault(index)) is
                                 { kind: NodeKind.Name } supplied && primitiveArguments.Contains(supplied.symbol)) &&
-                            PrimitiveCallbackReads(formal.symbol, names[formal.symbol], c, captures, incoming) is {} reads)
+                            PrimitiveCallbackReads(formal.symbol, names[formal.symbol], c, captures, incoming, inspectorInputs) is {} reads)
                         {
                             (primitiveParameters ??= []).TryAdd(formal.symbol, reads);
                             continue;

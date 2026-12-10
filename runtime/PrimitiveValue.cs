@@ -33,4 +33,11 @@ public readonly struct PrimitiveValue
     public static bool AsBoolean(PrimitiveValue value) => value.number != 0;
     public static bool IsNull(PrimitiveValue value) => value.tag == Tag.Null;
     public static bool IsUndefined(PrimitiveValue value) => value.tag == Tag.Undefined;
+    public static bool IsTruthy(PrimitiveValue value) => value.tag switch
+    {
+        Tag.Number => value.number != 0 && !double.IsNaN(value.number),
+        Tag.String => value.text.Length != 0,
+        Tag.Boolean => value.number != 0,
+        _ => false
+    };
 }
