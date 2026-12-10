@@ -141,6 +141,17 @@ public static partial class Js
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MlirReadByteViewBits(ArraySegment<byte> values, double key)
+    {
+        int index = unchecked((int)key);
+        return index == key ? MlirReadByteViewBitsAt(values, index) : 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MlirReadByteViewBitsAt(ArraySegment<byte> values, int index) =>
+        (uint)index < (uint)values.Count ? values.Array[values.Offset + index] : 0;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void MlirWriteByteView(ArraySegment<byte> values, double key, double value)
     {
         int index = unchecked((int)key);

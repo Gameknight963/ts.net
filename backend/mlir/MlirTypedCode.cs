@@ -393,6 +393,8 @@ internal static partial class MlirAssemblyEmitter
             "MlirCheckedByteViewLength" => Signature(Kind.Double, Kind.ByteView),
             "MlirRequireByteViewIndex" => Signature(Kind.ByteView, Kind.ByteView, Kind.Number),
             "MlirReadByteView" => Signature(Kind.Number, Kind.ByteView, Kind.Double),
+            "MlirReadByteViewBits" => Signature(Kind.Int32, Kind.ByteView, Kind.Double),
+            "MlirReadByteViewBitsAt" => Signature(Kind.Int32, Kind.ByteView, Kind.Int32),
             "MlirWriteByteView" => Signature(Kind.Void, Kind.ByteView, Kind.Double, Kind.Double),
             "MlirCopyByteView" => Signature(Kind.ByteReadBuffer, Kind.ByteView, Kind.Number, Kind.Number),
             "MlirSetByteView" => Signature(Kind.Void, Kind.ByteView, Kind.ByteView, Kind.Number, Kind.Number, Kind.Number),

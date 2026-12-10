@@ -555,7 +555,10 @@ try {
         if($fixture -eq 'mlir-typed-byte-bitwise-reads'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func.call @__tsnet_uint8_read_int\(' -or
-                $typedOutput -notmatch 'func.call @__tsnet_uint8_read\('){
+                $typedOutput -notmatch 'func.call @__tsnet_uint8_read\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_read_byte_view_bits\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_read_byte_view_bits_at\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_read_byte_view\('){
                 throw 'Expected integer byte reads for bitwise operands and nullable reads elsewhere'
             }
         }

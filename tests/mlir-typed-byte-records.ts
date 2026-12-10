@@ -14,6 +14,12 @@ bytes[0] = 52;
 console.log(part.length, part[0]);
 try { console.log(makeFiles("sample", bytes, true)["sample.txt"].length); }
 catch { console.log("missing"); }
+function bitwiseKey(): number {
+    console.log("key evaluated");
+    return 0;
+}
+try { console.log(makeFiles("sample", bytes, true)["sample.txt"][bitwiseKey()] | 0); }
+catch { console.log("missing bitwise receiver"); }
 
 const windows: Record<string, Uint8Array> = {};
 windows["part.bin"] = bytes.subarray(1);

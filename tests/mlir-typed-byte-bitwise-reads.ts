@@ -18,3 +18,16 @@ function bitwise(bytes: Uint8Array): number {
 }
 
 console.log(bitwise(new Uint8Array([19, 201])));
+
+function bitwiseView(bytes: Uint8Array): number {
+    const view = bytes.subarray(1, 3);
+    bytes[1] = 250;
+    const packed = view[-0] | (view[1] << 8);
+    const outside = view[2] | view[missing()] | view[-1] | view[1.5] | view[1 / 0] | view[0 / 0];
+    const empty = view.subarray(2)[0] | 0;
+    const integerKey = view[(bytes[0] | 0) & 1] | 0;
+    console.log(view[2], reads, outside, empty, ~view[99], view[view[99]] | 0, integerKey);
+    return packed;
+}
+
+console.log(bitwiseView(new Uint8Array([7, 10, 180, 255])));
