@@ -567,8 +567,8 @@ console.log(advanceReaderState(), resettableReader.advance(), anotherReader.adva
 class BufferedWindow {
     private state: { source?: Uint8Array };
     private buffer: Uint8Array;
-    constructor() {
-        this.state = {};
+    constructor(state?: { source?: Uint8Array }) {
+        this.state = state || {};
         this.buffer = new Uint8Array(4);
     }
     install(source: Uint8Array): void { this.state.source = source; }
@@ -600,3 +600,11 @@ bufferedWindow.install(new Uint8Array(0));
 console.log(bufferedWindow.copyTail(), bufferedWindow.first());
 bufferedWindow.install(new Uint8Array([4, 8, 12]));
 console.log(bufferedWindow.takeTail(), bufferedWindow.first(), bufferedWindow.takeTail());
+
+const sharedWindowSource = new Uint8Array([2, 6, 10]);
+const sharedWindowOptions = { source: sharedWindowSource };
+const aliasedWindow = new BufferedWindow(sharedWindowOptions);
+sharedWindowSource[1] = 13;
+console.log(aliasedWindow.copyTail(), aliasedWindow.first());
+const literalWindow = new BufferedWindow({ source: new Uint8Array([5, 9]) });
+console.log(literalWindow.copyTail(), literalWindow.first());

@@ -14,6 +14,7 @@ internal sealed partial class MlirPlainClasses
     internal sealed record ArrayField(string Storage, int Initializer, int[] Reads, int[] Writes);
     readonly record struct RetainedOptions(int Parameter, int Position, int Reference, int Source, int Empty, Field[] Layout);
     internal readonly HashSet<int> ErasedFunctions = [];
+    internal readonly Dictionary<int, string> PayloadArrayInitializers = [];
     internal readonly Dictionary<int, int> ClassDeclarations = [];
     internal readonly Dictionary<int, FactoryArgument[]> ClassFactoryArguments = [];
     internal readonly Dictionary<int, Construction> Constructions = [];
@@ -314,6 +315,7 @@ internal sealed partial class MlirPlainClasses
             var payloadLiterals = new Dictionary<int, Field[]>();
             var payloadBindings = new Dictionary<int, (MlirLexicalBinding Binding, Field[] Layout)>();
             var payloadInputs = new Dictionary<int, Field[]>();
+            var payloadArrayInitializers = new Dictionary<int, string>();
             var payloadUses = new Queue<(int Syntax, Field[] Layout)>();
             var retainedOptions = new Dictionary<int, RetainedOptions>();
             var emptyRecordAssertions = new HashSet<int>();
@@ -977,12 +979,28 @@ internal sealed partial class MlirPlainClasses
                 var value = N(syntax);
                 if (value.kind == NodeKind.Object)
                 {
-                    var literal = PayloadLiteral(syntax);
+                    var literal = !expected.Any(PayloadArray) || EmptyPayloadLiteral(syntax) ? PayloadLiteral(syntax) :
+                        LiteralFields(syntax, c, allowNested: true, leafStorage: ArrayFieldStorage);
                     if (literal == null) return false;
                     var omitted = expected.Where(field => field.Optional && literal.All(item => item.Name != field.Name))
                         .Select(field => field with { Initializer = 0 }).ToArray();
                     Field[] layout = omitted.Length == 0 ? literal : [..literal, ..omitted];
-                    return SameFieldLayout(layout, expected) && RegisterPayloadLiteral(syntax, layout);
+                    if (!SameFieldLayout(layout, expected) || !RegisterPayloadLiteral(syntax, layout)) return false;
+                    foreach (var field in literal)
+                    {
+                        if (!MlirCapturePlan.OwnedIntegerStorage(field.Storage)) continue;
+                        if (incoming[field.Initializer] != 1 || !payloadArrayInitializers.TryAdd(field.Initializer, field.Storage))
+                            return false;
+                    }
+                    return true;
+
+                    string ArrayFieldStorage(int initializer)
+                    {
+                        int property = Parent(initializer);
+                        return property != 0 && Parent(property) == syntax && N(property).left == initializer
+                            ? expected.FirstOrDefault(field => field.Name == N(property).name && PayloadArray(field))?.Storage
+                            : null;
+                    }
                 }
                 if (value.kind == NodeKind.Conditional)
                     return AcceptPayloadInput(value.right, expected, budget - 1) &&
@@ -1453,6 +1471,7 @@ internal sealed partial class MlirPlainClasses
                 if (PayloadArray(field)) PayloadArrayAccesses.Add(write, field);
             }
             foreach (var (syntax, payload) in payloadLiterals) RecordLiterals.Add(syntax, payload);
+            foreach (var (initializer, storage) in payloadArrayInitializers) PayloadArrayInitializers.Add(initializer, storage);
             foreach (var (symbol, entry) in payloadBindings)
             {
                 if (entry.Binding.Scope == 0)

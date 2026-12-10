@@ -250,6 +250,8 @@ internal sealed partial class MlirCapturePlan
         var pending = new Queue<int>();
         foreach (var (id, storage) in constructors) Queue(id, storage);
         foreach (int id in byteLiterals.Keys) Queue(id, Uint8ArrayStorage);
+        foreach (var (initializer, storage) in PlainClasses.PayloadArrayInitializers)
+            if (!Require(initializer, storage)) return;
         // Only seed aliases that the nullable-local proof can audit for presence.
         foreach (var (site, field) in PlainClasses.PayloadArrayAccesses)
             if (N(site).kind == NodeKind.Property && N(Parents.at(site)) is { kind: NodeKind.Variable } local &&
@@ -475,7 +477,8 @@ internal sealed partial class MlirCapturePlan
         var tupleViews = tupleElements.Where(viewValues.Contains).Select(id => tupleColumns[id])
             .Where(column => column.AllowsViews).Distinct().SelectMany(column => column.Producers).ToHashSet();
         if (viewValues.Count != 0 &&
-            (bindings.Keys.Any(symbol => viewValues.Contains(declarations[symbol].Single().Key) &&
+            (PlainClasses.PayloadArrayInitializers.Keys.Any(viewValues.Contains) ||
+             bindings.Keys.Any(symbol => viewValues.Contains(declarations[symbol].Single().Key) &&
                 (optional.ContainsKey(symbol) || nullableLocals.Contains(symbol) || uninitialized.Contains(symbol) || CanBorrowCapturedArray(symbol))) ||
              recordFields.Keys.Any(id => viewValues.Contains(id) && !viewRecordFields.Contains(id)) ||
              tupleElements.Any(id => viewValues.Contains(id) && !tupleViews.Contains(id)) ||

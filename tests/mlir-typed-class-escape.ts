@@ -346,3 +346,15 @@ const invalidWindow = new WindowWithInvalidGuard();
 invalidWindow.install(new Uint8Array([9]));
 try { invalidWindow.copyOther(); } catch (error) { console.log(error instanceof TypeError); }
 try { invalidWindow.copyAfterClear(); } catch (error) { console.log(error instanceof TypeError); }
+
+class SuppliedBuffer {
+    private options: { values?: Uint8Array };
+    constructor(options?: { values?: Uint8Array }) { this.options = options || {}; }
+    first(): number {
+        const values = this.options.values;
+        return values ? values[0] : 0;
+    }
+}
+
+const suppliedWords = new Uint16Array([700]);
+console.log(new SuppliedBuffer({ values: suppliedWords as unknown as Uint8Array }).first());
