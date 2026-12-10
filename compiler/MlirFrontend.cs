@@ -1720,6 +1720,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value StrictEqual(Value left, Value right, Node node)
         {
+            if (left.Type == PrimitiveValueStorage || right.Type == PrimitiveValueStorage)
+                return Call("__tsnet_primitive_strict_equal", "i1", PackPrimitive(left, node), PackPrimitive(right, node));
             if (IsErrorStorage(left.Type) && IsErrorStorage(right.Type))
                 return Call("__tsnet_error_equal", "i1", AsBaseError(left, node), AsBaseError(right, node));
             if (left.Type == "f64" && right.Type == "f64")

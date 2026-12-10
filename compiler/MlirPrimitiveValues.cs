@@ -111,6 +111,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_primitive_is_null(!tsnet.primitive_value) -> i1
           func.func private @__tsnet_primitive_is_undefined(!tsnet.primitive_value) -> i1
           func.func private @__tsnet_primitive_truthy(!tsnet.primitive_value) -> i1
+          func.func private @__tsnet_primitive_strict_equal(!tsnet.primitive_value, !tsnet.primitive_value) -> i1
         """);
     }
 
@@ -121,7 +122,8 @@ internal sealed partial class MlirFrontend
             ("undefined", "Undefined"), ("null", "Null"), ("number", "Number"), ("string", "String"),
             ("boolean", "Boolean"), ("typeof", "TypeOf"),
             ("as_number", "AsNumber"), ("as_string", "AsString"), ("as_boolean", "AsBoolean"),
-            ("is_null", "IsNull"), ("is_undefined", "IsUndefined"), ("truthy", "IsTruthy")
+            ("is_null", "IsNull"), ("is_undefined", "IsUndefined"), ("truthy", "IsTruthy"),
+            ("strict_equal", "StrictEquals")
         })
             bindings.Add($"__tsnet_primitive_{name}", new("Tsnet.Runtime", "", "PrimitiveValue", method));
     }
@@ -149,7 +151,11 @@ internal sealed partial class MlirFrontend
             }
             if (node.kind == NodeKind.Null)
                 return Call("__tsnet_primitive_null", PrimitiveValueStorage);
-            var value = Expression(id);
+            return PackPrimitive(Expression(id), node);
+        }
+
+        Value PackPrimitive(Value value, Node node)
+        {
             if (value.Type == PrimitiveValueStorage) return value;
             string tag = value.Type switch
             {
@@ -159,7 +165,7 @@ internal sealed partial class MlirFrontend
                 _ => null
             };
             if (tag == null || value.Addition != null)
-                throw RejectTyped(node, "A primitive callback argument needs a proven primitive value");
+                throw RejectTyped(node, "Expected a proven primitive value");
             return Call($"__tsnet_primitive_{tag}", PrimitiveValueStorage, Pack(value));
         }
 

@@ -932,6 +932,8 @@ function visitPayloads(visitor: { literal?: (value: unknown) => void }): void {
     literal(null);
     literal("");
     literal("text");
+    literal(-0);
+    literal(NaN);
 }
 
 function collectPayloads(): void {
@@ -946,6 +948,7 @@ function collectPayloads(): void {
     for (let index = 0; index < root.children!.length; index++) {
         const entry = root.children![index];
         console.log(typeof entry.value, entry.value === null, entry.value === undefined);
+        console.log(entry.value === 0, "text" === entry.value, entry.value !== false, entry.value === entry.value);
         if (entry.value) console.log("present value");
     }
 }

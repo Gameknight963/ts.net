@@ -117,6 +117,7 @@ internal static partial class MlirAssemblyEmitter
                 "TypeOf" or "AsString" => Signature(Kind.String, Kind.PrimitiveValue),
                 "AsNumber" => Signature(Kind.Double, Kind.PrimitiveValue),
                 "AsBoolean" or "IsNull" or "IsUndefined" or "IsTruthy" => Signature(Kind.Boolean, Kind.PrimitiveValue),
+                "StrictEquals" => Signature(Kind.Boolean, Kind.PrimitiveValue, Kind.PrimitiveValue),
                 _ => false
             };
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedByteRecord" })
