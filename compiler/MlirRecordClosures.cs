@@ -756,11 +756,14 @@ internal sealed partial class MlirCapturePlan
                     if (stateSymbols.Length != 1 || declarations[stateSymbols[0]].Count() != 1) continue;
                     int symbol = stateSymbols[0];
                     var (declaration, binding) = declarations[symbol].Single();
+                    bool recordCapture = PlainClasses.ProvisionalVisitorRecordCaptures.TryGetValue(symbol, out var readers) &&
+                        readers.Contains(function);
                     if (!Captured.Contains(symbol) || enclosing == 0 || Owner(declaration) != enclosing ||
                         binding.IsParameter || binding.IsVar || binding.Source is not
                             { kind: NodeKind.Variable, constant: false, left: not 0, right: 0, third: 0, fourth: 0 } ||
-                        LocalArrowCells.ContainsKey(symbol) || BindingAlreadyTyped(symbol) ||
-                        ScalarClosureStorage(binding.Storage, c) is not ("!tsnet.number" or "!tsnet.optional_boolean") ||
+                        LocalArrowCells.ContainsKey(symbol) || !recordCapture &&
+                        (BindingAlreadyTyped(symbol) ||
+                            ScalarClosureStorage(binding.Storage, c) is not ("!tsnet.number" or "!tsnet.optional_boolean")) ||
                         !BindingPrecedes(declaration, creation, incoming, c)) continue;
                     int block = Parents.at(declaration), body = N(enclosing).left;
                     if (block != body && (Parents.at(block) != body || !IsDeclaratorGroup(block, incoming, c))) continue;
@@ -777,7 +780,10 @@ internal sealed partial class MlirCapturePlan
                 if (!names[symbol].All(read => incoming[read] == 1 &&
                     (readers.Contains(Owner(read)) ||
                         Owner(read) == enclosing && BindingPrecedes(declaration, read, incoming, c)))) continue;
-                var cell = new MlirPlainClasses.Field(binding.Storage.name, 0, ScalarClosureStorage(binding.Storage, c));
+                var layout = PlainClasses.ProvisionalVisitorRecordCaptures.ContainsKey(symbol)
+                    ? PlainClasses.LocalInstances[symbol] : null;
+                var cell = new MlirPlainClasses.Field(binding.Storage.name, 0,
+                    layout == null ? ScalarClosureStorage(binding.Storage, c) : "!tsnet.clr_record", Nested: layout);
                 result.Add((symbol, cell, group.Select(candidate => candidate.Target).Distinct().ToArray()));
             }
             return result.ToArray();

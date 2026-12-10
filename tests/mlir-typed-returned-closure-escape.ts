@@ -376,3 +376,28 @@ function makeEscapingCounter(start: number): () => number {
 
 const countLater = makeEscapingCounter(2);
 console.log(countLater(), countLater());
+
+interface EscapedCursor { weight: number; parent?: EscapedCursor }
+
+function openEscapingCursor(): { advance: () => void; read: () => number } {
+    let cursor: EscapedCursor = { weight: 1 };
+    return {
+        advance: (): void => { cursor = { weight: cursor.weight + 1, parent: cursor }; },
+        read: (): number => cursor.weight
+    };
+}
+
+const escapingCursor = openEscapingCursor();
+escapingCursor.advance();
+console.log(escapingCursor.read());
+
+function callVisitorBeforeCursorInitialization(): void {
+    const early = { read: (): number => cursor.weight };
+    try { early.read(); }
+    catch { console.log("cursor is uninitialized"); }
+    let cursor: EscapedCursor = { weight: 1 };
+    cursor = { weight: 2, parent: cursor };
+    console.log(early.read());
+}
+
+callVisitorBeforeCursorInitialization();

@@ -17,6 +17,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> RecursiveRecordReads = [];
     internal readonly HashSet<int> NullableRecordBindings = [];
     internal readonly HashSet<int> RecordStringLocals = [];
+    internal readonly Dictionary<int, HashSet<int>> ProvisionalVisitorRecordCaptures = [];
     internal readonly HashSet<int> RecursiveListFields = [];
     internal readonly Dictionary<int, Field> RecursiveFieldDeletes = [];
 
@@ -162,8 +163,7 @@ internal sealed partial class MlirPlainClasses
                 captures.TypedCallbackBindings.ContainsKey(node.symbol) || rowOwners.Contains(node.symbol) ||
                 source.Scope == 0 && !flatModule.Contains(id) ||
                 source.Scope != 0 && captures.Captured.Contains(node.symbol) &&
-                    !(source.IsParameter && !node.constant && captures.CapturedOnlyByLocalArrows(node.symbol) ||
-                      mutableLocal && captures.CanBorrowCapturedReference(node.symbol)) ||
+                    !(source.IsParameter && !node.constant && captures.CapturedOnlyByLocalArrows(node.symbol) || mutableLocal) ||
                 Instances.ContainsKey(node.symbol) || LocalInstances.ContainsKey(node.symbol))
                 continue;
 
@@ -194,18 +194,49 @@ internal sealed partial class MlirPlainClasses
             .ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = RecordIncomingEdges(c);
+        var visitorReaders = new Dictionary<int, HashSet<int>>();
         foreach (var (symbol, binding) in bindings)
         {
-            if (mutableLocals.TryGetValue(symbol, out int declaration) &&
-                !names[symbol].All(read => ReadAfterDeclaration(declaration, read)))
-                binding.Unsupported = true;
+            if (mutableLocals.TryGetValue(symbol, out int declaration))
+            {
+                if (captures.Captured.Contains(symbol) && !captures.CanBorrowCapturedReference(symbol))
+                {
+                    if (InlineVisitorReaders(symbol, declaration) is {} readers) visitorReaders.Add(symbol, readers);
+                    else binding.Unsupported = true;
+                }
+                if (!names[symbol].All(read => ReadAfterDeclaration(declaration, read))) binding.Unsupported = true;
+            }
             if (binding.Lexical.IsParameter && captures.Captured.Contains(symbol) &&
                 !names[symbol].All(read => ReadOnlyUse(read, c, captures.Parents, stopAtOuterProperty: true)))
                 binding.Unsupported = true;
         }
         bool ReadAfterDeclaration(int declaration, int read) =>
             captures.BindingPrecedes(declaration, read, incoming, c) ||
-            captures.IsLocalArrowReader(N(read).symbol, N(ReturnOwner(read)).symbol);
+            captures.IsLocalArrowReader(N(read).symbol, N(ReturnOwner(read)).symbol) ||
+            (visitorReaders.TryGetValue(N(read).symbol, out var readers) && readers.Contains(ReturnOwner(read)));
+        HashSet<int> InlineVisitorReaders(int symbol, int declaration)
+        {
+            int owner = ReturnOwner(declaration);
+            if (owner == 0) return null;
+            var readers = new HashSet<int>();
+            foreach (int function in names[symbol].Select(ReturnOwner).Where(reader => reader != owner).Distinct())
+            {
+                if (function == 0) return null;
+                int creation = captures.Parents.at(function);
+                if (creation == 0 || incoming[creation] != 1 || N(creation) is not
+                    { kind: NodeKind.FunctionValue, right: 0, third: 0, fourth: 0, children: 0, constant: false } value ||
+                    value.left != function || ReturnOwner(creation) != owner ||
+                    !captures.BindingPrecedes(declaration, creation, incoming, c)) return null;
+                int property = captures.Parents.at(creation);
+                if (property == 0 || incoming[property] != 1 || N(property) is not
+                    { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0, constant: false } field ||
+                    field.left != creation) return null;
+                int literal = captures.Parents.at(property);
+                if (literal == 0 || incoming[literal] != 1 || N(literal).kind != NodeKind.Object) return null;
+                readers.Add(function);
+            }
+            return readers.Count == 0 ? null : readers;
+        }
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var hasDefinedNumber = DefinedRecordNumbers(c, captures, names, declarations, incoming, hasEval: false);
         var consumed = new HashSet<int>();
@@ -1160,6 +1191,7 @@ internal sealed partial class MlirPlainClasses
                 int symbol = binding.Lexical.Storage.symbol;
                 LocalInstances.Add(symbol, layout);
                 if (captures.Captured.Contains(symbol)) captures.LocalRecordCaptures.Add(symbol);
+                if (visitorReaders.TryGetValue(symbol, out var readers)) ProvisionalVisitorRecordCaptures.Add(symbol, readers);
             }
             if (binding.Lexical != null && nullableBindings.Contains(binding))
                 NullableRecordBindings.Add(binding.Lexical.Storage.symbol);

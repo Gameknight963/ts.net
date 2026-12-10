@@ -792,3 +792,37 @@ function countVisitValues(start: number): number {
 }
 
 console.log(countVisitValues(1), countVisitValues(5));
+
+interface VisitEntry { weight: number; parent?: VisitEntry; children?: VisitEntry[] }
+
+function invokeTreeVisitor(visitor: { enter?: (value: number) => void; leave?: (value: number) => void }): void {
+    function wrap(callback?: (value: number) => void): (value: number) => void {
+        return callback ? (value: number): void => { callback(value); } : (): void => {};
+    }
+    const enter = wrap(visitor.enter);
+    const leave = wrap(visitor.leave);
+    enter(2);
+    enter(3);
+    leave(0);
+    leave(0);
+}
+
+function buildVisitedTree(weight: number): number {
+    let cursor: VisitEntry = { weight, children: [] };
+    const root = cursor;
+    invokeTreeVisitor({
+        enter: (value: number): void => {
+            const child: VisitEntry = { weight: value, parent: cursor, children: [] };
+            cursor.children!.push(child);
+            cursor = child;
+        },
+        leave: (): void => { cursor = cursor.parent!; }
+    });
+    const first = root.children![0];
+    let parent: VisitEntry | undefined = root;
+    parent = first.parent;
+    console.log(cursor === root, parent === root, first.children![0].weight);
+    return root.weight + first.weight;
+}
+
+console.log(buildVisitedTree(1), buildVisitedTree(10));
