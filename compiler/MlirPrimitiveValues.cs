@@ -35,36 +35,41 @@ internal sealed partial class MlirPlainClasses
                 comparisons.Add(parentId);
                 continue;
             }
-            if (!ReadOnlyUse(read, c, captures.Parents) || GuardedType(read) is not {} type) return null;
+            if (!ReadOnlyUse(read, c, captures.Parents) ||
+                TypeOfGuardedRead(read, symbol, c, captures.Parents, incoming) is not {} type) return null;
             result.Add(read, type);
         }
         return new(result, comparisons);
+    }
 
-        TypeKind? GuardedType(int read)
+    static TypeKind? TypeOfGuardedRead(int read, int symbol, Compiler c, Vector<int> parents, int[] incoming)
+    {
+        Node N(int id) => get_node(id, c);
+        for (int child = read, ancestor = parents.at(read); ancestor != 0; child = ancestor, ancestor = parents.at(ancestor))
         {
-            for (int child = read, ancestor = captures.Parents.at(read); ancestor != 0;
-                child = ancestor, ancestor = captures.Parents.at(ancestor))
-            {
-                var branch = N(ancestor);
-                if (branch.kind == NodeKind.Function) break;
-                if (branch.kind is not (NodeKind.If or NodeKind.Conditional) ||
-                    child != branch.right && child != branch.third) continue;
-                var test = N(branch.left);
-                if (test.kind != NodeKind.Binary) continue;
-                int op = get_token(test.token, c).text;
-                if (!(child == branch.right ? is_text(op, "===", c) : is_text(op, "!==", c))) continue;
-                var left = N(test.left);
-                var right = N(test.right);
-                if (right.kind == NodeKind.TypeOf) (left, right) = (right, left);
-                if (left.kind != NodeKind.TypeOf || right.kind != NodeKind.String ||
-                    N(left.left) is not { kind: NodeKind.Name } name || name.symbol != symbol) continue;
-                int tag = get_token(right.token, c).text;
-                if (is_text(tag, "number", c)) return TypeKind.Number;
-                if (is_text(tag, "string", c)) return TypeKind.String;
-                if (is_text(tag, "boolean", c)) return TypeKind.Boolean;
-            }
-            return null;
+            if (incoming[child] != 1 || incoming[ancestor] != 1) return null;
+            var branch = N(ancestor);
+            if (branch.kind == NodeKind.Function) break;
+            if (branch.kind is not (NodeKind.If or NodeKind.Conditional) ||
+                child != branch.right && child != branch.third || branch.left == 0 || incoming[branch.left] != 1) continue;
+            var test = N(branch.left);
+            if (test is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                incoming[test.left] != 1 || incoming[test.right] != 1) continue;
+            int op = get_token(test.token, c).text;
+            if (!(child == branch.right ? is_text(op, "===", c) : is_text(op, "!==", c))) continue;
+            var left = N(test.left);
+            var right = N(test.right);
+            if (right.kind == NodeKind.TypeOf) (left, right) = (right, left);
+            if (left is not { kind: NodeKind.TypeOf, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                right is not { kind: NodeKind.String, left: 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                incoming[left.left] != 1 ||
+                N(left.left) is not { kind: NodeKind.Name } name || name.symbol != symbol) continue;
+            int tag = get_token(right.token, c).text;
+            if (is_text(tag, "number", c)) return TypeKind.Number;
+            if (is_text(tag, "string", c)) return TypeKind.String;
+            if (is_text(tag, "boolean", c)) return TypeKind.Boolean;
         }
+        return null;
     }
 }
 

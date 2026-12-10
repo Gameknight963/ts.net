@@ -454,6 +454,7 @@ internal sealed partial class MlirPlainClasses
                 ? missingField
                 : captures.OwnedArrayValueStorage(id, c) ??
                   OptionalStringStorage(id, c) ??
+                  GuardedParameterFieldStorage(id) ??
                   (N(id).kind == NodeKind.Array && !ListLiterals.ContainsKey(id) &&
                       recursiveFieldNames.Contains(N(captures.Parents.at(id)).name) &&
                       Nodes(N(id).children).All(item => N(item).kind is NodeKind.Object or NodeKind.Name)
@@ -461,6 +462,28 @@ internal sealed partial class MlirPlainClasses
                   (N(id).kind == NodeKind.Name && Origin(id) is {} source &&
                       (source.Lexical is { IsParameter: false } || directRecordParameters.Contains(source))
                       ? SelfRecordField : null);
+
+        string GuardedParameterFieldStorage(int id)
+        {
+            var node = N(id);
+            if (node is not { kind: NodeKind.Name, type: not 0 } ||
+                get_type(node.type, c).kind is not (TypeKind.Any or TypeKind.Unknown) ||
+                captures.Captured.Contains(node.symbol) || declarations[node.symbol].Count() != 1) return null;
+            var (declaration, binding) = declarations[node.symbol].Single();
+            int owner = ReturnOwner(id);
+            if (!binding.IsParameter || !OrdinaryForwardingParameter(binding.Source) || owner == 0 ||
+                owner != ReturnOwner(declaration) ||
+                N(owner) is not { kind: NodeKind.Function, fourth: 0, internal_continuation: false } ||
+                !names[node.symbol].All(read => incoming[read] == 1 && ReadOnlyUse(read, c, captures.Parents)))
+                return null;
+            return TypeOfGuardedRead(id, node.symbol, c, captures.Parents, incoming) switch
+            {
+                TypeKind.Number => "!tsnet.number",
+                TypeKind.String => "!tsnet.string",
+                TypeKind.Boolean => "!tsnet.optional_boolean",
+                _ => null
+            };
+        }
 
         var argumentInputs = new List<(RecordBinding Binding, int Syntax)>();
         var directCalls = FindRootCallSites(c, captures, names, functionValues, incoming).ToArray();

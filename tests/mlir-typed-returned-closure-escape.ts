@@ -401,3 +401,19 @@ function callVisitorBeforeCursorInitialization(): void {
 }
 
 callVisitorBeforeCursorInitialization();
+
+function observeOtherGuard(): void {
+    function wrap(callback?: (guard: unknown, value: unknown) => void): (guard: any, value: any) => void {
+        return callback ? (guard: any, value: any): void => { callback(guard, value); } : () => {};
+    }
+    const inspect = wrap((guard: unknown, value: unknown): void => {
+        if (typeof guard === "number") {
+            const entry = { value };
+            console.log(typeof entry.value, entry.value);
+        }
+    });
+    inspect(1, "text");
+    inspect(false, 3);
+}
+
+observeOtherGuard();

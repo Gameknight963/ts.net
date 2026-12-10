@@ -638,10 +638,18 @@ function observePrimitives(): void {
     const observe = wrap((value: unknown): void => {
         if (value === null) console.log("null", value !== undefined);
         else if (undefined === value) console.log("undefined");
-        else if (typeof value === "number") console.log("number", value, 1 / value);
-        else if (typeof value === "string") console.log("string", value.length);
-        else if (typeof value === "boolean") console.log("boolean", value);
-        else console.log(typeof value);
+        else if ("number" !== typeof value) {
+            if (typeof value === "string") {
+                const entry = { text: value };
+                console.log("string", entry.text.length);
+            } else if (typeof value === "boolean") {
+                const entry = { flag: value };
+                console.log("boolean", entry.flag);
+            } else console.log(typeof value);
+        } else {
+            const entry = { number: value };
+            console.log("number", entry.number, 1 / entry.number);
+        }
     });
     observe(-0);
     observe(Infinity);
