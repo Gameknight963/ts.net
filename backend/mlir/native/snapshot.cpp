@@ -96,6 +96,7 @@ Object type(mlir::Type t) {
     if (mlir::isa<tsnet::ClrNumberArrayDelegateType>(t)) return Object{{"kind", "clr_number_array_delegate"}};
     if (auto record = mlir::dyn_cast<tsnet::ClrRecordType>(t)) return clrRecordType(record.getFields(), "clr_record");
     if (auto map = mlir::dyn_cast<tsnet::ClrRecordMapType>(t)) return clrRecordType(map.getFields(), "clr_record_map");
+    if (auto map = mlir::dyn_cast<tsnet::ClrOrderedRecordMapType>(t)) return clrRecordType(map.getFields(), "clr_ordered_record_map");
     if (auto list = mlir::dyn_cast<tsnet::ClrRecordListType>(t)) return clrRecordType(list.getFields(), "clr_record_list");
     if (auto list = mlir::dyn_cast<tsnet::ClrListType>(t)) return Object{{"kind", "clr_list"}, {"element", type(list.getElementType())}};
     if (t.isF64()) return Object{{"kind", "f64"}};

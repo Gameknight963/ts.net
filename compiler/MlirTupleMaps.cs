@@ -5,14 +5,16 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
-    internal sealed record TupleMap(int Creation, int[] Bindings, int[] Reads, int[] Writes, TupleResult Values);
+    internal sealed record TupleMap(int Creation, int[] Bindings, int[] Reads, int[] Writes, int[] Iterations, TupleResult Values);
+    internal sealed record TupleMapLayout(Field[] Fields, bool Ordered);
 
     internal readonly List<TupleMap> TupleMapCandidates = [];
-    internal readonly Dictionary<int, Field[]> TupleMaps = [];
-    internal readonly Dictionary<int, Field[]> TupleMapCreations = [];
+    internal readonly Dictionary<int, TupleMapLayout> TupleMaps = [];
+    internal readonly Dictionary<int, TupleMapLayout> TupleMapCreations = [];
     internal readonly HashSet<int> ModuleTupleMaps = [];
     internal readonly HashSet<int> TupleMapReads = [];
     internal readonly HashSet<int> TupleMapWrites = [];
+    internal readonly HashSet<int> TupleMapIterations = [];
 
     internal void PlanTupleMaps(Compiler c, MlirCapturePlan captures)
     {
@@ -33,11 +35,14 @@ internal sealed partial class MlirPlainClasses
             var bindings = new HashSet<int>();
             var reads = new List<int>();
             var writes = new List<int>();
+            var iterations = new HashSet<int>();
+            var keySources = new HashSet<int>();
             var patterns = new List<int>();
             var literals = new List<(int Expression, int[] Elements)>();
             int creation = declaration.Source.left;
-            if (incoming[creation] != 1 || !AddBinding(id) || reads.Count == 0 || writes.Count == 0) continue;
-            TupleMapCandidates.Add(new(creation, bindings.ToArray(), reads.ToArray(), writes.ToArray(),
+            if (incoming[creation] != 1 || !AddBinding(id) || reads.Count == 0 && iterations.Count == 0 || writes.Count == 0 ||
+                !keySources.IsSubsetOf(iterations)) continue;
+            TupleMapCandidates.Add(new(creation, bindings.ToArray(), reads.ToArray(), writes.ToArray(), iterations.ToArray(),
                 new(patterns.ToArray(), literals.ToArray())));
 
             bool AddBinding(int binding)
@@ -55,12 +60,16 @@ internal sealed partial class MlirPlainClasses
             {
                 int access = captures.Parents.at(value);
                 var use = N(access);
-                if (access == 0 || incoming[value] != 1 || incoming[access] != 1 || use.left != value) return false;
+                if (access == 0 || incoming[value] != 1 || incoming[access] != 1) return false;
+                if (use.kind == NodeKind.ForIn && use.right == value &&
+                    captures.SupportsTypedArrayIteration(access, use with { kind = NodeKind.ForOf }, TypeKind.String, c))
+                    return iterations.Add(access);
+                if (use.left != value) return false;
                 if (use.kind == NodeKind.Variable) return AddBinding(access);
                 int key = RecordReadName(use, c);
                 bool safeKey = key != 0 ? !InheritedObjectProperty(key, c) :
                     use is { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } &&
-                    SafeComputedKey(use.right);
+                    (SafeComputedKey(use.right) || EnumeratedKey(access, use));
                 if (!safeKey) return false;
 
                 int operation = captures.Parents.at(access);
@@ -86,6 +95,31 @@ internal sealed partial class MlirPlainClasses
                 reads.Add(access);
                 patterns.Add(operation);
                 return true;
+            }
+
+            bool EnumeratedKey(int access, Node use)
+            {
+                if (incoming[use.right] != 1 || N(use.right) is not { kind: NodeKind.Name, symbol: not 0 } key ||
+                    declarations[key.symbol].Count() != 1) return false;
+                var binding = declarations[key.symbol].Single().Value;
+                int loop = binding.Scope;
+                var iteration = N(loop);
+                if (!binding.Source.constant || iteration.kind != NodeKind.ForIn ||
+                    N(iteration.right) is not { kind: NodeKind.Name } receiver ||
+                    receiver.symbol != N(use.left).symbol) return false;
+                var target = N(iteration.left);
+                if (target.kind == NodeKind.Block) target = N(target.children);
+                if (target.symbol != key.symbol) return false;
+                // This immutable key comes from the same map's own-key snapshot.
+                // No accepted use can delete a key or replace the map's prototype.
+                for (int child = access; child != 0 && N(child).kind != NodeKind.Function; child = captures.Parents.at(child))
+                {
+                    if (captures.Parents.at(child) != loop) continue;
+                    if (child != iteration.fourth) return false;
+                    keySources.Add(loop);
+                    return true;
+                }
+                return false;
             }
         }
 
@@ -141,16 +175,19 @@ internal sealed partial class MlirFrontend
     static void BindTupleMapHelpers(Dictionary<string, MlirExternalBinding> bindings) =>
         bindings.Add("__tsnet_require_iterable_value", new("Tsnet.Runtime", "", "Js", "RequireIterableValue"));
 
-    string TupleMapType(MlirPlainClasses.Field[] fields) =>
-        $"!tsnet.clr_record_map<{PlainClassFields(fields)}>";
+    string TupleMapType(MlirPlainClasses.TupleMapLayout layout) =>
+        $"!tsnet.{(layout.Ordered ? "clr_ordered_record_map" : "clr_record_map")}<{PlainClassFields(layout.Fields)}>";
 
     sealed partial class Body
     {
-        Value CreateTupleMap(MlirPlainClasses.Field[] fields)
+        Value CreateTupleMap(MlirPlainClasses.TupleMapLayout layout)
         {
-            string type = owner.TupleMapType(fields);
+            string type = owner.TupleMapType(layout);
             return Instruction($"\"tsnet.clr_record_map_new\"() : () -> {type}", type);
         }
+
+        Value TupleMapKeys(Value map) =>
+            Instruction($"\"tsnet.clr_record_map_keys\"({map.Name}) : ({map.Type}) -> {StringArrayStorage}", StringArrayStorage);
 
         Value TupleMapKey(Node access)
         {
@@ -161,7 +198,7 @@ internal sealed partial class MlirFrontend
         Value ReadTupleMap(Node access)
         {
             var receiver = N(access.left);
-            string type = owner.PlainClassType(owner.captures.PlainClasses.TupleMaps[receiver.symbol]);
+            string type = owner.PlainClassType(owner.captures.PlainClasses.TupleMaps[receiver.symbol].Fields);
             var map = Expression(access.left);
             var key = TupleMapKey(access);
             var tuple = Instruction($"\"tsnet.clr_record_map_read\"({map.Name}, {key.Name}) : ({map.Type}, {key.Type}) -> {type}", type);

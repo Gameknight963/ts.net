@@ -62,12 +62,14 @@ internal sealed partial class MlirPlainClasses
         {
             if (map.Bindings.Any(symbol => captures.StaticBindings.ContainsKey(symbol) ||
                 LocalInstances.ContainsKey(symbol)) || Select(map.Values) is not {} layout) continue;
-            TupleMapCreations.Add(map.Creation, layout);
+            var mapLayout = new TupleMapLayout(layout, map.Iterations.Length != 0);
+            TupleMapCreations.Add(map.Creation, mapLayout);
             TupleMapReads.UnionWith(map.Reads);
             TupleMapWrites.UnionWith(map.Writes);
+            TupleMapIterations.UnionWith(map.Iterations);
             foreach (int symbol in map.Bindings)
             {
-                TupleMaps.Add(symbol, layout);
+                TupleMaps.Add(symbol, mapLayout);
                 if (captures.Bindings[symbol].Scope == 0)
                 {
                     ModuleTupleMaps.Add(symbol);

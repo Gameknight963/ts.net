@@ -177,3 +177,21 @@ emptyBytes[0] = 9;
 emptyWords[0] = 99;
 console.log(allBytes[1], someBytes[1], allWords[2], someWords[1], emptyBytes.length, emptyWords.length);
 console.log(byteSource[2], wordSource[1]);
+
+const manifest: Record<string, [Uint8Array, number]> = {};
+manifest["readme.txt"] = [new Uint8Array([1]), 11];
+manifest["10"] = [new Uint8Array([2]), 12];
+manifest["2"] = [new Uint8Array([3]), 13];
+manifest["01"] = [new Uint8Array([4]), 14];
+manifest["4294967295"] = [new Uint8Array([5]), 15];
+manifest["4294967294"] = [new Uint8Array([6]), 16];
+for (const key in manifest) {
+    if (key === "2") {
+        manifest["10"] = [new Uint8Array([7]), 17];
+        manifest["added.txt"] = [new Uint8Array([8]), 18];
+    }
+    const [content, count] = manifest[key];
+    console.log(key, content[0], count);
+}
+const [added, addedCount] = manifest["added.txt"];
+console.log(added[0], addedCount);

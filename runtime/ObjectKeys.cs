@@ -163,6 +163,14 @@ public sealed partial class ReversibleArray
 
 public static partial class Js
 {
+    public static TypedStringArray MlirOrderedRecordMapKeys<T>(OrderedDictionary<string, T> entries)
+    {
+        var names = new string[entries.Count];
+        entries.Keys.CopyTo(names, 0);
+        OrderOwnKeyNames(names, recognizeSymbols: false);
+        return TypedStringArray.FromDense(names);
+    }
+
     internal static object OrderOwnKeys(object[] names) => new JsArray(OrderOwnKeyNames(names));
     internal static object[] OrderOwnKeyNames(object[] names, bool recognizeSymbols = true)
     {

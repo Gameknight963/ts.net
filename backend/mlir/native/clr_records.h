@@ -79,6 +79,15 @@ public:
     mlir::DictionaryAttr getFields() const { return getImpl()->fields; }
     ClrRecordType getElementType() const { return ClrRecordType::get(getContext(), getFields()); }
 };
+class ClrOrderedRecordMapType : public mlir::Type::TypeBase<ClrOrderedRecordMapType, mlir::Type, RecordStorage,
+    mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrOrderedRecordMapType)
+    static constexpr llvm::StringLiteral name = "tsnet.clr_ordered_record_map";
+    mlir::DictionaryAttr getFields() const { return getImpl()->fields; }
+    ClrRecordType getElementType() const { return ClrRecordType::get(getContext(), getFields()); }
+};
 class ClrListType : public mlir::Type::TypeBase<ClrListType, mlir::Type, ClrListStorage,
     mlir::MemRefElementTypeInterface::Trait> {
 public:
@@ -289,6 +298,14 @@ public:
     using Op::Op;
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrRecordMapReadOp)
     static llvm::StringRef getOperationName() { return "tsnet.clr_record_map_read"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
+class ClrRecordMapKeysOp : public RecordOp<ClrRecordMapKeysOp, mlir::OpTrait::OneOperand, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrRecordMapKeysOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_record_map_keys"; }
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
 };

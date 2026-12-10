@@ -27,10 +27,10 @@ internal static partial class MlirAssemblyEmitter
 
         readonly Dictionary<(RecordLayout Layout, int BaseError), RecordType> records = [];
         readonly Dictionary<int, ListType> lists = [];
-        readonly Dictionary<int, MapType> maps = [];
+        readonly Dictionary<(int Element, bool Ordered), MapType> maps = [];
         readonly Dictionary<int, int> listGetRanges = [];
         int objectConstructor, errorConstructor, genericList, openListType;
-        int genericMap;
+        int genericMap, genericOrderedMap;
 
         internal RecordType Record(RecordLayout layout, int baseError = 0)
         {
@@ -97,19 +97,31 @@ internal static partial class MlirAssemblyEmitter
             return method;
         }
 
-        internal MapType Map(RecordLayout layout)
+        internal int OrderedMapType(int elementType)
+        {
+            if (genericOrderedMap == 0)
+                genericOrderedMap = plan.Ref("System.Collections", "System.Collections.Generic", "OrderedDictionary`2");
+            return plan.GenericType(genericOrderedMap, [-4, elementType]);
+        }
+
+        internal MapType Map(RecordLayout layout, bool ordered)
         {
             int elementType = Record(layout).Type;
-            if (maps.TryGetValue(elementType, out var existing)) return existing;
-            if (genericMap == 0)
-                genericMap = plan.Ref("System.Collections", "System.Collections.Generic", "Dictionary`2");
-            int type = plan.GenericType(genericMap, [-4, elementType]);
+            if (maps.TryGetValue((elementType, ordered), out var existing)) return existing;
+            int type;
+            if (ordered) type = OrderedMapType(elementType);
+            else
+            {
+                if (genericMap == 0)
+                    genericMap = plan.Ref("System.Collections", "System.Collections.Generic", "Dictionary`2");
+                type = plan.GenericType(genericMap, [-4, elementType]);
+            }
             const int key = -17, value = -19;
             var map = new MapType(type,
                 plan.Method(6, type, ".ctor", -1, [], flags: 1),
                 plan.Method(6, type, "TryGetValue", -2, [key, plan.ByReference(value)], flags: 1),
                 plan.Method(6, type, "set_Item", -1, [key, value], flags: 1));
-            maps.Add(elementType, map);
+            maps.Add((elementType, ordered), map);
             return map;
         }
     }
