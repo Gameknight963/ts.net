@@ -1040,7 +1040,12 @@ internal sealed partial class MlirPlainClasses
                         var field = literal[index];
                         if (!MlirCapturePlan.OwnedIntegerStorage(field.Storage)) continue;
                         int slot = expected.FirstOrDefault(item => item.Name == field.Name)?.PayloadSlot ?? 0;
-                        if (slot != 0) literal[index] = field with { PayloadSlot = slot };
+                        if (slot == 0) continue;
+                        // The payload proof only permits field uses, so an
+                        // explicit undefined can use the same slot as omission.
+                        literal[index] = MlirCapturePlan.IsExplicitUndefined(field.Initializer, c)
+                            ? field with { PayloadSlot = slot, Optional = true, Initializer = 0 }
+                            : field with { PayloadSlot = slot };
                     }
                     var omitted = expected.Where(field => field.Optional && literal.All(item => item.Name != field.Name))
                         .Select(field => field with { Initializer = 0 }).ToArray();
@@ -1048,7 +1053,7 @@ internal sealed partial class MlirPlainClasses
                     if (!MatchPayloadLayout(layout, expected) || !RegisterPayloadLiteral(syntax, layout)) return false;
                     foreach (var field in literal)
                     {
-                        if (!MlirCapturePlan.OwnedIntegerStorage(field.Storage)) continue;
+                        if (field.Initializer == 0 || !MlirCapturePlan.OwnedIntegerStorage(field.Storage)) continue;
                         if (incoming[field.Initializer] != 1 || !payloadArrayInitializers.TryAdd(field.Initializer, field))
                             return false;
                     }

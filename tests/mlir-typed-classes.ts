@@ -632,7 +632,8 @@ const retainedViewOptions = windowBacking.length === 3 ? { source: windowView } 
 const retainedView = new RetainedWindow(retainedViewOptions);
 windowBacking[1] = 13;
 console.log(retainedView.first(), new RetainedWindow({ source: windowBacking }).first(),
-    new RetainedWindow({ source: windowBacking.subarray(1, 1) }).first(), new RetainedWindow().first());
+    new RetainedWindow({ source: windowBacking.subarray(1, 1) }).first(), new RetainedWindow().first(),
+    new RetainedWindow({ source: undefined }).first());
 
 class CopiedWindow {
     private buffer: Uint8Array;

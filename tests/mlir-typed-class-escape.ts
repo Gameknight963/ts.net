@@ -398,3 +398,7 @@ const sharedOptions = { bytes: new Uint8Array([3]) };
 const retainer = new RetainedOptionsReader(sharedOptions);
 const writer = new OptionsWriter(sharedOptions);
 console.log(retainer.first(), writer.mark);
+
+const missingBytes = { bytes: undefined };
+const missingReader = new RetainedOptionsReader(missingBytes);
+console.log("bytes" in missingBytes, missingReader.first());
