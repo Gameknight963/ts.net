@@ -101,6 +101,9 @@ internal sealed partial class MlirPlainClasses
 
     internal readonly record struct RootCallSites(Node Function, int[] Calls, int[][] Arguments);
 
+    static int[] ConstructorArguments(Compiler c, int first, int emptyOptions) =>
+        emptyOptions != 0 ? [emptyOptions, first] : CallbackNodes(c, first).ToArray();
+
     internal IEnumerable<RootCallSites> ClosedConstructorCallSites(Compiler c, Func<int, bool> includesParameter)
     {
         foreach (var group in Constructions.Where(entry => entry.Value.Body != 0).ToLookup(entry => entry.Value.Body))
@@ -112,7 +115,7 @@ internal sealed partial class MlirPlainClasses
             var sites = group.Select(entry => entry.Key).ToArray();
             var arguments = sites.Select(site =>
             {
-                var actuals = CallbackNodes(c, get_node(site, c).children).ToArray();
+                var actuals = ConstructorArguments(c, get_node(site, c).children, Constructions[site].CallbackFirstOptions);
                 // Class selection already rejected excess arguments.
                 if (actuals.Length < parameters.Length) Array.Resize(ref actuals, parameters.Length);
                 return actuals;

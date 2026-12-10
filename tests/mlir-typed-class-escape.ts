@@ -101,3 +101,33 @@ const getterOptions = {
     get size(): number { console.log("read option"); return 9; },
 };
 console.log(new Frame(getterOptions).size());
+
+type FrameHandler = (value: number) => number;
+interface ObservedFrameOptions { size?: number; }
+let routingCount: number = 0;
+
+class ObservedFrame {
+    private size: number;
+    private onData?: FrameHandler;
+
+    constructor(options: ObservedFrameOptions, onData?: FrameHandler);
+    constructor(onData?: FrameHandler);
+    constructor(options?: ObservedFrameOptions | FrameHandler, onData?: FrameHandler) {
+        if (typeof options === "function") {
+            onData = options;
+            routingCount++;
+            options = {};
+        }
+        this.onData = onData;
+        this.size = options ? (options.size ?? 2) : 3;
+    }
+
+    publish(): number {
+        if (this.onData) return this.onData(this.size);
+        return this.size;
+    }
+}
+
+const observed = new ObservedFrame((value: number): number => value + 5);
+const plain = new ObservedFrame({ size: 9 });
+console.log(observed.publish(), plain.publish(), routingCount);

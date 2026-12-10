@@ -3574,7 +3574,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         void Statement(int id)
         {
-            if (id == 0) return;
+            if (id == 0 || owner.captures.PlainClasses.ConstructorRoutingStatements.Contains(id)) return;
             using var source = AtSource(N(id));
             StatementCore(id);
         }

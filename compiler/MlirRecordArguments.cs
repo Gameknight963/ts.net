@@ -147,7 +147,8 @@ internal sealed partial class MlirPlainClasses
         var ids = Enumerable.Range(1, c.node_store.count());
         bool canDestructureArrays = captures.OwnedIntegerConstructions.Count != 0 || captures.OwnedArrayViews.Count != 0;
         var functionReturns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(ReturnOwner);
-        var names = ids.Where(id => N(id).kind == NodeKind.Name && !captures.IsOmittedStackCaptureRead(id))
+        var names = ids.Where(id => N(id).kind == NodeKind.Name && !captures.IsOmittedStackCaptureRead(id) &&
+            !ConstructorRoutingNames.Contains(id))
             .ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         foreach (var (symbol, binding) in bindings)
@@ -404,7 +405,13 @@ internal sealed partial class MlirPlainClasses
             }
         foreach (var binding in bindings.Values)
             if (!binding.Lexical.IsParameter) AddInput(binding, binding.Lexical.Source.left);
-        foreach (var (binding, expression) in argumentInputs) AddInput(binding, expression);
+        var registeredEmptyOptions = new HashSet<int>();
+        foreach (var (binding, syntax) in argumentInputs)
+        {
+            // Callback-first calls to a constructor share the source of the empty record.
+            if (ConstructorEmptyOptions.Contains(syntax) && !registeredEmptyOptions.Add(syntax)) continue;
+            AddInput(binding, syntax);
+        }
 
         foreach (var (symbol, binding) in bindings)
         {

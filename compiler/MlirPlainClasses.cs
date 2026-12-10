@@ -8,7 +8,8 @@ internal sealed partial class MlirPlainClasses
         int MethodSymbol = 0, Node CallbackSignature = default, int StoredClosure = 0, Field[] RowLayout = null,
         bool SharedCell = false, int ArraySlot = 0);
     internal sealed record Assignment(int Field, int Argument);
-    internal sealed record Construction(int ClassSymbol, Field[] Fields, Assignment[] Assignments, int Body = 0);
+    internal sealed record Construction(int ClassSymbol, Field[] Fields, Assignment[] Assignments, int Body = 0,
+        int CallbackFirstOptions = 0);
     internal sealed record FactoryArgument(int Parameter, string Storage, int Expression);
     internal sealed record ArrayField(string Storage, int Initializer, int[] Reads, int[] Writes);
     internal readonly HashSet<int> ErasedFunctions = [];
@@ -26,6 +27,9 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field[]> Receivers = [];
     internal readonly HashSet<int> Methods = [];
     internal readonly HashSet<int> Constructors = [];
+    internal readonly HashSet<int> ConstructorRoutingStatements = [];
+    internal readonly HashSet<int> ConstructorRoutingNames = [];
+    internal readonly HashSet<int> ConstructorEmptyOptions = [];
     internal readonly HashSet<int> ConstructorRecordParameters = [];
     internal readonly HashSet<int> FieldGetters = [];
     internal readonly Dictionary<int, Field> Reads = [];
@@ -359,6 +363,7 @@ internal sealed partial class MlirPlainClasses
             if (!initialBrands.SetEquals(brands)) return;
             if (factoryParameters.Keys.Any(symbol => !names[symbol].All(parameterReads.Contains))) return;
             int constructorId = 0, argumentCount = 0, requiredArgumentCount = 0, constructorBody = 0, constructorReceiver = 0;
+            ConstructorCallbackRouting? routing = null;
             var assignments = new List<Assignment>();
             if (klass.right != 0)
             {
@@ -368,6 +373,7 @@ internal sealed partial class MlirPlainClasses
                 if (constructor.fourth == 0 || constructor.fourth != constructor.children || constructor.third != 0 ||
                     N(constructor.fourth).name != 0 || constructor.left == 0 || N(constructor.left).kind != NodeKind.Block) return;
                 int thisSymbol = N(constructor.fourth).symbol;
+                routing = FindConstructorCallbackRouting(c, constructor, incoming);
                 var parameters = new Dictionary<int, (int Position, string Storage, bool Optional)>();
                 bool hasOptionalParameters = false;
                 foreach (int parameter in List(N(constructor.fourth).next))
@@ -418,7 +424,7 @@ internal sealed partial class MlirPlainClasses
                     foreach (var (name, argument, storage, store, parameter, optional) in copies)
                     {
                         if (storage != "!tsnet.clr_delegate") continue;
-                        if (names[parameter].Count() != 1 || names[parameter].Single() != N(store).right ||
+                        if (!names[parameter].Where(read => routing?.Names.Contains(read) != true).SequenceEqual([N(store).right]) ||
                             captures.Captured.Contains(parameter) || captures.TypedCallbackBindings.ContainsKey(parameter) ||
                             !uninitializedFields.Remove(name) || !callbackFields.TryAdd(name, (argument, store, parameter, optional)))
                             return;
@@ -445,6 +451,8 @@ internal sealed partial class MlirPlainClasses
                 }
                 if (parameters.Values.Any(parameter => parameter.Storage == "!tsnet.clr_delegate" &&
                     !callbackFields.Values.Any(callback => callback.Argument == parameter.Position))) return;
+                if (routing is {} route && (!recordParameters.Contains(route.OptionsParameter) ||
+                    !callbackFields.Values.Any(callback => callback.Parameter == route.CallbackParameter))) return;
 
                 bool FindCopy(int statement)
                 {
@@ -517,6 +525,7 @@ internal sealed partial class MlirPlainClasses
             var localInstances = new HashSet<int>();
             var constructions = new HashSet<int>();
             var constructionClasses = new Dictionary<int, int>();
+            var callbackFirstConstructions = new HashSet<int>();
             var boundConstructions = new HashSet<int>();
             var staticReads = new Dictionary<int, (int ClassSymbol, int GetterSymbol)>();
             foreach (int classSite in classSites.Keys)
@@ -538,6 +547,14 @@ internal sealed partial class MlirPlainClasses
                 int suppliedArguments = List(use.children).Count();
                 if (suppliedArguments < requiredArgumentCount || suppliedArguments > argumentCount ||
                     List(use.children).Any(arg => N(arg).kind == NodeKind.Spread)) return;
+                if (routing.HasValue && suppliedArguments != 0)
+                {
+                    int first = use.children;
+                    if (suppliedArguments == 1 && N(first).kind == NodeKind.FunctionValue)
+                        callbackFirstConstructions.Add(useId);
+                    else if (N(first).kind != NodeKind.Object && !MlirCapturePlan.IsExplicitUndefined(first, c))
+                        return;
+                }
                 constructions.Add(useId);
                 constructionClasses.Add(useId, N(classSite).symbol);
                 if (instanceId != 0 && N(instanceId).kind == NodeKind.Variable && N(instanceId).left == useId)
@@ -552,7 +569,8 @@ internal sealed partial class MlirPlainClasses
             }
             if (constructions.Count != 0)
             {
-                var arguments = constructions.Select(site => List(N(site).children).ToArray()).ToArray();
+                var arguments = constructions.Select(site => ConstructorArguments(c, N(site).children,
+                    callbackFirstConstructions.Contains(site) ? routing.Value.EmptyOptions : 0)).ToArray();
                 foreach (var (field, callback) in callbackFields)
                 {
                     Node signature = default;
@@ -1022,9 +1040,16 @@ internal sealed partial class MlirPlainClasses
             if (constructorBody != 0) Constructors.Add(constructorBody);
             else if (constructorId != 0) ErasedFunctions.Add(N(constructorId).symbol);
             ConstructorRecordParameters.UnionWith(recordParameters);
+            if (routing is {} normalized)
+            {
+                ConstructorRoutingStatements.Add(normalized.Statement);
+                ConstructorRoutingNames.UnionWith(normalized.Names);
+                if (callbackFirstConstructions.Count != 0) ConstructorEmptyOptions.Add(normalized.EmptyOptions);
+            }
             var initialAssignments = assignments.ToArray();
             foreach (var (construction, classSymbol) in constructionClasses)
-                Constructions.Add(construction, new(classSymbol, layout, initialAssignments, constructorBody));
+                Constructions.Add(construction, new(classSymbol, layout, initialAssignments, constructorBody,
+                    callbackFirstConstructions.Contains(construction) ? routing.Value.EmptyOptions : 0));
             foreach (var (read, target) in staticReads) StaticGetterReads.Add(read, target);
             StaticGettersNeedingReturnTypes.UnionWith(gettersNeedingTypes);
             foreach (int symbol in instanceSymbols) Instances.Add(symbol, layout);

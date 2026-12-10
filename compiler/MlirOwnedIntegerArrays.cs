@@ -165,7 +165,8 @@ internal sealed partial class MlirCapturePlan
         if (constructors.Count == 0 && byteLiterals.Count == 0 && byteCopies.Count == 0 && aliasCandidates.Length == 0 &&
             c.ArrayParameterHints.Count == 0) return;
 
-        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        var names = ids.Where(id => N(id).kind == NodeKind.Name && !PlainClasses.ConstructorRoutingNames.Contains(id))
+            .ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);

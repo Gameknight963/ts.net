@@ -175,7 +175,9 @@ internal sealed partial class MlirFrontend
             var arguments = new List<Value>();
             var constructor = plan.Body == 0 ? default : owner.functions[plan.Body];
             var parameters = plan.Body == 0 ? [] : owner.SourceParameters(constructor).ToArray();
-            for (int argument = node.children; argument != 0; argument = N(argument).next)
+            int callbackFirstOptions = plan.CallbackFirstOptions;
+            Value firstCallback = callbackFirstOptions == 0 ? default : ConstructorArgument(node.children, parameters[1]);
+            for (int argument = callbackFirstOptions == 0 ? node.children : 0; argument != 0; argument = N(argument).next)
             {
                 int position = arguments.Count;
                 if (plan.Body != 0)
@@ -207,6 +209,11 @@ internal sealed partial class MlirFrontend
                     arguments[assignment.Argument], node);
             if (plan.Body != 0)
             {
+                if (callbackFirstOptions != 0)
+                {
+                    arguments.Add(ConstructorArgument(callbackFirstOptions, parameters[0]));
+                    arguments.Add(firstCallback);
+                }
                 var inputs = new Value[parameters.Length + 1];
                 inputs[0] = instance;
                 for (int i = 0; i < parameters.Length; i++)
