@@ -1,9 +1,14 @@
 package main
 
+// A possible constructor lookup blocks ordinary intrinsic lowering. Keep the
+// relevant node IDs marked so typed code can prove that none reaches Object.
+const objectKeysProofFlag = 4
+
 // Intrinsic calls remain available when their namespace never becomes a value.
 // Once it does, property lookups must observe writes through aliases as well.
 func (b *irBuilder) dynamicNamespaces() {
 	number, object := false, false
+	var possibleConstructorReads []int
 	// Definitions and plain assignment targets do not read a constructor alias.
 	noRead := map[int]bool{}
 	for _, node := range b.nodes {
@@ -26,7 +31,7 @@ func (b *irBuilder) dynamicNamespaces() {
 				if key.kind == 1 {
 					object = object || b.texts[b.tokens[key.token-1].text-1] == "constructor"
 				} else if key.typ == 0 || (b.types[key.typ-1].kind != 0 && b.types[key.typ-1].kind != 2) {
-					object = true
+					possibleConstructorReads = append(possibleConstructorReads, index)
 				}
 			}
 		}
@@ -34,9 +39,11 @@ func (b *irBuilder) dynamicNamespaces() {
 		if node.kind == 66 {
 			name := b.texts[b.tokens[node.token-1].text-1]
 			number = number || name == "Number"
-			object = object || name == "Object"
+			object = object || name == "Object" || name == "globalThis"
 		}
 	}
+	proveObjectKeys := !object && len(possibleConstructorReads) != 0
+	object = object || len(possibleConstructorReads) != 0
 	if !number && !object {
 		return
 	}
@@ -54,6 +61,11 @@ func (b *irBuilder) dynamicNamespaces() {
 	}
 	predicates := []string{"isNaN", "isFinite", "isInteger", "isSafeInteger"}
 	objects := []string{"keys", "values", "entries"}
+	if proveObjectKeys {
+		for _, index := range possibleConstructorReads {
+			b.nodes[index].constant |= objectKeysProofFlag
+		}
+	}
 	for index := 0; index < count; index++ {
 		node := b.nodes[index]
 		if number && node.kind >= 39 && node.kind <= 42 {
@@ -68,6 +80,9 @@ func (b *irBuilder) dynamicNamespaces() {
 			b.nodes[index] = node
 		} else if object && node.kind >= 47 && node.kind <= 49 {
 			name := objects[node.kind-47]
+			if proveObjectKeys && node.kind == 47 {
+				node.constant |= objectKeysProofFlag
+			}
 			node.kind = 5
 			node.name = b.text(name)
 			node.left = namespace("Object", node.token)

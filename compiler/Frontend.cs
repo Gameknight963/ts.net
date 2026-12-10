@@ -40,7 +40,7 @@ internal static partial class CompilerFunctions
     internal static void import_frontend(TextBytes path, Compiler c, bool experimentalDecorators = false, string project = null)
     {
         IrReader r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project));
-        if (r.integer() != 0x39524954) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x41524954) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -72,8 +72,9 @@ internal static partial class CompilerFunctions
             set_node_children(id, r.id(), c); set_node_next(id, r.id(), c); set_node_symbol(id, r.id(), c);
             int flags = r.integer();
             bool function = get_node(id, c).kind == NodeKind.Function;
-            set_node_constant(id, function ? (flags & 1) != 0 : flags != 0, c);
+            set_node_constant(id, (flags & 1) != 0, c);
             c.node_store.at_mut(id).internal_continuation = function && (flags & 2) != 0;
+            c.node_store.at_mut(id).object_keys_proof = (flags & 4) != 0;
         }
         // Assertions annotate a storage location. Normalize mutation targets
         // before any analysis, so write tracking sees the actual binding too.

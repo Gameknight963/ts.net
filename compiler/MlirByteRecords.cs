@@ -26,6 +26,10 @@ internal sealed partial class MlirCapturePlan
         Node N(int id) => id == 0 ? default : get_node(id, c);
         bool EmptyObject(int id) => incoming[id] == 1 && N(id) is
             { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false };
+        bool IsObjectKeys(Node call, int value) =>
+            call is { kind: NodeKind.Call, left: not 0, right: 0, third: 0, fourth: 0 } &&
+            value != 0 && call.children == value && N(value).next == 0 &&
+            N(call.left) is { kind: NodeKind.ObjectKeysFunction } or { kind: NodeKind.Property, object_keys_proof: true };
         var sites = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming)
             .ToDictionary(site => get_symbol(site.Function.symbol, c).function);
         var plans = new Dictionary<int, ByteRecordPlan>();
@@ -37,6 +41,7 @@ internal sealed partial class MlirCapturePlan
             var reads = new HashSet<int>();
             var writes = new Dictionary<int, int>();
             var keyCalls = new HashSet<int>();
+            var requiredKeyCalls = new HashSet<int>();
             var seenReturns = new HashSet<int>();
             int function = 0;
             if (!AddBinding(id) || writes.Count == 0) continue;
@@ -49,7 +54,7 @@ internal sealed partial class MlirCapturePlan
                     !site.Calls.All(call => Use(call, allowReturn: false))) continue;
                 creations.AddRange(expressions.Where(expression => !seenReturns.Contains(expression)));
             }
-            if (writes.Keys.Any(plans.ContainsKey)) continue;
+            if (!requiredKeyCalls.IsSubsetOf(keyCalls) || writes.Keys.Any(plans.ContainsKey)) continue;
             var plan = new ByteRecordPlan(function == 0 ? 0 : sites[function].Function.symbol,
                 symbols.ToArray(), creations.ToArray(), reads.ToArray(), writes, keyCalls.ToArray());
             foreach (int write in writes.Keys) plans.Add(write, plan);
@@ -70,9 +75,7 @@ internal sealed partial class MlirCapturePlan
                 int parent = Parents.at(value);
                 var use = N(parent);
                 if (incoming[value] != 1 || incoming[parent] != 1) return false;
-                if (use is { kind: NodeKind.Call, left: not 0, right: 0, third: 0, fourth: 0 } &&
-                    use.children == value && N(value).next == 0 && N(use.left).kind == NodeKind.ObjectKeysFunction)
-                    return keyCalls.Add(parent);
+                if (IsObjectKeys(use, value)) return keyCalls.Add(parent);
                 if (use.left != value) return false;
                 if (use.kind == NodeKind.Variable) return AddBinding(parent);
                 if (use.kind == NodeKind.Return && allowReturn)
@@ -97,9 +100,39 @@ internal sealed partial class MlirCapturePlan
                 var assignment = N(operation);
                 if (assignment.left == parent && PlainAssignment(assignment, c) && incoming[operation] == 1)
                     return writes.TryAdd(operation, assignment.right);
-                if (key == 0 || !SafeByteRecordRead(key, c) ||
-                    !MlirPlainClasses.ReadOnlyUse(parent, c, Parents, stopAtOuterProperty: true)) return false;
+                if (!MlirPlainClasses.ReadOnlyUse(parent, c, Parents, stopAtOuterProperty: true)) return false;
+                if (key == 0)
+                {
+                    int source = KeySnapshotForRead(parent, use);
+                    if (source == 0) return false;
+                    requiredKeyCalls.Add(source);
+                }
+                else if (!SafeByteRecordRead(key, c)) return false;
                 return reads.Add(parent);
+            }
+
+            int KeySnapshotForRead(int member, Node access)
+            {
+                var name = N(access.right);
+                var record = N(access.left);
+                if (access.kind != NodeKind.Index || incoming[access.right] != 1 ||
+                    name is not { kind: NodeKind.Name, symbol: not 0 } ||
+                    record is not { kind: NodeKind.Name, symbol: not 0 } ||
+                    declarations[name.symbol].Count() != 1) return 0;
+                var key = declarations[name.symbol].Single().Value;
+                int loopId = key.Scope;
+                var loop = N(loopId);
+                if (!key.Source.constant ||
+                    !SupportsTypedArrayIteration(loopId, loop, TypeKind.String, c)) return 0;
+                var snapshot = N(loop.right);
+                if (!IsObjectKeys(snapshot, snapshot.children) ||
+                    N(snapshot.children) is not { kind: NodeKind.Name } receiver || receiver.symbol != record.symbol)
+                    return 0;
+                // The immutable snapshot contains only own keys. The closed
+                // record can add and replace entries but cannot remove them.
+                for (int child = member; child != 0 && N(child).kind != NodeKind.Function; child = Parents.at(child))
+                    if (Parents.at(child) == loopId) return child == loop.fourth ? loop.right : 0;
+                return 0;
             }
         }
         return plans;

@@ -344,6 +344,9 @@ internal sealed partial class MlirCapturePlan
             }
             else if (!IsFixedViewElement(id) && !OwnedArrayUse(id, c, allowRecordField: true)) return;
         }
+        if (activeByteRecords.Any(record => record.KeyCalls.Any(call => N(N(call).left).object_keys_proof)) &&
+            ids.Any(id => N(id) is { kind: NodeKind.Index or NodeKind.ChainIndex, object_keys_proof: true } &&
+                !byteRecordReads.Contains(id))) return;
         if (!BindArrayPresenceParameters() || tupleElements.Any(id => !queuedTupleColumns.Contains(tupleColumns[id])) ||
             required.Any(entry => values.GetValueOrDefault(entry.Key) != entry.Value) ||
             aliases.Any(alias => alias.Conversions.Any(site => !byteConversions.ContainsKey(site)))) return;

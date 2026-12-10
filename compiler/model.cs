@@ -112,6 +112,7 @@ internal struct Node
     public int symbol;
     public bool constant;
     public bool internal_continuation;
+    public bool object_keys_proof;
     public int receiver_type_hint;
 }
 

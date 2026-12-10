@@ -72,3 +72,20 @@ function fileNames(data: Uint8Array): string[] {
 const names: string[] = fileNames(bytes);
 console.log(names.length);
 for (const name of names) console.log(name);
+
+function listFiles(data: Uint8Array): number {
+    const entries: Record<string, Uint8Array> = {};
+    entries["constructor"] = data;
+    entries["é.txt"] = data.subarray(1);
+    let total: number = 0;
+    for (const name of Object.keys(entries)) {
+        const file = entries[name];
+        entries["later.txt"] = data;
+        entries[name] = new Uint8Array([42]);
+        console.log(name, file.length, file[0], entries[name][0]);
+        total += file.length;
+    }
+    return total;
+}
+
+console.log(listFiles(bytes));
