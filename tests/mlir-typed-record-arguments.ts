@@ -617,6 +617,50 @@ function observeChildren(useMissing: boolean, index: number): number {
 
 console.log(observeChildren(false, 1), observeChildren(true, 0.5), observeChildren(false, 100));
 
+function makeChild(parent: TreeEntry, weight: number): TreeEntry {
+    const child: TreeEntry = { weight, parent, children: [] };
+    parent.children!.push(child);
+    return child;
+}
+
+function sameTreeNode(node: TreeEntry): TreeEntry { return node; }
+
+function observeReturnedChild(weight: number): number {
+    const root: TreeEntry = { weight: 1, children: [] };
+    const leaf = sameTreeNode(makeChild(root, weight));
+    const first = root.children![0];
+    let parent: TreeEntry | undefined = root;
+    parent = leaf.parent;
+    console.log(first === leaf, parent === root);
+    return leaf.weight + childCount(root);
+}
+
+console.log(observeReturnedChild(7), observeReturnedChild(-2));
+
+function childAt(root: TreeEntry, index: number): TreeEntry {
+    return root.children![index];
+}
+
+function forwardChildAt(root: TreeEntry, index: number): TreeEntry | undefined {
+    const child = childAt(root, index);
+    return child;
+}
+
+function checkChildResult(index: number): number {
+    const root: TreeEntry = { weight: 1, children: [] };
+    const expected = makeChild(root, 7);
+    const result = forwardChildAt(root, index);
+    console.log(result === expected, result === undefined);
+    if (childAt(root, index)) console.log("present");
+    try { childAt(root, index).weight = markTreeOperand("set child", 5); }
+    catch { console.log("missing child write"); }
+    try { console.log(childAt(root, index).weight); }
+    catch { console.log("missing child read"); }
+    return expected.weight;
+}
+
+console.log(checkChildResult(0), checkChildResult(1), checkChildResult(0.5));
+
 interface NameOptions { filename?: string }
 
 function printFilename(options: NameOptions): number {

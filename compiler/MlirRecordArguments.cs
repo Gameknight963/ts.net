@@ -212,6 +212,7 @@ internal sealed partial class MlirPlainClasses
         var suppliedParameters = new HashSet<int>();
         var borrowedConstructorLayouts = new Dictionary<RecordBinding, (Field[] Layout, int[] Arguments)>();
         var directRecordParameters = new HashSet<RecordBinding>();
+        var directRecordResults = new HashSet<RecordBinding>();
         var results = new Dictionary<int, RecordBinding>();
         var resultCalls = new Dictionary<int, RecordBinding>();
         var returned = new List<(RecordBinding Binding, int Expression)>();
@@ -314,7 +315,8 @@ internal sealed partial class MlirPlainClasses
             {
                 Connect(binding, input);
                 if (node.kind == NodeKind.Index &&
-                    (binding.Lexical is { IsParameter: false } || directRecordParameters.Contains(binding)))
+                    (input.RecursiveListElements || binding.Lexical is { IsParameter: false } ||
+                        directRecordParameters.Contains(binding) || directRecordResults.Contains(binding)))
                 {
                     binding.MayReceiveMissingRecord |= !HasBoundedFixedRecordIndex(input.List, node, c);
                     listAliasInputs.Add(id);
@@ -421,7 +423,8 @@ internal sealed partial class MlirPlainClasses
                       recursiveFieldNames.Contains(N(captures.Parents.at(id)).name) &&
                       Nodes(N(id).children).All(item => N(item).kind is NodeKind.Object or NodeKind.Name)
                       ? SelfListField : null) ??
-                  (N(id).kind == NodeKind.Name && Origin(id)?.Lexical is { IsParameter: false }
+                  (N(id).kind == NodeKind.Name && Origin(id) is {} source &&
+                      (source.Lexical is { IsParameter: false } || directRecordParameters.Contains(source))
                       ? SelfRecordField : null);
 
         var argumentInputs = new List<(RecordBinding Binding, int Syntax)>();
@@ -446,6 +449,7 @@ internal sealed partial class MlirPlainClasses
             {
                 var result = new RecordBinding(result: symbol, allReturnsPresent: expressions.Length > 1);
                 results.Add(symbol, result);
+                directRecordResults.Add(result);
                 foreach (int expression in expressions) returned.Add((result, expression));
                 foreach (int call in callIds) resultCalls.Add(call, result);
             }
@@ -670,7 +674,8 @@ internal sealed partial class MlirPlainClasses
                     return;
                 }
             }
-            if ((binding.Lexical is { IsParameter: false } || directRecordParameters.Contains(binding)) && IsTruthRead(reference)) return;
+            if ((binding.Lexical is { IsParameter: false } || directRecordParameters.Contains(binding) ||
+                directRecordResults.Contains(binding)) && IsTruthRead(reference)) return;
             if (binding.Optional == null &&
                 access is { kind: NodeKind.Binary, right: not 0, third: 0, fourth: 0, children: 0 } &&
                 access.left == reference && is_text(get_token(access.token, c).text, "&&", c) &&
@@ -894,10 +899,10 @@ internal sealed partial class MlirPlainClasses
                 while (pendingAliases.TryDequeue(out var input))
                     foreach (var alias in aliases[input])
                         if (nullable.Add(alias)) pendingAliases.Enqueue(alias);
-                if (nullable.Any(binding => binding.Lexical == null ||
+                if (nullable.Any(binding => !directRecordResults.Contains(binding) && (binding.Lexical == null ||
                     binding.Lexical.IsParameter && !directRecordParameters.Contains(binding) ||
                     !binding.Lexical.IsParameter && binding.Lexical.Scope > 0 && names[binding.Lexical.Storage.symbol].Any(read =>
-                        !ReadAfterDeclaration(declarations[binding.Lexical.Storage.symbol].Single().Key, read)))) continue;
+                        !ReadAfterDeclaration(declarations[binding.Lexical.Storage.symbol].Single().Key, read))))) continue;
             }
             if (component.Any(binding => binding.AllReturnsPresent) &&
                 component.Any(binding => binding.HasMissingInput || binding.Optional?.MayBeMissing == true)) continue;
@@ -944,7 +949,7 @@ internal sealed partial class MlirPlainClasses
                 selfFields.Concat(selfListFields).Any(name => InheritedObjectProperty(name, c) || optionalFields.ContainsKey(name)) ||
                 component.Any(binding => (binding.List == null && !binding.RecursiveListElements &&
                     binding.Lexical is not { IsParameter: false } &&
-                    !directRecordParameters.Contains(binding)) || binding.HasMissingInput ||
+                    !directRecordParameters.Contains(binding) && !directRecordResults.Contains(binding)) || binding.HasMissingInput ||
                     binding.List is { } list && list.Indices.Any(UnauditedListIndex) ||
                     binding.Patterns.Count != 0))) continue;
             foreach (int name in selfFields) optionalFields.Add(name, new(name, 0, SelfRecordField));
@@ -1018,7 +1023,8 @@ internal sealed partial class MlirPlainClasses
                     !IsTruthRead(id) && BitwiseArrayOperand(id) == 0))
                 continue;
             if (assignments.Length != 0 &&
-                (component.Any(binding => binding.List != null && binding.Assignments.Count != 0 || binding.Missing.Count != 0) ||
+                (component.Any(binding => binding.List != null && binding.Assignments.Count != 0 ||
+                     (recursive ? binding.HasMissingInput : binding.Missing.Count != 0)) ||
                  assignments.Any(id => Writes.ContainsKey(id) || !captures.OwnedArrayRecordFields.ContainsKey(id) &&
                      !ScalarAssignmentFits(N(id), fields)))) continue;
             if (component.Any(binding => binding.Patterns.Count != 0))
@@ -1113,7 +1119,8 @@ internal sealed partial class MlirPlainClasses
                 LocalInstances.Add(symbol, layout);
                 if (captures.Captured.Contains(symbol)) captures.LocalRecordCaptures.Add(symbol);
             }
-            if (nullableBindings.Contains(binding)) NullableRecordBindings.Add(binding.Lexical.Storage.symbol);
+            if (binding.Lexical != null && nullableBindings.Contains(binding))
+                NullableRecordBindings.Add(binding.Lexical.Storage.symbol);
             if (binding.Optional != null) OptionalRecordParameters.Add(binding.Lexical.Source.symbol);
             if (binding.HasDefault) DefaultRecordParameters.Add(binding.Lexical.Source.symbol);
             RecordAssertions.UnionWith(binding.ReceiverAssertions);
@@ -1160,6 +1167,8 @@ internal sealed partial class MlirPlainClasses
 
         foreach (var (literal, binding) in recursiveLiterals)
             if (HasLayout(binding)) ListLiterals.Add(literal, layouts[valid[binding]]);
+        foreach (var (call, binding) in resultCalls)
+            if (HasLayout(binding) && nullableBindings.Contains(binding)) NullableRowResultCalls.Add(call);
         foreach (var (operation, use) in recursiveUses)
         {
             if (!HasLayout(use.Elements)) continue;

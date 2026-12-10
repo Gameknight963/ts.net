@@ -148,6 +148,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_log_value(%value: !tsnet.value)");
         module.AppendLine("  func.func private @__tsnet_check_initialized(i1)");
         if ((captures.PlainClasses.NullableListReads.Count != 0 || captures.PlainClasses.RecursiveRecordReads.Count != 0 ||
+                captures.PlainClasses.NullableRowResultCalls.Count != 0 ||
                 captures.PlainClasses.NullableRecordBindings.Count != 0) &&
                 captures.PlainClasses.Writes.Count != 0 ||
             captures.MissingRegExpValues.Count != 0 && captures.RegExpWrites.Count != 0)

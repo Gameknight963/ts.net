@@ -173,3 +173,22 @@ function sparseChildren(): void {
 }
 
 sparseChildren();
+
+function chooseChild(root: SparseTreeEntry, index: number): SparseTreeEntry | undefined {
+    return root.children![index];
+}
+
+function forwardChild(root: SparseTreeEntry, index: number): SparseTreeEntry | undefined {
+    const child = root.children![index];
+    return child;
+}
+
+function observeMissingChildResult(index: number): void {
+    const root: SparseTreeEntry = { weight: 1, children: [] };
+    const child: SparseTreeEntry = { weight: 3 };
+    root.children!.push(child);
+    console.log(chooseChild(root, index)?.weight, forwardChild(root, index)?.weight);
+}
+
+observeMissingChildResult(0);
+observeMissingChildResult(1);
