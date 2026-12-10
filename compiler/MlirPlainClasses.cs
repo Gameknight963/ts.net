@@ -12,6 +12,7 @@ internal sealed partial class MlirPlainClasses
         int CallbackFirstOptions = 0);
     internal sealed record FactoryArgument(int Parameter, string Storage, int Expression);
     internal sealed record ArrayField(string Storage, int Initializer, int[] Reads, int[] Writes);
+    readonly record struct RetainedOptions(int Parameter, int Position, int Reference, int Source, int Empty, Field[] Layout);
     internal readonly HashSet<int> ErasedFunctions = [];
     internal readonly Dictionary<int, int> ClassDeclarations = [];
     internal readonly Dictionary<int, FactoryArgument[]> ClassFactoryArguments = [];
@@ -314,6 +315,7 @@ internal sealed partial class MlirPlainClasses
             var payloadBindings = new Dictionary<int, (MlirLexicalBinding Binding, Field[] Layout)>();
             var payloadInputs = new Dictionary<int, Field[]>();
             var payloadUses = new Queue<(int Syntax, Field[] Layout)>();
+            var retainedOptions = new Dictionary<int, RetainedOptions>();
             var deferredPayloadUses = new List<(int Syntax, Field[] Layout)>();
             var initialBrands = new HashSet<int>();
             var uninitializedFields = new HashSet<int>();
@@ -387,6 +389,22 @@ internal sealed partial class MlirPlainClasses
                     N(constructor.fourth).name != 0 || constructor.left == 0 || N(constructor.left).kind != NodeKind.Block) return;
                 int thisSymbol = N(constructor.fourth).symbol;
                 routing = FindConstructorCallbackRouting(c, constructor, incoming);
+                var constructorStatements = List(N(constructor.left).children).ToArray();
+                var retainedOptionReads = new HashSet<int>();
+                foreach (int statement in constructorStatements)
+                {
+                    var expression = N(statement);
+                    if (expression.kind != NodeKind.Expression) continue;
+                    var assignment = N(expression.left);
+                    if (!MlirCapturePlan.PlainAssignment(assignment, c)) continue;
+                    var target = N(assignment.left);
+                    if (target is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                        !uninitializedFields.Contains(target.name) ||
+                        N(target.left) is not { kind: NodeKind.ResolveThis, constant: false } receiver ||
+                        !IsName(receiver.left, thisSymbol)) continue;
+                    int reference = RetainedOptionReference(assignment.right);
+                    if (reference != 0) retainedOptionReads.Add(N(reference).symbol);
+                }
                 var parameters = new Dictionary<int, (int Position, string Storage, bool Optional)>();
                 bool hasOptionalParameters = false;
                 foreach (int parameter in List(N(constructor.fourth).next))
@@ -397,7 +415,7 @@ internal sealed partial class MlirPlainClasses
                     {
                         TypeKind.Number => "!tsnet.number", TypeKind.Boolean => "!tsnet.optional_boolean",
                         TypeKind.String => "!tsnet.optional_string",
-                        TypeKind.Shape or TypeKind.Any => RecordParameter(param.symbol)
+                        TypeKind.Shape or TypeKind.Any => RecordParameter(param.symbol) || retainedOptionReads.Contains(param.symbol)
                             ? "!tsnet.clr_record" : "!tsnet.clr_delegate",
                         _ => null
                     };
@@ -413,7 +431,7 @@ internal sealed partial class MlirPlainClasses
                 }
                 var copies = new List<(int Field, int Argument, string Storage, int Store, int Parameter, bool Optional)>();
                 bool onlyCopies = true;
-                foreach (int statement in List(N(constructor.left).children)) onlyCopies &= FindCopy(statement);
+                foreach (int statement in constructorStatements) onlyCopies &= FindCopy(statement);
                 if (arrayFields.Count == 0 && recordParameters.Count == 0 && !hasOptionalParameters && onlyCopies)
                 {
                     foreach (var (name, argument, parameterStorage, _, _, _) in copies)
@@ -494,7 +512,7 @@ internal sealed partial class MlirPlainClasses
 
                 (Field[] Layout, int Write) ConstructorRecordField(int name, int declaredType)
                 {
-                    foreach (int statement in List(N(constructor.left).children))
+                    foreach (int statement in constructorStatements)
                     {
                         var expression = N(statement);
                         if (expression.kind != NodeKind.Expression || incoming[expression.left] != 1) continue;
@@ -503,8 +521,23 @@ internal sealed partial class MlirPlainClasses
                             N(assignment.left) is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } property ||
                             property.name != name ||
                             N(property.left) is not { kind: NodeKind.ResolveThis, constant: false } receiver ||
-                            !IsName(receiver.left, thisSymbol) || N(assignment.right).kind != NodeKind.Object) continue;
-                        return (ConstructorPayloadLayout(assignment.right, declaredType), expression.left);
+                            !IsName(receiver.left, thisSymbol)) continue;
+                        if (N(assignment.right).kind == NodeKind.Object)
+                            return (ConstructorPayloadLayout(assignment.right, declaredType), expression.left);
+                        int reference = RetainedOptionReference(assignment.right);
+                        if (reference == 0) continue;
+                        int symbol = N(reference).symbol;
+                        if (!parameters.TryGetValue(symbol, out var parameter) ||
+                            parameter.Storage != "!tsnet.clr_record" || !parameter.Optional ||
+                            declarations[symbol].Count() != 1 || captures.Captured.Contains(symbol) ||
+                            !names[symbol].Where(read => routing?.Names.Contains(read) != true).SequenceEqual([reference]))
+                            return default;
+                        var fallback = N(assignment.right);
+                        var layout = ConstructorPayloadLayout(fallback.right, declaredType);
+                        if (layout == null) return default;
+                        retainedOptions.Add(assignment.right,
+                            new(declarations[symbol].Single().Key, parameter.Position, reference, fallback.left, fallback.right, layout));
+                        return (layout, expression.left);
                     }
                     return default;
                 }
@@ -618,6 +651,18 @@ internal sealed partial class MlirPlainClasses
             {
                 var arguments = constructions.Select(site => ConstructorArguments(c, N(site).children,
                     callbackFirstConstructions.Contains(site) ? routing.Value.EmptyOptions : 0)).ToArray();
+                foreach (var option in retainedOptions.Values)
+                {
+                    int symbol = N(option.Reference).symbol;
+                    if (LocalInstances.ContainsKey(symbol) ||
+                        !payloadBindings.TryAdd(symbol, (captures.Declarations[option.Parameter], option.Layout))) return;
+                    foreach (var actuals in arguments)
+                    {
+                        int actual = option.Position < actuals.Length ? actuals[option.Position] : 0;
+                        if (!MlirCapturePlan.IsMissingOwnedArrayArgument(actual, c) &&
+                            !AcceptPayloadInput(actual, option.Layout)) return;
+                    }
+                }
                 foreach (var (field, callback) in callbackFields)
                 {
                     Node signature = default;
@@ -688,7 +733,7 @@ internal sealed partial class MlirPlainClasses
                         fields[group.Key] = field with { Storage = "f64" };
                 }
             }
-            else if (callbackFields.Count != 0) return;
+            else if (callbackFields.Count != 0 || retainedOptions.Count != 0) return;
             bool HasPayloadArrays(Field field) => PayloadArray(field) ||
                 field.Nested != null && field.Nested.Any(HasPayloadArrays);
             if (ownedArrayLayoutsOnly != (arrayCallbackFields.Count != 0 || arrayFields.Count != 0 || fields.Values.Any(HasPayloadArrays)) ||
@@ -700,12 +745,20 @@ internal sealed partial class MlirPlainClasses
             var calls = new Dictionary<int, int>();
             var privateReferences = new HashSet<int>();
             var optionalCallbackInvocations = new Dictionary<int, (int Field, int Receiver)>();
-            Field[] PayloadLiteral(int syntax)
+            bool EmptyPayloadLiteral(int syntax) => N(syntax) is
+                { kind: NodeKind.Object, constant: false, left: 0, right: 0, third: 0, fourth: 0, children: 0 };
+
+            int RetainedOptionReference(int syntax)
             {
-                var literal = N(syntax);
-                return literal is { kind: NodeKind.Object, constant: false, left: 0, right: 0, third: 0, fourth: 0, children: 0 }
-                    ? [] : LiteralFields(syntax, c, allowNested: true);
+                var fallback = N(syntax);
+                return incoming[syntax] == 1 &&
+                    fallback is { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                    HasOp(fallback, "||") && incoming[fallback.right] == 1 && EmptyPayloadLiteral(fallback.right)
+                    ? RecordReceiverNameNode(fallback.left, incoming, c) : 0;
             }
+
+            Field[] PayloadLiteral(int syntax) =>
+                EmptyPayloadLiteral(syntax) ? [] : LiteralFields(syntax, c, allowNested: true);
 
             Field[] ConstructorPayloadLayout(int syntax, int declaredType)
             {
@@ -787,6 +840,8 @@ internal sealed partial class MlirPlainClasses
                 if (syntax == 0 || budget <= 0 || incoming[syntax] != 1) return false;
                 if (payloadInputs.TryGetValue(syntax, out var existing)) return SameFieldLayout(existing, expected);
                 payloadInputs.Add(syntax, expected);
+                if (retainedOptions.TryGetValue(syntax, out var option))
+                    return SameFieldLayout(option.Layout, expected) && AcceptPayloadInput(option.Empty, expected, budget - 1);
                 var value = N(syntax);
                 if (value.kind == NodeKind.Object)
                 {
@@ -1196,6 +1251,11 @@ internal sealed partial class MlirPlainClasses
             else if (constructorId != 0) ErasedFunctions.Add(N(constructorId).symbol);
             VoidFunctions.UnionWith(voidFunctions);
             ConstructorRecordParameters.UnionWith(recordParameters);
+            foreach (var option in retainedOptions.Values)
+            {
+                OptionalRecordParameters.Add(N(option.Reference).symbol);
+                if (option.Source != option.Reference) RecordAssertions.Add(option.Source);
+            }
             if (routing is {} normalized)
             {
                 ConstructorRoutingStatements.Add(normalized.Statement);

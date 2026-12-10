@@ -487,3 +487,43 @@ function streamByte(useFirst: boolean): number {
 }
 
 console.log(streamByte(true), streamByte(false));
+
+interface RetainedSettings { size?: number; }
+
+class RetainedSettingsStage {
+    private options: RetainedSettings;
+    constructor(options?: RetainedSettings) { this.options = options || {}; }
+    resize(size: number): void { this.options.size = size; }
+    size(): number { return this.options.size ?? 0; }
+}
+
+const sharedSettings: RetainedSettings = { size: 7 };
+const sharedStage = new RetainedSettingsStage(sharedSettings);
+const firstEmptyStage = new RetainedSettingsStage();
+const secondEmptyStage = new RetainedSettingsStage(undefined);
+sharedStage.resize(9);
+firstEmptyStage.resize(4);
+console.log(sharedSettings.size, firstEmptyStage.size(), secondEmptyStage.size());
+sharedSettings.size = 12;
+console.log(sharedStage.size());
+
+class RetainedFrame {
+    private options: RetainedSettings;
+    private onData?: FrameHandler;
+    constructor(options: RetainedSettings, onData?: FrameHandler);
+    constructor(onData?: FrameHandler);
+    constructor(options?: RetainedSettings | FrameHandler, onData?: FrameHandler) {
+        if (typeof options === "function") onData = options as FrameHandler, options = {};
+        this.onData = onData;
+        this.options = (options as RetainedSettings) || {};
+    }
+    publish(): void {
+        if (this.onData) this.onData(new Uint8Array(this.options.size ?? 2));
+    }
+}
+
+let retainedFrameOrder: number = 0;
+new RetainedFrame((bytes: Uint8Array): void => { retainedFrameOrder = bytes.length; }).publish();
+new RetainedFrame({ size: ++retainedFrameOrder + 1 },
+    (bytes: Uint8Array): void => { retainedFrameOrder = retainedFrameOrder * 10 + bytes.length; }).publish();
+console.log(retainedFrameOrder);

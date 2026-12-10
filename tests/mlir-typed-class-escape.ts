@@ -267,3 +267,14 @@ class EarlySubscriber {
 
 try { new EarlySubscriber((value: number): number => value); }
 catch (error) { console.log(error instanceof TypeError); }
+
+class RetainedAccessorOptions {
+    private options: { size?: number };
+    constructor(options?: { size?: number }) { this.options = options || {}; }
+    size(): number { return this.options.size ?? 0; }
+}
+
+let accessorValue: number = 3;
+const accessorOptions = { get size(): number { return ++accessorValue; } };
+const retainedAccessor = new RetainedAccessorOptions(accessorOptions);
+console.log(accessorValue, retainedAccessor.size(), retainedAccessor.size());
