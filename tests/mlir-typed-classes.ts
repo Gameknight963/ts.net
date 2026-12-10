@@ -464,3 +464,26 @@ tableDecoder.install(new Uint16Array([300, 700]));
 console.log(tableDecoder.ready(), tableDecoder.first());
 tableDecoder.reset();
 console.log(tableDecoder.ready(), tableDecoder.first());
+
+class ByteStreamer {
+    private bytes = new Uint8Array(1);
+    private subscriber?: (bytes: Uint8Array) => void;
+    constructor(subscriber?: (bytes: Uint8Array) => void) { this.subscriber = subscriber; }
+    private emit(): void {
+        // @ts-expect-error The checker does not track the closed constructor call sites.
+        this.subscriber(this.bytes);
+    }
+    send(): number {
+        this.emit();
+        return this.bytes[0];
+    }
+}
+
+function streamByte(useFirst: boolean): number {
+    const stream = new ByteStreamer(useFirst
+        ? (bytes: Uint8Array): void => { bytes[0] = 3; }
+        : (bytes: Uint8Array): void => { bytes[0] = 6; });
+    return stream.send();
+}
+
+console.log(streamByte(true), streamByte(false));

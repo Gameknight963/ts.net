@@ -319,6 +319,7 @@ internal sealed partial class MlirPlainClasses
             var uninitializedFields = new HashSet<int>();
             var arrayFields = new List<Field>();
             var callbackFields = new Dictionary<int, (int Argument, int Store, int Parameter, bool Optional)>();
+            var presentCallbackFields = new HashSet<int>();
             var constructorRecordFields = new Dictionary<int, int>();
             var callbackParameters = new Dictionary<int, Node>();
             var missingCallbackValues = new Dictionary<int, Node>();
@@ -624,12 +625,14 @@ internal sealed partial class MlirPlainClasses
                     TypeKind? resultKind = null;
                     var fieldTargets = new List<Node>();
                     var missing = new List<int>();
+                    bool hasOmittedArgument = false;
                     foreach (int actual in arguments.Select(actuals =>
                         callback.Argument < actuals.Length ? actuals[callback.Argument] : 0).SelectMany(CallbackAlternatives))
                     {
                         if (actual == 0)
                         {
                             if (!callback.Optional) return;
+                            hasOmittedArgument = true;
                             continue;
                         }
                         if (incoming[actual] != 1 || captures.ProjectedCallbackOptionValues.ContainsKey(actual)) return;
@@ -669,6 +672,7 @@ internal sealed partial class MlirPlainClasses
                         fieldTargets.Add(target);
                     }
                     if (signature.symbol == 0) return;
+                    if (!hasOmittedArgument && missing.Count == 0) presentCallbackFields.Add(field);
                     foreach (int absent in missing)
                         if (!missingCallbackValues.TryAdd(absent, signature)) return;
                     fields[field] = fields[field] with { CallbackSignature = signature };
@@ -828,7 +832,7 @@ internal sealed partial class MlirPlainClasses
                         callbackCalls.TryAdd(writeId, signature) && reads.TryAdd(propertyId, field);
                     if (valid && arrayCallbackFields.TryGetValue(field.Name, out var targets))
                         arrayCallbackCalls.Add(writeId, targets);
-                    if (valid && callback.Optional)
+                    if (valid && callback.Optional && !presentCallbackFields.Contains(field.Name))
                         optionalCallbackInvocations.Add(writeId, (field.Name, CallbackReceiver(receiver)));
                     return valid;
                 }
@@ -1122,7 +1126,7 @@ internal sealed partial class MlirPlainClasses
             var checkedArrays = new Dictionary<int, ArrayField>();
             foreach (var (name, callback) in callbackFields)
             {
-                if (callback.Store == 0 || callback.Optional) continue;
+                if (callback.Store == 0 || callback.Optional && !presentCallbackFields.Contains(name)) continue;
                 var readsInConstructor = reads.Where(read => read.Value.Name == name && read.Value.CallbackSignature.symbol != 0)
                     .Select(read => read.Key).Concat(calls.Keys).Where(InConstructor).ToHashSet();
                 if (!captures.ReadsHaveValue(0, false, readsInConstructor, [callback.Store], c, incoming,

@@ -231,3 +231,39 @@ class ArrayFamilyObserver {
 const familyObserver = new ArrayFamilyObserver();
 familyObserver.install(new Uint8Array([7]) as unknown as Uint16Array);
 console.log(familyObserver.first());
+
+class MaybeSubscriber {
+    private subscriber?: (value: number) => number;
+    constructor(subscriber?: (value: number) => number) { this.subscriber = subscriber; }
+    send(value: number): number {
+        // @ts-expect-error This fixture intentionally invokes an absent callback.
+        return this.subscriber(value);
+    }
+}
+
+const presentSubscriber = new MaybeSubscriber((value: number): number => value + 2);
+const omittedSubscriber = new MaybeSubscriber();
+const undefinedSubscriber = new MaybeSubscriber(undefined);
+function optionalSubscriber(present: boolean): number {
+    return new MaybeSubscriber(present ? (value: number): number => value : undefined).send(7);
+}
+
+console.log(presentSubscriber.send(3), optionalSubscriber(true));
+try { omittedSubscriber.send(1); } catch (error) { console.log(error instanceof TypeError); }
+try { undefinedSubscriber.send(1); } catch (error) { console.log(error instanceof TypeError); }
+try { optionalSubscriber(false); } catch (error) { console.log(error instanceof TypeError); }
+
+class EarlySubscriber {
+    private subscriber?: (value: number) => number;
+    constructor(subscriber?: (value: number) => number) {
+        this.send(3);
+        this.subscriber = subscriber;
+    }
+    send(value: number): number {
+        // @ts-expect-error The constructor can reach this before the store.
+        return this.subscriber(value);
+    }
+}
+
+try { new EarlySubscriber((value: number): number => value); }
+catch (error) { console.log(error instanceof TypeError); }
