@@ -3159,6 +3159,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.PlainClasses.SiblingClosureCalls.TryGetValue(id, out int sibling))
+                        return EmitDirectCall(n, owner.functions[sibling], closure: ClosureReceiver(ClosureMethod));
                     if (owner.captures.PlainClasses.RecordMaps.TryGetValue(id, out var map))
                         return EmitRecordMap(map.Map, map.Layout);
                     if (owner.captures.PlainClasses.PrototypeCreations.TryGetValue(id, out var prototype))
@@ -3436,7 +3438,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 default: throw Error(n, "Unsupported expression " + n.kind);
             }
         }
-        Value EmitDirectCall(Node n, Node callee)
+        Value EmitDirectCall(Node n, Node callee, Value? closure = null)
         {
             var parameters = owner.SourceParameters(callee).ToArray();
             var inputIds = new List<int>();
@@ -3450,6 +3452,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 arguments.Add(function is {} selfCall && selfCall.symbol == callee.symbol && selfCall.constant
                     ? new("%parent_environment", "!tsnet.value") : Call("__tsnet_frame_root", "!tsnet.value", Environment()));
             if (callee.fourth != 0) arguments.Add(Undefined());
+            if (closure is { } receiver) arguments.Add(receiver);
             foreach (var binding in LocalArrowCaptures(callee))
                 arguments.Add(LocalArrowArgument(binding, n));
             for (int i = 0; i < parameters.Length; i++)

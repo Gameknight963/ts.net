@@ -135,3 +135,21 @@ console.log(namedA.current(), namedB.current());
 const namedText = namedEditor("start");
 namedText.append(" end");
 console.log(namedText.read());
+
+function makeCursor(start: number) {
+    let position: number = start;
+    function move(delta: number): number {
+        position += delta;
+        return position;
+    }
+    function advance(delta: number = 1): number { return move(delta); }
+    function twice(delta: number): number {
+        advance();
+        return advance(delta);
+    }
+    return { advance, twice, read: (): number => position };
+}
+
+const left = makeCursor(5), right = makeCursor(20);
+console.log(left.twice(2), right.advance(3), left.read(), right.read());
+console.log(left.advance(-1), left.read(), right.read());

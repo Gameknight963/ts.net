@@ -7,6 +7,7 @@ internal sealed partial class MlirPlainClasses
     internal sealed record ClosureObject(int? Self, Dictionary<int, Field> State, Field[] Layout);
     internal readonly Dictionary<int, ClosureObject> ClosureObjects = [];
     internal readonly Dictionary<int, ClosureObject> ClosureMethods = [];
+    internal readonly Dictionary<int, int> SiblingClosureCalls = [];
 
     internal void SelectClosureObjects(Compiler c, MlirCapturePlan captures)
     {
@@ -171,38 +172,82 @@ internal sealed partial class MlirPlainClasses
 
             var methods = new Dictionary<int, Node>();
             var methodIds = new HashSet<int>();
-            var localMethods = new HashSet<int>();
+            var localMethods = new Dictionary<int, Node>();
+            var memberReferences = new HashSet<int>();
+            var localFunctions = stateDeclarations.Where(id => N(N(id).left).kind == NodeKind.FunctionValue)
+                .ToDictionary(id => N(id).symbol);
             foreach (int id in List(literal.children))
             {
                 var property = N(id);
                 if (property is not { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0, fourth: 0,
                     children: 0, constant: false } || is_text(property.name, "__proto__", c)) return;
                 int valueId = property.left;
-                bool named = N(valueId).kind == NodeKind.Name;
-                if (named)
+                var value = N(valueId);
+                Node method;
+                if (value.kind == NodeKind.Name)
                 {
-                    int symbol = N(valueId).symbol;
-                    if (incoming[valueId] != 1 || names[symbol].Count() != 1 || declarations[symbol].Count() != 1 ||
-                        captures.Captured.Contains(symbol) || captures.ElidedLocalFunctionBindings.Contains(symbol)) return;
-                    var (declaration, binding) = declarations[symbol].Single();
-                    if (!stateDeclarations.Contains(declaration) || incoming[declaration] != 1 ||
-                        Parent(binding.Source.left) != declaration ||
-                        !localMethods.Add(symbol)) return;
-                    valueId = binding.Source.left;
+                    if (incoming[valueId] != 1 || !LocalMethod(value.symbol, out method) ||
+                        !localMethods.TryAdd(value.symbol, method)) return;
+                    memberReferences.Add(valueId);
                 }
+                else if (!Function(valueId, named: false, out method)) return;
+                if (!methods.TryAdd(property.name, method) || !methodIds.Add(FunctionId(method))) return;
+            }
+
+            var siblingCalls = new Dictionary<int, int>();
+            var localUsesByOwner = localFunctions.Keys.SelectMany(symbol => names[symbol]).ToLookup(Owner);
+            var pendingMethods = new Queue<int>(methodIds);
+            while (pendingMethods.TryDequeue(out int caller))
+            {
+                foreach (int read in localUsesByOwner[caller])
+                {
+                    var reference = N(read);
+                    if (!localMethods.TryGetValue(reference.symbol, out var sibling))
+                    {
+                        if (!LocalMethod(reference.symbol, out sibling) ||
+                            get_type(sibling.type, c).kind is not (TypeKind.Number or TypeKind.String or TypeKind.Boolean or TypeKind.Void) ||
+                            !methodIds.Add(FunctionId(sibling))) return;
+                        localMethods.Add(reference.symbol, sibling);
+                        pendingMethods.Enqueue(FunctionId(sibling));
+                    }
+                    int call = Parent(read);
+                    if (incoming[read] != 1 || !PlainCall(call, read, sibling) || !siblingCalls.TryAdd(call, sibling.symbol))
+                        return;
+                }
+            }
+            // The shared state is created when the factory constructs the record.
+            // Earlier calls and uses of the function as a value require its original binding.
+            foreach (int symbol in localMethods.Keys)
+                foreach (int read in names[symbol])
+                {
+                    int parent = Parent(read);
+                    if (!memberReferences.Contains(read) && (!siblingCalls.ContainsKey(parent) || N(parent).left != read))
+                        return;
+                }
+
+            bool LocalMethod(int symbol, out Node method)
+            {
+                method = default;
+                return localFunctions.TryGetValue(symbol, out int declaration) && incoming[declaration] == 1 &&
+                    Parent(N(declaration).left) == declaration && !captures.ElidedLocalFunctionBindings.Contains(symbol) &&
+                    Function(N(declaration).left, named: true, out method);
+            }
+
+            bool Function(int valueId, bool named, out Node method)
+            {
+                method = default;
                 var value = N(valueId);
                 if (value is not { kind: NodeKind.FunctionValue, left: not 0, right: 0, third: 0, fourth: 0,
                     children: 0, constant: false } || incoming[valueId] != 1 ||
                     functionValues[value.symbol].Count() != 1 || names.Contains(value.symbol) ||
-                    FunctionId(value) != value.left || Parent(value.left) != valueId) return;
-                var method = N(value.left);
-                if (method is not { kind: NodeKind.Function, left: not 0, right: 0, fourth: 0,
-                    internal_continuation: false } || method.symbol != value.symbol || named && method.constant ||
-                    method.third != 0 && (!named || N(method.third).kind != NodeKind.Undefined ||
-                        !is_text(get_token(N(method.third).token, c).text, "function prototype", c)) ||
-                    Methods.Contains(method.symbol) || ClosureMethods.ContainsKey(method.symbol) ||
-                    !List(method.children).All(PlainParameter) ||
-                    !methods.TryAdd(property.name, method) || !methodIds.Add(value.left)) return;
+                    FunctionId(value) != value.left || Parent(value.left) != valueId) return false;
+                method = N(value.left);
+                return method is { kind: NodeKind.Function, left: not 0, right: 0, fourth: 0, internal_continuation: false } &&
+                    method.symbol == value.symbol && (!named || !method.constant) &&
+                    (method.third == 0 || named && N(method.third).kind == NodeKind.Undefined &&
+                        is_text(get_token(N(method.third).token, c).text, "function prototype", c)) &&
+                    !Methods.Contains(method.symbol) && !ClosureMethods.ContainsKey(method.symbol) &&
+                    !captures.LocalArrowFunctions.ContainsKey(method.symbol) && List(method.children).All(PlainParameter);
             }
 
             var selfReturns = new HashSet<int>();
@@ -221,7 +266,7 @@ internal sealed partial class MlirPlainClasses
                 // undefined under a CLR record return signature.
                 int body = N(id).left;
                 var last = N(body).kind == NodeKind.Block ? N(List(N(body).children).LastOrDefault()) : N(body);
-                if (last.kind != NodeKind.Return || returns[id].Any(r =>
+                if (siblingCalls.ContainsValue(N(id).symbol) || last.kind != NodeKind.Return || returns[id].Any(r =>
                     N(r).left == 0 || N(N(r).left) is not { kind: NodeKind.Name } name || name.symbol != self)) return;
             }
             var state = new Dictionary<int, Field>();
@@ -230,6 +275,7 @@ internal sealed partial class MlirPlainClasses
             foreach (int id in parameters.Concat(stateDeclarations))
             {
                 var binding = N(id);
+                if (localMethods.ContainsKey(binding.symbol)) continue;
                 var references = names[binding.symbol].Where(read => Owner(read) != factoryId).ToArray();
                 if (references.Length == 0) continue;
                 string storage = ScalarStorage(id);
@@ -302,26 +348,29 @@ internal sealed partial class MlirPlainClasses
                 captures.Captured.Remove(bindingSymbol);
             }
             RecordResults.Add(factory.symbol, layout);
-            foreach (var method in methods.Values)
+            foreach (int methodId in methodIds)
             {
+                var method = N(methodId);
                 Methods.Add(method.symbol);
                 ClosureMethods.Add(method.symbol, closure);
                 captures.SelectStringDefaults(c, method,
-                    calls.Where(call => call.Value == method.symbol).Select(call => call.Key).ToArray(), names);
-                if (selfReturns.Contains(FunctionId(method))) RecordResults.Add(method.symbol, layout);
+                    calls.Concat(siblingCalls).Where(call => call.Value == method.symbol).Select(call => call.Key).ToArray(), names);
+                if (selfReturns.Contains(methodId)) RecordResults.Add(method.symbol, layout);
             }
             foreach (var (symbol, moduleBinding) in aliases)
                 (moduleBinding ? Instances : LocalInstances).Add(symbol, layout);
             foreach (var (call, method) in calls) Calls.Add(call, method);
+            foreach (var (call, method) in siblingCalls) SiblingClosureCalls.Add(call, method);
             foreach (var (symbol, literals) in rowFields)
             {
                 captures.TypedArrayBindings.Add(symbol, MlirCapturePlan.StringArrayStorage);
                 captures.StringArrayLiterals.UnionWith(literals);
             }
-            captures.ElidedLocalFunctionBindings.UnionWith(localMethods);
+            captures.ElidedLocalFunctionBindings.UnionWith(localMethods.Keys);
             RecordComparisons.UnionWith(comparisons);
             captures.Captured.ExceptWith(state.Keys);
             captures.Captured.ExceptWith(aliases.Keys);
+            captures.Captured.ExceptWith(localMethods.Keys);
         }
     }
 }
