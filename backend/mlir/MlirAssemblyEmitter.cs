@@ -29,7 +29,7 @@ internal static partial class MlirAssemblyEmitter
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ClrArrayReference, ByteReadBuffer, ByteRecord, ByteView, Uint16View, TextDecoder, String, Value, Number, OptionalBoolean, OptionalString,
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, ClrRecordMap, ClrOrderedRecordMap, ClrList, ClrRecordSelf, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList, ClrStringArrayList,
-        ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, StringArray, NumberStringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, Void }
+        ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, StringArray, NumberStringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, PrimitiveValue, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, RecordLayout? Layout = null,
         DelegateSignature? Signature = null, ListElement? List = null)
     {
@@ -97,6 +97,7 @@ internal static partial class MlirAssemblyEmitter
         "regexp_array" => new(Kind.RegExpArray),
         "regexp_match" => new(Kind.RegExpMatch),
         "string_or_regexp" => new(Kind.StringOrRegExp),
+        "primitive_value" => new(Kind.PrimitiveValue),
         "clr_delegate" when !t.Inputs.IsDefault && t.Inputs.Length <= 16 && !t.Outputs.IsDefault && t.Outputs.Length <= 1 =>
             new(Kind.ClrDelegate, Signature: new(t.Inputs.Select(UnborrowedType).ToArray(),
                 t.Outputs.IsEmpty ? new(Kind.Void) : UnborrowedType(t.Outputs[0]))),
@@ -191,6 +192,7 @@ internal static partial class MlirAssemblyEmitter
         int ActionType() => genericAction != 0 ? genericAction : genericAction = plan.Ref("System.Runtime", "System", "Action`1");
         int NumberResolver() => numberResolver != 0 ? numberResolver : numberResolver = plan.GenericType(ActionType(), -10);
         int regexp = 0, regexpArray = 0, regexpMatch = 0, stringOrRegExp = 0;
+        int primitiveValue = 0;
         int RegExpType() => regexp != 0 ? regexp : regexp = plan.Ref("Tsnet.Runtime", "", "TypedRegExp");
         ClrRecordStorage clrRecords = null!;
         int numberDelegate = 0, unaryNumberDelegate = 0, numberArrayDelegate = 0, numberDelegateInvoke = 0, unaryNumberDelegateInvoke = 0;
@@ -285,6 +287,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.RegExpArray => regexpArray != 0 ? regexpArray : regexpArray = plan.Ref("Tsnet.Runtime", "", "TypedRegExpArray"),
             Kind.RegExpMatch => regexpMatch != 0 ? regexpMatch : regexpMatch = plan.Ref("Tsnet.Runtime", "", "TypedRegExpMatch", valueType: true),
             Kind.StringOrRegExp => stringOrRegExp != 0 ? stringOrRegExp : stringOrRegExp = plan.Ref("Tsnet.Runtime", "", "StringOrRegExp", valueType: true),
+            Kind.PrimitiveValue => primitiveValue != 0 ? primitiveValue : primitiveValue = plan.Ref("Tsnet.Runtime", "", "PrimitiveValue", valueType: true),
             Kind.Array when storage.Element == Kind.ByteReadBuffer => plan.ArrayType(-13),
             Kind.Array when storage.Element is Kind.ByteRecord or Kind.ByteView or Kind.Uint16View or Kind.TextDecoder or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array =>
                 plan.ArrayType(IlType(new(storage.Element))),

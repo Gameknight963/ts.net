@@ -31,7 +31,8 @@ internal sealed partial class MlirPlainClasses
     internal sealed record CallbackGroup(int Parameter, int[] Calls, Dictionary<int, MlirLexicalBinding> Bindings,
         Node[] Targets, CallbackProjection Projection = null, bool ReturnsVoid = false,
         Dictionary<int, Node> NamedArguments = null, Dictionary<int, int> BooleanResults = null,
-        Dictionary<int, int> SupplierParameters = null)
+        Dictionary<int, int> SupplierParameters = null,
+        Dictionary<int, PrimitiveUse> PrimitiveParameters = null)
     {
         internal bool PresenceOnly => Projection is { RequiresDelegate: false } && Targets.Length == 1;
 
@@ -207,7 +208,7 @@ internal sealed partial class MlirPlainClasses
         IReadOnlyDictionary<int, (int Condition, int Arm)> guardedCreations = null,
         IReadOnlySet<int> discardedReturns = null,
         IReadOnlyDictionary<int, int[]> callbackFieldActuals = null,
-        IReadOnlySet<int> suppliers = null)
+        IReadOnlySet<int> suppliers = null, IReadOnlySet<int> primitiveArguments = null)
     {
         var groups = new List<CallbackGroup>();
         Node N(int id) => get_node(id, c);
@@ -248,6 +249,7 @@ internal sealed partial class MlirPlainClasses
                 TypeKind[] signature = null;
                 TypeKind resultKind = TypeKind.Void;
                 Dictionary<int, int> supplierParameters = null;
+                Dictionary<int, PrimitiveUse> primitiveParameters = null;
                 bool discardedResults = (projection == null || projection.Alias == 0) && !regexResults && calls.All(call =>
                     IsDiscardedExpression(call, c, captures, incoming, discardedReturns));
                 var booleanResults = !discardedResults && !regexResults && closureCaptures != null
@@ -258,7 +260,8 @@ internal sealed partial class MlirPlainClasses
                     Nodes(N(call).children).Any(arg => N(arg).kind == NodeKind.Spread))) continue;
                 groups.Add(new(parameter, calls, bindings, targets.Values.ToArray(), projection,
                     resultKind == TypeKind.Void, namedArguments,
-                    resultKind is TypeKind.Void or TypeKind.Boolean ? booleanResults : null, supplierParameters));
+                    resultKind is TypeKind.Void or TypeKind.Boolean ? booleanResults : null, supplierParameters,
+                    primitiveParameters));
 
                 bool IncludeTarget(int argument)
                 {
@@ -326,6 +329,17 @@ internal sealed partial class MlirPlainClasses
                         if (types[position] is TypeKind.Shape or TypeKind.Number or TypeKind.Boolean or TypeKind.String)
                             continue;
                         var formal = parameters[position];
+                        int index = position;
+                        if (types[position] is TypeKind.Any or TypeKind.Unknown && primitiveArguments != null &&
+                            declarations[formal.symbol].Count() == 1 && !captures.Captured.Contains(formal.symbol) &&
+                            !captures.ClosedScalarParameters.ContainsKey(formal.symbol) &&
+                            calls.All(call => N(Nodes(N(call).children).ElementAtOrDefault(index)) is
+                                { kind: NodeKind.Name } supplied && primitiveArguments.Contains(supplied.symbol)) &&
+                            PrimitiveCallbackReads(formal.symbol, names[formal.symbol], c, captures, incoming) is {} reads)
+                        {
+                            (primitiveParameters ??= []).TryAdd(formal.symbol, reads);
+                            continue;
+                        }
                         if (types[position] != TypeKind.Any || suppliers == null || captures.Captured.Contains(formal.symbol) ||
                             captures.TypedCallbackBindings.ContainsKey(formal.symbol) ||
                             captures.ProjectedCallbackBindings.Contains(formal.symbol))

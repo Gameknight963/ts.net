@@ -318,3 +318,18 @@ function retainSnapshot(): number {
     return saved.read ? saved.read().length : 0;
 }
 console.log(retainSnapshot());
+
+function observeObjectThroughCallback(): void {
+    function wrap(callback?: (value: unknown) => void): (value: any) => void {
+        return callback ? (value: any): void => { callback(value); } : () => {};
+    }
+    const observe = wrap((value: unknown): void => {
+        if (typeof value === "number") console.log(value + 1);
+        else console.log(typeof value);
+    });
+    observe(2);
+    observe(null);
+    observe({ value: 9 });
+}
+
+observeObjectThroughCallback();

@@ -115,7 +115,7 @@ internal sealed partial class MlirFrontend
             return true;
         }
 
-        bool HasTypedStringReceiver(int id) => owner.IsStringReceiver(N(id)) ||
+        bool HasTypedStringReceiver(int id) => owner.IsStringReceiver(N(id)) || IsProjectedPrimitiveString(id) ||
             owner.captures.RegExpMatchReads.TryGetValue(id, out var member) &&
                 member is MlirCapturePlan.RegExpMatchMember.Capture or MlirCapturePlan.RegExpMatchMember.Input;
 

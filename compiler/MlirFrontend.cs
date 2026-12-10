@@ -183,6 +183,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_copy_within_numeric_array({NumericArrayStorage}, !tsnet.number, !tsnet.number, !tsnet.number) -> {NumericArrayStorage}");
         DeclareStringArrays();
         DeclareNumberStringArrays();
+        DeclarePrimitiveValues();
         module.AppendLine("  func.func private @__tsnet_check_numeric_array_length(f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_debugger()");
         module.AppendLine("  func.func private @__tsnet_box_number(%value: f64) -> !tsnet.value");
@@ -885,6 +886,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         BindNumericCollections(bindings);
         BindStringArrays(bindings);
         BindNumberStringArrays(bindings);
+        BindPrimitiveValues(bindings);
         BindTypedStringMethods(bindings);
         BindTypedRegExp(bindings);
         BindOwnedArrayHelpers(bindings);
@@ -2113,7 +2115,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             Line("%zero_index = arith.constant 0 : index");
             foreach (var slot in slots)
             {
-                if (Captured(slot.Key) || owner.captures.StringOrRegExpParameters.Contains(slot.Key)) continue;
+                if (Captured(slot.Key) || owner.captures.StringOrRegExpParameters.Contains(slot.Key) ||
+                    IsPrimitiveParameter(slot.Key)) continue;
                 if (owner.captures.FixedViewArrayBindings.ContainsKey(slot.Key)) continue;
                 if (owner.captures.LocalArrowArrayReferences.Contains(slot.Key))
                 {
@@ -2145,7 +2148,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.RegexCallbackParameters.Contains(p.symbol))
                         argument = argument with { Defined = null };
                     if (owner.captures.PlainClasses.Receivers.ContainsKey(p.symbol) ||
-                        owner.captures.StringOrRegExpParameters.Contains(p.symbol))
+                        owner.captures.StringOrRegExpParameters.Contains(p.symbol) || IsPrimitiveParameter(p.symbol))
                     {
                         packedValues.Add(p.symbol, argument);
                         continue;
@@ -2743,6 +2746,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         bool EagerBinary(Node node, int id) => node.kind == NodeKind.Binary && owner.Op(node) is not ("&&" or "||") &&
             !owner.captures.OwnedArrayPresenceComparisons.ContainsKey(id) &&
             !owner.captures.PlainClasses.RecordComparisons.Contains(id) &&
+            !owner.captures.PrimitiveMissingComparisons.Contains(id) &&
             !owner.captures.RegExpNullComparisons.ContainsKey(id) && !owner.captures.RegExpMissingCaptures.ContainsKey(id) &&
             !owner.captures.RegExpUndefinedComparisons.ContainsKey(id);
         Value Expression(int id) => EagerBinary(N(id), id) ? BinaryExpression(id) : ExpressionCore(id);
@@ -2856,6 +2860,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return read.Column.Type == read.Element ? read.Column :
                     Instruction($"memref.load {read.Column.Name}[{read.Index.Name}] : {read.Column.Type}", read.Element);
             var n = N(id);
+            if (owner.captures.PrimitiveMissingComparisons.Contains(id)) return CompareMissingPrimitive(n);
             switch (n.kind)
             {
                 case NodeKind.Undefined:
@@ -2915,6 +2920,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.TypeOf:
                 {
                     var value = Expression(n.left);
+                    if (value.Type == PrimitiveValueStorage)
+                        return Call("__tsnet_primitive_typeof", "!tsnet.string", value);
                     if (value.Type == MlirCapturePlan.StringOrRegExpStorage)
                         return Call("__tsnet_union_typeof", "!tsnet.string", value);
                     if (value.Addition is {} addition)
@@ -2935,6 +2942,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Name:
                 {
                     var value = Read(n);
+                    if (owner.captures.PrimitiveReads.TryGetValue(id, out var primitive))
+                        return ReadPrimitive(value, primitive);
                     if (!owner.captures.StringOrRegExpReads.TryGetValue(id, out bool text)) return value;
                     return text ? Call("__tsnet_union_as_string", "!tsnet.string", value) :
                         Call("__tsnet_union_as_regexp", MlirCapturePlan.RegExpStorage, value);
@@ -3472,7 +3481,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return ClrListCount(Expression(n.left));
                     if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var field))
                         return ReadRecordProperty(id, n, field);
-                    if (owner.Text(n.name) == "length" && n.fourth == 0 && owner.IsStringReceiver(N(n.left)))
+                    if (owner.Text(n.name) == "length" && n.fourth == 0 &&
+                        (owner.IsStringReceiver(N(n.left)) || IsProjectedPrimitiveString(n.left)))
                     {
                         var value = Expression(n.left);
                         return value.Type == "!tsnet.string" ? StringLength(value)
@@ -3551,6 +3561,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value DirectSourceArgument(int id, Node parameter)
         {
+            if (IsPrimitiveParameter(parameter.symbol))
+                return PrimitiveArgument(id);
             if (owner.captures.ProjectedCallbackArguments.Contains(parameter.symbol))
                 return id == 0 ? CallbackOption(default, owner.ParameterType(parameter)) : Expression(id);
             if (owner.captures.OmittedParameters.Contains(parameter.symbol) &&

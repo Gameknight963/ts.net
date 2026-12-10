@@ -1,0 +1,153 @@
+using Tsnet.Mlir;
+using static Tsnet.Compiler.CompilerFunctions;
+
+namespace Tsnet.Compiler;
+
+internal sealed partial class MlirCapturePlan
+{
+    internal const string PrimitiveValueStorage = "!tsnet.primitive_value";
+    internal readonly Dictionary<int, TypeKind> PrimitiveReads = [];
+    internal readonly HashSet<int> PrimitiveMissingComparisons = [];
+}
+
+internal sealed partial class MlirPlainClasses
+{
+    internal sealed record PrimitiveUse(Dictionary<int, TypeKind> Reads, HashSet<int> MissingComparisons);
+
+    static PrimitiveUse PrimitiveCallbackReads(int symbol, IEnumerable<int> references,
+        Compiler c, MlirCapturePlan captures, int[] incoming)
+    {
+        Node N(int id) => get_node(id, c);
+        var result = new Dictionary<int, TypeKind>();
+        var comparisons = new HashSet<int>();
+        foreach (int read in references)
+        {
+            if (incoming[read] != 1) return null;
+            int parentId = captures.Parents.at(read);
+            var parent = N(parentId);
+            if (parent.kind == NodeKind.TypeOf && parent.left == read) continue;
+            if (parent is { kind: NodeKind.Binary, third: 0, fourth: 0, children: 0 } &&
+                incoming[parentId] == 1 && (parent.left == read || parent.right == read) &&
+                (is_text(get_token(parent.token, c).text, "===", c) || is_text(get_token(parent.token, c).text, "!==", c)) &&
+                MlirCapturePlan.IsMissingOwnedArrayValue(parent.left == read ? parent.right : parent.left, c))
+            {
+                comparisons.Add(parentId);
+                continue;
+            }
+            if (!ReadOnlyUse(read, c, captures.Parents) || GuardedType(read) is not {} type) return null;
+            result.Add(read, type);
+        }
+        return new(result, comparisons);
+
+        TypeKind? GuardedType(int read)
+        {
+            for (int child = read, ancestor = captures.Parents.at(read); ancestor != 0;
+                child = ancestor, ancestor = captures.Parents.at(ancestor))
+            {
+                var branch = N(ancestor);
+                if (branch.kind == NodeKind.Function) break;
+                if (branch.kind is not (NodeKind.If or NodeKind.Conditional) ||
+                    child != branch.right && child != branch.third) continue;
+                var test = N(branch.left);
+                if (test.kind != NodeKind.Binary) continue;
+                int op = get_token(test.token, c).text;
+                if (!(child == branch.right ? is_text(op, "===", c) : is_text(op, "!==", c))) continue;
+                var left = N(test.left);
+                var right = N(test.right);
+                if (right.kind == NodeKind.TypeOf) (left, right) = (right, left);
+                if (left.kind != NodeKind.TypeOf || right.kind != NodeKind.String ||
+                    N(left.left) is not { kind: NodeKind.Name } name || name.symbol != symbol) continue;
+                int tag = get_token(right.token, c).text;
+                if (is_text(tag, "number", c)) return TypeKind.Number;
+                if (is_text(tag, "string", c)) return TypeKind.String;
+                if (is_text(tag, "boolean", c)) return TypeKind.Boolean;
+            }
+            return null;
+        }
+    }
+}
+
+internal sealed partial class MlirFrontend
+{
+    const string PrimitiveValueStorage = MlirCapturePlan.PrimitiveValueStorage;
+
+    void DeclarePrimitiveValues()
+    {
+        if (!captures.ClosedScalarParameters.ContainsValue(PrimitiveValueStorage)) return;
+        module.AppendLine("""
+          func.func private @__tsnet_primitive_undefined() -> !tsnet.primitive_value
+          func.func private @__tsnet_primitive_null() -> !tsnet.primitive_value
+          func.func private @__tsnet_primitive_number(!tsnet.number) -> !tsnet.primitive_value
+          func.func private @__tsnet_primitive_string(!tsnet.optional_string) -> !tsnet.primitive_value
+          func.func private @__tsnet_primitive_boolean(!tsnet.optional_boolean) -> !tsnet.primitive_value
+          func.func private @__tsnet_primitive_typeof(!tsnet.primitive_value) -> !tsnet.string
+          func.func private @__tsnet_primitive_as_number(!tsnet.primitive_value) -> f64
+          func.func private @__tsnet_primitive_as_string(!tsnet.primitive_value) -> !tsnet.string
+          func.func private @__tsnet_primitive_as_boolean(!tsnet.primitive_value) -> i1
+          func.func private @__tsnet_primitive_is_null(!tsnet.primitive_value) -> i1
+          func.func private @__tsnet_primitive_is_undefined(!tsnet.primitive_value) -> i1
+        """);
+    }
+
+    static void BindPrimitiveValues(Dictionary<string, MlirExternalBinding> bindings)
+    {
+        foreach (var (name, method) in new (string, string)[]
+        {
+            ("undefined", "Undefined"), ("null", "Null"), ("number", "Number"), ("string", "String"),
+            ("boolean", "Boolean"), ("typeof", "TypeOf"),
+            ("as_number", "AsNumber"), ("as_string", "AsString"), ("as_boolean", "AsBoolean"),
+            ("is_null", "IsNull"), ("is_undefined", "IsUndefined")
+        })
+            bindings.Add($"__tsnet_primitive_{name}", new("Tsnet.Runtime", "", "PrimitiveValue", method));
+    }
+
+    sealed partial class Body
+    {
+        bool IsPrimitiveParameter(int symbol) =>
+            owner.captures.ClosedScalarParameters.GetValueOrDefault(symbol) == PrimitiveValueStorage;
+
+        bool IsProjectedPrimitiveString(int id) =>
+            owner.captures.PrimitiveReads.TryGetValue(id, out var kind) && kind == TypeKind.String;
+
+        Value PrimitiveArgument(int id)
+        {
+            var node = N(id);
+            if (id == 0 || node.kind == NodeKind.Undefined)
+            {
+                if (node.left != 0) DiscardExpression(node.left);
+                return Call("__tsnet_primitive_undefined", PrimitiveValueStorage);
+            }
+            if (node.kind == NodeKind.Null)
+                return Call("__tsnet_primitive_null", PrimitiveValueStorage);
+            var value = Expression(id);
+            if (value.Type == PrimitiveValueStorage) return value;
+            string tag = value.Type switch
+            {
+                "f64" => "number",
+                "!tsnet.string" => "string",
+                "i1" => "boolean",
+                _ => null
+            };
+            if (tag == null || value.Addition != null)
+                throw RejectTyped(node, "A primitive callback argument needs a proven primitive value");
+            return Call($"__tsnet_primitive_{tag}", PrimitiveValueStorage, Pack(value));
+        }
+
+        Value ReadPrimitive(Value value, TypeKind type) => type switch
+        {
+            TypeKind.Number => Call("__tsnet_primitive_as_number", "f64", value),
+            TypeKind.String => Call("__tsnet_primitive_as_string", "!tsnet.string", value),
+            _ => Call("__tsnet_primitive_as_boolean", "i1", value)
+        };
+
+        Value CompareMissingPrimitive(Node node)
+        {
+            bool literalOnLeft = MlirCapturePlan.IsMissingOwnedArrayValue(node.left, C);
+            var literal = N(literalOnLeft ? node.left : node.right);
+            var primitive = Expression(literalOnLeft ? node.right : node.left);
+            var equal = Call(literal.kind == NodeKind.Null ? "__tsnet_primitive_is_null" : "__tsnet_primitive_is_undefined",
+                "i1", primitive);
+            return owner.Op(node) == "!==" ? Not(equal) : equal;
+        }
+    }
+}

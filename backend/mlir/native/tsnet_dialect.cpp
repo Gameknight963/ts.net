@@ -40,7 +40,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
         ClrDelegateType, ClrNumberDelegateType, ClrNumberDelegateListType>();
     addTypes<ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType, ClrNumberExecutorType>();
     addTypes<ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrNumberArrayDelegateType, ClrStringArrayListType>();
-    addTypes<Uint8ArrayType, Uint32ArrayType, NumericArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringOrRegExpType, StringArrayType>();
+    addTypes<Uint8ArrayType, Uint32ArrayType, NumericArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringOrRegExpType, PrimitiveValueType, StringArrayType>();
     addTypes<Uint16ArrayType, Int32ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType>();
     addOperations<StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
     addOperations<TryCatchOp, LeaveProtectedOp>();
@@ -292,6 +292,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     if (tag == "regexp_array") return RegExpArrayType::get(getContext());
     if (tag == "regexp_match") return RegExpMatchType::get(getContext());
     if (tag == "string_or_regexp") return StringOrRegExpType::get(getContext());
+    if (tag == "primitive_value") return PrimitiveValueType::get(getContext());
     if (tag == "number") return NumberType::get(getContext());
     if (tag == "optional_boolean") return OptionalBooleanType::get(getContext());
     if (tag == "optional_string") return OptionalStringType::get(getContext());
@@ -379,6 +380,7 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
     if (mlir::isa<RegExpArrayType>(type)) { printer << "regexp_array"; return; }
     if (mlir::isa<RegExpMatchType>(type)) { printer << "regexp_match"; return; }
     if (mlir::isa<StringOrRegExpType>(type)) { printer << "string_or_regexp"; return; }
+    if (mlir::isa<PrimitiveValueType>(type)) { printer << "primitive_value"; return; }
     if (mlir::isa<NumberType>(type)) { printer << "number"; return; }
     if (mlir::isa<OptionalBooleanType>(type)) { printer << "optional_boolean"; return; }
     if (mlir::isa<OptionalStringType>(type)) { printer << "optional_string"; return; }

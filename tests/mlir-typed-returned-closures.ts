@@ -630,3 +630,28 @@ function observeSnapshots(key: string): void {
 }
 
 observeSnapshots("root");
+
+function observePrimitives(): void {
+    function wrap(callback?: (value: unknown) => void): (value: any) => void {
+        return callback ? (value: any): void => { callback(value); } : () => {};
+    }
+    const observe = wrap((value: unknown): void => {
+        if (value === null) console.log("null", value !== undefined);
+        else if (undefined === value) console.log("undefined");
+        else if (typeof value === "number") console.log("number", value, 1 / value);
+        else if (typeof value === "string") console.log("string", value.length);
+        else if (typeof value === "boolean") console.log("boolean", value);
+        else console.log(typeof value);
+    });
+    observe(-0);
+    observe(Infinity);
+    observe(NaN);
+    observe("");
+    observe("json");
+    observe(false);
+    observe(true);
+    observe(null);
+    observe(undefined);
+}
+
+observePrimitives();
