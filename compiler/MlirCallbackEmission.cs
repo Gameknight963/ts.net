@@ -3,7 +3,8 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirFrontend
 {
     string CallbackType(Node function) =>
-        $"!tsnet.clr_delegate<({string.Join(", ", Parameters(function).Select(ParameterType))}) -> {AbiType(function)}>";
+        $"!tsnet.clr_delegate<({string.Join(", ", Parameters(function).Select(ParameterType))}) -> " +
+        $"{(captures.VoidCallbackTargets.Contains(function.symbol) ? "()" : AbiType(function))}>";
 
     string StaticBindingType(int symbol)
     {
@@ -44,13 +45,22 @@ internal sealed partial class MlirFrontend
                     throw RejectTyped(call, "A regex callback argument needs general value storage");
                 inputs[i] = DirectArgument(inputs[i], parameters[i], call);
             }
-            if (direct) return Unpack(Call(owner.FunctionName(target), result, inputs));
+            bool returnsVoid = owner.captures.VoidCallbackTargets.Contains(target.symbol);
+            if (direct)
+            {
+                string function = owner.FunctionName(target);
+                if (!returnsVoid) return Unpack(Call(function, result, inputs));
+                Effect(function, inputs);
+                return new("", "void");
+            }
             var operands = new Value[inputs.Length + 1];
             operands[0] = callback;
             inputs.CopyTo(operands, 1);
-            return Unpack(Instruction(
-                $"\"tsnet.clr_delegate_call\"({string.Join(", ", operands.Select(value => value.Name))}) : " +
-                $"({string.Join(", ", operands.Select(value => value.Type))}) -> {result}", result));
+            string invoke = $"\"tsnet.clr_delegate_call\"({string.Join(", ", operands.Select(value => value.Name))}) : " +
+                $"({string.Join(", ", operands.Select(value => value.Type))}) -> ";
+            if (!returnsVoid) return Unpack(Instruction(invoke + result, result));
+            Operation(invoke + "()");
+            return new("", "void");
         }
     }
 }

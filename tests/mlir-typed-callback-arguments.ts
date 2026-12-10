@@ -137,3 +137,44 @@ rememberedSize = 5;
 console.log(conditionalSize(2, true), conditionalSize(5, true), conditionalSize(5, false));
 console.log(matchSize(2, rememberedOptions), matchSize(5, rememberedOptions));
 console.log(includeNamedEntry(3, effect(23, 0) > 0 ? { include: namedFilter } : undefined));
+
+type Notice = (code: number) => void;
+
+function notify(callback: Notice, code: number): number {
+    callback(effect(31, code));
+    return code;
+}
+
+const firstNotice: Notice = (code: number): void => {
+    if (code === 0) return;
+    console.log("first notice", code);
+};
+
+function notifyLater(): number {
+    return notify(laterNotice, 8);
+}
+
+try { notifyLater(); } catch { console.log("notice not initialized"); }
+const laterNotice: Notice = (code: number): void => { console.log("later notice", code); };
+console.log(notifyLater(), notify(firstNotice, 0), notify(firstNotice, 5));
+try {
+    notify((code: number): void => {
+        console.log("throwing notice", code);
+        throw new Error("stop");
+    }, 2);
+} catch { console.log("notice threw"); }
+
+function signal(callback: () => void): number {
+    callback();
+    return 0;
+}
+
+signal((): void => { console.log("zero argument notice"); });
+signal((): void => { console.log("another zero argument notice"); });
+
+function signalOnce(callback: () => void): number {
+    callback();
+    return 1;
+}
+
+console.log(signalOnce((): void => { console.log("direct notice"); }));

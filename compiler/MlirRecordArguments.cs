@@ -340,7 +340,7 @@ internal sealed partial class MlirPlainClasses
                 continue;
             var actuals = group.Calls.Select(call => Nodes(N(call).children).ToArray()).ToArray();
             var records = new List<RecordBinding>();
-            if (CouldBeRecord(group.Targets[0]))
+            if (!group.ReturnsVoid && CouldBeRecord(group.Targets[0]))
             {
                 var returns = group.Targets.Select(function => SoleReturn(function, c)).ToArray();
                 if (returns.Contains(0)) continue;

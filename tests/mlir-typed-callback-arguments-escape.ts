@@ -50,3 +50,10 @@ const mutableOptions: FilterOptions = { callback: passes };
 const optionsAliases = [mutableOptions];
 optionsAliases[0].callback = (item: Item): boolean => item.value < 0;
 console.log(applyOptions(mutableOptions));
+
+function observe(callback: () => void): void {
+    return callback();
+}
+
+const returnsNumber: () => void = () => 42;
+console.log(observe(returnsNumber));

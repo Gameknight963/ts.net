@@ -5,6 +5,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal readonly HashSet<int> TypedCallbackTargets = [];
+    internal readonly HashSet<int> VoidCallbackTargets = [];
     internal readonly Dictionary<int, Node> TypedCallbackBindings = [];
     internal readonly Dictionary<int, Node> TypedCallbackCalls = [];
     internal readonly HashSet<int> DirectCallbackCalls = [];
@@ -20,7 +21,7 @@ internal sealed partial class MlirPlainClasses
     internal sealed record CallbackProjection(int Alias, int Read, Dictionary<int, int> Values, Dictionary<int, bool> Options);
 
     internal sealed record CallbackGroup(int Parameter, int[] Calls, Dictionary<int, MlirLexicalBinding> Bindings,
-        Node[] Targets, CallbackProjection Projection = null)
+        Node[] Targets, CallbackProjection Projection = null, bool ReturnsVoid = false)
     {
         internal void Select(MlirCapturePlan captures)
         {
@@ -59,6 +60,7 @@ internal sealed partial class MlirPlainClasses
             foreach (var target in Targets)
             {
                 captures.TypedCallbackTargets.Add(target.symbol);
+                if (ReturnsVoid) captures.VoidCallbackTargets.Add(target.symbol);
                 // All references to this root were proved to be option values.
                 if (Projection != null && captures.RootFunctions.ContainsKey(target.symbol))
                     captures.Captured.Remove(target.symbol);
@@ -146,6 +148,7 @@ internal sealed partial class MlirPlainClasses
         bool ExactCall(int id, int target) => id != 0 && incoming[id] <= 1 && incoming[target] == 1 &&
             N(id) is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } call && call.left == target;
         var declarations = captures.Declarations.ToLookup(p => p.Value.Storage.symbol);
+        HashSet<int> valueReturningFunctions = null;
 
         foreach (var (helper, _, sites) in directCalls)
         {
@@ -172,11 +175,13 @@ internal sealed partial class MlirPlainClasses
                 var targets = new Dictionary<int, Node>();
                 TypeKind[] signature = null;
                 TypeKind resultKind = TypeKind.Void;
+                bool discardedResults = projection == null && !regexResults && calls.All(call =>
+                    N(captures.Parents.at(call)) is { kind: NodeKind.Expression } statement && statement.left == call);
                 if (!argumentIds.All(IncludeTarget)) continue;
                 if (bindings.Keys.Any(binding => !names[binding].All(argumentIds.Contains))) continue;
                 if (calls.Any(call => Nodes(N(call).children).Count() != signature.Length ||
                     Nodes(N(call).children).Any(arg => N(arg).kind == NodeKind.Spread))) continue;
-                groups.Add(new(parameter, calls, bindings, targets.Values.ToArray(), projection));
+                groups.Add(new(parameter, calls, bindings, targets.Values.ToArray(), projection, resultKind == TypeKind.Void));
 
                 bool IncludeTarget(int argument)
                 {
@@ -228,9 +233,13 @@ internal sealed partial class MlirPlainClasses
                         return false;
                     var types = parameters.Select(p => get_type(p.type, c).kind).ToArray();
                     var output = get_type(target.type, c).kind;
-                    if (output == TypeKind.Any) output = TypeKind.Shape; // The record-flow proof validates the erased result.
+                    if (output is TypeKind.Any or TypeKind.Void)
+                    {
+                        // Contextual void can hide an actual return value.
+                        output = discardedResults && !ReturnsValue(target) ? TypeKind.Void : TypeKind.Shape;
+                    }
                     if (types.Any(type => type is not (TypeKind.Shape or TypeKind.Number or TypeKind.Boolean or TypeKind.String)) ||
-                        output is not (TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Shape))
+                        output is not (TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Shape or TypeKind.Void))
                         return false;
                     if (regexResults && (output != TypeKind.Shape || types.Contains(TypeKind.Shape))) return false;
                     if (signature == null)
@@ -245,6 +254,19 @@ internal sealed partial class MlirPlainClasses
             }
         }
         return groups;
+
+        bool ReturnsValue(Node function)
+        {
+            valueReturningFunctions ??= Enumerable.Range(1, c.node_store.count())
+                .Where(id => N(id) is { kind: NodeKind.Return, left: not 0 })
+                .Select(id =>
+                {
+                    int owner = captures.Parents.at(id);
+                    while (owner != 0 && N(owner).kind != NodeKind.Function) owner = captures.Parents.at(owner);
+                    return owner;
+                }).ToHashSet();
+            return valueReturningFunctions.Contains(get_symbol(function.symbol, c).function);
+        }
 
         (CallbackProjection Projection, int[] Calls, HashSet<int> Arguments)? ProjectOption(
             Node parameter, int[] reads, HashSet<int> actuals)
