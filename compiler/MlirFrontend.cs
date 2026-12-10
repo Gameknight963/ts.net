@@ -3107,6 +3107,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         var value = Expression(n.left);
                         if (value.Addition != null) value = Convert(value, "!tsnet.value", n);
                         var condition = Truthy(value, n);
+                        if (owner.captures.PlainClasses.RecordScalarShortCircuits.Contains(id))
+                            return Merge(condition, () => Expression(n.right), () => MissingScalarRecordProperty(n.right), n);
                         return op == "&&" ? Merge(condition, () => Expression(n.right), () => value, n)
                             : Merge(condition, () => value, () => Expression(n.right), n);
                     }

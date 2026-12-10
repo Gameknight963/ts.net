@@ -8,6 +8,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field[]> RecordResults = [];
     internal readonly Dictionary<int, Field[]> MissingRecords = [];
     internal readonly HashSet<int> RecordComparisons = [];
+    internal readonly HashSet<int> RecordScalarShortCircuits = [];
     internal readonly HashSet<int> OptionalRecordParameters = [];
     internal readonly HashSet<int> RecordArrayTruthReads = [];
     internal readonly HashSet<int> ArrayBitwiseShortCircuits = [];
@@ -49,6 +50,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly List<int> Reads = [];
         internal readonly List<int> Assignments = [];
         internal readonly List<int> Patterns = [];
+        internal readonly List<int> ScalarShortCircuits = [];
         internal readonly HashSet<int> Missing = [];
         internal readonly HashSet<int> Comparisons = [];
         internal bool HasMissingInput;
@@ -474,6 +476,15 @@ internal sealed partial class MlirPlainClasses
             }
             if (access.kind == NodeKind.Expression && access.left == reference) return;
             if ((binding.Lexical is { IsParameter: false } || directRecordParameters.Contains(binding)) && IsTruthRead(reference)) return;
+            if (binding.Optional == null &&
+                access is { kind: NodeKind.Binary, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                access.left == reference && is_text(get_token(access.token, c).text, "&&", c) &&
+                RecordReadName(N(access.right), c) != 0 &&
+                N(N(access.right).left) is { kind: NodeKind.Name } receiver && receiver.symbol == N(reference).symbol)
+            {
+                binding.ScalarShortCircuits.Add(id);
+                return;
+            }
             if (access is { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } &&
                 access.left == reference)
             {
@@ -731,6 +742,10 @@ internal sealed partial class MlirPlainClasses
             if (layout.Length == 0 || selfFields.Count != 0 && layout.Any(field =>
                 field.Storage is not (SelfRecordField or "!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string"))) continue;
             var fields = layout.ToDictionary(field => field.Name);
+            if (component.SelectMany(binding => binding.ScalarShortCircuits).Any(id =>
+                !reads.Contains(N(id).right) || !fields.TryGetValue(RecordReadName(N(N(id).right), c), out var field) ||
+                field.Storage is not ("f64" or "!tsnet.number" or "i1" or "!tsnet.optional_boolean" or
+                    "!tsnet.string" or "!tsnet.optional_string"))) continue;
             if (component.Where(binding => binding.List != null).SelectMany(binding => binding.List.Sorts.Values)
                 .Any(sort => sort.Reads.Any(read => !fields.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number"))) continue;
             int requiredCount = layout.Length - optionalFields.Count;
@@ -879,6 +894,7 @@ internal sealed partial class MlirPlainClasses
             }
             foreach (int missing in binding.Missing) MissingRecords.TryAdd(missing, layout);
             RecordComparisons.UnionWith(binding.Comparisons);
+            RecordScalarShortCircuits.UnionWith(binding.ScalarShortCircuits);
         }
 
         foreach (var (group, records) in callbackRecords)

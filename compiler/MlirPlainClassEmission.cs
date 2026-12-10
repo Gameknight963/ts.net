@@ -70,6 +70,15 @@ internal sealed partial class MlirFrontend
             return ReadClrField(receiver, field);
         }
 
+        Value MissingScalarRecordProperty(int id) =>
+            owner.captures.PlainClasses.Reads[id].Storage switch
+            {
+                "f64" or "!tsnet.number" => OptionalNumberOperand(0, N(id)),
+                "i1" or "!tsnet.optional_boolean" => Boolean(false) with { Defined = Boolean(false).Name },
+                "!tsnet.string" or "!tsnet.optional_string" => StringOperand(0),
+                _ => throw Error(N(id), "Expected a scalar record field")
+            };
+
         Value ConstructPrototypeRecord(Node call, MlirPlainClasses.PrototypeCreation plan)
         {
             var prototype = Expression(call.children);

@@ -651,3 +651,17 @@ function scanWithOptions(value: number, options?: ScanOptions): number {
 }
 
 console.log(scanWithOptions(3), scanWithOptions(5, undefined), scanWithOptions(-1));
+
+function lineEnding(options: { eol?: string }): string {
+    return (options && options.eol) || "\n";
+}
+console.log(lineEnding({}).length, lineEnding({ eol: "" }).length, lineEnding({ eol: "\r\n" }).length);
+
+function maybeFlags(present: boolean): { enabled: boolean } | undefined {
+    return present ? { enabled: false } : undefined;
+}
+function flagMissing(present: boolean): boolean {
+    const flags = maybeFlags(present);
+    return (flags && flags.enabled) === undefined;
+}
+console.log(flagMissing(true), flagMissing(false));
