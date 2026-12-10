@@ -185,3 +185,16 @@ class ProtectedCall {
 }
 
 new ProtectedCall().run();
+
+class StatePresence {
+    private state: { finished?: boolean };
+
+    constructor() { this.state = {}; }
+    finish(): void { this.state.finished = false; }
+    hasFlag(): boolean { return "finished" in this.state; }
+}
+
+const statePresence = new StatePresence();
+console.log(statePresence.hasFlag());
+statePresence.finish();
+console.log(statePresence.hasFlag());

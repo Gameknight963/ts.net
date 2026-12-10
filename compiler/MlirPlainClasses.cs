@@ -6,7 +6,7 @@ internal sealed partial class MlirPlainClasses
 {
     internal sealed record Field(int Name, int Initializer, string Storage, Field[] Nested = null, int FactoryParameter = 0,
         int MethodSymbol = 0, Node CallbackSignature = default, int StoredClosure = 0, Field[] RowLayout = null,
-        bool SharedCell = false, int ArraySlot = 0);
+        bool SharedCell = false, int ArraySlot = 0, bool OptionalScalar = false);
     internal sealed record Assignment(int Field, int Argument);
     internal sealed record Construction(int ClassSymbol, Field[] Fields, Assignment[] Assignments, int Body = 0,
         int CallbackFirstOptions = 0);
@@ -452,7 +452,7 @@ internal sealed partial class MlirPlainClasses
                             };
                             if (storage == null)
                             {
-                                var (nested, write) = ConstructorRecordField(name);
+                                var (nested, write) = ConstructorRecordField(name, get_field(member, c).type);
                                 if (nested == null) return;
                                 fields[name] = field with { Nested = nested };
                                 constructorRecordFields.Add(name, write);
@@ -488,7 +488,7 @@ internal sealed partial class MlirPlainClasses
                     return true;
                 }
 
-                (Field[] Layout, int Write) ConstructorRecordField(int name)
+                (Field[] Layout, int Write) ConstructorRecordField(int name, int declaredType)
                 {
                     foreach (int statement in List(N(constructor.left).children))
                     {
@@ -500,7 +500,7 @@ internal sealed partial class MlirPlainClasses
                             property.name != name ||
                             N(property.left) is not { kind: NodeKind.ResolveThis, constant: false } receiver ||
                             !IsName(receiver.left, thisSymbol) || N(assignment.right).kind != NodeKind.Object) continue;
-                        return (LiteralFields(assignment.right, c, allowNested: true), expression.left);
+                        return (ConstructorPayloadLayout(assignment.right, declaredType), expression.left);
                     }
                     return default;
                 }
@@ -691,6 +691,41 @@ internal sealed partial class MlirPlainClasses
             var calls = new Dictionary<int, int>();
             var privateReferences = new HashSet<int>();
             var optionalCallbackInvocations = new Dictionary<int, (int Field, int Receiver)>();
+            Field[] PayloadLiteral(int syntax)
+            {
+                var literal = N(syntax);
+                return literal is { kind: NodeKind.Object, constant: false, left: 0, right: 0, third: 0, fourth: 0, children: 0 }
+                    ? [] : LiteralFields(syntax, c, allowNested: true);
+            }
+
+            Field[] ConstructorPayloadLayout(int syntax, int declaredType)
+            {
+                var literal = PayloadLiteral(syntax);
+                if (literal == null) return null;
+                var shape = get_type(declaredType, c);
+                var fields = literal.ToList();
+                if (shape.kind == TypeKind.Shape)
+                {
+                    for (int id = shape.fields; id != 0; id = get_field(id, c).next)
+                    {
+                        var member = get_field(id, c);
+                        if (!member.optional || InheritedObjectProperty(member.name, c)) continue;
+                        string storage = get_type(member.type, c).kind switch
+                        {
+                            TypeKind.Number => "!tsnet.number",
+                            TypeKind.Boolean => "!tsnet.optional_boolean",
+                            _ => null
+                        };
+                        if (storage == null) continue;
+                        int index = fields.FindIndex(field => field.Name == member.name);
+                        if (index < 0) fields.Add(new(member.name, 0, storage, OptionalScalar: true));
+                        else if (fields[index].Storage == storage)
+                            fields[index] = fields[index] with { OptionalScalar = true };
+                    }
+                }
+                return fields.Count == 0 ? null : fields.ToArray();
+            }
+
             bool RegisterPayloadLiteral(int syntax, Field[] layout)
             {
                 if (incoming[syntax] != 1 || RecordLiterals.ContainsKey(syntax) ||
@@ -718,8 +753,12 @@ internal sealed partial class MlirPlainClasses
                 var value = N(syntax);
                 if (value.kind == NodeKind.Object)
                 {
-                    var layout = LiteralFields(syntax, c, allowNested: true);
-                    return layout != null && SameFieldLayout(layout, expected) && RegisterPayloadLiteral(syntax, layout);
+                    var literal = PayloadLiteral(syntax);
+                    if (literal == null) return false;
+                    var omitted = expected.Where(field => field.OptionalScalar && literal.All(item => item.Name != field.Name))
+                        .Select(field => field with { Initializer = 0 }).ToArray();
+                    Field[] layout = omitted.Length == 0 ? literal : [..literal, ..omitted];
+                    return SameFieldLayout(layout, expected) && RegisterPayloadLiteral(syntax, layout);
                 }
                 if (value.kind == NodeKind.Conditional)
                     return AcceptPayloadInput(value.right, expected, budget - 1) &&

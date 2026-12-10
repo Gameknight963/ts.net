@@ -372,3 +372,36 @@ byteDecoder.push(new Uint8Array([8]), 0, false);
 console.log(byteDecoder.first(), byteDecoder.last());
 console.log(byteDecoder.push(new Uint8Array([9]), void byteDecoder.push(byteInput.subarray(0, 1), 0, true),
     void byteDecoder.push(new Uint8Array(0))), byteDecoder.first(), byteDecoder.last());
+
+interface DecoderState { bytes: number; position?: number; finished?: boolean; }
+let stateInitializationOrder: number = 0;
+function stateNumber(value: number): number {
+    stateInitializationOrder = stateInitializationOrder * 10 + value;
+    return value;
+}
+
+class OptionalStateDecoder {
+    private state: DecoderState;
+
+    constructor() {
+        this.state = { position: stateNumber(1), bytes: stateNumber(2) };
+    }
+
+    advance(): void {
+        const state = this.state;
+        state.position = 0;
+        state.finished = false;
+    }
+
+    clear(): void { this.state = { bytes: 4 }; }
+    position(): number { return this.state.position ?? -1; }
+    length(): number { return this.state.bytes; }
+    finalStatus(): number { return this.state.finished === undefined ? 0 : this.state.finished ? 1 : 2; }
+}
+
+const optionalStateDecoder = new OptionalStateDecoder();
+console.log(optionalStateDecoder.position(), optionalStateDecoder.length(), optionalStateDecoder.finalStatus(), stateInitializationOrder);
+optionalStateDecoder.advance();
+console.log(optionalStateDecoder.position(), optionalStateDecoder.finalStatus());
+optionalStateDecoder.clear();
+console.log(optionalStateDecoder.position(), optionalStateDecoder.length(), optionalStateDecoder.finalStatus());
