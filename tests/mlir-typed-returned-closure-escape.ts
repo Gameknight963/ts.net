@@ -417,3 +417,32 @@ function observeOtherGuard(): void {
 }
 
 observeOtherGuard();
+
+function runCursorVisitor(visitor: { enter?: (value: number) => void }): void {
+    function wrap(callback?: (value: number) => void): (value: number) => void {
+        return callback ? (value: number): void => { callback(value); } : (): void => {};
+    }
+    const enter = wrap(visitor.enter);
+    enter(2);
+}
+
+function visitorWithExtraCaller(): { advance: () => void } {
+    let cursor: EscapedCursor = { weight: 1 };
+    function advance(weight: number): void { cursor = { weight, parent: cursor }; }
+    runCursorVisitor({ enter: (value: number): void => { advance(value); } });
+    return { advance: (): void => { advance(cursor.weight + 3); console.log(cursor.weight); } };
+}
+
+visitorWithExtraCaller().advance();
+
+function visitorBeforeHelperInitialization(): void {
+    let cursor: EscapedCursor = { weight: 1 };
+    const visitor = { enter: (value: number): void => { advance(value); } };
+    try { runCursorVisitor(visitor); }
+    catch { console.log("visitor helper is uninitialized"); }
+    const advance = (weight: number): void => { cursor = { weight, parent: cursor }; };
+    runCursorVisitor(visitor);
+    console.log(cursor.weight);
+}
+
+visitorBeforeHelperInitialization();

@@ -691,7 +691,9 @@ internal sealed partial class MlirCapturePlan
                     new[] { plan.Closure.Factory.symbol, plan.Closure.Function.symbol, plan.Choice.Parameter }
                         .Concat(plan.Closure.Bindings.Select(id => N(id).symbol))
                         .Concat(plan.DeadOwners.Select(id => N(id).symbol))))
-                .Concat(record.Bindings.Keys).Append(record.Parameter).Concat(callbackState.Select(entry => entry.Symbol));
+                .Concat(record.Bindings.Keys).Append(record.Parameter)
+                .Concat(callbackState.SelectMany(entry => entry.Helpers.SelectMany(helper =>
+                    new[] { helper, ProvisionalVisitorHelpers[helper].Arrow.Sites.Function.symbol }).Append(entry.Symbol)));
             var expressions = pending.SelectMany(plan => plan.Closure.Calls.Concat(plan.Closure.DeferredArguments)
                     .Concat(plan.Inactive?.Calls ?? []).Concat(plan.Inactive?.Creations ?? []))
                 .Concat(groups.SelectMany(group => group.Calls
@@ -700,10 +702,12 @@ internal sealed partial class MlirCapturePlan
                         ?? Enumerable.Empty<int>())
                     .Concat(group.NamedArguments?.Keys ?? Enumerable.Empty<int>())))
                 .Concat(pendingAbsent.SelectMany(plan => plan.Closure.Calls.Concat(plan.ExplicitUndefined)))
-                .Concat(record.Reads.Keys);
+                .Concat(record.Reads.Keys)
+                .Concat(callbackState.SelectMany(entry => entry.Helpers.SelectMany(helper =>
+                    ProvisionalVisitorHelpers[helper].Arrow.Sites.Calls)));
             if (!fieldParameters.IsSubsetOf(proved) || !UniqueClaims(symbols) || !UniqueClaims(expressions))
                 return;
-            foreach (var (symbol, cell, targets) in callbackState)
+            foreach (var (symbol, cell, targets, helpers) in callbackState)
             {
                 LocalArrowCells.Add(symbol, cell);
                 Captured.Remove(symbol);
@@ -713,6 +717,13 @@ internal sealed partial class MlirCapturePlan
                     CallbackReceiverBindings.Add(target, symbol);
                     PlainClasses.ClosureMethods.Add(target, receiver);
                     PlainClasses.Methods.Add(target);
+                }
+                foreach (int helper in helpers)
+                {
+                    var arrow = ProvisionalVisitorHelpers[helper].Arrow;
+                    SelectDirectLocalFunction(helper, arrow);
+                    MarkVoidDirectArrow(arrow.Sites, c);
+                    Captured.Remove(helper);
                 }
             }
             record.Select(PlainClasses, callbacks, absent);
@@ -732,12 +743,12 @@ internal sealed partial class MlirCapturePlan
             }
         }
 
-        (int Symbol, MlirPlainClasses.Field Cell, int[] Targets)[] PlanInlineVisitorState(
+        (int Symbol, MlirPlainClasses.Field Cell, int[] Targets, int[] Helpers)[] PlanInlineVisitorState(
             MlirPlainClasses.CallbackGroup[] groups)
         {
             if (groups.Length == 0) return [];
             referencesByFunction ??= names.SelectMany(group => group).ToLookup(Owner);
-            var candidates = new List<(int Symbol, int Function, int Target)>();
+            var candidates = new List<(int Symbol, int Function, int Target, int[] Helpers)>();
             foreach (var group in groups)
             {
                 if (group.Projection is not { RequiresDelegate: true } projection) continue;
@@ -750,9 +761,13 @@ internal sealed partial class MlirCapturePlan
                     if (!projection.Values.ContainsKey(creation)) continue;
                     int function = N(creation).left;
                     int enclosing = Owner(creation);
-                    var stateSymbols = referencesByFunction[function].Select(read => N(read).symbol).Distinct()
+                    var outerSymbols = referencesByFunction[function].Select(read => N(read).symbol).Distinct()
                         .Where(symbol => declarations[symbol].Any(declaration =>
                             declaration.Value.Scope != 0 && Owner(declaration.Key) != function)).ToArray();
+                    var helpers = outerSymbols.Where(ProvisionalVisitorHelpers.ContainsKey).ToArray();
+                    if (helpers.Any(helper => !ProvisionalVisitorHelpers[helper].Callers.Contains(function))) continue;
+                    var stateSymbols = outerSymbols.Except(helpers).Concat(helpers.SelectMany(helper =>
+                        ProvisionalVisitorHelpers[helper].Arrow.Captures.Select(capture => capture.symbol))).Distinct().ToArray();
                     if (stateSymbols.Length != 1 || declarations[stateSymbols[0]].Count() != 1) continue;
                     int symbol = stateSymbols[0];
                     var (declaration, binding) = declarations[symbol].Single();
@@ -767,16 +782,23 @@ internal sealed partial class MlirCapturePlan
                         !BindingPrecedes(declaration, creation, incoming, c)) continue;
                     int block = Parents.at(declaration), body = N(enclosing).left;
                     if (block != body && (Parents.at(block) != body || !IsDeclaratorGroup(block, incoming, c))) continue;
-                    candidates.Add((symbol, function, target.symbol));
+                    candidates.Add((symbol, function, target.symbol, helpers));
                 }
             }
-            var result = new List<(int, MlirPlainClasses.Field, int[])>();
+            var result = new List<(int, MlirPlainClasses.Field, int[], int[])>();
             foreach (var group in candidates.GroupBy(candidate => candidate.Symbol))
             {
                 int symbol = group.Key;
                 var (declaration, binding) = declarations[symbol].Single();
                 int enclosing = Owner(declaration);
                 var readers = group.Select(candidate => candidate.Function).ToHashSet();
+                var helpers = group.SelectMany(candidate => candidate.Helpers).Distinct().ToArray();
+                if (helpers.Any(helper =>
+                    !ProvisionalVisitorHelpers[helper].Callers.IsSubsetOf(readers) ||
+                    LocalArrowFunctions.ContainsKey(ProvisionalVisitorHelpers[helper].Arrow.Sites.Function.symbol) ||
+                    ProvisionalVisitorHelpers[helper].Arrow.Sites.Calls.Any(LocalArrowCalls.ContainsKey))) continue;
+                readers.UnionWith(helpers.Select(helper =>
+                    get_symbol(ProvisionalVisitorHelpers[helper].Arrow.Sites.Function.symbol, c).function));
                 if (!names[symbol].All(read => incoming[read] == 1 &&
                     (readers.Contains(Owner(read)) ||
                         Owner(read) == enclosing && BindingPrecedes(declaration, read, incoming, c)))) continue;
@@ -784,7 +806,7 @@ internal sealed partial class MlirCapturePlan
                     ? PlainClasses.LocalInstances[symbol] : null;
                 var cell = new MlirPlainClasses.Field(binding.Storage.name, 0,
                     layout == null ? ScalarClosureStorage(binding.Storage, c) : "!tsnet.clr_record", Nested: layout);
-                result.Add((symbol, cell, group.Select(candidate => candidate.Target).Distinct().ToArray()));
+                result.Add((symbol, cell, group.Select(candidate => candidate.Target).Distinct().ToArray(), helpers));
             }
             return result.ToArray();
         }

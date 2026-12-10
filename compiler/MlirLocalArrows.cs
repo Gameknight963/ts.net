@@ -6,6 +6,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal sealed record LocalArrow(MlirPlainClasses.RootCallSites Sites, Node[] Captures);
+    internal sealed record VisitorHelper(LocalArrow Arrow, HashSet<int> Callers);
     sealed record LocalFunctionCandidate(int Declaration, int Owner, int Body, MlirPlainClasses.RootCallSites Sites);
     readonly record struct ScalarArrayCapture(int Literal, TypeKind Element, bool Mixed = false)
     {
@@ -19,6 +20,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> LocalArrowArrayReferences = [];
     internal readonly HashSet<int> VoidDirectArrows = [];
     internal readonly HashSet<int> LocalRecordCaptures = [];
+    internal readonly Dictionary<int, VisitorHelper> ProvisionalVisitorHelpers = [];
     readonly HashSet<int> LocalCallbackCaptures = [];
 
     readonly Dictionary<int, LocalArrow> localArrowCandidates = [];
@@ -95,6 +97,7 @@ internal sealed partial class MlirCapturePlan
         var bindingsByBody = functions.ToDictionary(entry => entry.Value.Body, entry => entry.Key);
         var neighbors = functions.Keys.ToDictionary(binding => binding, _ => new HashSet<int>());
         var entries = functions.Keys.ToDictionary(binding => binding, _ => new List<int>());
+        var visitorCallers = new Dictionary<int, HashSet<int>>();
         var unsupported = new HashSet<int>();
         foreach (var (binding, candidate) in functions)
         {
@@ -107,7 +110,19 @@ internal sealed partial class MlirCapturePlan
                     neighbors[binding].Add(sibling);
                     neighbors[sibling].Add(binding);
                 }
-                else unsupported.Add(binding);
+                else
+                {
+                    int creation = InlineVisitorCreation(caller, candidate.Owner, c, incoming);
+                    if (creation == 0)
+                    {
+                        unsupported.Add(binding);
+                        continue;
+                    }
+                    entries[binding].Add(creation);
+                    if (!visitorCallers.TryGetValue(binding, out var callers))
+                        visitorCallers.Add(binding, callers = []);
+                    callers.Add(caller);
+                }
             }
         }
 
@@ -120,9 +135,11 @@ internal sealed partial class MlirCapturePlan
                 foreach (int neighbor in neighbors[group[i]])
                     if (visited.Add(neighbor)) group.Add(neighbor);
             bool hasSiblingCalls = neighbors[binding].Count != 0;
+            bool visitorHelper = visitorCallers.ContainsKey(binding);
             int[] entryCalls = group.SelectMany(symbol => entries[symbol]).ToArray();
             if (entryCalls.Length == 0 || group.Any(unsupported.Contains) ||
-                !hasSiblingCalls && Captured.Contains(binding) ||
+                hasSiblingCalls && group.Any(visitorCallers.ContainsKey) ||
+                !hasSiblingCalls && !visitorHelper && Captured.Contains(binding) ||
                 group.Any(symbol => entryCalls.Any(call => !Precedes(functions[symbol].Declaration, call)))) continue;
             if (hasSiblingCalls && group.Any(symbol =>
             {
@@ -138,6 +155,14 @@ internal sealed partial class MlirCapturePlan
             if (!group.All(symbol => CollectCaptures(functions[symbol], entryCalls, members, hasSiblingCalls,
                 captures, cells, references))) continue;
             var shared = captures.Values.ToArray();
+            if (visitorHelper)
+            {
+                if (Captured.Contains(binding) && shared.Length == 1 &&
+                    Bindings.TryGetValue(shared[0].symbol, out var source) &&
+                    !source.IsParameter && !source.Source.constant)
+                    ProvisionalVisitorHelpers.Add(binding, new(new(functions[binding].Sites, shared), visitorCallers[binding]));
+                continue;
+            }
             foreach (int symbol in group) localArrowCandidates.Add(symbol, new(functions[symbol].Sites, shared));
             foreach (var (symbol, field) in cells) localArrowCellCandidates.TryAdd(symbol, field);
             localArrowReferenceCandidates.UnionWith(references);
@@ -239,6 +264,25 @@ internal sealed partial class MlirCapturePlan
             }
             return false;
         }
+    }
+
+    internal int InlineVisitorCreation(int function, int owner, Compiler c, int[] incoming)
+    {
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        if (function == 0 || owner == 0 || incoming[function] != 1) return 0;
+        int creation = Parents.at(function);
+        if (creation == 0 || incoming[creation] != 1 || N(creation) is not
+            { kind: NodeKind.FunctionValue, right: 0, third: 0, fourth: 0, children: 0, constant: false } value ||
+            value.left != function) return 0;
+        int property = Parents.at(creation);
+        if (property == 0 || incoming[property] != 1 || N(property) is not
+            { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0, constant: false } field ||
+            field.left != creation) return 0;
+        int literal = Parents.at(property);
+        if (literal == 0 || incoming[literal] != 1 || N(literal).kind != NodeKind.Object) return 0;
+        int enclosing = literal;
+        while (enclosing != 0 && N(enclosing).kind != NodeKind.Function) enclosing = Parents.at(enclosing);
+        return enclosing == owner ? creation : 0;
     }
 
     void TrySetLocalArrowReaders(int symbol, IEnumerable<int> readerBodies, IReadOnlyDictionary<int, LocalArrow> byBody, Compiler c)
@@ -377,11 +421,13 @@ internal sealed partial class MlirCapturePlan
         }
         foreach (var sites in ModuleArrows.Values.Concat(ImmediateArrows.Values)
             .Concat(LocalArrowFunctions.Values.Select(arrow => arrow.Sites)))
-        {
-            if (sites.Calls.All(DiscardsResult) && HasOnlyBareReturns(sites.Function.left, c))
-                VoidDirectArrows.Add(sites.Function.symbol);
-        }
+            MarkVoidDirectArrow(sites, c);
+    }
 
+    void MarkVoidDirectArrow(MlirPlainClasses.RootCallSites sites, Compiler c)
+    {
+        if (sites.Calls.All(DiscardsResult) && HasOnlyBareReturns(sites.Function.left, c))
+            VoidDirectArrows.Add(sites.Function.symbol);
         bool DiscardsResult(int child)
         {
             for (int parent = Parents.at(child); parent != 0; child = parent, parent = Parents.at(child))
@@ -554,6 +600,9 @@ internal sealed partial class MlirFrontend
             string type = LocalArrowCaptureType(binding);
             if (HasLocalArrowCellParameter(binding.symbol))
                 return new($"%capture{binding.symbol}", type);
+            if (function is {} fn && ClosureMethod is {} closure &&
+                owner.captures.CallbackReceiverBindings.GetValueOrDefault(fn.symbol) == binding.symbol)
+                return ClosureReceiver(closure);
             Ready(binding);
             return Instruction($"memref.load %s{binding.symbol}[%zero_index] : memref<1x{type}>", type);
         }

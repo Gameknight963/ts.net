@@ -834,3 +834,23 @@ function buildVisitedTree(weight: number): number {
 }
 
 console.log(buildVisitedTree(1), buildVisitedTree(10));
+
+function buildVisitedTreeWithHelper(weight: number): number {
+    let cursor: VisitEntry = { weight, children: [] };
+    const root = cursor;
+    function append(value: number): VisitEntry {
+        const child: VisitEntry = { weight: value, parent: cursor, children: [] };
+        cursor.children!.push(child);
+        return child;
+    }
+    const seed = append(weight + 10);
+    invokeTreeVisitor({
+        enter: (value: number): void => { cursor = append(value); },
+        leave: (): void => { cursor = cursor.parent!; }
+    });
+    const branch = root.children![1];
+    console.log(root.children![0] === seed, cursor === root, branch.children![0].weight);
+    return seed.weight + branch.weight;
+}
+
+console.log(buildVisitedTreeWithHelper(1), buildVisitedTreeWithHelper(10));

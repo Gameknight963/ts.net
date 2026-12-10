@@ -195,6 +195,8 @@ internal sealed partial class MlirPlainClasses
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = RecordIncomingEdges(c);
         var visitorReaders = new Dictionary<int, HashSet<int>>();
+        var visitorHelpersByBody = captures.ProvisionalVisitorHelpers.Values
+            .ToDictionary(helper => get_symbol(helper.Arrow.Sites.Function.symbol, c).function);
         foreach (var (symbol, binding) in bindings)
         {
             if (mutableLocals.TryGetValue(symbol, out int declaration))
@@ -221,18 +223,15 @@ internal sealed partial class MlirPlainClasses
             var readers = new HashSet<int>();
             foreach (int function in names[symbol].Select(ReturnOwner).Where(reader => reader != owner).Distinct())
             {
-                if (function == 0) return null;
-                int creation = captures.Parents.at(function);
-                if (creation == 0 || incoming[creation] != 1 || N(creation) is not
-                    { kind: NodeKind.FunctionValue, right: 0, third: 0, fourth: 0, children: 0, constant: false } value ||
-                    value.left != function || ReturnOwner(creation) != owner ||
-                    !captures.BindingPrecedes(declaration, creation, incoming, c)) return null;
-                int property = captures.Parents.at(creation);
-                if (property == 0 || incoming[property] != 1 || N(property) is not
-                    { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0, constant: false } field ||
-                    field.left != creation) return null;
-                int literal = captures.Parents.at(property);
-                if (literal == 0 || incoming[literal] != 1 || N(literal).kind != NodeKind.Object) return null;
+                if (visitorHelpersByBody.TryGetValue(function, out var helper) &&
+                    helper.Arrow.Captures.Any(capture => capture.symbol == symbol))
+                {
+                    readers.Add(function);
+                    readers.UnionWith(helper.Callers);
+                    continue;
+                }
+                int creation = captures.InlineVisitorCreation(function, owner, c, incoming);
+                if (creation == 0 || !captures.BindingPrecedes(declaration, creation, incoming, c)) return null;
                 readers.Add(function);
             }
             return readers.Count == 0 ? null : readers;
@@ -486,7 +485,8 @@ internal sealed partial class MlirPlainClasses
         }
 
         var argumentInputs = new List<(RecordBinding Binding, int Syntax)>();
-        var directCalls = FindRootCallSites(c, captures, names, functionValues, incoming).ToArray();
+        var directCalls = FindRootCallSites(c, captures, names, functionValues, incoming)
+            .Concat(captures.ProvisionalVisitorHelpers.Values.Select(helper => helper.Arrow.Sites)).ToArray();
         var recordCalls = directCalls.AsEnumerable();
         if (bindings.Values.Any(binding => binding.HasDefault))
             recordCalls = recordCalls.Concat(FindRootCallSites(c, captures, names, functionValues, incoming,
