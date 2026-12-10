@@ -14,7 +14,7 @@ internal sealed partial class MlirCapturePlan
         bool ErasedRequired(Node parameter) => !parameter.constant && get_type(parameter.type, c).kind == TypeKind.Any &&
             OrdinaryForwardingParameter(parameter);
         bool Candidate(Node parameter) => parameter.type != 0 && (beforeLocalArrows
-            ? ErasedRequired(parameter) && CapturedOnlyByLocalArrows(parameter.symbol)
+            ? ErasedRequired(parameter) && (!Captured.Contains(parameter.symbol) || CapturedOnlyByLocalArrows(parameter.symbol))
             : !Captured.Contains(parameter.symbol) && !OmittedParameters.Contains(parameter.symbol) &&
                 (ErasedRequired(parameter) || MlirPlainClasses.OptionalRecordCandidate(parameter, c)));
         if ((beforeLocalArrows || OmittedParameters.Count == 0) &&
@@ -26,6 +26,8 @@ internal sealed partial class MlirCapturePlan
         var functions = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
+        var omittedInputs = new Dictionary<int, int[]>();
+        var parameterOwners = new Dictionary<int, int>();
         foreach (var (function, _, arguments) in MlirPlainClasses.FindRootCallSites(c, this, names, functions, incoming))
         {
             if (arguments.Length == 0) continue;
@@ -42,10 +44,13 @@ internal sealed partial class MlirCapturePlan
                     if (!PlainClasses.LocalInstances.ContainsKey(symbol) &&
                         !StringOrRegExpParameters.Contains(symbol) && !RegExpBindings.Contains(symbol) &&
                         !TypedArrayBindings.ContainsKey(symbol) && !TypedCallbackBindings.ContainsKey(symbol) &&
-                        arguments.All(site => IsExplicitUndefined(site[position], c) && incoming[site[position]] == 1))
+                        !ProjectedCallbackArguments.Contains(symbol) && !ProjectedCallbackBindings.Contains(symbol) &&
+                        !ErrorBindings.Contains(symbol) &&
+                        arguments.All(site => site[position] != 0 && incoming[site[position]] == 1 &&
+                            (N(site[position]).kind == NodeKind.Name || IsExplicitUndefined(site[position], c))))
                     {
-                        OmittedParameters.Add(symbol);
-                        ClosedScalarParameters.Add(symbol, "i1");
+                        omittedInputs.Add(symbol, arguments.Select(site => site[position]).ToArray());
+                        parameterOwners.Add(symbol, get_symbol(function.symbol, c).function);
                     }
                     continue;
                 }
@@ -79,6 +84,21 @@ internal sealed partial class MlirCapturePlan
             }
         }
 
+        // Only explicit undefined can start a chain. A forwarded parameter
+        // becomes known once every incoming argument has been proved.
+        bool found;
+        do
+        {
+            found = false;
+            foreach (var (parameter, inputs) in omittedInputs)
+            {
+                if (OmittedParameters.Contains(parameter) || !inputs.All(AbsentInput)) continue;
+                OmittedParameters.Add(parameter);
+                ClosedScalarParameters.Add(parameter, "i1");
+                found = true;
+            }
+        } while (found);
+
         if (!beforeLocalArrows && OmittedParameters.Count != 0)
             foreach (var (id, declaration) in Declarations.OrderBy(entry => entry.Key))
             {
@@ -105,6 +125,16 @@ internal sealed partial class MlirCapturePlan
 
         bool StringArgument(int id) => id != 0 && incoming[id] == 1 && N(id).type != 0 &&
             get_type(N(id).type, c).kind == TypeKind.String;
+
+        bool AbsentInput(int id)
+        {
+            if (IsExplicitUndefined(id, c)) return true;
+            int symbol = N(id).symbol;
+            if (!OmittedParameters.Contains(symbol) || !parameterOwners.TryGetValue(symbol, out int owner)) return false;
+            int enclosing = Parents.at(id);
+            while (enclosing != 0 && N(enclosing).kind != NodeKind.Function) enclosing = Parents.at(enclosing);
+            return enclosing == owner;
+        }
     }
 
     internal bool IsOmittedOptionBinding(int symbol) =>

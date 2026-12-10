@@ -29,4 +29,8 @@ function countWithRange(range: { offset: number } | undefined): number {
     return read();
 }
 
-console.log(countWithRange(undefined), countWithRange({ offset: 8 }));
+function passRange(range: { offset: number } | undefined): number {
+    return countWithRange(range);
+}
+
+console.log(passRange(undefined), countWithRange({ offset: 8 }));

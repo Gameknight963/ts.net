@@ -131,3 +131,13 @@ function countWithoutRange(range: { offset: number } | undefined, allowed: boole
 }
 
 console.log(countWithoutRange(undefined, false), countWithoutRange(undefined, true));
+
+function forwardMissingRange(allowed: boolean, range: { offset: number } | undefined): number {
+    return countWithoutRange(range, checkRange(3, allowed));
+}
+
+function forwardMissingAgain(range: { offset: number } | undefined): number {
+    return forwardMissingRange(checkRange(4, true), range);
+}
+
+console.log(forwardMissingAgain(undefined));
