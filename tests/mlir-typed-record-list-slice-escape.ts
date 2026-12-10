@@ -73,3 +73,8 @@ function mixedForwarding(forward: boolean): { value: number }[] {
     return [{ value: 5 }];
 }
 console.log(mixedForwarding(false)[0].value, mixedForwarding(true)[0].value);
+
+function readBorrowed(items: Item[]): number {
+    return items[0].value;
+}
+console.log(readBorrowed(returnedEntries()), readBorrowed([{ value: 6 }]));

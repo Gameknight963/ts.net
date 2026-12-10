@@ -309,7 +309,7 @@ internal sealed partial class MlirFrontend
             var compare = owner.captures.RecordSortCaptures.TryGetValue(comparator.symbol, out var array)
                 ? CreateTypedCallback(comparator, Read(array)) : CreateTypedCallback(comparator);
             Line($"\"tsnet.clr_list_sort\"({list.Name}, {compare.Name}) : ({list.Type}, {compare.Type}) -> ()");
-            return new("", "void");
+            return list;
         }
 
         Value CopyRecordList(Node call)

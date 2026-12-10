@@ -14,11 +14,11 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, int?> RecordListWrites = [];
     internal readonly Dictionary<int, Node> RecordSortComparators = [];
     internal sealed record RecordSort(Node Comparator, int[] Reads, int Capture);
-    sealed record RecordListReturn(HashSet<int> Functions, Dictionary<int, bool> Aliases);
+    sealed record RecordListFlow(HashSet<int> Results, Dictionary<int, bool> Bindings);
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
-        HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, Dictionary<int, int> Copies,
+        HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, HashSet<int> Copies,
         Dictionary<int, RecordSort> Sorts, List<int> DeferredItems, Dictionary<int, int?> Replacements,
-        RecordMap Map, NestedRows Rows = null, RecordListOwner Owner = null, RecordListReturn Result = null);
+        RecordMap Map, NestedRows Rows = null, RecordListOwner Owner = null, RecordListFlow Flow = null);
     readonly List<RecordList> literalLists = [];
 
     internal static int[] RecordIncomingEdges(Compiler c)
@@ -183,7 +183,13 @@ internal sealed partial class MlirPlainClasses
         var incoming = RecordIncomingEdges(c);
         DenseStringArrayProof density = null;
         Dictionary<int, RootCallSites> directCalls = null;
+        Dictionary<int, (RootCallSites Sites, int Index)> callsById = null;
         ILookup<int, int> returns = null;
+
+        Dictionary<int, RootCallSites> DirectCalls() =>
+            directCalls ??= FindRootCallSites(c, captures, names,
+                ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol), incoming)
+                .ToDictionary(site => site.Function.symbol);
 
         bool ReadOnly(int id) => ReadOnlyUse(id, c, captures.Parents);
 
@@ -218,11 +224,13 @@ internal sealed partial class MlirPlainClasses
             var lengths = new HashSet<int>();
             var pushes = new HashSet<int>();
             var indices = new List<int>();
-            var copies = new Dictionary<int, int>();
+            var copies = new HashSet<int>();
             var sorts = new Dictionary<int, RecordSort>();
             var deferredItems = new List<int>();
             var replacements = new Dictionary<int, int?>();
-            RecordListReturn result = null;
+            var flow = new RecordListFlow([], []);
+            var requiredArguments = new Dictionary<int, int[]>();
+            var checkedValues = new HashSet<int>();
 
             bool IncludeItems(int first)
             {
@@ -270,10 +278,16 @@ internal sealed partial class MlirPlainClasses
             var pending = new Queue<int>(names[list]);
             while (pending.TryDequeue(out int reference))
             {
+                if (!checkedValues.Add(reference)) continue;
                 int id = Parent(reference);
                 if (id == 0 || incoming[reference] != 1 || incoming[id] != 1) return;
                 var member = N(id);
-                if (member.left != reference || member.third != 0 || member.fourth != 0) return;
+                if (member.third != 0 || member.fourth != 0) return;
+                if (member.left != reference)
+                {
+                    if (member.kind != NodeKind.Call || !PassListArgument(id, reference)) return;
+                    continue;
+                }
                 if (member.kind == NodeKind.Return)
                 {
                     var returned = N(reference);
@@ -281,22 +295,21 @@ internal sealed partial class MlirPlainClasses
                     {
                         int owner = FunctionOwner(id);
                         if (owner == 0 || owner != FunctionOwner(declarations[list].Single().Key) ||
-                            result?.Functions.Contains(N(owner).symbol) != true && !FollowReturns(owner)) return;
+                            !flow.Results.Contains(N(owner).symbol) && !FollowReturns(owner)) return;
                     }
-                    else if (returned.kind != NodeKind.Call || result == null ||
-                        !FollowReturns(FunctionOwner(id), reference)) return;
+                    else if (returned.kind != NodeKind.Call || !FollowReturns(FunctionOwner(id), reference)) return;
                 }
-                else if (result != null && member.kind == NodeKind.Variable && captures.Declarations.TryGetValue(id, out var alias))
+                else if (member.kind == NodeKind.Variable && captures.Declarations.TryGetValue(id, out var alias))
                 {
                     bool moduleAlias = alias.Scope == 0;
                     int symbol = alias.Storage.symbol;
-                    if (!ConstantBinding(alias) || alias.Source.right != 0 || moduleAlias && !module.Contains(id) ||
-                        captures.Captured.Contains(symbol) || captures.StaticBindings.ContainsKey(symbol) ||
-                        captures.TypedArrayBindings.ContainsKey(symbol) || Lists.ContainsKey(symbol) ||
-                        !result.Aliases.TryAdd(symbol, moduleAlias)) return;
+                    if (alias.IsVar || alias.IsParameter || declarations[symbol].Count() != 1 ||
+                        alias.Source is not { left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                        moduleAlias && (!module.Contains(id) || !alias.Source.constant) ||
+                        !AddListBinding(symbol, moduleAlias)) return;
                     foreach (int read in names[symbol]) pending.Enqueue(read);
                 }
-                else if (result != null && member.kind == NodeKind.Expression) continue;
+                else if (member.kind == NodeKind.Expression) continue;
                 else if (member.kind == NodeKind.Index && member.right != 0 && N(member.right).type != 0 &&
                     get_type(N(member.right).type, c).kind == TypeKind.Number)
                 {
@@ -328,40 +341,73 @@ internal sealed partial class MlirPlainClasses
                 {
                     int call = Parent(id);
                     if (call == 0 || incoming[call] != 1 ||
-                        N(call) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0, children: 0 } operation ||
-                        operation.left != id ||
-                        !captures.Declarations.TryGetValue(Parent(call), out var copy) ||
-                        !LocalConstant(copy) || copy.Source.left != call || copy.Source.right != 0 || copy.Source.third != 0 ||
-                        Lists.ContainsKey(copy.Storage.symbol) || LocalInstances.ContainsKey(copy.Storage.symbol) ||
-                        copy.Storage.symbol == list ||
-                        !copies.TryAdd(copy.Storage.symbol, call)) return;
-                    foreach (int read in names[copy.Storage.symbol]) pending.Enqueue(read);
+                        N(call) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } operation ||
+                        operation.left != id || !FullSlice(operation.children) || !copies.Add(call)) return;
+                    pending.Enqueue(call);
                 }
                 else if (member.kind == NodeKind.Property && member.right == 0 && is_text(member.name, "sort", c))
                 {
                     int call = Parent(id);
                     if (call == 0 || incoming[call] != 1 || N(call).left != id ||
-                        N(Parent(call)) is not { kind: NodeKind.Expression } statement || statement.left != call ||
                         PlanRecordSort(N(call), c, captures, incoming) is not {} sort ||
                         sort.Capture != 0 && !captures.CanBindSortCapture(sort.Capture, call)) return;
                     sorts.Add(call, sort);
+                    pending.Enqueue(call);
                 }
                 else return;
             }
+            // A typed parameter can only accept the list layout if every caller
+            // supplies a value reached by this proof.
+            if (requiredArguments.Values.Any(arguments => arguments.Any(argument => !checkedValues.Contains(argument))))
+                return;
             foreach (var (assignment, index) in replacements)
                 if (index is int offset ? offset >= MinimumCount(assignment) : !BoundedPostIncrement(assignment)) return;
             bool hasTypedUse = indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
-                (result != null || CapturedList(binding) && pushes.Count != 0) && lengths.Count != 0;
+                (flow.Results.Count != 0 || flow.Bindings.Count != 0 || CapturedList(binding) && pushes.Count != 0) &&
+                lengths.Count != 0;
             if (!hasTypedUse || deferredItems.Count == 0 &&
                 (layout == null || sorts.Values.Any(sort => sort.Reads.Any(read =>
                     !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number")))) return;
             // Fixed numeric records already have a lowering that can eliminate
             // list storage and checked index conversions.
-            if (result == null && map == null && deferredItems.Count == 0 && binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 &&
+            if (flow.Results.Count == 0 && flow.Bindings.Count == 0 && map == null && deferredItems.Count == 0 &&
+                binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 &&
                 sorts.Count == 0 && replacements.Count == 0 &&
                 layout.All(field => field.Storage == "!tsnet.number")) return;
             literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies, sorts,
-                deferredItems, replacements, map, Result: result));
+                deferredItems, replacements, map, Flow: flow));
+
+            bool AddListBinding(int symbol, bool moduleBinding) =>
+                symbol != list && !captures.Captured.Contains(symbol) && !captures.StaticBindings.ContainsKey(symbol) &&
+                !captures.TypedArrayBindings.ContainsKey(symbol) && !Lists.ContainsKey(symbol) &&
+                !LocalInstances.ContainsKey(symbol) && flow.Bindings.TryAdd(symbol, moduleBinding);
+
+            bool PassListArgument(int call, int reference)
+            {
+                callsById ??= DirectCalls().Values.SelectMany(sites =>
+                    sites.Calls.Select((id, index) => (id, sites, index)))
+                    .ToDictionary(entry => entry.id, entry => (entry.sites, entry.index));
+                if (!callsById.TryGetValue(call, out var target)) return false;
+                int position = Array.IndexOf(target.Sites.Arguments[target.Index], reference);
+                if (position < 0) return false;
+                int parameterId = target.Sites.Function.children;
+                for (int index = 0; index < position; index++) parameterId = N(parameterId).next;
+                var parameter = N(parameterId);
+                int symbol = parameter.symbol;
+                if (requiredArguments.ContainsKey(symbol)) return true;
+                if (parameter.constant || !OrdinaryForwardingParameter(parameter) || parameter.type == 0 ||
+                    get_type(parameter.type, c).kind != TypeKind.Array || declarations[symbol].Count() != 1 ||
+                    !captures.Declarations.TryGetValue(parameterId, out var declaration) || !declaration.IsParameter ||
+                    !AddListBinding(symbol, false)) return false;
+                requiredArguments.Add(symbol, target.Sites.Arguments.Select(arguments => arguments[position]).ToArray());
+                foreach (int read in names[symbol]) pending.Enqueue(read);
+                return true;
+            }
+
+            bool FullSlice(int argument) => argument == 0 ||
+                incoming[argument] == 1 &&
+                N(argument) is { kind: NodeKind.Number, next: 0, left: 0, right: 0, third: 0, fourth: 0, children: 0 } value &&
+                number(get_token(value.token, c).text, c) == 0;
 
             bool FollowReturns(int function, int forwardedCall = 0)
             {
@@ -369,14 +415,11 @@ internal sealed partial class MlirPlainClasses
                 var target = N(function);
                 int symbol = target.symbol;
                 if (get_type(target.type, c).kind != TypeKind.Array ||
-                    result?.Functions.Contains(symbol) == true ||
+                    flow.Results.Contains(symbol) ||
                     ListResults.ContainsKey(symbol) || RecordResults.ContainsKey(symbol) ||
                     captures.OwnedArrayReturns.ContainsKey(symbol) || captures.ReturnedClosureFactories.ContainsKey(symbol) ||
                     captures.ByteRecordReturns.Contains(symbol) || captures.ErrorResults.Contains(symbol)) return false;
-                directCalls ??= FindRootCallSites(c, captures, names,
-                    ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol), incoming)
-                    .ToDictionary(site => site.Function.symbol);
-                if (!directCalls.TryGetValue(symbol, out var sites)) return false;
+                if (!DirectCalls().TryGetValue(symbol, out var sites)) return false;
                 returns ??= ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(FunctionOwner);
                 var exits = RecordReturnExpressions(target, c, captures, returns, incoming);
                 if (forwardedCall != 0)
@@ -385,8 +428,7 @@ internal sealed partial class MlirPlainClasses
                 }
                 else if (exits.Length == 0 || exits.Any(exit => incoming[exit] != 1 ||
                     N(exit) is not { kind: NodeKind.Name } value || value.symbol != list)) return false;
-                result ??= new([], []);
-                result.Functions.Add(symbol);
+                flow.Results.Add(symbol);
                 foreach (int call in sites.Calls) pending.Enqueue(call);
                 return true;
             }
@@ -522,50 +564,99 @@ internal sealed partial class MlirPlainClasses
             N(first.next) is not { next: 0, constant: false } second || !OrdinaryForwardingParameter(second) ||
             captures.Captured.Contains(first.symbol) || captures.Captured.Contains(second.symbol)) return null;
 
-        var body = N(comparator.left);
-        if (body.kind == NodeKind.Block && body.children != 0) body = N(body.children);
-        if (body is not { kind: NodeKind.Return, left: not 0, next: 0 }) return null;
-
         var reads = new List<int>();
-        var pending = new Stack<int>();
+        var locals = new Dictionary<int, int>();
         int capture = 0;
-        pending.Push(body.left);
-        while (pending.TryPop(out int id))
-        {
-            var node = N(id);
-            if (node.kind == NodeKind.Number) continue;
-            if (node is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
-                N(node.left) is { kind: NodeKind.Name } receiver &&
-                (receiver.symbol == first.symbol || receiver.symbol == second.symbol))
-            {
-                reads.Add(id);
-                continue;
-            }
-            if (node is { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
-                N(node.left) is { kind: NodeKind.Name, symbol: not 0 } array &&
-                captures.Captured.Contains(array.symbol) && (capture == 0 || capture == array.symbol))
-            {
-                capture = array.symbol;
-                pending.Push(node.right);
-                continue;
-            }
-            int token = get_token(node.token, c).text;
-            if (node.kind == NodeKind.Unary && (is_text(token, "+", c) || is_text(token, "-", c)))
-            {
-                pending.Push(node.left);
-                continue;
-            }
-            if (node.kind != NodeKind.Binary ||
-                !(is_text(token, "-", c) || is_text(token, "+", c) || is_text(token, "*", c) ||
-                  is_text(token, "/", c) || is_text(token, "%", c) || is_text(token, "||", c))) return null;
-            pending.Push(node.left);
-            pending.Push(node.right);
-        }
+        if (!AlwaysReturnsOrThrows(comparator.left, c) || !CheckBody(comparator.left, 64)) return null;
         return new RecordSort(comparator, reads.ToArray(), capture);
+
+        bool CheckBody(int id, int depth)
+        {
+            if (depth == 0 || incoming[id] != 1) return false;
+            var node = N(id);
+            if (node.kind == NodeKind.Block)
+            {
+                for (int child = node.children; child != 0; child = N(child).next)
+                    if (!CheckBody(child, depth - 1)) return false;
+                return true;
+            }
+            if (node is { kind: NodeKind.Return, left: not 0 })
+                return CheckExpression(node.left);
+            if (node is { kind: NodeKind.If, left: not 0, right: not 0, fourth: 0, children: 0 })
+                return CheckExpression(node.left, condition: true) && CheckBody(node.right, depth - 1) &&
+                    (node.third == 0 || CheckBody(node.third, depth - 1));
+            return node is { kind: NodeKind.Variable, constant: true, symbol: not 0, type: not 0,
+                    left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                get_type(node.type, c).kind == TypeKind.Number && !captures.Captured.Contains(node.symbol) &&
+                CheckExpression(node.left) && locals.TryAdd(node.symbol, id);
+        }
+
+        bool CheckExpression(int expression, bool condition = false)
+        {
+            var pending = new Stack<(int Id, bool Condition)>();
+            pending.Push((expression, condition));
+            while (pending.TryPop(out var current))
+            {
+                int id = current.Id;
+                if (incoming[id] != 1) return false;
+                var node = N(id);
+                if (current.Condition)
+                {
+                    if (node.kind == NodeKind.Boolean) continue;
+                    if (node is not { kind: NodeKind.Binary, left: not 0, right: not 0,
+                        third: 0, fourth: 0, children: 0 }) return false;
+                    int test = get_token(node.token, c).text;
+                    if (!is_text(test, "===", c) && !is_text(test, "!==", c) &&
+                        !is_text(test, "<", c) && !is_text(test, "<=", c) &&
+                        !is_text(test, ">", c) && !is_text(test, ">=", c)) return false;
+                    pending.Push((node.left, false));
+                    pending.Push((node.right, false));
+                    continue;
+                }
+                if (node.kind == NodeKind.Number) continue;
+                if (node.kind == NodeKind.Name && locals.TryGetValue(node.symbol, out int declaration) &&
+                    captures.BindingPrecedes(declaration, id, incoming, c)) continue;
+                if (node is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                    N(node.left) is { kind: NodeKind.Name } receiver &&
+                    (receiver.symbol == first.symbol || receiver.symbol == second.symbol))
+                {
+                    reads.Add(id);
+                    continue;
+                }
+                if (node is { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                    N(node.left) is { kind: NodeKind.Name, symbol: not 0 } array &&
+                    captures.Captured.Contains(array.symbol) && (capture == 0 || capture == array.symbol))
+                {
+                    capture = array.symbol;
+                    pending.Push((node.right, false));
+                    continue;
+                }
+                if (node is { kind: NodeKind.Conditional, left: not 0, right: not 0, third: not 0, fourth: 0, children: 0 })
+                {
+                    pending.Push((node.left, true));
+                    pending.Push((node.right, false));
+                    pending.Push((node.third, false));
+                    continue;
+                }
+                int token = get_token(node.token, c).text;
+                if (node.kind == NodeKind.Unary && (is_text(token, "+", c) || is_text(token, "-", c)))
+                {
+                    pending.Push((node.left, false));
+                    continue;
+                }
+                if (node.kind != NodeKind.Binary ||
+                    !(is_text(token, "-", c) || is_text(token, "+", c) || is_text(token, "*", c) ||
+                      is_text(token, "/", c) || is_text(token, "%", c) || is_text(token, "||", c))) return false;
+                pending.Push((node.left, false));
+                pending.Push((node.right, false));
+            }
+            return true;
+        }
     }
 
     static int FixedRecordCount(RecordList list) => list is
-        { Module: true, DeferredItems.Count: 0, Pushes.Count: 0, Copies.Count: 0, Sorts.Count: 0, Replacements.Count: 0 }
+        { Module: true, DeferredItems.Count: 0, Pushes.Count: 0, Copies.Count: 0, Sorts.Count: 0, Replacements.Count: 0,
+          Flow: null or { Bindings.Count: 0 } }
         ? list.Records.Count : 0;
 
     static bool HasBoundedFixedRecordIndex(RecordList list, Node read, Compiler c)
@@ -616,15 +707,11 @@ internal sealed partial class MlirPlainClasses
             if (!list.Module && captures.Captured.Contains(list.Symbol))
                 captures.LocalRecordCaptures.Add(list.Symbol);
         }
-        foreach (var (symbol, call) in list.Copies)
+        RecordListCopies.UnionWith(list.Copies);
+        if (list.Flow is {} flow)
         {
-            Lists.Add(symbol, layout);
-            RecordListCopies.Add(call);
-        }
-        if (list.Result is {} result)
-        {
-            foreach (int function in result.Functions) ListResults.Add(function, layout);
-            foreach (var (symbol, moduleAlias) in result.Aliases)
+            foreach (int function in flow.Results) ListResults.Add(function, layout);
+            foreach (var (symbol, moduleAlias) in flow.Bindings)
             {
                 Lists.Add(symbol, layout);
                 if (moduleAlias) ModuleLists.Add(symbol);

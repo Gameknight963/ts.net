@@ -51,6 +51,31 @@ function sortSmall(count: number): number {
 }
 console.log(sortSmall(0), sortSmall(1));
 
+function sortWithTieBreaker(): number {
+    const items: Entry[] = [
+        { code: 2, length: 8 }, { code: 1, length: 5 },
+        { code: 2, length: 3 }, { code: 2, length: 3 },
+    ];
+    const earlier = items[2];
+    items.sort((left: Entry, right: Entry): number => {
+        const difference = left.code - right.code;
+        if (difference === 0) return left.length - right.length;
+        return difference;
+    });
+    console.log(items[0].code, items[1].length, items[1] === earlier, items[3].length);
+    return items.length;
+}
+console.log(sortWithTieBreaker());
+
+function sortCopy(): number {
+    const original: Entry[] = [{ code: 8, length: 1 }, { code: 2, length: 3 }];
+    let sorted = original.slice(0).sort((a: Entry, b: Entry): number => a.code - b.code);
+    const same = sorted.sort((a: Entry, b: Entry): number => a.length - b.length);
+    console.log(original[0].code, sorted[0].code, same[1] === sorted[1]);
+    return same.length;
+}
+console.log(sortCopy());
+
 function collectEntries(first: number): number {
     const entries: Entry[] = [];
     const skipped: Entry[] = [];
@@ -88,6 +113,21 @@ const secondEdits = collectEdits(false, "second");
 console.log(firstEdits[0].content, firstAlias.length);
 console.log(secondEdits[1].offset, secondEdits[0].content, secondEdits.length);
 console.log(collectEdits(false, "inline")[1].length);
+
+function summarizeEdits(offset: number, edits: Edit[]): number {
+    let copy = edits.slice(0).sort((a: Edit, b: Edit): number => {
+        const difference = a.offset - b.offset;
+        if (difference === 0) return a.length - b.length;
+        return difference;
+    });
+    let summary = offset;
+    for (let i = copy.length - 1; i >= 0; --i) {
+        summary = summary * 10 + copy[i].content.length;
+    }
+    return summary;
+}
+console.log(summarizeEdits(1, collectEdits(true, "one")));
+console.log(summarizeEdits(2, collectEdits(false, "four")));
 
 function traceEditFlag(early: boolean): boolean {
     console.log("edit flag", early);
