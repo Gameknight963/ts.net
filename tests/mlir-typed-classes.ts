@@ -563,3 +563,40 @@ resettableReader.reset();
 console.log(resettableReader.count(), anotherReader.count());
 console.log(advanceReaderState(), resettableReader.advance(), anotherReader.advance(),
     advanceReaderState(undefined), resettableReader.limit());
+
+class BufferedWindow {
+    private state: { source?: Uint8Array };
+    private buffer: Uint8Array;
+    constructor() {
+        this.state = {};
+        this.buffer = new Uint8Array(4);
+    }
+    install(source: Uint8Array): void { this.state.source = source; }
+    copyTail(): number {
+        if (this.state.source) {
+            const tail = this.state.source.subarray(-2);
+            this.buffer.set(tail);
+            return tail.length;
+        }
+        return 0;
+    }
+    private clearAndOffset(): number { this.state = {}; return -1; }
+    takeTail(): number {
+        if (this.state.source) {
+            const tail = this.state.source.subarray(this.clearAndOffset());
+            this.buffer.set(tail);
+            return tail.length;
+        }
+        return 0;
+    }
+    first(): number { return this.buffer[0]; }
+}
+
+const bufferedWindow = new BufferedWindow();
+console.log(bufferedWindow.copyTail(), bufferedWindow.first());
+bufferedWindow.install(new Uint8Array([3, 7, 11]));
+console.log(bufferedWindow.copyTail(), bufferedWindow.first());
+bufferedWindow.install(new Uint8Array(0));
+console.log(bufferedWindow.copyTail(), bufferedWindow.first());
+bufferedWindow.install(new Uint8Array([4, 8, 12]));
+console.log(bufferedWindow.takeTail(), bufferedWindow.first(), bufferedWindow.takeTail());

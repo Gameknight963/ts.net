@@ -775,7 +775,8 @@ internal sealed partial class MlirCapturePlan
         {
             var field = N(fieldId);
             int receiverId = MlirPlainClasses.RecordReceiverNameNode(field.left, incoming, c);
-            if (receiverId == 0) return false;
+            if (receiverId == 0)
+                return condition == 0 && QueueImmediateClassRecordField(fieldId, start, storage);
             var receiver = N(receiverId);
             if (Captured.Contains(receiver.symbol) ||
                 declarations[receiver.symbol].Count() != 1 || names[receiver.symbol].Any(read =>
@@ -797,10 +798,7 @@ internal sealed partial class MlirCapturePlan
                 int testReceiver = MlirPlainClasses.RecordReceiverNameNode(test.left, incoming, c);
                 if (test.name != field.name || testReceiver == 0 || N(testReceiver).symbol != receiver.symbol) return false;
 
-                if (recordFields.TryGetValue(testId, out string existing) && existing != storage ||
-                    recordFields.TryGetValue(fieldId, out existing) && existing != storage) return false;
-                recordFields.TryAdd(testId, storage);
-                recordFields.TryAdd(fieldId, storage);
+                if (!RegisterGuardedField(testId, fieldId, storage)) return false;
                 recordArrayTests.Add(testId);
                 var key = (receiver.symbol, field.name);
                 if (!guardedRecordFields.TryGetValue(key, out var uses)) guardedRecordFields.Add(key, uses = []);
@@ -808,6 +806,46 @@ internal sealed partial class MlirCapturePlan
                 uses.Add(fieldId);
                 return Queue(fieldId, storage);
             }
+        }
+
+        bool QueueImmediateClassRecordField(int fieldId, int declaration, string storage)
+        {
+            int block = Parents.at(declaration);
+            int branch = Parents.at(block);
+            var test = N(branch);
+            if (incoming[block] != 1 || incoming[branch] != 1 ||
+                N(block) is not { kind: NodeKind.Block } body || body.children != declaration ||
+                test.kind != NodeKind.If || test.right != block || !PlainProperty(test.left) ||
+                !PlainClasses.PayloadArrayAccesses.TryGetValue(fieldId, out var field) || field.Storage != storage ||
+                !ReferenceEquals(field, PlainClasses.PayloadArrayAccesses.GetValueOrDefault(test.left)))
+                return false;
+
+            int owner = N(fieldId).left;
+            int testedOwner = N(test.left).left;
+            if (!PlainProperty(owner) || !PlainProperty(testedOwner) ||
+                !PlainClasses.Reads.TryGetValue(owner, out var slot) || slot.Nested == null ||
+                !ReferenceEquals(slot, PlainClasses.Reads.GetValueOrDefault(testedOwner))) return false;
+
+            var receiver = N(N(owner).left);
+            var testedReceiver = N(N(testedOwner).left);
+            if (receiver is not { kind: NodeKind.ResolveThis, constant: false, left: not 0 } ||
+                testedReceiver is not { kind: NodeKind.ResolveThis, constant: false, left: not 0 } ||
+                N(receiver.left) is not { kind: NodeKind.Name, symbol: not 0 } name ||
+                N(testedReceiver.left) is not { kind: NodeKind.Name } testedName || name.symbol != testedName.symbol)
+                return false;
+
+            // The direct field loads occur before the first initializer can run
+            // any code, so writes elsewhere cannot invalidate this guard.
+            return RegisterGuardedField(test.left, fieldId, storage) && Queue(fieldId, storage);
+        }
+
+        bool RegisterGuardedField(int test, int read, string storage)
+        {
+            if (recordFields.TryGetValue(test, out string existing) && existing != storage ||
+                recordFields.TryGetValue(read, out existing) && existing != storage) return false;
+            recordFields.TryAdd(test, storage);
+            recordFields.TryAdd(read, storage);
+            return true;
         }
 
         HashSet<int> LinkGuardedRecordFields()

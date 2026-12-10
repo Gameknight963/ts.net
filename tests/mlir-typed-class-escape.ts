@@ -313,3 +313,36 @@ class StateBucket {
 console.log(new StateBucket().read());
 try { console.log(readBucketState()); }
 catch (error) { console.log(error instanceof TypeError); }
+
+interface WindowSource { data?: Uint8Array; }
+class WindowWithInvalidGuard {
+    private first: WindowSource;
+    private second: WindowSource;
+    private buffer: Uint8Array;
+    constructor() {
+        this.first = {};
+        this.second = {};
+        this.buffer = new Uint8Array(4);
+    }
+    reset(): void { this.first = this.second = {}; }
+    install(data: Uint8Array): void { this.first.data = data; }
+    clear(): void { this.first = {}; }
+    copyOther(): void {
+        if (this.first.data) {
+            const tail = this.second.data!.subarray(0);
+            this.buffer.set(tail);
+        }
+    }
+    copyAfterClear(): void {
+        if (this.first.data) {
+            this.clear();
+            const tail = this.first.data.subarray(0);
+            this.buffer.set(tail);
+        }
+    }
+}
+
+const invalidWindow = new WindowWithInvalidGuard();
+invalidWindow.install(new Uint8Array([9]));
+try { invalidWindow.copyOther(); } catch (error) { console.log(error instanceof TypeError); }
+try { invalidWindow.copyAfterClear(); } catch (error) { console.log(error instanceof TypeError); }
