@@ -178,3 +178,24 @@ function signalOnce(callback: () => void): number {
 }
 
 console.log(signalOnce((): void => { console.log("direct notice"); }));
+
+function notifyOptional(code: number, callback?: Notice): number {
+    if (callback) {
+        callback(effect(41, code));
+    }
+    return code;
+}
+
+function namedNotice(code: number): void {
+    console.log("named notice", code);
+}
+
+console.log(notifyOptional(1), notifyOptional(2, undefined), notifyOptional(3, namedNotice));
+console.log(notifyOptional(4, (code: number): void => { console.log("inline notice", code); }));
+
+function signalOptional(callback?: () => void): number {
+    if (callback) callback();
+    return 2;
+}
+
+console.log(signalOptional(), signalOptional((): void => { console.log("optional direct notice"); }));

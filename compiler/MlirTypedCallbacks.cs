@@ -33,8 +33,11 @@ internal sealed partial class MlirPlainClasses
                 var targets = Targets.ToDictionary(target => target.symbol);
                 captures.ProjectedCallbackArguments.Add(Parameter);
                 SelectOptionBinding(Parameter);
-                SelectOptionBinding(Projection.Alias);
-                captures.ProjectedCallbackReads.Add(Projection.Read);
+                if (Projection.Alias != 0)
+                {
+                    SelectOptionBinding(Projection.Alias);
+                    captures.ProjectedCallbackReads.Add(Projection.Read);
+                }
                 foreach (var (expression, target) in Projection.Values)
                     captures.ProjectedCallbackOptionValues.Add(expression, (direct ? default : signature, targets.GetValueOrDefault(target)));
                 foreach (var (symbol, isStatic) in Projection.Options)
@@ -168,14 +171,15 @@ internal sealed partial class MlirPlainClasses
                 if (!uses.Zip(calls).All(pair => ExactCall(pair.Second, pair.First)))
                 {
                     if (regexResults || closureCaptures != null ||
-                        ProjectOption(N(entry), uses, argumentIds) is not {} option) continue;
+                        (ProjectGuardedParameter(N(entry), uses, argumentIds) ??
+                         ProjectOption(N(entry), uses, argumentIds)) is not {} option) continue;
                     (projection, calls, argumentIds) = option;
                 }
                 var bindings = new Dictionary<int, MlirLexicalBinding>();
                 var targets = new Dictionary<int, Node>();
                 TypeKind[] signature = null;
                 TypeKind resultKind = TypeKind.Void;
-                bool discardedResults = projection == null && !regexResults && calls.All(call =>
+                bool discardedResults = (projection == null || projection.Alias == 0) && !regexResults && calls.All(call =>
                     N(captures.Parents.at(call)) is { kind: NodeKind.Expression } statement && statement.left == call);
                 if (!argumentIds.All(IncludeTarget)) continue;
                 if (bindings.Keys.Any(binding => !names[binding].All(argumentIds.Contains))) continue;
@@ -266,6 +270,54 @@ internal sealed partial class MlirPlainClasses
                     return owner;
                 }).ToHashSet();
             return valueReturningFunctions.Contains(get_symbol(function.symbol, c).function);
+        }
+
+        (CallbackProjection Projection, int[] Calls, HashSet<int> Arguments)? ProjectGuardedParameter(
+            Node parameter, int[] reads, HashSet<int> actuals)
+        {
+            if (!OptionalRecordCandidate(parameter, c)) return null;
+            var calls = new List<int>();
+            foreach (int read in reads)
+            {
+                if (incoming[read] != 1) return null;
+                int parent = captures.Parents.at(read);
+                if (N(parent) is { kind: NodeKind.If } test && test.left == read &&
+                    incoming[parent] == 1) continue;
+                if (!ExactCall(parent, read) || !Guarded(parent)) return null;
+                calls.Add(parent);
+            }
+            if (calls.Count == 0) return null;
+            var values = new Dictionary<int, int>();
+            var arguments = new HashSet<int>();
+            foreach (int actual in actuals)
+            {
+                if (actual == 0) continue;
+                if (incoming[actual] != 1) return null;
+                if (MlirCapturePlan.IsExplicitUndefined(actual, c))
+                {
+                    values.Add(actual, 0);
+                    continue;
+                }
+                var value = N(actual);
+                if (value.kind is not (NodeKind.Name or NodeKind.FunctionValue) || value.symbol == 0) return null;
+                values.Add(actual, value.symbol);
+                arguments.Add(actual);
+            }
+            return arguments.Count == 0 ? null : (new(0, 0, values, []), calls.ToArray(), arguments);
+
+            bool Guarded(int call)
+            {
+                for (int child = call, parent = captures.Parents.at(child); parent != 0;
+                     child = parent, parent = captures.Parents.at(child))
+                {
+                    if (incoming[parent] != 1 || N(parent).kind == NodeKind.Function) return false;
+                    var test = N(parent);
+                    if (test.kind == NodeKind.If && test.right == child &&
+                        N(test.left) is { kind: NodeKind.Name } condition && condition.symbol == parameter.symbol)
+                        return true;
+                }
+                return false;
+            }
         }
 
         (CallbackProjection Projection, int[] Calls, HashSet<int> Arguments)? ProjectOption(

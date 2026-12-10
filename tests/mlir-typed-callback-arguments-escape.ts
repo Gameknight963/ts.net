@@ -57,3 +57,12 @@ function observe(callback: () => void): void {
 
 const returnsNumber: () => void = () => 42;
 console.log(observe(returnsNumber));
+
+function callInElse(callback?: () => void): number {
+    if (callback) return 0;
+    else callback!();
+    return 1;
+}
+
+try { callInElse(undefined); } catch (error) { console.log(error instanceof TypeError); }
+console.log(callInElse((): void => { console.log("unexpected call"); }));
