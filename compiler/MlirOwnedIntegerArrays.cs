@@ -72,6 +72,16 @@ internal sealed partial class MlirCapturePlan
             var token = get_token(node.token, c);
             throw new MlirTypedRejectionException($"Dynamic code is disabled. The array property at {token.line}:{token.column} needs a proven record layout.");
         }
+        var mutablePayloadArrays = PlainClasses.PayloadArrayAccesses.Where(access => PlainClasses.Writes.ContainsKey(access.Key))
+            .Select(access => access.Value.Name).ToHashSet();
+        foreach (var (site, field) in PlainClasses.PayloadArrayAccesses)
+        {
+            if (!(GuardedRecordArrayTests.Contains(site) && mutablePayloadArrays.Contains(field.Name)) &&
+                (PlainClasses.RecordArrayTruthReads.Contains(site) || OwnedArrayRecordFields.GetValueOrDefault(site) == field.Storage))
+                continue;
+            var token = get_token(get_node(site, c).token, c);
+            throw new MlirTypedRejectionException($"Dynamic code is disabled. The array field at {token.line}:{token.column} needs a proven access.");
+        }
         foreach (var (symbol, (pattern, storage)) in RequiredRecordArrayBindings)
         {
             if (PlainClasses.RecordPatterns.TryGetValue(pattern, out var fields) &&
@@ -240,6 +250,10 @@ internal sealed partial class MlirCapturePlan
         var pending = new Queue<int>();
         foreach (var (id, storage) in constructors) Queue(id, storage);
         foreach (int id in byteLiterals.Keys) Queue(id, Uint8ArrayStorage);
+        // Only seed aliases that the nullable-local proof can audit for presence.
+        foreach (var (site, field) in PlainClasses.PayloadArrayAccesses)
+            if (N(site).kind == NodeKind.Property && N(Parents.at(site)) is { kind: NodeKind.Variable } local &&
+                local.left == site && !Queue(site, field.Storage)) return;
         var copySources = new HashSet<int>();
         var byteSets = new Dictionary<int, ByteSet>();
         var arrayViews = new Dictionary<int, ArrayView>();
@@ -1373,6 +1387,7 @@ internal sealed partial class MlirFrontend
         foreach (string type in captures.OptionalOwnedArrayParameters.Concat(captures.NullableOwnedArrayLocals)
                      .Select(symbol => MlirCapturePlan.ArrayStorageForView(captures.TypedArrayBindings[symbol]))
                      .Concat(captures.OwnedArrayRecordFields.Values.Select(MlirCapturePlan.ArrayStorageForView))
+                     .Concat(captures.PlainClasses.PayloadArrayAccesses.Values.Select(field => field.Storage))
                      .Concat(captures.GuardedOwnedArrayReads.Values).Distinct())
         {
             string family = IntegerArrayFamily(type);

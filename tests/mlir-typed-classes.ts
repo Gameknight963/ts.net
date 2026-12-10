@@ -440,3 +440,27 @@ function addToCounter(index: number): number { return compoundCounters[index].va
 console.log(addToCounter(0), compoundEffects);
 try { addToCounter(3); }
 catch { console.log("missing counter", compoundEffects); }
+
+interface DecoderTableState { table?: Uint16Array; }
+const installDecoderTable = (state: DecoderTableState, words: Uint16Array): void => { state.table = words; };
+
+class TableDecoder {
+    private state: DecoderTableState;
+    constructor() { this.state = {}; }
+    ready(): boolean { return !!this.state.table; }
+    install(words: Uint16Array): void { installDecoderTable(this.state, words); }
+    first(): number {
+        const table = this.state.table;
+        return table ? (table.length ? table[0] : -2) : -1;
+    }
+    reset(): void { this.state = {}; }
+}
+
+const tableDecoder = new TableDecoder();
+console.log(tableDecoder.ready(), tableDecoder.first());
+tableDecoder.install(new Uint16Array(0));
+console.log(tableDecoder.ready(), tableDecoder.first());
+tableDecoder.install(new Uint16Array([300, 700]));
+console.log(tableDecoder.ready(), tableDecoder.first());
+tableDecoder.reset();
+console.log(tableDecoder.ready(), tableDecoder.first());

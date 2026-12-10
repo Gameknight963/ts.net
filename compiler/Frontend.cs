@@ -54,8 +54,15 @@ internal static partial class CompilerFunctions
         for (int i = 0; i < count; i++)
         {
             int name = r.id(); int type = r.id(); int next = r.id();
-            bool optional = r.integer() != 0;
-            Field record = new Field { name = name, type = type, next = next, optional = optional }; c.field_store.add(record);
+            int flags = r.integer();
+            bool optional = (flags & 1) != 0;
+            int family = flags >> 1;
+            if (family > (int)OwnedArrayFamily.Int32 || family != 0 && !optional)
+                throw new CompilationException("invalid frontend record field flags");
+            c.HasOptionalArrayFields |= family != 0;
+            Field record = new Field { name = name, type = type, next = next, optional = optional,
+                arrayFamily = (OwnedArrayFamily)family };
+            c.field_store.add(record);
         }
         count = r.id();
         for (int i = 0; i < count; i++)

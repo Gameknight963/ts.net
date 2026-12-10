@@ -217,3 +217,17 @@ const sharedState = new SharedState();
 sharedState.bump();
 bumpState(accessorState);
 console.log(sharedState.read(), getterValue);
+
+class ArrayFamilyObserver {
+    private state: { table?: Uint16Array };
+    constructor() { this.state = {}; }
+    install(words: Uint16Array): void { this.state.table = words; }
+    first(): number {
+        const table = this.state.table;
+        return table ? table[0] : -1;
+    }
+}
+
+const familyObserver = new ArrayFamilyObserver();
+familyObserver.install(new Uint8Array([7]) as unknown as Uint16Array);
+console.log(familyObserver.first());

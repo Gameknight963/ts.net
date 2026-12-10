@@ -19,7 +19,7 @@ import (
 
 // Versioned, pointer-free typed IR. Display strings are never used as types.
 type irType struct{ kind, name, fields, element int }
-type irField struct{ name, typ, next, optional int }
+type irField struct{ name, typ, next, optional, arrayFamily int }
 type irToken struct{ text, line, column, file int }
 type irNode struct{ kind, token, name, typ, left, right, third, fourth, children, next, symbol, constant, receiverTypeHint, arrayParameterHint int }
 type irSymbol struct{ name, typ, function int }
@@ -266,7 +266,8 @@ func (b *irBuilder) typ(t *checker.Type) int {
 			continue
 		}
 		name := b.text(ast.SymbolName(property))
-		typ := b.typ(b.c.GetTypeOfSymbol(property))
+		checkedType := b.c.GetTypeOfSymbol(property)
+		typ := b.typ(checkedType)
 		// Non-finite numeric reverse keys can overwrite these named members.
 		// Keep their storage boxed even when the checker calls them numbers.
 		if symbol := t.Symbol(); symbol != nil && symbol.Flags&ast.SymbolFlagsEnum != 0 {
@@ -275,11 +276,12 @@ func (b *irBuilder) typ(t *checker.Type) int {
 				typ = b.typ(b.c.GetAnyType())
 			}
 		}
-		optional := 0
+		optional, arrayFamily := 0, 0
 		if property.Flags&ast.SymbolFlagsOptional != 0 {
 			optional = 1
+			arrayFamily = ownedArrayParameterHint(checkedType)
 		}
-		b.fields = append(b.fields, irField{name: name, typ: typ, optional: optional})
+		b.fields = append(b.fields, irField{name: name, typ: typ, optional: optional, arrayFamily: arrayFamily})
 		fid := len(b.fields)
 		if last == 0 {
 			b.types[id-1].fields = fid
@@ -1593,7 +1595,7 @@ func exportIR(s *session) (result []byte, err error) {
 		put(f.name)
 		put(f.typ)
 		put(f.next)
-		put(f.optional)
+		put(f.optional | f.arrayFamily<<1)
 	}
 	put(len(b.tokens))
 	for _, t := range b.tokens {

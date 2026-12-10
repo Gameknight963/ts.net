@@ -261,7 +261,7 @@ internal sealed partial class MlirFrontend
 
             void Initialize(MlirPlainClasses.Field field)
             {
-                if (field.MethodSymbol != 0 || field.OptionalScalar && field.Initializer == 0) return;
+                if (field.MethodSymbol != 0 || field.Optional && field.Initializer == 0) return;
                 var value = Expression(field.Initializer);
                 // The planner accepts string literals and conditionals with a string literal on every path.
                 if (field.Storage == "!tsnet.string") value = value with { Defined = null };
