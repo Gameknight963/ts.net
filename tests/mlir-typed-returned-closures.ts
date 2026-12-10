@@ -540,7 +540,12 @@ function visitorArgument(value: number): number {
     return value;
 }
 
-function observeMixedVisitorField(key: string, visitor: MixedVisitor): number {
+function visitorDefaultOffset(): number {
+    console.log("default offset");
+    return 0;
+}
+
+function observeMixedVisitorField(key: string, visitor: MixedVisitor, offset: number = visitorDefaultOffset()): number {
     function wrap<T>(callback?: (value: T) => void): (value: T) => void {
         return callback ? (value: T): void => { callback(value); } : () => true;
     }
@@ -559,10 +564,10 @@ function observeMixedVisitorField(key: string, visitor: MixedVisitor): number {
         return key.length;
     }
     wrap(visitor.literal)((console.log("inline omitted field"), true));
-    return read();
+    return read() + offset;
 }
 console.log(observeMixedVisitorField("items", { name: (value: string): void => { console.log(value); } }));
 console.log(observeMixedVisitorField("second", {
     name: (value: string): void => { console.log(value); },
     literal: undefined
-}));
+}, 3));

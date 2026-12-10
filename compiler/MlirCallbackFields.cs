@@ -34,12 +34,13 @@ internal sealed partial class MlirPlainClasses
     }
 
     internal IEnumerable<CallbackFieldRecord> FindCallbackFieldRecords(Compiler c, MlirCapturePlan captures,
-        RootCallSites[] roots, ILookup<int, int> names, int[] incoming, HashSet<int> callbackParameters)
+        RootCallSites[] factories, IEnumerable<RootCallSites> recordRoots, ILookup<int, int> names, int[] incoming,
+        HashSet<int> callbackParameters)
     {
         Node N(int id) => get_node(id, c);
         var sourceParameters = new Dictionary<int, int>();
         var declarations = captures.Declarations.ToLookup(entry => entry.Value.Storage.symbol);
-        foreach (var (function, _, sites) in roots)
+        foreach (var (function, _, sites) in factories)
         {
             int position = 0;
             foreach (int id in CallbackNodes(c, function.children))
@@ -57,7 +58,7 @@ internal sealed partial class MlirPlainClasses
         }
         if (sourceParameters.Count == 0) yield break;
 
-        foreach (var (function, _, sites) in roots)
+        foreach (var (function, _, sites) in recordRoots)
         {
             int position = 0;
             foreach (int id in CallbackNodes(c, function.children))
