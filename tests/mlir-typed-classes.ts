@@ -290,7 +290,10 @@ console.log(new DefaultFrame().score(), new DefaultFrame({ size: 5, prefix: 2 })
     new DefaultFrame(undefined).score(), defaultFrameCalls);
 
 type FrameHandler = (bytes: Uint8Array) => void;
-interface StreamFrameOptions { size?: number; dictionary?: Uint8Array; }
+interface StreamFrameOptions { size?: number; dictionary?: Uint8Array | null; }
+
+let prefixBoundsCalls: number = 0;
+function prefixEnd(): number { prefixBoundsCalls++; return 2; }
 
 class StreamFrame {
     private bytes: Uint8Array;
@@ -302,9 +305,9 @@ class StreamFrame {
         if (typeof options == "function") onData = options as FrameHandler, options = {};
         this.onData = onData;
         this.bytes = new Uint8Array(options ? ((options as StreamFrameOptions).size ?? 2) : 3);
-        if (options && (options as StreamFrameOptions).dictionary) {
-            this.bytes.set((options as StreamFrameOptions).dictionary!.subarray(0, 2));
-        }
+        const prefix = options && (options as StreamFrameOptions).dictionary &&
+            (options as StreamFrameOptions).dictionary!.subarray(0, prefixEnd());
+        if (prefix) this.bytes.set(prefix);
     }
 
     publish(): number {
@@ -319,7 +322,9 @@ const secondCallbackFrame = new StreamFrame((bytes: Uint8Array): void => { bytes
 const optionsFirstFrame = new StreamFrame({ size: 4, dictionary: new Uint8Array([5, 8, 3]).subarray(1) },
     (bytes: Uint8Array): void => { streamBytesSeen += bytes[0]; });
 console.log(callbackFirstFrame.publish(), secondCallbackFrame.publish(), optionsFirstFrame.publish(),
-    new StreamFrame().publish(), new StreamFrame(undefined).publish(), streamBytesSeen);
+    new StreamFrame().publish(), new StreamFrame(undefined).publish(),
+    new StreamFrame({ dictionary: null }).publish(),
+    new StreamFrame({ dictionary: new Uint8Array(0) }).publish(), streamBytesSeen, prefixBoundsCalls);
 
 class Decoder {
     private state: { index: number };

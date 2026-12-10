@@ -24,3 +24,12 @@ try {
 } catch (error) {
     console.log(error instanceof TypeError);
 }
+
+function distinguishAbsence(options?: { dictionary?: Uint8Array | null }): number {
+    const output = new Uint8Array(2);
+    const prefix = options && options.dictionary && options.dictionary.subarray(0, 2);
+    if (prefix) output.set(prefix);
+    return prefix === null ? 2 : prefix === undefined ? 1 : output[0];
+}
+
+console.log(distinguishAbsence(), distinguishAbsence({ dictionary: null }), distinguishAbsence(supplied));

@@ -498,7 +498,9 @@ internal sealed partial class MlirPlainClasses
 
             if (use is { kind: NodeKind.Binary, right: not 0, third: 0, fourth: 0, children: 0 } &&
                 is_text(get_token(use.token, c).text, "&&", c) &&
-                N(captures.Parents.at(parent)) is { kind: NodeKind.If or NodeKind.Conditional } conjunction && conjunction.left == parent)
+                N(captures.Parents.at(parent)).left == parent &&
+                (N(captures.Parents.at(parent)).kind is NodeKind.If or NodeKind.Conditional ||
+                 captures.OptionalOwnedArrayWindows.ContainsKey(captures.Parents.at(parent))))
             {
                 optional.GuardReferences.Add(reference);
                 optional.PresenceTests.Add(reference, true);

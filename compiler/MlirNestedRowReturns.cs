@@ -13,7 +13,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> NullableRowResultCalls = [];
     internal readonly HashSet<int> BareRowReturns = [];
 
-    static bool IsTruthRead(int id, Compiler c, Vector<int> parents, int[] incoming = null)
+    internal static bool IsTruthRead(int id, Compiler c, Vector<int> parents, int[] incoming = null)
     {
         for (int parent = parents.at(id); parent != 0; id = parent, parent = parents.at(id))
         {

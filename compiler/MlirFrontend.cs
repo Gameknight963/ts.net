@@ -1782,7 +1782,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (value.Type == TextDecoderStorage) return Boolean(true);
             if ((owner.captures.OptionalOwnedArrayParameters.Contains(node.symbol) ||
                  owner.captures.NullableOwnedArrayLocals.Contains(node.symbol)) &&
-                MlirCapturePlan.OwnedIntegerStorage(value.Type)) return OwnedArrayPresent(value);
+                (MlirCapturePlan.OwnedIntegerStorage(value.Type) ||
+                 MlirCapturePlan.ArrayViewStorage(value.Type))) return OwnedArrayPresent(value);
             if (value.Type == MlirCapturePlan.RegExpStorage) return RegExpPresent(value);
             if (value.Type == MlirCapturePlan.RegExpMatchStorage) return Call("__tsnet_match_present", "i1", value);
             if (value.Addition is {} addition)
@@ -2845,6 +2846,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return MissingOwnedArray(missingArray, explicitNull: N(id).kind == NodeKind.Null);
             if (owner.captures.OptionalOwnedArrayProjections.TryGetValue(id, out string projectedArray))
                 return OptionalOwnedArrayProjection(N(id), projectedArray);
+            if (owner.captures.OptionalOwnedArrayWindows.TryGetValue(id, out string optionalWindow))
+                return OptionalArrayWindow(N(id), optionalWindow);
             if (owner.captures.TextEncoderInitializers.Contains(id)) return Boolean(true);
             if (owner.captures.TextDecoderConstructions.Contains(id)) return Call("__tsnet_new_text_decoder", TextDecoderStorage);
             if (classAppendReferences != null && classAppendReferences.TryGetValue(id, out var appendReference)) return appendReference;

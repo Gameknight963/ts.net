@@ -18,6 +18,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, string> MissingOwnedArrayLiterals = [];
     internal readonly Dictionary<int, string> GuardedOwnedArrayReads = [];
     internal readonly Dictionary<int, string> OptionalOwnedArrayProjections = [];
+    internal readonly Dictionary<int, string> OptionalOwnedArrayWindows = [];
     internal readonly Dictionary<int, (int Pattern, string Storage)> RequiredRecordArrayBindings = [];
     internal readonly Dictionary<int, string> OwnedArrayTupleElements = [];
     internal readonly HashSet<int> GuardedRecordArrayTests = [];
@@ -210,6 +211,8 @@ internal sealed partial class MlirCapturePlan
         var returned = new Dictionary<int, string>();
         var optional = new Dictionary<int, string>();
         var nullableLocals = new HashSet<int>();
+        var nullableWindowLocals = new HashSet<int>();
+        var optionalWindows = new Dictionary<int, string>();
         var missingLiterals = new Dictionary<int, string>();
         var guardedReads = new Dictionary<int, string>();
         var projections = new Dictionary<int, string>();
@@ -332,6 +335,11 @@ internal sealed partial class MlirCapturePlan
             {
                 byteConversions.Add(parent, new(id, storage));
                 if (!Queue(parent, Uint8ArrayStorage)) return;
+            }
+            else if (use.right == id && optionalWindows.ContainsKey(parent))
+            {
+                if (!Queue(parent, storage)) return;
+                LinkArrayValue(storage, id, parent);
             }
             else if (use is { kind: NodeKind.Variable, right: 0, third: 0, fourth: 0 } &&
                 use.left == id && Declarations.TryGetValue(parent, out var declaration) && !declaration.IsVar)
@@ -481,6 +489,8 @@ internal sealed partial class MlirCapturePlan
         UninitializedOwnedArrays.UnionWith(uninitialized);
         OptionalOwnedArrayParameters.UnionWith(optional.Keys);
         NullableOwnedArrayLocals.UnionWith(nullableLocals);
+        NullableOwnedArrayLocals.UnionWith(nullableWindowLocals);
+        foreach (var (id, storage) in optionalWindows) OptionalOwnedArrayWindows.Add(id, storage);
         foreach (var (id, storage) in missingLiterals) MissingOwnedArrayLiterals.Add(id, storage);
         foreach (var (id, storage) in guardedReads) GuardedOwnedArrayReads.Add(id, storage);
         foreach (var (id, storage) in projections) OptionalOwnedArrayProjections.Add(id, storage);
@@ -688,25 +698,36 @@ internal sealed partial class MlirCapturePlan
 
         bool QueueGuardedRecordWindow(int declaration, MlirLexicalBinding binding, string storage)
         {
-            if (ViewStorageForArray(storage) == null || incoming[declaration] != 1 ||
+            if (ViewStorageForArray(storage) is not {} view || incoming[declaration] != 1 ||
                 binding is not { Scope: > 0, IsVar: false, IsParameter: false, Source:
                     { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } } ||
-                Captured.Contains(binding.Source.symbol) || !windowCalls.TryGetValue(binding.Source.left, out var window) ||
-                !ExactByteWindow(window, incoming, c)) return false;
+                Captured.Contains(binding.Source.symbol)) return false;
 
-            return QueueRequiredGuardedField(window.Source, declaration, storage);
+            int initializer = binding.Source.left;
+            if (windowCalls.TryGetValue(initializer, out var window))
+                return ExactByteWindow(window, incoming, c) && QueueRequiredGuardedField(window.Source, declaration, storage);
+
+            var guard = N(initializer);
+            if (incoming[initializer] != 1 ||
+                guard is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                !is_text(get_token(guard.token, c).text, "&&", c) ||
+                !windowCalls.TryGetValue(guard.right, out window) || !ExactByteWindow(window, incoming, c) ||
+                !QueueRequiredGuardedField(window.Source, declaration, storage, guard.left)) return false;
+
+            optionalWindows.Add(initializer, view);
+            return true;
         }
 
-        bool QueueRequiredGuardedField(int source, int start, string storage)
+        bool QueueRequiredGuardedField(int source, int start, string storage, int condition = 0)
         {
             if (incoming[source] == 1 && N(source) is
                 { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } assertion &&
                 is_text(get_token(assertion.token, c).text, "non-null assertion", c))
                 source = assertion.left;
-            return PlainProperty(source) && !values.ContainsKey(source) && QueueGuardedRecordField(source, start, storage);
+            return PlainProperty(source) && !values.ContainsKey(source) && QueueGuardedRecordField(source, start, storage, condition);
         }
 
-        bool QueueGuardedRecordField(int fieldId, int start, string storage)
+        bool QueueGuardedRecordField(int fieldId, int start, string storage, int condition = 0)
         {
             var field = N(fieldId);
             int receiverId = MlirPlainClasses.RecordReceiverNameNode(field.left, incoming, c);
@@ -715,16 +736,22 @@ internal sealed partial class MlirCapturePlan
             if (Captured.Contains(receiver.symbol) ||
                 declarations[receiver.symbol].Count() != 1 || names[receiver.symbol].Any(read =>
                     !MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true))) return false;
+            if (condition != 0) return UseGuard(condition);
             for (int child = start, parent = Parents.at(child); parent != 0; child = parent, parent = Parents.at(child))
             {
                 var branch = N(parent);
                 if (incoming[child] != 1 || branch.kind == NodeKind.Function) return false;
-                if (branch.kind != NodeKind.If || branch.right != child) continue;
-                int testId = PlainProperty(branch.left) ? branch.left : OptionalRecordProjectionField(branch.left);
-                if (testId == 0 || incoming[testId] != 1) continue;
+                if (branch.kind == NodeKind.If && branch.right == child && UseGuard(branch.left)) return true;
+            }
+            return false;
+
+            bool UseGuard(int expression)
+            {
+                int testId = PlainProperty(expression) ? expression : OptionalRecordProjectionField(expression);
+                if (testId == 0 || incoming[testId] != 1) return false;
                 var test = N(testId);
                 int testReceiver = MlirPlainClasses.RecordReceiverNameNode(test.left, incoming, c);
-                if (test.name != field.name || testReceiver == 0 || N(testReceiver).symbol != receiver.symbol) continue;
+                if (test.name != field.name || testReceiver == 0 || N(testReceiver).symbol != receiver.symbol) return false;
 
                 if (recordFields.TryGetValue(testId, out string existing) && existing != storage ||
                     recordFields.TryGetValue(fieldId, out existing) && existing != storage) return false;
@@ -737,7 +764,6 @@ internal sealed partial class MlirCapturePlan
                 uses.Add(fieldId);
                 return Queue(fieldId, storage);
             }
-            return false;
         }
 
         HashSet<int> LinkGuardedRecordFields()
@@ -1192,6 +1218,28 @@ internal sealed partial class MlirCapturePlan
             }
             if (!binding.IsParameter && PlainProperty(binding.Source.left))
                 return BindNullableLocal(id, binding, storage);
+            if (!binding.IsParameter && optionalWindows.ContainsKey(binding.Source.left))
+            {
+                var readsOfWindow = new HashSet<int>();
+                foreach (int reference in names[symbol])
+                {
+                    if (!BindingPrecedes(id, reference, incoming, c)) return false;
+                    if (MlirPlainClasses.IsTruthRead(reference, c, Parents, incoming)) continue;
+                    if (!Queue(reference, storage)) return false;
+                    readsOfWindow.Add(reference);
+                }
+                if (!ReadsHaveValue(id, false, readsOfWindow, [], c, incoming, presenceOnTrue: WindowPresence))
+                    return false;
+                nullableWindowLocals.Add(symbol);
+                return true;
+
+                bool? WindowPresence(int test)
+                {
+                    var node = N(test);
+                    if (IsNegation(node)) return !WindowPresence(node.left);
+                    return node.kind == NodeKind.Name && node.symbol == symbol ? true : null;
+                }
+            }
             if (binding.Storage.constant && !binding.IsParameter)
                 return names[symbol].All(read => Queue(read, storage));
             if (!binding.IsParameter && (binding.Scope <= 0 || binding.IsVar || binding.Source is not
@@ -1311,7 +1359,7 @@ internal sealed partial class MlirFrontend
             module.AppendLine($"  func.func private @__tsnet_number_array_from_byte_view({ByteViewStorage}) -> {NumericArrayStorage}");
         }
         foreach (string type in captures.OptionalOwnedArrayParameters.Concat(captures.NullableOwnedArrayLocals)
-                     .Select(symbol => captures.TypedArrayBindings[symbol])
+                     .Select(symbol => MlirCapturePlan.ArrayStorageForView(captures.TypedArrayBindings[symbol]))
                      .Concat(captures.OwnedArrayRecordFields.Values.Select(MlirCapturePlan.ArrayStorageForView))
                      .Concat(captures.GuardedOwnedArrayReads.Values).Distinct())
         {

@@ -96,7 +96,7 @@ internal sealed partial class MlirFrontend
             string family = ViewFamily(storage);
             string raw = storage == ByteViewStorage ? RawByteArray : RawUint16Array;
             module.AppendLine($"  func.func private @__tsnet_whole_{family}_view({raw}) -> {storage}");
-            if (captures.OwnedArrayRecordFields.ContainsValue(storage))
+            if (captures.OwnedArrayRecordFields.ContainsValue(storage) || captures.OptionalOwnedArrayWindows.ContainsValue(storage))
             {
                 module.AppendLine($"  func.func private @__tsnet_optional_{family}_view({raw}) -> {storage}");
                 module.AppendLine($"  func.func private @__tsnet_{family}_view_present({storage}) -> i1");
@@ -158,6 +158,15 @@ internal sealed partial class MlirFrontend
             var start = Pack(OptionalNumberOperand(view.Window.Start, node));
             var end = Pack(OptionalNumberOperand(view.Window.End, node));
             return Call($"__tsnet_subarray_{ViewFamily(view.Storage)}_view", view.Storage, source, start, end);
+        }
+
+        Value OptionalArrayWindow(Node node, string storage)
+        {
+            var condition = Condition(node.left);
+            var beforeWindow = initialized;
+            initialized = new(beforeWindow);
+            try { return Merge(condition, () => Expression(node.right), () => MissingOwnedArray(storage), node); }
+            finally { initialized = beforeWindow; }
         }
 
         Value CopyByteWindow(MlirCapturePlan.ByteWindow copy, Node node)
