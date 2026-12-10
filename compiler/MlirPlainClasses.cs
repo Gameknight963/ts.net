@@ -6,10 +6,11 @@ internal sealed partial class MlirPlainClasses
 {
     internal sealed record Field(int Name, int Initializer, string Storage, Field[] Nested = null, int FactoryParameter = 0,
         int MethodSymbol = 0, Node CallbackSignature = default, int StoredClosure = 0, Field[] RowLayout = null,
-        bool SharedCell = false);
+        bool SharedCell = false, int ArraySlot = 0);
     internal sealed record Assignment(int Field, int Argument);
     internal sealed record Construction(int ClassSymbol, Field[] Fields, Assignment[] Assignments, int Body = 0);
     internal sealed record FactoryArgument(int Parameter, string Storage, int Expression);
+    internal sealed record ArrayField(string Storage, int Initializer, int[] Reads, int[] Writes);
     internal readonly HashSet<int> ErasedFunctions = [];
     internal readonly Dictionary<int, int> ClassDeclarations = [];
     internal readonly Dictionary<int, FactoryArgument[]> ClassFactoryArguments = [];
@@ -32,6 +33,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field> Writes = [];
     internal readonly Dictionary<int, int> Calls = [];
     internal readonly Dictionary<int, Node[]> ArrayCallbackCalls = [];
+    internal readonly Dictionary<int, ArrayField> ArrayFields = [];
     internal readonly Dictionary<int, (int ClassSymbol, int GetterSymbol)> StaticGetterReads = [];
     internal readonly HashSet<int> StaticGettersNeedingReturnTypes = [];
 
@@ -95,7 +97,7 @@ internal sealed partial class MlirPlainClasses
         }
     }
 
-    internal void Select(Compiler c, MlirCapturePlan captures, bool beforeRegExp = false, bool arrayCallbacksOnly = false)
+    internal void Select(Compiler c, MlirCapturePlan captures, bool beforeRegExp = false, bool ownedArrayLayoutsOnly = false)
     {
         Node N(int id) => get_node(id, c);
         bool IsFieldName(int id)
@@ -134,7 +136,8 @@ internal sealed partial class MlirPlainClasses
              N(call.left) is { kind: NodeKind.Name, symbol: not 0 } target &&
              captures.RootFunctions.ContainsKey(target.symbol) &&
              ReturnedClassDefinition(get_symbol(target.symbol, c).function) != 0)).ToArray();
-        if (candidates.Length == 0 || arrayCallbacksOnly && c.ArrayParameterHints.Count == 0) return;
+        if (candidates.Length == 0 || ownedArrayLayoutsOnly &&
+            c.ArrayParameterHints.Count == 0 && c.ClassArrayFieldHints.Count == 0) return;
         var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
             .ToLookup(id => N(id).symbol);
         var functionValues = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.FunctionValue)
@@ -298,6 +301,7 @@ internal sealed partial class MlirPlainClasses
             var deferredPayloadUses = new List<(int Syntax, Field[] Layout)>();
             var initialBrands = new HashSet<int>();
             var uninitializedFields = new HashSet<int>();
+            var arrayFields = new List<Field>();
             var callbackFields = new Dictionary<int, int>();
             var callbackTargets = new HashSet<int>();
             var voidCallbackTargets = new HashSet<int>();
@@ -316,6 +320,15 @@ internal sealed partial class MlirPlainClasses
                 }
                 if (field.third != 0 || field.name == 0) return;
                 var initializer = N(field.right);
+                if (c.ClassArrayFieldHints.TryGetValue(fieldId, out var family))
+                {
+                    if (!ownedArrayLayoutsOnly || hasEval || !IsFieldName(field.name) ||
+                        !Marker(field.right, "undefined") && !PureArrayInitializer(initializer)) return;
+                    var arrayField = new Field(field.name, field.right, MlirCapturePlan.OwnedArrayStorage(family), ArraySlot: fieldId);
+                    if (!fields.TryAdd(field.name, arrayField)) return;
+                    arrayFields.Add(arrayField);
+                    continue;
+                }
                 if (!hasEval && initializer.kind == NodeKind.Undefined && Marker(field.right, "undefined"))
                 {
                     if (!IsFieldName(field.name) || !fields.TryAdd(field.name, new(field.name, field.right, null))) return;
@@ -356,7 +369,8 @@ internal sealed partial class MlirPlainClasses
                 foreach (int parameter in List(N(constructor.fourth).next))
                 {
                     var param = N(parameter);
-                    string storage = get_type(param.type, c).kind switch
+                    string storage = c.ArrayParameterHints.TryGetValue(parameter, out var arrayFamily)
+                        ? MlirCapturePlan.OwnedArrayStorage(arrayFamily) : get_type(param.type, c).kind switch
                     {
                         TypeKind.Number => "!tsnet.number", TypeKind.Boolean => "!tsnet.optional_boolean",
                         TypeKind.String => "!tsnet.optional_string",
@@ -371,7 +385,7 @@ internal sealed partial class MlirPlainClasses
                     else requiredArgumentCount = argumentCount;
                 }
                 var copies = new List<(int Field, int Argument, string Storage)>();
-                if (!hasOptionalParameters && List(N(constructor.left).children).All(FindCopy))
+                if (arrayFields.Count == 0 && !hasOptionalParameters && List(N(constructor.left).children).All(FindCopy))
                 {
                     foreach (var (name, argument, parameterStorage) in copies)
                     {
@@ -571,8 +585,8 @@ internal sealed partial class MlirPlainClasses
                 }
             }
             else if (callbackFields.Count != 0) return;
-            if (arrayCallbacksOnly != (arrayCallbackFields.Count != 0) ||
-                arrayCallbacksOnly && staticGetters.Count != 0) return;
+            if (ownedArrayLayoutsOnly != (arrayCallbackFields.Count != 0 || arrayFields.Count != 0) ||
+                ownedArrayLayoutsOnly && staticGetters.Count != 0) return;
             var reads = new Dictionary<int, Field>();
             var assertions = new HashSet<int>();
             var writes = new Dictionary<int, Field>();
@@ -649,7 +663,7 @@ internal sealed partial class MlirPlainClasses
                     var value = N(write.right);
                     if (value.type == 0) return false;
                     var kind = get_type(value.type, c).kind;
-                    bool fits = field.Nested != null ? AcceptPayloadInput(write.right, field.Nested) : field.Storage switch
+                    bool fits = field.ArraySlot != 0 || (field.Nested != null ? AcceptPayloadInput(write.right, field.Nested) : field.Storage switch
                     {
                         "f64" => kind == TypeKind.Number && hasDefinedNumber(write.right),
                         "i1" => kind == TypeKind.Boolean && scalar_class_literal(write.right, kind, c),
@@ -658,14 +672,14 @@ internal sealed partial class MlirPlainClasses
                         "!tsnet.optional_string" => kind == TypeKind.String || value.kind == NodeKind.Undefined,
                         "!tsnet.string" => kind == TypeKind.String && DefinedStringLiteral(write.right, c),
                         _ => false
-                    };
+                    });
                     if (!fits) return false;
                     if (N(receiver).kind == NodeKind.Index) nullableIndices.Add(receiver);
                     if (field.Nested != null) payloadUses.Enqueue((writeId, field.Nested));
                     return writes.TryAdd(writeId, field);
                 }
                 if (field.Nested != null) payloadUses.Enqueue((propertyId, field.Nested));
-                else if (!ReadOnly(propertyId)) return false;
+                else if (!ReadOnlyUse(propertyId, c, captures.Parents, stopAtOuterProperty: field.ArraySlot != 0)) return false;
                 return reads.TryAdd(propertyId, field);
             }
             bool Use(int receiver, bool allowPrivate)
@@ -901,10 +915,27 @@ internal sealed partial class MlirPlainClasses
                     write.Nested == null || !SameFieldLayout(write.Nested, expected))) return;
             }
 
+            var checkedArrays = new Dictionary<int, ArrayField>();
+            foreach (var field in arrayFields)
+            {
+                int initializer = Marker(field.Initializer, "undefined") ? 0 : field.Initializer;
+                var fieldReads = reads.Where(read => read.Value.ArraySlot == field.ArraySlot).Select(read => read.Key).ToArray();
+                var fieldWrites = writes.Where(write => write.Value.ArraySlot == field.ArraySlot).Select(write => write.Key).ToArray();
+                if (initializer == 0)
+                {
+                    if (constructorBody == 0) return;
+                    int body = N(constructorId).left;
+                    var readsInConstructor = fieldReads.Concat(calls.Keys).Where(InConstructor).ToHashSet();
+                    if (!captures.ReadsHaveValue(0, false, readsInConstructor, fieldWrites.Where(InConstructor).ToHashSet(),
+                        c, incoming, parameterBody: body, requiredOnExit: true)) return;
+                }
+                checkedArrays.Add(field.ArraySlot, new(field.Storage, initializer, fieldReads, fieldWrites));
+            }
+
             var writtenFields = assignments.Select(assignment => assignment.Field)
                 .Concat(writes.Values.Select(field => field.Name)).ToHashSet();
             var constantFields = fields.Values.Where(field => field.Nested == null && field.FactoryParameter == 0 &&
-                N(field.Initializer).kind != NodeKind.Undefined && !writtenFields.Contains(field.Name))
+                field.ArraySlot == 0 && N(field.Initializer).kind != NodeKind.Undefined && !writtenFields.Contains(field.Name))
                 .ToHashSet();
             Field[] layout = fields.Values.Where(field => !constantFields.Contains(field)).ToArray();
             if (arrayCallbackFields.Values.Any(targets => !arrayCallbackCalls.ContainsValue(targets))) return;
@@ -979,16 +1010,35 @@ internal sealed partial class MlirPlainClasses
             }
             foreach (var (methodCall, method) in calls) Calls.Add(methodCall, method);
             foreach (var (callbackCall, targets) in arrayCallbackCalls) ArrayCallbackCalls.Add(callbackCall, targets);
+            foreach (var (slot, field) in checkedArrays) ArrayFields.Add(slot, field);
             captures.TypedCallbackTargets.UnionWith(callbackTargets);
             captures.VoidCallbackTargets.UnionWith(voidCallbackTargets);
             foreach (var (callbackCall, signature) in callbackCalls) captures.TypedCallbackCalls.Add(callbackCall, signature);
             captures.Captured.ExceptWith(instanceSymbols);
             captures.Captured.ExceptWith(brands);
+
+            bool InConstructor(int syntax)
+            {
+                for (int parent = Parent(syntax); parent != 0; parent = Parent(parent))
+                    if (N(parent).kind == NodeKind.Function) return parent == constructorId;
+                return false;
+            }
         }
         foreach (int candidate in candidates) SelectClass(candidate);
 
         bool ScalarCallbackKind(Node node) => node.type != 0 &&
             get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String;
+
+        bool PureArrayInitializer(Node initializer)
+        {
+            if (initializer is not { kind: NodeKind.Construct, left: not 0, right: 0, third: 0, fourth: 0 } ||
+                N(initializer.left).kind != NodeKind.BuiltinNamespace) return false;
+            int argument = initializer.children;
+            if (argument == 0) return true;
+            var value = N(argument);
+            return value.next == 0 && (scalar_class_literal(argument, TypeKind.Number, c) ||
+                value.kind == NodeKind.Array && List(value.children).All(item => scalar_class_literal(item, TypeKind.Number, c)));
+        }
 
         static string OptionalClassScalar(string storage) => storage switch
         {

@@ -10,7 +10,7 @@ internal sealed partial class MlirCapturePlan
 
     internal bool ReadsHaveValue(int declaration, bool initializer, HashSet<int> reads, HashSet<int> writes, Compiler c, int[] incoming,
         int parameterBody = 0, Func<int, bool?> presenceOnTrue = null, HashSet<int> clears = null,
-        Func<int, bool> guardRead = null)
+        Func<int, bool> guardRead = null, bool requiredOnExit = false)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         int block = parameterBody == 0 ? Parents.at(declaration) : parameterBody;
@@ -36,7 +36,7 @@ internal sealed partial class MlirCapturePlan
 
         bool declared = parameterBody != 0;
         bool assigned = declared && initializer;
-        return Walk(block, ref assigned);
+        return Walk(block, ref assigned) && (!requiredOnExit || assigned || MlirPlainClasses.AlwaysReturnsOrThrows(block, c));
 
         bool InBlock(int id)
         {
@@ -104,7 +104,7 @@ internal sealed partial class MlirCapturePlan
                 var yes = assigned || present == true;
                 var no = assigned || present == false;
                 if (!Walk(node.right, ref yes) || !Walk(node.third, ref no)) return false;
-                assigned = presenceOnTrue == null ? yes && no :
+                assigned = presenceOnTrue == null && !requiredOnExit ? yes && no :
                     (yes || MlirPlainClasses.AlwaysLeavesBranch(node.right, c, includeJumps: clears != null)) &&
                     (no || MlirPlainClasses.AlwaysLeavesBranch(node.third, c, includeJumps: clears != null));
                 return true;
@@ -158,6 +158,7 @@ internal sealed partial class MlirCapturePlan
                     !declared && writes.Contains(current)) return false;
                 var node = N(current);
                 if (node.kind is NodeKind.Function or NodeKind.FunctionValue or NodeKind.Break or NodeKind.Continue) continue;
+                if (requiredOnExit && node.kind == NodeKind.Return) return false;
                 if (presenceOnTrue != null && node is { left: not 0, right: not 0, fourth: 0, children: 0 })
                 {
                     if (node.kind == NodeKind.Conditional && node.third != 0)

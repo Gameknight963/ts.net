@@ -36,3 +36,31 @@ function nestedWrite(index: number): number {
 }
 console.log(nestedWrite(0));
 try { nestedWrite(1); } catch { console.log("missing holder"); }
+
+class BufferedInput {
+    private bytes: Uint8Array;
+    constructor(initial: Uint8Array) { this.bytes = initial; }
+
+    replace(input: Uint8Array): number {
+        const alias = (this.bytes = input);
+        alias[0] += 1;
+        this.bytes[0] += 2;
+        return alias[0];
+    }
+
+    head(): number { return this.bytes[0]; }
+}
+
+const backing = new Uint8Array([5, 7, 9]);
+const buffered = new BufferedInput(backing);
+console.log(buffered.replace(backing.subarray(1)), backing[0], backing[1]);
+console.log(buffered.replace(backing), buffered.head(), backing[0], backing[1]);
+
+class RawBuffer {
+    private bytes: Uint8Array = new Uint8Array(2);
+    fill(): number {
+        this.bytes[0] = 11;
+        return this.bytes[0] + this.bytes.length;
+    }
+}
+console.log(new RawBuffer().fill());

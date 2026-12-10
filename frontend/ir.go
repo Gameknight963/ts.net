@@ -1635,7 +1635,7 @@ func exportIR(s *session) (result []byte, err error) {
 	}
 	hints = hints[:0]
 	for i, n := range b.nodes {
-		if n.kind == 13 && n.arrayParameterHint != 0 {
+		if (n.kind == 13 || n.kind == 57) && n.arrayParameterHint != 0 {
 			hints = append(hints, i+1, n.arrayParameterHint)
 		}
 	}

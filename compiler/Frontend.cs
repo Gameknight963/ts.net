@@ -117,11 +117,15 @@ internal static partial class CompilerFunctions
         {
             int node = r.id();
             int family = r.id();
-            if (node <= previous || node > nodeCount || family is < 1 or > 6 ||
-                get_node(node, c) is not { kind: NodeKind.Variable, symbol: not 0 } hint ||
+            if (node <= previous || node > nodeCount || family is < 1 or > 6)
+                throw new CompilationException("invalid frontend array parameter hint");
+            var hint = get_node(node, c);
+            if (hint.kind == NodeKind.ClassField && hint.name != 0 && family <= (int)OwnedArrayFamily.Int32)
+                c.ClassArrayFieldHints.Add(node, (OwnedArrayFamily)family);
+            else if (hint is not { kind: NodeKind.Variable, symbol: not 0 } ||
                 family > (int)OwnedArrayFamily.Int32 && !hint.constant)
                 throw new CompilationException("invalid frontend array parameter hint");
-            if (family <= (int)OwnedArrayFamily.Int32) c.ArrayParameterHints.Add(node, (OwnedArrayFamily)family);
+            else if (family <= (int)OwnedArrayFamily.Int32) c.ArrayParameterHints.Add(node, (OwnedArrayFamily)family);
             else if (family < 6) c.ScalarArrayParameterHints.Add(node, family == 4 ? TypeKind.Number : TypeKind.String);
             else c.NumberStringArrayLiteralHints.Add(node);
             previous = node;

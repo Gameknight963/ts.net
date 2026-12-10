@@ -52,7 +52,7 @@ internal sealed partial class MlirPlainClasses
 
     static bool SameField(Field field, Field other) =>
         field.Name == other.Name && field.Storage == other.Storage && field.MethodSymbol == other.MethodSymbol &&
-        field.StoredClosure == other.StoredClosure && (field.Nested == null ? other.Nested == null :
+        field.StoredClosure == other.StoredClosure && field.ArraySlot == other.ArraySlot && (field.Nested == null ? other.Nested == null :
             other.Nested != null && SameFieldLayout(field.Nested, other.Nested)) &&
         (field.RowLayout == null ? other.RowLayout == null :
             other.RowLayout != null && SameFieldLayout(field.RowLayout, other.RowLayout));

@@ -297,6 +297,9 @@ func (b *irBuilder) classInitializer(n *ast.Node, static bool, phase classFieldP
 			b.nodes[expression-1].typ = b.typ(b.c.GetUndefinedType())
 		}
 		b.nodes[statement-1].right = b.decoratedFieldValue(n, member, b.thisSymbol, expression)
+		if known && !static && b.nodes[statement-1].fourth == 0 {
+			b.nodes[statement-1].arrayParameterHint = ownedArrayParameterHint(b.c.GetTypeAtLocation(member.Name()))
+		}
 		if !static && b.assignClassFields && b.nativeClassFields && b.classAutoSlots[member] != 0 {
 			b.nodes[statement-1].children = b.node(20, member, "assigned backing storage")
 		}

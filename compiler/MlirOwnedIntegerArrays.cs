@@ -23,6 +23,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> GuardedRecordArrayTests = [];
     internal readonly HashSet<int> OwnedArrayFallbacks = [];
     internal readonly Dictionary<int, string> OwnedArrayRecordFields = [];
+    internal readonly Dictionary<int, string> ClassArrayFieldStorage = [];
     internal readonly HashSet<int> OwnedArrayAssertions = [];
     internal readonly HashSet<int> ByteJoinReceivers = [];
     internal readonly Dictionary<int, (int Operand, bool PresentOnTrue)> OwnedArrayPresenceComparisons = [];
@@ -38,7 +39,7 @@ internal sealed partial class MlirCapturePlan
 
     internal static bool ArrayViewStorage(string storage) => storage is ByteViewStorage or Uint16ViewStorage;
 
-    static string OwnedArrayStorage(OwnedArrayFamily family) => family switch
+    internal static string OwnedArrayStorage(OwnedArrayFamily family) => family switch
     {
         OwnedArrayFamily.Uint8 => Uint8ArrayStorage,
         OwnedArrayFamily.Uint16 => Uint16ArrayStorage,
@@ -79,7 +80,15 @@ internal sealed partial class MlirCapturePlan
         string storage = node.kind == NodeKind.Name ? TypedArrayBindings.GetValueOrDefault(node.symbol) :
             Uint8ArrayLiterals.ContainsKey(id) || OwnedByteCopies.ContainsKey(id) || OwnedByteConversions.ContainsKey(id) ? Uint8ArrayStorage :
             OwnedIntegerConstructions.GetValueOrDefault(id) ?? ownedArrayCalls.GetValueOrDefault(id);
+        if (storage == null && PlainClasses.Reads.TryGetValue(id, out var field) && field.ArraySlot != 0)
+            storage = ClassArrayFieldStorage.GetValueOrDefault(field.ArraySlot);
         return OwnedIntegerStorage(storage) || ArrayViewStorage(storage) ? storage : null;
+    }
+
+    void ValidateClassArrayFields()
+    {
+        if (ClassArrayFieldStorage.Count != PlainClasses.ArrayFields.Count)
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A class field needs proven typed array storage.");
     }
 
     void ValidateArrayCallbacks(Compiler c)
@@ -181,6 +190,7 @@ internal sealed partial class MlirCapturePlan
         var functions = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming,
                 parameter => CanUseOptionalArray(parameter) || CanUseArrayDefault(parameter), CanUseArrayDefault)
             .Concat(ClosedMethodCallSites())
+            .Concat(ClosedConstructorCallSites())
             .Concat(ArrayCallbackSites())
             .ToDictionary(group => group.Function.symbol);
         var calls = functions.Values
@@ -222,6 +232,27 @@ internal sealed partial class MlirCapturePlan
         var arrayViews = new Dictionary<int, ArrayView>();
         var viewSuccessors = new Dictionary<int, List<int>>();
         var byteConversions = new Dictionary<int, ByteArrayConversion>();
+        var classArrayWrites = new Dictionary<int, string>();
+        foreach (var (slot, field) in PlainClasses.ArrayFields)
+        {
+            if (field.Initializer != 0 && !RequireStore(field.Initializer)) return;
+            foreach (int write in field.Writes)
+            {
+                classArrayWrites.Add(write, field.Storage);
+                if (!RequireStore(N(write).right)) return;
+            }
+            foreach (int read in field.Reads)
+            {
+                if (!Queue(read, field.Storage)) return;
+                LinkArrayValue(field.Storage, slot, read);
+            }
+
+            bool RequireStore(int source)
+            {
+                LinkArrayValue(field.Storage, source, slot);
+                return Require(source, field.Storage);
+            }
+        }
         foreach (var (id, copy) in byteCopies)
         {
             if (!ExactByteWindow(copy, incoming, c) || !Require(copy.Source, Uint8ArrayStorage))
@@ -248,6 +279,8 @@ internal sealed partial class MlirCapturePlan
             var use = N(parent);
             if (byteRecordReads.Contains(id) && use.kind != NodeKind.Variable && !GuardArrayRead(id, storage)) return;
             if (copySources.Contains(id)) continue;
+            if (use.right == id && PlainClasses.ArrayFields.TryGetValue(parent, out var classField) &&
+                classField.Initializer == id) continue;
             if (storage == Uint8ArrayStorage && TryFindByteSetUse(id, incoming, c, out int set, out var transfer))
             {
                 if (byteSets.TryAdd(set, transfer) &&
@@ -346,6 +379,11 @@ internal sealed partial class MlirCapturePlan
                 fallbacks.Add(parent);
                 LinkArrayValue(storage, id, parent);
             }
+            else if (use.right == id && classArrayWrites.TryGetValue(parent, out string fieldStorage))
+            {
+                if (fieldStorage != storage || !Queue(parent, storage)) return;
+                LinkArrayValue(storage, id, parent);
+            }
             else if (use.right == id && PlainAssignment(use, c) && N(use.left).kind is NodeKind.Index or NodeKind.Property &&
                 PlanByteRecordWrite(parent, storage)) continue;
             else if (use.right == id && PlainAssignment(use, c) && PlainProperty(use.left))
@@ -367,7 +405,7 @@ internal sealed partial class MlirCapturePlan
                 LinkArrayValue(storage, id, FunctionOwner(parent));
             }
             else if (use.kind == NodeKind.Array && PlanTupleElement(id)) continue;
-            else if (use.kind == NodeKind.Call && use.left != id && calls.Contains(parent))
+            else if (use.kind is NodeKind.Call or NodeKind.Construct && use.left != id && calls.Contains(parent))
             {
                 foreach (var site in calls[parent])
                 {
@@ -407,6 +445,8 @@ internal sealed partial class MlirCapturePlan
              patternBindings.Values.Any(binding => binding.Producers.Any(id =>
                  viewValues.Contains(id) && !tupleViews.Contains(id))))) return;
         foreach (var (id, view) in arrayViews) OwnedArrayViews.Add(id, view);
+        foreach (var (slot, field) in PlainClasses.ArrayFields)
+            ClassArrayFieldStorage.Add(slot, viewValues.Contains(slot) ? ViewStorageForArray(field.Storage) : field.Storage);
         foreach (int id in viewValues)
             if (values.TryGetValue(id, out string storage)) viewValueStorage.Add(id, ViewStorageForArray(storage));
         typedDecodeInputs.UnionWith(decodeInputs);
@@ -519,7 +559,7 @@ internal sealed partial class MlirCapturePlan
         void LinkArrayValue(string storage, int source, int destination)
         {
             if (ViewStorageForArray(storage) == null ||
-                windowCalls.Count == 0 && PlainClasses.TupleMapCandidates.Count == 0) return;
+                windowCalls.Count == 0 && PlainClasses.TupleMapCandidates.Count == 0 && PlainClasses.ArrayFields.Count == 0) return;
             if (!viewSuccessors.TryGetValue(source, out var links)) viewSuccessors.Add(source, links = []);
             links.Add(destination);
         }
@@ -730,6 +770,24 @@ internal sealed partial class MlirCapturePlan
                 var sites = group.Select(site => site.Call).ToArray();
                 var arguments = sites.Select(call => MlirPlainClasses.CallbackNodes(c, N(call).children).ToArray()).ToArray();
                 yield return new(group.First().Target, sites, arguments);
+            }
+        }
+
+        IEnumerable<MlirPlainClasses.RootCallSites> ClosedConstructorCallSites()
+        {
+            foreach (var group in PlainClasses.Constructions.Where(entry => entry.Value.Body != 0).ToLookup(entry => entry.Value.Body))
+            {
+                var constructor = N(get_symbol(group.Key, c).function);
+                var parameters = MlirPlainClasses.CallbackNodes(c, N(constructor.fourth).next).ToArray();
+                if (!parameters.Any(c.ArrayParameterHints.ContainsKey)) continue;
+                var sites = group.Select(entry => entry.Key).ToArray();
+                var arguments = sites.Select(site =>
+                {
+                    var actuals = MlirPlainClasses.CallbackNodes(c, N(site).children).ToArray();
+                    if (actuals.Length != parameters.Length) Array.Resize(ref actuals, parameters.Length);
+                    return actuals;
+                }).ToArray();
+                yield return new(constructor with { children = N(constructor.fourth).next }, sites, arguments);
             }
         }
 
