@@ -177,6 +177,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_push_numeric_array({NumericArrayStorage}, !tsnet.number) -> f64");
         module.AppendLine($"  func.func private @__tsnet_pop_numeric_array({NumericArrayStorage}) -> !tsnet.number");
         module.AppendLine($"  func.func private @__tsnet_join_numeric_array({NumericArrayStorage}, !tsnet.string) -> !tsnet.string");
+        module.AppendLine($"  func.func private @__tsnet_index_of_numeric_array({NumericArrayStorage}, !tsnet.number, !tsnet.number) -> f64");
         module.AppendLine($"  func.func private @__tsnet_copy_within_numeric_array({NumericArrayStorage}, !tsnet.number, !tsnet.number, !tsnet.number) -> {NumericArrayStorage}");
         DeclareStringArrays();
         module.AppendLine("  func.func private @__tsnet_check_numeric_array_length(f64) -> f64");
@@ -614,6 +615,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_fill_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Fill"),
             ["__tsnet_push_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Push"),
             ["__tsnet_pop_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Pop"),
+            ["__tsnet_index_of_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "IndexOf"),
             ["__tsnet_copy_within_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "CopyWithin"),
             ["__tsnet_check_numeric_array_length"] = new("Tsnet.Runtime", "", "TypedNumberArray", "CheckPushLength"),
             ["__tsnet_debugger"] = new("Tsnet.Runtime", "", "Js", "DebugStatement"),

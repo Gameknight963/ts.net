@@ -44,6 +44,35 @@ public sealed class TypedNumberArray
 
     public static double Length(TypedNumberArray array) => array.elements.Length;
 
+    readonly struct IndexMatch(double? needle, bool implicitFillMatches) : IArrayMatch<double>
+    {
+        public bool Matches(double candidate)
+        {
+            if (candidate == needle) return true;
+            long bits = BitConverter.DoubleToInt64Bits(candidate);
+            return bits == NumberArrayMissing.MissingBits
+                ? implicitFillMatches
+                : !needle.HasValue && bits == NumberArrayMissing.MissingBits + 1;
+        }
+    }
+
+    public static double IndexOf(TypedNumberArray array, double? value, double? fromIndex)
+    {
+        if (value is double number && double.IsNaN(number)) return -1;
+        uint length = array.elements.Length;
+        uint start = JsArray.SliceBound(fromIndex.GetValueOrDefault(), length);
+        uint filled = Math.Min(length, array.filledLength);
+        if (start < filled)
+        {
+            var prefix = new IndexMatch(value, array.filledValue == value);
+            double found = array.elements.Find(start, filled, ref prefix);
+            if (found >= 0) return found;
+            start = filled;
+        }
+        var suffix = new IndexMatch(value, implicitFillMatches: false);
+        return array.elements.Find(start, length, ref suffix);
+    }
+
     public static string Join(TypedNumberArray array, string separator)
     {
         uint length = array.elements.Length;

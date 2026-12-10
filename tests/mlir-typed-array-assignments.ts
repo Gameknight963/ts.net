@@ -159,3 +159,21 @@ function replaceParameter(input: Uint8Array, replace: boolean): number {
 const originalParameter = new Uint8Array([7]);
 console.log(replaceParameter(originalParameter, true), originalParameter[0]);
 console.log(replaceParameter(originalParameter, false), originalParameter[0]);
+
+const searchValues: number[] = [2, 5, 8, 5, -0, NaN];
+searchValues[-1] = 9;
+console.log(searchValues.indexOf(5), searchValues.indexOf(5, -3.8), searchValues.indexOf(5, 1.8));
+console.log(searchValues.indexOf(5, -Infinity), searchValues.indexOf(5, Infinity), searchValues.indexOf(5, NaN));
+console.log(searchValues.indexOf(NaN), searchValues.indexOf(0), searchValues.indexOf(9));
+console.log(searchValues.indexOf(42, (searchValues.push(42), 0)));
+
+const sparseSearch: number[] = new Array<number>(70_000);
+const missingSearchValue: number = sparseSearch[1]!;
+sparseSearch[69_999] = missingSearchValue;
+sparseSearch[45_000] = 3;
+console.log(sparseSearch.indexOf(missingSearchValue), sparseSearch.indexOf(3), sparseSearch.indexOf(5));
+
+const filledSearch: number[] = new Array<number>(70_000).fill(5);
+filledSearch[70_001] = 8;
+filledSearch.copyWithin(0, 70_000, 70_001);
+console.log(filledSearch.indexOf(5), filledSearch.indexOf(8), filledSearch.indexOf(missingSearchValue));

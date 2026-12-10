@@ -21,3 +21,8 @@ function output(value?: Uint16Array | Int32Array): Uint16Array | Int32Array {
 }
 
 console.log(output(new Int32Array([65537]))[0], output()[0]);
+
+const searchValues: number[] = [2, 5, 5];
+const start: any = "-1";
+const needle: any = "5";
+console.log(searchValues.indexOf(needle), searchValues.indexOf(5, start));

@@ -219,6 +219,7 @@ internal static partial class MlirAssemblyEmitter
                 "Push" => Signature(Kind.Double, Kind.NumericArray, Kind.Number),
                 "Pop" => Signature(Kind.Number, Kind.NumericArray),
                 "Join" => Signature(Kind.String, Kind.NumericArray, Kind.String),
+                "IndexOf" => Signature(Kind.Double, Kind.NumericArray, Kind.Number, Kind.Number),
                 "CopyWithin" => Signature(Kind.NumericArray, Kind.NumericArray, Kind.Number, Kind.Number, Kind.Number),
                 "CheckPushLength" => Signature(Kind.Double, Kind.Double),
                 _ => false
