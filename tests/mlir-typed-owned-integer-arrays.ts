@@ -164,3 +164,22 @@ function fillFrequencyTable(): number {
 }
 
 console.log(fillFrequencyTable());
+
+const signedElements = new Int32Array([2147483647, -2147483648]);
+const copiedElements = new Int32Array(4);
+const adjustedElements = new Int32Array(4);
+for (let i = 0; i < copiedElements.length; i++) {
+    const key = i & 3;
+    const value = signedElements[key];
+    copiedElements[key] = value;
+    adjustedElements[key] = value + 1;
+}
+console.log(copiedElements[0], copiedElements[1], copiedElements[2],
+    adjustedElements[0], adjustedElements[1], adjustedElements[2]);
+
+function readWord(words: Uint16Array, key: number, unsigned: boolean): number {
+    return unsigned ? words[key >>> 0] : words[key | 0];
+}
+const indexedWords = new Uint16Array([0, 65535]);
+console.log(readWord(indexedWords, 0, true), readWord(indexedWords, 1, false), readWord(indexedWords, 2, false),
+    readWord(indexedWords, -1, false), readWord(indexedWords, -1, true), readWord(indexedWords, 2147483648, true));

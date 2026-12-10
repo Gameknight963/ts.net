@@ -250,6 +250,10 @@ public static partial class Js
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double? MlirReadUint16ArrayAt(ushort[] values, int index) =>
+        (uint)index < (uint)values.Length ? values[index] : null;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double? MlirReadInt32Array(int[] values, double key)
     {
         int index = unchecked((int)key);

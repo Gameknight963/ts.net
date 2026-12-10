@@ -19,6 +19,9 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding Uint8ArrayStoreBinding = new("Tsnet.Runtime", "", "Js", "MlirWriteUint8Array");
     static readonly MlirExternalBinding Uint16ArrayStoreBinding = new("Tsnet.Runtime", "", "Js", "MlirWriteUint16Array");
     static readonly MlirExternalBinding Int32ArrayStoreBinding = new("Tsnet.Runtime", "", "Js", "MlirWriteInt32Array");
+    static readonly MlirExternalBinding Uint8ArrayReadBinding = new("Tsnet.Runtime", "", "Js", "MlirReadByteNumber");
+    static readonly MlirExternalBinding Uint16ArrayReadBinding = new("Tsnet.Runtime", "", "Js", "MlirReadUint16Array");
+    static readonly MlirExternalBinding Int32ArrayReadBinding = new("Tsnet.Runtime", "", "Js", "MlirReadInt32Array");
     static readonly MlirExternalBinding EqualBinding = new("Tsnet.Runtime", "", "Js", "Equal");
     static readonly MlirExternalBinding UndefinedBinding = new("Tsnet.Runtime", "", "Js", "GetUndefined");
     static readonly MlirExternalBinding BoxStringBinding = new("Tsnet.Runtime", "", "Js", "MlirBoxString");
@@ -428,6 +431,7 @@ internal static partial class MlirAssemblyEmitter
         var frameSlots = new FrameSlots(plan, jsRuntime, functions, bindings);
         int indexGetInt32 = 0, indexGetInt32Number = 0, indexSetInt32 = 0, stringArrayReadAt = 0;
         int integerStoreConversion = 0;
+        int uint16ArrayReadAt = 0;
         int integerPairConversion = 0;
         int recordNumberRead = 0, recordNumberProbe = 0, invokeNumber1 = 0, equalsString = 0;
         foreach (var f in functions)
@@ -756,7 +760,7 @@ internal static partial class MlirAssemblyEmitter
                 Ins(0xfe05); // clt.un
                 Ins(0x39, skip);
                 Load(call.Operands[0]); Load(index);
-                if (!TryEmitExactInt32(call.Operands[2]))
+                if (!TryEmitExactInt32(call.Operands[2]) && !TryEmitIntegerArrayElement(call.Operands[2]))
                 {
                     Load(call.Operands[2]);
                     if (integerStoreConversion == 0)
@@ -765,6 +769,52 @@ internal static partial class MlirAssemblyEmitter
                 }
                 Ins(opcode);
                 Ins(-1, skip);
+                return true;
+            }
+            bool TryEmitIntegerArrayElement(int id)
+            {
+                if (!definitions.TryGetValue(id, out var select) ||
+                    select is not { Name: "arith.select", Operands: [int condition, int present, int missing] } ||
+                    !definitions.TryGetValue(missing, out var constant) ||
+                    !TryFloatLiteral(constant, out double number) || !double.IsNaN(number) ||
+                    !definitions.TryGetValue(present, out var payload) ||
+                    payload is not { Name: "tsnet.number_payload", Operands: [int element] } ||
+                    !definitions.TryGetValue(condition, out var defined) ||
+                    defined.Name != "tsnet.number_defined" || defined.Operands is not [int tested] || tested != element ||
+                    !definitions.TryGetValue(element, out var read) ||
+                    read is not { Name: "func.call", Attributes: [var attribute] } ||
+                    Text(attribute.NameHex) != "callee" || attribute.Value.Kind != "symbol" ||
+                    !byName.TryGetValue(Text(attribute.Value.Hex), out var callee) ||
+                    callee.Output.Kind != Kind.Number ||
+                    callee.Inputs is not [{ Kind: var array }, { Kind: Kind.Double }])
+                    return false;
+
+                bool fits = array switch
+                {
+                    Kind.ByteReadBuffer => Binds(callee, Uint8ArrayReadBinding),
+                    Kind.Uint16Array => Binds(callee, Uint16ArrayReadBinding),
+                    Kind.Int32Array => Binds(callee, Int32ArrayReadBinding),
+                    _ => false
+                };
+                if (!fits) return false;
+
+                // GetValueOrDefault gives the missing read a zero payload.
+                // Present values also fit directly in the integer store.
+                Load(present);
+                Ins(0x69); // conv.i4
+                return true;
+            }
+            bool TryEmitUint16ArrayRead(Function callee, MlirOperation call)
+            {
+                if (callee.Inputs is not [{ Kind: Kind.Uint16Array }, { Kind: Kind.Double }] ||
+                    callee.Output.Kind != Kind.Number || !Binds(callee, Uint16ArrayReadBinding) ||
+                    !TryProjectedInt32(call.Operands[1], out int index)) return false;
+                if (uint16ArrayReadAt == 0)
+                    uint16ArrayReadAt = plan.Method(6, jsRuntime, "MlirReadUint16ArrayAt", -10,
+                        [IlType(callee.Inputs[0]), -6]);
+                Load(call.Operands[0]);
+                Load(index);
+                Ins(0x28, uint16ArrayReadAt);
                 return true;
             }
             bool TrySignedIndex(Function callee, MlirOperation call, out int index, out bool store)
@@ -887,7 +937,8 @@ internal static partial class MlirAssemblyEmitter
                         foreach (var value in op.Results) {
                             Define(value, local: op.Name == "tsnet.local");
                             if (op.Name is "arith.constant" or "tsnet.string_constant" or "tsnet.number_pack"
-                                or "arith.sitofp" or "arith.uitofp" or "arith.addf" or "arith.subf" or "arith.mulf" or "arith.divf")
+                                or "arith.sitofp" or "arith.uitofp" or "arith.addf" or "arith.subf" or "arith.mulf" or "arith.divf"
+                                or "arith.select" or "tsnet.number_payload" or "tsnet.number_defined" or "func.call")
                                 definitions.Add(value.Id, op);
                         }
                         foreach (var region in op.Regions) Allocate(region.Blocks);
@@ -1434,6 +1485,7 @@ internal static partial class MlirAssemblyEmitter
                                 if (TryEmitExactInt32(op.Operands[0])) break;
                             }
                             if (TryEmitIntegerArrayStore(callee, op)) break;
+                            if (TryEmitUint16ArrayRead(callee, op)) break;
                             if (TryEmitStringArrayRead(callee, op)) break;
                             if (callee.Inputs.Length == 2 && callee.Inputs[0].Kind == Kind.CollectionView &&
                                 callee.Inputs[1].Kind == Kind.Int32 && callee.Output.Kind == Kind.CollectionBlock &&
