@@ -245,3 +245,20 @@ function recursiveManifest(): number {
 }
 
 console.log(recursiveManifest());
+
+function nullPrototypeEntry(key: string): number {
+    const files = Object.create(null) as Record<string, [Uint8Array, number]>;
+    const data = new Uint8Array(1);
+    data[0] = key.length;
+    files[key] = [data, 3];
+    const [bytes, count] = files[key];
+    let result = bytes[0] + count;
+    for (const name in files) {
+        const [stored, extra] = files[name];
+        result += stored[0] + extra;
+    }
+    return result;
+}
+
+console.log(nullPrototypeEntry("file.txt"), nullPrototypeEntry("__proto__"),
+    nullPrototypeEntry("toString"), nullPrototypeEntry("0"));

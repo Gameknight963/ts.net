@@ -8,6 +8,16 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, PrototypeCreation> PrototypeCreations = [];
     readonly Dictionary<int, (int Creation, int Push)> prototypePushArguments = [];
 
+    static bool ObjectCreateCall(Node call, Compiler c)
+    {
+        if (call is not { kind: NodeKind.Call, left: not 0, children: not 0, right: 0, third: 0, fourth: 0 } ||
+            get_node(call.left, c) is not
+                { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } property ||
+            !is_text(property.name, "create", c)) return false;
+        var receiver = get_node(property.left, c);
+        return receiver.kind == NodeKind.BuiltinNamespace && is_text(get_token(receiver.token, c).text, "Object", c);
+    }
+
     internal void ValidatePrototypeRecordLists()
     {
         if (prototypePushArguments.Values.Any(site => !ListPushes.Contains(site.Push)))
@@ -18,7 +28,6 @@ internal sealed partial class MlirPlainClasses
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         int Parent(int id) => captures.Parents.at(id);
-        bool Text(Node node, string text) => is_text(get_token(node.token, c).text, text, c);
         string Storage(int type) => type == 0 ? null : get_type(type, c).kind switch
         {
             TypeKind.Number => "!tsnet.number",
@@ -35,11 +44,7 @@ internal sealed partial class MlirPlainClasses
         bool CreateCall(int id)
         {
             var call = N(id);
-            return call is { kind: NodeKind.Call, children: not 0, right: 0, third: 0, fourth: 0 } &&
-                N(call.children) is { kind: NodeKind.Name, next: 0 } &&
-                N(call.left) is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } property &&
-                is_text(property.name, "create", c) && N(property.left).kind == NodeKind.BuiltinNamespace &&
-                Text(N(property.left), "Object");
+            return ObjectCreateCall(call, c) && N(call.children) is { kind: NodeKind.Name, next: 0 };
         }
 
         var nodes = Enumerable.Range(1, c.node_store.count());

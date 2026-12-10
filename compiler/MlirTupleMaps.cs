@@ -21,18 +21,28 @@ internal sealed partial class MlirPlainClasses
         Node N(int id) => id == 0 ? default : get_node(id, c);
         bool EmptyObject(Node node) => node is
             { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false };
-        var candidates = captures.Declarations.Where(pair => EmptyObject(N(pair.Value.Source.left))).ToArray();
+        int[] incoming = null;
+        var candidates = captures.Declarations.Select(pair =>
+            (pair.Key, Declaration: pair.Value, NullPrototype: NullPrototypeCall(pair.Value.Source.left)))
+            .Where(candidate => candidate.NullPrototype != 0 || EmptyObject(N(candidate.Declaration.Source.left))).ToArray();
         if (candidates.Length == 0) return;
+        incoming ??= RecordIncomingEdges(c);
         var declarations = captures.Declarations.ToLookup(pair => pair.Value.Storage.symbol);
         var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
             .ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var module = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
-        var incoming = RecordIncomingEdges(c);
         Dictionary<int, (RootCallSites Group, int Index)> directCalls = null;
 
-        foreach (var (id, declaration) in candidates)
+        // Replacing or exposing Object could change the result of an intrinsic creation.
+        var nullCreations = candidates.Where(candidate => candidate.NullPrototype != 0)
+            .Select(candidate => candidate.NullPrototype).ToHashSet();
+        if (nullCreations.Count != 0 && Enumerable.Range(1, c.node_store.count()).Any(ExposesObject))
+            nullCreations.Clear();
+
+        foreach (var (id, declaration, nullPrototype) in candidates)
         {
+            if (nullPrototype != 0 && !nullCreations.Contains(nullPrototype)) continue;
             var bindings = new HashSet<int>();
             var reads = new List<int>();
             var writes = new List<int>();
@@ -70,9 +80,9 @@ internal sealed partial class MlirPlainClasses
                 if (use.left != value) return false;
                 if (use.kind == NodeKind.Variable) return AddBinding(access);
                 int key = RecordReadName(use, c);
-                bool safeKey = key != 0 ? !InheritedObjectProperty(key, c) :
+                bool safeKey = key != 0 ? nullPrototype != 0 || !InheritedObjectProperty(key, c) :
                     use is { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } &&
-                    (SafeComputedKey(use.right) || EnumeratedKey(access, use));
+                    (SafeComputedKey(use.right, nullPrototype != 0) || EnumeratedKey(access, use));
                 if (!safeKey) return false;
 
                 int operation = captures.Parents.at(access);
@@ -141,6 +151,36 @@ internal sealed partial class MlirPlainClasses
             }
         }
 
+        int NullPrototypeCall(int id)
+        {
+            var node = N(id);
+            while (node is { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0, type: not 0 } &&
+                get_type(node.type, c).kind is TypeKind.Shape or TypeKind.Any or TypeKind.Unknown &&
+                is_text(get_token(node.token, c).text, "as", c))
+            {
+                incoming ??= RecordIncomingEdges(c);
+                if (incoming[id] != 1) return 0;
+                id = node.left;
+                node = N(id);
+            }
+            if (!ObjectCreateCall(node, c)) return 0;
+            incoming ??= RecordIncomingEdges(c);
+            if (incoming[id] != 1 || incoming[node.left] != 1 ||
+                incoming[N(node.left).left] != 1 || incoming[node.children] != 1) return 0;
+            return N(node.children) is { kind: NodeKind.Null, left: 0, right: 0, third: 0, fourth: 0, children: 0, next: 0 }
+                ? id : 0;
+        }
+
+        bool ExposesObject(int id)
+        {
+            var node = N(id);
+            if (node.kind is not (NodeKind.Name or NodeKind.BuiltinNamespace)) return false;
+            int text = node.kind == NodeKind.Name ? node.name : get_token(node.token, c).text;
+            if (is_text(text, "globalThis", c)) return true;
+            if (!is_text(text, "Object", c) || node.kind == NodeKind.Name && node.symbol != 0) return false;
+            return !nullCreations.Contains(captures.Parents.at(captures.Parents.at(id)));
+        }
+
         Dictionary<int, (RootCallSites Group, int Index)> DirectCalls()
         {
             var functionValues = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.FunctionValue)
@@ -152,10 +192,11 @@ internal sealed partial class MlirPlainClasses
             return calls;
         }
 
-        bool SafeComputedKey(int key)
+        bool SafeComputedKey(int key, bool nullPrototype)
         {
             if (incoming[key] != 1) return false;
             var expression = N(key);
+            if (nullPrototype && expression.type != 0 && get_type(expression.type, c).kind == TypeKind.String) return true;
             if (expression.kind == NodeKind.Name)
             {
                 if (declarations[expression.symbol].Count() != 1) return false;
