@@ -14,7 +14,8 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, int?> RecordListWrites = [];
     internal readonly Dictionary<int, Node> RecordSortComparators = [];
     internal sealed record RecordSort(Node Comparator, int[] Reads, int Capture);
-    sealed record RecordListFlow(HashSet<int> Results, Dictionary<int, bool> Bindings);
+    sealed record RecordListFlow(HashSet<int> Results, Dictionary<int, bool> Bindings,
+        HashSet<int> SuppliedLiterals, bool HasDefault);
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, HashSet<int> Copies,
         Dictionary<int, RecordSort> Sorts, List<int> DeferredItems, Dictionary<int, int?> Replacements,
@@ -182,7 +183,12 @@ internal sealed partial class MlirPlainClasses
         var stringArrayRecords = module.Where(id => captures.Declarations.TryGetValue(id, out var binding) &&
             ConstantBinding(binding) && binding.Source.left != 0 && N(binding.Source.left).kind == NodeKind.Object)
             .Select(id => captures.Declarations[id]).ToArray();
-        if (candidates.Length == 0 && fieldCandidates.Length == 0 && stringArrayRecords.Length == 0) return;
+        var defaults = captures.Declarations.Where(entry => entry.Value.IsParameter &&
+            OrdinaryDefaultParameter(entry.Value.Source) && OrdinaryArray(entry.Value.Source.left, empty: true) &&
+            !captures.TypedArrayBindings.ContainsKey(entry.Value.Storage.symbol) &&
+            declarations[entry.Value.Storage.symbol].Count() == 1).ToArray();
+        if (candidates.Length == 0 && fieldCandidates.Length == 0 && stringArrayRecords.Length == 0 &&
+            defaults.Length == 0) return;
 
         int Parent(int id) => captures.Parents.at(id);
         var ids = Enumerable.Range(1, c.node_store.count());
@@ -193,6 +199,7 @@ internal sealed partial class MlirPlainClasses
         Dictionary<int, RootCallSites> directCalls = null;
         Dictionary<int, (RootCallSites Sites, int Index)> callsById = null;
         ILookup<int, int> returns = null;
+        var defaultListBindings = new HashSet<int>();
 
         Dictionary<int, RootCallSites> DirectCalls() =>
             directCalls ??= FindRootCallSites(c, captures, names,
@@ -203,10 +210,34 @@ internal sealed partial class MlirPlainClasses
 
         foreach (var binding in stringArrayRecords)
             SelectStringArrayRecord(binding, c, captures, names, declarations, incoming);
+        if (defaults.Length != 0)
+        {
+            var calls = FindRootCallSites(c, captures, names,
+                ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol), incoming,
+                canOmit: OrdinaryDefaultParameter, supportsDefault: OrdinaryDefaultParameter)
+                .ToDictionary(site => site.Function.symbol);
+            foreach (var (declaration, binding) in defaults)
+            {
+                int owner = FunctionOwner(declaration);
+                int symbol = binding.Storage.symbol;
+                if (owner == 0 || defaultListBindings.Contains(symbol) || Lists.ContainsKey(symbol) ||
+                    !calls.TryGetValue(N(owner).symbol, out var sites)) continue;
+                int position = Array.IndexOf(CallbackNodes(c, sites.Function.children).ToArray(), declaration);
+                if (position < 0 || !names[symbol].All(reference =>
+                {
+                    int reader = FunctionOwner(reference);
+                    int site = reader == owner ? reference : captures.InlineVisitorCreation(reader, owner, c, incoming);
+                    return site != 0 && captures.InsideFunctionBody(site, owner, incoming, c);
+                })) continue;
+                SelectList(binding, captures.Captured.Contains(symbol),
+                    sites.Arguments.Select(arguments => arguments[position]).ToHashSet());
+            }
+        }
         foreach (var (declaration, binding) in candidates)
         {
             var type = get_type(binding.Storage.type, c);
             int symbol = binding.Storage.symbol;
+            if (defaultListBindings.Contains(symbol)) continue;
             bool visitorCapture = false;
             if (binding.Scope > 0 && captures.Captured.Contains(symbol) && !CapturedList(binding))
             {
@@ -243,7 +274,11 @@ internal sealed partial class MlirPlainClasses
             return id;
         }
 
-        void SelectList(MlirLexicalBinding binding, bool visitorCapture)
+        bool OrdinaryArray(int id, bool empty = false) => N(id) is
+            { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0, constant: false } array &&
+            (!empty || array.children == 0);
+
+        void SelectList(MlirLexicalBinding binding, bool visitorCapture, HashSet<int> defaultArguments = null)
         {
             int list = binding.Storage.symbol, literal = binding.Source.left;
             Field[] layout = null;
@@ -256,7 +291,7 @@ internal sealed partial class MlirPlainClasses
             var sorts = new Dictionary<int, RecordSort>();
             var deferredItems = new List<int>();
             var replacements = new Dictionary<int, int?>();
-            var flow = new RecordListFlow([], []);
+            var flow = new RecordListFlow([], [], [], defaultArguments != null);
             var requiredArguments = new Dictionary<int, int[]>();
             var requiredReturns = new Dictionary<int, int[]>();
             var checkedValues = new HashSet<int>();
@@ -305,6 +340,7 @@ internal sealed partial class MlirPlainClasses
             }
             else if (!IncludeItems(N(literal).children)) return;
             var pending = new Queue<int>(names[list]);
+            if (flow.HasDefault && (incoming[literal] != 1 || !defaultArguments.All(IncludeSuppliedList))) return;
             while (pending.TryDequeue(out int reference))
             {
                 if (!checkedValues.Add(reference)) continue;
@@ -314,7 +350,8 @@ internal sealed partial class MlirPlainClasses
                 if (member.third != 0 || member.fourth != 0) return;
                 if (member.left != reference)
                 {
-                    if (member.kind != NodeKind.Call || !PassListArgument(id, reference)) return;
+                    if (member.kind != NodeKind.Call ||
+                        !(flow.HasDefault && defaultArguments.Contains(reference)) && !PassListArgument(id, reference)) return;
                     continue;
                 }
                 if (member.kind == NodeKind.Return)
@@ -386,25 +423,55 @@ internal sealed partial class MlirPlainClasses
             foreach (var (assignment, index) in replacements)
                 if (index is int offset ? offset >= MinimumCount(assignment) : !BoundedPostIncrement(assignment)) return;
             bool hasTypedUse = indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
+                flow.HasDefault && (lengths.Count != 0 || pushes.Count != 0) ||
                 visitorCapture && pushes.Count != 0 ||
                 (flow.Results.Count != 0 || flow.Bindings.Count != 0 || CapturedList(binding) && pushes.Count != 0) &&
                 lengths.Count != 0;
             if (!hasTypedUse || deferredItems.Count == 0 &&
                 (layout == null || sorts.Values.Any(sort => sort.Reads.Any(read =>
                     !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number")))) return;
+            if (flow.HasDefault && deferredItems.Count != 0) return;
             // Fixed numeric records already have a lowering that can eliminate
             // list storage and checked index conversions.
-            if (flow.Results.Count == 0 && flow.Bindings.Count == 0 && map == null && deferredItems.Count == 0 &&
+            if (!flow.HasDefault && flow.Results.Count == 0 && flow.Bindings.Count == 0 && map == null && deferredItems.Count == 0 &&
                 binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 &&
                 sorts.Count == 0 && replacements.Count == 0 &&
                 layout.All(field => field.Storage == "!tsnet.number")) return;
             literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies, sorts,
                 deferredItems, replacements, map, Flow: flow));
+            if (flow.HasDefault)
+            {
+                defaultListBindings.Add(list);
+                defaultListBindings.UnionWith(flow.Bindings.Keys);
+            }
 
             bool AddListBinding(int symbol, bool moduleBinding) =>
-                symbol != list && !captures.Captured.Contains(symbol) && !captures.StaticBindings.ContainsKey(symbol) &&
+                symbol != list && !defaultListBindings.Contains(symbol) &&
+                !captures.Captured.Contains(symbol) && !captures.StaticBindings.ContainsKey(symbol) &&
                 !captures.TypedArrayBindings.ContainsKey(symbol) && !Lists.ContainsKey(symbol) &&
                 !LocalInstances.ContainsKey(symbol) && flow.Bindings.TryAdd(symbol, moduleBinding);
+
+            bool IncludeSuppliedList(int actual)
+            {
+                if (RecordDefaultArgumentMissing(actual, c)) return true;
+                if (incoming[actual] != 1) return false;
+                int source = actual;
+                if (N(actual) is { kind: NodeKind.Name } name)
+                {
+                    if (declarations[name.symbol].Count() != 1) return false;
+                    var (id, supplied) = declarations[name.symbol].Single();
+                    source = supplied.Source.left;
+                    if (source == 0 || !ConstantBinding(supplied)) return false;
+                    if (flow.SuppliedLiterals.Contains(source)) return flow.Bindings.ContainsKey(name.symbol);
+                    bool moduleBinding = supplied.Scope == 0;
+                    if (moduleBinding ? !module.Contains(id) : !names[name.symbol].All(read =>
+                        captures.BindingPrecedes(id, read, incoming, c))) return false;
+                    if (!AddListBinding(name.symbol, moduleBinding)) return false;
+                    foreach (int read in names[name.symbol]) pending.Enqueue(read);
+                }
+                return incoming[source] == 1 && OrdinaryArray(source) && flow.SuppliedLiterals.Add(source) &&
+                    IncludeItems(N(source).children);
+            }
 
             bool PassListArgument(int call, int reference)
             {
@@ -723,6 +790,8 @@ internal sealed partial class MlirPlainClasses
         RecordListCopies.UnionWith(list.Copies);
         if (list.Flow is {} flow)
         {
+            if (flow.HasDefault) DefaultRecordParameters.Add(list.Symbol);
+            foreach (int literal in flow.SuppliedLiterals) ListLiterals.Add(literal, layout);
             foreach (int function in flow.Results) ListResults.Add(function, layout);
             foreach (var (symbol, moduleAlias) in flow.Bindings)
             {

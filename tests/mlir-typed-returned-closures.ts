@@ -894,3 +894,24 @@ function appendOnlyDiagnostics(): void {
 collectDiagnostics();
 appendOnlyDiagnostics();
 collectDiagnostics();
+
+function collectDefaultDiagnostics(diagnostics: VisitorDiagnostic[] = []): void {
+    visitDiagnosticEntries({
+        onError: (code: number, offset: number): void => { diagnostics.push({ code, offset }); }
+    });
+    console.log("diagnostics", diagnostics.length);
+}
+
+function defaultDiagnosticArgument(): number {
+    console.log("evaluate default argument");
+    return 0;
+}
+
+collectDefaultDiagnostics();
+collectDefaultDiagnostics(undefined);
+collectDefaultDiagnostics(void defaultDiagnosticArgument());
+collectDefaultDiagnostics([{ code: 8, offset: 18 }]);
+const callerDiagnostics: VisitorDiagnostic[] = [{ code: 9, offset: 20 }];
+collectDefaultDiagnostics(callerDiagnostics);
+collectDefaultDiagnostics(callerDiagnostics);
+console.log(callerDiagnostics.length, callerDiagnostics[0].code, callerDiagnostics[4].offset);

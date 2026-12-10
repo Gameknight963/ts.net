@@ -479,3 +479,12 @@ function collectLateDiagnostics(): void {
 }
 
 collectLateDiagnostics();
+
+function collectMissingDiagnostics(diagnostics: { code: number }[] = []): void {
+    visitLateDiagnostics({ onError: (code: number): void => { diagnostics.push({ code }); } });
+    console.log(diagnostics.length);
+}
+
+collectMissingDiagnostics();
+try { collectMissingDiagnostics(null as unknown as { code: number }[]); }
+catch { console.log("null diagnostics"); }

@@ -293,6 +293,14 @@ internal sealed partial class MlirCapturePlan
             localArrowReaders[symbol] = readers.Select(reader => get_node(reader, c).symbol).ToHashSet();
     }
 
+    internal bool InsideFunctionBody(int id, int function, int[] incoming, Compiler c)
+    {
+        int body = get_node(function, c).left;
+        for (; id != 0 && incoming[id] == 1; id = Parents.at(id))
+            if (id == body) return true;
+        return false;
+    }
+
     internal bool BindingPrecedes(int declaration, int call, int[] incoming, Compiler c)
     {
         int Parent(int id) => Parents.at(id);

@@ -811,12 +811,14 @@ internal sealed partial class MlirCapturePlan
                         !BindingAlreadyTyped(symbol) &&
                         ScalarClosureStorage(binding.Storage, c) is ("!tsnet.number" or "!tsnet.optional_boolean"));
                     if (!Captured.Contains(symbol) || enclosing == 0 || Owner(declaration) != enclosing ||
-                        binding.IsParameter || binding.IsVar || binding.Source is not
+                        binding.IsParameter && (!listCapture || !PlainClasses.DefaultRecordParameters.Contains(symbol)) ||
+                        binding.IsVar || binding.Source is not
                             { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } ||
                         LocalArrowCells.ContainsKey(symbol) || !listCapture && !mutableCapture ||
-                        !BindingPrecedes(declaration, creation, incoming, c)) continue;
+                        !CaptureReady(declaration, binding, enclosing, creation)) continue;
                     int block = Parents.at(declaration), body = N(enclosing).left;
-                    if (block != body && (Parents.at(block) != body || !IsDeclaratorGroup(block, incoming, c))) continue;
+                    if (!binding.IsParameter && block != body &&
+                        (Parents.at(block) != body || !IsDeclaratorGroup(block, incoming, c))) continue;
                     candidates.Add((symbol, function, target.symbol, helpers));
                 }
             }
@@ -836,7 +838,7 @@ internal sealed partial class MlirCapturePlan
                     get_symbol(ProvisionalVisitorHelpers[helper].Arrow.Sites.Function.symbol, c).function));
                 if (!names[symbol].All(read => incoming[read] == 1 &&
                     (readers.Contains(Owner(read)) ||
-                        Owner(read) == enclosing && BindingPrecedes(declaration, read, incoming, c)))) continue;
+                        Owner(read) == enclosing && CaptureReady(declaration, binding, enclosing, read)))) continue;
                 MlirPlainClasses.ClosureObject receiver;
                 if (binding.Source.constant)
                     receiver = new(symbol, [], PlainClasses.Lists[symbol], ListReceiver: true);
@@ -851,6 +853,10 @@ internal sealed partial class MlirCapturePlan
                 result.Add((symbol, receiver, group.Select(candidate => candidate.Target).Distinct().ToArray(), helpers));
             }
             return result.ToArray();
+
+            bool CaptureReady(int declaration, MlirLexicalBinding binding, int owner, int site) =>
+                binding.IsParameter ? InsideFunctionBody(site, owner, incoming, c) :
+                    BindingPrecedes(declaration, site, incoming, c);
         }
 
         Dictionary<(int Argument, int Formal), string> FindRoutedScalars(RecordClosure[] candidates,
