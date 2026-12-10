@@ -1426,7 +1426,16 @@ func (b *irBuilder) lower(n *ast.Node) int {
 	}
 	b.registerUsingBinding(n, &row)
 	b.contextualObject(n, &row)
+	checkedType := row.typ
 	b.preserveDynamicType(n, &row)
+	if n.Kind == ast.KindPropertyAccessExpression && row.kind == 5 && row.fourth == 0 &&
+		checkedType != 0 && checkedType != row.typ {
+		checked := b.types[checkedType-1]
+		if checked.kind == 7 && checked.element != 0 && b.types[checked.element-1].kind == 6 &&
+			b.c.IsArrayType(b.c.GetTypeAtLocation(n)) {
+			row.arrayParameterHint = 7 // property with checked record array type
+		}
+	}
 	b.deletableLiteral(n, &row)
 	if n.Kind == ast.KindPropertyAccessExpression && row.kind == 5 && row.fourth == 0 && row.typ != 0 && b.types[row.typ-1].kind == 1 && n.Expression().Kind == ast.KindIdentifier {
 		storage := b.nodes[row.left-1].typ
@@ -1647,7 +1656,7 @@ func exportIR(s *session) (result []byte, err error) {
 	}
 	hints = hints[:0]
 	for i, n := range b.nodes {
-		if (n.kind == 13 || n.kind == 32 || n.kind == 57) && n.arrayParameterHint != 0 {
+		if (n.kind == 5 || n.kind == 13 || n.kind == 32 || n.kind == 57) && n.arrayParameterHint != 0 {
 			hints = append(hints, i+1, n.arrayParameterHint)
 		}
 	}

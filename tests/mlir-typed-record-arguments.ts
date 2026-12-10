@@ -809,6 +809,28 @@ function searchChildren(): number {
 
 console.log(searchChildren());
 
+function searchParentChildren(): number {
+    const root: TreeEntry = { weight: 0, children: [] };
+    console.log(root.children ? "present empty list" : "missing empty list");
+    const first = makeChild(root, 7);
+    const second = makeChild(root, 7);
+    const leaf = makeChild(first, 11);
+    console.log(first.parent!.children!.indexOf(second), first.parent!.children![0].weight);
+    console.log(leaf.parent!.parent!.children!.length);
+    if (!first.parent || !first.parent.children) return -1;
+
+    try { console.log(root.parent!.children!.indexOf(first)); }
+    catch { console.log("missing parent"); }
+    delete root.children;
+    try { console.log(first.parent!.children!.indexOf(first)); }
+    catch { console.log("missing parent list"); }
+    try { console.log(first.parent!.children![markTreeOperand("linked index", 0)].weight); }
+    catch { console.log("missing linked index receiver"); }
+    return root.weight;
+}
+
+console.log(searchParentChildren());
+
 interface NameOptions { filename?: string }
 
 function printFilename(options: NameOptions): number {

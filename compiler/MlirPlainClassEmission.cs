@@ -311,7 +311,12 @@ internal sealed partial class MlirFrontend
         {
             var classes = owner.captures.PlainClasses;
             var receiver = N(source);
-            if (receiver.kind == NodeKind.Assert && classes.RecordAssertions.Contains(source)) receiver = N(receiver.left);
+            while (receiver.kind == NodeKind.Assert && classes.RecordAssertions.Contains(source))
+            {
+                if (classes.RecursiveRecordReads.Contains(source)) return true;
+                source = receiver.left;
+                receiver = N(source);
+            }
             return classes.RecursiveRecordReads.Contains(source) || classes.NullableRowResultCalls.Contains(source) ||
                 receiver.kind == NodeKind.Name && classes.NullableRecordBindings.Contains(receiver.symbol) ||
                 classes.NullableListReads.Contains(source) && !IsBoundedClassIndex(source);

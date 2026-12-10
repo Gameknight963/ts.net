@@ -262,6 +262,7 @@ internal sealed partial class MlirPlainClasses
         var recursiveUses = new Dictionary<int, RecursiveListUse>();
         var recursiveSearches = new HashSet<int>();
         var recursiveFieldNames = new HashSet<int>();
+        var recursiveListReceiverLinks = new HashSet<int>();
         var iterationBindings = new HashSet<int>();
         int ReturnOwner(int id)
         {
@@ -417,17 +418,38 @@ internal sealed partial class MlirPlainClasses
             int field = ListField(list);
             int assertion = field == list ? 0 : list;
             if (incoming[field] != 1 || N(field) is not { kind: NodeKind.Property, right: 0 } access ||
-                RecordReadName(access, c) == 0 || Reads.ContainsKey(field) ||
-                N(access.left) is not { kind: NodeKind.Name } receiver || incoming[access.left] != 1 ||
-                !arrayTest && !IsRecordArray(list) && !arrayCheckedFields.Contains((receiver.symbol, access.name)) ||
-                Origin(access.left) is not {} owner || consumed.Contains(access.left)) continue;
+                RecordReadName(access, c) == 0 || Reads.ContainsKey(field)) continue;
+            bool namedReceiver = N(access.left).kind == NodeKind.Name;
+            if (!arrayTest && !IsRecordArray(list) &&
+                !(namedReceiver && arrayCheckedFields.Contains((N(access.left).symbol, access.name)))) continue;
+            int rootReceiver = access.left;
+            List<int> links = null, linkAssertions = null;
+            while (incoming[rootReceiver] == 1 && !Reads.ContainsKey(rootReceiver))
+            {
+                var receiver = N(rootReceiver);
+                if (receiver is { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                    NonNullAssertion(rootReceiver))
+                    (linkAssertions ??= []).Add(rootReceiver);
+                else if (RecordReadName(receiver, c) != 0)
+                    (links ??= []).Add(rootReceiver);
+                else break;
+                rootReceiver = receiver.left;
+            }
+            if (incoming[rootReceiver] != 1 || N(rootReceiver).kind != NodeKind.Name ||
+                Origin(rootReceiver) is not {} owner || consumed.Contains(rootReceiver)) continue;
             MlirLexicalBinding iteration = null;
             if (operation.kind == NodeKind.ForOf)
             {
                 iteration = IterationBinding(id, operation);
                 if (iteration == null) continue;
             }
-            consumed.Add(access.left);
+            consumed.Add(rootReceiver);
+            if (links != null)
+            {
+                owner.Reads.AddRange(links);
+                recursiveListReceiverLinks.UnionWith(links);
+            }
+            if (linkAssertions != null) owner.ReceiverAssertions.AddRange(linkAssertions);
             var elements = RecursiveElements(owner);
             if (iteration != null)
             {
@@ -464,8 +486,8 @@ internal sealed partial class MlirPlainClasses
         bool NonNullAssertion(int id) =>
             is_text(get_token(N(id).token, c).text, "non-null assertion", c);
         bool IsNumericIndex(int id) => id != 0 && N(id).type != 0 && get_type(N(id).type, c).kind == TypeKind.Number;
-        bool IsRecordArray(int id) => N(id).type != 0 && get_type(N(id).type, c) is
-            { kind: TypeKind.Array, element: not 0 } array &&
+        bool IsRecordArray(int id) => c.RecordArrayPropertyHints.Contains(ListField(id)) ||
+            N(id).type != 0 && get_type(N(id).type, c) is { kind: TypeKind.Array, element: not 0 } array &&
             get_type(array.element, c).kind is (TypeKind.Shape or TypeKind.Any);
 
         void AddInput(RecordBinding binding, int id, int budget = 64, bool rebindsLocal = false)
@@ -999,6 +1021,7 @@ internal sealed partial class MlirPlainClasses
             var pending = new Queue<int>(reads);
             while (pending.TryDequeue(out int id))
             {
+                if (recursiveListReceiverLinks.Contains(id)) continue;
                 var field = fields[RecordReadName(N(id), c)];
                 if (field.Storage != SelfRecordField)
                 {
@@ -1294,8 +1317,9 @@ internal sealed partial class MlirPlainClasses
                      (!arrayFields.ContainsKey(field.Name) || MlirCapturePlan.ViewStorageForArray(field.Storage) != expected.Storage)))))
                 continue;
             if (reads.Any(id => !fields.TryGetValue(RecordReadName(N(id), c), out var field) || Reads.ContainsKey(id) ||
-                linkedInputs.ContainsKey(id) && field.Storage != SelfRecordField ||
-                recursiveFieldReads.Contains(id) != (field.Storage == SelfListField) ||
+                (linkedInputs.ContainsKey(id) || recursiveListReceiverLinks.Contains(id)) && field.Storage != SelfRecordField ||
+                (recursiveFieldReads.Contains(id) ? field.Storage != SelfListField :
+                    field.Storage == SelfListField && !IsTruthRead(id)) ||
                 arrayFields.ContainsKey(RecordReadName(N(id), c)) && !captures.OwnedArrayRecordFields.ContainsKey(id) &&
                     !IsTruthRead(id) && BitwiseArrayOperand(id) == 0))
                 continue;

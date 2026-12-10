@@ -1783,7 +1783,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (value.Type == PrimitiveValueStorage) return Call("__tsnet_primitive_truthy", "i1", value);
             if (value.Type.StartsWith("!tsnet.clr_delegate<", StringComparison.Ordinal))
                 return Instruction($"\"tsnet.clr_delegate_present\"({value.Name}) : ({value.Type}) -> i1", "i1");
-            if (value.Type.StartsWith("!tsnet.clr_record<{", StringComparison.Ordinal))
+            if (value.Type.StartsWith("!tsnet.clr_record<{", StringComparison.Ordinal) ||
+                value.Type.StartsWith("!tsnet.clr_record_list<{", StringComparison.Ordinal))
                 return Not(RecordsEqual(value, MissingRecord(value.Type)));
             if (value.Type == TextDecoderStorage) return Boolean(true);
             if ((owner.captures.OptionalOwnedArrayParameters.Contains(node.symbol) ||

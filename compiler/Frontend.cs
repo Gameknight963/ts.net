@@ -125,10 +125,16 @@ internal static partial class CompilerFunctions
         {
             int node = r.id();
             int family = r.id();
-            if (node <= previous || node > nodeCount || family is < 1 or > 6)
+            if (node <= previous || node > nodeCount || family is < 1 or > 7)
                 throw new CompilationException("invalid frontend array parameter hint");
             var hint = get_node(node, c);
-            if (hint.kind == NodeKind.ClassField && hint.name != 0 && family <= (int)OwnedArrayFamily.Int32)
+            if (family == 7)
+            {
+                if (hint is not { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0, fourth: 0, children: 0 })
+                    throw new CompilationException("invalid frontend record array property hint");
+                c.RecordArrayPropertyHints.Add(node);
+            }
+            else if (hint.kind == NodeKind.ClassField && hint.name != 0 && family <= (int)OwnedArrayFamily.Int32)
                 c.ClassArrayFieldHints.Add(node, (OwnedArrayFamily)family);
             else if (hint.kind == NodeKind.Array && family == 6)
                 c.ContextualNumberStringArrays.Add(node);
