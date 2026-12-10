@@ -94,7 +94,7 @@ internal static partial class MlirAssemblyEmitter
             foreach (var part in type.Inputs.Concat(type.Outputs)) CheckType(part, function, source);
             return;
         }
-        if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "byte_view" or "uint16_view" or "text_decoder" or "uint16_array" or "int32_array" or "uint32_array" or "numeric_array" or
+        if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "byte_record" or "byte_view" or "uint16_view" or "text_decoder" or "uint16_array" or "int32_array" or "uint32_array" or "numeric_array" or
             "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" or
             "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or "clr_string_array_list" or
             "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "regexp" or "regexp_array" or "regexp_match" or "string_or_regexp" or "string_array" or "optional_string" ||
@@ -105,6 +105,14 @@ internal static partial class MlirAssemblyEmitter
 
     static bool IsTypedExternal(Function function, MlirExternalBinding binding)
     {
+        if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedByteRecord" })
+            return binding.Method switch
+            {
+                "Create" => Signature(Kind.ByteRecord),
+                "Get" => Signature(Kind.ByteView, Kind.ByteRecord, Kind.String),
+                "Set" => Signature(Kind.Void, Kind.ByteRecord, Kind.String, Kind.ByteView),
+                _ => false
+            };
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedError" })
             return binding.Method switch
             {
@@ -382,6 +390,8 @@ internal static partial class MlirAssemblyEmitter
             "MlirWholeByteView" => Signature(Kind.ByteView, Kind.ByteReadBuffer),
             "MlirSubarrayByteView" => Signature(Kind.ByteView, Kind.ByteView, Kind.Number, Kind.Number),
             "MlirByteViewLength" => Signature(Kind.Double, Kind.ByteView),
+            "MlirCheckedByteViewLength" => Signature(Kind.Double, Kind.ByteView),
+            "MlirRequireByteViewIndex" => Signature(Kind.ByteView, Kind.ByteView, Kind.Number),
             "MlirReadByteView" => Signature(Kind.Number, Kind.ByteView, Kind.Double),
             "MlirWriteByteView" => Signature(Kind.Void, Kind.ByteView, Kind.Double, Kind.Double),
             "MlirCopyByteView" => Signature(Kind.ByteReadBuffer, Kind.ByteView, Kind.Number, Kind.Number),

@@ -1,0 +1,161 @@
+using System.Globalization;
+using System.Text;
+using Tsnet.Mlir;
+using static Tsnet.Compiler.CompilerFunctions;
+
+namespace Tsnet.Compiler;
+
+internal sealed partial class MlirCapturePlan
+{
+    internal const string ByteRecordStorage = "!tsnet.byte_record";
+    internal readonly HashSet<int> ByteRecordBindings = [];
+    internal readonly HashSet<int> ByteRecordReturns = [];
+    internal readonly HashSet<int> ByteRecordCreations = [];
+    internal readonly HashSet<int> ByteRecordReads = [];
+    internal readonly HashSet<int> ByteRecordWrites = [];
+
+    sealed record ByteRecordPlan(int Function, int[] Bindings, int[] Creations, int[] Reads, Dictionary<int, int> Writes);
+
+    Dictionary<int, ByteRecordPlan> FindByteRecords(Compiler c, ILookup<int, int> names, ILookup<int, int> functionValues,
+        ILookup<int, int> returns, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
+        HashSet<int> module, int[] incoming)
+    {
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        bool EmptyObject(int id) => incoming[id] == 1 && N(id) is
+            { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false };
+        var sites = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming)
+            .ToDictionary(site => get_symbol(site.Function.symbol, c).function);
+        var plans = new Dictionary<int, ByteRecordPlan>();
+        foreach (var (id, binding) in Declarations)
+        {
+            if (!EmptyObject(binding.Source.left)) continue;
+            var symbols = new HashSet<int>();
+            var creations = new List<int> { binding.Source.left };
+            var reads = new HashSet<int>();
+            var writes = new Dictionary<int, int>();
+            var seenReturns = new HashSet<int>();
+            int function = 0;
+            if (!AddBinding(id) || writes.Count == 0) continue;
+            if (function != 0)
+            {
+                var site = sites[function];
+                var expressions = MlirPlainClasses.RecordReturnExpressions(site.Function, c, this, returns, incoming);
+                if (site.Calls.Length == 0 || !seenReturns.IsSubsetOf(expressions) ||
+                    expressions.Any(expression => !seenReturns.Contains(expression) && !EmptyObject(expression)) ||
+                    !site.Calls.All(call => Use(call, allowReturn: false))) continue;
+                creations.AddRange(expressions.Where(expression => !seenReturns.Contains(expression)));
+            }
+            if (writes.Keys.Any(plans.ContainsKey)) continue;
+            var plan = new ByteRecordPlan(function == 0 ? 0 : sites[function].Function.symbol,
+                symbols.ToArray(), creations.ToArray(), reads.ToArray(), writes);
+            foreach (int write in writes.Keys) plans.Add(write, plan);
+
+            bool AddBinding(int declaration)
+            {
+                if (!Declarations.TryGetValue(declaration, out var lexical) ||
+                    lexical.IsVar || lexical.IsParameter || lexical.Source is not
+                    { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } variable ||
+                    declarations[variable.symbol].Count() != 1 ||
+                    (lexical.Scope == 0 ? !module.Contains(declaration) : Captured.Contains(variable.symbol)))
+                    return false;
+                return symbols.Add(variable.symbol) && names[variable.symbol].All(use => Use(use, allowReturn: true));
+            }
+
+            bool Use(int value, bool allowReturn)
+            {
+                int parent = Parents.at(value);
+                var use = N(parent);
+                if (incoming[value] != 1 || incoming[parent] != 1 || use.left != value) return false;
+                if (use.kind == NodeKind.Variable) return AddBinding(parent);
+                if (use.kind == NodeKind.Return && allowReturn)
+                {
+                    int owner = parent;
+                    while (owner != 0 && N(owner).kind != NodeKind.Function) owner = Parents.at(owner);
+                    if (!sites.ContainsKey(owner) || function != 0 && function != owner) return false;
+                    function = owner;
+                    return seenReturns.Add(value);
+                }
+                if (use.third != 0 || use.fourth != 0 || use.children != 0) return false;
+                int key = use.kind switch
+                {
+                    NodeKind.Property when use.right == 0 => use.name,
+                    NodeKind.Index when N(use.right).kind == NodeKind.String => get_token(N(use.right).token, c).text,
+                    _ => 0
+                };
+                if (key == 0 && (use.kind != NodeKind.Index || use.right == 0 ||
+                    N(use.right).type == 0 || get_type(N(use.right).type, c).kind != TypeKind.String)) return false;
+
+                int operation = Parents.at(parent);
+                var assignment = N(operation);
+                if (assignment.left == parent && PlainAssignment(assignment, c) && incoming[operation] == 1)
+                    return writes.TryAdd(operation, assignment.right);
+                if (key == 0 || !SafeByteRecordRead(key, c) ||
+                    !MlirPlainClasses.ReadOnlyUse(parent, c, Parents, stopAtOuterProperty: true)) return false;
+                return reads.Add(parent);
+            }
+        }
+        return plans;
+    }
+
+    static bool SafeByteRecordRead(int key, Compiler c)
+    {
+        var bytes = new byte[text_size(key, c)];
+        for (int i = 0; i < bytes.Length; i++) bytes[i] = text_byte(key, i, c);
+        string name = Encoding.UTF8.GetString(bytes);
+        // An array assigned to __proto__ exposes both its numeric elements and
+        // the inherited string members of Object and Uint8Array to this record.
+        return !double.TryParse(name, NumberStyles.Float, CultureInfo.InvariantCulture, out _) &&
+            name is not ("BYTES_PER_ELEMENT" or "__defineGetter__" or "__defineSetter__" or "__lookupGetter__" or
+                "__lookupSetter__" or "__proto__" or "at" or "buffer" or "byteLength" or "byteOffset" or "constructor" or
+                "copyWithin" or "entries" or "every" or "fill" or "filter" or "find" or "findIndex" or "findLast" or
+                "findLastIndex" or "forEach" or "hasOwnProperty" or "includes" or "indexOf" or "isPrototypeOf" or "join" or
+                "keys" or "lastIndexOf" or "length" or "map" or "propertyIsEnumerable" or "reduce" or "reduceRight" or
+                "reverse" or "set" or "setFromBase64" or "setFromHex" or "slice" or "some" or "sort" or "subarray" or
+                "toBase64" or "toHex" or "toLocaleString" or "toReversed" or "toSorted" or "toString" or "valueOf" or "values" or "with");
+    }
+}
+
+internal sealed partial class MlirFrontend
+{
+    const string ByteRecordStorage = MlirCapturePlan.ByteRecordStorage;
+
+    void DeclareByteRecordHelpers()
+    {
+        if (captures.ByteRecordCreations.Count == 0) return;
+        module.AppendLine($"  func.func private @__tsnet_new_byte_record() -> {ByteRecordStorage}");
+        module.AppendLine($"  func.func private @__tsnet_get_byte_record({ByteRecordStorage}, !tsnet.string) -> {ByteViewStorage}");
+        module.AppendLine($"  func.func private @__tsnet_set_byte_record({ByteRecordStorage}, !tsnet.string, {ByteViewStorage})");
+        module.AppendLine($"  func.func private @__tsnet_checked_byte_view_length({ByteViewStorage}) -> f64");
+        module.AppendLine($"  func.func private @__tsnet_require_byte_view_index({ByteViewStorage}, !tsnet.number) -> {ByteViewStorage}");
+    }
+
+    static void BindByteRecordHelpers(Dictionary<string, MlirExternalBinding> bindings)
+    {
+        bindings.Add("__tsnet_new_byte_record", new("Tsnet.Runtime", "", "TypedByteRecord", "Create"));
+        bindings.Add("__tsnet_get_byte_record", new("Tsnet.Runtime", "", "TypedByteRecord", "Get"));
+        bindings.Add("__tsnet_set_byte_record", new("Tsnet.Runtime", "", "TypedByteRecord", "Set"));
+        bindings.Add("__tsnet_checked_byte_view_length", new("Tsnet.Runtime", "", "Js", "MlirCheckedByteViewLength"));
+        bindings.Add("__tsnet_require_byte_view_index", new("Tsnet.Runtime", "", "Js", "MlirRequireByteViewIndex"));
+    }
+
+    sealed partial class Body
+    {
+        Value ByteRecordKey(Node member) => member.kind == NodeKind.Property
+            ? Literal(member.name) : StringOperandOr(member.right, "undefined");
+
+        Value ReadByteRecord(Node member) => Call("__tsnet_get_byte_record", ByteViewStorage,
+            Expect(Expression(member.left), ByteRecordStorage, member), ByteRecordKey(member));
+
+        Value WriteByteRecord(Node assignment)
+        {
+            var member = N(assignment.left);
+            var record = Expect(Expression(member.left), ByteRecordStorage, member);
+            var key = ByteRecordKey(member);
+            var value = Expression(assignment.right);
+            var view = value.Type == ByteViewStorage ? value
+                : Call("__tsnet_whole_byte_view", ByteViewStorage, Expect(value, RawByteArray, assignment));
+            Effect("__tsnet_set_byte_record", record, key, view);
+            return value;
+        }
+    }
+}

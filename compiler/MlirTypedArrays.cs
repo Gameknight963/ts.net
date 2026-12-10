@@ -478,7 +478,8 @@ internal sealed partial class MlirFrontend
                 if (CanBeMissingStringRow(array, node.left))
                     array = Call("__tsnet_require_string_array_index", StringArrayStorage, array, Pack(key));
                 if (owner.captures.GuardedOwnedArrayReads.ContainsKey(node.left))
-                    array = Call($"__tsnet_require_{IntegerArrayFamily(array.Type)}_array_index", array.Type, array, Pack(key));
+                    array = Call(array.Type == ByteViewStorage ? "__tsnet_require_byte_view_index"
+                        : $"__tsnet_require_{IntegerArrayFamily(array.Type)}_array_index", array.Type, array, Pack(key));
                 return new(array, key, true);
             }
             if (node.kind == NodeKind.Property && node.right == 0 && node.fourth == 0 && owner.Text(node.name) == "length")
@@ -489,7 +490,8 @@ internal sealed partial class MlirFrontend
         Value TypedArrayRead(Reference reference, Node node)
         {
             if (!reference.Numeric && owner.captures.GuardedOwnedArrayReads.ContainsKey(node.left))
-                return Call($"__tsnet_checked_{IntegerArrayFamily(reference.Receiver.Type)}_array_length", "f64", reference.Receiver);
+                return Call(reference.Receiver.Type == ByteViewStorage ? "__tsnet_checked_byte_view_length"
+                    : $"__tsnet_checked_{IntegerArrayFamily(reference.Receiver.Type)}_array_length", "f64", reference.Receiver);
             if (MlirCapturePlan.ArrayViewStorage(reference.Receiver.Type))
             {
                 string viewFamily = ViewFamily(reference.Receiver.Type);

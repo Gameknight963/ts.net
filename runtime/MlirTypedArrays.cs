@@ -119,6 +119,18 @@ public static partial class Js
     }
 
     public static double MlirByteViewLength(ArraySegment<byte> values) => values.Count;
+    public static double MlirCheckedByteViewLength(ArraySegment<byte> values)
+    {
+        RequirePropertyReceiver(values.Array != null, "length");
+        return values.Count;
+    }
+
+    public static ArraySegment<byte> MlirRequireByteViewIndex(ArraySegment<byte> values, double? index)
+    {
+        if (values.Array == null) throw NullishIndexError(false, index);
+        return values;
+    }
+
     public static double MlirUint16ViewLength(ArraySegment<ushort> values) => values.Count;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -177,6 +177,9 @@ internal sealed partial class MlirCapturePlan
         Dictionary<int, OwnedTupleColumn> tupleColumns = null;
         var tupleElements = new HashSet<int>();
         var queuedTupleColumns = new HashSet<OwnedTupleColumn>();
+        Dictionary<int, ByteRecordPlan> byteRecordPlans = null;
+        var activeByteRecords = new HashSet<ByteRecordPlan>();
+        var byteRecordReads = new HashSet<int>();
         var pending = new Queue<int>();
         foreach (var (id, storage) in constructors) Queue(id, storage);
         foreach (int id in byteLiterals.Keys) Queue(id, Uint8ArrayStorage);
@@ -207,6 +210,9 @@ internal sealed partial class MlirCapturePlan
             }
             if (incoming[id] != 1) return;
             string storage = values[id];
+            int parent = Parents.at(id);
+            var use = N(parent);
+            if (byteRecordReads.Contains(id) && use.kind != NodeKind.Variable && !GuardArrayRead(id, storage)) return;
             if (copySources.Contains(id)) continue;
             if (storage == Uint8ArrayStorage && TryFindByteSetUse(id, incoming, c, out int set, out var transfer))
             {
@@ -214,8 +220,6 @@ internal sealed partial class MlirCapturePlan
                     (!Require(transfer.Target, Uint8ArrayStorage) || !Require(transfer.Window.Source, Uint8ArrayStorage))) return;
                 continue;
             }
-            int parent = Parents.at(id);
-            var use = N(parent);
             if (storage == Uint8ArrayStorage && TextDecoderCalls.TryGetValue(parent, out var decode) && decode.Input == id)
             {
                 decodeInputs.Add(id);
@@ -308,6 +312,8 @@ internal sealed partial class MlirCapturePlan
                 fallbacks.Add(parent);
                 LinkArrayValue(storage, id, parent);
             }
+            else if (use.right == id && PlainAssignment(use, c) && N(use.left).kind is NodeKind.Index or NodeKind.Property &&
+                PlanByteRecordWrite(parent, storage)) continue;
             else if (use.right == id && PlainAssignment(use, c) && PlainProperty(use.left))
             {
                 if (!recordFields.TryAdd(parent, storage)) return;
@@ -344,6 +350,7 @@ internal sealed partial class MlirCapturePlan
         // Representation follows values into their destinations. In particular a
         // view parameter does not force the caller's original array off byte[].
         var viewValues = arrayViews.Keys.ToHashSet();
+        viewValues.UnionWith(byteRecordReads);
         var views = new Queue<int>(viewValues);
         while (views.TryDequeue(out int current))
             if (viewSuccessors.TryGetValue(current, out var destinations))
@@ -384,6 +391,14 @@ internal sealed partial class MlirCapturePlan
         foreach (var (id, storage) in projections) OptionalOwnedArrayProjections.Add(id, storage);
         foreach (var (symbol, binding) in patternBindings) RequiredRecordArrayBindings.Add(symbol, (binding.Pattern, binding.Storage));
         foreach (int id in tupleElements) OwnedArrayTupleElements.Add(id, values[id]);
+        foreach (var record in activeByteRecords)
+        {
+            if (record.Function != 0) ByteRecordReturns.Add(record.Function);
+            ByteRecordBindings.UnionWith(record.Bindings);
+            ByteRecordCreations.UnionWith(record.Creations);
+            ByteRecordReads.UnionWith(record.Reads);
+            ByteRecordWrites.UnionWith(record.Writes.Keys);
+        }
         OwnedArrayFallbacks.UnionWith(fallbacks);
         foreach (var (id, storage) in recordFields) OwnedArrayRecordFields.Add(id, storage);
         GuardedRecordArrayTests.UnionWith(recordArrayTests);
@@ -518,6 +533,24 @@ internal sealed partial class MlirCapturePlan
         {
             tupleColumns ??= FindOwnedTupleColumns(c, names, functionValues, returns, declarations, incoming);
             return tupleColumns.ContainsKey(element) && tupleElements.Add(element);
+        }
+
+        bool PlanByteRecordWrite(int assignment, string storage)
+        {
+            if (storage != Uint8ArrayStorage) return false;
+            byteRecordPlans ??= FindByteRecords(c, names, functionValues, returns, declarations, module, incoming);
+            if (!byteRecordPlans.TryGetValue(assignment, out var record)) return false;
+            if (activeByteRecords.Contains(record)) return true;
+            if (record.Writes.Values.Any(value => required.TryGetValue(value, out string expected) && expected != storage) ||
+                record.Reads.Any(values.ContainsKey)) return false;
+            activeByteRecords.Add(record);
+            foreach (int value in record.Writes.Values) Require(value, storage);
+            foreach (int read in record.Reads)
+            {
+                byteRecordReads.Add(read);
+                Queue(read, storage);
+            }
+            return true;
         }
 
         bool QueueTupleBindings()
@@ -955,6 +988,11 @@ internal sealed partial class MlirCapturePlan
             if (!bindings.TryAdd(symbol, storage)) return bindings[symbol] == storage;
             foreach (int use in names[symbol]) LinkArrayValue(storage, id, use);
             bool borrow = CanBorrowCapturedArray(symbol);
+            if (!binding.IsParameter && byteRecordReads.Contains(binding.Source.left))
+            {
+                if (!binding.Storage.constant) return false;
+                return names[symbol].All(read => GuardArrayRead(read, storage) && Queue(read, storage));
+            }
             if (!binding.IsParameter && PlainProperty(binding.Source.left))
                 return BindNullableLocal(id, binding, storage);
             if (binding.Storage.constant && !binding.IsParameter)
@@ -1063,6 +1101,7 @@ internal sealed partial class MlirFrontend
     void DeclareOwnedArrayHelpers()
     {
         DeclareByteViewHelpers();
+        DeclareByteRecordHelpers();
         if (captures.ByteJoinReceivers.Count != 0)
         {
             module.AppendLine($"  func.func private @__tsnet_check_byte_join_receiver({RawByteArray})");
@@ -1076,7 +1115,8 @@ internal sealed partial class MlirFrontend
         }
         foreach (string type in captures.OptionalOwnedArrayParameters.Concat(captures.NullableOwnedArrayLocals)
                      .Select(symbol => captures.TypedArrayBindings[symbol])
-                     .Concat(captures.OwnedArrayRecordFields.Values).Distinct())
+                     .Concat(captures.OwnedArrayRecordFields.Values)
+                     .Concat(captures.GuardedOwnedArrayReads.Values).Distinct())
         {
             string family = IntegerArrayFamily(type);
             module.AppendLine($"  func.func private @__tsnet_missing_{family}_array() -> {type}");
@@ -1122,6 +1162,7 @@ internal sealed partial class MlirFrontend
     static void BindOwnedArrayHelpers(Dictionary<string, MlirExternalBinding> bindings)
     {
         BindByteViewHelpers(bindings);
+        BindByteRecordHelpers(bindings);
         bindings.Add("__tsnet_check_byte_join_receiver", new("Tsnet.Runtime", "", "Js", "MlirCheckByteJoinReceiver"));
         bindings.Add("__tsnet_join_byte_array", new("Tsnet.Runtime", "", "Js", "MlirJoinByteArray"));
         bindings.Add("__tsnet_join_byte_view", new("Tsnet.Runtime", "", "Js", "MlirJoinByteView"));

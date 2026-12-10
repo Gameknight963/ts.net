@@ -73,7 +73,9 @@ internal sealed partial class MlirFrontend
 
     void DeclareByteViewHelpers()
     {
-        foreach (string storage in captures.OwnedArrayViews.Values.Select(view => view.Storage).Distinct())
+        var storages = captures.OwnedArrayViews.Values.Select(view => view.Storage);
+        if (captures.ByteRecordCreations.Count != 0) storages = storages.Append(ByteViewStorage);
+        foreach (string storage in storages.Distinct())
         {
             string family = ViewFamily(storage);
             string raw = storage == ByteViewStorage ? RawByteArray : RawUint16Array;

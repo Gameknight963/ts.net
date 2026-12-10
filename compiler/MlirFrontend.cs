@@ -463,6 +463,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
     string StorageType(Node node)
     {
+        if (captures.ByteRecordBindings.Contains(node.symbol) ||
+            node.kind == NodeKind.Function && captures.ByteRecordReturns.Contains(node.symbol)) return ByteRecordStorage;
         if (node.kind == NodeKind.Function && captures.ErrorResults.Contains(node.symbol)) return ErrorStorage;
         if (captures.ErrorBindings.Contains(node.symbol)) return ErrorLayoutType(captures.ErrorBindingOrigins.GetValueOrDefault(node.symbol));
         if (captures.RegexCallbackScalars.TryGetValue(node.symbol, out string callbackScalar)) return callbackScalar;
@@ -2789,6 +2791,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value ExpressionCore(int id, bool discardResult = false)
         {
+            if (owner.captures.ByteRecordCreations.Contains(id)) return Call("__tsnet_new_byte_record", ByteRecordStorage);
+            if (owner.captures.ByteRecordReads.Contains(id)) return ReadByteRecord(N(id));
+            if (owner.captures.ByteRecordWrites.Contains(id)) return WriteByteRecord(N(id));
             if (owner.captures.PlainClasses.TupleLiterals.TryGetValue(id, out var tuple))
                 return ConstructLiteralRecord(id, N(id), tuple);
             if (owner.captures.MissingOwnedArrayLiterals.TryGetValue(id, out string missingArray))

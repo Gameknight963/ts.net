@@ -38,7 +38,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addTypes<ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType, ClrNumberExecutorType>();
     addTypes<ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrNumberArrayDelegateType, ClrStringArrayListType>();
     addTypes<Uint8ArrayType, Uint32ArrayType, NumericArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringOrRegExpType, StringArrayType>();
-    addTypes<Uint16ArrayType, Int32ArrayType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType>();
+    addTypes<Uint16ArrayType, Int32ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType>();
     addOperations<StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
     addOperations<TryCatchOp, LeaveProtectedOp>();
     addOperations<ErrorNewOp, ErrorBaseOp>();
@@ -256,6 +256,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     if (tag == "string") return StringType::get(getContext());
     if (tag == "value") return ValueType::get(getContext());
     if (tag == "uint8_array") return Uint8ArrayType::get(getContext());
+    if (tag == "byte_record") return ByteRecordType::get(getContext());
     if (tag == "byte_view") return ByteViewType::get(getContext());
     if (tag == "uint16_view") return Uint16ViewType::get(getContext());
     if (tag == "text_decoder") return TextDecoderType::get(getContext());
@@ -348,6 +349,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
 void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const {
     if (mlir::isa<ValueType>(type)) { printer << "value"; return; }
     if (mlir::isa<Uint8ArrayType>(type)) { printer << "uint8_array"; return; }
+    if (mlir::isa<ByteRecordType>(type)) { printer << "byte_record"; return; }
     if (mlir::isa<ByteViewType>(type)) { printer << "byte_view"; return; }
     if (mlir::isa<Uint16ViewType>(type)) { printer << "uint16_view"; return; }
     if (mlir::isa<TextDecoderType>(type)) { printer << "text_decoder"; return; }
@@ -761,7 +763,7 @@ mlir::LogicalResult LocalOp::verify() {
          !mlir::isa<Uint8ArrayType, Uint16ArrayType, Int32ArrayType>(element)))
         return emitOpError("requires the default memory space or a typed array byref slot");
     if (!element.isF64() && !element.isSignlessInteger(1) &&
-        !mlir::isa<StringType, ValueType, Uint8ArrayType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrRecordType, ClrRecordListType,
+        !mlir::isa<StringType, ValueType, Uint8ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrRecordType, ClrRecordListType,
             ClrListType, ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
             ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrStringArrayListType>(element))
         return emitOpError("requires a supported local element type");

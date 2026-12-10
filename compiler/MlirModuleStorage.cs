@@ -43,6 +43,7 @@ internal sealed partial class MlirCapturePlan
             string type = ErrorBindings.Contains(node.symbol) ? ErrorStorage :
                 TextEncoderBindings.Contains(node.symbol) ? "i1" :
                 TextDecoderBindings.Contains(node.symbol) ? TextDecoderStorage :
+                ByteRecordBindings.Contains(node.symbol) ? ByteRecordStorage :
                 RegExpBindings.Contains(node.symbol) ? RegExpStorage :
                 RegExpMatchBindings.Contains(node.symbol) ? RegExpMatchStorage :
                 NumericCollectionBindings.TryGetValue(node.symbol, out string collection) ? collection :
