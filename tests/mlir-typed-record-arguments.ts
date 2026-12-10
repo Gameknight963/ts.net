@@ -583,6 +583,28 @@ console.log(walkParentsThroughHelpers(0), walkParentsThroughHelpers(2), walkPare
 
 interface TreeEntry { weight: number; parent?: TreeEntry; children?: TreeEntry[] }
 
+interface LabeledTreeEntry {
+    weight: number;
+    label?: string;
+    parent?: LabeledTreeEntry;
+    children?: LabeledTreeEntry[];
+}
+
+function observeLinkedLabels(label: string): void {
+    const root: LabeledTreeEntry = { weight: 1, children: [] };
+    const branch: LabeledTreeEntry = { weight: 2, label, parent: root, children: [] };
+    const leaf: LabeledTreeEntry = { weight: 3, label: undefined, parent: branch };
+    root.children!.push(branch);
+    branch.children!.push(leaf);
+    const first = root.children![0];
+    const last = branch.children![0];
+    console.log(last.parent!.label ?? "missing branch", first.parent!.label ?? "missing root");
+    console.log(last.label === undefined, first === branch, last === leaf);
+}
+
+observeLinkedLabels("title");
+observeLinkedLabels("");
+
 function childCount(node: TreeEntry): number { return node.children!.length; }
 
 function markTreeOperand(label: string, value: number): number {

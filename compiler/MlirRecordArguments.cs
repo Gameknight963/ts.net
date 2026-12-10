@@ -1040,7 +1040,22 @@ internal sealed partial class MlirPlainClasses
             if (literals.Length != 0 && component.All(binding => binding.List == null && binding.Patterns.Count == 0))
             {
                 var stringFields = literals.SelectMany(literal => literal.Value)
-                    .Where(field => field.Storage == "!tsnet.string").Select(field => field.Name).ToHashSet();
+                    .Where(field => field.Storage is "!tsnet.string" or "!tsnet.optional_string")
+                    .Select(field => field.Name).ToHashSet();
+                if (recursive)
+                {
+                    // A field can be read only after following a link. Infer its
+                    // storage from the literals before collecting linked reads.
+                    foreach (var group in literals.SelectMany(literal => literal.Value).GroupBy(field => field.Name))
+                    {
+                        if (!stringFields.Contains(group.Key) || InheritedObjectProperty(group.Key, c) ||
+                            group.Any(field => field.Storage != missingField &&
+                                field.Storage is not ("!tsnet.string" or "!tsnet.optional_string")) ||
+                            group.Count() == literals.Length && !group.Any(field => field.Storage == missingField))
+                            continue;
+                        optionalFields.TryAdd(group.Key, new(group.Key, 0, "!tsnet.optional_string"));
+                    }
+                }
                 var numberFields = literals.SelectMany(literal => literal.Value)
                     .Where(field => field.Storage == "!tsnet.number").Select(field => field.Name).ToHashSet();
                 var shortCircuits = component.SelectMany(binding => binding.ScalarShortCircuits).ToHashSet();
@@ -1081,7 +1096,8 @@ internal sealed partial class MlirPlainClasses
             var layout = optionalFields.Count == 0 ? first :
                 first.Where(field => !optionalFields.ContainsKey(field.Name)).Concat(optionalFields.Values).ToArray();
             if (layout.Length == 0 || recursive && layout.Any(field =>
-                field.Storage is not (SelfRecordField or SelfListField or "!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string")))
+                field.Storage is not (SelfRecordField or SelfListField or "!tsnet.number" or "!tsnet.optional_boolean" or
+                    "!tsnet.string" or "!tsnet.optional_string")))
                 continue;
             var fields = layout.ToDictionary(field => field.Name);
             if (component.Any(binding => binding.Deletes.Any(id => !CanDeleteField(id, binding))))
