@@ -279,7 +279,11 @@ internal sealed partial class MlirCapturePlan
         {
             if (!pending.TryDequeue(out int id))
             {
-                if (QueueRequiredRecordInput()) continue;
+                if (QueueRequiredInput() is bool queued)
+                {
+                    if (!queued) return;
+                    continue;
+                }
                 if (QueueTupleBindings()) continue;
                 if (!tryHints) break;
                 tryHints = false;
@@ -607,7 +611,8 @@ internal sealed partial class MlirCapturePlan
             return true;
         }
 
-        bool QueueRequiredRecordInput()
+        // Null means the remaining inputs need a different proof.
+        bool? QueueRequiredInput()
         {
             foreach (var (reference, storage) in required)
             {
@@ -623,6 +628,10 @@ internal sealed partial class MlirCapturePlan
                     patternBindings.ContainsKey(name.symbol) || bindings.ContainsKey(name.symbol) ||
                     TypedArrayBindings.ContainsKey(name.symbol) || declarations[name.symbol].Count() != 1) continue;
                 var (declaration, binding) = declarations[name.symbol].Single();
+                if (binding.IsParameter && !binding.Source.constant && OrdinaryForwardingParameter(binding.Source) &&
+                    c.ArrayParameterHints.TryGetValue(declaration, out var family) && OwnedArrayStorage(family) == storage &&
+                    functions.ContainsKey(N(FunctionOwner(declaration)).symbol))
+                    return BindParameterInFunction(name.symbol, storage);
                 if (QueueGuardedRecordWindow(declaration, binding, storage)) return true;
                 int pattern = Parents.at(declaration);
                 var destructure = N(pattern);
@@ -642,7 +651,7 @@ internal sealed partial class MlirCapturePlan
                 foreach (int read in names[name.symbol]) Queue(read, storage);
                 return true;
             }
-            return false;
+            return null;
         }
 
         bool PlanTupleElement(int element)

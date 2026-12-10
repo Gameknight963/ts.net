@@ -307,8 +307,11 @@ class StreamFrame {
         this.bytes = new Uint8Array(options ? ((options as StreamFrameOptions).size ?? 2) : 3);
         const prefix = options && (options as StreamFrameOptions).dictionary &&
             (options as StreamFrameOptions).dictionary!.subarray(0, prefixEnd());
-        if (prefix) this.bytes.set(prefix);
+        this.copyPrefix(new Uint8Array(0));
+        if (prefix) this.copyPrefix(prefix);
     }
+
+    private copyPrefix(prefix: Uint8Array): void { this.bytes.set(prefix); }
 
     publish(): number {
         if (this.onData) this.onData(this.bytes);

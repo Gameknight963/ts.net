@@ -33,3 +33,12 @@ function distinguishAbsence(options?: { dictionary?: Uint8Array | null }): numbe
 }
 
 console.log(distinguishAbsence(), distinguishAbsence({ dictionary: null }), distinguishAbsence(supplied));
+
+function copyFirst(target: Uint8Array, input: Uint8Array): number {
+    target.set(input);
+    return target[0];
+}
+
+const arrayLike = { 0: 19, length: 1 } as unknown as Uint8Array;
+console.log(copyFirst(new Uint8Array(1), new Uint8Array([5])),
+    copyFirst(new Uint8Array(1), arrayLike));
