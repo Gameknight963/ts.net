@@ -5,6 +5,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal readonly Dictionary<int, int> RecordClosureCalls = [];
+    internal readonly HashSet<int> VoidRecordClosures = [];
 
     sealed record RecordClosure(Node Factory, Node Function, int Creation,
         int[] State, int[] Bindings, int[] Calls, int[] StoredValues,
@@ -234,6 +235,81 @@ internal sealed partial class MlirCapturePlan
             TypeKind.String => "!tsnet.optional_string",
             _ => null
         };
+
+    void PlanReturnedCallbackWrappers(Compiler c)
+    {
+        Node N(int id) => get_node(id, c);
+        if (!Declarations.Values.Any(binding => binding.IsParameter && Captured.Contains(binding.Storage.symbol) &&
+            get_type(binding.Storage.type, c).kind == TypeKind.Any)) return;
+        var ids = Enumerable.Range(1, c.node_store.count());
+        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        var values = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
+        var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
+        var module = ModuleVariableDeclarations(c.statements, c).ToHashSet();
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var roots = MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming).ToArray();
+        var closures = FindRecordClosures(c, roots, names, values, declarations, module, incoming).Values
+            .Where(closure => closure.StoredValues.Length == 0 && closure.Calls.Length != 0 &&
+                closure.State.Any(id => Declarations[id].IsParameter && ScalarClosureStorage(N(id), c) == null))
+            .ToArray();
+        if (closures.Length == 0) return;
+        var factories = closures.Select(closure => closure.Factory.symbol).ToHashSet();
+        var parameters = closures.SelectMany(closure => closure.State)
+            .Where(id => Declarations[id].IsParameter).Select(id => N(id).symbol).ToHashSet();
+        var callbacks = MlirPlainClasses.FindCallbacks(c, this, names, values, incoming, module,
+            roots.Where(root => factories.Contains(root.Function.symbol)), closureCaptures: parameters)
+            .Where(group => parameters.Contains(group.Parameter) && group.Targets.All(target =>
+                (group.ReturnsVoid || ScalarClosureStorage(target, c) != null) &&
+                MlirPlainClasses.CallbackNodes(c, target.children).All(id => ScalarClosureStorage(N(id), c) != null)))
+            .ToDictionary(group => group.Parameter);
+        if (callbacks.Count == 0) return;
+
+        HashSet<int> valueReturning = null;
+        foreach (var closure in closures)
+        {
+            int function = closure.Function.symbol;
+            int owner = get_symbol(function, c).function;
+            bool returnsVoid = ScalarClosureStorage(closure.Function, c) == null;
+            if (returnsVoid && ((valueReturning ??= MlirPlainClasses.ValueReturningFunctions(c, this)).Contains(owner) ||
+                closure.Calls.Any(call => N(Parents.at(call)) is not { kind: NodeKind.Expression } statement ||
+                    statement.left != call))) continue;
+            if (closure.Bindings.Any(id => StaticBindings.ContainsKey(N(id).symbol) ||
+                PlainClasses.Instances.ContainsKey(N(id).symbol) || PlainClasses.LocalInstances.ContainsKey(N(id).symbol)) ||
+                closure.Calls.Any(RecordClosureCalls.ContainsKey)) continue;
+
+            var state = new Dictionary<int, MlirPlainClasses.Field>();
+            var groups = new List<MlirPlainClasses.CallbackGroup>();
+            foreach (int id in closure.State)
+            {
+                var binding = N(id);
+                if (callbacks.TryGetValue(binding.symbol, out var group) &&
+                    names[binding.symbol].All(read => Owner(read) == owner) &&
+                    !group.Targets.Any(target => TypedCallbackTargets.Contains(target.symbol)) &&
+                    !group.Bindings.Keys.Any(TypedCallbackBindings.ContainsKey))
+                {
+                    bool presenceOnly = group.Projection != null && group.Targets.Length == 1;
+                    state.Add(binding.symbol, new(binding.name, 0, presenceOnly ? "i1" : "!tsnet.clr_delegate",
+                        CallbackSignature: presenceOnly ? default : group.Targets[0]));
+                    groups.Add(group);
+                }
+                else if (ScalarClosureStorage(binding, c) is {} storage)
+                    state.Add(binding.symbol, new(binding.name, 0, storage));
+            }
+            if (groups.Count == 0 || state.Count != closure.State.Length ||
+                groups.SelectMany(group => group.Targets).GroupBy(target => target.symbol).Any(group => group.Count() != 1))
+                continue;
+            foreach (var group in groups) group.Select(this);
+            SelectRecordClosure(closure, state, module, c);
+            if (returnsVoid) VoidRecordClosures.Add(function);
+        }
+
+        int Owner(int id)
+        {
+            while (id != 0 && N(id).kind != NodeKind.Function) id = Parents.at(id);
+            return id;
+        }
+    }
 
     void PlanMutableReturnedClosures(Compiler c)
     {

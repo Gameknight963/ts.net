@@ -310,6 +310,7 @@ internal sealed partial class MlirFrontend
         bool IsVoidTypedBody => IsVoidPromiseCallback ||
             function is {} fn && (owner.captures.VoidDirectArrows.Contains(fn.symbol) ||
                 owner.captures.VoidCallbackTargets.Contains(fn.symbol) ||
+                owner.captures.VoidRecordClosures.Contains(fn.symbol) ||
                 owner.captures.TypedMicrotaskCallbacks.Contains(fn.symbol));
 
         Node[] LocalArrowCaptures(Node function) =>

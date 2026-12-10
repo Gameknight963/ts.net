@@ -93,7 +93,11 @@ internal sealed partial class MlirFrontend
                     throw RejectTyped(call, "A returned closure argument needs general value storage");
                 arguments[i + 1] = DirectArgument(inputs[i], parameters[i], call);
             }
-            return Unpack(Call(owner.FunctionName(target), owner.AbiType(target), arguments));
+            string function = owner.FunctionName(target);
+            if (!owner.captures.VoidRecordClosures.Contains(target.symbol))
+                return Unpack(Call(function, owner.AbiType(target), arguments));
+            Effect(function, arguments);
+            return new("", "void");
         }
 
         Value ThenTypedPromise(Node call)

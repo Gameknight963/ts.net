@@ -135,7 +135,7 @@ internal sealed partial class MlirPlainClasses
         parameter.constant && OrdinaryForwardingParameter(parameter) && parameter.type != 0 &&
         get_type(parameter.type, c).kind is TypeKind.Any or TypeKind.Shape;
 
-    static IEnumerable<int> CallbackNodes(Compiler c, int first)
+    internal static IEnumerable<int> CallbackNodes(Compiler c, int first)
     {
         for (int id = first; id != 0; id = get_node(id, c).next) yield return id;
     }
@@ -162,6 +162,7 @@ internal sealed partial class MlirPlainClasses
                 int parameter = N(entry).symbol;
                 if (captures.Captured.Contains(parameter) && closureCaptures?.Contains(parameter) != true ||
                     captures.TypedCallbackBindings.ContainsKey(parameter) ||
+                    captures.ProjectedCallbackBindings.Contains(parameter) ||
                     declarations[parameter].Count() != 1) continue;
                 var uses = names[parameter].ToArray();
                 if (uses.Length == 0) continue;
@@ -170,9 +171,10 @@ internal sealed partial class MlirPlainClasses
                 CallbackProjection projection = null;
                 if (!uses.Zip(calls).All(pair => ExactCall(pair.Second, pair.First)))
                 {
-                    if (regexResults || closureCaptures != null ||
+                    if (regexResults ||
                         (ProjectGuardedParameter(N(entry), uses, argumentIds) ??
-                         ProjectOption(N(entry), uses, argumentIds)) is not {} option) continue;
+                         (closureCaptures == null ? ProjectOption(N(entry), uses, argumentIds) : null))
+                        is not {} option) continue;
                     (projection, calls, argumentIds) = option;
                 }
                 var bindings = new Dictionary<int, MlirLexicalBinding>();
@@ -261,14 +263,7 @@ internal sealed partial class MlirPlainClasses
 
         bool ReturnsValue(Node function)
         {
-            valueReturningFunctions ??= Enumerable.Range(1, c.node_store.count())
-                .Where(id => N(id) is { kind: NodeKind.Return, left: not 0 })
-                .Select(id =>
-                {
-                    int owner = captures.Parents.at(id);
-                    while (owner != 0 && N(owner).kind != NodeKind.Function) owner = captures.Parents.at(owner);
-                    return owner;
-                }).ToHashSet();
+            valueReturningFunctions ??= ValueReturningFunctions(c, captures);
             return valueReturningFunctions.Contains(get_symbol(function.symbol, c).function);
         }
 
@@ -414,4 +409,14 @@ internal sealed partial class MlirPlainClasses
                 N(node.left) is { kind: NodeKind.Name } name && name.symbol == local.symbol;
         }
     }
+
+    internal static HashSet<int> ValueReturningFunctions(Compiler c, MlirCapturePlan captures) =>
+        Enumerable.Range(1, c.node_store.count())
+            .Where(id => get_node(id, c) is { kind: NodeKind.Return, left: not 0 })
+            .Select(id =>
+            {
+                int owner = captures.Parents.at(id);
+                while (owner != 0 && get_node(owner, c).kind != NodeKind.Function) owner = captures.Parents.at(owner);
+                return owner;
+            }).ToHashSet();
 }

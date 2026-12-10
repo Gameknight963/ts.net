@@ -47,3 +47,28 @@ function work(): number {
 }
 
 console.log(work());
+
+type Notice = (value: number) => void;
+
+function offsetNotice(callback: Notice, offset: number): Notice {
+    return (value: number): void => { callback(value + offset); };
+}
+
+const firstNotice = offsetNotice((value: number): void => { console.log("first", value); }, 2);
+const secondNotice = offsetNotice((value: number): void => { console.log("second", value); }, 7);
+firstNotice(10);
+secondNotice(10);
+firstNotice(0);
+
+function guardedNotice(offset: number, callback?: Notice): Notice {
+    return (value: number): void => {
+        if (callback) callback(value + offset);
+    };
+}
+
+function printNotice(value: number): void { console.log("guarded", value); }
+const silentNotice = guardedNotice(90);
+const activeNotice = guardedNotice(20, printNotice);
+silentNotice(1);
+activeNotice(1);
+guardedNotice(40, undefined)(2);
