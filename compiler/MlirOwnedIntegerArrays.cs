@@ -499,7 +499,7 @@ internal sealed partial class MlirCapturePlan
              PlainClasses.PayloadArrayAccesses.Any(access => PlainClasses.Writes.ContainsKey(access.Key) &&
                 viewValues.Contains(access.Value.PayloadSlot)) ||
              bindings.Keys.Any(symbol => viewValues.Contains(declarations[symbol].Single().Key) &&
-                (optional.ContainsKey(symbol) || nullableLocals.Contains(symbol) || uninitialized.Contains(symbol) || CanBorrowCapturedArray(symbol))) ||
+                (optional.ContainsKey(symbol) || nullableLocals.Contains(symbol) || uninitialized.Contains(symbol) || CanBorrowCapturedReference(symbol))) ||
              recordFields.Keys.Any(id => viewValues.Contains(id) && !viewRecordFields.Contains(id) &&
                  !(PlainClasses.PayloadArrayAccesses.TryGetValue(id, out var field) && viewValues.Contains(field.PayloadSlot))) ||
              tupleElements.Any(id => viewValues.Contains(id) && !tupleViews.Contains(id)) ||
@@ -964,7 +964,7 @@ internal sealed partial class MlirCapturePlan
 
         bool CanUseOptionalArray(Node parameter) =>
             parameter.constant && OrdinaryForwardingParameter(parameter) &&
-            (!Captured.Contains(parameter.symbol) || CanBorrowCapturedArray(parameter.symbol)) &&
+            (!Captured.Contains(parameter.symbol) || CanBorrowCapturedReference(parameter.symbol)) &&
             names.Contains(parameter.symbol) && names[parameter.symbol].All(ReadsInBody);
 
         bool CanUseArrayDefault(Node parameter) =>
@@ -1136,7 +1136,7 @@ internal sealed partial class MlirCapturePlan
         {
             var reads = new HashSet<int>();
             var writes = new HashSet<int>();
-            if (CanBorrowCapturedArray(symbol)) reads.UnionWith(ArrayCaptureCallSites(symbol));
+            if (CanBorrowCapturedReference(symbol)) reads.UnionWith(ArrayCaptureCallSites(symbol));
             foreach (int reference in names[symbol])
             {
                 if (incoming[reference] != 1) return false;
@@ -1330,7 +1330,7 @@ internal sealed partial class MlirCapturePlan
                 !CapturedOnlyByLocalArrows(symbol) && !CapturedOnlyByRecordSorts(symbol)) return false;
             if (!bindings.TryAdd(symbol, storage)) return bindings[symbol] == storage;
             foreach (int use in names[symbol]) LinkArrayValue(storage, id, use);
-            bool borrow = CanBorrowCapturedArray(symbol);
+            bool borrow = CanBorrowCapturedReference(symbol);
             if (!binding.IsParameter && byteRecordReads.Contains(binding.Source.left))
             {
                 if (!binding.Storage.constant) return false;

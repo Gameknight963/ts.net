@@ -138,3 +138,26 @@ function readParentBeforeInitialization(): void {
 }
 
 readParentBeforeInitialization();
+
+function callCursorReaderEarly(): number {
+    const read = (): number => current.weight;
+    try { read(); }
+    catch { console.log("early cursor call"); }
+    let current: NullableParentEntry = { weight: 2 };
+    current = { weight: 3, parent: current };
+    return read();
+}
+
+function makeEscapingCursor(): () => number {
+    let current: NullableParentEntry | null | undefined = { weight: 2 };
+    current = { weight: 3, parent: current };
+    return (): number => {
+        if (!current) return 0;
+        const weight = current.weight;
+        current = current.parent;
+        return weight;
+    };
+}
+
+const readEscapingCursor = makeEscapingCursor();
+console.log(callCursorReaderEarly(), readEscapingCursor(), readEscapingCursor(), readEscapingCursor());

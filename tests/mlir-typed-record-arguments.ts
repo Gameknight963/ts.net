@@ -557,6 +557,30 @@ function walkParents(depth: number): number {
 
 console.log(walkParents(0), walkParents(1), walkParents(3));
 
+function walkParentsThroughHelpers(depth: number): number {
+    let current: ParentEntry | undefined = { weight: 2 };
+    const push = (weight: number): void => {
+        current = { weight, parent: current };
+        if (weight === 4) throw new Error("after push");
+    };
+    const pop = (): number => {
+        if (!current) return 0;
+        const weight = current.weight;
+        current = current.parent;
+        return weight;
+    };
+    const first = current;
+    for (let index = 0; index < depth; index++) {
+        try { push(index + 3); }
+        catch { console.log("push threw", current && current.weight); }
+    }
+    const total = pop() + pop() + pop() + pop();
+    console.log(current === undefined, first.weight);
+    return total;
+}
+
+console.log(walkParentsThroughHelpers(0), walkParentsThroughHelpers(2), walkParentsThroughHelpers(3));
+
 interface NameOptions { filename?: string }
 
 function printFilename(options: NameOptions): number {

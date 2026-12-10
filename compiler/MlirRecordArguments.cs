@@ -147,18 +147,19 @@ internal sealed partial class MlirPlainClasses
             if (group.Count() != 1) continue;
             var (id, source) = group.Single();
             var node = source.Source;
+            bool mutableLocal = !source.IsParameter && !node.constant && source.Scope > 0;
             if (!CouldBeRecord(source.Storage) || node.kind != NodeKind.Variable || captures.RegExpBindings.Contains(node.symbol) ||
                 captures.TypedArrayBindings.ContainsKey(node.symbol) ||
                 captures.TypedCallbackBindings.ContainsKey(node.symbol) || rowOwners.Contains(node.symbol) ||
                 source.Scope == 0 && !flatModule.Contains(id) ||
                 source.Scope != 0 && captures.Captured.Contains(node.symbol) &&
-                    (!source.IsParameter || node.constant || !captures.CapturedOnlyByLocalArrows(node.symbol)) ||
+                    !(source.IsParameter && !node.constant && captures.CapturedOnlyByLocalArrows(node.symbol) ||
+                      mutableLocal && captures.CanBorrowCapturedReference(node.symbol)) ||
                 Instances.ContainsKey(node.symbol) || LocalInstances.ContainsKey(node.symbol))
                 continue;
 
             bool optional = source.IsParameter && OptionalRecordCandidate(node, c);
             bool hasDefault = source.IsParameter && OrdinaryDefaultParameter(node) && DefaultRecordInitializer(node.left);
-            bool mutableLocal = !source.IsParameter && !node.constant && source.Scope > 0;
             if (source.IsParameter
                 ? !optional && !hasDefault && (!OrdinaryForwardingParameter(node) || node.constant)
                 : source.IsVar || !node.constant && !mutableLocal && (source.Scope <= 0 || N(node.left).kind != NodeKind.Index) ||
@@ -187,12 +188,15 @@ internal sealed partial class MlirPlainClasses
         foreach (var (symbol, binding) in bindings)
         {
             if (mutableLocals.TryGetValue(symbol, out int declaration) &&
-                !names[symbol].All(read => captures.BindingPrecedes(declaration, read, incoming, c)))
+                !names[symbol].All(read => ReadAfterDeclaration(declaration, read)))
                 binding.Unsupported = true;
             if (binding.Lexical.IsParameter && captures.Captured.Contains(symbol) &&
                 !names[symbol].All(read => ReadOnlyUse(read, c, captures.Parents, stopAtOuterProperty: true)))
                 binding.Unsupported = true;
         }
+        bool ReadAfterDeclaration(int declaration, int read) =>
+            captures.BindingPrecedes(declaration, read, incoming, c) ||
+            captures.IsLocalArrowReader(N(read).symbol, N(ReturnOwner(read)).symbol);
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var hasDefinedNumber = DefinedRecordNumbers(c, captures, names, declarations, incoming, hasEval: false);
         var consumed = new HashSet<int>();
@@ -816,7 +820,7 @@ internal sealed partial class MlirPlainClasses
                 if (nullable.Any(binding => binding.Lexical == null ||
                     binding.Lexical.IsParameter && !directRecordParameters.Contains(binding) ||
                     !binding.Lexical.IsParameter && binding.Lexical.Scope > 0 && names[binding.Lexical.Storage.symbol].Any(read =>
-                        !captures.BindingPrecedes(declarations[binding.Lexical.Storage.symbol].Single().Key, read, incoming, c)))) continue;
+                        !ReadAfterDeclaration(declarations[binding.Lexical.Storage.symbol].Single().Key, read)))) continue;
             }
             if (component.Any(binding => binding.AllReturnsPresent) &&
                 component.Any(binding => binding.HasMissingInput || binding.Optional?.MayBeMissing == true)) continue;
