@@ -166,3 +166,22 @@ try {
 } catch (error) {
     console.log(error instanceof TypeError);
 }
+
+class ReturnsValueAsVoid {
+    private value = 4;
+
+    run(): void {
+        return this.value as unknown as void;
+    }
+}
+
+console.log(new ReturnsValueAsVoid().run());
+
+class ProtectedCall {
+    run(): void {
+        try { return; }
+        finally { console.log("finally"); }
+    }
+}
+
+new ProtectedCall().run();

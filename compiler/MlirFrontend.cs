@@ -3286,6 +3286,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             arguments.Add(DirectArgument(DirectSourceArgument(argument, parameter), parameter, n));
                             if (argument != 0) argument = N(argument).next;
                         }
+                        if (owner.captures.PlainClasses.VoidMethods.Contains(typedMethod))
+                        {
+                            Effect(owner.FunctionName(targetMethod), arguments.ToArray());
+                            return new("", "void", Missing: true);
+                        }
                         return Unpack(Call(owner.FunctionName(targetMethod), owner.AbiType(targetMethod), arguments.ToArray()));
                     }
                     if (collectionMethodCalls.TryGetValue(id, out var collectionMethod))
@@ -3692,7 +3697,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (function == null) throw Error(n, "Return outside a function");
                     if (IsVoidTypedBody)
                     {
-                        if (protectedScope != null) throw Error(n, "Returning from this executor's protected region requires dynamic code");
+                        if (protectedScope != null) throw RejectTyped(n, "Returning from this protected region requires the compatibility path");
                         if (n.left != 0) DiscardExpression(n.left);
                         Jump(returnLabel);
                         break;

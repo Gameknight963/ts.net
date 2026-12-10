@@ -22,6 +22,8 @@ internal sealed partial class MlirFrontend
 
         Value CompareWithMissingLiteral(Node comparison, int literal, Value operand)
         {
+            if (operand is { Type: "void", Missing: true })
+                return Boolean(owner.Op(comparison) is "==" or "===");
             if (N(literal).kind == NodeKind.Undefined ? Paired(operand.Type) : operand.Type is "f64" or "i1")
                 return owner.Op(comparison) is "==" or "===" ? Not(Defined(operand)) : Defined(operand);
             var missing = ExpressionCore(literal);

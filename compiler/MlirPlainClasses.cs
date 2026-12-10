@@ -27,6 +27,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field[]> Receivers = [];
     internal readonly HashSet<int> Methods = [];
     internal readonly HashSet<int> Constructors = [];
+    internal readonly HashSet<int> VoidMethods = [];
     internal readonly HashSet<int> ConstructorRoutingStatements = [];
     internal readonly HashSet<int> ConstructorRoutingNames = [];
     internal readonly HashSet<int> ConstructorEmptyOptions = [];
@@ -500,6 +501,7 @@ internal sealed partial class MlirPlainClasses
             if (uninitializedFields.Count != 0) return;
             var publicMethods = new Dictionary<int, int>();
             var privateMethods = new Dictionary<int, int>();
+            var voidMethods = new HashSet<int>();
             var staticGetters = new Dictionary<int, int>();
             var gettersNeedingTypes = new HashSet<int>();
             var methodReceivers = new Dictionary<int, int>();
@@ -530,7 +532,15 @@ internal sealed partial class MlirPlainClasses
                     }
                     continue;
                 }
-                if (!scalar || property.third != 0) return;
+                if (property.third != 0) return;
+                if (!scalar)
+                {
+                    // The frontend also uses Any for TypeScript's void annotation.
+                    if (resultKind is not (TypeKind.Void or TypeKind.Any) || fn.right != 0 || fn.internal_continuation) return;
+                    valueReturningFunctions ??= ValueReturningFunctions(c, captures);
+                    if (valueReturningFunctions.Contains(functionId)) return;
+                    voidMethods.Add(fn.symbol);
+                }
                 int firstParameter = fn.fourth == 0 ? fn.children : N(fn.fourth).next;
                 if (List(firstParameter).Any(param => N(param).kind != NodeKind.Variable || N(param).constant ||
                     N(param).left != 0 || N(param).right != 0 || N(param).third != 0)) return;
@@ -1073,6 +1083,7 @@ internal sealed partial class MlirPlainClasses
                 ErasedFunctions.Add(N(fn).symbol);
             if (constructorBody != 0) Constructors.Add(constructorBody);
             else if (constructorId != 0) ErasedFunctions.Add(N(constructorId).symbol);
+            VoidMethods.UnionWith(voidMethods);
             ConstructorRecordParameters.UnionWith(recordParameters);
             if (routing is {} normalized)
             {

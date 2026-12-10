@@ -344,3 +344,23 @@ class Decoder {
 const firstDecoder = new Decoder(2);
 const secondDecoder = new Decoder(4);
 console.log(firstDecoder.advance(3), secondDecoder.advance(1), firstDecoder.advance(1));
+
+class ByteDecoder {
+    private buffer = new Uint8Array(1);
+
+    private append(bytes: Uint8Array): void {
+        if (bytes.length === 0) return;
+        this.buffer.set(bytes);
+    }
+
+    push(bytes: Uint8Array): void {
+        this.append(bytes);
+    }
+
+    first(): number { return this.buffer[0]; }
+}
+
+const byteDecoder = new ByteDecoder();
+console.log(byteDecoder.push(new Uint8Array([5])) === undefined);
+byteDecoder.push(new Uint8Array(0));
+console.log(byteDecoder.push(new Uint8Array([7])), byteDecoder.first());
