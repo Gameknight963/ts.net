@@ -70,6 +70,15 @@ struct ClrListStorage final : mlir::TypeStorage {
     }
     KeyTy element;
 };
+class ClrRecordMapType : public mlir::Type::TypeBase<ClrRecordMapType, mlir::Type, RecordStorage,
+    mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrRecordMapType)
+    static constexpr llvm::StringLiteral name = "tsnet.clr_record_map";
+    mlir::DictionaryAttr getFields() const { return getImpl()->fields; }
+    ClrRecordType getElementType() const { return ClrRecordType::get(getContext(), getFields()); }
+};
 class ClrListType : public mlir::Type::TypeBase<ClrListType, mlir::Type, ClrListStorage,
     mlir::MemRefElementTypeInterface::Trait> {
 public:
@@ -265,6 +274,30 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrListNewOp)
     static llvm::StringRef getOperationName() { return "tsnet.clr_list_new"; }
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { static const llvm::StringRef names[] = {"capacity"}; return names; }
+    mlir::LogicalResult verify();
+};
+class ClrRecordMapNewOp : public RecordOp<ClrRecordMapNewOp, mlir::OpTrait::ZeroOperands, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrRecordMapNewOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_record_map_new"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
+class ClrRecordMapReadOp : public RecordOp<ClrRecordMapReadOp, mlir::OpTrait::NOperands<2>::Impl, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrRecordMapReadOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_record_map_read"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
+class ClrRecordMapWriteOp : public RecordOp<ClrRecordMapWriteOp, mlir::OpTrait::NOperands<3>::Impl, mlir::OpTrait::ZeroResults> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrRecordMapWriteOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_record_map_write"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
 };
 class ClrListAppendOp : public RecordOp<ClrListAppendOp, mlir::OpTrait::NOperands<2>::Impl, mlir::OpTrait::ZeroResults> {

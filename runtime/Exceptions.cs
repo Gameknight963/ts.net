@@ -147,6 +147,11 @@ public static partial class Js
     public static Exception MakeThrown(object value) => new JsThrownException(value);
     public static Exception MakeThrownError(string message, bool hasMessage) =>
         MakeThrown(new JsCaughtError("Error", message, hasMessage));
+    public static void RequireIterableValue(bool present)
+    {
+        if (!present)
+            throw MakeThrown(new JsCaughtError("TypeError", "undefined is not iterable (cannot read property Symbol(Symbol.iterator))"));
+    }
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public static void CheckStaticInitialized(bool initialized)
     {

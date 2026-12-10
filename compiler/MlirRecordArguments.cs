@@ -127,7 +127,7 @@ internal sealed partial class MlirPlainClasses
             bindings.Add(node.symbol, new(source, optional: optional ? new(N(ReturnOwner(id)).left) : null));
         }
         if (bindings.Count == 0 && captures.RootFunctions.Count == 0 && captures.ModuleArrows.Count == 0 && captures.ImmediateArrows.Count == 0 &&
-            literalLists.Count == 0) return;
+            literalLists.Count == 0 && TupleMapCandidates.Count == 0) return;
 
         var ids = Enumerable.Range(1, c.node_store.count());
         bool canDestructureArrays = captures.OwnedIntegerConstructions.Count != 0 || captures.OwnedArrayViews.Count != 0;

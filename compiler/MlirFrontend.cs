@@ -162,6 +162,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         DeclareCodeUnitHelpers();
         DeclareTextEncoderHelper();
         DeclareTypedErrors();
+        DeclareTupleMapHelpers();
         module.AppendLine($"  func.func private @__tsnet_new_numeric_array(!tsnet.number) -> {NumericArrayStorage}");
         module.AppendLine($"  func.func private @__tsnet_numeric_array_length({NumericArrayStorage}) -> f64");
         if (captures.StoredClosureLists.Count != 0)
@@ -463,6 +464,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
     string StorageType(Node node)
     {
+        if (captures.PlainClasses.TupleMaps.TryGetValue(node.symbol, out var tupleMap)) return TupleMapType(tupleMap);
         if (captures.ByteRecordBindings.Contains(node.symbol) ||
             node.kind == NodeKind.Function && captures.ByteRecordReturns.Contains(node.symbol)) return ByteRecordStorage;
         if (node.kind == NodeKind.Function && captures.ErrorResults.Contains(node.symbol)) return ErrorStorage;
@@ -513,9 +515,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         };
     }
     string PlainClassType(MlirPlainClasses.Field[] fields, bool list = false) =>
-        (list ? "!tsnet.clr_record_list<{" : "!tsnet.clr_record<{") +
+        (list ? "!tsnet.clr_record_list<" : "!tsnet.clr_record<") + PlainClassFields(fields) + ">";
+    string PlainClassFields(MlirPlainClasses.Field[] fields) =>
+        "{" +
         string.Join(", ", fields.Where(f => f.MethodSymbol == 0).OrderBy(f => f.Name)
-            .Select(f => $"\"{LiteralBytes(f.Name)}\" = {ClrFieldType(f)}")) + "}>";
+            .Select(f => $"\"{LiteralBytes(f.Name)}\" = {ClrFieldType(f)}")) + "}";
     static bool Paired(string type) => type is "f64" or "i1" or "!tsnet.string";
     static string Abi(string type) => type switch {
         "f64" => "!tsnet.number", "i1" => "!tsnet.optional_boolean", "!tsnet.string" => "!tsnet.optional_string", _ => type
@@ -875,6 +879,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         BindTypedDateHelpers(bindings);
         BindTextEncoderHelper(bindings);
         BindTypedErrors(bindings);
+        BindTupleMapHelpers(bindings);
         bindings.Add("__tsnet_join_numeric_array", new("Tsnet.Runtime", "", "TypedNumberArray", "Join"));
         bindings.Add("__tsnet_uint8_literal", new("System.Runtime", "System", "Convert", "FromHexString"));
         bindings.Add("__tsnet_uint8_read", new("Tsnet.Runtime", "", "Js", "MlirReadByteNumber"));
@@ -2202,6 +2207,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     .Concat(owner.captures.TypedMicrotaskAliases.Where(alias => alias.Value).Select(alias => alias.Key))
                     .Concat(owner.captures.OwnedArrayConstructorAliases)
                     .Concat(owner.captures.PlainClasses.ModuleLists)
+                    .Concat(owner.captures.PlainClasses.ModuleTupleMaps)
                     .Concat(owner.captures.PlainClasses.Instances.Keys)
                     .Concat(owner.captures.PlainClasses.ClassDeclarations.Values))
                     Line($"\"tsnet.static_reset\"() {{slot = \"{symbol}\"}} : () -> ()");
@@ -2793,6 +2799,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value ExpressionCore(int id, bool discardResult = false)
         {
+            if (owner.captures.PlainClasses.TupleMapCreations.TryGetValue(id, out var tupleMapFields))
+                return CreateTupleMap(tupleMapFields);
+            if (owner.captures.PlainClasses.TupleMapReads.Contains(id)) return ReadTupleMap(N(id));
+            if (owner.captures.PlainClasses.TupleMapWrites.Contains(id)) return WriteTupleMap(N(id));
             if (owner.captures.ProjectedCallbackReads.Contains(id)) return Expression(N(id).left);
             if (owner.captures.ByteRecordCreations.Contains(id))
                 return Call(owner.captures.EnumerableByteRecordCreations.Contains(id)

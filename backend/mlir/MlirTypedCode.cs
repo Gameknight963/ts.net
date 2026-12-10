@@ -64,6 +64,7 @@ internal static partial class MlirAssemblyEmitter
             "tsnet.string_pack" or "tsnet.string_payload" or "tsnet.string_defined" or
             "tsnet.clr_record_new" or "tsnet.clr_record_missing" or "tsnet.clr_record_equal" or
             "tsnet.clr_record_read" or "tsnet.clr_record_write" or "tsnet.error_new" or "tsnet.error_base" or
+            "tsnet.clr_record_map_new" or "tsnet.clr_record_map_read" or "tsnet.clr_record_map_write" or
             "tsnet.clr_list_new" or "tsnet.clr_list_append" or "tsnet.clr_list_read" or "tsnet.clr_list_write" or
             "tsnet.clr_list_count" or "tsnet.clr_list_copy" or "tsnet.clr_list_sort" or "tsnet.clr_number_delegate" or "tsnet.clr_number_delegate_call" or "tsnet.clr_number_resolve" or
             "tsnet.clr_delegate" or "tsnet.clr_delegate_call" or
@@ -77,7 +78,7 @@ internal static partial class MlirAssemblyEmitter
             CheckType(element, function, source);
             return;
         }
-        if (type.Kind is "clr_record" or "clr_record_list")
+        if (type.Kind is "clr_record" or "clr_record_list" or "clr_record_map")
         {
             foreach (var field in type.Fields)
                 if (field.Type.Kind != "clr_record_self") CheckType(field.Type, function, source);
@@ -313,6 +314,7 @@ internal static partial class MlirAssemblyEmitter
             "MlirReadByteNumberAtLong" => Signature(Kind.Number, Kind.ByteReadBuffer, Kind.Int64),
             "MlirReadByteOrZeroAtLong" => Signature(Kind.Int32, Kind.ByteReadBuffer, Kind.Int64),
             "RequireFieldReceiver" or "RequirePropertyReceiver" => Signature(Kind.Void, Kind.Boolean, Kind.String),
+            "RequireIterableValue" => Signature(Kind.Void, Kind.Boolean),
             "LoopLimit" => Signature(Kind.Int32, Kind.Double),
             "CanonicalNumber" => Signature(Kind.Double, Kind.Double),
             "MlirHasPackedNumberBuffer" => function.Output == new Storage(Kind.Boolean) &&

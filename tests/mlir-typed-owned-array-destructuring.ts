@@ -109,3 +109,28 @@ const [, skippedStart] = section(headerBytes, true);
 sectionAlias[0] = 111;
 console.log(sectionBytes.join("|"), payloadLength(sectionBytes), headerBytes[0]);
 console.log(sectionStart, aliasStart, skippedStart, initializerOrder);
+
+function replaceEntry(first: Uint8Array, replacement: Uint8Array): number {
+    const entries: Record<string, [Uint8Array, number]> = {};
+    const alias = entries;
+    entries["example.txt"] = [first, noteInitializer(5)];
+    const [previous, previousSize] = alias["example.txt"];
+    alias["example.txt"] = [replacement, noteInitializer(6)];
+    const [current, currentSize] = entries["example.txt"];
+    previous[0] = 12;
+    current[0] = 19;
+    console.log(first[0], previousSize, replacement[0], currentSize);
+    return previous[0] + current[0];
+}
+
+console.log(replaceEntry(new Uint8Array([1]), new Uint8Array([2])), initializerOrder);
+const entries: Record<string, [Uint8Array, number]> = {};
+entries["present.txt"] = [new Uint8Array([3]), 14];
+try {
+    const [missing, size] = entries["missing.txt"];
+    console.log(missing[0], size);
+} catch {
+    console.log("missing entry");
+}
+const [data, size] = entries["present.txt"];
+console.log(data[0], size);

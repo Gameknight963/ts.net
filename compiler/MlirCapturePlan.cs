@@ -263,6 +263,7 @@ internal sealed partial class MlirCapturePlan
             result.FindFixedViewArrays(c);
             result.PlanStringDefaults(c);
             result.PlainClasses.SelectClosureObjects(c, result);
+            result.PlainClasses.PlanTupleMaps(c, result);
             result.PlanOwnedIntegerArrays(c);
             result.ValidateTextDecoders(c);
             // Object.keys becomes a typed string array only after all uses of its record are proved.

@@ -23,11 +23,14 @@ internal static partial class MlirAssemblyEmitter
     {
         internal sealed record RecordType(int Type, int Constructor, Dictionary<string, (int Token, Storage Storage)> Fields);
         internal sealed record ListType(int Type, int Constructor, int SizedConstructor, int Add, int Read, int Write, int Count);
+        internal sealed record MapType(int Type, int Constructor, int Read, int Write);
 
         readonly Dictionary<(RecordLayout Layout, int BaseError), RecordType> records = [];
         readonly Dictionary<int, ListType> lists = [];
+        readonly Dictionary<int, MapType> maps = [];
         readonly Dictionary<int, int> listGetRanges = [];
         int objectConstructor, errorConstructor, genericList, openListType;
+        int genericMap;
 
         internal RecordType Record(RecordLayout layout, int baseError = 0)
         {
@@ -92,6 +95,22 @@ internal static partial class MlirAssemblyEmitter
             method = plan.Method(6, list.Type, "GetRange", openListType, [-6, -6], flags: 1);
             listGetRanges.Add(list.Type, method);
             return method;
+        }
+
+        internal MapType Map(RecordLayout layout)
+        {
+            int elementType = Record(layout).Type;
+            if (maps.TryGetValue(elementType, out var existing)) return existing;
+            if (genericMap == 0)
+                genericMap = plan.Ref("System.Collections", "System.Collections.Generic", "Dictionary`2");
+            int type = plan.GenericType(genericMap, [-4, elementType]);
+            const int key = -17, value = -19;
+            var map = new MapType(type,
+                plan.Method(6, type, ".ctor", -1, [], flags: 1),
+                plan.Method(6, type, "TryGetValue", -2, [key, plan.ByReference(value)], flags: 1),
+                plan.Method(6, type, "set_Item", -1, [key, value], flags: 1));
+            maps.Add(elementType, map);
+            return map;
         }
     }
 }

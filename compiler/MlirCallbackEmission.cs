@@ -7,6 +7,8 @@ internal sealed partial class MlirFrontend
 
     string StaticBindingType(int symbol)
     {
+        if (captures.PlainClasses.ModuleTupleMaps.Contains(symbol))
+            return TupleMapType(captures.PlainClasses.TupleMaps[symbol]);
         if (captures.StaticCallbacks.Contains(symbol)) return CallbackType(captures.TypedCallbackBindings[symbol]);
         if (captures.PlainClasses.ModuleLists.Contains(symbol))
             return RecordCollectionType(symbol, captures.PlainClasses.Lists[symbol]);

@@ -55,7 +55,30 @@ internal sealed partial class MlirPlainClasses
             if (RecordResults.ContainsKey(symbol) || ListResults.ContainsKey(symbol) ||
                 captures.OwnedArrayReturns.ContainsKey(symbol) ||
                 FindTupleResult(c, captures, site, findReturns(site.Function), incoming) is not {} tuple ||
-                tuple.Patterns.Any(RecordPatterns.ContainsKey)) continue;
+                Select(tuple) is not {} layout) continue;
+            RecordResults.Add(symbol, layout);
+        }
+        foreach (var map in TupleMapCandidates)
+        {
+            if (map.Bindings.Any(symbol => captures.StaticBindings.ContainsKey(symbol) ||
+                LocalInstances.ContainsKey(symbol)) || Select(map.Values) is not {} layout) continue;
+            TupleMapCreations.Add(map.Creation, layout);
+            TupleMapReads.UnionWith(map.Reads);
+            TupleMapWrites.UnionWith(map.Writes);
+            foreach (int symbol in map.Bindings)
+            {
+                TupleMaps.Add(symbol, layout);
+                if (captures.Bindings[symbol].Scope == 0)
+                {
+                    ModuleTupleMaps.Add(symbol);
+                    captures.Captured.Remove(symbol);
+                }
+            }
+        }
+
+        Field[] Select(TupleResult tuple)
+        {
+            if (tuple.Patterns.Any(RecordPatterns.ContainsKey)) return null;
             var literals = new Dictionary<int, Field[]>();
             Field[] layout = null;
             foreach (var (id, elements) in tuple.Returns)
@@ -65,7 +88,7 @@ internal sealed partial class MlirPlainClasses
                 layout ??= fields;
                 literals.Add(id, fields);
             }
-            if (literals.Count != tuple.Returns.Length) continue;
+            if (literals.Count != tuple.Returns.Length) return null;
 
             var bindings = new Dictionary<int, RecordPatternField[]>();
             foreach (int pattern in tuple.Patterns)
@@ -74,11 +97,11 @@ internal sealed partial class MlirPlainClasses
                 if (fields == null) break;
                 bindings.Add(pattern, fields);
             }
-            if (bindings.Count != tuple.Patterns.Length) continue;
+            if (bindings.Count != tuple.Patterns.Length) return null;
 
-            RecordResults.Add(symbol, layout);
             foreach (var (literal, fields) in literals) TupleLiterals.Add(literal, fields);
             foreach (var (pattern, fields) in bindings) PublishRecordPattern(pattern, fields, captures);
+            return layout;
         }
 
         Field[] TupleFields(int[] elements)
@@ -122,10 +145,16 @@ internal sealed partial class MlirCapturePlan
         foreach (var site in MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming))
         {
             var expressions = MlirPlainClasses.RecordReturnExpressions(site.Function, c, this, returns, incoming);
-            if (MlirPlainClasses.FindTupleResult(c, this, site, expressions, incoming) is not {} tuple) continue;
+            if (MlirPlainClasses.FindTupleResult(c, this, site, expressions, incoming) is {} tuple) AddColumns(tuple);
+        }
+        foreach (var map in PlainClasses.TupleMapCandidates) AddColumns(map.Values);
+        return columns;
+
+        void AddColumns(MlirPlainClasses.TupleResult tuple)
+        {
             int count = tuple.Returns[0].Elements.Length;
             var bindings = Enumerable.Range(0, count).Select(_ => new List<(int Pattern, int Symbol)>()).ToArray();
-            if (!tuple.Patterns.All(MatchPattern)) continue;
+            if (!tuple.Patterns.All(MatchPattern)) return;
             for (int index = 0; index < count; index++)
             {
                 var producers = new int[tuple.Returns.Length];
@@ -151,6 +180,5 @@ internal sealed partial class MlirCapturePlan
                 return true;
             }
         }
-        return columns;
     }
 }
