@@ -665,3 +665,19 @@ function flagMissing(present: boolean): boolean {
     return (flags && flags.enabled) === undefined;
 }
 console.log(flagMissing(true), flagMissing(false));
+
+function omittedEnding(options: { width: number; ending?: string }): string {
+    const guarded = (options && options.ending) || "default";
+    const bare = options.ending ?? "missing";
+    return guarded + ":" + bare;
+}
+
+console.log(omittedEnding({ width: 5 }));
+
+function suppliedEnding(options: { width: number; ending?: string }): string {
+    const guarded = (options && options.ending) || "default";
+    const bare = options.ending ?? "missing";
+    return guarded + ":" + bare;
+}
+
+console.log(suppliedEnding({ width: 5 }), suppliedEnding({ width: 7, ending: "" }));

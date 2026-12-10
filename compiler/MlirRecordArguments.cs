@@ -625,6 +625,21 @@ internal sealed partial class MlirPlainClasses
                 is_text(token, "===", c) || is_text(token, "!==", c);
         }
 
+        bool HasStringFallback(int id, HashSet<int> shortCircuits)
+        {
+            int parent = captures.Parents.at(id);
+            if (shortCircuits.Contains(parent) && N(parent).right == id)
+            {
+                id = parent;
+                parent = captures.Parents.at(id);
+            }
+            var fallback = N(parent);
+            return incoming[parent] == 1 && fallback is { right: not 0, third: 0, fourth: 0, children: 0 } &&
+                fallback.left == id && (fallback.kind == NodeKind.Nullish ||
+                    fallback.kind == NodeKind.Binary && is_text(get_token(fallback.token, c).text, "||", c)) &&
+                DefinedStringLiteral(fallback.right, c);
+        }
+
         Dictionary<int, Field> SelectOptionalArrayFields(IEnumerable<int> uses)
         {
             var fields = new Dictionary<int, Field>();
@@ -707,6 +722,7 @@ internal sealed partial class MlirPlainClasses
                     .Where(field => field.Storage == "!tsnet.string").Select(field => field.Name).ToHashSet();
                 var numberFields = literals.SelectMany(literal => literal.Value)
                     .Where(field => field.Storage == "!tsnet.number").Select(field => field.Name).ToHashSet();
+                var shortCircuits = component.SelectMany(binding => binding.ScalarShortCircuits).ToHashSet();
                 foreach (int id in reads.Concat(assignments))
                 {
                     var use = N(id);
@@ -715,6 +731,10 @@ internal sealed partial class MlirPlainClasses
                     string storage = OptionalScalarStorage(write ? N(use.right) : use);
                     if (!write && (storage == null && stringFields.Contains(name) ||
                         use.type != 0 && get_type(use.type, c).kind == TypeKind.String))
+                        storage = "!tsnet.optional_string";
+                    if (!write && storage == null && HasStringFallback(id, shortCircuits) &&
+                        assignments.All(assignment => N(N(assignment).left).name != name) &&
+                        literals.All(literal => literal.Value.All(field => field.Name != name)))
                         storage = "!tsnet.optional_string";
                     // The comparison supplies a representation for a missing field.
                     // Every supplied value still has to match the selected layout.
