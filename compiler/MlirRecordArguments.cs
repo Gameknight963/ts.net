@@ -140,6 +140,7 @@ internal sealed partial class MlirPlainClasses
             rowResults.Add(result.Function);
         }
         var bindings = new Dictionary<int, RecordBinding>();
+        var mutableLocals = new Dictionary<int, int>();
         var declarations = captures.Declarations.ToLookup(d => d.Value.Storage.symbol);
         foreach (var group in declarations)
         {
@@ -157,13 +158,16 @@ internal sealed partial class MlirPlainClasses
 
             bool optional = source.IsParameter && OptionalRecordCandidate(node, c);
             bool hasDefault = source.IsParameter && OrdinaryDefaultParameter(node) && DefaultRecordInitializer(node.left);
+            bool mutableLocal = !source.IsParameter && !node.constant && source.Scope > 0;
             if (source.IsParameter
                 ? !optional && !hasDefault && (!OrdinaryForwardingParameter(node) || node.constant)
-                : source.IsVar || !node.constant && (source.Scope <= 0 || N(node.left).kind != NodeKind.Index) ||
+                : source.IsVar || !node.constant && !mutableLocal && (source.Scope <= 0 || N(node.left).kind != NodeKind.Index) ||
                     node.fourth != 0 || node.left == 0 ||
-                    N(node.left).kind is not (NodeKind.Object or NodeKind.Name or NodeKind.Call or NodeKind.Conditional or NodeKind.Index)) continue;
+                    N(node.left).kind is not (NodeKind.Object or NodeKind.Name or NodeKind.Call or NodeKind.Conditional or NodeKind.Index) &&
+                    !(mutableLocal && N(node.left).kind is (NodeKind.Property or NodeKind.Assert))) continue;
             bindings.Add(node.symbol, new(source, optional: optional ? new(N(ReturnOwner(id)).left) : null,
                 hasDefault: hasDefault));
+            if (mutableLocal) mutableLocals.Add(node.symbol, id);
         }
         bool DefaultRecordInitializer(int id) => N(id) is { kind: NodeKind.Object } ||
             N(id) is { kind: NodeKind.Name } name && captures.Bindings.TryGetValue(name.symbol, out var binding) &&
@@ -179,17 +183,22 @@ internal sealed partial class MlirPlainClasses
             !ConstructorRoutingNames.Contains(id))
             .ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        var incoming = RecordIncomingEdges(c);
         foreach (var (symbol, binding) in bindings)
+        {
+            if (mutableLocals.TryGetValue(symbol, out int declaration) &&
+                !names[symbol].All(read => captures.BindingPrecedes(declaration, read, incoming, c)))
+                binding.Unsupported = true;
             if (binding.Lexical.IsParameter && captures.Captured.Contains(symbol) &&
                 !names[symbol].All(read => ReadOnlyUse(read, c, captures.Parents, stopAtOuterProperty: true)))
                 binding.Unsupported = true;
+        }
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
-        var incoming = RecordIncomingEdges(c);
         var hasDefinedNumber = DefinedRecordNumbers(c, captures, names, declarations, incoming, hasEval: false);
         var consumed = new HashSet<int>();
         var listAliasInputs = new HashSet<int>();
         var linkedReceivers = new HashSet<int>();
-        var linkedArguments = new Dictionary<int, int>();
+        var linkedInputs = new Dictionary<int, int>();
         var suppliedParameters = new HashSet<int>();
         var borrowedConstructorLayouts = new Dictionary<RecordBinding, (Field[] Layout, int[] Arguments)>();
         var directRecordParameters = new HashSet<RecordBinding>();
@@ -231,7 +240,7 @@ internal sealed partial class MlirPlainClasses
             second.Connected.Add(first);
         }
 
-        void AddInput(RecordBinding binding, int id, int budget = 64)
+        void AddInput(RecordBinding binding, int id, int budget = 64, bool rebindsLocal = false)
         {
             if (id == 0 || budget == 0 || incoming[id] != 1 || !consumed.Add(id))
             {
@@ -250,13 +259,16 @@ internal sealed partial class MlirPlainClasses
                 }
                 else binding.ValueInputs.Add(input);
             }
-            else if (directRecordParameters.Contains(binding) && AddLinkedArgument(binding, id)) return;
+            else if ((directRecordParameters.Contains(binding) ||
+                binding.Lexical is { IsParameter: false, Scope: > 0 }) &&
+                AddLinkedInput(binding, id)) return;
             else if (LiteralFields(id, c, leafStorage: LiteralFieldStorage) is { } fields &&
                 !RecordLiterals.ContainsKey(id))
             {
                 var links = fields.Where(field => field.Storage == SelfRecordField).ToArray();
+                // In an assignment a self link reads the old value of the local.
                 if (links.Any(field => incoming[field.Initializer] != 1 || consumed.Contains(field.Initializer) ||
-                    Origin(field.Initializer) == binding))
+                    Origin(field.Initializer) == binding && !rebindsLocal))
                 {
                     binding.Unsupported = true;
                     return;
@@ -273,8 +285,8 @@ internal sealed partial class MlirPlainClasses
                 binding.Literals.Add(id, []);
             else if (node.kind == NodeKind.Conditional)
             {
-                AddInput(binding, node.right, budget - 1);
-                AddInput(binding, node.third, budget - 1);
+                AddInput(binding, node.right, budget - 1, rebindsLocal);
+                AddInput(binding, node.third, budget - 1, rebindsLocal);
             }
             else if (node is { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
                 is_text(get_token(node.token, c).text, "||", c) && N(node.left).kind == NodeKind.Name &&
@@ -301,9 +313,9 @@ internal sealed partial class MlirPlainClasses
                 binding.Unsupported = true;
         }
 
-        bool AddLinkedArgument(RecordBinding parameter, int argument)
+        bool AddLinkedInput(RecordBinding destination, int input)
         {
-            int read = argument;
+            int read = input;
             var access = N(read);
             if (access is { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
                 is_text(get_token(access.token, c).text, "non-null assertion", c))
@@ -314,13 +326,13 @@ internal sealed partial class MlirPlainClasses
             if (RecordReadName(access, c) == 0 || incoming[read] != 1 ||
                 N(access.left).kind != NodeKind.Name || incoming[access.left] != 1 ||
                 Origin(access.left) is not {} receiver ||
-                consumed.Contains(access.left) || read != argument && consumed.Contains(read)) return false;
+                consumed.Contains(access.left) || read != input && consumed.Contains(read)) return false;
             consumed.Add(read);
             consumed.Add(access.left);
             receiver.Reads.Add(read);
-            linkedArguments.Add(read, argument);
-            Connect(parameter, receiver);
-            parameter.MayReceiveMissingRecord = true;
+            linkedInputs.Add(read, input);
+            Connect(destination, receiver);
+            destination.MayReceiveMissingRecord = true;
             return true;
         }
 
@@ -471,7 +483,7 @@ internal sealed partial class MlirPlainClasses
                     binding.Unsupported = true;
                     break;
                 }
-                AddInput(binding, write.right);
+                AddInput(binding, write.right, rebindsLocal: mutableLocals.ContainsKey(symbol));
             }
         }
 
@@ -684,7 +696,7 @@ internal sealed partial class MlirPlainClasses
                     member = captures.Parents.at(receiver);
                 }
                 if (IsTruthRead(receiver)) continue;
-                if (linkedArguments.GetValueOrDefault(id) == receiver) continue;
+                if (linkedInputs.GetValueOrDefault(id) == receiver) continue;
 
                 var access = N(member);
                 if (incoming[member] != 1 || access.left != receiver ||
@@ -848,7 +860,7 @@ internal sealed partial class MlirPlainClasses
                 component.Any(binding => (binding.List == null && binding.Lexical is not { IsParameter: false } &&
                     !directRecordParameters.Contains(binding)) || binding.HasMissingInput ||
                     binding.List is { } list && list.Indices.Any(UnauditedListIndex) ||
-                    binding.Missing.Count != 0 || binding.Patterns.Count != 0))) continue;
+                    binding.Patterns.Count != 0))) continue;
             foreach (int name in selfFields) optionalFields.Add(name, new(name, 0, SelfRecordField));
             bool conflictingScalars = false;
             if (literals.Length != 0 && component.All(binding => binding.List == null && binding.Patterns.Count == 0))
@@ -912,7 +924,7 @@ internal sealed partial class MlirPlainClasses
                      (!arrayFields.ContainsKey(field.Name) || MlirCapturePlan.ViewStorageForArray(field.Storage) != expected.Storage)))))
                 continue;
             if (reads.Any(id => !fields.TryGetValue(RecordReadName(N(id), c), out var field) || Reads.ContainsKey(id) ||
-                linkedArguments.ContainsKey(id) && field.Storage != SelfRecordField ||
+                linkedInputs.ContainsKey(id) && field.Storage != SelfRecordField ||
                 arrayFields.ContainsKey(RecordReadName(N(id), c)) && !captures.OwnedArrayRecordFields.ContainsKey(id) &&
                     !IsTruthRead(id) && BitwiseArrayOperand(id) == 0))
                 continue;
@@ -1083,7 +1095,7 @@ internal sealed partial class MlirPlainClasses
             int name = RecordReadName(N(id), c);
             var field = layout.FirstOrDefault(field => field.Name == name);
             return field != null && PayloadArray(field) && !writtenPayloadSlots.Contains(field.PayloadSlot) &&
-                !Reads.ContainsKey(id) && !linkedArguments.ContainsKey(id) && !linkedReceivers.Contains(id) &&
+                !Reads.ContainsKey(id) && !linkedInputs.ContainsKey(id) && !linkedReceivers.Contains(id) &&
                 (captures.OwnedArrayRecordFields.GetValueOrDefault(id) == captures.PayloadFieldStorage(field) || IsTruthRead(id));
         }
     }

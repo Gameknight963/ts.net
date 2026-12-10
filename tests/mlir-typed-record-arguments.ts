@@ -532,6 +532,31 @@ function linkedRecords(): number {
 }
 console.log(linkedRecords());
 
+interface ParentEntry { weight: number; parent?: ParentEntry }
+
+function walkParents(depth: number): number {
+    let current: ParentEntry | undefined = { weight: 2 };
+    const first = current;
+    for (let index = 0; index < depth; index++) {
+        current = { weight: index + 3, parent: current };
+    }
+    let total = 0;
+    while (current !== undefined) {
+        total += current.weight;
+        if (current === first) {
+            console.log("first", current.weight);
+            if (depth === 1) break;
+        }
+        current = current.parent;
+    }
+    console.log(current === undefined, first.weight);
+    try { console.log((current as ParentEntry).weight); }
+    catch { console.log("missing parent"); }
+    return total;
+}
+
+console.log(walkParents(0), walkParents(1), walkParents(3));
+
 interface NameOptions { filename?: string }
 
 function printFilename(options: NameOptions): number {

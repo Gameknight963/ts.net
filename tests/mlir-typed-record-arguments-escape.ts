@@ -116,3 +116,25 @@ function readScore(options: { score: number } = readOnDemand): number {
     return options.score;
 }
 console.log(readScore({ score: 16 }), readScore());
+
+interface NullableParentEntry { weight: number; parent?: NullableParentEntry | null }
+
+function walkToNullParent(): void {
+    let current: NullableParentEntry | null | undefined = { weight: 2, parent: null };
+    current = { weight: 3, parent: current };
+    while (current) current = current.parent;
+    console.log(current === null, current === undefined);
+}
+
+walkToNullParent();
+
+function readParentBeforeInitialization(): void {
+    try {
+        // @ts-expect-error The initializer must not see an initialized binding.
+        let current: NullableParentEntry = { weight: 2, parent: current };
+        current = { weight: 3, parent: current };
+        console.log(current.weight);
+    } catch { console.log("parent binding is uninitialized"); }
+}
+
+readParentBeforeInitialization();
