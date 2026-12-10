@@ -354,6 +354,14 @@ public:
     }
     mlir::LogicalResult verify();
 };
+class ClrListIndexOfOp : public RecordOp<ClrListIndexOfOp, mlir::OpTrait::NOperands<2>::Impl, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrListIndexOfOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_list_index_of"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
 class ClrListCountOp : public RecordOp<ClrListCountOp, mlir::OpTrait::OneOperand, mlir::OpTrait::OneResult> {
 public:
     using Op::Op;

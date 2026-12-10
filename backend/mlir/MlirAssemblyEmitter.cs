@@ -1756,6 +1756,18 @@ internal static partial class MlirAssemblyEmitter
                             Ins(0x28, StableRecordSort(IlType(element)));
                             break;
                         }
+                        case "tsnet.clr_list_index_of":
+                        {
+                            Arity(2, 1);
+                            var list = f.Values[op.Operands[0]].Type;
+                            if (list.Kind != Kind.ClrRecordList || Result().Kind != Kind.Int32)
+                                throw Unsupported("Expected a CLR record list and int32 search result");
+                            Expect(op.Operands[1], new(Kind.ClrRecord, Layout: list.Layout));
+                            Load(op.Operands[0]);
+                            Load(op.Operands[1]);
+                            Ins(0x6f, clrRecords.IndexOf(ClrList(list)));
+                            break;
+                        }
                         case "tsnet.clr_list_write":
                         {
                             Arity(3, 0);

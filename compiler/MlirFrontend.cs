@@ -3208,6 +3208,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         var list = Expression(n.children);
                         return Not(RecordsEqual(list, MissingRecord(list.Type)));
                     }
+                    if (owner.captures.PlainClasses.RecordListSearches.Contains(id))
+                        return FindClrListItem(n);
                     if (IsPrimitiveArrayTest(n))
                     {
                         _ = Expression(n.children);

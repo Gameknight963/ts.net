@@ -790,6 +790,25 @@ function observeChildAliases(include: boolean): number {
 
 console.log(observeChildAliases(true), observeChildAliases(false));
 
+function searchChildren(): number {
+    const root: TreeEntry = { weight: 0, children: [] };
+    const first = makeChild(root, 7);
+    const second = makeChild(root, 7);
+    const absent: TreeEntry = { weight: 7, children: [] };
+    const saved = root.children;
+    if (Array.isArray(saved)) {
+        console.log(saved.indexOf(first), saved.indexOf(second), saved.indexOf(absent));
+        root.children!.push(first, absent);
+        console.log(saved.indexOf(first), saved.indexOf(absent));
+    }
+    delete root.children;
+    try { console.log(root.children!.indexOf(first)); }
+    catch { console.log("missing search receiver"); }
+    return root.weight;
+}
+
+console.log(searchChildren());
+
 interface NameOptions { filename?: string }
 
 function printFilename(options: NameOptions): number {

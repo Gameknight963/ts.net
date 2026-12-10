@@ -21,6 +21,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, HashSet<int>> ProvisionalVisitorRecordCaptures = [];
     internal readonly HashSet<int> RecursiveListFields = [];
     internal readonly HashSet<int> RecordListArrayTests = [];
+    internal readonly HashSet<int> RecordListSearches = [];
     internal readonly HashSet<int> RecordListIterations = [];
     internal readonly Dictionary<int, Field> RecursiveFieldDeletes = [];
 
@@ -259,6 +260,7 @@ internal sealed partial class MlirPlainClasses
         var recursiveElements = new Dictionary<RecordBinding, RecordBinding>();
         var recursiveLiterals = new Dictionary<int, RecordBinding>();
         var recursiveUses = new Dictionary<int, RecursiveListUse>();
+        var recursiveSearches = new HashSet<int>();
         var recursiveFieldNames = new HashSet<int>();
         var iterationBindings = new HashSet<int>();
         int ReturnOwner(int id)
@@ -350,6 +352,12 @@ internal sealed partial class MlirPlainClasses
             if (id == 0 || incoming[id] != 1 || incoming[reference] != 1) return false;
             var use = N(id);
             if (IsCertifiedArrayTest(use, c)) return use.children == reference;
+            if (use.kind == NodeKind.Property && use.left == reference)
+            {
+                int call = captures.Parents.at(id);
+                if (call != 0 && incoming[call] == 1 && N(call).left == id && SearchNeedle(N(call)) != 0)
+                    return true;
+            }
             if (use.left != reference || use.third != 0 || use.fourth != 0 || use.children != 0) return false;
             return use.kind switch
             {
@@ -359,10 +367,28 @@ internal sealed partial class MlirPlainClasses
             };
         }
 
+        int SearchNeedle(Node call) => call is
+            { kind: NodeKind.Call, left: not 0, children: not 0, right: 0, third: 0, fourth: 0 } &&
+            N(call.left) is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } member &&
+            is_text(member.name, "indexOf", c) && incoming[call.left] == 1 && incoming[call.children] == 1 &&
+            N(call.children) is { kind: NodeKind.Name, next: 0 } && Origin(call.children) != null
+                ? call.children : 0;
+
+        void RegisterRecursiveUse(int id, Node operation, int needle, RecursiveListUse use)
+        {
+            recursiveUses.Add(id, use);
+            if (operation.kind == NodeKind.Index) elementOrigins.Add(id, use.Elements);
+            if (needle == 0) return;
+            consumed.Add(needle);
+            Connect(use.Elements, Origin(needle));
+            recursiveSearches.Add(id);
+        }
+
         foreach (int id in ids)
         {
             var operation = N(id);
             bool arrayTest = IsCertifiedArrayTest(operation, c);
+            int needle = SearchNeedle(operation);
             int list = operation.kind switch
             {
                 NodeKind.Index when IsNumericIndex(operation.right) &&
@@ -371,6 +397,7 @@ internal sealed partial class MlirPlainClasses
                     ReadOnlyUse(id, c, captures.Parents) => operation.left,
                 NodeKind.ForOf when operation is { constant: true, left: not 0, fourth: not 0, children: 0 } => operation.right,
                 NodeKind.Call when arrayTest => operation.children,
+                NodeKind.Call when needle != 0 => N(operation.left).left,
                 NodeKind.Call when operation.left != 0 && N(operation.left) is { kind: NodeKind.Property, right: 0 } member &&
                     is_text(member.name, "push", c) && Nodes(operation.children).All(arg => N(arg).kind != NodeKind.Spread) =>
                     member.left,
@@ -384,8 +411,7 @@ internal sealed partial class MlirPlainClasses
                 recursiveAliases.TryGetValue(listName.symbol, out var alias))
             {
                 var aliasElements = RecursiveElements(alias.Owner);
-                recursiveUses.Add(id, new(alias.Field, 0, aliasElements, arrayTest));
-                if (operation.kind == NodeKind.Index) elementOrigins.Add(id, aliasElements);
+                RegisterRecursiveUse(id, operation, needle, new(alias.Field, 0, aliasElements, arrayTest));
                 continue;
             }
             int field = ListField(list);
@@ -413,8 +439,7 @@ internal sealed partial class MlirPlainClasses
             }
             owner.Reads.Add(field);
             recursiveFieldNames.Add(access.name);
-            recursiveUses.Add(id, new(field, assertion, elements, arrayTest));
-            if (operation.kind == NodeKind.Index) elementOrigins.Add(id, elements);
+            RegisterRecursiveUse(id, operation, needle, new(field, assertion, elements, arrayTest));
         }
         var recursiveFieldReads = recursiveUses.Values.Select(use => use.Field).ToHashSet();
 
@@ -718,7 +743,7 @@ internal sealed partial class MlirPlainClasses
 
         foreach (var (result, expression) in returned) AddInput(result, expression);
         foreach (var (operation, use) in recursiveUses)
-            if (N(operation).kind == NodeKind.Call && !use.ArrayTest)
+            if (N(operation).kind == NodeKind.Call && !use.ArrayTest && !recursiveSearches.Contains(operation))
                 foreach (int item in Nodes(N(operation).children))
                     AddInput(use.Elements, item);
         foreach (var origin in listOrigins)
@@ -1449,7 +1474,9 @@ internal sealed partial class MlirPlainClasses
             switch (N(operation).kind)
             {
                 case NodeKind.Call:
-                    (use.ArrayTest ? RecordListArrayTests : ListPushes).Add(operation);
+                    if (use.ArrayTest) RecordListArrayTests.Add(operation);
+                    else if (recursiveSearches.Contains(operation)) RecordListSearches.Add(operation);
+                    else ListPushes.Add(operation);
                     break;
                 case NodeKind.Property: ListLengths.Add(operation); break;
                 case NodeKind.ForOf: RecordListIterations.Add(operation); break;

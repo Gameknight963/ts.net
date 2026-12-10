@@ -448,6 +448,16 @@ internal sealed partial class MlirFrontend
             return ClrListCount(list);
         }
 
+        Value FindClrListItem(Node call)
+        {
+            var member = N(call.left);
+            var list = Expression(member.left);
+            RequireRecordListReceiver(member.left, list, () => Literal(member.name));
+            var needle = Expression(call.children);
+            var index = Instruction($"\"tsnet.clr_list_index_of\"({list.Name}, {needle.Name}) : ({list.Type}, {needle.Type}) -> i32", "i32");
+            return FromInt32(index, false);
+        }
+
         Value WriteClrList(Node assignment, int? offset)
         {
             var target = N(assignment.left);

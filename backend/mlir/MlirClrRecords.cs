@@ -29,6 +29,7 @@ internal static partial class MlirAssemblyEmitter
         readonly Dictionary<int, ListType> lists = [];
         readonly Dictionary<(int Element, bool Ordered), MapType> maps = [];
         readonly Dictionary<int, int> listGetRanges = [];
+        readonly Dictionary<int, int> listIndexOf = [];
         int objectConstructor, errorConstructor, genericList, openListType;
         int genericMap, genericOrderedMap;
 
@@ -104,6 +105,14 @@ internal static partial class MlirAssemblyEmitter
             if (openListType == 0) openListType = plan.GenericType(genericList, -17);
             method = plan.Method(6, list.Type, "GetRange", openListType, [-6, -6], flags: 1);
             listGetRanges.Add(list.Type, method);
+            return method;
+        }
+
+        internal int IndexOf(ListType list)
+        {
+            if (listIndexOf.TryGetValue(list.Type, out int method)) return method;
+            method = plan.Method(6, list.Type, "IndexOf", -6, [-17], flags: 1);
+            listIndexOf.Add(list.Type, method);
             return method;
         }
 
