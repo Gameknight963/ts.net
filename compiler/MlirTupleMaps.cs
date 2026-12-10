@@ -58,7 +58,10 @@ internal sealed partial class MlirPlainClasses
                 if (access == 0 || incoming[value] != 1 || incoming[access] != 1 || use.left != value) return false;
                 if (use.kind == NodeKind.Variable) return AddBinding(access);
                 int key = RecordReadName(use, c);
-                if (key == 0 || InheritedObjectProperty(key, c)) return false;
+                bool safeKey = key != 0 ? !InheritedObjectProperty(key, c) :
+                    use is { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                    SafeComputedKey(use.right);
+                if (!safeKey) return false;
 
                 int operation = captures.Parents.at(access);
                 var parent = N(operation);
@@ -85,6 +88,45 @@ internal sealed partial class MlirPlainClasses
                 return true;
             }
         }
+
+        bool SafeComputedKey(int key)
+        {
+            if (incoming[key] != 1) return false;
+            var expression = N(key);
+            if (expression.kind == NodeKind.Name)
+            {
+                if (declarations[expression.symbol].Count() != 1) return false;
+                var binding = declarations[expression.symbol].Single().Value;
+                if (binding.IsParameter || binding.IsVar || binding.Source is not
+                    { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } local) return false;
+                expression = N(local.left);
+                int name = LiteralKey(expression);
+                if (name != 0) return !InheritedObjectProperty(name, c);
+                // The initializer runs once. A later read of the const key
+                // cannot repeat any store that computed it.
+            }
+            if (expression is not { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 }) return false;
+            int op = get_token(expression.token, c).text;
+            if (expression.kind == NodeKind.Binary && is_text(op, "+", c))
+                return OutsidePrototypeAlphabet(N(expression.left)) || OutsidePrototypeAlphabet(N(expression.right));
+            return expression.kind == NodeKind.Assign && N(expression.left).kind == NodeKind.Name &&
+                is_text(op, "+=", c) && OutsidePrototypeAlphabet(N(expression.right));
+        }
+
+        int LiteralKey(Node node) =>
+            node is { kind: NodeKind.String, token: not 0, left: 0, right: 0, third: 0, fourth: 0, children: 0 }
+                ? get_token(node.token, c).text : 0;
+
+        bool OutsidePrototypeAlphabet(Node node)
+        {
+            int text = LiteralKey(node);
+            if (text == 0) return false;
+            // Every default Object.prototype name consists of ASCII letters and underscores.
+            for (int i = 0; i < text_size(text, c); i++)
+                if (text_byte(text, i, c) is not (>= (byte)'a' and <= (byte)'z' or >= (byte)'A' and <= (byte)'Z' or (byte)'_'))
+                    return true;
+            return false;
+        }
     }
 }
 
@@ -110,7 +152,11 @@ internal sealed partial class MlirFrontend
             return Instruction($"\"tsnet.clr_record_map_new\"() : () -> {type}", type);
         }
 
-        Value TupleMapKey(Node access) => Literal(MlirPlainClasses.RecordReadName(access, C));
+        Value TupleMapKey(Node access)
+        {
+            int name = MlirPlainClasses.RecordReadName(access, C);
+            return name == 0 ? StringOperandOr(access.right, "undefined") : Literal(name);
+        }
 
         Value ReadTupleMap(Node access)
         {

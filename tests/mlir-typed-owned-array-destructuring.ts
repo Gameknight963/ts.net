@@ -134,3 +134,28 @@ try {
 }
 const [data, size] = entries["present.txt"];
 console.log(data[0], size);
+
+function entryPrefix(fail: boolean): string {
+    console.log("key");
+    if (fail) throw new Error("key");
+    return "docs";
+}
+
+function computedEntry(name: string): number {
+    const files: Record<string, [Uint8Array, number]> = {};
+    let folder: string = name;
+    const file = name + ".txt";
+    files[file] = [new Uint8Array([1]), noteInitializer(7)];
+    files[folder += "/"] = [new Uint8Array([3]), noteInitializer(8)];
+    files["./" + name] = [new Uint8Array([5]), noteInitializer(9)];
+    try {
+        files[entryPrefix(true) + "/"] = [new Uint8Array([7]), noteInitializer(0)];
+    } catch { console.log("bad key"); }
+    const [first, length] = files[file];
+    const [second] = files[name + "/"];
+    const [, other] = files["./" + name];
+    console.log(folder, first[0], second[0]);
+    return length + other;
+}
+
+console.log(computedEntry("docs"), initializerOrder);
