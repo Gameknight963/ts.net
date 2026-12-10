@@ -141,3 +141,16 @@ function forwardMissingAgain(range: { offset: number } | undefined): number {
 }
 
 console.log(forwardMissingAgain(undefined));
+
+function walk(seed: number, depth: number): number {
+    let visits: number = 0;
+    function even(left: number): number { return left === 0 ? finish() : odd(left - 1); }
+    function odd(left: number): number {
+        visits++;
+        return left === 0 ? seed : even(left - 1);
+    }
+    function finish(): number { return visits; }
+    return even(depth) + visits;
+}
+
+console.log(walk(20, 4), walk(20, 5));

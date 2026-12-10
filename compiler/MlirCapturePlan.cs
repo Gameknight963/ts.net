@@ -314,6 +314,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanNumericArrayLocals(c);
             result.PlanClosedScalarParameters(c);
             result.PlanClosedScalarReturns(c);
+            result.TrimLocalArrowCaptures(c);
         }
         if (!result.Enabled) return result;
         // All declaration objects are created once per entry run. Even a direct

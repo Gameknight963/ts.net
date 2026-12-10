@@ -399,6 +399,80 @@ internal sealed partial class MlirCapturePlan
         return true;
     }
 
+    void TrimLocalArrowCaptures(Compiler c)
+    {
+        if (localArrowGroups.Count == 0) return;
+        var groups = new List<LocalArrow[]>();
+        var ownerGroups = new Dictionary<int, LocalArrow[]>();
+        foreach (var bindings in localArrowGroups)
+        {
+            var arrows = bindings.Select(binding => localArrowCandidates[binding]).ToArray();
+            // Other closure plans can replace a signature or its call sites.
+            if (arrows[0].Captures.Length == 0 || arrows.Any(arrow =>
+                !ReferenceEquals(LocalArrowFunctions.GetValueOrDefault(arrow.Sites.Function.symbol), arrow) ||
+                arrow.Sites.Calls.Any(call => !ReferenceEquals(LocalArrowCalls.GetValueOrDefault(call), arrow)))) continue;
+            groups.Add(arrows);
+            foreach (var arrow in arrows)
+                ownerGroups.Add(get_symbol(arrow.Sites.Function.symbol, c).function, arrows);
+        }
+        if (groups.Count == 0) return;
+
+        var required = ownerGroups.Keys.ToDictionary(owner => owner, _ => new HashSet<int>());
+        var captureSymbols = groups.SelectMany(group => group[0].Captures).Select(capture => capture.symbol).ToHashSet();
+        foreach (int id in Enumerable.Range(1, c.node_store.count()))
+        {
+            var node = get_node(id, c);
+            if (node.kind != NodeKind.Name || !captureSymbols.Contains(node.symbol)) continue;
+            // A nested body can use a capture when creating another closure.
+            for (int parent = Parents.at(id); parent != 0; parent = Parents.at(parent))
+                if (required.TryGetValue(parent, out var names)) names.Add(node.symbol);
+        }
+
+        var callsByGroup = new Dictionary<LocalArrow[], List<(int Caller, int Callee)>>();
+        var otherCalls = new HashSet<LocalArrow[]>();
+        foreach (var (call, target) in LocalArrowCalls)
+        {
+            int callee = get_symbol(target.Sites.Function.symbol, c).function;
+            for (int parent = Parents.at(call); parent != 0; parent = Parents.at(parent))
+            {
+                if (!ownerGroups.TryGetValue(parent, out var group)) continue;
+                if (ownerGroups.GetValueOrDefault(callee) != group)
+                {
+                    otherCalls.Add(group);
+                    continue;
+                }
+                if (!callsByGroup.TryGetValue(group, out var links)) callsByGroup.Add(group, links = []);
+                links.Add((parent, callee));
+            }
+        }
+        foreach (var group in groups)
+        {
+            if (otherCalls.Contains(group)) continue;
+            if (callsByGroup.TryGetValue(group, out var calls))
+            {
+                bool changed;
+                do
+                {
+                    changed = false;
+                    foreach (var (caller, callee) in calls)
+                    {
+                        int count = required[caller].Count;
+                        required[caller].UnionWith(required[callee]);
+                        changed |= required[caller].Count != count;
+                    }
+                }
+                while (changed);
+            }
+            foreach (var arrow in group)
+            {
+                int owner = get_symbol(arrow.Sites.Function.symbol, c).function;
+                var captures = arrow.Captures.Where(capture => required[owner].Contains(capture.symbol)).ToArray();
+                if (captures.Length != arrow.Captures.Length)
+                    UpdateDirectLocalFunction(arrow with { Captures = captures });
+            }
+        }
+    }
+
     void SelectDirectLocalFunction(int binding, LocalArrow arrow)
     {
         if (arrow.Captures.Any(capture => OmittedParameters.Contains(capture.symbol)))
