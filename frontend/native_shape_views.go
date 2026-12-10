@@ -65,7 +65,7 @@ func (b *irBuilder) nativeMappedStorageType(t *checker.Type, seen map[*checker.T
 // A native value cannot implement a compiler-generated CLR shape interface.
 // Use object storage for the receiving TS view and propagate that choice through
 // further conversions, before creating any IR types or field layouts.
-func (b *irBuilder) prepareNativeShapeViews(files []*ast.SourceFile) {
+func (b *irBuilder) prepareNativeShapeViews(files []*ast.SourceFile, unusedDeclarations map[*ast.Node][]*ast.Node) {
 	type edge struct{ source, target *checker.Type }
 	var edges []edge
 	seenConversions := map[edge]bool{}
@@ -148,6 +148,12 @@ func (b *irBuilder) prepareNativeShapeViews(files []*ast.SourceFile) {
 	for _, file := range files {
 		var visit func(*ast.Node) bool
 		visit = func(n *ast.Node) bool {
+			if effects, omitted := unusedDeclarations[n]; omitted {
+				for _, expression := range effects {
+					visit(expression)
+				}
+				return false
+			}
 			if n.Kind == ast.KindCallExpression && len(n.Arguments()) > 0 {
 				if signature := b.c.GetResolvedSignature(n); signature != nil {
 					declaration := signature.Declaration()

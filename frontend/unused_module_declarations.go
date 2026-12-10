@@ -71,9 +71,9 @@ func (b *irBuilder) moduleLocalArrows(files []*ast.SourceFile) []int {
 
 // Imported ES modules keep their initialization order. An omitted binding can
 // still have initializer expressions that must execute at the declaration.
-func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast.SourceFile) map[*ast.Node][]*ast.Node {
+func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast.SourceFile) (map[*ast.Node][]*ast.Node, map[*ast.Node]bool) {
 	if len(files) < 2 || b.moduleLoader {
-		return nil
+		return nil, nil
 	}
 
 	candidates := map[*ast.Node]*ast.Node{} // declaration to containing statement
@@ -81,11 +81,11 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 	pureNamespaces := b.pristineNamespaceInitializers(files, entry)
 	for _, file := range files {
 		if !ast.IsExternalModule(file) {
-			return nil
+			return nil, nil
 		}
 		for _, statement := range file.Statements.Nodes {
 			if statement.Kind == ast.KindExportAssignment && statement.AsExportAssignment().IsExportEquals {
-				return nil
+				return nil, nil
 			}
 			if file == entry {
 				continue
@@ -118,7 +118,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 		}
 	}
 	if len(unused) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var pending []*ast.Node
@@ -235,12 +235,11 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 	for i := 0; i < len(pending); i++ {
 		visit(pending[i])
 		if directEval {
-			return nil
+			return nil, nil
 		}
 	}
 	b.directNamespaceCalls = directCalls
-	b.prepareClosedLiteralNamespaces(files, pureNamespaces, unused)
-	return unused
+	return unused, pureNamespaces
 }
 
 func (b *irBuilder) moduleBinding(symbol *ast.Symbol) *ast.Symbol {

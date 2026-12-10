@@ -1456,13 +1456,14 @@ func exportIR(s *session) (result []byte, err error) {
 	c, release = s.program.GetTypeCheckerForFileExclusive(context.Background(), s.file)
 	defer release()
 	b.c = c
-	b.prepareNativeShapeViews(files)
+	unusedDeclarations, pureNamespaces := b.unusedModuleDeclarations(s.file, files)
+	b.prepareNativeShapeViews(files, unusedDeclarations)
 	b.prepareJSONModules(files)
 	b.prepareExportAssignments(files)
 	b.prepareBuiltinMethodWrites(files)
 	b.prepareEnumNamespaces(files)
 	b.prepareDynamicModules(files)
-	unusedDeclarations := b.unusedModuleDeclarations(s.file, files)
+	b.prepareClosedLiteralNamespaces(files, pureNamespaces, unusedDeclarations)
 	b.prepareDeletion(files, unusedDeclarations)
 	functions := map[*ast.Node]int{}
 	last := 0

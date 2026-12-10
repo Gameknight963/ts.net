@@ -63,3 +63,10 @@ function dormantCycleB(): number {
 }
 
 export default (): number => dormantOverload(0);
+
+export interface CounterOptions { size?: number; }
+type CounterCallback = (size: number) => void;
+
+export function unusedCounterView(value: CounterOptions | CounterCallback): number {
+    return (value as CounterOptions).size ?? 0;
+}
