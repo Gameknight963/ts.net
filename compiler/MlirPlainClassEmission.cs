@@ -172,23 +172,43 @@ internal sealed partial class MlirFrontend
             if (plan.ClassSymbol != 0 && !classChecked)
                 Line($"\"tsnet.static_check\"() {{slot = \"{plan.ClassSymbol}\"}} : () -> ()");
             var arguments = new List<Value>();
+            var constructor = plan.Body == 0 ? default : owner.functions[plan.Body];
+            var parameters = plan.Body == 0 ? [] : owner.SourceParameters(constructor).ToArray();
             for (int argument = node.children; argument != 0; argument = N(argument).next)
             {
                 int position = arguments.Count;
                 bool optionalString = N(argument).kind == NodeKind.Undefined &&
-                    plan.Assignments.Any(assignment => assignment.Argument == position &&
-                        plan.Fields.Any(field => field.Name == assignment.Field && field.Storage == "!tsnet.optional_string"));
-                arguments.Add(optionalString ? StringOperand(argument) : Expression(argument));
+                    (plan.Body == 0 ? plan.Assignments.Any(assignment => assignment.Argument == position &&
+                        plan.Fields.Any(field => field.Name == assignment.Field && field.Storage == "!tsnet.optional_string")) :
+                        owner.StorageType(parameters[position]) == "!tsnet.string");
+                arguments.Add(optionalString ? StringOperand(argument) : plan.Body == 0 ? Expression(argument) :
+                    DirectSourceArgument(argument, parameters[position]));
             }
             string type = owner.PlainClassType(plan.Fields);
             var instance = Instruction($"\"tsnet.clr_record_new\"() : () -> {type}", type);
             foreach (var field in plan.Fields)
                 if (field.Nested != null || !plan.Assignments.Any(assignment => assignment.Field == field.Name))
-                    WriteClrField(instance, field, field.FactoryParameter == 0 ? Expression(field.Initializer) :
+                {
+                    if (MlirCapturePlan.IsExplicitUndefined(field.Initializer, C))
+                    {
+                        // Null nullable numbers and booleans already represent undefined.
+                        if (field.Storage == "!tsnet.optional_string")
+                            WriteClrField(instance, field, StringOperand(field.Initializer), node);
+                    }
+                    else WriteClrField(instance, field, field.FactoryParameter == 0 ? Expression(field.Initializer) :
                         ReadClassParameter(plan.ClassSymbol, field), node);
+                }
             foreach (var assignment in plan.Assignments)
                 WriteClrField(instance, plan.Fields.First(field => field.Name == assignment.Field),
                     arguments[assignment.Argument], node);
+            if (plan.Body != 0)
+            {
+                var inputs = new Value[arguments.Count + 1];
+                inputs[0] = instance;
+                for (int i = 0; i < arguments.Count; i++)
+                    inputs[i + 1] = DirectArgument(arguments[i], parameters[i], node);
+                Effect(owner.FunctionName(constructor), inputs);
+            }
             return instance;
         }
 

@@ -8,7 +8,7 @@ internal sealed partial class MlirPlainClasses
         int MethodSymbol = 0, Node CallbackSignature = default, int StoredClosure = 0, Field[] RowLayout = null,
         bool SharedCell = false);
     internal sealed record Assignment(int Field, int Argument);
-    internal sealed record Construction(int ClassSymbol, Field[] Fields, Assignment[] Assignments);
+    internal sealed record Construction(int ClassSymbol, Field[] Fields, Assignment[] Assignments, int Body = 0);
     internal sealed record FactoryArgument(int Parameter, string Storage, int Expression);
     internal readonly HashSet<int> ErasedFunctions = [];
     internal readonly Dictionary<int, int> ClassDeclarations = [];
@@ -24,6 +24,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field[]> ListReads = [];
     internal readonly Dictionary<int, Field[]> Receivers = [];
     internal readonly HashSet<int> Methods = [];
+    internal readonly HashSet<int> Constructors = [];
     internal readonly HashSet<int> FieldGetters = [];
     internal readonly Dictionary<int, Field> Reads = [];
     internal readonly HashSet<int> RecordAssertions = [];
@@ -340,7 +341,7 @@ internal sealed partial class MlirPlainClasses
             }
             if (!initialBrands.SetEquals(brands)) return;
             if (factoryParameters.Keys.Any(symbol => !names[symbol].All(parameterReads.Contains))) return;
-            int constructorId = 0, argumentCount = 0;
+            int constructorId = 0, argumentCount = 0, constructorBody = 0, constructorReceiver = 0;
             var assignments = new List<Assignment>();
             if (klass.right != 0)
             {
@@ -364,40 +365,66 @@ internal sealed partial class MlirPlainClasses
                         param.third != 0 || storage == null || !parameters.TryAdd(param.symbol, (argumentCount++, storage)))
                         return;
                 }
-                foreach (int statement in List(N(constructor.left).children))
+                var copies = new List<(int Field, int Argument, string Storage)>();
+                if (List(N(constructor.left).children).All(FindCopy))
+                {
+                    foreach (var (name, argument, parameterStorage) in copies)
+                    {
+                        var field = fields[name];
+                        bool uninitialized = uninitializedFields.Remove(name);
+                        if (parameterStorage == "!tsnet.clr_delegate")
+                        {
+                            if (!uninitialized || !callbackFields.TryAdd(name, argument)) return;
+                        }
+                        else if (!uninitialized && OptionalClassScalar(field.Storage) != parameterStorage) return;
+                        fields[name] = field with { Storage = parameterStorage };
+                        assignments.Add(new(name, argument));
+                    }
+                    if (parameters.Values.Any(parameter => parameter.Storage == "!tsnet.clr_delegate" &&
+                        !callbackFields.ContainsValue(parameter.Position))) return;
+                }
+                else
+                {
+                    if (hasEval || parameters.Values.Any(parameter => parameter.Storage == "!tsnet.clr_delegate")) return;
+                    valueReturningFunctions ??= ValueReturningFunctions(c, captures);
+                    if (valueReturningFunctions.Contains(constructorId)) return;
+                    foreach (var (name, field) in fields.ToArray())
+                    {
+                        string storage = field.Storage;
+                        if (uninitializedFields.Remove(name))
+                        {
+                            int member = CompilerFunctions.field(N(klass.fourth).type, name, c);
+                            if (member == 0) return;
+                            storage = get_type(get_field(member, c).type, c).kind switch
+                            {
+                                TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => "!tsnet.string", _ => null
+                            };
+                            if (storage == null) return;
+                        }
+                        if (field.Nested == null)
+                            fields[name] = field with { Storage = OptionalClassScalar(storage) };
+                    }
+                    constructorBody = constructor.symbol;
+                    constructorReceiver = thisSymbol;
+                }
+
+                bool FindCopy(int statement)
                 {
                     var expression = N(statement);
-                    if (expression.kind != NodeKind.Expression || expression.left == 0) return;
+                    if (expression.kind != NodeKind.Expression || expression.left == 0) return false;
                     var assignment = N(expression.left);
                     if (assignment.kind != NodeKind.Assign || !HasOp(assignment, "=") || assignment.left == 0 || assignment.right == 0)
-                        return;
+                        return false;
                     var left = N(assignment.left);
                     var right = N(assignment.right);
                     if (left.kind != NodeKind.Property || left.left == 0 || left.right != 0 || left.fourth != 0 ||
-                        !fields.TryGetValue(left.name, out var field) || right.kind != NodeKind.Name ||
-                        !parameters.TryGetValue(right.symbol, out var parameter)) return;
+                        !fields.ContainsKey(left.name) || right.kind != NodeKind.Name ||
+                        !parameters.TryGetValue(right.symbol, out var parameter)) return false;
                     var resolve = N(left.left);
-                    if (resolve.kind != NodeKind.ResolveThis || resolve.constant || !IsName(resolve.left, thisSymbol))
-                        return;
-                    if (parameter.Storage == "!tsnet.clr_delegate")
-                    {
-                        if (!uninitializedFields.Remove(field.Name) ||
-                            !callbackFields.TryAdd(field.Name, parameter.Position)) return;
-                        fields[field.Name] = field with { Storage = parameter.Storage };
-                        assignments.Add(new(field.Name, parameter.Position));
-                        continue;
-                    }
-                    string storage = field.Storage switch
-                    {
-                        "f64" => "!tsnet.number", "i1" => "!tsnet.optional_boolean",
-                        "!tsnet.string" => "!tsnet.optional_string", _ => field.Storage
-                    };
-                    if (storage != parameter.Storage) return;
-                    fields[left.name] = field with { Storage = storage };
-                    assignments.Add(new(left.name, parameter.Position));
+                    if (resolve.kind != NodeKind.ResolveThis || resolve.constant || !IsName(resolve.left, thisSymbol)) return false;
+                    copies.Add((left.name, parameter.Position, parameter.Storage));
+                    return true;
                 }
-                if (parameters.Values.Any(parameter => parameter.Storage == "!tsnet.clr_delegate" &&
-                    !callbackFields.ContainsValue(parameter.Position))) return;
             }
             if (uninitializedFields.Count != 0) return;
             var publicMethods = new Dictionary<int, int>();
@@ -405,6 +432,7 @@ internal sealed partial class MlirPlainClasses
             var staticGetters = new Dictionary<int, int>();
             var gettersNeedingTypes = new HashSet<int>();
             var methodReceivers = new Dictionary<int, int>();
+            if (constructorBody != 0) methodReceivers.Add(constructorBody, constructorReceiver);
             foreach (int methodId in List(klass.children))
             {
                 var property = N(methodId);
@@ -869,7 +897,7 @@ internal sealed partial class MlirPlainClasses
             var writtenFields = assignments.Select(assignment => assignment.Field)
                 .Concat(writes.Values.Select(field => field.Name)).ToHashSet();
             var constantFields = fields.Values.Where(field => field.Nested == null && field.FactoryParameter == 0 &&
-                !writtenFields.Contains(field.Name))
+                N(field.Initializer).kind != NodeKind.Undefined && !writtenFields.Contains(field.Name))
                 .ToHashSet();
             Field[] layout = fields.Values.Where(field => !constantFields.Contains(field)).ToArray();
             if (arrayCallbackFields.Values.Any(targets => !arrayCallbackCalls.ContainsValue(targets))) return;
@@ -884,10 +912,11 @@ internal sealed partial class MlirPlainClasses
             if (returningFactory != 0) ErasedFunctions.Add(N(returningFactory).symbol);
             foreach (int fn in new[] { factoryId, fieldsId, staticsId })
                 ErasedFunctions.Add(N(fn).symbol);
-            if (constructorId != 0) ErasedFunctions.Add(N(constructorId).symbol);
+            if (constructorBody != 0) Constructors.Add(constructorBody);
+            else if (constructorId != 0) ErasedFunctions.Add(N(constructorId).symbol);
             var initialAssignments = assignments.ToArray();
             foreach (var (construction, classSymbol) in constructionClasses)
-                Constructions.Add(construction, new(classSymbol, layout, initialAssignments));
+                Constructions.Add(construction, new(classSymbol, layout, initialAssignments, constructorBody));
             foreach (var (read, target) in staticReads) StaticGetterReads.Add(read, target);
             StaticGettersNeedingReturnTypes.UnionWith(gettersNeedingTypes);
             foreach (int symbol in instanceSymbols) Instances.Add(symbol, layout);
@@ -953,5 +982,11 @@ internal sealed partial class MlirPlainClasses
 
         bool ScalarCallbackKind(Node node) => node.type != 0 &&
             get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String;
+
+        static string OptionalClassScalar(string storage) => storage switch
+        {
+            "f64" => "!tsnet.number", "i1" => "!tsnet.optional_boolean",
+            "!tsnet.string" => "!tsnet.optional_string", _ => storage
+        };
     }
 }

@@ -61,3 +61,13 @@ const bytes = new Uint8Array([7, 9]);
 console.log(byteListener.push(bytes));
 byteListener.onData = (data: Uint8Array): number => ++data[1];
 console.log(byteListener.push(bytes), bytes[1]);
+
+class Replaced {
+    amount: number = 0;
+    constructor(value: number) {
+        this.amount = value * 2;
+        return { amount: value + 10 };
+    }
+}
+
+console.log(new Replaced(7).amount);

@@ -131,3 +131,36 @@ const slice = buffer.subarray(1);
 console.log(plus.push(buffer, false), times.push(slice, true));
 console.log(plus.push(slice, true), times.push(buffer, false));
 console.log(buffer[0], buffer[1], buffer[2]);
+
+let constructorOrder: number = 0;
+function counterInput(value: number): number {
+    constructorOrder = constructorOrder * 10 + 1;
+    return value;
+}
+
+class ConfiguredCounter {
+    amount: number;
+    label!: string;
+    ready!: boolean;
+    readonly scale: number = 2;
+
+    constructor(start: number) {
+        constructorOrder = constructorOrder * 10 + (this.hasLabel() ? 9 : 2);
+        this.amount = start * this.scale;
+        if (start < 0) return;
+        if (start === 0) throw new Error("zero");
+        this.label = "ready";
+        this.ready = true;
+        constructorOrder = constructorOrder * 10 + 3;
+    }
+
+    hasLabel(): boolean { return this.label !== undefined; }
+    add(value: number): number { return this.amount = this.amount + value; }
+}
+
+const configured = new ConfiguredCounter(counterInput(5));
+const partial = new ConfiguredCounter(counterInput(-2));
+try { console.log(new ConfiguredCounter(counterInput(0)).amount); }
+catch { constructorOrder = constructorOrder * 10 + 4; }
+console.log(constructorOrder, configured.add(1), partial.amount);
+console.log(configured.label, configured.ready, partial.label === undefined, partial.ready === undefined);
