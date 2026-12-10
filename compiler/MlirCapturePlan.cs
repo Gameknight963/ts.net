@@ -266,8 +266,11 @@ internal sealed partial class MlirCapturePlan
             result.PlanStringDefaults(c);
             result.PlainClasses.SelectClosureObjects(c, result);
             result.PlainClasses.PlanTupleMaps(c, result);
+            // Discover which delegates a class can call before proving the storage of their arguments.
+            result.PlainClasses.Select(c, result, arrayCallbacksOnly: true);
             result.PlanOwnedIntegerArrays(c);
             result.ValidateTextDecoders(c);
+            result.ValidateArrayCallbacks(c);
             // Object.keys becomes a typed string array only after all uses of its record are proved.
             if (result.ByteRecordKeyCalls.Count != 0) result.PlanTypedArrays(c);
             result.FinalizeLocalArrows(c);

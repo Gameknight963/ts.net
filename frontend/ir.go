@@ -1096,7 +1096,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			n.Initializer() != nil && n.Initializer().Kind == ast.KindArrayLiteralExpression && b.isNumberStringArray(checkedType) {
 			row.arrayParameterHint = 6 // (number | string)[] literal
 		}
-		if n.Kind == ast.KindParameter && n.AsParameterDeclaration().QuestionToken != nil && !pattern && !rest {
+		if n.Kind == ast.KindParameter && n.Initializer() == nil && !pattern && !rest {
 			row.arrayParameterHint = ownedArrayParameterHint(checkedType)
 		}
 		if rest {

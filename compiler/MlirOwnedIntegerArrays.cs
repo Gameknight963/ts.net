@@ -38,6 +38,14 @@ internal sealed partial class MlirCapturePlan
 
     internal static bool ArrayViewStorage(string storage) => storage is ByteViewStorage or Uint16ViewStorage;
 
+    static string OwnedArrayStorage(OwnedArrayFamily family) => family switch
+    {
+        OwnedArrayFamily.Uint8 => Uint8ArrayStorage,
+        OwnedArrayFamily.Uint16 => Uint16ArrayStorage,
+        OwnedArrayFamily.Int32 => Int32ArrayStorage,
+        _ => null
+    };
+
     internal static string ViewStorageForArray(string storage) => storage switch
     {
         Uint8ArrayStorage => ByteViewStorage,
@@ -72,6 +80,30 @@ internal sealed partial class MlirCapturePlan
             Uint8ArrayLiterals.ContainsKey(id) || OwnedByteCopies.ContainsKey(id) || OwnedByteConversions.ContainsKey(id) ? Uint8ArrayStorage :
             OwnedIntegerConstructions.GetValueOrDefault(id) ?? ownedArrayCalls.GetValueOrDefault(id);
         return OwnedIntegerStorage(storage) || ArrayViewStorage(storage) ? storage : null;
+    }
+
+    void ValidateArrayCallbacks(Compiler c)
+    {
+        foreach (var targets in PlainClasses.ArrayCallbackCalls.Values.Distinct())
+        {
+            string[] signature = null;
+            foreach (var target in targets)
+            {
+                var storage = MlirPlainClasses.CallbackNodes(c, target.children).Select(id =>
+                {
+                    if (!c.ArrayParameterHints.TryGetValue(id, out var family)) return null;
+                    var parameter = get_node(id, c);
+                    string raw = OwnedArrayStorage(family);
+                    string actual = TypedArrayBindings.GetValueOrDefault(parameter.symbol);
+                    if (actual == null || actual != raw && actual != ViewStorageForArray(raw))
+                        throw new MlirTypedRejectionException("Dynamic code is disabled. A class callback needs proven typed array arguments.");
+                    return actual;
+                }).ToArray();
+                if (signature != null && !storage.SequenceEqual(signature))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. Class callbacks need matching array representations.");
+                signature = storage;
+            }
+        }
     }
 
     internal bool OwnedArrayUse(int read, Compiler c, bool allowRecordField = false)
@@ -148,11 +180,13 @@ internal sealed partial class MlirCapturePlan
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var functions = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming,
                 parameter => CanUseOptionalArray(parameter) || CanUseArrayDefault(parameter), CanUseArrayDefault)
-            .Concat(ClosureCallSites())
+            .Concat(ClosedMethodCallSites())
+            .Concat(ArrayCallbackSites())
             .ToDictionary(group => group.Function.symbol);
         var calls = functions.Values
             .SelectMany(group => group.Calls.Select((call, index) => (call, index, group)))
-            .ToDictionary(site => site.call);
+            // A delegate field can hold different targets on different instances.
+            .ToLookup(site => site.call);
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(FunctionOwner);
         var returned = new Dictionary<int, string>();
         var optional = new Dictionary<int, string>();
@@ -333,14 +367,18 @@ internal sealed partial class MlirCapturePlan
                 LinkArrayValue(storage, id, FunctionOwner(parent));
             }
             else if (use.kind == NodeKind.Array && PlanTupleElement(id)) continue;
-            else if (use.kind == NodeKind.Call && use.left != id && calls.TryGetValue(parent, out var site))
+            else if (use.kind == NodeKind.Call && use.left != id && calls.Contains(parent))
             {
-                int position = Array.IndexOf(site.group.Arguments[site.index], id);
-                if (position < 0) return;
-                int parameter = site.group.Function.children;
-                for (int index = 0; index < position; index++) parameter = N(parameter).next;
-                if (!BindParameter(site.group, position, N(parameter), storage)) return;
-                if (ViewStorageForArray(storage) != null) LinkArrayValue(storage, id, declarations[N(parameter).symbol].Single().Key);
+                foreach (var site in calls[parent])
+                {
+                    int position = Array.IndexOf(site.group.Arguments[site.index], id);
+                    if (position < 0) return;
+                    int parameter = site.group.Function.children;
+                    for (int index = 0; index < position; index++) parameter = N(parameter).next;
+                    if (!BindParameter(site.group, position, N(parameter), storage)) return;
+                    if (ViewStorageForArray(storage) != null)
+                        LinkArrayValue(storage, id, declarations[N(parameter).symbol].Single().Key);
+                }
             }
             else if (!IsFixedViewElement(id) && !OwnedArrayUse(id, c, allowRecordField: true)) return;
         }
@@ -499,12 +537,7 @@ internal sealed partial class MlirCapturePlan
                     if (!c.ArrayParameterHints.TryGetValue(id, out var family) || optional.ContainsKey(parameter.symbol) ||
                         !CanUseOptionalArray(parameter) ||
                         !group.Arguments.Any(arguments => OptionalRecordProjectionField(arguments[position]) != 0)) continue;
-                    string storage = family switch
-                    {
-                        OwnedArrayFamily.Uint8 => Uint8ArrayStorage,
-                        OwnedArrayFamily.Uint16 => Uint16ArrayStorage,
-                        _ => Int32ArrayStorage
-                    };
+                    string storage = OwnedArrayStorage(family);
                     if (!BindParameter(group, position, parameter, storage)) return false;
                 }
             }
@@ -516,8 +549,8 @@ internal sealed partial class MlirCapturePlan
             foreach (var (reference, storage) in required)
             {
                 if (values.ContainsKey(reference)) continue;
-                if (PlainProperty(reference) && calls.TryGetValue(Parents.at(reference), out var argumentSite) &&
-                    argumentSite.group.Arguments[argumentSite.index].Contains(reference) &&
+                if (PlainProperty(reference) && calls[Parents.at(reference)].Any(site =>
+                    site.group.Arguments[site.index].Contains(reference)) &&
                     QueueGuardedRecordField(reference, reference, storage)) return true;
                 if (N(reference) is not { kind: NodeKind.Name } name ||
                     patternBindings.ContainsKey(name.symbol) || bindings.ContainsKey(name.symbol) ||
@@ -529,8 +562,9 @@ internal sealed partial class MlirCapturePlan
                 int key = MlirPlainClasses.RecordPatternKey(binding.Source, c);
                 if (key == 0 || binding.IsVar || binding.IsParameter || incoming[declaration] != 1 || incoming[pattern] != 1 ||
                     !MlirPlainClasses.CanDestructureRecord(pattern, destructure.left, destructure, c, this) ||
-                    incoming[destructure.left] != 1 || !calls.TryGetValue(destructure.left, out var site) ||
-                    !MlirPlainClasses.AlwaysReturnsOrThrows(site.group.Function.left, c)) continue;
+                    incoming[destructure.left] != 1 || calls[destructure.left].Count() != 1) continue;
+                var site = calls[destructure.left].Single();
+                if (!MlirPlainClasses.AlwaysReturnsOrThrows(site.group.Function.left, c)) continue;
 
                 int owner = get_symbol(site.group.Function.symbol, c).function;
                 var producers = returns[owner].Select(statement => RecordArrayProducer(statement, owner, key)).ToArray();
@@ -669,23 +703,33 @@ internal sealed partial class MlirCapturePlan
             parameter is { left: not 0, constant: true } && OrdinaryForwardingParameter(parameter with { left = 0 }) &&
             !Captured.Contains(parameter.symbol) && names[parameter.symbol].All(ReadsInBody);
 
-        IEnumerable<MlirPlainClasses.RootCallSites> ClosureCallSites()
+        IEnumerable<MlirPlainClasses.RootCallSites> ClosedMethodCallSites()
         {
-            foreach (var group in PlainClasses.Calls.Where(call => PlainClasses.ClosureMethods.ContainsKey(call.Value))
+            foreach (var group in PlainClasses.Calls.Where(call => PlainClasses.ClosureMethods.ContainsKey(call.Value) ||
+                    PlainClasses.Methods.Contains(call.Value))
                 .ToLookup(call => call.Value, call => call.Key))
             {
                 var method = N(get_symbol(group.Key, c).function);
-                var parameters = Children(method.children).Select(N).ToArray();
+                if (PlainClasses.Methods.Contains(group.Key) && method.fourth != 0)
+                    method = method with { children = N(method.fourth).next };
+                var parameters = MlirPlainClasses.CallbackNodes(c, method.children).Select(N).ToArray();
                 if (parameters.Length == 0 || !parameters.All(OrdinaryForwardingParameter)) continue;
                 var sites = group.ToArray();
-                var arguments = sites.Select(site => Children(N(site).children).ToArray()).ToArray();
+                var arguments = sites.Select(site => MlirPlainClasses.CallbackNodes(c, N(site).children).ToArray()).ToArray();
                 if (arguments.Any(actuals => actuals.Length != parameters.Length)) continue;
                 yield return new(method, sites, arguments);
             }
+        }
 
-            IEnumerable<int> Children(int first)
+        IEnumerable<MlirPlainClasses.RootCallSites> ArrayCallbackSites()
+        {
+            var targets = PlainClasses.ArrayCallbackCalls.SelectMany(entry =>
+                entry.Value.Select(target => (Call: entry.Key, Target: target))).ToLookup(site => site.Target.symbol);
+            foreach (var group in targets)
             {
-                for (int child = first; child != 0; child = N(child).next) yield return child;
+                var sites = group.Select(site => site.Call).ToArray();
+                var arguments = sites.Select(call => MlirPlainClasses.CallbackNodes(c, N(call).children).ToArray()).ToArray();
+                yield return new(group.First().Target, sites, arguments);
             }
         }
 

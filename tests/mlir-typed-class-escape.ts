@@ -43,3 +43,21 @@ class VoidListener {
 
 const listener = new VoidListener((value: number): number => value + 20);
 console.log(listener.accept(2));
+
+class ByteListener {
+    onData: (data: Uint8Array) => number;
+
+    constructor(onData: (data: Uint8Array) => number) {
+        this.onData = onData;
+    }
+
+    push(data: Uint8Array): number {
+        return this.onData(data);
+    }
+}
+
+const byteListener = new ByteListener((data: Uint8Array): number => data[0]);
+const bytes = new Uint8Array([7, 9]);
+console.log(byteListener.push(bytes));
+byteListener.onData = (data: Uint8Array): number => ++data[1];
+console.log(byteListener.push(bytes), bytes[1]);

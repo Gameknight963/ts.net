@@ -30,6 +30,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, int> ConstantFieldReads = [];
     internal readonly Dictionary<int, Field> Writes = [];
     internal readonly Dictionary<int, int> Calls = [];
+    internal readonly Dictionary<int, Node[]> ArrayCallbackCalls = [];
     internal readonly Dictionary<int, (int ClassSymbol, int GetterSymbol)> StaticGetterReads = [];
     internal readonly HashSet<int> StaticGettersNeedingReturnTypes = [];
 
@@ -93,7 +94,7 @@ internal sealed partial class MlirPlainClasses
         }
     }
 
-    internal void Select(Compiler c, MlirCapturePlan captures, bool beforeRegExp = false)
+    internal void Select(Compiler c, MlirCapturePlan captures, bool beforeRegExp = false, bool arrayCallbacksOnly = false)
     {
         Node N(int id) => get_node(id, c);
         bool IsFieldName(int id)
@@ -132,7 +133,7 @@ internal sealed partial class MlirPlainClasses
              N(call.left) is { kind: NodeKind.Name, symbol: not 0 } target &&
              captures.RootFunctions.ContainsKey(target.symbol) &&
              ReturnedClassDefinition(get_symbol(target.symbol, c).function) != 0)).ToArray();
-        if (candidates.Length == 0) return;
+        if (candidates.Length == 0 || arrayCallbacksOnly && c.ArrayParameterHints.Count == 0) return;
         var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
             .ToLookup(id => N(id).symbol);
         var functionValues = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.FunctionValue)
@@ -300,6 +301,8 @@ internal sealed partial class MlirPlainClasses
             var callbackTargets = new HashSet<int>();
             var voidCallbackTargets = new HashSet<int>();
             var callbackCalls = new Dictionary<int, Node>();
+            var arrayCallbackFields = new Dictionary<int, Node[]>();
+            var arrayCallbackCalls = new Dictionary<int, Node[]>();
             foreach (int fieldId in List(fieldBody.children))
             {
                 var field = N(fieldId);
@@ -485,8 +488,9 @@ internal sealed partial class MlirPlainClasses
                 foreach (var (field, ordinal) in callbackFields)
                 {
                     Node signature = default;
-                    TypeKind[] parameterKinds = null;
+                    (TypeKind Kind, OwnedArrayFamily Family)[] parameterKinds = null;
                     TypeKind? resultKind = null;
+                    var fieldTargets = new List<Node>();
                     foreach (var actuals in arguments)
                     {
                         var target = InlineCallback(actuals[ordinal], c, names, functionValues, incoming);
@@ -503,11 +507,11 @@ internal sealed partial class MlirPlainClasses
                             output = TypeKind.Void;
                         }
                         else if (!ScalarCallbackKind(target)) return;
-                        var parameters = List(target.children).Select(N).ToArray();
+                        var parameters = List(target.children).ToArray();
                         if (parameters.Length > 16 ||
-                            parameters.Any(parameter => parameter.constant || !OrdinaryForwardingParameter(parameter) ||
-                                !ScalarCallbackKind(parameter))) return;
-                        var kinds = parameters.Select(parameter => get_type(parameter.type, c).kind).ToArray();
+                            parameters.Any(id => N(id).constant || !OrdinaryForwardingParameter(N(id)) ||
+                                !c.ArrayParameterHints.ContainsKey(id) && !ScalarCallbackKind(N(id)))) return;
+                        var kinds = parameters.Select(id => (get_type(N(id).type, c).kind, c.ArrayParameterHints.GetValueOrDefault(id))).ToArray();
                         if (signature.symbol == 0)
                         {
                             signature = target;
@@ -517,8 +521,11 @@ internal sealed partial class MlirPlainClasses
                         else if (output != resultKind || !kinds.SequenceEqual(parameterKinds)) return;
                         callbackTargets.Add(target.symbol);
                         if (output == TypeKind.Void) voidCallbackTargets.Add(target.symbol);
+                        fieldTargets.Add(target);
                     }
                     fields[field] = fields[field] with { CallbackSignature = signature };
+                    if (parameterKinds.Any(kind => kind.Family != 0))
+                        arrayCallbackFields.Add(field, fieldTargets.ToArray());
                 }
                 foreach (var group in assignments.GroupBy(assignment => assignment.Field))
                 {
@@ -529,6 +536,8 @@ internal sealed partial class MlirPlainClasses
                 }
             }
             else if (callbackFields.Count != 0) return;
+            if (arrayCallbacksOnly != (arrayCallbackFields.Count != 0) ||
+                arrayCallbacksOnly && staticGetters.Count != 0) return;
             var reads = new Dictionary<int, Field>();
             var assertions = new HashSet<int>();
             var writes = new Dictionary<int, Field>();
@@ -584,7 +593,7 @@ internal sealed partial class MlirPlainClasses
                 if (field.CallbackSignature.symbol != 0)
                 {
                     var signature = field.CallbackSignature;
-                    return property is { third: 0, children: 0 } &&
+                    bool valid = property is { third: 0, children: 0 } &&
                         write is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } &&
                         write.left == propertyId && incoming[writeId] <= 1 &&
                         List(write.children).Count() == List(signature.children).Count() &&
@@ -593,6 +602,9 @@ internal sealed partial class MlirPlainClasses
                             IsDiscardedExpression(writeId, c, captures, incoming)) &&
                         !captures.TypedCallbackCalls.ContainsKey(writeId) &&
                         callbackCalls.TryAdd(writeId, signature) && reads.TryAdd(propertyId, field);
+                    if (valid && arrayCallbackFields.TryGetValue(field.Name, out var targets))
+                        arrayCallbackCalls.Add(writeId, targets);
+                    return valid;
                 }
                 if (write.kind == NodeKind.Assign && write.left == propertyId)
                 {
@@ -860,6 +872,7 @@ internal sealed partial class MlirPlainClasses
                 !writtenFields.Contains(field.Name))
                 .ToHashSet();
             Field[] layout = fields.Values.Where(field => !constantFields.Contains(field)).ToArray();
+            if (arrayCallbackFields.Values.Any(targets => !arrayCallbackCalls.ContainsValue(targets))) return;
             foreach (var (classSite, arguments) in classSites)
             {
                 int symbol = N(classSite).symbol;
@@ -929,6 +942,7 @@ internal sealed partial class MlirPlainClasses
                 else LocalInstances.Add(symbol, entry.Layout);
             }
             foreach (var (methodCall, method) in calls) Calls.Add(methodCall, method);
+            foreach (var (callbackCall, targets) in arrayCallbackCalls) ArrayCallbackCalls.Add(callbackCall, targets);
             captures.TypedCallbackTargets.UnionWith(callbackTargets);
             captures.VoidCallbackTargets.UnionWith(voidCallbackTargets);
             foreach (var (callbackCall, signature) in callbackCalls) captures.TypedCallbackCalls.Add(callbackCall, signature);
