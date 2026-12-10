@@ -265,3 +265,22 @@ const lineCache = {
 
 console.log(lineCache.blank["\r\n"].length, lineCache.blank["\n"][1], lineCache.tab["\n"].length);
 console.log(readLineCache(0), readLineCache(2), readLineCache(3), readLineCache(-1), readLineCache(0.5));
+
+const alternateLineCache = {
+    blank: { "\n": ["one", "two"] },
+    tab: { "\n": ["three"] },
+};
+
+function chooseLineCache(useTabs: boolean): boolean {
+    console.log("select line cache", useTabs);
+    return useTabs;
+}
+
+function countSelectedLines(useTabs: boolean): number {
+    const indent = useTabs ? "tab" : "blank";
+    const count = (): number => alternateLineCache[indent]["\n"].length;
+    return count();
+}
+
+console.log(alternateLineCache[chooseLineCache(false) ? "tab" : "blank"]["\n"].length);
+console.log(countSelectedLines(true), countSelectedLines(false));

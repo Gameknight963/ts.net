@@ -4,8 +4,10 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
+    internal readonly Dictionary<int, Field[]> StringArrayRecordSelections = [];
+
     void SelectStringArrayRecord(MlirLexicalBinding binding, Compiler c, MlirCapturePlan captures,
-        ILookup<int, int> names, int[] incoming)
+        ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, int[] incoming)
     {
         int symbol = binding.Storage.symbol;
         int literal = binding.Source.left;
@@ -15,12 +17,14 @@ internal sealed partial class MlirPlainClasses
         var arrays = new HashSet<int>();
         var records = new Dictionary<int, Field[]>();
         var reads = new Dictionary<int, Field>();
+        var selections = new Dictionary<int, Field[]>();
         var layout = LiteralFields(literal, c, allowNested: true, leafStorage: ArrayStorage);
         if (layout == null || arrays.Count == 0 || !CollectLiterals(literal, layout) ||
             !names[symbol].All(read => FollowRead(read, layout, 16)) || reads.Count == 0) return;
 
         foreach (var (id, fields) in records) RecordLiterals.Add(id, fields);
         foreach (var (id, field) in reads) Reads.Add(id, field);
+        foreach (var (id, fields) in selections) StringArrayRecordSelections.Add(id, fields);
         captures.StringArrayLiterals.UnionWith(arrays.Where(id => N(id).kind == NodeKind.Array));
         Instances.Add(symbol, layout);
         captures.Captured.Remove(symbol);
@@ -53,8 +57,51 @@ internal sealed partial class MlirPlainClasses
             if (budget == 0 || !Member(receiver, out int id, out var member)) return false;
             int name = RecordReadName(member, c);
             var field = fields.FirstOrDefault(field => field.Name == name);
+            if (name == 0 && member.kind == NodeKind.Index)
+            {
+                var keys = new HashSet<int>();
+                int keyBudget = 32;
+                if (!CollectKeys(member.right, keys, ref keyBudget)) return false;
+                var selected = fields.Where(candidate => keys.Contains(candidate.Name)).ToArray();
+                if (selected.Length == 0 || selected.Length != keys.Count) return false;
+                field = selected[0];
+                if (selected.Any(candidate => candidate.Storage != field.Storage ||
+                    (field.Nested == null ? candidate.Nested != null :
+                        candidate.Nested == null || !SameFieldLayout(field.Nested, candidate.Nested))) ||
+                    !selections.TryAdd(id, selected)) return false;
+            }
             return field != null && !Reads.ContainsKey(id) && reads.TryAdd(id, field) &&
                 (field.Nested == null ? ArrayRead(id) : FollowRead(id, field.Nested, budget - 1));
+        }
+
+        bool CollectKeys(int id, HashSet<int> keys, ref int budget)
+        {
+            if (budget-- == 0 || incoming[id] != 1) return false;
+            var key = N(id);
+            if (key is { kind: NodeKind.String, left: 0, right: 0, third: 0, fourth: 0, children: 0 })
+            {
+                keys.Add(get_token(key.token, c).text);
+                return true;
+            }
+            if (key is { kind: NodeKind.Conditional, left: not 0, right: not 0, third: not 0, fourth: 0, children: 0 })
+                return CollectKeys(key.right, keys, ref budget) && CollectKeys(key.third, keys, ref budget);
+            if (key is not { kind: NodeKind.Name, type: not 0 } ||
+                get_type(key.type, c).kind != TypeKind.String || declarations[key.symbol].Count() != 1) return false;
+            var (declaration, local) = declarations[key.symbol].Single();
+            if (local is not { Scope: > 0, IsVar: false, IsParameter: false,
+                Source: { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } source })
+                return false;
+            // The local helper planner proves each reader's calls follow the captured declaration.
+            bool ready = FunctionOwner(id) == FunctionOwner(declaration)
+                ? captures.BindingPrecedes(declaration, id, incoming, c)
+                : captures.CapturedOnlyByLocalArrows(key.symbol);
+            return ready && CollectKeys(source.left, keys, ref budget);
+        }
+
+        int FunctionOwner(int id)
+        {
+            while (id != 0 && N(id).kind != NodeKind.Function) id = captures.Parents.at(id);
+            return id;
         }
 
         bool ArrayRead(int receiver)

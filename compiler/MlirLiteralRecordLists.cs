@@ -188,7 +188,7 @@ internal sealed partial class MlirPlainClasses
         bool ReadOnly(int id) => ReadOnlyUse(id, c, captures.Parents);
 
         foreach (var binding in stringArrayRecords)
-            SelectStringArrayRecord(binding, c, captures, names, incoming);
+            SelectStringArrayRecord(binding, c, captures, names, declarations, incoming);
         foreach (var binding in candidates)
         {
             var type = get_type(binding.Storage.type, c);

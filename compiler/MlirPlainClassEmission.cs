@@ -64,6 +64,20 @@ internal sealed partial class MlirFrontend
         Value ReadRecordProperty(int id, Node node, MlirPlainClasses.Field field)
         {
             var receiver = Expression(node.left);
+            if (owner.captures.PlainClasses.StringArrayRecordSelections.TryGetValue(id, out var fields))
+            {
+                var key = StringOperand(node.right) with { Defined = null };
+                RequireClassReadReceiver(node.left, receiver, field.Name);
+                return SelectField(0);
+
+                Value SelectField(int index)
+                {
+                    var selected = fields[index];
+                    if (index == fields.Length - 1) return ReadClrField(receiver, selected);
+                    return Merge(StrictEqual(key, Literal(selected.Name), node),
+                        () => ReadClrField(receiver, selected), () => SelectField(index + 1), node);
+                }
+            }
             RequireClassReadReceiver(node.left, receiver, field.Name);
             if (owner.captures.PlainClasses.ConstantFieldReads.TryGetValue(id, out int initializer))
                 return Expression(initializer);

@@ -17,3 +17,10 @@ delete Array.prototype[1];
 const escaped = nestedWords.lines.short;
 escaped[0] = "changed";
 console.log(nestedWords.lines.short[0]);
+
+const partialCache = { first: ["first"] };
+function readUnknownKey(useInherited: boolean): number {
+    const key = useInherited ? "toString" : "first";
+    return partialCache[key].length;
+}
+console.log(readUnknownKey(false), readUnknownKey(true));
