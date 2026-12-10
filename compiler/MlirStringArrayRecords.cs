@@ -61,7 +61,12 @@ internal sealed partial class MlirPlainClasses
             {
                 var keys = new HashSet<int>();
                 int keyBudget = 32;
-                if (!CollectKeys(member.right, keys, ref keyBudget)) return false;
+                if (!CollectKeys(member.right, keys, ref keyBudget))
+                {
+                    keys.Clear();
+                    if (!GuardedStringKeys(member.right, fields, keys, c, captures, names, declarations, incoming))
+                        return false;
+                }
                 var selected = fields.Where(candidate => keys.Contains(candidate.Name)).ToArray();
                 if (selected.Length == 0 || selected.Length != keys.Count) return false;
                 field = selected[0];
@@ -86,22 +91,9 @@ internal sealed partial class MlirPlainClasses
             if (key is { kind: NodeKind.Conditional, left: not 0, right: not 0, third: not 0, fourth: 0, children: 0 })
                 return CollectKeys(key.right, keys, ref budget) && CollectKeys(key.third, keys, ref budget);
             if (key is not { kind: NodeKind.Name, type: not 0 } ||
-                get_type(key.type, c).kind != TypeKind.String || declarations[key.symbol].Count() != 1) return false;
-            var (declaration, local) = declarations[key.symbol].Single();
-            if (local is not { Scope: > 0, IsVar: false, IsParameter: false,
-                Source: { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } source })
-                return false;
-            // The local helper planner proves each reader's calls follow the captured declaration.
-            bool ready = FunctionOwner(id) == FunctionOwner(declaration)
-                ? captures.BindingPrecedes(declaration, id, incoming, c)
-                : captures.CapturedOnlyByLocalArrows(key.symbol);
-            return ready && CollectKeys(source.left, keys, ref budget);
-        }
-
-        int FunctionOwner(int id)
-        {
-            while (id != 0 && N(id).kind != NodeKind.Function) id = captures.Parents.at(id);
-            return id;
+                get_type(key.type, c).kind != TypeKind.String) return false;
+            int initializer = LocalConstInitializer(id, c, captures, declarations, incoming);
+            return initializer != 0 && CollectKeys(initializer, keys, ref budget);
         }
 
         bool ArrayRead(int receiver)
@@ -123,5 +115,27 @@ internal sealed partial class MlirPlainClasses
                 (member.kind == NodeKind.Property && member.right == 0 ||
                  member.kind == NodeKind.Index && member.right != 0 && incoming[member.right] == 1);
         }
+    }
+
+    static int LocalConstInitializer(int reference, Compiler c, MlirCapturePlan captures,
+        ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, int[] incoming)
+    {
+        var name = get_node(reference, c);
+        if (name.kind != NodeKind.Name || incoming[reference] != 1 || declarations[name.symbol].Count() != 1) return 0;
+        var (declaration, local) = declarations[name.symbol].Single();
+        if (local is not { Scope: > 0, IsVar: false, IsParameter: false,
+            Source: { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } source })
+            return 0;
+        // The local helper planner proves each reader's calls follow the captured declaration.
+        bool ready = RecordLookupOwner(reference, c, captures) == RecordLookupOwner(declaration, c, captures)
+            ? captures.BindingPrecedes(declaration, reference, incoming, c)
+            : captures.CapturedOnlyByLocalArrows(name.symbol);
+        return ready ? source.left : 0;
+    }
+
+    static int RecordLookupOwner(int id, Compiler c, MlirCapturePlan captures)
+    {
+        while (id != 0 && get_node(id, c).kind != NodeKind.Function) id = captures.Parents.at(id);
+        return id;
     }
 }

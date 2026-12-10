@@ -284,3 +284,20 @@ function countSelectedLines(useTabs: boolean): number {
 
 console.log(alternateLineCache[chooseLineCache(false) ? "tab" : "blank"]["\n"].length);
 console.log(countSelectedLines(true), countSelectedLines(false));
+
+const supportedBreaks = ["\n", "\r\n"] as const;
+
+function guardedLineLength(ending: string, index: number): number {
+    const key = ending;
+    const isSupported = supportedBreaks.includes(key as (typeof supportedBreaks)[number]);
+    const read = (): number => {
+        if (!isSupported || index > lineCache.blank[key as keyof typeof lineCache.blank].length)
+            return -1;
+        const line = lineCache.blank[key as keyof typeof lineCache.blank][index];
+        return line === undefined ? -2 : line.length;
+    };
+    return read();
+}
+
+console.log(guardedLineLength("\n", 1), guardedLineLength("\r\n", 3), guardedLineLength("\r", 0));
+console.log(guardedLineLength("\n", 12));

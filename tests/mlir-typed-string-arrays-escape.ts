@@ -24,3 +24,12 @@ function readUnknownKey(useInherited: boolean): number {
     return partialCache[key].length;
 }
 console.log(readUnknownKey(false), readUnknownKey(true));
+
+const mutableKeys: string[] = ["first"];
+function readAfterKeyMutation(ending: string): number {
+    const key = ending;
+    if (!mutableKeys.includes(key)) return -1;
+    return partialCache[key as keyof typeof partialCache].length;
+}
+mutableKeys[0] = "toString";
+console.log(readAfterKeyMutation("toString"));
