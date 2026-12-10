@@ -493,17 +493,36 @@ internal sealed partial class MlirCapturePlan
         }
         foreach (int symbol in released)
             if (!Captured.Contains(symbol)) SelectReleasedArray(symbol);
+        if (erasedOwners.Count != 0 && localArrowScalarArrayCandidates.Count != 0)
+        {
+            var arrowsByBody = localArrowCandidates.Values.ToDictionary(arrow => get_symbol(arrow.Sites.Function.symbol, c).function);
+            foreach (int symbol in localArrowScalarArrayCandidates.Keys)
+            {
+                if (!Captured.Contains(symbol) || !names[symbol].Any(read => erasedOwners.Contains(Owner(read)))) continue;
+                int declaringOwner = Owner(declarations[symbol].Single().Key);
+                if (erasedOwners.Contains(declaringOwner)) continue;
+                TrySetLocalArrowReaders(symbol,
+                    names[symbol].Select(Owner).Where(reader => reader != declaringOwner && !erasedOwners.Contains(reader)),
+                    arrowsByBody, c);
+            }
+        }
 
         OuterCapture[] ParentCaptures(RecordClosure closure) =>
             wrapperCaptures.GetValueOrDefault(closure.Function.symbol) ?? [];
 
         void SelectReleasedArray(int symbol)
         {
-            var binding = declarations[symbol].Single().Value;
+            var (declaration, binding) = declarations[symbol].Single();
             if (binding.IsParameter || binding.IsVar || binding.Scope == 0 ||
                 binding.Source is not { kind: NodeKind.Variable, constant: true, left: not 0, fourth: 0, type: not 0 } array ||
                 BindingAlreadyTyped(symbol) || PlainClasses.Lists.ContainsKey(symbol) ||
                 LocalArrowCells.ContainsKey(symbol) || incoming[array.left] != 1) return;
+            if (c.NumberStringArrayLiteralHints.Contains(declaration) && IsNumberStringArrayLiteral(array.left, c))
+            {
+                NumberStringArrayLiterals.Add(array.left);
+                TypedArrayBindings.Add(symbol, NumberStringArrayStorage);
+                return;
+            }
             var type = get_type(array.type, c);
             if (type is not { kind: TypeKind.Array, element: not 0 }) return;
             var element = get_type(type.element, c).kind;

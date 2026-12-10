@@ -511,3 +511,21 @@ function updateMixedArrayProperties(): number {
     return (path[1] as number)++;
 }
 console.log(updateMixedArrayProperties());
+
+function updatePathWithIgnoredSupplier(key: string): number {
+    const path: (string | number)[] = [key, 0];
+    type Notice = (offset: number, supplier: () => (string | number)[]) => void;
+    function wrap(callback?: Notice): (offset: number) => void {
+        return callback
+            ? (offset: number): void => { callback(offset, () => path.slice()); }
+            : () => true;
+    }
+    const report = wrap((offset: number): void => { console.log(offset); });
+    function enter(offset: number): number {
+        report(offset);
+        return (path[path.length - 1] as number)++;
+    }
+    enter(8);
+    return enter(9);
+}
+console.log(updatePathWithIgnoredSupplier("items"));

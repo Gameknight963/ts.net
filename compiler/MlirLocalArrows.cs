@@ -196,10 +196,7 @@ internal sealed partial class MlirCapturePlan
         {
             var (id, binding) = declarations[outer.symbol].Single();
             int owner = Owner(id);
-            var readers = names[outer.symbol].Select(Owner).Where(reader => reader != owner).ToHashSet();
-            if (readers.Count == 0 || !readers.All(reader => byFunction.TryGetValue(reader, out var arrow) &&
-                arrow.Captures.Any(capture => capture.symbol == outer.symbol))) continue;
-            localArrowReaders.Add(outer.symbol, readers.Select(reader => N(reader).symbol).ToHashSet());
+            TrySetLocalArrowReaders(outer.symbol, names[outer.symbol].Select(Owner).Where(reader => reader != owner), byFunction, c);
 
             if (binding.Scope == 0 || binding.IsParameter || binding.IsVar ||
                 binding.Source is not { kind: NodeKind.Variable, constant: true, left: not 0 } source ||
@@ -240,6 +237,14 @@ internal sealed partial class MlirCapturePlan
             }
             return false;
         }
+    }
+
+    void TrySetLocalArrowReaders(int symbol, IEnumerable<int> readerBodies, IReadOnlyDictionary<int, LocalArrow> byBody, Compiler c)
+    {
+        var readers = readerBodies.ToHashSet();
+        if (readers.Count != 0 && readers.All(reader => byBody.TryGetValue(reader, out var arrow) &&
+            arrow.Captures.Any(capture => capture.symbol == symbol)))
+            localArrowReaders[symbol] = readers.Select(reader => get_node(reader, c).symbol).ToHashSet();
     }
 
     internal bool BindingPrecedes(int declaration, int call, int[] incoming, Compiler c)
@@ -291,6 +296,7 @@ internal sealed partial class MlirCapturePlan
             OmittedParameters.Contains(symbol) || LocalCallbackCaptures.Contains(symbol) || HasScalarArray(symbol);
         bool HasScalarArray(int symbol) =>
             localArrowScalarArrayCandidates.TryGetValue(symbol, out var candidate) &&
+            localArrowReaders.ContainsKey(symbol) &&
             (!TypedArrayBindings.TryGetValue(symbol, out string storage) || storage == candidate.Storage) &&
             !PlainClasses.LocalInstances.ContainsKey(symbol) && !PlainClasses.Lists.ContainsKey(symbol) &&
             !NullableStringRowBindings.Contains(symbol) &&

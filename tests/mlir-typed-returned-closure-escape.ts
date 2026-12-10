@@ -245,3 +245,22 @@ function observeMixedArrayPop(): number {
     return path.length;
 }
 console.log(observeMixedArrayPop());
+
+function keepLivePathReader(key: string): () => number {
+    const path: (string | number)[] = [key, 0];
+    type Notice = (offset: number, supplier: () => (string | number)[]) => void;
+    function wrap(callback?: Notice): (offset: number) => void {
+        return callback
+            ? (offset: number): void => { callback(offset, () => path.slice()); }
+            : () => true;
+    }
+    const report = wrap((offset: number): void => { console.log(offset); });
+    function enter(offset: number): number {
+        report(offset);
+        return (path[path.length - 1] as number)++;
+    }
+    enter(8);
+    return (): number => path.length;
+}
+const readLivePath = keepLivePathReader("items");
+console.log(readLivePath());
