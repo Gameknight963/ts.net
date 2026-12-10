@@ -60,3 +60,10 @@ function observeReboundList(): number {
     return original.length + entries.length * 10;
 }
 console.log(observeReboundList());
+
+function returnedEntries(): { value: number }[] {
+    const entries = [{ value: 4 }];
+    return entries;
+}
+const reflectedEntries = returnedEntries();
+console.log(reflectedEntries.length, Object.keys(reflectedEntries).join(","));

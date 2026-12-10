@@ -14,10 +14,11 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, int?> RecordListWrites = [];
     internal readonly Dictionary<int, Node> RecordSortComparators = [];
     internal sealed record RecordSort(Node Comparator, int[] Reads, int Capture);
+    sealed record RecordListReturn(int Function, Dictionary<int, bool> Aliases);
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, Dictionary<int, int> Copies,
         Dictionary<int, RecordSort> Sorts, List<int> DeferredItems, Dictionary<int, int?> Replacements,
-        RecordMap Map, NestedRows Rows = null, RecordListOwner Owner = null);
+        RecordMap Map, NestedRows Rows = null, RecordListOwner Owner = null, RecordListReturn Result = null);
     readonly List<RecordList> literalLists = [];
 
     internal static int[] RecordIncomingEdges(Compiler c)
@@ -178,6 +179,8 @@ internal sealed partial class MlirPlainClasses
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = RecordIncomingEdges(c);
         DenseStringArrayProof density = null;
+        Dictionary<int, RootCallSites> directCalls = null;
+        ILookup<int, int> returns = null;
 
         bool ReadOnly(int id) => ReadOnlyUse(id, c, captures.Parents);
 
@@ -214,6 +217,7 @@ internal sealed partial class MlirPlainClasses
             var sorts = new Dictionary<int, RecordSort>();
             var deferredItems = new List<int>();
             var replacements = new Dictionary<int, int?>();
+            RecordListReturn result = null;
 
             bool IncludeItems(int first)
             {
@@ -265,7 +269,24 @@ internal sealed partial class MlirPlainClasses
                 if (id == 0 || incoming[reference] != 1 || incoming[id] != 1) return;
                 var member = N(id);
                 if (member.left != reference || member.third != 0 || member.fourth != 0) return;
-                if (member.kind == NodeKind.Index && member.right != 0 && N(member.right).type != 0 &&
+                if (member.kind == NodeKind.Return && binding.Scope > 0 && N(reference).kind == NodeKind.Name &&
+                    N(reference).symbol == list)
+                {
+                    if (FunctionOwner(id) != FunctionOwner(declarations[list].Single().Key)) return;
+                    if (result == null && !FollowReturns(id)) return;
+                }
+                else if (result != null && member.kind == NodeKind.Variable && captures.Declarations.TryGetValue(id, out var alias))
+                {
+                    bool moduleAlias = alias.Scope == 0;
+                    int symbol = alias.Storage.symbol;
+                    if (!ConstantBinding(alias) || alias.Source.right != 0 || moduleAlias && !module.Contains(id) ||
+                        captures.Captured.Contains(symbol) || captures.StaticBindings.ContainsKey(symbol) ||
+                        captures.TypedArrayBindings.ContainsKey(symbol) || Lists.ContainsKey(symbol) ||
+                        !result.Aliases.TryAdd(symbol, moduleAlias)) return;
+                    foreach (int read in names[symbol]) pending.Enqueue(read);
+                }
+                else if (result != null && member.kind == NodeKind.Expression) continue;
+                else if (member.kind == NodeKind.Index && member.right != 0 && N(member.right).type != 0 &&
                     get_type(N(member.right).type, c).kind == TypeKind.Number)
                 {
                     if (ReadOnly(id)) indices.Add(id);
@@ -319,17 +340,46 @@ internal sealed partial class MlirPlainClasses
             foreach (var (assignment, index) in replacements)
                 if (index is int offset ? offset >= MinimumCount(assignment) : !BoundedPostIncrement(assignment)) return;
             bool hasTypedUse = indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
-                CapturedList(binding) && pushes.Count != 0 && lengths.Count != 0;
+                (result != null || CapturedList(binding) && pushes.Count != 0) && lengths.Count != 0;
             if (!hasTypedUse || deferredItems.Count == 0 &&
                 (layout == null || sorts.Values.Any(sort => sort.Reads.Any(read =>
                     !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number")))) return;
             // Fixed numeric records already have a lowering that can eliminate
             // list storage and checked index conversions.
-            if (map == null && deferredItems.Count == 0 && binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 &&
+            if (result == null && map == null && deferredItems.Count == 0 && binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 &&
                 sorts.Count == 0 && replacements.Count == 0 &&
                 layout.All(field => field.Storage == "!tsnet.number")) return;
             literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies, sorts,
-                deferredItems, replacements, map));
+                deferredItems, replacements, map, Result: result));
+
+            bool FollowReturns(int firstReturn)
+            {
+                int function = FunctionOwner(firstReturn);
+                if (function == 0) return false;
+                var target = N(function);
+                int symbol = target.symbol;
+                if (get_type(target.type, c).kind != TypeKind.Array ||
+                    ListResults.ContainsKey(symbol) || RecordResults.ContainsKey(symbol) ||
+                    captures.OwnedArrayReturns.ContainsKey(symbol) || captures.ReturnedClosureFactories.ContainsKey(symbol) ||
+                    captures.ByteRecordReturns.Contains(symbol) || captures.ErrorResults.Contains(symbol)) return false;
+                directCalls ??= FindRootCallSites(c, captures, names,
+                    ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol), incoming)
+                    .ToDictionary(site => site.Function.symbol);
+                if (!directCalls.TryGetValue(symbol, out var sites)) return false;
+                returns ??= ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(FunctionOwner);
+                var exits = RecordReturnExpressions(target, c, captures, returns, incoming);
+                if (exits.Length == 0 || exits.Any(exit => incoming[exit] != 1 ||
+                    N(exit) is not { kind: NodeKind.Name } value || value.symbol != list)) return false;
+                result = new(symbol, []);
+                foreach (int call in sites.Calls) pending.Enqueue(call);
+                return true;
+            }
+
+            int FunctionOwner(int id)
+            {
+                while (id != 0 && N(id).kind != NodeKind.Function) id = Parent(id);
+                return id;
+            }
 
             bool Standalone(int expression) => expression != 0 && incoming[expression] == 1 &&
                 N(Parent(expression)) is { kind: NodeKind.Expression } statement && statement.left == expression;
@@ -554,6 +604,15 @@ internal sealed partial class MlirPlainClasses
         {
             Lists.Add(symbol, layout);
             RecordListCopies.Add(call);
+        }
+        if (list.Result is {} result)
+        {
+            ListResults.Add(result.Function, layout);
+            foreach (var (symbol, moduleAlias) in result.Aliases)
+            {
+                Lists.Add(symbol, layout);
+                if (moduleAlias) ModuleLists.Add(symbol);
+            }
         }
         if (list.Module)
         {

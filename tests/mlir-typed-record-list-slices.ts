@@ -69,6 +69,26 @@ function collectEntries(first: number): number {
 }
 console.log(collectEntries(2), collectEntries(30));
 
+type Edit = { offset: number; length: number; content: string };
+
+function collectEdits(early: boolean, content: string): Edit[] {
+    const edits: Edit[] = [];
+    const append = (offset: number): void => {
+        edits.push({ offset, length: 3, content });
+    };
+    append(0);
+    if (early) return edits;
+    append(4);
+    return edits;
+}
+
+const firstEdits = collectEdits(true, "first");
+const firstAlias = firstEdits;
+const secondEdits = collectEdits(false, "second");
+console.log(firstEdits[0].content, firstAlias.length);
+console.log(secondEdits[1].offset, secondEdits[0].content, secondEdits.length);
+console.log(collectEdits(false, "inline")[1].length);
+
 type HuffmanLeaf = { s: number; f: number };
 
 function sortByCodeLength(): number {
