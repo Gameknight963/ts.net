@@ -77,8 +77,10 @@ function listFiles(data: Uint8Array): number {
     const entries: Record<string, Uint8Array> = {};
     entries["constructor"] = data;
     entries["é.txt"] = data.subarray(1);
+    const keys: string[] = Object.keys(entries);
+    console.log(keys.length);
     let total: number = 0;
-    for (const name of Object.keys(entries)) {
+    for (const name of keys) {
         const file = entries[name];
         entries["later.txt"] = data;
         entries[name] = new Uint8Array([42]);

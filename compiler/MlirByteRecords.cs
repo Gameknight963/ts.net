@@ -124,15 +124,41 @@ internal sealed partial class MlirCapturePlan
                 var loop = N(loopId);
                 if (!key.Source.constant ||
                     !SupportsTypedArrayIteration(loopId, loop, TypeKind.String, c)) return 0;
-                var snapshot = N(loop.right);
+                int source = SnapshotSource(loop.right);
+                var snapshot = N(source);
                 if (!IsObjectKeys(snapshot, snapshot.children) ||
                     N(snapshot.children) is not { kind: NodeKind.Name } receiver || receiver.symbol != record.symbol)
                     return 0;
                 // The immutable snapshot contains only own keys. The closed
                 // record can add and replace entries but cannot remove them.
                 for (int child = member; child != 0 && N(child).kind != NodeKind.Function; child = Parents.at(child))
-                    if (Parents.at(child) == loopId) return child == loop.fourth ? loop.right : 0;
+                    if (Parents.at(child) == loopId) return child == loop.fourth ? source : 0;
                 return 0;
+            }
+
+            int SnapshotSource(int source)
+            {
+                var name = N(source);
+                if (name.kind != NodeKind.Name) return source;
+                if (declarations[name.symbol].Count() != 1) return 0;
+                var (id, binding) = declarations[name.symbol].Single();
+                if (binding.IsParameter || binding.IsVar ||
+                    (binding.Scope == 0 ? !module.Contains(id) : Captured.Contains(name.symbol)) ||
+                    binding.Source is not { kind: NodeKind.Variable, constant: true, left: not 0,
+                        right: 0, third: 0, fourth: 0, children: 0 } local ||
+                    !IsObjectKeys(N(local.left), N(local.left).children)) return 0;
+                foreach (int read in names[name.symbol])
+                {
+                    int parent = Parents.at(read);
+                    var use = N(parent);
+                    if (incoming[read] != 1 || incoming[parent] != 1) return 0;
+                    if (use.right == read && SupportsTypedArrayIteration(parent, use, TypeKind.String, c)) continue;
+                    if (use is { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } &&
+                        use.left == read && is_text(use.name, "length", c) &&
+                        MlirPlainClasses.ReadOnlyUse(parent, c, Parents)) continue;
+                    return 0;
+                }
+                return local.left;
             }
         }
         return plans;
