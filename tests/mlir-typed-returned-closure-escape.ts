@@ -69,3 +69,17 @@ function outerCapture(): void {
     present(4);
 }
 outerCapture();
+
+type Hooks = { onItem?: (value: number) => void };
+function invokeHooks(value: number, hooks: Hooks): number {
+    function wrap(callback?: (value: number) => void): (value: number) => void {
+        return callback ? (item: number): void => { callback(item); } : (_item: number): void => {};
+    }
+    const item = wrap(hooks.onItem);
+    item(value);
+    return value;
+}
+const hooks: Hooks = { onItem: (value: number): void => { console.log("before", value); } };
+const alias = hooks;
+alias.onItem = (value: number): void => { console.log("after", value); };
+console.log(invokeHooks(1, hooks), invokeHooks(2, {}));

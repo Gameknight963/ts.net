@@ -324,16 +324,71 @@ internal sealed partial class MlirCapturePlan
         var discardedReturns = closures.Where(closure => ScalarClosureStorage(closure.Function, c) == null &&
             closure.Calls.All(call => MlirPlainClasses.IsDiscardedExpression(call, c, this, incoming)))
             .Select(closure => get_symbol(closure.Function.symbol, c).function).ToHashSet();
-        var callbacks = MlirPlainClasses.FindCallbacks(c, this, names, values, incoming, module,
-            roots.Where(root => factories.Contains(root.Function.symbol)), closureCaptures: parameters,
-            guardedCreations: guardedCreations, discardedReturns: discardedReturns)
-            .Where(group => parameters.Contains(group.Parameter) && group.Targets.All(target =>
-                (group.ReturnsVoid || ScalarClosureStorage(target, c) != null) &&
-                MlirPlainClasses.CallbackNodes(c, target.children).All(id => ScalarClosureStorage(N(id), c) != null)))
-            .ToDictionary(group => group.Parameter);
-        if (callbacks.Count == 0) return;
+        PlanWrappers();
+        foreach (var record in PlainClasses.FindCallbackFieldRecords(c, this, roots, names, incoming, parameters))
+            PlanWrappers(record);
 
-        foreach (var closure in closures)
+        void PlanWrappers(MlirPlainClasses.CallbackFieldRecord record = null)
+        {
+            if (record != null && (BindingAlreadyTyped(record.Parameter) || RegExpBindings.Contains(record.Parameter) ||
+                ByteRecordBindings.Contains(record.Parameter) || PlainClasses.TupleMaps.ContainsKey(record.Parameter))) return;
+            var fieldParameters = record?.Reads.Values.Select(read => read.CallbackParameter).ToHashSet();
+            var candidates = record == null ? closures : closures.Where(closure =>
+                closure.State.Any(id => fieldParameters.Contains(N(id).symbol))).ToArray();
+            var candidateFactories = record == null ? factories :
+                candidates.Select(closure => closure.Factory.symbol).ToHashSet();
+            var callbacks = MlirPlainClasses.FindCallbacks(c, this, names, values, incoming, module,
+                roots.Where(root => candidateFactories.Contains(root.Function.symbol)), closureCaptures: parameters,
+                guardedCreations: guardedCreations, discardedReturns: discardedReturns, callbackFieldActuals: record?.Actuals())
+                .Where(group => parameters.Contains(group.Parameter) && group.Targets.All(target =>
+                    (group.ReturnsVoid || ScalarClosureStorage(target, c) != null) &&
+                    MlirPlainClasses.CallbackNodes(c, target.children).All(id => ScalarClosureStorage(N(id), c) != null)))
+                .ToDictionary(group => group.Parameter);
+            if (callbacks.Count == 0) return;
+
+            var pending = new List<(RecordClosure Closure, Dictionary<int, MlirPlainClasses.Field> State,
+                List<MlirPlainClasses.CallbackGroup> Groups, ConditionalClosure Conditional, bool ReturnsVoid)>();
+            foreach (var closure in candidates)
+            {
+                if (PlanClosure(closure, callbacks) is not {} plan) continue;
+                if (record == null) Publish(closure, plan.State, plan.Groups, plan.Conditional, plan.ReturnsVoid);
+                else pending.Add((closure, plan.State, plan.Groups, plan.Conditional, plan.ReturnsVoid));
+            }
+            if (record == null) return;
+
+            // The record layout and every wrapper reading it share the same delegate ABI.
+            var groups = pending.SelectMany(plan => plan.Groups).ToArray();
+            var proved = groups.Where(group => group.Projection is { RequiresDelegate: true })
+                .Select(group => group.Parameter).ToHashSet();
+            var symbols = pending.SelectMany(plan =>
+                    new[] { plan.Closure.Factory.symbol, plan.Closure.Function.symbol, plan.Conditional.Otherwise.symbol }
+                        .Concat(plan.Closure.Bindings.Select(id => N(id).symbol)))
+                .Concat(groups.SelectMany(group => new[] { group.Parameter, group.Projection?.Alias ?? 0 }
+                    .Concat(group.Targets.Select(target => target.symbol))
+                    .Concat(group.Bindings.Keys)
+                    .Concat(group.Projection?.Options.Keys ?? Enumerable.Empty<int>())))
+                .Append(record.Parameter);
+            var expressions = pending.SelectMany(plan => plan.Closure.Calls)
+                .Concat(groups.SelectMany(group => group.Calls
+                    .Concat(group.Projection?.Values.Keys ?? Enumerable.Empty<int>())
+                    .Concat(group.NamedArguments?.Keys ?? Enumerable.Empty<int>())))
+                .Concat(record.Reads.Keys);
+            if (!fieldParameters.IsSubsetOf(proved) || !UniqueClaims(symbols) || !UniqueClaims(expressions))
+                return;
+            record.Select(PlainClasses, callbacks);
+            foreach (var plan in pending)
+                Publish(plan.Closure, plan.State, plan.Groups, plan.Conditional, plan.ReturnsVoid);
+
+            static bool UniqueClaims(IEnumerable<int> claims)
+            {
+                var seen = new HashSet<int>();
+                return claims.All(id => id == 0 || seen.Add(id));
+            }
+        }
+
+        (Dictionary<int, MlirPlainClasses.Field> State, List<MlirPlainClasses.CallbackGroup> Groups,
+            ConditionalClosure Conditional, bool ReturnsVoid)? PlanClosure(RecordClosure closure,
+            Dictionary<int, MlirPlainClasses.CallbackGroup> callbacks)
         {
             int function = closure.Function.symbol;
             int owner = get_symbol(function, c).function;
@@ -341,9 +396,9 @@ internal sealed partial class MlirCapturePlan
             var otherwise = conditional.Otherwise;
             int factory = closure.Factory.symbol;
             bool returnsVoid = ScalarClosureStorage(closure.Function, c) == null;
-            if (returnsVoid && !discardedReturns.Contains(owner)) continue;
+            if (returnsVoid && !discardedReturns.Contains(owner)) return null;
             if (closure.Bindings.Any(id => BindingAlreadyTyped(N(id).symbol)) ||
-                closure.Calls.Any(call => RecordClosureCalls.ContainsKey(call) || TypedCallbackCalls.ContainsKey(call))) continue;
+                closure.Calls.Any(call => RecordClosureCalls.ContainsKey(call) || TypedCallbackCalls.ContainsKey(call))) return null;
             if (otherwise.symbol != 0 && (!SameCallbackParameters(closure.Function, otherwise) ||
                 TypedCallbackTargets.Contains(function) || TypedCallbackTargets.Contains(otherwise.symbol) ||
                 TypedClosures.ContainsKey(function) || TypedClosures.ContainsKey(otherwise.symbol) ||
@@ -352,7 +407,7 @@ internal sealed partial class MlirCapturePlan
                 ByteRecordReturns.Contains(factory) || RegExpReturns.Contains(factory) || ErrorResults.Contains(factory) ||
                 conditional.State.Any(id => ScalarClosureStorage(N(id), c) == null) ||
                 !returnsVoid && ScalarClosureStorage(closure.Function, c) != ScalarClosureStorage(otherwise, c)))
-                continue;
+                return null;
 
             var state = new Dictionary<int, MlirPlainClasses.Field>();
             var groups = new List<MlirPlainClasses.CallbackGroup>();
@@ -366,9 +421,8 @@ internal sealed partial class MlirCapturePlan
                     !group.Bindings.Keys.Any(symbol => TypedCallbackBindings.ContainsKey(symbol) ||
                         ProjectedCallbackBindings.Contains(symbol)))
                 {
-                    bool presenceOnly = group.Projection != null && group.Targets.Length == 1;
-                    state.Add(binding.symbol, new(binding.name, 0, presenceOnly ? "i1" : "!tsnet.clr_delegate",
-                        CallbackSignature: presenceOnly ? default : group.Targets[0]));
+                    state.Add(binding.symbol, new(binding.name, 0, group.PresenceOnly ? "i1" : "!tsnet.clr_delegate",
+                        CallbackSignature: group.PresenceOnly ? default : group.Targets[0]));
                     groups.Add(group);
                 }
                 else if (ScalarClosureStorage(binding, c) is {} storage)
@@ -377,13 +431,19 @@ internal sealed partial class MlirCapturePlan
             if (groups.Count == 0 || state.Count != closure.State.Length ||
                 groups.SelectMany(group => group.Targets).GroupBy(target => target.symbol).Any(group => group.Count() != 1) ||
                 otherwise.symbol != 0 && !groups.Any(group => group.Parameter == conditional.Parameter && group.Projection != null))
-                continue;
+                return null;
+            return (state, groups, conditional, returnsVoid);
+        }
+
+        void Publish(RecordClosure closure, Dictionary<int, MlirPlainClasses.Field> state,
+            List<MlirPlainClasses.CallbackGroup> groups, ConditionalClosure conditional, bool returnsVoid)
+        {
             foreach (var group in groups) group.Select(this);
-            if (otherwise.symbol == 0)
+            if (conditional.Otherwise.symbol == 0)
             {
                 SelectRecordClosure(closure, state, module, c);
-                if (returnsVoid) VoidRecordClosures.Add(function);
-                continue;
+                if (returnsVoid) VoidRecordClosures.Add(closure.Function.symbol);
+                return;
             }
             SelectConditionalClosure(closure, state, conditional, returnsVoid);
         }

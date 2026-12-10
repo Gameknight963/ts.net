@@ -158,3 +158,30 @@ function localWrappedNotice(offset: number): number {
     return offset;
 }
 console.log(localWrappedNotice(7));
+
+type Visitor = { onBegin?: (offset: number) => boolean; onValue?: Notice; onAfter?: Notice };
+
+function observeVisitor(value: number, visitor: Visitor): number {
+    function wrapBegin(callback?: (offset: number) => boolean): (offset: number) => boolean {
+        return callback ? (offset: number): boolean => callback(offset) : (_offset: number): boolean => true;
+    }
+    function wrapValue(callback?: Notice): Notice {
+        return callback ? (item: number): void => { callback(item); } : (_item: number): void => {};
+    }
+    const begin = wrapBegin(visitor.onBegin);
+    const onValue = wrapValue(visitor.onValue);
+    const onAfter = wrapValue(visitor.onAfter);
+    if (begin(0)) onValue(value);
+    onAfter(value);
+    return value;
+}
+function suppressValue(offset: number): boolean {
+    console.log("begin", offset);
+    return false;
+}
+function firstValue(value: number): void { console.log("first value", value); }
+function secondValue(value: number): void { console.log("second value", value); }
+console.log(observeVisitor(1, { onValue: firstValue, onBegin: suppressValue }));
+console.log(observeVisitor(2, { onAfter: firstValue, onValue: secondValue }));
+console.log(observeVisitor(3, { onBegin: undefined, onValue: firstValue }));
+console.log(observeVisitor(4, {}));

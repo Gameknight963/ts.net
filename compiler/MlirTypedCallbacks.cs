@@ -18,19 +18,22 @@ internal sealed partial class MlirCapturePlan
 
 internal sealed partial class MlirPlainClasses
 {
-    internal sealed record CallbackProjection(int Alias, int Read, Dictionary<int, int> Values, Dictionary<int, bool> Options);
+    internal sealed record CallbackProjection(int Alias, int Read, Dictionary<int, int> Values,
+        Dictionary<int, bool> Options, bool RequiresDelegate = false);
 
     internal sealed record CallbackGroup(int Parameter, int[] Calls, Dictionary<int, MlirLexicalBinding> Bindings,
         Node[] Targets, CallbackProjection Projection = null, bool ReturnsVoid = false,
         Dictionary<int, Node> NamedArguments = null)
     {
+        internal bool PresenceOnly => Projection is { RequiresDelegate: false } && Targets.Length == 1;
+
         internal void Select(MlirCapturePlan captures)
         {
             var signature = Targets[0];
             if (Projection == null) captures.TypedCallbackBindings.Add(Parameter, signature);
             else
             {
-                bool direct = Targets.Length == 1;
+                bool direct = PresenceOnly;
                 var targets = Targets.ToDictionary(target => target.symbol);
                 captures.ProjectedCallbackArguments.Add(Parameter);
                 SelectOptionBinding(Parameter);
@@ -149,7 +152,8 @@ internal sealed partial class MlirPlainClasses
         HashSet<int> moduleDeclarations, IEnumerable<RootCallSites> directCalls, bool regexResults = false,
         IReadOnlySet<int> closureCaptures = null,
         IReadOnlyDictionary<int, (int Condition, int Arm)> guardedCreations = null,
-        IReadOnlySet<int> discardedReturns = null)
+        IReadOnlySet<int> discardedReturns = null,
+        IReadOnlyDictionary<int, int[]> callbackFieldActuals = null)
     {
         var groups = new List<CallbackGroup>();
         Node N(int id) => get_node(id, c);
@@ -298,21 +302,34 @@ internal sealed partial class MlirPlainClasses
             if (calls.Count == 0) return null;
             var values = new Dictionary<int, int>();
             var arguments = new HashSet<int>();
+            bool requiresDelegate = false;
             foreach (int actual in actuals)
             {
                 if (actual == 0) continue;
-                if (incoming[actual] != 1) return null;
-                if (MlirCapturePlan.IsExplicitUndefined(actual, c))
+                if (callbackFieldActuals?.TryGetValue(actual, out var fieldActuals) == true)
                 {
-                    values.Add(actual, 0);
+                    requiresDelegate = true;
+                    if (!fieldActuals.All(AddValue)) return null;
                     continue;
                 }
-                var value = N(actual);
-                if (value.kind is not (NodeKind.Name or NodeKind.FunctionValue) || value.symbol == 0) return null;
-                values.Add(actual, value.symbol);
-                arguments.Add(actual);
+                if (!AddValue(actual)) return null;
             }
-            return arguments.Count == 0 ? null : (new(0, 0, values, []), calls.ToArray(), arguments);
+            return arguments.Count == 0 ? null : (new(0, 0, values, [], requiresDelegate), calls.ToArray(), arguments);
+
+            bool AddValue(int expression)
+            {
+                if (incoming[expression] != 1) return false;
+                if (MlirCapturePlan.IsExplicitUndefined(expression, c))
+                {
+                    values.TryAdd(expression, 0);
+                    return true;
+                }
+                var value = N(expression);
+                if (value.kind is not (NodeKind.Name or NodeKind.FunctionValue) || value.symbol == 0) return false;
+                values.TryAdd(expression, value.symbol);
+                arguments.Add(expression);
+                return true;
+            }
 
             bool Guarded(int call)
             {
