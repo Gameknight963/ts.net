@@ -6,13 +6,14 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal const string PrimitiveValueStorage = "!tsnet.primitive_value";
-    internal readonly Dictionary<int, TypeKind> PrimitiveReads = [];
+    internal readonly Dictionary<int, (TypeKind Type, bool MayBeUndefined)> PrimitiveReads = [];
     internal readonly HashSet<int> PrimitiveMissingComparisons = [];
 }
 
 internal sealed partial class MlirPlainClasses
 {
-    internal sealed record PrimitiveUse(Dictionary<int, TypeKind> Reads, HashSet<int> MissingComparisons);
+    internal sealed record PrimitiveUse(Dictionary<int, TypeKind> Reads, HashSet<int> MissingComparisons,
+        bool MayBeUndefined = false);
 
     static PrimitiveUse PrimitiveCallbackReads(int symbol, IEnumerable<int> references,
         Compiler c, MlirCapturePlan captures, int[] incoming)
@@ -107,7 +108,7 @@ internal sealed partial class MlirFrontend
             owner.captures.ClosedScalarParameters.GetValueOrDefault(symbol) == PrimitiveValueStorage;
 
         bool IsProjectedPrimitiveString(int id) =>
-            owner.captures.PrimitiveReads.TryGetValue(id, out var kind) && kind == TypeKind.String;
+            owner.captures.PrimitiveReads.TryGetValue(id, out var read) && read.Type == TypeKind.String;
 
         Value PrimitiveArgument(int id)
         {
@@ -133,12 +134,18 @@ internal sealed partial class MlirFrontend
             return Call($"__tsnet_primitive_{tag}", PrimitiveValueStorage, Pack(value));
         }
 
-        Value ReadPrimitive(Value value, TypeKind type) => type switch
+        Value ReadPrimitive(Value value, (TypeKind Type, bool MayBeUndefined) read)
         {
-            TypeKind.Number => Call("__tsnet_primitive_as_number", "f64", value),
-            TypeKind.String => Call("__tsnet_primitive_as_string", "!tsnet.string", value),
-            _ => Call("__tsnet_primitive_as_boolean", "i1", value)
-        };
+            var scalar = read.Type switch
+            {
+                TypeKind.Number => Call("__tsnet_primitive_as_number", "f64", value),
+                TypeKind.String => Call("__tsnet_primitive_as_string", "!tsnet.string", value),
+                _ => Call("__tsnet_primitive_as_boolean", "i1", value)
+            };
+            return read.MayBeUndefined
+                ? scalar with { Defined = Not(Call("__tsnet_primitive_is_undefined", "i1", value)).Name }
+                : scalar;
+        }
 
         Value CompareMissingPrimitive(Node node)
         {

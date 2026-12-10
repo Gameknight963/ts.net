@@ -333,3 +333,25 @@ function observeObjectThroughCallback(): void {
 }
 
 observeObjectThroughCallback();
+
+function visitUnmatchedTokens(visitor: {
+    name?: (value: any) => void;
+    extraName?: (value: any) => void;
+    literal?: (value: unknown) => void;
+}): void {
+    function wrap<T>(callback?: (value: T) => void): (value: T) => void {
+        return callback ? (value: T): void => { callback(value); } : (): void => {};
+    }
+    const name = wrap(visitor.name);
+    const extraName = wrap(visitor.extraName);
+    const literal = wrap(visitor.literal);
+    name("a");
+    extraName(false);
+    literal(null);
+}
+const printUnmatchedName = (name: string): void => { console.log(typeof name, name); };
+visitUnmatchedTokens({
+    name: printUnmatchedName,
+    extraName: printUnmatchedName,
+    literal: (value: unknown): void => { console.log(typeof value); }
+});

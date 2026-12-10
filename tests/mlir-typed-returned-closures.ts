@@ -655,3 +655,43 @@ function observePrimitives(): void {
 }
 
 observePrimitives();
+
+type TokenVisitor = {
+    name?: (value: string, offset: number) => void;
+    literal?: (value: unknown, offset: number) => void;
+    otherName?: (value: string, offset: number) => void;
+};
+
+function visitTokens(index: number, visitor: TokenVisitor): void {
+    function wrap<T>(callback?: (value: T, offset: number) => void): (value: T, offset: number) => void {
+        return callback ? (value: T, offset: number): void => { callback(value, offset); } : (): void => {};
+    }
+    const name = wrap(visitor.name);
+    const literal = wrap(visitor.literal);
+    const otherName = wrap(visitor.otherName);
+    const renamed = name;
+    const values: string[] = [""];
+    renamed(values[index], 0);
+    literal(null, 1);
+    literal(false, 2);
+    literal(7, 3);
+    otherName("other", 4);
+}
+
+function visitTokenLists(): void {
+    const named = (value: string, offset: number): void => { console.log(typeof value, value, offset); };
+    const visitor: TokenVisitor = {
+        name: named,
+        literal: (value: unknown, offset: number): void => {
+            if (value === null) console.log("null", offset);
+            else if (typeof value === "number") console.log(value, offset);
+            else console.log(typeof value, offset);
+        },
+        otherName: named
+    };
+    visitTokens(0, visitor);
+    visitTokens(1, visitor);
+    visitTokens(0, { name: (value: string, offset: number): void => { console.log(value, offset); } });
+}
+
+visitTokenLists();

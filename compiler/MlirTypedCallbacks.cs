@@ -208,7 +208,8 @@ internal sealed partial class MlirPlainClasses
         IReadOnlyDictionary<int, (int Condition, int Arm)> guardedCreations = null,
         IReadOnlySet<int> discardedReturns = null,
         IReadOnlyDictionary<int, int[]> callbackFieldActuals = null,
-        IReadOnlySet<int> suppliers = null, IReadOnlySet<int> primitiveArguments = null)
+        IReadOnlySet<int> suppliers = null, IReadOnlySet<int> primitiveArguments = null,
+        IReadOnlyDictionary<(int Argument, int Formal), string> routedScalars = null)
     {
         var groups = new List<CallbackGroup>();
         Node N(int id) => get_node(id, c);
@@ -245,6 +246,7 @@ internal sealed partial class MlirPlainClasses
                 }
                 var bindings = new Dictionary<int, MlirLexicalBinding>();
                 var targets = new Dictionary<int, Node>();
+                var routedTargets = routedScalars is { Count: > 0 } ? new List<(int Argument, Node Target)>() : null;
                 Dictionary<int, Node> namedArguments = null;
                 TypeKind[] signature = null;
                 TypeKind resultKind = TypeKind.Void;
@@ -258,6 +260,7 @@ internal sealed partial class MlirPlainClasses
                 if (bindings.Keys.Any(binding => !names[binding].All(argumentIds.Contains))) continue;
                 if (calls.Any(call => Nodes(N(call).children).Count() < signature.Length ||
                     Nodes(N(call).children).Any(arg => N(arg).kind == NodeKind.Spread))) continue;
+                if (routedTargets != null && !UnifyPrimitiveParameters()) continue;
                 groups.Add(new(parameter, calls, bindings, targets.Values.ToArray(), projection,
                     resultKind == TypeKind.Void, namedArguments,
                     resultKind is TypeKind.Void or TypeKind.Boolean ? booleanResults : null, supplierParameters,
@@ -274,7 +277,7 @@ internal sealed partial class MlirPlainClasses
                         {
                             if (captures.WrittenFunctions.Contains(root.symbol) || declarations.Contains(root.symbol) ||
                                 functionValues.Contains(root.symbol) || !names[root.symbol].All(argumentIds.Contains) ||
-                                !IncludeFunction(root)) return false;
+                                !IncludeFunction(root, argument)) return false;
                             if (projection == null) (namedArguments ??= []).Add(argument, root);
                             return true;
                         }
@@ -297,10 +300,10 @@ internal sealed partial class MlirPlainClasses
                     }
                     else if (actual.kind != NodeKind.FunctionValue) return false;
                     var target = InlineCallback(value, c, names, functionValues, incoming);
-                    return target.symbol != 0 && IncludeFunction(target);
+                    return target.symbol != 0 && IncludeFunction(target, argument);
                 }
 
-                bool IncludeFunction(Node target)
+                bool IncludeFunction(Node target, int argument)
                 {
                     bool ordinaryPrototype = !regexResults && captures.RootFunctions.ContainsKey(target.symbol) &&
                         target.third != 0 && N(target.third) is { kind: NodeKind.Undefined } marker &&
@@ -358,8 +361,54 @@ internal sealed partial class MlirPlainClasses
                         signature = types;
                         resultKind = output;
                     }
-                    else if (output != resultKind || !types.SequenceEqual(signature)) return false;
+                    else if (output != resultKind || types.Length != signature.Length ||
+                        routedTargets == null && !types.SequenceEqual(signature)) return false;
+                    routedTargets?.Add((argument, target));
                     targets.TryAdd(target.symbol, target);
+                    return true;
+                }
+
+                bool UnifyPrimitiveParameters()
+                {
+                    var routes = routedTargets.Select(route =>
+                        (route.Argument, Owner: get_symbol(route.Target.symbol, c).function,
+                            Formals: Nodes(route.Target.children).Select(N).ToArray())).ToArray();
+                    for (int position = 0; position < signature.Length; position++)
+                    {
+                        int index = position;
+                        var parameters = routes.Select(route => (route.Argument, route.Owner, Formal: route.Formals[index])).ToArray();
+                        int primitiveCount = parameters.Count(route => primitiveParameters?.ContainsKey(route.Formal.symbol) == true);
+                        if (primitiveCount == 0)
+                        {
+                            if (parameters.Any(route => get_type(route.Formal.type, c).kind != signature[index])) return false;
+                            continue;
+                        }
+                        if (primitiveCount == parameters.Length) continue;
+
+                        var supplied = calls.Select(call => N(Nodes(N(call).children).ElementAt(index)).symbol)
+                            .Distinct().ToArray();
+                        if (supplied.Length != 1) return false;
+                        foreach (var (argument, targetOwner, formal) in parameters)
+                        {
+                            var kind = get_type(formal.type, c).kind;
+                            if (kind is TypeKind.Any or TypeKind.Unknown && primitiveParameters.ContainsKey(formal.symbol)) continue;
+                            var storage = kind switch
+                            {
+                                TypeKind.Number => "!tsnet.number",
+                                TypeKind.String => "!tsnet.optional_string",
+                                TypeKind.Boolean => "!tsnet.optional_boolean",
+                                _ => null
+                            };
+                            if (storage == null || routedScalars.GetValueOrDefault((argument, supplied[0])) != storage ||
+                                declarations[formal.symbol].Count() != 1 || captures.Captured.Contains(formal.symbol) ||
+                                captures.ClosedScalarParameters.ContainsKey(formal.symbol)) return false;
+                            var reads = names[formal.symbol];
+                            if (!reads.All(read => incoming[read] == 1 && ReadOnlyUse(read, c, captures.Parents) &&
+                                CallbackOwner(read, c, captures) == targetOwner)) return false;
+                            primitiveParameters.TryAdd(formal.symbol, new(reads.ToDictionary(read => read, _ => kind), [],
+                                MayBeUndefined: true));
+                        }
+                    }
                     return true;
                 }
             }

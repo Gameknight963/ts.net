@@ -624,10 +624,11 @@ internal sealed partial class MlirCapturePlan
                 closure.State.Any(id => fieldParameters.Contains(N(id).symbol))).ToArray();
             var candidateFactories = record == null ? factories :
                 candidates.Select(closure => closure.Factory.symbol).ToHashSet();
+            var routedScalars = record == null ? null : FindRoutedScalars(candidates, fieldActuals);
             var callbacks = MlirPlainClasses.FindCallbacks(c, this, names, values, incoming, module,
                 roots.Where(root => candidateFactories.Contains(root.Function.symbol)), closureCaptures: parameters,
                 guardedCreations: guardedCreations, discardedReturns: discardedReturns, callbackFieldActuals: fieldActuals,
-                suppliers: supplierArguments, primitiveArguments: primitiveArguments)
+                suppliers: supplierArguments, primitiveArguments: primitiveArguments, routedScalars: routedScalars)
                 .Where(group => parameters.Contains(group.Parameter) && group.Targets.All(target =>
                     (group.ReturnsVoid || ScalarClosureStorage(target, c) != null) &&
                     MlirPlainClasses.CallbackNodes(c, target.children).All(id => ScalarClosureStorage(N(id), c) != null ||
@@ -714,6 +715,42 @@ internal sealed partial class MlirCapturePlan
                 var seen = new HashSet<int>();
                 return claims.All(id => id == 0 || seen.Add(id));
             }
+        }
+
+        Dictionary<(int Argument, int Formal), string> FindRoutedScalars(RecordClosure[] candidates,
+            Dictionary<int, int[]> fields)
+        {
+            var result = new Dictionary<(int, int), string>();
+            foreach (var closure in candidates)
+            {
+                if (closure.Origins == null ||
+                    !conditionalClosures.TryGetValue(closure.Function.symbol, out var conditional)) continue;
+                var sites = sitesByFactory[closure.Factory.symbol];
+                var factoryParameters = MlirPlainClasses.CallbackNodes(c, sites.Function.children).ToArray();
+                int callbackPosition = Array.FindIndex(factoryParameters, id => N(id).symbol == conditional.Parameter);
+                if (callbackPosition < 0 || sites.Arguments.Any(args =>
+                    !fields.ContainsKey(args[callbackPosition]))) continue;
+                var originFields = sites.Calls.Select((id, index) => (id, Args: fields[sites.Arguments[index][callbackPosition]]))
+                    .ToDictionary(site => site.id, site => site.Args);
+                if (!closure.Calls.All(call => originFields.ContainsKey(closure.Origins[call]))) continue;
+                var formals = MlirPlainClasses.CallbackNodes(c, closure.Function.children).Select(id => N(id).symbol).ToArray();
+                foreach (int call in closure.Calls)
+                {
+                    var inputs = MlirPlainClasses.CallbackNodes(c, N(call).children).ToArray();
+                    for (int position = 0; position < formals.Length; position++)
+                    {
+                        int formal = formals[position];
+                        if (!primitiveArguments.Contains(formal)) continue;
+                        string storage = PrimitiveProducer(inputs[position]);
+                        foreach (int argument in originFields[closure.Origins[call]])
+                        {
+                            var key = (argument, formal);
+                            if (!result.TryAdd(key, storage) && result[key] != storage) result[key] = null;
+                        }
+                    }
+                }
+            }
+            return result;
         }
 
         InactiveWrapper PlanInactiveOrigins(RecordClosure closure, Dictionary<int, int[]> fieldActuals)
@@ -986,7 +1023,7 @@ internal sealed partial class MlirCapturePlan
                     foreach (var (parameter, uses) in group.PrimitiveParameters)
                     {
                         ClosedScalarParameters.Add(parameter, PrimitiveValueStorage);
-                        foreach (var (read, type) in uses.Reads) PrimitiveReads.Add(read, type);
+                        foreach (var (read, type) in uses.Reads) PrimitiveReads.Add(read, (type, uses.MayBeUndefined));
                         PrimitiveMissingComparisons.UnionWith(uses.MissingComparisons);
                     }
                 if (group.SupplierParameters == null) continue;
