@@ -87,6 +87,22 @@ function includeNamedEntry(size: number, options?: ArchiveOptions): boolean {
 console.log(includeNamedEntry(0), includeNamedEntry(0, {}), includeNamedEntry(3, { include: namedFilter }));
 console.log(includeNamedEntry(0, { include: namedFilter }), namedFiltersRun);
 
+function useModuleOptions(size: number): boolean {
+    return includeNamedEntry(size, namedOptions);
+}
+
+try { useModuleOptions(4); } catch { console.log("options not initialized"); }
+const namedOptions: ArchiveOptions = { include: namedFilter };
+console.log(useModuleOptions(4), useModuleOptions(0));
+
+function useLocalOptions(size: number): boolean {
+    const options: ArchiveOptions = { include: namedFilter };
+    const absent: ArchiveOptions = {};
+    return includeNamedEntry(size, options) && includeNamedEntry(0, absent);
+}
+
+console.log(useLocalOptions(1), namedFiltersRun);
+
 function namedFilter(entry: ArchiveEntry): boolean {
     namedFiltersRun++;
     return entry.name === "sample" && entry.size > 0;

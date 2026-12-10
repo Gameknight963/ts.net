@@ -37,3 +37,16 @@ function useGuardedOption(options?: { callback?: (item: Item) => boolean }): boo
 
 const savedReaders = [escapedReader];
 console.log(useGuardedOption(), useGuardedOption({ callback: escapedReader }), savedReaders[0]({ value: 3 }));
+
+type FilterOptions = { callback?: (item: Item) => boolean };
+function passes(item: Item): boolean { return item.value > 0; }
+
+function applyOptions(options?: FilterOptions): boolean {
+    const callback = options && options.callback;
+    return !callback || callback({ value: 3 });
+}
+
+const mutableOptions: FilterOptions = { callback: passes };
+const optionsAliases = [mutableOptions];
+optionsAliases[0].callback = (item: Item): boolean => item.value < 0;
+console.log(applyOptions(mutableOptions));

@@ -2806,6 +2806,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (owner.captures.PlainClasses.TupleMapReads.Contains(id)) return ReadTupleMap(N(id));
             if (owner.captures.PlainClasses.TupleMapWrites.Contains(id)) return WriteTupleMap(N(id));
             if (owner.captures.ProjectedCallbackReads.Contains(id)) return Expression(N(id).left);
+            if (owner.captures.ProjectedCallbackOptionInitializers.TryGetValue(id, out bool hasCallback)) return Boolean(hasCallback);
             if (owner.captures.ByteRecordCreations.Contains(id))
                 return Call(owner.captures.EnumerableByteRecordCreations.Contains(id)
                     ? "__tsnet_new_enumerable_byte_record" : "__tsnet_new_byte_record", ByteRecordStorage);
@@ -3494,7 +3495,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value DirectSourceArgument(int id, Node parameter)
         {
             if (owner.captures.ProjectedCallbackArguments.TryGetValue(parameter.symbol, out var provided))
-                return Boolean(provided.Contains(id));
+                return owner.captures.ProjectedCallbackOptionReads.Contains(id) ? Expression(id) : Boolean(provided.Contains(id));
             if (owner.captures.OmittedParameters.Contains(parameter.symbol) &&
                 MlirCapturePlan.IsMissingOwnedArrayArgument(id, C))
                 return Boolean(false) with { Defined = Boolean(false).Name };
