@@ -6,6 +6,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal sealed record LocalArrow(MlirPlainClasses.RootCallSites Sites, Node[] Captures);
+    sealed record LocalFunctionCandidate(int Declaration, int Owner, int Body, MlirPlainClasses.RootCallSites Sites);
     internal readonly Dictionary<int, LocalArrow> LocalArrowCalls = [];
     internal readonly Dictionary<int, LocalArrow> LocalArrowFunctions = [];
     internal readonly HashSet<int> ElidedLocalFunctionBindings = [];
@@ -16,6 +17,7 @@ internal sealed partial class MlirCapturePlan
     readonly HashSet<int> LocalCallbackCaptures = [];
 
     readonly Dictionary<int, LocalArrow> localArrowCandidates = [];
+    readonly List<int[]> localArrowGroups = [];
     readonly Dictionary<int, HashSet<int>> localArrowReaders = [];
     readonly Dictionary<int, MlirPlainClasses.Field> localArrowCellCandidates = [];
     readonly HashSet<int> localArrowArrayReferenceCandidates = [];
@@ -43,11 +45,12 @@ internal sealed partial class MlirCapturePlan
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var functions = new Dictionary<int, LocalFunctionCandidate>();
 
         foreach (var (id, declaration) in candidates)
         {
             var local = declaration.Source;
-            if (Captured.Contains(local.symbol) || declarations[local.symbol].Count() != 1 || incoming[id] != 1 ||
+            if (declarations[local.symbol].Count() != 1 || incoming[id] != 1 ||
                 incoming[local.left] != 1 || Parent(local.left) != id) continue;
 
             var value = N(local.left);
@@ -67,8 +70,7 @@ internal sealed partial class MlirCapturePlan
                 function is not { kind: NodeKind.Function, left: not 0, right: 0, fourth: 0, constant: false, internal_continuation: false } ||
                 !arrow && !ordinary ||
                 function.symbol != value.symbol ||
-                MlirPlainClasses.OrdinaryCallSites(c, this, local.symbol, function, names, incoming) is not {} sites ||
-                !sites.Calls.All(call => Owner(call) == owner && Precedes(id, call))) continue;
+                MlirPlainClasses.OrdinaryCallSites(c, this, local.symbol, function, names, incoming) is not {} sites) continue;
             if (enclosing.fourth != 0)
             {
                 var receiver = N(enclosing.fourth);
@@ -78,16 +80,73 @@ internal sealed partial class MlirCapturePlan
                     namesByOwner[value.left].Any(read => N(read).symbol == receiver.symbol)) continue;
             }
 
-            var captures = new List<Node>();
-            bool valid = true;
-            foreach (int symbol in namesByOwner[value.left].Select(read => N(read).symbol).Distinct())
+            functions.Add(local.symbol, new(id, owner, value.left, sites));
+        }
+
+        var bindingsByBody = functions.ToDictionary(entry => entry.Value.Body, entry => entry.Key);
+        var neighbors = functions.Keys.ToDictionary(binding => binding, _ => new HashSet<int>());
+        var entries = functions.Keys.ToDictionary(binding => binding, _ => new List<int>());
+        var unsupported = new HashSet<int>();
+        foreach (var (binding, candidate) in functions)
+        {
+            foreach (int call in candidate.Sites.Calls)
             {
-                if (!Captured.Contains(symbol)) continue;
+                int caller = Owner(call);
+                if (caller == candidate.Owner) entries[binding].Add(call);
+                else if (bindingsByBody.TryGetValue(caller, out int sibling) && functions[sibling].Owner == candidate.Owner)
+                {
+                    neighbors[binding].Add(sibling);
+                    neighbors[sibling].Add(binding);
+                }
+                else unsupported.Add(binding);
+            }
+        }
+
+        var visited = new HashSet<int>();
+        foreach (int binding in functions.Keys)
+        {
+            if (!visited.Add(binding)) continue;
+            var group = new List<int> { binding };
+            for (int i = 0; i < group.Count; i++)
+                foreach (int neighbor in neighbors[group[i]])
+                    if (visited.Add(neighbor)) group.Add(neighbor);
+            bool hasSiblingCalls = neighbors[binding].Count != 0;
+            int[] entryCalls = group.SelectMany(symbol => entries[symbol]).ToArray();
+            if (entryCalls.Length == 0 || group.Any(unsupported.Contains) ||
+                !hasSiblingCalls && Captured.Contains(binding) ||
+                group.Any(symbol => entryCalls.Any(call => !Precedes(functions[symbol].Declaration, call)))) continue;
+            if (hasSiblingCalls && group.Any(symbol =>
+            {
+                var candidate = functions[symbol];
+                int block = Parent(candidate.Declaration), body = N(candidate.Owner).left;
+                return block != body && (Parent(block) != body || !IsDeclaratorGroup(block, incoming, c));
+            })) continue;
+
+            var captures = new Dictionary<int, Node>();
+            var cells = new Dictionary<int, MlirPlainClasses.Field>();
+            var arrayReferences = new HashSet<int>();
+            var members = group.ToHashSet();
+            if (!group.All(symbol => CollectCaptures(functions[symbol], entryCalls, members, hasSiblingCalls,
+                captures, cells, arrayReferences))) continue;
+            var shared = captures.Values.ToArray();
+            foreach (int symbol in group) localArrowCandidates.Add(symbol, new(functions[symbol].Sites, shared));
+            foreach (var (symbol, field) in cells) localArrowCellCandidates.TryAdd(symbol, field);
+            localArrowArrayReferenceCandidates.UnionWith(arrayReferences);
+            if (hasSiblingCalls) localArrowGroups.Add(group.ToArray());
+        }
+
+        bool CollectCaptures(LocalFunctionCandidate candidate, int[] entryCalls, HashSet<int> members, bool grouped,
+            Dictionary<int, Node> captures, Dictionary<int, MlirPlainClasses.Field> cells, HashSet<int> arrayReferences)
+        {
+            int owner = candidate.Owner, function = candidate.Body;
+            foreach (int symbol in namesByOwner[function].Select(read => N(read).symbol).Distinct())
+            {
+                if (!Captured.Contains(symbol) || members.Contains(symbol)) continue;
                 var group = declarations[symbol];
-                if (group.Count() != 1) { valid = false; break; }
+                if (group.Count() != 1) return false;
                 var (outerId, outer) = group.Single();
                 // Local bindings of the arrow are not incoming captures.
-                if (Owner(outerId) == value.left) continue;
+                if (Owner(outerId) == function) continue;
                 // Module bindings keep their own storage and initialization checks.
                 if (outer.Scope == 0 && Owner(outerId) == 0) continue;
                 bool mutable = outer.IsParameter
@@ -97,42 +156,32 @@ internal sealed partial class MlirCapturePlan
                 if (Owner(outerId) != owner || outer.IsVar || outer.Storage.type == 0 ||
                     (outer.IsParameter ? !OrdinaryForwardingParameter(outer.Source) :
                         outer.Source is not { kind: NodeKind.Variable, left: not 0,
-                            right: 0, third: 0, fourth: 0 } || !sites.Calls.All(call => Precedes(outerId, call))) ||
+                            right: 0, third: 0, fourth: 0 } || !entryCalls.All(call => Precedes(outerId, call))) ||
                     names[symbol].Any(read => incoming[read] != 1 || IsWithin(read, outerId) ||
                         UnsupportedBindingUse(read, mutable) ||
                         mutable && !outer.IsParameter && Owner(read) == owner && !Precedes(outerId, read)))
-                {
-                    valid = false;
-                    break;
-                }
+                    return false;
                 var type = get_type(outer.Storage.type, c);
                 if (type.kind == TypeKind.String)
                 {
                     // Pass the current value at each call. An arrow must not
                     // rebind the slot or observe another arrow rebinding it.
                     if (names[symbol].Any(read => Owner(read) != owner && UnsupportedBindingUse(read, mutable: false)))
-                    {
-                        valid = false;
-                        break;
-                    }
-                    captures.Add(outer.Storage);
+                        return false;
+                    captures.TryAdd(symbol, outer.Storage);
                     continue;
                 }
                 bool scalar = type.kind is TypeKind.Number or TypeKind.Boolean;
                 int block = Parent(outerId), body = N(owner).left;
                 bool bodyDeclaration = block == body || Parent(block) == body && IsDeclaratorGroup(block, incoming, c);
-                if (mutable && (outer.IsParameter ? scalar : !bodyDeclaration))
-                {
-                    valid = false;
-                    break;
-                }
-                captures.Add(outer.Storage);
+                if (mutable && (grouped && !scalar || (outer.IsParameter ? scalar : !bodyDeclaration))) return false;
+                captures.TryAdd(symbol, outer.Storage);
                 if (mutable && scalar)
-                    localArrowCellCandidates.TryAdd(symbol, new(get_symbol(symbol, c).name, 0,
+                    cells.TryAdd(symbol, new(get_symbol(symbol, c).name, 0,
                         type.kind == TypeKind.Number ? "!tsnet.number" : "!tsnet.optional_boolean"));
-                if (mutable && !scalar) localArrowArrayReferenceCandidates.Add(symbol);
+                if (mutable && !scalar) arrayReferences.Add(symbol);
             }
-            if (valid) localArrowCandidates.Add(local.symbol, new(sites, captures.ToArray()));
+            return true;
         }
 
         var byFunction = localArrowCandidates.Values.ToDictionary(candidate => get_symbol(candidate.Sites.Function.symbol, c).function);
@@ -215,7 +264,8 @@ internal sealed partial class MlirCapturePlan
     void FinalizeLocalArrows(Compiler c, bool afterRecordArguments = false)
     {
         if (afterRecordArguments && !LocalRecordCaptures.Overlaps(Captured) &&
-            !OmittedParameters.Overlaps(Captured) && !LocalCallbackCaptures.Overlaps(Captured)) return;
+            !OmittedParameters.Overlaps(Captured) && !LocalCallbackCaptures.Overlaps(Captured) &&
+            localArrowGroups.Count == 0) return;
 
         bool HasIntegerArray(Node node) => OwnedIntegerStorage(TypedArrayBindings.GetValueOrDefault(node.symbol));
         bool UsesDirectValue(int symbol) => LocalRecordCaptures.Contains(symbol) ||
@@ -237,6 +287,14 @@ internal sealed partial class MlirCapturePlan
         do
         {
             removed = false;
+            foreach (var group in localArrowGroups)
+            {
+                var arrows = group.Select(binding => localArrowCandidates[binding]);
+                if (afterRecordArguments && arrows.All(arrow => eligible.Contains(arrow.Sites.Function.symbol)) &&
+                    !arrows.First().Captures.Any(binding => HasIntegerArray(binding) || OmittedParameters.Contains(binding.symbol)))
+                    continue;
+                foreach (var arrow in arrows) removed |= eligible.Remove(arrow.Sites.Function.symbol);
+            }
             foreach (var arrow in localArrowCandidates.Values)
                 if (eligible.Contains(arrow.Sites.Function.symbol) && arrow.Captures.Any(binding =>
                     (localArrowCellCandidates.ContainsKey(binding.symbol) || localArrowArrayReferenceCandidates.Contains(binding.symbol) ||
@@ -255,6 +313,7 @@ internal sealed partial class MlirCapturePlan
         {
             if (!eligible.Contains(arrow.Sites.Function.symbol) || LocalArrowFunctions.ContainsKey(arrow.Sites.Function.symbol)) continue;
             SelectDirectLocalFunction(binding, arrow);
+            Captured.Remove(binding);
         }
         foreach (var (symbol, readers) in localArrowReaders)
         {

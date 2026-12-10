@@ -364,3 +364,25 @@ function observeOmittedWrapperHelper(value: number): number {
     return value;
 }
 console.log(observeOmittedWrapperHelper(20));
+
+function runRecursiveWrapperHelpers(seed: number): number {
+    type Callback = (value: number) => void;
+    function wrap(callback?: Callback): (value: number) => void {
+        return callback
+            ? (value: number): void => { callback(value); }
+            : (_value: number): void => {};
+    }
+    const report = wrap((value: number): void => { console.log("recursive", value); });
+    let total: number = seed;
+    function parseValue(remaining: number): number {
+        return remaining === 0 ? total : parsePart(remaining - 1);
+    }
+    function parsePart(remaining: number): number {
+        total += remaining;
+        report(total);
+        return parseValue(remaining);
+    }
+    function start(): number { return parseValue(3); }
+    return start();
+}
+console.log(runRecursiveWrapperHelpers(10), runRecursiveWrapperHelpers(20));

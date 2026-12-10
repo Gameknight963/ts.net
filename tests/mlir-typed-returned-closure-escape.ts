@@ -166,3 +166,18 @@ function observeWrapperHelperBeforeInitialization(value: number): number {
     return read(value);
 }
 console.log(observeWrapperHelperBeforeInitialization(10));
+
+function observeRecursiveHelperBeforeInitialization(value: number): number {
+    function read(remaining: number): number { return walk(remaining); }
+    function walk(remaining: number): number {
+        return remaining === 0 ? later : read(remaining - 1);
+    }
+    try {
+        read(2);
+    } catch {
+        console.log("recursive binding unavailable");
+    }
+    const later: number = value;
+    return read(2);
+}
+console.log(observeRecursiveHelperBeforeInitialization(18));
