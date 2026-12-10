@@ -607,6 +607,29 @@ function observeLinkedLabels(label: string): void {
 observeLinkedLabels("title");
 observeLinkedLabels("");
 
+function walkGrowingChildren(stop: boolean): number {
+    const root: TreeEntry = { weight: 0, children: [] };
+    const leaf: TreeEntry = { weight: 1, parent: root };
+    root.children!.push(leaf, { weight: 2, parent: root });
+    let total = 0;
+    for (const child of root.children!) {
+        if (child.weight === 1) {
+            root.children!.push({ weight: 3, parent: root });
+            continue;
+        }
+        if (stop && child.weight === 3) break;
+        total += child.weight;
+    }
+    try {
+        for (const missing of leaf.children!) console.log(missing.weight);
+    } catch {
+        console.log("missing children during iteration");
+    }
+    return total;
+}
+
+console.log(walkGrowingChildren(false), walkGrowingChildren(true));
+
 function observeSavedParent(label: string): void {
     const root: LabeledTreeEntry = { weight: 1, label, children: [] };
     const child: LabeledTreeEntry = { weight: 2, parent: root };

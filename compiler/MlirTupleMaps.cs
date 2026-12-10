@@ -238,7 +238,7 @@ internal sealed partial class MlirFrontend
 {
     void DeclareTupleMapHelpers()
     {
-        if (captures.PlainClasses.TupleMapReads.Count != 0)
+        if (captures.PlainClasses.TupleMapReads.Count != 0 || captures.PlainClasses.RecordListIterations.Count != 0)
             module.AppendLine("  func.func private @__tsnet_require_iterable_value(i1)");
     }
 

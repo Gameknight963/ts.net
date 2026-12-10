@@ -2582,7 +2582,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             bool tupleMap = keys && owner.captures.PlainClasses.TupleMapIterations.Contains(id);
             if (tupleMap) iterable = TupleMapKeys(iterable);
             if ((!keys || tupleMap) && !lexical && target.kind == NodeKind.Variable &&
-                (iterable.Type == NumericArrayStorage && owner.StorageType(target) == "f64" ||
+                (owner.captures.PlainClasses.RecordListIterations.Contains(id) ||
+                 iterable.Type == NumericArrayStorage && owner.StorageType(target) == "f64" ||
                  iterable.Type == MlirCapturePlan.StringRowListStorage && owner.captures.StringRowIterations.Contains(id) ||
                  iterable.Type == StringArrayStorage && owner.StorageType(target) == "!tsnet.string" &&
                     (tupleMap || owner.captures.SupportsTypedArrayIteration(id, node, TypeKind.String, C)) ||

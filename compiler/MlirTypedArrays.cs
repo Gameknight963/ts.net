@@ -465,11 +465,13 @@ internal sealed partial class MlirFrontend
     {
         void EmitTypedArrayForOf(int id, Node loop, Node target, Value array)
         {
+            bool records = owner.captures.PlainClasses.RecordListIterations.Contains(id);
             bool rows = array.Type == MlirCapturePlan.StringRowListStorage;
             bool strings = array.Type == StringArrayStorage;
             if (strings)
                 array = Call("__tsnet_require_string_array_iterable", StringArrayStorage, array);
-            bool integerIndex = rows || strings;
+            if (records) Effect("__tsnet_require_iterable_value", Not(RecordsEqual(array, MissingRecord(array.Type))));
+            bool integerIndex = records || rows || strings;
             string indexType = integerIndex ? "i32" : "f64";
             string check = Label(), body = Label(), step = Label(), done = Label();
             string index = "%v" + nextValue++;
@@ -477,7 +479,7 @@ internal sealed partial class MlirFrontend
             Jump($"{check}({zero.Name} : {indexType})");
             Mark($"{check}({index}: {indexType})");
             // Array iteration observes growth after it has started.
-            var length = array.Type switch
+            var length = records ? ClrListSize(array) : array.Type switch
             {
                 MlirCapturePlan.StringRowListStorage => ClrListSize(array),
                 StringArrayStorage => Call("__tsnet_string_array_iteration_length", "i32", array),
@@ -487,9 +489,9 @@ internal sealed partial class MlirFrontend
                 Instruction($"arith.cmpf olt, {index}, {length.Name} : f64", "i1");
             Line($"cf.cond_br {more.Name}, ^{body}, ^{done}");
             Mark(body);
-            var value = rows
-                ? Instruction($"\"tsnet.clr_list_read\"({array.Name}, {index}) : ({array.Type}, i32) -> {StringArrayStorage}",
-                    StringArrayStorage)
+            string element = records ? owner.StorageType(target) : StringArrayStorage;
+            var value = records || rows
+                ? Instruction($"\"tsnet.clr_list_read\"({array.Name}, {index}) : ({array.Type}, i32) -> {element}", element)
                 : strings ? Unpack(Call("__tsnet_read_string_array_iteration", "!tsnet.optional_string", array, new(index, "i32")))
                 : TypedArrayRead(new(array, new(index, "f64"), true), loop);
             Store(target.symbol, value, initialize: !IsVar(target));
