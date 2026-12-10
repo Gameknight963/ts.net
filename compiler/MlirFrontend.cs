@@ -3398,6 +3398,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         ? forwarded : EmitDirectCall(n, callee);
                 }
                 case NodeKind.Property:
+                    if (owner.captures.PlainClasses.StaticGetterReads.TryGetValue(id, out var getter))
+                    {
+                        Line($"\"tsnet.static_check\"() {{slot = \"{getter.ClassSymbol}\"}} : () -> ()");
+                        var target = owner.functions[getter.GetterSymbol];
+                        return Unpack(Call(owner.FunctionName(target), owner.AbiType(target)));
+                    }
                     if (owner.captures.ErrorFieldReads.TryGetValue(id, out var errorField)) return ReadClrField(Expression(n.left), errorField);
                     if (owner.captures.ErrorValues.Contains(n.left) && owner.Text(n.name) == "message" && n.fourth == 0)
                         return Call("__tsnet_error_message", "!tsnet.string", AsBaseError(Expression(n.left), n));

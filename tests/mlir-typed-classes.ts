@@ -51,3 +51,24 @@ function readFunctionConstructor(): number {
 }
 
 console.log(readFunctionConstructor());
+
+function readTicket(): number {
+    return Ticket.number;
+}
+
+try { readTicket(); }
+catch { console.log("class is uninitialized"); }
+
+let nextTicket: number = 0;
+class Ticket {
+    static get number(): number {
+        return ++nextTicket;
+    }
+    static get label(): string { return "ticket"; }
+    static get ready(): boolean { return true; }
+    number(): number { return -1; }
+}
+
+console.log(readTicket());
+Ticket.number;
+console.log(Ticket.number, Ticket.label, Ticket.ready, new Ticket().number());
