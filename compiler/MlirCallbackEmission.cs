@@ -23,6 +23,15 @@ internal sealed partial class MlirFrontend
             return Instruction($"\"tsnet.clr_delegate\"({captured?.Name}) {{callee = @{owner.FunctionName(function)}}} : ({captured?.Type}) -> {type}", type);
         }
 
+        Value CallbackOption(Node target, string type)
+        {
+            if (type == "i1") return Boolean(target.symbol != 0);
+            if (target.symbol == 0) return Instruction($"\"tsnet.clr_delegate_null\"() : () -> {type}", type);
+            var callback = CreateTypedCallback(target);
+            if (callback.Type != type) throw RejectTyped(target, "Callback options require the same typed signature");
+            return callback;
+        }
+
         Value InvokeTypedCallback(Node call, Node target, bool direct)
         {
             var callback = Expression(call.left);

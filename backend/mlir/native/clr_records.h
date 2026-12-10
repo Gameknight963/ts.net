@@ -202,6 +202,24 @@ public:
     mlir::LogicalResult verify();
 };
 
+class ClrDelegateNullOp : public RecordOp<ClrDelegateNullOp, mlir::OpTrait::ZeroOperands, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrDelegateNullOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_delegate_null"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
+
+class ClrDelegatePresentOp : public RecordOp<ClrDelegatePresentOp, mlir::OpTrait::OneOperand, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrDelegatePresentOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_delegate_present"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
+
 class ClrNumberDelegateOp : public RecordOp<ClrNumberDelegateOp, mlir::OpTrait::VariadicOperands, mlir::OpTrait::OneResult> {
 public:
     using Op::Op;

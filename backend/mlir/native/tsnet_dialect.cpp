@@ -25,7 +25,8 @@ struct Inliner : mlir::DialectInlinerInterface {
             ErrorNewOp, ErrorBaseOp, ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
             ClrListAppendOp, ClrListReadOp, ClrListWriteOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp,
             ClrRecordMapNewOp, ClrRecordMapReadOp, ClrRecordMapWriteOp, ClrRecordMapKeysOp,
-            ClrDelegateOp, ClrDelegateCallOp, ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp,
+            ClrDelegateOp, ClrDelegateCallOp, ClrDelegateNullOp, ClrDelegatePresentOp,
+            ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp,
             StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>(op);
     }
 };
@@ -46,7 +47,8 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addOperations<ErrorNewOp, ErrorBaseOp>();
     addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
         ClrListAppendOp, ClrListReadOp, ClrListWriteOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp>();
-    addOperations<ClrDelegateOp, ClrDelegateCallOp, ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp>();
+    addOperations<ClrDelegateOp, ClrDelegateCallOp, ClrDelegateNullOp, ClrDelegatePresentOp,
+        ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp>();
     addOperations<ClrRecordMapNewOp, ClrRecordMapReadOp, ClrRecordMapWriteOp, ClrRecordMapKeysOp>();
     addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
         NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
@@ -478,6 +480,21 @@ mlir::LogicalResult ClrDelegateCallOp::verify() {
         !llvm::equal(llvm::drop_begin(op->getOperandTypes()), delegate.getSignature().getInputs()) ||
         !llvm::equal(op->getResultTypes(), delegate.getSignature().getResults()))
         return emitOpError("requires arguments and results matching the delegate signature");
+    return mlir::success();
+}
+
+mlir::LogicalResult ClrDelegateNullOp::verify() {
+    auto *op = getOperation();
+    if (!mlir::isa<ClrDelegateType>(op->getResult(0).getType()) || !op->getAttrs().empty())
+        return emitOpError("requires a CLR delegate result");
+    return mlir::success();
+}
+
+mlir::LogicalResult ClrDelegatePresentOp::verify() {
+    auto *op = getOperation();
+    if (!mlir::isa<ClrDelegateType>(op->getOperand(0).getType()) ||
+        !op->getResult(0).getType().isInteger(1) || !op->getAttrs().empty())
+        return emitOpError("requires a CLR delegate operand and i1 result");
     return mlir::success();
 }
 

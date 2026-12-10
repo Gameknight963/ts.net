@@ -530,7 +530,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     };
     string AbiType(Node node) => Abi(StorageType(node));
     string ParameterType(Node node) =>
-        captures.ProjectedCallbackArguments.ContainsKey(node.symbol) ? "i1" : AbiType(node);
+        captures.ProjectedCallbackArguments.ContainsKey(node.symbol) ? StorageType(node) : AbiType(node);
     bool IsStringReceiver(Node node) =>
         captures.StringDefaultParameters.Contains(node.symbol) || captures.PlainClasses.RecordStringLocals.Contains(node.symbol) ||
         captures.RegexCallbackScalars.GetValueOrDefault(node.symbol) == "!tsnet.string" ||
@@ -1761,6 +1761,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             => value.Defined == null ? result : Instruction($"arith.andi {value.Defined}, {result.Name} : i1", "i1");
         Value Truthy(Value value, Node node)
         {
+            if (value.Type.StartsWith("!tsnet.clr_delegate<", StringComparison.Ordinal))
+                return Instruction($"\"tsnet.clr_delegate_present\"({value.Name}) : ({value.Type}) -> i1", "i1");
             if (value.Type.StartsWith("!tsnet.clr_record<{", StringComparison.Ordinal))
                 return Not(RecordsEqual(value, MissingRecord(value.Type)));
             if (value.Type == TextDecoderStorage) return Boolean(true);
@@ -2806,7 +2808,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (owner.captures.PlainClasses.TupleMapReads.Contains(id)) return ReadTupleMap(N(id));
             if (owner.captures.PlainClasses.TupleMapWrites.Contains(id)) return WriteTupleMap(N(id));
             if (owner.captures.ProjectedCallbackReads.Contains(id)) return Expression(N(id).left);
-            if (owner.captures.ProjectedCallbackOptionInitializers.TryGetValue(id, out bool hasCallback)) return Boolean(hasCallback);
+            if (owner.captures.ProjectedCallbackOptionInitializers.TryGetValue(id, out var option))
+                return CallbackOption(option.Target, option.Signature.symbol == 0 ? "i1" : owner.CallbackType(option.Signature));
             if (owner.captures.ByteRecordCreations.Contains(id))
                 return Call(owner.captures.EnumerableByteRecordCreations.Contains(id)
                     ? "__tsnet_new_enumerable_byte_record" : "__tsnet_new_byte_record", ByteRecordStorage);
@@ -3495,7 +3498,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value DirectSourceArgument(int id, Node parameter)
         {
             if (owner.captures.ProjectedCallbackArguments.TryGetValue(parameter.symbol, out var provided))
-                return owner.captures.ProjectedCallbackOptionReads.Contains(id) ? Expression(id) : Boolean(provided.Contains(id));
+                return owner.captures.ProjectedCallbackOptionReads.Contains(id) ? Expression(id) :
+                    CallbackOption(provided.GetValueOrDefault(id), owner.ParameterType(parameter));
             if (owner.captures.OmittedParameters.Contains(parameter.symbol) &&
                 MlirCapturePlan.IsMissingOwnedArrayArgument(id, C))
                 return Boolean(false) with { Defined = Boolean(false).Name };

@@ -1643,6 +1643,19 @@ internal static partial class MlirAssemblyEmitter
                             Ins(0x73, DelegateConstructor(IlType(Result())));
                             break;
                         }
+                        case "tsnet.clr_delegate_null":
+                            Arity(0, 1);
+                            if (Result().Kind != Kind.ClrDelegate) throw Unsupported("Expected CLR delegate");
+                            Ins(0x14);
+                            break;
+                        case "tsnet.clr_delegate_present":
+                            Arity(1, 1);
+                            if (f.Values[op.Operands[0]].Type.Kind != Kind.ClrDelegate || Result().Kind != Kind.Boolean)
+                                throw Unsupported("Expected a CLR delegate operand and boolean result");
+                            Load(op.Operands[0]);
+                            Ins(0x14);
+                            Ins(0xfe03); // cgt.un compares an object reference against null.
+                            break;
                         case "tsnet.clr_delegate_call":
                         {
                             if (op.Operands.IsEmpty || f.Values[op.Operands[0]].Type is not

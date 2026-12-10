@@ -107,3 +107,21 @@ function namedFilter(entry: ArchiveEntry): boolean {
     namedFiltersRun++;
     return entry.name === "sample" && entry.size > 0;
 }
+
+function matchSize(size: number, options?: ArchiveOptions): boolean {
+    const include = options && options.include;
+    return !include || include({ name: entryName(size), size });
+}
+
+function smallEntry(entry: ArchiveEntry): boolean { return entry.size < 4; }
+function largeEntry(entry: ArchiveEntry): boolean { return entry.size >= 4; }
+
+function withSmallOptions(size: number): boolean {
+    return matchSize(size, smallOptions);
+}
+
+try { withSmallOptions(5); } catch { console.log("size options not initialized"); }
+const smallOptions: ArchiveOptions = { include: smallEntry };
+
+console.log(matchSize(2), matchSize(2, {}), withSmallOptions(2), withSmallOptions(5));
+console.log(matchSize(2, { include: largeEntry }), matchSize(5, { include: largeEntry }));
