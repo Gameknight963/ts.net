@@ -295,6 +295,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanReturnedCallbackWrappers(c);
             result.PlanClosedScalarParameters(c, beforeLocalArrows: true);
             result.FinalizeLocalArrows(c, afterRecordArguments: true);
+            result.PlanLocalArrayParameters(c);
             result.PlainClasses.FinishRecordMapCaptures(c, result);
             result.FinalizeFixedViewArrays(c);
             result.PlainClasses.ValidatePrototypeRecordLists();

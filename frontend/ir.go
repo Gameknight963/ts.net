@@ -1085,6 +1085,17 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			b.nodes[row.fourth-1].typ = b.typ(b.c.GetStringType())
 		}
 		if n.Kind == ast.KindParameter && (n.Initializer() != nil || n.AsParameterDeclaration().QuestionToken != nil) {
+			if initializer := n.Initializer(); initializer != nil && initializer.Kind == ast.KindArrayLiteralExpression {
+				array := b.types[row.typ-1]
+				if array.kind == 7 && array.element != 0 {
+					switch b.types[array.element-1].kind {
+					case 0:
+						row.arrayParameterHint = 4 // number[]
+					case 1:
+						row.arrayParameterHint = 5 // string[]
+					}
+				}
+			}
 			if b.types[row.typ-1].kind != 0 && b.types[row.typ-1].kind != 2 {
 				row.typ = b.typ(b.c.GetAnyType())
 			}

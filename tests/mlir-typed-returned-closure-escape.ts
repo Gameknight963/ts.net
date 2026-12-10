@@ -181,3 +181,11 @@ function observeRecursiveHelperBeforeInitialization(value: number): number {
     return read(2);
 }
 console.log(observeRecursiveHelperBeforeInitialization(18));
+
+function observeDynamicArrayDefault(value: number): number {
+    function choose(items: number[] = []): number {
+        return items === null ? value : items.length;
+    }
+    return choose(null as any) + choose();
+}
+console.log(observeDynamicArrayDefault(11));

@@ -164,6 +164,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         DeclareTypedErrors();
         DeclareTupleMapHelpers();
         module.AppendLine($"  func.func private @__tsnet_new_numeric_array(!tsnet.number) -> {NumericArrayStorage}");
+        module.AppendLine($"  func.func private @__tsnet_missing_numeric_array() -> {NumericArrayStorage}");
+        module.AppendLine($"  func.func private @__tsnet_numeric_array_is_missing({NumericArrayStorage}) -> i1");
         module.AppendLine($"  func.func private @__tsnet_numeric_array_length({NumericArrayStorage}) -> f64");
         if (captures.StoredClosureLists.Count != 0)
         {
@@ -608,6 +610,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_read_uint32_array"] = new("Tsnet.Runtime", "", "Js", "MlirReadUint32Array"),
             ["__tsnet_write_uint32_array"] = new("Tsnet.Runtime", "", "Js", "MlirWriteUint32Array"),
             ["__tsnet_new_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Create"),
+            ["__tsnet_missing_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Missing"),
+            ["__tsnet_numeric_array_is_missing"] = new("Tsnet.Runtime", "", "TypedNumberArray", "IsMissing"),
             ["__tsnet_numeric_array_length"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Length"),
             ["__tsnet_read_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Read"),
             ["__tsnet_write_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Write"),
@@ -2141,6 +2145,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (p.left != 0)
                     {
                         var missing = owner.captures.OptionalOwnedArrayParameters.Contains(p.symbol) ? Not(OwnedArrayPresent(argument))
+                            : owner.captures.LocalArrayDefaults.Contains(p.symbol) ? LocalArrayDefaultIsMissing(argument)
                             : Paired(argument.Type) ? Not(Defined(argument))
                             : Call("__tsnet_is_undefined", "i1", argument);
                         // The present arm is known defined by the default's
@@ -3536,6 +3541,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (owner.captures.OptionalOwnedArrayParameters.Contains(parameter.symbol) &&
                 MlirCapturePlan.IsMissingOwnedArrayArgument(id, C))
                 return MissingOwnedArrayArgument(parameter);
+            if (owner.captures.LocalArrayDefaults.Contains(parameter.symbol) &&
+                MlirCapturePlan.IsMissingOwnedArrayArgument(id, C))
+                return MissingLocalArrayArgument(parameter);
             if ((id == 0 || N(id).kind == NodeKind.Undefined) && owner.StorageType(parameter) == "f64")
                 return OptionalNumberOperand(id, parameter);
             if ((id == 0 || N(id).kind == NodeKind.Undefined) &&

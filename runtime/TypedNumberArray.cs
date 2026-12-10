@@ -24,6 +24,10 @@ public sealed class TypedNumberArray
     public static TypedNumberArray Create(double? length) =>
         new(length is double size ? JsArray.CheckedLength(size) : 1);
 
+    public static TypedNumberArray Missing() => null;
+
+    public static bool IsMissing(TypedNumberArray array) => array == null;
+
     public static TypedNumberArray FromBytes(byte[] values)
     {
         if (!Js.MlirUint8ArrayPresent(values))

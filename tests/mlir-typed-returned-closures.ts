@@ -386,3 +386,31 @@ function runRecursiveWrapperHelpers(seed: number): number {
     return start();
 }
 console.log(runRecursiveWrapperHelpers(10), runRecursiveWrapperHelpers(20));
+
+const enum RecoveryToken { First = 2, Next = 8 }
+
+function readRecoveryTokens(token: RecoveryToken): number {
+    const supplied: RecoveryToken[] = [RecoveryToken.First];
+    function recover(value: RecoveryToken, stops: RecoveryToken[] = []): number {
+        stops.push(value);
+        return stops.indexOf(value);
+    }
+    function parsePart(): number {
+        return recover(token) + recover(token, undefined) + recover(token, [RecoveryToken.First]);
+    }
+    const result: number = parsePart() + recover(token, supplied);
+    return 10 * result + supplied.length;
+}
+console.log(readRecoveryTokens(RecoveryToken.Next));
+
+function readStringsWithDefault(text: string): number {
+    function use(items: string[] = []): void {
+        items.push(text);
+        console.log(items.length, items[0]);
+    }
+    use();
+    use();
+    use(["supplied"]);
+    return text.length;
+}
+console.log(readStringsWithDefault("input"));

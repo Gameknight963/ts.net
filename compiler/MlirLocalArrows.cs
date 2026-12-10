@@ -70,7 +70,8 @@ internal sealed partial class MlirCapturePlan
                 function is not { kind: NodeKind.Function, left: not 0, right: 0, fourth: 0, constant: false, internal_continuation: false } ||
                 !arrow && !ordinary ||
                 function.symbol != value.symbol ||
-                MlirPlainClasses.OrdinaryCallSites(c, this, local.symbol, function, names, incoming) is not {} sites) continue;
+                MlirPlainClasses.OrdinaryCallSites(c, this, local.symbol, function, names, incoming,
+                    canOmit: SupportsDefault, supportsDefault: SupportsDefault) is not {} sites) continue;
             if (enclosing.fourth != 0)
             {
                 var receiver = N(enclosing.fourth);
@@ -196,6 +197,8 @@ internal sealed partial class MlirCapturePlan
 
         Node N(int id) => id == 0 ? default : get_node(id, c);
         int Parent(int id) => Parents.at(id);
+        bool SupportsDefault(Node parameter) => declarations[parameter.symbol].Count() == 1 &&
+            SupportsLocalDefault(declarations[parameter.symbol].Single().Key, parameter, c);
         int Owner(int id)
         {
             while (id != 0 && N(id).kind != NodeKind.Function) id = Parent(id);
@@ -325,7 +328,9 @@ internal sealed partial class MlirCapturePlan
         }
         var localProcedures = LocalArrowFunctions.Values.Where(arrow => arrow.Captures.Any(capture =>
             LocalArrowArrayReferences.Contains(capture.symbol) || LocalArrowCells.ContainsKey(capture.symbol) ||
-            PlainClasses.Lists.ContainsKey(capture.symbol) || LocalCallbackCaptures.Contains(capture.symbol)));
+            PlainClasses.Lists.ContainsKey(capture.symbol) || LocalCallbackCaptures.Contains(capture.symbol)) ||
+            MlirPlainClasses.CallbackNodes(c, arrow.Sites.Function.children)
+                .Any(id => c.ScalarArrayParameterHints.ContainsKey(id)));
         foreach (var sites in ModuleArrows.Values.Concat(ImmediateArrows.Values).Concat(localProcedures.Select(arrow => arrow.Sites)))
         {
             if (sites.Calls.All(DiscardsResult) && HasOnlyBareReturns(sites.Function.left))
