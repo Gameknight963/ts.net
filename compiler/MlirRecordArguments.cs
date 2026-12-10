@@ -191,6 +191,7 @@ internal sealed partial class MlirPlainClasses
         var linkedReceivers = new HashSet<int>();
         var linkedArguments = new Dictionary<int, int>();
         var suppliedParameters = new HashSet<int>();
+        var borrowedConstructorLayouts = new Dictionary<RecordBinding, (Field[] Layout, int[] Arguments)>();
         var directRecordParameters = new HashSet<RecordBinding>();
         var results = new Dictionary<int, RecordBinding>();
         var resultCalls = new Dictionary<int, RecordBinding>();
@@ -366,6 +367,20 @@ internal sealed partial class MlirPlainClasses
                 suppliedParameters.Add(parameter);
                 if (binding.Optional == null) directRecordParameters.Add(binding);
                 if (binding.HasDefault) argumentInputs.Add((binding, binding.Lexical.Source.left));
+                int[] borrowed = PayloadConstructorArguments.Count == 0 ? [] :
+                    sites.Select(arguments => arguments[i]).Where(PayloadConstructorArguments.ContainsKey).ToArray();
+                if (borrowed.Length != 0)
+                {
+                    var layout = PayloadConstructorArguments[borrowed[0]];
+                    if (binding.Optional == null || binding.HasDefault || captures.Captured.Contains(parameter) ||
+                        !sites.All(arguments => MlirCapturePlan.IsMissingOwnedArrayArgument(arguments[i], c) ||
+                            PayloadConstructorArguments.GetValueOrDefault(arguments[i]) == layout))
+                    {
+                        binding.Unsupported = true;
+                        continue;
+                    }
+                    borrowedConstructorLayouts.Add(binding, (layout, borrowed));
+                }
                 foreach (var arguments in sites)
                 {
                     int input = arguments[i];
@@ -375,7 +390,7 @@ internal sealed partial class MlirPlainClasses
                     else
                     {
                         if (binding.Optional != null) binding.Optional.HasSuppliedValue = true;
-                        argumentInputs.Add((binding, input));
+                        if (borrowed.Length == 0) argumentInputs.Add((binding, input));
                     }
                 }
             }
@@ -747,6 +762,23 @@ internal sealed partial class MlirPlainClasses
         var patterns = new Dictionary<RecordBinding, Dictionary<int, RecordPatternField[]>>();
         var arrayTruthReads = new HashSet<int>();
         var nullableBindings = new HashSet<RecordBinding>();
+        var writtenPayloadSlots = new HashSet<int>();
+        if (borrowedConstructorLayouts.Count != 0)
+        {
+            writtenPayloadSlots.UnionWith(PayloadArrayAccesses.Where(access => Writes.ContainsKey(access.Key))
+                .Select(access => access.Value.PayloadSlot));
+            bool added;
+            do
+            {
+                added = false;
+                foreach (var (left, right) in EquivalentPayloadArraySlots)
+                {
+                    if (writtenPayloadSlots.Contains(left)) added |= writtenPayloadSlots.Add(right);
+                    if (writtenPayloadSlots.Contains(right)) added |= writtenPayloadSlots.Add(left);
+                }
+            }
+            while (added);
+        }
         foreach (var root in bindings.Values.Concat(results.Values).Concat(listOrigins))
         {
             if (!visited.Add(root)) continue;
@@ -787,6 +819,20 @@ internal sealed partial class MlirPlainClasses
             var literals = component.SelectMany(binding => binding.Literals).ToArray();
             var reads = component.SelectMany(binding => binding.Reads).ToArray();
             var assignments = component.SelectMany(binding => binding.Assignments).ToArray();
+            if (borrowedConstructorLayouts.TryGetValue(root, out var borrowed))
+            {
+                // The caller already owns this object. The receiving constructor
+                // may read it through the same fields after proving presence.
+                if (component.Count != 1 || assignments.Length != 0 || root.Literals.Count != 0 ||
+                    root.Patterns.Count != 0 || root.Optional.Rebindings.Count != 0 ||
+                    root.Comparisons.Count != 0 ||
+                    reads.Any(read => !CanReadBorrowedField(read, borrowed.Layout))) continue;
+                layouts.Add(root, borrowed.Layout);
+                valid.Add(root, root);
+                foreach (int read in reads)
+                    if (IsTruthRead(read)) arrayTruthReads.Add(read);
+                continue;
+            }
             bool ProjectedRead(int read) => captures.OptionalOwnedArrayProjections.ContainsKey(captures.Parents.at(read));
             var projectedFields = reads.Where(ProjectedRead).Select(read => N(read).name).ToHashSet();
             if (literals.Length == 0 && (component.Count != 1 ||
@@ -1027,7 +1073,19 @@ internal sealed partial class MlirPlainClasses
             if (!layouts.ContainsKey(root)) continue;
             foreach (var (pattern, fields) in recordPatterns) PublishRecordPattern(pattern, fields, captures);
         }
+        foreach (var (binding, borrowed) in borrowedConstructorLayouts)
+            if (HasLayout(binding))
+                foreach (int argument in borrowed.Arguments) PayloadConstructorArguments.Remove(argument);
         SelectTupleResults(c, captures, directCalls, RecordReturns, names, declarations, incoming);
+
+        bool CanReadBorrowedField(int id, Field[] layout)
+        {
+            int name = RecordReadName(N(id), c);
+            var field = layout.FirstOrDefault(field => field.Name == name);
+            return field != null && PayloadArray(field) && !writtenPayloadSlots.Contains(field.PayloadSlot) &&
+                !Reads.ContainsKey(id) && !linkedArguments.ContainsKey(id) && !linkedReceivers.Contains(id) &&
+                (captures.OwnedArrayRecordFields.GetValueOrDefault(id) == captures.PayloadFieldStorage(field) || IsTruthRead(id));
+        }
     }
 
     static bool InheritedObjectProperty(int name, Compiler c) =>

@@ -628,7 +628,23 @@ class RetainedWindow {
 
 const windowBacking = new Uint8Array([2, 6, 10]);
 const windowView = windowBacking.subarray(1, 2);
-const retainedView = new RetainedWindow({ source: windowView });
+const retainedViewOptions = windowBacking.length === 3 ? { source: windowView } : {};
+const retainedView = new RetainedWindow(retainedViewOptions);
 windowBacking[1] = 13;
 console.log(retainedView.first(), new RetainedWindow({ source: windowBacking }).first(),
     new RetainedWindow({ source: windowBacking.subarray(1, 1) }).first(), new RetainedWindow().first());
+
+class CopiedWindow {
+    private buffer: Uint8Array;
+    constructor(options?: { source?: Uint8Array }) {
+        const slice = options && options.source && options.source.subarray(0);
+        this.buffer = new Uint8Array(4);
+        if (slice) this.buffer.set(slice);
+    }
+    first(): number { return this.buffer[0]; }
+}
+
+const copiedWindow = new CopiedWindow(retainedViewOptions);
+const emptyCopiedWindow = new CopiedWindow();
+windowBacking[1] = 21;
+console.log(retainedView.first(), copiedWindow.first(), emptyCopiedWindow.first());

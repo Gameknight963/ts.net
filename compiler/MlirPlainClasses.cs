@@ -18,6 +18,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, string> PayloadArraySlots = [];
     internal readonly HashSet<(int Left, int Right)> EquivalentPayloadArraySlots = [];
     internal readonly HashSet<int> RawPayloadArraySlots = [];
+    internal readonly Dictionary<int, Field[]> PayloadConstructorArguments = [];
     int nextPayloadSlot;
     internal readonly Dictionary<int, int> ClassDeclarations = [];
     internal readonly Dictionary<int, FactoryArgument[]> ClassFactoryArguments = [];
@@ -323,6 +324,7 @@ internal sealed partial class MlirPlainClasses
             var payloadSlots = new Dictionary<int, string>();
             var equivalentPayloadSlots = new HashSet<(int, int)>();
             var rawPayloadSlots = new HashSet<int>();
+            var payloadConstructorArguments = new Dictionary<int, Field[]>();
             var payloadUses = new Queue<(int Syntax, Field[] Layout)>();
             var retainedOptions = new Dictionary<int, RetainedOptions>();
             var emptyRecordAssertions = new HashSet<int>();
@@ -726,7 +728,7 @@ internal sealed partial class MlirPlainClasses
                     int first = use.children;
                     if (suppliedArguments == 1 && N(first).kind == NodeKind.FunctionValue)
                         callbackFirstConstructions.Add(useId);
-                    else if (N(first).kind != NodeKind.Object && !MlirCapturePlan.IsExplicitUndefined(first, c))
+                    else if (!KnownConstructorOptions(first) && !MlirCapturePlan.IsExplicitUndefined(first, c))
                         return;
                 }
                 constructions.Add(useId);
@@ -839,6 +841,20 @@ internal sealed partial class MlirPlainClasses
             var calls = new Dictionary<int, int>();
             var privateReferences = new HashSet<int>();
             var optionalCallbackInvocations = new Dictionary<int, (int Field, int Receiver)>();
+            bool KnownConstructorOptions(int syntax, int budget = 32)
+            {
+                if (budget == 0) return false;
+                var actual = N(syntax);
+                if (actual.kind == NodeKind.Object) return true;
+                if (actual is { kind: NodeKind.Conditional, right: not 0, third: not 0 })
+                    return KnownConstructorOptions(actual.right, budget - 1) &&
+                        KnownConstructorOptions(actual.third, budget - 1);
+                if (actual.kind != NodeKind.Name || declarations[actual.symbol].Count() != 1) return false;
+                var binding = declarations[actual.symbol].Single().Value;
+                return binding is { IsVar: false, IsParameter: false, Source: { constant: true, left: not 0 } source } &&
+                    KnownConstructorOptions(source.left, budget - 1);
+            }
+
             bool EmptyPayloadLiteral(int syntax) => N(syntax) is
                 { kind: NodeKind.Object, constant: false, left: 0, right: 0, third: 0, fourth: 0, children: 0 };
 
@@ -881,7 +897,7 @@ internal sealed partial class MlirPlainClasses
                 }
                 return fields.Count == 0 ? null : fields.Select(field =>
                 {
-                    if (!PayloadArray(field) || MlirCapturePlan.ViewStorageForArray(field.Storage) == null) return field;
+                    if (!PayloadArray(field)) return field;
                     int slot = --nextPayloadSlot;
                     payloadSlots.Add(slot, field.Storage);
                     return field with { PayloadSlot = slot };
@@ -1362,7 +1378,17 @@ internal sealed partial class MlirPlainClasses
                     deferredPayloadUses.Add(use);
             }
             foreach (var use in deferredPayloadUses)
-                if (!payloadInputs.TryGetValue(use.Syntax, out var expected) || !MatchPayloadLayout(use.Layout, expected)) return;
+            {
+                if (payloadInputs.TryGetValue(use.Syntax, out var expected))
+                {
+                    if (!MatchPayloadLayout(use.Layout, expected)) return;
+                    continue;
+                }
+                int parent = Parent(use.Syntax);
+                if (N(use.Syntax).kind != NodeKind.Name || incoming[use.Syntax] != 1 || incoming[parent] != 1 ||
+                    N(parent).kind != NodeKind.Construct || !List(N(parent).children).Contains(use.Syntax) ||
+                    !payloadConstructorArguments.TryAdd(use.Syntax, use.Layout)) return;
+            }
             foreach (var (syntax, expected) in payloadInputs)
             {
                 var value = N(syntax);
@@ -1519,6 +1545,8 @@ internal sealed partial class MlirPlainClasses
             foreach (var (slot, storage) in payloadSlots) PayloadArraySlots.Add(slot, storage);
             EquivalentPayloadArraySlots.UnionWith(equivalentPayloadSlots);
             RawPayloadArraySlots.UnionWith(rawPayloadSlots);
+            foreach (var (argument, argumentLayout) in payloadConstructorArguments)
+                PayloadConstructorArguments.Add(argument, argumentLayout);
             foreach (var (symbol, entry) in payloadBindings)
             {
                 if (entry.Binding.Scope == 0)

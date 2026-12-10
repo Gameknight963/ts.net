@@ -377,3 +377,24 @@ const replacedBuffer = new ReplacedBuffer({ values: initialBacking.subarray(1) }
 console.log(replacedBuffer.first());
 replacedBuffer.replace(initialBacking);
 console.log(replacedBuffer.first());
+
+class RetainedOptionsReader {
+    private options: { bytes?: Uint8Array };
+    constructor(options?: { bytes?: Uint8Array }) { this.options = options || {}; }
+    first(): number {
+        const bytes = this.options.bytes;
+        return bytes ? bytes[0] : 0;
+    }
+}
+
+class OptionsWriter {
+    mark = 1;
+    constructor(options?: { bytes?: Uint8Array }) {
+        if (options) options.bytes = new Uint8Array([9]);
+    }
+}
+
+const sharedOptions = { bytes: new Uint8Array([3]) };
+const retainer = new RetainedOptionsReader(sharedOptions);
+const writer = new OptionsWriter(sharedOptions);
+console.log(retainer.first(), writer.mark);
