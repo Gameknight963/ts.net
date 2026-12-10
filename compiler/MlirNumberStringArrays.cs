@@ -7,6 +7,7 @@ internal sealed partial class MlirCapturePlan
 {
     internal const string NumberStringArrayStorage = "!tsnet.number_string_array";
     internal readonly HashSet<int> NumberStringArrayLiterals = [];
+    readonly HashSet<int> numberStringArrayCalls = [];
 
     static bool IsNumberStringArrayLiteral(int id, Compiler c) =>
         get_node(id, c) is { kind: NodeKind.Array } literal &&
@@ -17,6 +18,80 @@ internal sealed partial class MlirCapturePlan
                 value.kind != NodeKind.Spread && value.type != 0 &&
                 get_type(value.type, c).kind is TypeKind.Number or TypeKind.String;
         });
+
+    internal bool IsNumberStringArrayExpression(int id, Compiler c)
+    {
+        while (id != 0)
+        {
+            var node = get_node(id, c);
+            if (NumberStringArrayLiterals.Contains(id) || numberStringArrayCalls.Contains(id) ||
+                node.kind == NodeKind.Name && TypedArrayBindings.GetValueOrDefault(node.symbol) == NumberStringArrayStorage)
+                return true;
+            id = MethodReceiver(node, "slice", c);
+        }
+        return false;
+    }
+
+    void PlanNumberStringArraySlices(Compiler c)
+    {
+        if (NumberStringArrayLiterals.Count == 0) return;
+        Node N(int id) => get_node(id, c);
+        var ids = Enumerable.Range(1, c.node_store.count());
+        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(ReturnOwner);
+        var locals = Declarations.Values.GroupBy(binding => binding.Storage.symbol).Where(group => group.Count() == 1)
+            .Select(group => group.Single())
+            .Where(binding => !binding.IsVar && !binding.IsParameter &&
+                binding.Source is { kind: NodeKind.Variable, constant: true, left: not 0, fourth: 0, type: not 0 } source &&
+                get_type(source.type, c).kind == TypeKind.Array &&
+                !Captured.Contains(source.symbol) && !BindingAlreadyTyped(source.symbol) &&
+                !PlainClasses.Lists.ContainsKey(source.symbol))
+            .Select(binding => binding.Source).ToList();
+        var functions = new List<(MlirPlainClasses.RootCallSites Sites, int[] Returns)>();
+        foreach (var sites in MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming)
+            .Concat(LocalArrowFunctions.Values.Select(arrow => arrow.Sites)).DistinctBy(sites => sites.Function.symbol))
+        {
+            var function = sites.Function;
+            if (function.type == 0 || get_type(function.type, c).kind != TypeKind.Array ||
+                OwnedArrayReturns.ContainsKey(function.symbol) || PlainClasses.ErasedFunctions.Contains(function.symbol) ||
+                PlainClasses.RecordResults.ContainsKey(function.symbol) || PlainClasses.ListResults.ContainsKey(function.symbol))
+                continue;
+            var expressions = MlirPlainClasses.RecordReturnExpressions(function, c, this, returns, incoming);
+            if (expressions.Length != 0) functions.Add((sites, expressions));
+        }
+
+        bool changed;
+        do
+        {
+            changed = false;
+            for (int i = locals.Count - 1; i >= 0; i--)
+            {
+                var local = locals[i];
+                if (!IsNumberStringArrayExpression(local.left, c)) continue;
+                changed |= TypedArrayBindings.TryAdd(local.symbol, NumberStringArrayStorage);
+                locals.RemoveAt(i);
+            }
+            for (int i = functions.Count - 1; i >= 0; i--)
+            {
+                var (sites, expressions) = functions[i];
+                if (!expressions.All(id => IsNumberStringArrayExpression(id, c))) continue;
+                OwnedArrayReturns.Add(sites.Function.symbol, NumberStringArrayStorage);
+                numberStringArrayCalls.UnionWith(sites.Calls);
+                functions.RemoveAt(i);
+                changed = true;
+            }
+        }
+        while (changed);
+
+        int ReturnOwner(int id)
+        {
+            while (id != 0 && N(id).kind != NodeKind.Function) id = Parents.at(id);
+            return id;
+        }
+    }
 }
 
 internal sealed partial class MlirFrontend
@@ -37,6 +112,8 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_number_string_update(!tsnet.number_string_array, !tsnet.number, i1, i1) -> f64
           func.func private @__tsnet_number_string_typeof(!tsnet.number_string_array, !tsnet.number) -> !tsnet.string
         """);
+        if (captures.NumberStringArrayLiterals.Count != 0)
+            module.AppendLine("  func.func private @__tsnet_slice_number_string_array(!tsnet.number_string_array, !tsnet.number, !tsnet.number) -> !tsnet.number_string_array");
     }
 
     static void BindNumberStringArrays(Dictionary<string, MlirExternalBinding> bindings)
@@ -44,6 +121,7 @@ internal sealed partial class MlirFrontend
         foreach (var (name, method) in new (string, string)[]
         {
             ("new_number_string_array", "Create"), ("number_string_array_length", "Length"),
+            ("slice_number_string_array", "Slice"),
             ("number_string_write_number", "WriteNumber"), ("number_string_write_string", "WriteString"),
             ("number_string_push_number", "PushNumber"), ("number_string_push_string", "PushString"),
             ("number_string_discard_pop", "DiscardPop"), ("number_string_update", "Update"), ("number_string_typeof", "TypeOf")
@@ -71,15 +149,22 @@ internal sealed partial class MlirFrontend
             }
 
             if (node is { kind: NodeKind.Property, right: 0, third: 0, fourth: 0 } &&
-                NumberStringArrayName(node.left) && owner.Text(node.name) == "length")
+                NumberStringArrayExpression(node.left) && owner.Text(node.name) == "length")
             {
                 result = Call("__tsnet_number_string_array_length", "f64", Expression(node.left));
                 return true;
             }
             if (node is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } &&
                 N(node.left) is { kind: NodeKind.Property, right: 0, third: 0, fourth: 0 } method &&
-                NumberStringArrayName(method.left))
+                NumberStringArrayExpression(method.left))
             {
+                if (owner.Text(method.name) == "slice")
+                {
+                    var array = Expression(method.left);
+                    var (start, end) = BoundedArguments(node.children, node, exactNumbers: true);
+                    result = Call("__tsnet_slice_number_string_array", NumberStringArrayStorage, array, start, end);
+                    return true;
+                }
                 if (owner.Text(method.name) == "push" &&
                     N(node.children) is { kind: not NodeKind.Spread, next: 0 })
                 {
@@ -106,7 +191,7 @@ internal sealed partial class MlirFrontend
             var target = N(node.left);
             if (target.kind == NodeKind.Assert) target = N(target.left);
             if (target is not { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0 } ||
-                !NumberStringArrayName(target.left)) return false;
+                !NumberStringArrayExpression(target.left)) return false;
             if (node.kind == NodeKind.Assign && owner.Op(node) != "=") return false;
 
             var receiver = Expression(target.left);
@@ -128,9 +213,7 @@ internal sealed partial class MlirFrontend
             return true;
         }
 
-        bool NumberStringArrayName(int id) =>
-            N(id) is { kind: NodeKind.Name } name &&
-            owner.captures.TypedArrayBindings.GetValueOrDefault(name.symbol) == NumberStringArrayStorage;
+        bool NumberStringArrayExpression(int id) => owner.captures.IsNumberStringArrayExpression(id, C);
 
         Value NumberStringElement(int id, Node source)
         {

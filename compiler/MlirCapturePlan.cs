@@ -313,6 +313,7 @@ internal sealed partial class MlirCapturePlan
             result.FinalizeRecordSortCaptures();
             result.PlanNumericArrayLocals(c);
             result.PlanClosedScalarParameters(c);
+            result.PlanNumberStringArraySlices(c);
             result.PlanClosedScalarReturns(c);
             result.TrimLocalArrowCaptures(c);
         }

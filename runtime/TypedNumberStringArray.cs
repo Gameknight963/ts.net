@@ -33,6 +33,16 @@ public sealed class TypedNumberStringArray
         elements = new((int)System.Math.Min(length, int.MaxValue)) { Length = length };
     }
 
+    TypedNumberStringArray(ArrayStorage<Slot, MissingSlot> elements) => this.elements = elements;
+
+    public static TypedNumberStringArray Slice(TypedNumberStringArray array, double? start, double? end)
+    {
+        ref var elements = ref array.elements;
+        uint first = JsArray.SliceBound(start.GetValueOrDefault(), elements.Length);
+        uint last = end.HasValue ? JsArray.SliceBound(end.Value, elements.Length) : elements.Length;
+        return new(elements.Slice(first, last > first ? last - first : 0));
+    }
+
     public static TypedNumberStringArray Create(double length) => new(JsArray.CheckedLength(length));
 
     public static double Length(TypedNumberStringArray array) => array.elements.Length;

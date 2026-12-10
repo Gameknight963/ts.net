@@ -15,9 +15,15 @@ function first(): number {
     return copy[0].value;
 }
 
+function mixedLength(): number {
+    const source: (number | string)[] = ["root", 3];
+    return source.slice().length;
+}
+
 Object.defineProperty(Array, Symbol.species, { value: Copy, configurable: true });
 try {
     console.log(first());
+    console.log(mixedLength());
 } finally {
     Reflect.deleteProperty(Array, Symbol.species);
 }

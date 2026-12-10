@@ -967,19 +967,19 @@ internal sealed partial class MlirCapturePlan
             };
         }
 
-        bool BindingAlreadyTyped(int symbol) =>
-            StaticBindings.ContainsKey(symbol) || StaticCallbacks.Contains(symbol) ||
-            CallbackBooleanLocals.Contains(symbol) ||
-            TypedCallbackBindings.ContainsKey(symbol) || ProjectedCallbackBindings.Contains(symbol) ||
-            ReturnedClosureBindings.ContainsKey(symbol) || TypedArrayBindings.ContainsKey(symbol) ||
-            PlainClasses.Instances.ContainsKey(symbol) || PlainClasses.LocalInstances.ContainsKey(symbol);
-
         int Owner(int id)
         {
             while (id != 0 && N(id).kind != NodeKind.Function) id = Parents.at(id);
             return id;
         }
     }
+
+    bool BindingAlreadyTyped(int symbol) =>
+        StaticBindings.ContainsKey(symbol) || StaticCallbacks.Contains(symbol) ||
+        CallbackBooleanLocals.Contains(symbol) ||
+        TypedCallbackBindings.ContainsKey(symbol) || ProjectedCallbackBindings.Contains(symbol) ||
+        ReturnedClosureBindings.ContainsKey(symbol) || TypedArrayBindings.ContainsKey(symbol) ||
+        PlainClasses.Instances.ContainsKey(symbol) || PlainClasses.LocalInstances.ContainsKey(symbol);
 
     void PlanMutableReturnedClosures(Compiler c)
     {

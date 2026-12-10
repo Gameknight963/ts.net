@@ -31,3 +31,27 @@ function largestNumber(first: number, second: number): number {
     return largest as number;
 }
 console.log(largestNumber(0 / 0, 7), 1 / largestNumber(-0, 0));
+
+function countPathSnapshot(key: string): number {
+    const path: (number | string)[] = [key, 3, "end"];
+    const copy = path.slice(-2);
+    path[1] = "changed";
+    return copy.length * 10 + (typeof copy[0] === "number" ? 1 : 0);
+}
+console.log(countPathSnapshot("root"));
+
+function snapshotPath(key: string, index: number): (number | string)[] {
+    const path: (number | string)[] = [key, 7, "end"];
+    path[8192] = 42;
+    return path.slice(index);
+}
+let boundReads: number = 0;
+function readBound(value: number): number {
+    boundReads++;
+    return value;
+}
+const sparsePath = snapshotPath("root", -3);
+const sparseCopy = sparsePath.slice(readBound(1), readBound(3));
+sparseCopy[0] = "changed";
+console.log(sparsePath.length, typeof sparsePath[1], typeof sparsePath[2], sparseCopy.length,
+    typeof sparseCopy[0], typeof sparseCopy[1], boundReads, sparsePath.slice(Infinity).length);
