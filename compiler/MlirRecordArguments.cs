@@ -117,7 +117,7 @@ internal sealed partial class MlirPlainClasses
                 captures.TypedCallbackBindings.ContainsKey(node.symbol) || rowOwners.Contains(node.symbol) ||
                 source.Scope == 0 && !flatModule.Contains(id) ||
                 source.Scope != 0 && captures.Captured.Contains(node.symbol) &&
-                    (!source.IsParameter || !Shape(source.Storage) || node.constant || !captures.CapturedOnlyByLocalArrows(node.symbol)) ||
+                    (!source.IsParameter || node.constant || !captures.CapturedOnlyByLocalArrows(node.symbol)) ||
                 Instances.ContainsKey(node.symbol) || LocalInstances.ContainsKey(node.symbol))
                 continue;
 
@@ -403,7 +403,9 @@ internal sealed partial class MlirPlainClasses
 
         foreach (var (symbol, binding) in bindings)
         {
-            if (binding.Lexical.IsParameter && !suppliedParameters.Contains(symbol)) binding.Unsupported = true;
+            if (binding.Lexical.IsParameter && (!suppliedParameters.Contains(symbol) ||
+                captures.Captured.Contains(symbol) && !Shape(binding.Lexical.Storage) && !directRecordParameters.Contains(binding)))
+                binding.Unsupported = true;
             foreach (int reference in names[symbol]) AddUse(binding, reference);
         }
         foreach (var (call, result) in resultCalls) AddUse(result, call);

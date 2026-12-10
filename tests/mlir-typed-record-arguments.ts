@@ -681,3 +681,16 @@ function suppliedEnding(options: { width: number; ending?: string }): string {
 }
 
 console.log(suppliedEnding({ width: 5 }), suppliedEnding({ width: 7, ending: "" }));
+
+type Bounds = { offset: number; length: number };
+
+function adjustPresentRange(range: Bounds | undefined): number {
+    const adjust = (amount: number): number => range ? range.offset + amount : amount;
+    return adjust(3) + adjust(4);
+}
+
+function passPresentRange(range: Bounds | undefined): number {
+    return adjustPresentRange(range);
+}
+
+console.log(passPresentRange({ offset: 21, length: 1 }), passPresentRange({ offset: 2, length: 5 }));
