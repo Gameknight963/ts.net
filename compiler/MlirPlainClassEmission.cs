@@ -297,7 +297,8 @@ internal sealed partial class MlirFrontend
                 "!tsnet.optional_boolean" => Pack(Convert(value, "i1", node)),
                 "!tsnet.optional_string" => Pack(Convert(value, "!tsnet.string", node)),
                 "!tsnet.string" when value.Defined != null => ProveString(value, Defined(value)),
-                ByteViewStorage or Uint16ViewStorage => AsArrayView(value, storage, node),
+                ByteViewStorage or Uint16ViewStorage => field.ArraySlot == 0
+                    ? AsOptionalArrayView(value, storage, node) : AsArrayView(value, storage, node),
                 _ => Expect(value, storage, node)
             };
             Line($"\"tsnet.clr_record_write\"({instance.Name}, {value.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({instance.Type}, {storage}) -> ()");

@@ -88,13 +88,19 @@ internal sealed partial class MlirFrontend
 
     void DeclareByteViewHelpers()
     {
-        var storages = captures.OwnedArrayViews.Values.Select(view => view.Storage);
+        var storages = captures.OwnedArrayViews.Values.Select(view => view.Storage)
+            .Concat(captures.OwnedArrayRecordFields.Values.Where(MlirCapturePlan.ArrayViewStorage));
         if (captures.ByteRecordCreations.Count != 0) storages = storages.Append(ByteViewStorage);
         foreach (string storage in storages.Distinct())
         {
             string family = ViewFamily(storage);
             string raw = storage == ByteViewStorage ? RawByteArray : RawUint16Array;
             module.AppendLine($"  func.func private @__tsnet_whole_{family}_view({raw}) -> {storage}");
+            if (captures.OwnedArrayRecordFields.ContainsValue(storage))
+            {
+                module.AppendLine($"  func.func private @__tsnet_optional_{family}_view({raw}) -> {storage}");
+                module.AppendLine($"  func.func private @__tsnet_{family}_view_present({storage}) -> i1");
+            }
             module.AppendLine($"  func.func private @__tsnet_subarray_{family}_view({storage}, !tsnet.number, !tsnet.number) -> {storage}");
             module.AppendLine($"  func.func private @__tsnet_{family}_view_length({storage}) -> f64");
             module.AppendLine($"  func.func private @__tsnet_read_{family}_view({storage}, f64) -> !tsnet.number");
@@ -113,6 +119,8 @@ internal sealed partial class MlirFrontend
     static void BindByteViewHelpers(Dictionary<string, MlirExternalBinding> bindings)
     {
         bindings.Add("__tsnet_whole_byte_view", new("Tsnet.Runtime", "", "Js", "MlirWholeByteView"));
+        bindings.Add("__tsnet_optional_byte_view", new("Tsnet.Runtime", "", "Js", "MlirOptionalByteView"));
+        bindings.Add("__tsnet_byte_view_present", new("Tsnet.Runtime", "", "Js", "MlirByteViewPresent"));
         bindings.Add("__tsnet_subarray_byte_view", new("Tsnet.Runtime", "", "Js", "MlirSubarrayByteView"));
         bindings.Add("__tsnet_byte_view_length", new("Tsnet.Runtime", "", "Js", "MlirByteViewLength"));
         bindings.Add("__tsnet_read_byte_view", new("Tsnet.Runtime", "", "Js", "MlirReadByteView"));
@@ -122,6 +130,8 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_copy_byte_view", new("Tsnet.Runtime", "", "Js", "MlirCopyByteView"));
         bindings.Add("__tsnet_set_byte_view", new("Tsnet.Runtime", "", "Js", "MlirSetByteView"));
         bindings.Add("__tsnet_whole_uint16_view", new("Tsnet.Runtime", "", "Js", "MlirWholeUint16View"));
+        bindings.Add("__tsnet_optional_uint16_view", new("Tsnet.Runtime", "", "Js", "MlirOptionalUint16View"));
+        bindings.Add("__tsnet_uint16_view_present", new("Tsnet.Runtime", "", "Js", "MlirUint16ViewPresent"));
         bindings.Add("__tsnet_subarray_uint16_view", new("Tsnet.Runtime", "", "Js", "MlirSubarrayUint16View"));
         bindings.Add("__tsnet_uint16_view_length", new("Tsnet.Runtime", "", "Js", "MlirUint16ViewLength"));
         bindings.Add("__tsnet_read_uint16_view", new("Tsnet.Runtime", "", "Js", "MlirReadUint16View"));
@@ -137,6 +147,10 @@ internal sealed partial class MlirFrontend
             string raw = storage == ByteViewStorage ? RawByteArray : RawUint16Array;
             return Call($"__tsnet_whole_{ViewFamily(storage)}_view", storage, Expect(array, raw, node));
         }
+
+        Value AsOptionalArrayView(Value array, string storage, Node node) => array.Type == storage ? array :
+            Call($"__tsnet_optional_{ViewFamily(storage)}_view", storage,
+                Expect(array, MlirCapturePlan.ArrayStorageForView(storage), node));
 
         Value CreateArrayView(MlirCapturePlan.ArrayView view, Node node)
         {

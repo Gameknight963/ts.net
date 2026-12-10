@@ -258,19 +258,22 @@ class FrameBuffer {
         this.bytes = new Uint8Array(options ? options.size : 2);
         if (options && options.dictionary) {
             dictionaryCopies++;
-            const tail = options.dictionary.subarray(-2);
-            this.bytes.set(tail);
+            const prefix = options.dictionary.subarray(0, 2);
+            if (prefix.length > 0) prefix[0] += 1;
+            this.bytes.set(prefix);
         }
     }
     score(): number { return this.bytes.length + this.bytes[0]; }
 }
 
 const dictionary = new Uint8Array([8, 3, 2]);
+const slicedOptions: FrameOptions = { size: 4, dictionary: dictionary.subarray(1) };
 console.log(new FrameBuffer({ size: 4, dictionary }).score(),
+    new FrameBuffer(slicedOptions).score(),
     new FrameBuffer({ size: 2, dictionary: undefined }).score(),
     new FrameBuffer({ size: 2, dictionary: null }).score(),
     new FrameBuffer({ size: 2, dictionary: new Uint8Array(0) }).score(),
-    new FrameBuffer({ size: 2 }).score(), new FrameBuffer().score(), dictionaryCopies);
+    new FrameBuffer({ size: 2 }).score(), new FrameBuffer().score(), dictionaryCopies, dictionary[0], dictionary[1]);
 
 let defaultFrameCalls: number = 0;
 function defaultFrameSize(): number { return ++defaultFrameCalls + 2; }

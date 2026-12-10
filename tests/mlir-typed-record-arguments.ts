@@ -744,3 +744,22 @@ function nextLiteralScore(options: ScoreOptions = { enabled: true, weight: 7 }):
 const suppliedScoreOptions: ScoreOptions = { enabled: true, weight: 13 };
 console.log(nextLiteralScore(), nextLiteralScore(), nextLiteralScore(suppliedScoreOptions));
 console.log(suppliedScoreOptions.weight);
+
+function readWordView(values: Uint16Array): number {
+    return values.length ? values[0] + values.length : 100;
+}
+
+function readWordViewOptions(options?: { words?: Uint16Array | null }): number {
+    if (options && options.words) return readWordView(options.words);
+    return 0;
+}
+
+const viewWords = new Uint16Array(3);
+viewWords[0] = 700;
+viewWords[1] = 800;
+console.log(readWordView(viewWords),
+    readWordViewOptions({ words: viewWords.subarray(1) }),
+    readWordViewOptions({ words: viewWords }),
+    readWordViewOptions({ words: null }),
+    readWordViewOptions({ words: viewWords.subarray(3) }),
+    readWordViewOptions());

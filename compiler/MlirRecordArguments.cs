@@ -816,7 +816,8 @@ internal sealed partial class MlirPlainClasses
                 literal.Value.Any(field => field.Storage != missingField &&
                     (!fields.TryGetValue(field.Name, out var expected) ||
                      field.Storage != expected.Storage &&
-                     (field.Storage != "!tsnet.string" || expected.Storage != "!tsnet.optional_string")))))
+                     (field.Storage != "!tsnet.string" || expected.Storage != "!tsnet.optional_string") &&
+                     (!arrayFields.ContainsKey(field.Name) || MlirCapturePlan.ViewStorageForArray(field.Storage) != expected.Storage)))))
                 continue;
             if (reads.Any(id => !fields.TryGetValue(RecordReadName(N(id), c), out var field) || Reads.ContainsKey(id) ||
                 linkedArguments.ContainsKey(id) && field.Storage != SelfRecordField ||
@@ -942,10 +943,11 @@ internal sealed partial class MlirPlainClasses
                 var sourceOrder = sourceFields.Select(field =>
                 {
                     string storage = layout.First(item => item.Name == field.Name).Storage;
-                    if (storage == "f64" || storage == "!tsnet.optional_string" && field.Storage == "!tsnet.string")
+                    if (storage == "f64" || storage == "!tsnet.optional_string" && field.Storage == "!tsnet.string" ||
+                        MlirCapturePlan.ViewStorageForArray(field.Storage) == storage)
                         return field with { Storage = storage };
                     if (field.Storage != missingField) return field;
-                    if (!MlirCapturePlan.OwnedIntegerStorage(storage)) return null;
+                    if (!MlirCapturePlan.OwnedIntegerStorage(storage) && !MlirCapturePlan.ArrayViewStorage(storage)) return null;
                     captures.MissingOwnedArrayLiterals.TryAdd(field.Initializer, storage);
                     return field with { Storage = storage };
                 }).Where(field => field != null).ToArray();

@@ -39,6 +39,13 @@ internal sealed partial class MlirCapturePlan
 
     internal static bool ArrayViewStorage(string storage) => storage is ByteViewStorage or Uint16ViewStorage;
 
+    internal static string ArrayStorageForView(string storage) => storage switch
+    {
+        ByteViewStorage => Uint8ArrayStorage,
+        Uint16ViewStorage => Uint16ArrayStorage,
+        _ => storage
+    };
+
     internal static string OwnedArrayStorage(OwnedArrayFamily family) => family switch
     {
         OwnedArrayFamily.Uint8 => Uint8ArrayStorage,
@@ -208,6 +215,7 @@ internal sealed partial class MlirCapturePlan
         var fallbacks = new HashSet<int>();
         var recordFields = new Dictionary<int, string>();
         var recordArrayTests = new HashSet<int>();
+        var guardedRecordFields = new Dictionary<(int Receiver, int Name), HashSet<int>>();
         var decodeInputs = new HashSet<int>();
         var byteArrayToNumbers = new HashSet<int>();
         var byteJoinReceivers = new HashSet<int>();
@@ -427,6 +435,7 @@ internal sealed partial class MlirCapturePlan
         if (!BindArrayPresenceParameters() || tupleElements.Any(id => !queuedTupleColumns.Contains(tupleColumns[id])) ||
             required.Any(entry => values.GetValueOrDefault(entry.Key) != entry.Value) ||
             aliases.Any(alias => alias.Conversions.Any(site => !byteConversions.ContainsKey(site)))) return;
+        var viewRecordFields = LinkGuardedRecordFields();
         // Representation follows values into their destinations. In particular a
         // view parameter does not force the caller's original array off byte[].
         var viewValues = arrayViews.Keys.ToHashSet();
@@ -441,7 +450,7 @@ internal sealed partial class MlirCapturePlan
         if (viewValues.Count != 0 &&
             (bindings.Keys.Any(symbol => viewValues.Contains(declarations[symbol].Single().Key) &&
                 (optional.ContainsKey(symbol) || nullableLocals.Contains(symbol) || uninitialized.Contains(symbol) || CanBorrowCapturedArray(symbol))) ||
-             recordFields.Keys.Any(viewValues.Contains) ||
+             recordFields.Keys.Any(id => viewValues.Contains(id) && !viewRecordFields.Contains(id)) ||
              tupleElements.Any(id => viewValues.Contains(id) && !tupleViews.Contains(id)) ||
              patternBindings.Values.Any(binding => binding.Producers.Any(id =>
                  viewValues.Contains(id) && !tupleViews.Contains(id))))) return;
@@ -493,7 +502,8 @@ internal sealed partial class MlirCapturePlan
             }
         }
         OwnedArrayFallbacks.UnionWith(fallbacks);
-        foreach (var (id, storage) in recordFields) OwnedArrayRecordFields.Add(id, storage);
+        foreach (var (id, storage) in recordFields)
+            OwnedArrayRecordFields.Add(id, viewValues.Contains(id) ? ViewStorageForArray(storage) : storage);
         GuardedRecordArrayTests.UnionWith(recordArrayTests);
         OwnedArrayAssertions.UnionWith(assertions);
         foreach (var (id, comparison) in presenceComparisons) OwnedArrayPresenceComparisons.Add(id, comparison);
@@ -560,7 +570,8 @@ internal sealed partial class MlirCapturePlan
         void LinkArrayValue(string storage, int source, int destination)
         {
             if (ViewStorageForArray(storage) == null ||
-                windowCalls.Count == 0 && PlainClasses.TupleMapCandidates.Count == 0 && PlainClasses.ArrayFields.Count == 0) return;
+                windowCalls.Count == 0 && byteRecordReads.Count == 0 &&
+                PlainClasses.TupleMapCandidates.Count == 0 && PlainClasses.ArrayFields.Count == 0) return;
             if (!viewSuccessors.TryGetValue(source, out var links)) viewSuccessors.Add(source, links = []);
             links.Add(destination);
         }
@@ -704,9 +715,71 @@ internal sealed partial class MlirCapturePlan
                 recordFields.TryAdd(testId, storage);
                 recordFields.TryAdd(fieldId, storage);
                 recordArrayTests.Add(testId);
+                var key = (receiver.symbol, field.name);
+                if (!guardedRecordFields.TryGetValue(key, out var uses)) guardedRecordFields.Add(key, uses = []);
+                uses.Add(testId);
+                uses.Add(fieldId);
                 return Queue(fieldId, storage);
             }
             return false;
+        }
+
+        HashSet<int> LinkGuardedRecordFields()
+        {
+            var linked = new HashSet<int>();
+            foreach (var (key, uses) in guardedRecordFields)
+            {
+                var (declaration, binding) = declarations[key.Receiver].Single();
+                if (!binding.IsParameter || !functions.TryGetValue(N(FunctionOwner(declaration)).symbol, out var group))
+                    continue;
+                var parameters = MlirPlainClasses.CallbackNodes(c, group.Function.children).ToArray();
+                int position = Array.FindIndex(parameters, parameter => N(parameter).symbol == key.Receiver);
+                if (position < 0) continue;
+                int slot = uses.First();
+                string storage = recordFields[slot];
+                if (uses.Any(read => recordFields[read] != storage)) continue;
+                var producers = new HashSet<int>();
+                var checkedInputs = new HashSet<int>();
+                if (!group.Arguments.All(site => FieldInputs(site[position], key.Name, producers, checkedInputs, 64))) continue;
+
+                // Connect producers to one representative, so a view reaching that
+                // slot also reaches every guarded read of the same parameter field.
+                foreach (int source in producers) LinkArrayValue(storage, source, slot);
+                foreach (int read in uses)
+                    if (read != slot) LinkArrayValue(storage, slot, read);
+                linked.UnionWith(uses);
+            }
+            return linked;
+        }
+
+        bool FieldInputs(int id, int fieldName, HashSet<int> producers, HashSet<int> checkedInputs, int remaining)
+        {
+            if (IsMissingOwnedArrayArgument(id, c)) return true;
+            if (remaining <= 0 || incoming[id] != 1) return false;
+            if (!checkedInputs.Add(id)) return true;
+            var value = N(id);
+            if (value is { kind: NodeKind.Name } && declarations[value.symbol].Count() == 1)
+            {
+                var (_, binding) = declarations[value.symbol].Single();
+                return binding is { IsVar: false, IsParameter: false, Source: { constant: true, left: not 0 } source } &&
+                    FieldInputs(source.left, fieldName, producers, checkedInputs, remaining - 1);
+            }
+            if (value is { kind: NodeKind.Conditional, left: not 0, right: not 0, third: not 0, fourth: 0, children: 0 })
+                return FieldInputs(value.right, fieldName, producers, checkedInputs, remaining - 1) &&
+                    FieldInputs(value.third, fieldName, producers, checkedInputs, remaining - 1);
+            if (value is not { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false }) return false;
+            int sourceId = 0;
+            for (int child = value.children; child != 0; child = N(child).next)
+            {
+                var field = N(child);
+                if (field is not { kind: NodeKind.Property, left: not 0, name: not 0, right: 0, third: 0, fourth: 0,
+                    children: 0, constant: false }) return false;
+                if (field.name != fieldName) continue;
+                if (sourceId != 0) return false;
+                sourceId = field.left;
+            }
+            if (sourceId != 0 && !IsMissingOwnedArrayValue(sourceId, c)) producers.Add(sourceId);
+            return true;
         }
 
         int RecordArrayProducer(int statement, int owner, int key)
@@ -1222,7 +1295,7 @@ internal sealed partial class MlirFrontend
         }
         foreach (string type in captures.OptionalOwnedArrayParameters.Concat(captures.NullableOwnedArrayLocals)
                      .Select(symbol => captures.TypedArrayBindings[symbol])
-                     .Concat(captures.OwnedArrayRecordFields.Values)
+                     .Concat(captures.OwnedArrayRecordFields.Values.Select(MlirCapturePlan.ArrayStorageForView))
                      .Concat(captures.GuardedOwnedArrayReads.Values).Distinct())
         {
             string family = IntegerArrayFamily(type);
@@ -1322,12 +1395,18 @@ internal sealed partial class MlirFrontend
             return Merge(OwnedArrayPresent(value), () => value, () => Expression(node.right), node);
         }
 
-        Value OwnedArrayPresent(Value value) => Call($"__tsnet_{IntegerArrayFamily(value.Type)}_array_present", "i1", value);
+        Value OwnedArrayPresent(Value value) => MlirCapturePlan.ArrayViewStorage(value.Type)
+            ? Call($"__tsnet_{ViewFamily(value.Type)}_view_present", "i1", value)
+            : Call($"__tsnet_{IntegerArrayFamily(value.Type)}_array_present", "i1", value);
 
         Value MissingOwnedArrayArgument(Node parameter) => MissingOwnedArray(owner.StorageType(parameter));
 
-        Value MissingOwnedArray(string storage, bool explicitNull = false) =>
-            Call($"__tsnet_{(explicitNull ? "null" : "missing")}_{IntegerArrayFamily(storage)}_array", storage);
+        Value MissingOwnedArray(string storage, bool explicitNull = false)
+        {
+            string raw = MlirCapturePlan.ArrayStorageForView(storage);
+            var missing = Call($"__tsnet_{(explicitNull ? "null" : "missing")}_{IntegerArrayFamily(raw)}_array", raw);
+            return raw == storage ? missing : AsOptionalArrayView(missing, storage, default);
+        }
 
         Value ConstructOwnedIntegerArray(Node node, string storage)
         {
