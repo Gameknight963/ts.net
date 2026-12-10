@@ -530,7 +530,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     };
     string AbiType(Node node) => Abi(StorageType(node));
     string ParameterType(Node node) =>
-        captures.ProjectedCallbackArguments.ContainsKey(node.symbol) ? StorageType(node) : AbiType(node);
+        captures.ProjectedCallbackArguments.Contains(node.symbol) ? StorageType(node) : AbiType(node);
     bool IsStringReceiver(Node node) =>
         captures.StringDefaultParameters.Contains(node.symbol) || captures.PlainClasses.RecordStringLocals.Contains(node.symbol) ||
         captures.RegexCallbackScalars.GetValueOrDefault(node.symbol) == "!tsnet.string" ||
@@ -2808,7 +2808,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (owner.captures.PlainClasses.TupleMapReads.Contains(id)) return ReadTupleMap(N(id));
             if (owner.captures.PlainClasses.TupleMapWrites.Contains(id)) return WriteTupleMap(N(id));
             if (owner.captures.ProjectedCallbackReads.Contains(id)) return Expression(N(id).left);
-            if (owner.captures.ProjectedCallbackOptionInitializers.TryGetValue(id, out var option))
+            if (owner.captures.ProjectedCallbackOptionValues.TryGetValue(id, out var option))
                 return CallbackOption(option.Target, option.Signature.symbol == 0 ? "i1" : owner.CallbackType(option.Signature));
             if (owner.captures.ByteRecordCreations.Contains(id))
                 return Call(owner.captures.EnumerableByteRecordCreations.Contains(id)
@@ -3492,14 +3492,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 (argument.Type != storage || argument.Addition != null))
                 throw RejectTyped(call, "The direct call needs a different argument representation");
             argument = Convert(argument, storage, call);
-            return Paired(argument.Type) && !owner.captures.ProjectedCallbackArguments.ContainsKey(parameter.symbol)
+            return Paired(argument.Type) && !owner.captures.ProjectedCallbackArguments.Contains(parameter.symbol)
                 ? Pack(argument) : argument;
         }
         Value DirectSourceArgument(int id, Node parameter)
         {
-            if (owner.captures.ProjectedCallbackArguments.TryGetValue(parameter.symbol, out var provided))
-                return owner.captures.ProjectedCallbackOptionReads.Contains(id) ? Expression(id) :
-                    CallbackOption(provided.GetValueOrDefault(id), owner.ParameterType(parameter));
+            if (owner.captures.ProjectedCallbackArguments.Contains(parameter.symbol))
+                return id == 0 ? CallbackOption(default, owner.ParameterType(parameter)) : Expression(id);
             if (owner.captures.OmittedParameters.Contains(parameter.symbol) &&
                 MlirCapturePlan.IsMissingOwnedArrayArgument(id, C))
                 return Boolean(false) with { Defined = Boolean(false).Name };

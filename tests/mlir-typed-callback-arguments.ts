@@ -125,3 +125,15 @@ const smallOptions: ArchiveOptions = { include: smallEntry };
 
 console.log(matchSize(2), matchSize(2, {}), withSmallOptions(2), withSmallOptions(5));
 console.log(matchSize(2, { include: largeEntry }), matchSize(5, { include: largeEntry }));
+
+function conditionalSize(size: number, enabled: boolean): boolean {
+    return matchSize(effect(21, size), effect(22, size) < 4 ? { include: smallEntry }
+        : enabled ? { include: largeEntry } : undefined);
+}
+
+let rememberedSize = 1;
+const rememberedOptions: ArchiveOptions = rememberedSize < 4 ? { include: smallEntry } : { include: largeEntry };
+rememberedSize = 5;
+console.log(conditionalSize(2, true), conditionalSize(5, true), conditionalSize(5, false));
+console.log(matchSize(2, rememberedOptions), matchSize(5, rememberedOptions));
+console.log(includeNamedEntry(3, effect(23, 0) > 0 ? { include: namedFilter } : undefined));

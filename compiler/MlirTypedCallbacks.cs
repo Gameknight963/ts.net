@@ -9,17 +9,15 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, Node> TypedCallbackCalls = [];
     internal readonly HashSet<int> DirectCallbackCalls = [];
     internal readonly HashSet<int> StaticCallbacks = [];
-    internal readonly Dictionary<int, Dictionary<int, Node>> ProjectedCallbackArguments = [];
+    internal readonly HashSet<int> ProjectedCallbackArguments = [];
     internal readonly HashSet<int> ProjectedCallbackReads = [];
     internal readonly HashSet<int> ProjectedCallbackBindings = [];
-    internal readonly HashSet<int> ProjectedCallbackOptionReads = [];
-    internal readonly Dictionary<int, (Node Signature, Node Target)> ProjectedCallbackOptionInitializers = [];
+    internal readonly Dictionary<int, (Node Signature, Node Target)> ProjectedCallbackOptionValues = [];
 }
 
 internal sealed partial class MlirPlainClasses
 {
-    internal sealed record CallbackProjection(int Alias, int Read, Dictionary<int, int> Supplied, HashSet<int> OptionReads,
-        Dictionary<int, (int Initializer, bool Static, int Target)> Options);
+    internal sealed record CallbackProjection(int Alias, int Read, Dictionary<int, int> Values, Dictionary<int, bool> Options);
 
     internal sealed record CallbackGroup(int Parameter, int[] Calls, Dictionary<int, MlirLexicalBinding> Bindings,
         Node[] Targets, CallbackProjection Projection = null)
@@ -32,18 +30,16 @@ internal sealed partial class MlirPlainClasses
             {
                 bool direct = Targets.Length == 1;
                 var targets = Targets.ToDictionary(target => target.symbol);
-                captures.ProjectedCallbackArguments.Add(Parameter,
-                    Projection.Supplied.ToDictionary(actual => actual.Key, actual => targets[actual.Value]));
+                captures.ProjectedCallbackArguments.Add(Parameter);
                 SelectOptionBinding(Parameter);
                 SelectOptionBinding(Projection.Alias);
                 captures.ProjectedCallbackReads.Add(Projection.Read);
-                captures.ProjectedCallbackOptionReads.UnionWith(Projection.OptionReads);
-                foreach (var (symbol, option) in Projection.Options)
+                foreach (var (expression, target) in Projection.Values)
+                    captures.ProjectedCallbackOptionValues.Add(expression, (direct ? default : signature, targets.GetValueOrDefault(target)));
+                foreach (var (symbol, isStatic) in Projection.Options)
                 {
-                    captures.ProjectedCallbackOptionInitializers.Add(option.Initializer,
-                        (direct ? default : signature, targets.GetValueOrDefault(option.Target)));
                     SelectOptionBinding(symbol);
-                    if (!option.Static) continue;
+                    if (!isStatic) continue;
                     if (direct) captures.StaticBindings.Add(symbol, "i1");
                     else captures.StaticCallbacks.Add(symbol);
                     captures.Captured.Remove(symbol);
@@ -284,16 +280,13 @@ internal sealed partial class MlirPlainClasses
             }
             if (calls.Count == 0) return null;
 
-            var supplied = new Dictionary<int, int>();
+            var values = new Dictionary<int, int>();
             var arguments = new HashSet<int>();
-            var optionReads = new HashSet<int>();
-            var options = new Dictionary<int, (int Initializer, bool Static, int Target)>();
+            var options = new Dictionary<int, bool>();
             foreach (int actual in actuals)
             {
-                if (MlirCapturePlan.IsMissingOwnedArrayArgument(actual, c)) continue;
+                if (actual == 0) continue;
                 if (incoming[actual] != 1) return null;
-                int expression = actual, symbol = 0;
-                bool isStatic = false;
                 if (N(actual) is { kind: NodeKind.Name } option)
                 {
                     if (declarations[option.symbol].Count() != 1 || captures.StaticBindings.ContainsKey(option.symbol) ||
@@ -302,32 +295,42 @@ internal sealed partial class MlirPlainClasses
                     if (optionBinding.IsParameter || optionBinding.IsVar || optionBinding.Source is not
                         { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0, constant: true } source ||
                         incoming[source.left] != 1) return null;
-                    isStatic = optionBinding.Scope == 0;
+                    bool isStatic = optionBinding.Scope == 0;
                     if (isStatic ? !moduleDeclarations.Contains(declaration) :
                         captures.Captured.Contains(option.symbol) || !captures.BindingPrecedes(declaration, actual, incoming, c))
                         return null;
-                    expression = source.left;
-                    symbol = option.symbol;
-                    optionReads.Add(actual);
+                    if (options.TryAdd(option.symbol, isStatic) && !AddOptionValue(source.left)) return null;
                 }
+                else if (!AddOptionValue(actual)) return null;
+            }
+            return arguments.Count != 0 ? (new(local.symbol, read, values, options), calls.ToArray(), arguments) : null;
+
+            bool AddOptionValue(int expression)
+            {
+                if (incoming[expression] != 1) return false;
                 var literal = N(expression);
+                if (literal is { kind: NodeKind.Conditional, left: not 0, right: not 0, third: not 0, fourth: 0, children: 0 })
+                    return incoming[literal.left] == 1 && AddOptionValue(literal.right) && AddOptionValue(literal.third);
+                if (MlirCapturePlan.IsExplicitUndefined(expression, c))
+                {
+                    values.Add(expression, 0);
+                    return true;
+                }
                 if (literal is not
-                    { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false }) return null;
+                    { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false }) return false;
                 if (literal.children == 0)
                 {
-                    if (symbol != 0) options.TryAdd(symbol, (expression, isStatic, 0));
-                    continue;
+                    values.Add(expression, 0);
+                    return true;
                 }
                 var field = N(literal.children);
                 if (incoming[literal.children] != 1 || field is not { kind: NodeKind.Property, left: not 0, next: 0,
                     right: 0, third: 0, fourth: 0, children: 0, constant: false } ||
-                    field.name != member.name || N(field.left).kind is not (NodeKind.FunctionValue or NodeKind.Name)) return null;
-                int target = N(field.left).symbol;
-                if (symbol == 0) supplied.Add(actual, target);
-                else options.TryAdd(symbol, (expression, isStatic, target));
+                    field.name != member.name || N(field.left).kind is not (NodeKind.FunctionValue or NodeKind.Name)) return false;
+                values.Add(expression, N(field.left).symbol);
                 arguments.Add(field.left);
+                return true;
             }
-            return arguments.Count != 0 ? (new(local.symbol, read, supplied, optionReads, options), calls.ToArray(), arguments) : null;
 
             bool NegatesAlias(Node node) => node.kind == NodeKind.Unary &&
                 is_text(get_token(node.token, c).text, "!", c) &&
