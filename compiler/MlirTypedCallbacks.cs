@@ -32,7 +32,8 @@ internal sealed partial class MlirPlainClasses
         Node[] Targets, CallbackProjection Projection = null, bool ReturnsVoid = false,
         Dictionary<int, Node> NamedArguments = null, Dictionary<int, int> BooleanResults = null,
         Dictionary<int, int> SupplierParameters = null,
-        Dictionary<int, PrimitiveUse> PrimitiveParameters = null)
+        Dictionary<int, PrimitiveUse> PrimitiveParameters = null,
+        Dictionary<int, Node[]> IgnoredParameters = null)
     {
         internal bool PresenceOnly => Projection is { RequiresDelegate: false } && Targets.Length == 1;
 
@@ -78,6 +79,9 @@ internal sealed partial class MlirPlainClasses
                     captures.ComparedCallbackCalls.Add(call);
                     if (local != 0) captures.CallbackBooleanLocals.Add(local);
                 }
+            if (IgnoredParameters != null)
+                foreach (var (symbol, parameters) in IgnoredParameters)
+                    captures.IgnoredCallbackParameters.Add(symbol, parameters);
             foreach (int call in Calls)
             {
                 captures.TypedCallbackCalls.Add(call, signature);
@@ -246,9 +250,11 @@ internal sealed partial class MlirPlainClasses
                 }
                 var bindings = new Dictionary<int, MlirLexicalBinding>();
                 var targets = new Dictionary<int, Node>();
-                var routedTargets = routedScalars is { Count: > 0 } ? new List<(int Argument, Node Target)>() : null;
+                var routedTargets = routedScalars != null && projection is { RequiresDelegate: true }
+                    ? new List<(int Argument, Node Target, Node[] Formals)>() : null;
                 Dictionary<int, Node> namedArguments = null;
                 TypeKind[] signature = null;
+                Node signatureTarget = default;
                 TypeKind resultKind = TypeKind.Void;
                 Dictionary<int, int> supplierParameters = null;
                 Dictionary<int, PrimitiveUse> primitiveParameters = null;
@@ -261,10 +267,19 @@ internal sealed partial class MlirPlainClasses
                 if (calls.Any(call => Nodes(N(call).children).Count() < signature.Length ||
                     Nodes(N(call).children).Any(arg => N(arg).kind == NodeKind.Spread))) continue;
                 if (routedTargets != null && !UnifyPrimitiveParameters()) continue;
-                groups.Add(new(parameter, calls, bindings, targets.Values.ToArray(), projection,
+                var orderedTargets = targets.Values.Prepend(signatureTarget).DistinctBy(target => target.symbol).ToArray();
+                Dictionary<int, Node[]> ignored = null;
+                if (routedTargets != null)
+                {
+                    var longest = Nodes(signatureTarget.children).Select(N).ToArray();
+                    foreach (var (_, target, formals) in routedTargets)
+                        if (formals.Length < longest.Length)
+                            (ignored ??= []).TryAdd(target.symbol, longest[formals.Length..]);
+                }
+                groups.Add(new(parameter, calls, bindings, orderedTargets, projection,
                     resultKind == TypeKind.Void, namedArguments,
                     resultKind is TypeKind.Void or TypeKind.Boolean ? booleanResults : null, supplierParameters,
-                    primitiveParameters));
+                    primitiveParameters, ignored));
 
                 bool IncludeTarget(int argument)
                 {
@@ -312,7 +327,8 @@ internal sealed partial class MlirPlainClasses
                         target.right != 0 || target.third != 0 && !ordinaryPrototype ||
                         target.fourth != 0 || target.internal_continuation ||
                         captures.TypedCallbackTargets.Contains(target.symbol) || captures.TypedClosures.ContainsKey(target.symbol) ||
-                        captures.LoopClosureSnapshots.ContainsKey(target.symbol))
+                        captures.LoopClosureSnapshots.ContainsKey(target.symbol) ||
+                        captures.IgnoredCallbackParameters.ContainsKey(target.symbol))
                         return false;
                     var parameters = Nodes(target.children).Select(N).ToArray();
                     if (parameters.Length > 16 || parameters.Any(p => p.constant || !OrdinaryForwardingParameter(p)))
@@ -356,14 +372,15 @@ internal sealed partial class MlirPlainClasses
                         (supplierParameters ??= []).TryAdd(formal.symbol, actuals[0]);
                     }
                     if (regexResults && (output != TypeKind.Shape || types.Contains(TypeKind.Shape))) return false;
-                    if (signature == null)
+                    if (signature != null && (output != resultKind ||
+                        routedTargets == null && !types.SequenceEqual(signature))) return false;
+                    if (signature == null || types.Length > signature.Length)
                     {
                         signature = types;
+                        signatureTarget = target;
                         resultKind = output;
                     }
-                    else if (output != resultKind || types.Length != signature.Length ||
-                        routedTargets == null && !types.SequenceEqual(signature)) return false;
-                    routedTargets?.Add((argument, target));
+                    routedTargets?.Add((argument, target, parameters));
                     targets.TryAdd(target.symbol, target);
                     return true;
                 }
@@ -372,11 +389,12 @@ internal sealed partial class MlirPlainClasses
                 {
                     var routes = routedTargets.Select(route =>
                         (route.Argument, Owner: get_symbol(route.Target.symbol, c).function,
-                            Formals: Nodes(route.Target.children).Select(N).ToArray())).ToArray();
+                            route.Formals)).ToArray();
                     for (int position = 0; position < signature.Length; position++)
                     {
                         int index = position;
-                        var parameters = routes.Select(route => (route.Argument, route.Owner, Formal: route.Formals[index])).ToArray();
+                        var parameters = routes.Where(route => index < route.Formals.Length)
+                            .Select(route => (route.Argument, route.Owner, Formal: route.Formals[index])).ToArray();
                         int primitiveCount = parameters.Count(route => primitiveParameters?.ContainsKey(route.Formal.symbol) == true);
                         if (primitiveCount == 0)
                         {

@@ -662,6 +662,12 @@ type TokenVisitor = {
     otherName?: (value: string, offset: number) => void;
 };
 
+function tokenOffset(index: number): number {
+    console.log("offset", index);
+    if (index === 2) throw new Error("no offset");
+    return index;
+}
+
 function visitTokens(index: number, visitor: TokenVisitor): void {
     function wrap<T>(callback?: (value: T, offset: number) => void): (value: T, offset: number) => void {
         return callback ? (value: T, offset: number): void => { callback(value, offset); } : (): void => {};
@@ -671,15 +677,15 @@ function visitTokens(index: number, visitor: TokenVisitor): void {
     const otherName = wrap(visitor.otherName);
     const renamed = name;
     const values: string[] = [""];
-    renamed(values[index], 0);
+    renamed(values[index], tokenOffset(index));
     literal(null, 1);
     literal(false, 2);
     literal(7, 3);
     otherName("other", 4);
 }
 
-function visitTokenLists(): void {
-    const named = (value: string, offset: number): void => { console.log(typeof value, value, offset); };
+function visitTokenLists(): number {
+    const named = (value: string): void => { console.log(typeof value, value); };
     const visitor: TokenVisitor = {
         name: named,
         literal: (value: unknown, offset: number): void => {
@@ -692,6 +698,12 @@ function visitTokenLists(): void {
     visitTokens(0, visitor);
     visitTokens(1, visitor);
     visitTokens(0, { name: (value: string, offset: number): void => { console.log(value, offset); } });
+    try {
+        visitTokens(2, visitor);
+    } catch {
+        console.log("offset threw");
+    }
+    return 0;
 }
 
 visitTokenLists();
