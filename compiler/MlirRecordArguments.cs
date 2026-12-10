@@ -1052,14 +1052,16 @@ internal sealed partial class MlirPlainClasses
                     .Select(field => field.Name).ToHashSet();
                 if (recursive)
                 {
-                    // A field can be read only after following a link. Infer its
-                    // storage from the literals before collecting linked reads.
+                    // Infer storage before collecting reads through links.
+                    // Missing fields and maybe-undefined strings share one string slot.
                     foreach (var group in literals.SelectMany(literal => literal.Value).GroupBy(field => field.Name))
                     {
                         if (!stringFields.Contains(group.Key) || InheritedObjectProperty(group.Key, c) ||
                             group.Any(field => field.Storage != missingField &&
                                 field.Storage is not ("!tsnet.string" or "!tsnet.optional_string")) ||
-                            group.Count() == literals.Length && !group.Any(field => field.Storage == missingField))
+                            group.Count() == literals.Length &&
+                                (group.All(field => field.Storage == "!tsnet.string") ||
+                                 group.All(field => field.Storage == "!tsnet.optional_string")))
                             continue;
                         optionalFields.TryAdd(group.Key, new(group.Key, 0, "!tsnet.optional_string"));
                     }

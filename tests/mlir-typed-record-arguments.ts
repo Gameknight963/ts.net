@@ -619,6 +619,25 @@ function observeSavedParent(label: string): void {
 observeSavedParent("root");
 observeSavedParent("");
 
+interface TaggedTreeEntry { label: string; parent?: TaggedTreeEntry; children?: TaggedTreeEntry[] }
+
+function lookupTreeLabel(index: number): string {
+    const labels: string[] = ["computed"];
+    console.log("lookup", index);
+    return labels[index];
+}
+
+function describeTaggedTree(index: number): void {
+    const root: TaggedTreeEntry = { label: "", children: [] };
+    const child: TaggedTreeEntry = { label: lookupTreeLabel(index), parent: root };
+    root.children!.push(child);
+    const first = root.children![0];
+    console.log(root.label ?? "missing root", first.label ?? "missing child", first === child);
+}
+
+describeTaggedTree(0);
+describeTaggedTree(10);
+
 function childCount(node: TreeEntry): number { return node.children!.length; }
 
 function markTreeOperand(label: string, value: number): number {
