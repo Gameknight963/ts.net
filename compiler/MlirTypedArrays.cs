@@ -33,6 +33,7 @@ internal sealed partial class MlirCapturePlan
         {
             var node = get_node(id, c);
             if (StringArrayConstructions.Contains(id) || StringArrayLiterals.Contains(id) ||
+                OwnedArrayAssertions.Contains(id) && StringArrayLiterals.Contains(node.left) ||
                 stringArrayCalls.Contains(id) || ByteRecordKeyCalls.Contains(id) || stringArrayConditionals.Contains(id) ||
                 node.kind == NodeKind.Call && FilledStringMaps.ContainsKey(node.children) ||
                 !requirePresent && StringRowReads.Contains(id) ||
@@ -199,6 +200,17 @@ internal sealed partial class MlirCapturePlan
                 continue;
             }
             var type = get_type(declaration.type, compiler);
+            if (requiredStorage != NumericArrayStorage && type.kind == TypeKind.Array &&
+                initializer is { kind: NodeKind.Assert, constant: true, left: not 0 } &&
+                N(initializer.left) is { kind: NodeKind.Array, children: not 0 } literal &&
+                Incoming()[expression] == 1 && Incoming()[initializer.left] == 1 &&
+                ConstStringElements(literal.children))
+            {
+                StringArrayLiterals.Add(initializer.left);
+                OwnedArrayAssertions.Add(expression);
+                Record(declaration.symbol, StringArrayStorage);
+                continue;
+            }
             TypeKind element = type.kind == TypeKind.Array && type.element != 0
                 ? get_type(type.element, compiler).kind : TypeKind.Any;
             bool numeric = requiredStorage != StringArrayStorage && element == TypeKind.Number;
@@ -356,6 +368,14 @@ internal sealed partial class MlirCapturePlan
 
         bool IsExpressionStatement(int id) =>
             N(Parents.at(id)) is { kind: NodeKind.Expression } statement && statement.left == id;
+
+        bool ConstStringElements(int element)
+        {
+            for (; element != 0; element = N(element).next)
+                if (N(element).kind != NodeKind.String || Incoming()[element] != 1)
+                    return false;
+            return true;
+        }
 
         bool SelectStringArrayValues(IEnumerable<int> roots)
         {

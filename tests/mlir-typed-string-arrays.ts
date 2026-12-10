@@ -242,3 +242,6 @@ sparseSearch[4294967294] = "far";
 console.log(sparseSearch.includes("far", -2), sparseSearch.includes("absent", -2));
 // @ts-expect-error A sparse hole is also undefined.
 console.log(sparseSearch.includes(undefined));
+
+const lineEndings = ["\n", "\r", "\r\n"] as const;
+console.log(lineEndings.includes("\r\n"), lineEndings.includes("\n", 1));

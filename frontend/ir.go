@@ -1003,6 +1003,9 @@ func (b *irBuilder) lower(n *ast.Node) int {
 	case ast.KindAsExpression, ast.KindTypeAssertionExpression, ast.KindSatisfiesExpression:
 		id = b.node(9, n, "as")
 		row = b.nodes[id-1]
+		if ast.IsConstAssertion(n) && n.Expression().Kind == ast.KindArrayLiteralExpression {
+			row.constant = 1
+		}
 		row.left = b.lower(n.Expression())
 	case ast.KindFunctionDeclaration:
 		return b.localFunction(n)
