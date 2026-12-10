@@ -169,3 +169,12 @@ const positive = chooseStep(true), negative = chooseStep(false);
 console.log(positive.read(), negative.read());
 console.log(positive.step(argument("left").length), negative.step(argument("right").length));
 console.log(positive.forceForward(1), negative.forceForward(1), positive.step(1));
+
+function readCursor(start: number): number {
+    let cursor = makeCursor(start), steps: number = 3;
+    const alias = cursor;
+    while (steps-- > 0) cursor.advance();
+    return alias.read();
+}
+
+console.log(readCursor(10));

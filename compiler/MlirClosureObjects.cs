@@ -349,12 +349,12 @@ internal sealed partial class MlirPlainClasses
                 }
                 if (consumer.left != use) return;
                 if (consumer.kind == NodeKind.Expression) continue;
-                if (consumer is { kind: NodeKind.Variable, constant: true } && Declaration(parent))
+                if (consumer.kind == NodeKind.Variable && Declaration(parent))
                 {
                     int symbol = consumer.symbol;
                     var binding = captures.Declarations[parent];
                     bool moduleBinding = module.Contains(parent);
-                    if ((!moduleBinding && (binding.Scope == 0 || captures.Captured.Contains(symbol))) ||
+                    if ((moduleBinding ? !consumer.constant : binding.Scope == 0 || captures.Captured.Contains(symbol)) ||
                         Instances.ContainsKey(symbol) || LocalInstances.ContainsKey(symbol) ||
                         !aliases.TryAdd(symbol, moduleBinding)) return;
                     foreach (int reference in names[symbol]) uses.Enqueue(reference);
