@@ -190,7 +190,8 @@ internal sealed partial class MlirCapturePlan
         var functions = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming,
                 parameter => CanUseOptionalArray(parameter) || CanUseArrayDefault(parameter), CanUseArrayDefault)
             .Concat(ClosedMethodCallSites())
-            .Concat(ClosedConstructorCallSites())
+            .Concat(PlainClasses.ClosedConstructorCallSites(c, parameter => c.ArrayParameterHints.ContainsKey(parameter) ||
+                PlainClasses.ConstructorRecordParameters.Contains(N(parameter).symbol)))
             .Concat(ArrayCallbackSites())
             .ToDictionary(group => group.Function.symbol);
         var calls = functions.Values
@@ -691,16 +692,18 @@ internal sealed partial class MlirCapturePlan
             {
                 var branch = N(parent);
                 if (incoming[child] != 1 || branch.kind == NodeKind.Function) return false;
-                if (branch.kind != NodeKind.If || branch.right != child || !PlainProperty(branch.left)) continue;
-                var test = N(branch.left);
+                if (branch.kind != NodeKind.If || branch.right != child) continue;
+                int testId = PlainProperty(branch.left) ? branch.left : OptionalRecordProjectionField(branch.left);
+                if (testId == 0 || incoming[testId] != 1) continue;
+                var test = N(testId);
                 if (test.name != field.name || incoming[test.left] != 1 ||
                     N(test.left) is not { kind: NodeKind.Name } target || target.symbol != receiver.symbol) continue;
 
-                if (recordFields.TryGetValue(branch.left, out string existing) && existing != storage ||
+                if (recordFields.TryGetValue(testId, out string existing) && existing != storage ||
                     recordFields.TryGetValue(fieldId, out existing) && existing != storage) return false;
-                recordFields.TryAdd(branch.left, storage);
+                recordFields.TryAdd(testId, storage);
                 recordFields.TryAdd(fieldId, storage);
-                recordArrayTests.Add(branch.left);
+                recordArrayTests.Add(testId);
                 return Queue(fieldId, storage);
             }
             return false;
@@ -770,24 +773,6 @@ internal sealed partial class MlirCapturePlan
                 var sites = group.Select(site => site.Call).ToArray();
                 var arguments = sites.Select(call => MlirPlainClasses.CallbackNodes(c, N(call).children).ToArray()).ToArray();
                 yield return new(group.First().Target, sites, arguments);
-            }
-        }
-
-        IEnumerable<MlirPlainClasses.RootCallSites> ClosedConstructorCallSites()
-        {
-            foreach (var group in PlainClasses.Constructions.Where(entry => entry.Value.Body != 0).ToLookup(entry => entry.Value.Body))
-            {
-                var constructor = N(get_symbol(group.Key, c).function);
-                var parameters = MlirPlainClasses.CallbackNodes(c, N(constructor.fourth).next).ToArray();
-                if (!parameters.Any(c.ArrayParameterHints.ContainsKey)) continue;
-                var sites = group.Select(entry => entry.Key).ToArray();
-                var arguments = sites.Select(site =>
-                {
-                    var actuals = MlirPlainClasses.CallbackNodes(c, N(site).children).ToArray();
-                    if (actuals.Length != parameters.Length) Array.Resize(ref actuals, parameters.Length);
-                    return actuals;
-                }).ToArray();
-                yield return new(constructor with { children = N(constructor.fourth).next }, sites, arguments);
             }
         }
 

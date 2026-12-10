@@ -88,3 +88,16 @@ function publishUnderOtherGuard(): number {
 }
 try { console.log(publishUnderOtherGuard()); }
 catch { console.log("missing callback"); }
+
+class Frame {
+    private value: number;
+    constructor(options: { size: number }) {
+        this.value = options.size;
+    }
+    size(): number { return this.value; }
+}
+
+const getterOptions = {
+    get size(): number { console.log("read option"); return 9; },
+};
+console.log(new Frame(getterOptions).size());

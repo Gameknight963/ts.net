@@ -314,11 +314,13 @@ internal sealed partial class MlirPlainClasses
                 .Where(site => Nodes(site.Function.children).Any(id =>
                     bindings.GetValueOrDefault(N(id).symbol)?.HasDefault == true)))
                 .DistinctBy(site => site.Function.symbol);
+        recordCalls = recordCalls.Concat(ClosedConstructorCallSites(c, parameter =>
+            ConstructorRecordParameters.Contains(N(parameter).symbol)));
         foreach (var (function, callIds, sites) in recordCalls)
         {
             int symbol = function.symbol;
             var parameters = Nodes(function.children).Select(N).ToArray();
-            int[] expressions = CouldBeRecord(function) && !captures.RegExpReturns.Contains(symbol) &&
+            int[] expressions = !Constructors.Contains(symbol) && CouldBeRecord(function) && !captures.RegExpReturns.Contains(symbol) &&
                 !captures.OwnedArrayReturns.ContainsKey(symbol) && !RecordResults.ContainsKey(symbol) &&
                 !rowResults.Contains(symbol) ? RecordReturns(function) : [];
             if (expressions.Length != 0)
@@ -468,6 +470,16 @@ internal sealed partial class MlirPlainClasses
             {
                 optional.GuardReferences.Add(reference);
                 optional.PresenceTests.Add(reference, true);
+                return true;
+            }
+
+            if (use is { kind: NodeKind.Binary, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                is_text(get_token(use.token, c).text, "&&", c) &&
+                N(captures.Parents.at(parent)) is { kind: NodeKind.If or NodeKind.Conditional } conjunction && conjunction.left == parent)
+            {
+                optional.GuardReferences.Add(reference);
+                optional.PresenceTests.Add(reference, true);
+                optional.PresenceTests.Add(parent, true);
                 return true;
             }
 

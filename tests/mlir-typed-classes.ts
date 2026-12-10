@@ -249,3 +249,39 @@ function publishSelected(mode: number): number {
 }
 
 console.log(publishSelected(1), publishSelected(2), publishSelected(0), selectionOrder);
+
+interface FrameOptions { size: number; dictionary?: Uint8Array | null; }
+let dictionaryCopies: number = 0;
+class FrameBuffer {
+    private bytes: Uint8Array;
+    constructor(options?: FrameOptions) {
+        this.bytes = new Uint8Array(options ? options.size : 2);
+        if (options && options.dictionary) {
+            dictionaryCopies++;
+            const tail = options.dictionary.subarray(-2);
+            this.bytes.set(tail);
+        }
+    }
+    score(): number { return this.bytes.length + this.bytes[0]; }
+}
+
+const dictionary = new Uint8Array([8, 3, 2]);
+console.log(new FrameBuffer({ size: 4, dictionary }).score(),
+    new FrameBuffer({ size: 2, dictionary: undefined }).score(),
+    new FrameBuffer({ size: 2, dictionary: null }).score(),
+    new FrameBuffer({ size: 2, dictionary: new Uint8Array(0) }).score(),
+    new FrameBuffer({ size: 2 }).score(), new FrameBuffer().score(), dictionaryCopies);
+
+let defaultFrameCalls: number = 0;
+function defaultFrameSize(): number { return ++defaultFrameCalls + 2; }
+
+class DefaultFrame {
+    private value: number;
+    constructor(options: { size: number; prefix: number } = { size: defaultFrameSize(), prefix: 6 }) {
+        this.value = options.size + options.prefix;
+    }
+    score(): number { return this.value; }
+}
+
+console.log(new DefaultFrame().score(), new DefaultFrame({ size: 5, prefix: 2 }).score(),
+    new DefaultFrame(undefined).score(), defaultFrameCalls);

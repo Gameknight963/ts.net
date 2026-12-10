@@ -26,6 +26,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field[]> Receivers = [];
     internal readonly HashSet<int> Methods = [];
     internal readonly HashSet<int> Constructors = [];
+    internal readonly HashSet<int> ConstructorRecordParameters = [];
     internal readonly HashSet<int> FieldGetters = [];
     internal readonly Dictionary<int, Field> Reads = [];
     internal readonly HashSet<int> RecordAssertions = [];
@@ -305,6 +306,7 @@ internal sealed partial class MlirPlainClasses
             var callbackFields = new Dictionary<int, (int Argument, int Store, int Parameter, bool Optional)>();
             var callbackParameters = new Dictionary<int, Node>();
             var missingCallbackValues = new Dictionary<int, Node>();
+            var recordParameters = new HashSet<int>();
             var callbackTargets = new HashSet<int>();
             var voidCallbackTargets = new HashSet<int>();
             var callbackCalls = new Dictionary<int, Node>();
@@ -376,21 +378,24 @@ internal sealed partial class MlirPlainClasses
                     {
                         TypeKind.Number => "!tsnet.number", TypeKind.Boolean => "!tsnet.optional_boolean",
                         TypeKind.String => "!tsnet.optional_string",
-                        TypeKind.Shape or TypeKind.Any => "!tsnet.clr_delegate", _ => null
+                        TypeKind.Shape or TypeKind.Any => RecordParameter(param.symbol)
+                            ? "!tsnet.clr_record" : "!tsnet.clr_delegate",
+                        _ => null
                     };
                     if (param.kind != NodeKind.Variable || param.right != 0 || param.third != 0 || param.fourth != 0 ||
-                        param.constant && storage is not ("!tsnet.number" or "!tsnet.optional_boolean") &&
+                        param.constant && storage is not ("!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.clr_record") &&
                             (storage != "!tsnet.clr_delegate" || param.left != 0) ||
                         !param.constant && param.left != 0 ||
                         storage == null || !parameters.TryAdd(param.symbol, (argumentCount++, storage, param.constant)))
                         return;
+                    if (storage == "!tsnet.clr_record") recordParameters.Add(param.symbol);
                     if (param.constant) hasOptionalParameters = true;
                     else requiredArgumentCount = argumentCount;
                 }
                 var copies = new List<(int Field, int Argument, string Storage, int Store, int Parameter, bool Optional)>();
                 bool onlyCopies = true;
                 foreach (int statement in List(N(constructor.left).children)) onlyCopies &= FindCopy(statement);
-                if (arrayFields.Count == 0 && !hasOptionalParameters && onlyCopies)
+                if (arrayFields.Count == 0 && recordParameters.Count == 0 && !hasOptionalParameters && onlyCopies)
                 {
                     foreach (var (name, argument, parameterStorage, _, _, _) in copies)
                     {
@@ -1016,6 +1021,7 @@ internal sealed partial class MlirPlainClasses
                 ErasedFunctions.Add(N(fn).symbol);
             if (constructorBody != 0) Constructors.Add(constructorBody);
             else if (constructorId != 0) ErasedFunctions.Add(N(constructorId).symbol);
+            ConstructorRecordParameters.UnionWith(recordParameters);
             var initialAssignments = assignments.ToArray();
             foreach (var (construction, classSymbol) in constructionClasses)
                 Constructions.Add(construction, new(classSymbol, layout, initialAssignments, constructorBody));
@@ -1095,6 +1101,12 @@ internal sealed partial class MlirPlainClasses
 
         bool ScalarCallbackKind(Node node) => node.type != 0 &&
             get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String;
+
+        bool RecordParameter(int symbol) => names[symbol].Any(read =>
+        {
+            int parent = Parent(read);
+            return parent != 0 && N(parent).left == read && RecordReadName(N(parent), c) != 0;
+        });
 
         IEnumerable<int> CallbackAlternatives(int expression)
         {

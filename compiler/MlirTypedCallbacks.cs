@@ -101,6 +101,26 @@ internal sealed partial class MlirPlainClasses
 
     internal readonly record struct RootCallSites(Node Function, int[] Calls, int[][] Arguments);
 
+    internal IEnumerable<RootCallSites> ClosedConstructorCallSites(Compiler c, Func<int, bool> includesParameter)
+    {
+        foreach (var group in Constructions.Where(entry => entry.Value.Body != 0).ToLookup(entry => entry.Value.Body))
+        {
+            var constructor = get_node(get_symbol(group.Key, c).function, c);
+            int firstParameter = get_node(constructor.fourth, c).next;
+            var parameters = CallbackNodes(c, firstParameter).ToArray();
+            if (!parameters.Any(includesParameter)) continue;
+            var sites = group.Select(entry => entry.Key).ToArray();
+            var arguments = sites.Select(site =>
+            {
+                var actuals = CallbackNodes(c, get_node(site, c).children).ToArray();
+                // Class selection already rejected excess arguments.
+                if (actuals.Length < parameters.Length) Array.Resize(ref actuals, parameters.Length);
+                return actuals;
+            }).ToArray();
+            yield return new(constructor with { children = firstParameter }, sites, arguments);
+        }
+    }
+
     internal static IEnumerable<RootCallSites> FindRootCallSites(Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, int> functionValues, int[] incoming,
         Func<Node, bool> canOmit = null, Func<Node, bool> supportsDefault = null)

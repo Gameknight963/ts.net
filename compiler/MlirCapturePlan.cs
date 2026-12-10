@@ -296,6 +296,8 @@ internal sealed partial class MlirCapturePlan
             result.PlanTypedPromises(c);
             result.PlanTypedMicrotasks(c);
             result.PlainClasses.SelectRecordArguments(c, result);
+            if (result.PlainClasses.ConstructorRecordParameters.Any(symbol => !result.PlainClasses.LocalInstances.ContainsKey(symbol)))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A constructor argument needs a proven record layout.");
             result.PlanReturnedCallbackWrappers(c);
             result.PlanClosedScalarParameters(c, beforeLocalArrows: true);
             result.FinalizeLocalArrows(c, afterRecordArguments: true);
