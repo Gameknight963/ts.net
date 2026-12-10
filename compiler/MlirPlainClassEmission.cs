@@ -177,12 +177,15 @@ internal sealed partial class MlirFrontend
             for (int argument = node.children; argument != 0; argument = N(argument).next)
             {
                 int position = arguments.Count;
+                if (plan.Body != 0)
+                {
+                    arguments.Add(ConstructorArgument(argument, parameters[position]));
+                    continue;
+                }
                 bool optionalString = N(argument).kind == NodeKind.Undefined &&
-                    (plan.Body == 0 ? plan.Assignments.Any(assignment => assignment.Argument == position &&
-                        plan.Fields.Any(field => field.Name == assignment.Field && field.Storage == "!tsnet.optional_string")) :
-                        owner.StorageType(parameters[position]) == "!tsnet.string");
-                arguments.Add(optionalString ? StringOperand(argument) : plan.Body == 0 ? Expression(argument) :
-                    DirectSourceArgument(argument, parameters[position]));
+                    plan.Assignments.Any(assignment => assignment.Argument == position &&
+                        plan.Fields.Any(field => field.Name == assignment.Field && field.Storage == "!tsnet.optional_string"));
+                arguments.Add(optionalString ? StringOperand(argument) : Expression(argument));
             }
             string type = owner.PlainClassType(plan.Fields);
             var instance = Instruction($"\"tsnet.clr_record_new\"() : () -> {type}", type);
@@ -203,13 +206,26 @@ internal sealed partial class MlirFrontend
                     arguments[assignment.Argument], node);
             if (plan.Body != 0)
             {
-                var inputs = new Value[arguments.Count + 1];
+                var inputs = new Value[parameters.Length + 1];
                 inputs[0] = instance;
-                for (int i = 0; i < arguments.Count; i++)
-                    inputs[i + 1] = DirectArgument(arguments[i], parameters[i], node);
+                for (int i = 0; i < parameters.Length; i++)
+                {
+                    var argument = i < arguments.Count ? arguments[i] : ConstructorArgument(0, parameters[i]);
+                    inputs[i + 1] = DirectArgument(argument, parameters[i], node);
+                }
                 Effect(owner.FunctionName(constructor), inputs);
             }
             return instance;
+        }
+
+        Value ConstructorArgument(int id, Node parameter)
+        {
+            if (id != 0 && N(id).kind != NodeKind.Undefined) return DirectSourceArgument(id, parameter);
+            string storage = owner.StorageType(parameter);
+            if (storage == "!tsnet.string") return StringOperand(id);
+            if (storage != "i1") return DirectSourceArgument(id, parameter);
+            if (id != 0 && N(id).left != 0) Expression(N(id).left);
+            return Boolean(false) with { Defined = Boolean(false).Name };
         }
 
         Value ConstructLiteralRecord(int id, Node node, MlirPlainClasses.Field[] fields)

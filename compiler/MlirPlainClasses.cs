@@ -341,7 +341,7 @@ internal sealed partial class MlirPlainClasses
             }
             if (!initialBrands.SetEquals(brands)) return;
             if (factoryParameters.Keys.Any(symbol => !names[symbol].All(parameterReads.Contains))) return;
-            int constructorId = 0, argumentCount = 0, constructorBody = 0, constructorReceiver = 0;
+            int constructorId = 0, argumentCount = 0, requiredArgumentCount = 0, constructorBody = 0, constructorReceiver = 0;
             var assignments = new List<Assignment>();
             if (klass.right != 0)
             {
@@ -352,6 +352,7 @@ internal sealed partial class MlirPlainClasses
                     N(constructor.fourth).name != 0 || constructor.left == 0 || N(constructor.left).kind != NodeKind.Block) return;
                 int thisSymbol = N(constructor.fourth).symbol;
                 var parameters = new Dictionary<int, (int Position, string Storage)>();
+                bool hasOptionalParameters = false;
                 foreach (int parameter in List(N(constructor.fourth).next))
                 {
                     var param = N(parameter);
@@ -361,12 +362,16 @@ internal sealed partial class MlirPlainClasses
                         TypeKind.String => "!tsnet.optional_string",
                         TypeKind.Shape or TypeKind.Any => "!tsnet.clr_delegate", _ => null
                     };
-                    if (param.kind != NodeKind.Variable || param.constant || param.left != 0 || param.right != 0 ||
-                        param.third != 0 || storage == null || !parameters.TryAdd(param.symbol, (argumentCount++, storage)))
+                    if (param.kind != NodeKind.Variable || param.right != 0 || param.third != 0 || param.fourth != 0 ||
+                        param.constant && storage is not ("!tsnet.number" or "!tsnet.optional_boolean") ||
+                        !param.constant && param.left != 0 ||
+                        storage == null || !parameters.TryAdd(param.symbol, (argumentCount++, storage)))
                         return;
+                    if (param.constant) hasOptionalParameters = true;
+                    else requiredArgumentCount = argumentCount;
                 }
                 var copies = new List<(int Field, int Argument, string Storage)>();
-                if (List(N(constructor.left).children).All(FindCopy))
+                if (!hasOptionalParameters && List(N(constructor.left).children).All(FindCopy))
                 {
                     foreach (var (name, argument, parameterStorage) in copies)
                     {
@@ -496,7 +501,9 @@ internal sealed partial class MlirPlainClasses
                 }
                 int instanceId = Parent(useId);
                 if (use.kind != NodeKind.Construct || use.left != reference ||
-                    use.type != N(klass.fourth).type || List(use.children).Count() != argumentCount ||
+                    use.type != N(klass.fourth).type) return;
+                int suppliedArguments = List(use.children).Count();
+                if (suppliedArguments < requiredArgumentCount || suppliedArguments > argumentCount ||
                     List(use.children).Any(arg => N(arg).kind == NodeKind.Spread)) return;
                 constructions.Add(useId);
                 constructionClasses.Add(useId, N(classSite).symbol);

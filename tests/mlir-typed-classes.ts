@@ -164,3 +164,36 @@ try { console.log(new ConfiguredCounter(counterInput(0)).amount); }
 catch { constructorOrder = constructorOrder * 10 + 4; }
 console.log(constructorOrder, configured.add(1), partial.amount);
 console.log(configured.label, configured.ready, partial.label === undefined, partial.ready === undefined);
+
+let defaultOrder: number = 0;
+function constructorDefault(value: number): number {
+    defaultOrder = defaultOrder * 10 + value;
+    return value;
+}
+
+class DefaultCounter {
+    private readonly base: number = 2;
+    value: number;
+    enabled: boolean;
+
+    constructor(start: number = constructorDefault(this.base),
+                width: number = constructorDefault(start + 1), enabled: boolean = true) {
+        this.value = start * width;
+        this.enabled = enabled;
+    }
+}
+
+const defaultCounter = new DefaultCounter();
+const explicitCounter = new DefaultCounter(undefined, constructorDefault(4), false);
+const zeroCounter = new DefaultCounter(0, 3);
+console.log(defaultOrder, defaultCounter.value, defaultCounter.enabled);
+console.log(explicitCounter.value, explicitCounter.enabled, zeroCounter.value, zeroCounter.enabled);
+
+class DefaultBeforeRequired {
+    result: number;
+    constructor(start: number = 4, multiplier: number) {
+        this.result = start * multiplier;
+    }
+}
+
+console.log(new DefaultBeforeRequired(undefined, 3).result);
