@@ -513,6 +513,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.PlainClasses.Lists.TryGetValue(node.symbol, out fields)) return RecordCollectionType(node.symbol, fields);
         if (captures.ClosedScalarParameters.TryGetValue(node.symbol, out string closedScalar)) return closedScalar;
         if (captures.CallbackBooleanLocals.Contains(node.symbol)) return "i1";
+        if (node.kind == NodeKind.Function && captures.ClosedScalarReturns.TryGetValue(node.symbol, out string closedReturn))
+            return closedReturn;
         return get_type(node.type, compiler).kind switch
         {
             TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => generalStrings ? "!tsnet.value" : "!tsnet.string",

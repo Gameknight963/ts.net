@@ -65,3 +65,24 @@ console.log(isNaN(), isFinite());
 // @ts-expect-error Extra arguments are evaluated and ignored in JavaScript.
 console.log(Number("10", printArgument()));
 console.log(Number(void printArgument()), shadowed());
+
+function chooseBoolean(value: number, label: string = "negative"): any {
+    if (value < 0) {
+        console.log(label);
+        return false;
+    }
+    return true;
+}
+
+function chooseNumber(value: boolean): any {
+    if (value) return 11;
+    return 12;
+}
+
+function chooseString(value: boolean): any {
+    if (value) return "yes";
+    return "no";
+}
+
+console.log(chooseBoolean(-1), chooseBoolean(1), chooseBoolean(-2, "supplied"));
+console.log(chooseNumber(true), chooseNumber(false), chooseString(true), chooseString(false));
