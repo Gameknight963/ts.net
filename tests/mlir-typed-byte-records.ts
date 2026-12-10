@@ -91,3 +91,20 @@ function listFiles(data: Uint8Array): number {
 }
 
 console.log(listFiles(bytes));
+
+function relayFiles(data: Uint8Array, depth: number, empty: boolean): Record<string, Uint8Array> {
+    if (depth > 0) return relayFiles(data, depth - 1, empty);
+    if (empty) return {};
+    return makeFiles("wrapped", data, false);
+}
+
+function wrappedFiles(data: Uint8Array): Record<string, Uint8Array> {
+    const entries = relayFiles(data, 2, false);
+    return entries;
+}
+
+const wrapped = wrappedFiles(bytes);
+const received = wrapped["wrapped.txt"];
+bytes[0] = 73;
+console.log(Object.keys(wrapped).length, received.length, received[0]);
+console.log(Object.keys(relayFiles(bytes, 1, true)).length);

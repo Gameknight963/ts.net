@@ -402,7 +402,7 @@ internal sealed partial class MlirCapturePlan
             OwnedArrayTupleElements.Add(id, tupleViews.Contains(id) ? ViewStorageForArray(values[id]) : values[id]);
         foreach (var record in activeByteRecords)
         {
-            if (record.Function != 0) ByteRecordReturns.Add(record.Function);
+            ByteRecordReturns.UnionWith(record.Functions);
             ByteRecordBindings.UnionWith(record.Bindings);
             ByteRecordCreations.UnionWith(record.Creations);
             ByteRecordReads.UnionWith(record.Reads);

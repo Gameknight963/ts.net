@@ -16,7 +16,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> EnumerableByteRecordCreations = [];
     internal readonly HashSet<int> ByteRecordKeyCalls = [];
 
-    sealed record ByteRecordPlan(int Function, int[] Bindings, int[] Creations, int[] Reads,
+    sealed record ByteRecordPlan(int[] Functions, int[] Bindings, int[] Creations, int[] Reads,
         Dictionary<int, int> Writes, int[] KeyCalls);
 
     Dictionary<int, ByteRecordPlan> FindByteRecords(Compiler c, ILookup<int, int> names, ILookup<int, int> functionValues,
@@ -42,22 +42,30 @@ internal sealed partial class MlirCapturePlan
             var writes = new Dictionary<int, int>();
             var keyCalls = new HashSet<int>();
             var requiredKeyCalls = new HashSet<int>();
-            var seenReturns = new HashSet<int>();
-            int function = 0;
-            if (!AddBinding(id) || writes.Count == 0) continue;
-            if (function != 0)
-            {
-                var site = sites[function];
-                var expressions = MlirPlainClasses.RecordReturnExpressions(site.Function, c, this, returns, incoming);
-                if (site.Calls.Length == 0 || !seenReturns.IsSubsetOf(expressions) ||
-                    expressions.Any(expression => !seenReturns.Contains(expression) && !EmptyObject(expression)) ||
-                    !site.Calls.All(call => Use(call, allowReturn: false))) continue;
-                creations.AddRange(expressions.Where(expression => !seenReturns.Contains(expression)));
-            }
-            if (!requiredKeyCalls.IsSubsetOf(keyCalls) || writes.Keys.Any(plans.ContainsKey)) continue;
-            var plan = new ByteRecordPlan(function == 0 ? 0 : sites[function].Function.symbol,
+            var returned = new Dictionary<int, HashSet<int>>();
+            var pending = new Queue<int>();
+            if (!AddBinding(id) || writes.Count == 0 || !FollowReturns() ||
+                !requiredKeyCalls.IsSubsetOf(keyCalls) || writes.Keys.Any(plans.ContainsKey)) continue;
+            var plan = new ByteRecordPlan(returned.Keys.Select(function => sites[function].Function.symbol).ToArray(),
                 symbols.ToArray(), creations.ToArray(), reads.ToArray(), writes, keyCalls.ToArray());
             foreach (int write in writes.Keys) plans.Add(write, plan);
+
+            bool FollowReturns()
+            {
+                while (pending.TryDequeue(out int function))
+                    if (sites[function].Calls.Length == 0 || !sites[function].Calls.All(Use)) return false;
+
+                // Calls may forward the value to further return sites. Check each complete
+                // return set once all of those uses have been discovered.
+                foreach (var (function, seen) in returned)
+                {
+                    var expressions = MlirPlainClasses.RecordReturnExpressions(sites[function].Function, c, this, returns, incoming);
+                    if (!seen.IsSubsetOf(expressions) ||
+                        expressions.Any(expression => !seen.Contains(expression) && !EmptyObject(expression))) return false;
+                    creations.AddRange(expressions.Where(expression => !seen.Contains(expression)));
+                }
+                return true;
+            }
 
             bool AddBinding(int declaration)
             {
@@ -67,10 +75,10 @@ internal sealed partial class MlirCapturePlan
                     declarations[variable.symbol].Count() != 1 ||
                     (lexical.Scope == 0 ? !module.Contains(declaration) : Captured.Contains(variable.symbol)))
                     return false;
-                return symbols.Add(variable.symbol) && names[variable.symbol].All(use => Use(use, allowReturn: true));
+                return symbols.Add(variable.symbol) && names[variable.symbol].All(Use);
             }
 
-            bool Use(int value, bool allowReturn)
+            bool Use(int value)
             {
                 int parent = Parents.at(value);
                 var use = N(parent);
@@ -78,13 +86,17 @@ internal sealed partial class MlirCapturePlan
                 if (IsObjectKeys(use, value)) return keyCalls.Add(parent);
                 if (use.left != value) return false;
                 if (use.kind == NodeKind.Variable) return AddBinding(parent);
-                if (use.kind == NodeKind.Return && allowReturn)
+                if (use.kind == NodeKind.Return)
                 {
                     int owner = parent;
                     while (owner != 0 && N(owner).kind != NodeKind.Function) owner = Parents.at(owner);
-                    if (!sites.ContainsKey(owner) || function != 0 && function != owner) return false;
-                    function = owner;
-                    return seenReturns.Add(value);
+                    if (!sites.ContainsKey(owner)) return false;
+                    if (!returned.TryGetValue(owner, out var seen))
+                    {
+                        returned.Add(owner, seen = []);
+                        pending.Enqueue(owner);
+                    }
+                    return seen.Add(value);
                 }
                 if (use.third != 0 || use.fourth != 0 || use.children != 0) return false;
                 int key = use.kind switch
