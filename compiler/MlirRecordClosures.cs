@@ -799,8 +799,7 @@ internal sealed partial class MlirCapturePlan
                     names[binding.symbol].All(read => Owner(read) == owner ||
                         conditional.Parameter == binding.symbol && Parents.at(read) == conditional.Condition) &&
                     !group.Targets.Any(target => TypedCallbackTargets.Contains(target.symbol)) &&
-                    !group.Bindings.Keys.Any(symbol => TypedCallbackBindings.ContainsKey(symbol) ||
-                        ProjectedCallbackBindings.Contains(symbol)) &&
+                    !group.Bindings.Keys.Any(BindingAlreadyTyped) &&
                     (group.BooleanResults == null ||
                         !group.BooleanResults.Values.Any(symbol => symbol != 0 && BindingAlreadyTyped(symbol))))
                 {

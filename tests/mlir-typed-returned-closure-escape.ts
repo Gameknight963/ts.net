@@ -297,7 +297,8 @@ function replaceVisitorCallback(): number {
 
 console.log(replaceVisitorCallback());
 
-const mutableVisitor = { name: (value: string): void => { console.log("original", value); } };
+const originalVisitorCallback = (value: string): void => { console.log("original", value); };
+const mutableVisitor = { name: originalVisitorCallback };
 function reportWithMutableVisitor(key: string): number {
     return visitThroughMutableRecord(key, mutableVisitor);
 }

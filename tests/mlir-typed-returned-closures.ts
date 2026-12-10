@@ -573,7 +573,8 @@ console.log(observeMixedVisitorField("second", {
 }, 3));
 
 function observeNamedVisitor(): number {
-    const notices: MixedVisitor = { name: (value: string): void => { console.log(value); } };
+    const logNotice = (value: string): void => { console.log(value); };
+    const notices: MixedVisitor = { name: logNotice };
     return observeMixedVisitorField("named", notices) + observeMixedVisitorField("reused", notices, 5);
 }
 
@@ -593,5 +594,17 @@ try {
 } catch {
     console.log("visitor is not initialized");
 }
-const sharedMixedNotices: MixedVisitor = { name: (value: string): void => { console.log(value); } };
+
+function observeDeclaredHandler(): number {
+    return observeMixedVisitorField(visitorLabel(), { name: logSharedNotice }, visitorDefaultOffset());
+}
+
+try {
+    observeDeclaredHandler();
+} catch {
+    console.log("handler is not initialized");
+}
+const logSharedNotice = (value: string): void => { console.log(value); };
+const sharedMixedNotices: MixedVisitor = { name: logSharedNotice };
 console.log(observeSharedVisitor(), observeSharedVisitor());
+console.log(observeDeclaredHandler());

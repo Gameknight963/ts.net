@@ -50,7 +50,8 @@ internal sealed partial class MlirPlainClasses
                     captures.ProjectedCallbackReads.Add(Projection.Read);
                 }
                 foreach (var (expression, target) in Projection.Values)
-                    captures.ProjectedCallbackOptionValues.Add(expression, (direct ? default : signature, targets.GetValueOrDefault(target)));
+                    if (!Bindings.ContainsKey(target))
+                        captures.ProjectedCallbackOptionValues.Add(expression, (direct ? default : signature, targets.GetValueOrDefault(target)));
                 foreach (var (symbol, isStatic) in Projection.Options)
                 {
                     SelectOptionBinding(symbol);
@@ -177,6 +178,7 @@ internal sealed partial class MlirPlainClasses
         bool ExactCall(int id, int target) => id != 0 && incoming[id] <= 1 && incoming[target] == 1 &&
             N(id) is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } call && call.left == target;
         var declarations = captures.Declarations.ToLookup(p => p.Value.Storage.symbol);
+        var fieldInitializers = callbackFieldActuals?.Values.SelectMany(fields => fields).ToHashSet();
         HashSet<int> valueReturningFunctions = null;
 
         foreach (var (helper, _, sites) in directCalls)
@@ -235,7 +237,8 @@ internal sealed partial class MlirPlainClasses
                             if (projection == null) (namedArguments ??= []).Add(argument, root);
                             return true;
                         }
-                        if (projection != null) return false;
+                        if (projection != null &&
+                            (!projection.RequiresDelegate || fieldInitializers?.Contains(argument) != true)) return false;
                         var definitions = declarations[actual.symbol];
                         if (definitions.Count() != 1) return false;
                         var (id, binding) = definitions.Single();
@@ -243,6 +246,10 @@ internal sealed partial class MlirPlainClasses
                         if (binding.IsVar || binding.IsParameter || source.kind != NodeKind.Variable ||
                             !source.constant || source.left == 0 || source.fourth != 0 ||
                             (binding.Scope == 0 ? !moduleDeclarations.Contains(id) : captures.Captured.Contains(actual.symbol)))
+                            return false;
+                        if (projection != null && (source.right != 0 || source.third != 0 || source.children != 0 ||
+                            binding.Scope != 0 && (CallbackOwner(id, c, captures) != CallbackOwner(argument, c, captures) ||
+                                !captures.BindingPrecedes(id, argument, incoming, c))))
                             return false;
                         bindings.TryAdd(actual.symbol, binding);
                         value = source.left;

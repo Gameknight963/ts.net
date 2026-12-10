@@ -109,7 +109,8 @@ internal sealed partial class MlirPlainClasses
                         return null;
                     bool module = binding.Scope == 0;
                     if (module ? !moduleDeclarations.Contains(declaration) :
-                        captures.Captured.Contains(reference.symbol) || Owner(declaration) != Owner(input) ||
+                        captures.Captured.Contains(reference.symbol) ||
+                        CallbackOwner(declaration, c, captures) != CallbackOwner(input, c, captures) ||
                         !captures.BindingPrecedes(declaration, input, incoming, c))
                         return null;
                     bindings.TryAdd(reference.symbol, module);
@@ -133,12 +134,12 @@ internal sealed partial class MlirPlainClasses
                 literals.Add(actual, initialized.ToArray());
             }
             return new(symbol, reads, literals, bindings);
-
-            int Owner(int id)
-            {
-                while (id != 0 && N(id).kind != NodeKind.Function) id = captures.Parents.at(id);
-                return id;
-            }
         }
+    }
+
+    static int CallbackOwner(int id, Compiler c, MlirCapturePlan captures)
+    {
+        while (id != 0 && get_node(id, c).kind != NodeKind.Function) id = captures.Parents.at(id);
+        return id;
     }
 }
