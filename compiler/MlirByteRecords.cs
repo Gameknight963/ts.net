@@ -32,7 +32,7 @@ internal sealed partial class MlirCapturePlan
             N(call.left) is { kind: NodeKind.ObjectKeysFunction } or { kind: NodeKind.Property, object_keys_proof: true };
         var sites = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming)
             .ToDictionary(site => get_symbol(site.Function.symbol, c).function);
-        ILookup<int, int> callOwners = null;
+        ILookup<int, (int Owner, int Index)> callSites = null;
         var plans = new Dictionary<int, ByteRecordPlan>();
         var plannedCreations = new HashSet<int>();
         var plannedBindings = new HashSet<int>();
@@ -49,8 +49,8 @@ internal sealed partial class MlirCapturePlan
             var visitedUses = new HashSet<int>();
             var requiredValues = new HashSet<int>();
             var returned = new Dictionary<int, HashSet<int>>();
-            var pending = new Queue<int>();
-            if (!AddBinding(id) || !FollowReturns() || writes.Count == 0 ||
+            var pending = new Queue<(int Owner, int Parameter, int Position)>();
+            if (!AddBinding(id) || !FollowCalls() || writes.Count == 0 ||
                 !requiredKeyCalls.IsSubsetOf(keyCalls) || writes.Keys.Any(plans.ContainsKey) ||
                 creations.Overlaps(plannedCreations) || symbols.Overlaps(plannedBindings) ||
                 plannedReturns.Overlaps(returned.Keys)) continue;
@@ -61,10 +61,18 @@ internal sealed partial class MlirCapturePlan
             plannedReturns.UnionWith(returned.Keys);
             foreach (int write in writes.Keys) plans.Add(write, plan);
 
-            bool FollowReturns()
+            bool FollowCalls()
             {
-                while (pending.TryDequeue(out int function))
-                    if (!returned[function].All(Require) || !sites[function].Calls.All(Use)) return false;
+                while (pending.TryDequeue(out var work))
+                {
+                    var site = sites[work.Owner];
+                    if (work.Parameter == 0)
+                    {
+                        if (!returned[work.Owner].All(Require) || !site.Calls.All(Use)) return false;
+                    }
+                    else if (!names[work.Parameter].All(Use) ||
+                        !site.Arguments.All(arguments => Require(arguments[work.Position]))) return false;
+                }
                 return true;
             }
 
@@ -75,8 +83,28 @@ internal sealed partial class MlirCapturePlan
                 var expressions = MlirPlainClasses.RecordReturnExpressions(site.Function, c, this, returns, incoming);
                 if (expressions.Length == 0) return false;
                 returned.Add(owner, expressions.ToHashSet());
-                pending.Enqueue(owner);
+                pending.Enqueue((owner, 0, 0));
                 return true;
+            }
+
+            bool TrackParameter(int declaration, int owner, int position)
+            {
+                if (incoming[declaration] != 1 || !Declarations.TryGetValue(declaration, out var lexical) ||
+                    !lexical.IsParameter || lexical.Scope != owner ||
+                    lexical.Source is not { kind: NodeKind.Variable, constant: false } parameter ||
+                    !OrdinaryForwardingParameter(parameter) || declarations[parameter.symbol].Count() != 1 ||
+                    Captured.Contains(parameter.symbol) || TypedArrayBindings.ContainsKey(parameter.symbol)) return false;
+                if (symbols.Add(parameter.symbol)) pending.Enqueue((owner, parameter.symbol, position));
+                return true;
+            }
+
+            bool RequireParameter(int declaration, int owner)
+            {
+                if (!sites.TryGetValue(owner, out var site)) return false;
+                int position = 0;
+                for (int id = site.Function.children; id != 0; id = N(id).next, position++)
+                    if (id == declaration) return TrackParameter(declaration, owner, position);
+                return false;
             }
 
             // A selected result can come from another allocation. Prove both
@@ -94,16 +122,38 @@ internal sealed partial class MlirCapturePlan
                 else if (source.kind == NodeKind.Name && declarations[source.symbol].Count() == 1)
                 {
                     var (declaration, lexical) = declarations[source.symbol].Single();
-                    if (!AddBinding(declaration) || !Require(lexical.Source.left)) return false;
+                    bool typed = lexical.IsParameter ? RequireParameter(declaration, lexical.Scope) :
+                        AddBinding(declaration) && Require(lexical.Source.left);
+                    if (!typed) return false;
                 }
                 else if (source.kind == NodeKind.Call)
                 {
-                    callOwners ??= sites.SelectMany(pair => pair.Value.Calls.Select(call => (Call: call, Owner: pair.Key)))
-                        .ToLookup(site => site.Call, site => site.Owner);
-                    if (callOwners[value].Count() != 1 || !TrackReturns(callOwners[value].Single())) return false;
+                    if (!DirectCall(value, out int owner, out _) || !TrackReturns(owner)) return false;
                 }
                 else return false;
                 return Use(value);
+            }
+
+            bool DirectCall(int call, out int owner, out int index)
+            {
+                owner = index = 0;
+                callSites ??= sites.SelectMany(pair => pair.Value.Calls.Select((id, index) => (Call: id, Owner: pair.Key, Index: index)))
+                    .ToLookup(site => site.Call, site => (site.Owner, site.Index));
+                var matches = callSites[call];
+                if (matches.Count() != 1) return false;
+                (owner, index) = matches.Single();
+                return true;
+            }
+
+            bool ForwardArgument(int call, int value)
+            {
+                if (!DirectCall(call, out int owner, out int index)) return false;
+                var site = sites[owner];
+                int position = Array.IndexOf(site.Arguments[index], value);
+                if (position < 0) return false;
+                int parameter = site.Function.children;
+                for (int i = 0; i < position; i++) parameter = N(parameter).next;
+                return TrackParameter(parameter, owner, position);
             }
 
             static bool Conditional(Node node) => node is { kind: NodeKind.Conditional, left: not 0,
@@ -128,6 +178,7 @@ internal sealed partial class MlirCapturePlan
                 if (!visitedUses.Add(value)) return true;
                 if (IsObjectKeys(use, value)) return keyCalls.Add(parent);
                 if (Conditional(use) && (use.right == value || use.third == value)) return Require(parent);
+                if (use.kind == NodeKind.Call && use.left != value) return ForwardArgument(parent, value);
                 if (use.left != value) return false;
                 if (use.kind == NodeKind.Variable) return AddBinding(parent);
                 if (use.kind == NodeKind.Return)

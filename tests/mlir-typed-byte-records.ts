@@ -132,3 +132,25 @@ chosenAlias["added.bin"] = bytes;
 bytes[1] = 89;
 console.log(Object.keys(chosen).length, chosenWindow[0], chosen["added.bin"][1]);
 console.log(chooseFiles(bytes, 1)["wrapped.txt"][0], Object.keys(chooseFiles(bytes, 0)).length);
+
+function addFile(entries: Record<string, Uint8Array>, data: Uint8Array, depth: number): number {
+    if (depth > 0) return addFile(entries, data, depth - 1);
+    entries["forwarded.bin"] = data;
+    return entries["forwarded.bin"].length;
+}
+
+function countBytes(entries: Record<string, Uint8Array>): number {
+    let length = 0;
+    for (const name of Object.keys(entries)) length += entries[name].length;
+    return length;
+}
+
+function reuseFiles(entries: Record<string, Uint8Array>): Record<string, Uint8Array> {
+    return entries;
+}
+
+const forwarded: Record<string, Uint8Array> = {};
+console.log(addFile(forwarded, bytes, 2));
+const reused = reuseFiles(forwarded);
+reused["also.bin"] = bytes.subarray(1);
+console.log(countBytes(forwarded), countBytes(chosen), forwarded["forwarded.bin"][1]);
