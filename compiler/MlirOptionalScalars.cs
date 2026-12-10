@@ -29,12 +29,18 @@ internal sealed partial class MlirFrontend
                 ? BinaryValues(comparison, missing, operand) : BinaryValues(comparison, operand, missing);
         }
 
-        Value OptionalNumberOperand(int id, Node source)
+        Value OptionalNumberOperand(int id, Node source, bool exact = false)
         {
             if (id != 0)
             {
                 var node = N(id);
-                if (node.kind != NodeKind.Undefined) return Convert(Expression(id), "f64", source);
+                if (node.kind != NodeKind.Undefined)
+                {
+                    var value = Expression(id);
+                    if (exact && (value.Type != "f64" || value.Addition != null))
+                        throw RejectTyped(source, "This operation requires a typed numeric argument");
+                    return Convert(value, "f64", source);
+                }
                 if (node.left != 0) Expression(node.left);
             }
             return Constant(0) with { Defined = Boolean(false).Name };

@@ -85,15 +85,15 @@ internal sealed partial class MlirFrontend
             return Text("") with { Defined = Boolean(false).Name };
         }
 
-        (Value First, Value Second) BoundedArguments(int first, Node call, bool firstIsSeparator = false)
+        (Value First, Value Second) BoundedArguments(int first, Node call, bool firstIsSeparator = false, bool exactNumbers = false)
         {
             int second = first == 0 ? 0 : N(first).next;
             for (int id = first; id != 0; id = N(id).next)
                 if (N(id).kind == NodeKind.Spread)
                     throw RejectTyped(N(id), "Spread arguments require the compatibility path");
-            var firstValue = firstIsSeparator ? StringOperand(first, allowRegExp: true) : OptionalNumberOperand(first, call);
+            var firstValue = firstIsSeparator ? StringOperand(first, allowRegExp: true) : OptionalNumberOperand(first, call, exactNumbers);
             if (Paired(firstValue.Type)) firstValue = Pack(firstValue);
-            var secondValue = Pack(OptionalNumberOperand(second, call));
+            var secondValue = Pack(OptionalNumberOperand(second, call, exactNumbers));
             EvaluateIgnoredArguments(second == 0 ? 0 : N(second).next);
             return (firstValue, secondValue);
         }

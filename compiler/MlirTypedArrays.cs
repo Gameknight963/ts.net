@@ -691,16 +691,9 @@ internal sealed partial class MlirFrontend
             var array = CheckStringRow(Expression(target.left), target.left, method);
             if (method == "indexOf")
             {
-                int search = call.children;
-                int start = search == 0 ? 0 : N(search).next;
-                if (!NumericOperand(search) || !NumericOperand(start))
-                    throw RejectTyped(call, "Array indexOf requires numeric arguments");
-                var (needle, fromIndex) = BoundedArguments(search, call);
+                var (needle, fromIndex) = BoundedArguments(call.children, call, exactNumbers: true);
                 result = Call("__tsnet_index_of_numeric_array", "f64", array, needle, fromIndex);
                 return true;
-
-                bool NumericOperand(int id) => id == 0 || N(id) is { kind: NodeKind.Undefined } ||
-                    N(id) is { type: not 0 } operand && get_type(operand.type, C).kind == TypeKind.Number;
             }
             if (method == "includes")
             {

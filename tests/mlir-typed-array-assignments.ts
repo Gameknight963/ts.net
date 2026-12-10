@@ -167,6 +167,14 @@ console.log(searchValues.indexOf(5, -Infinity), searchValues.indexOf(5, Infinity
 console.log(searchValues.indexOf(NaN), searchValues.indexOf(0), searchValues.indexOf(9));
 console.log(searchValues.indexOf(42, (searchValues.push(42), 0)));
 
+function searchWithNumericLocals(offset: number): number {
+    const values: number[] = [0, 5, 8, 5];
+    const inferredSearchValue: any = values[offset];
+    const inferredSearchStart: any = values[0];
+    return values.indexOf(inferredSearchValue, inferredSearchStart);
+}
+console.log(searchWithNumericLocals(1));
+
 const sparseSearch: number[] = new Array<number>(70_000);
 const missingSearchValue: number = sparseSearch[1]!;
 sparseSearch[69_999] = missingSearchValue;
