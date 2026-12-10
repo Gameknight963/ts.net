@@ -182,6 +182,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_index_of_numeric_array({NumericArrayStorage}, !tsnet.number, !tsnet.number) -> f64");
         module.AppendLine($"  func.func private @__tsnet_copy_within_numeric_array({NumericArrayStorage}, !tsnet.number, !tsnet.number, !tsnet.number) -> {NumericArrayStorage}");
         DeclareStringArrays();
+        DeclareNumberStringArrays();
         module.AppendLine("  func.func private @__tsnet_check_numeric_array_length(f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_debugger()");
         module.AppendLine("  func.func private @__tsnet_box_number(%value: f64) -> !tsnet.value");
@@ -879,6 +880,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         };
         BindNumericCollections(bindings);
         BindStringArrays(bindings);
+        BindNumberStringArrays(bindings);
         BindTypedStringMethods(bindings);
         BindTypedRegExp(bindings);
         BindOwnedArrayHelpers(bindings);
@@ -2815,6 +2817,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value ExpressionCore(int id, bool discardResult = false)
         {
+            if (TryNumberStringArrayOperation(id, N(id), discardResult, out var numberStringArray)) return numberStringArray;
             if (owner.captures.PlainClasses.TupleMapCreations.TryGetValue(id, out var tupleMapFields))
                 return CreateTupleMap(tupleMapFields);
             if (owner.captures.PlainClasses.TupleMapReads.Contains(id)) return ReadTupleMap(N(id));

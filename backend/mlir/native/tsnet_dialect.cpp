@@ -40,7 +40,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
         ClrDelegateType, ClrNumberDelegateType, ClrNumberDelegateListType>();
     addTypes<ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType, ClrNumberExecutorType>();
     addTypes<ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrNumberArrayDelegateType, ClrStringArrayListType>();
-    addTypes<Uint8ArrayType, Uint32ArrayType, NumericArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringOrRegExpType, StringArrayType>();
+    addTypes<Uint8ArrayType, Uint32ArrayType, NumericArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringOrRegExpType, StringArrayType>();
     addTypes<Uint16ArrayType, Int32ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType>();
     addOperations<StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
     addOperations<TryCatchOp, LeaveProtectedOp>();
@@ -284,6 +284,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     if (tag == "uint16_array") return Uint16ArrayType::get(getContext());
     if (tag == "int32_array") return Int32ArrayType::get(getContext());
     if (tag == "numeric_array") return NumericArrayType::get(getContext());
+    if (tag == "number_string_array") return NumberStringArrayType::get(getContext());
     if (tag == "string_array") return StringArrayType::get(getContext());
     if (tag == "numeric_map") return NumericMapType::get(getContext());
     if (tag == "numeric_set") return NumericSetType::get(getContext());
@@ -369,6 +370,7 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
     if (mlir::isa<Uint16ArrayType>(type)) { printer << "uint16_array"; return; }
     if (mlir::isa<Int32ArrayType>(type)) { printer << "int32_array"; return; }
     if (mlir::isa<NumericArrayType>(type)) { printer << "numeric_array"; return; }
+    if (mlir::isa<NumberStringArrayType>(type)) { printer << "number_string_array"; return; }
     if (mlir::isa<StringArrayType>(type)) { printer << "string_array"; return; }
     if (mlir::isa<NumericMapType>(type)) { printer << "numeric_map"; return; }
     if (mlir::isa<NumericSetType>(type)) { printer << "numeric_set"; return; }
@@ -826,7 +828,7 @@ mlir::LogicalResult LocalOp::verify() {
          !mlir::isa<Uint8ArrayType, Uint16ArrayType, Int32ArrayType>(element)))
         return emitOpError("requires the default memory space or a typed array byref slot");
     if (!element.isF64() && !element.isSignlessInteger(1) &&
-        !mlir::isa<StringType, ValueType, Uint8ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrRecordType, ClrRecordListType, ClrRecordMapType, ClrOrderedRecordMapType,
+        !mlir::isa<StringType, ValueType, Uint8ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrRecordType, ClrRecordListType, ClrRecordMapType, ClrOrderedRecordMapType,
             ClrListType, ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
             ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrStringArrayListType>(element))
         return emitOpError("requires a supported local element type");

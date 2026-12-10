@@ -972,7 +972,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		}
 		id = b.node(kind, n, op)
 		row = b.nodes[id-1]
-		row.left = b.lower(expr.Left)
+		left := expr.Left
+		if kind == 10 {
+			left = ast.SkipOuterExpressions(left, ast.OEKParentheses|ast.OEKAssertions)
+		}
+		row.left = b.lower(left)
 		row.right = b.lower(expr.Right)
 	case ast.KindPrefixUnaryExpression:
 		expr := n.AsPrefixUnaryExpression()
@@ -986,7 +990,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			}
 			id = b.node(11, n, op)
 			row = b.nodes[id-1]
-			row.left = b.lower(expr.Operand)
+			row.left = b.lower(ast.SkipOuterExpressions(expr.Operand, ast.OEKParentheses|ast.OEKAssertions))
 			row.constant = 1
 			break
 		}
@@ -1000,7 +1004,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		}
 		id = b.node(11, n, operators[expr.Operator])
 		row = b.nodes[id-1]
-		row.left = b.lower(expr.Operand)
+		row.left = b.lower(ast.SkipOuterExpressions(expr.Operand, ast.OEKParentheses|ast.OEKAssertions))
 	case ast.KindNonNullExpression:
 		id = b.node(9, n, "non-null assertion")
 		row = b.nodes[id-1]
@@ -1072,6 +1076,10 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row.left = b.lower(n.Initializer())
 		checkedType := b.c.GetTypeAtLocation(n.Name())
 		row.typ = b.typ(checkedType)
+		if n.Kind == ast.KindVariableDeclaration && !pattern && ast.GetCombinedNodeFlags(n)&ast.NodeFlagsConst != 0 &&
+			n.Initializer() != nil && n.Initializer().Kind == ast.KindArrayLiteralExpression && b.isNumberStringArray(checkedType) {
+			row.arrayParameterHint = 6 // (number | string)[] literal
+		}
 		if n.Kind == ast.KindParameter && n.AsParameterDeclaration().QuestionToken != nil && !pattern && !rest {
 			row.arrayParameterHint = ownedArrayParameterHint(checkedType)
 		}
@@ -1625,4 +1633,26 @@ func exportIR(s *session) (result []byte, err error) {
 		put(binding)
 	}
 	return data.Bytes(), nil
+}
+
+func (b *irBuilder) isNumberStringArray(t *checker.Type) bool {
+	if !b.c.IsArrayType(t) {
+		return false
+	}
+	element := b.c.GetElementTypeOfArrayType(t)
+	if element == nil || element.Flags()&checker.TypeFlagsUnion == 0 {
+		return false
+	}
+	number, text := false, false
+	for _, part := range element.Types() {
+		switch {
+		case part.Flags()&checker.TypeFlagsNumberLike != 0:
+			number = true
+		case part.Flags()&checker.TypeFlagsStringLike != 0:
+			text = true
+		default:
+			return false
+		}
+	}
+	return number && text
 }

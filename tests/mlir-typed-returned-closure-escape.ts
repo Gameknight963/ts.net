@@ -237,3 +237,11 @@ function escapeCapturedArrayReader(value: number): () => number {
 }
 const escapedArrayReader = escapeCapturedArrayReader(13);
 console.log(escapedArrayReader());
+
+function observeMixedArrayPop(): number {
+    const path: (string | number)[] = [1, "end"];
+    const removed: string | number | undefined = path.pop();
+    console.log(removed);
+    return path.length;
+}
+console.log(observeMixedArrayPop());

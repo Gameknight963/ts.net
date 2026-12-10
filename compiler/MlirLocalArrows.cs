@@ -7,9 +7,10 @@ internal sealed partial class MlirCapturePlan
 {
     internal sealed record LocalArrow(MlirPlainClasses.RootCallSites Sites, Node[] Captures);
     sealed record LocalFunctionCandidate(int Declaration, int Owner, int Body, MlirPlainClasses.RootCallSites Sites);
-    readonly record struct ScalarArrayCapture(int Literal, TypeKind Element)
+    readonly record struct ScalarArrayCapture(int Literal, TypeKind Element, bool Mixed = false)
     {
-        internal string Storage => Element == TypeKind.Number ? NumericArrayStorage : StringArrayStorage;
+        internal string Storage => Mixed ? NumberStringArrayStorage :
+            Element == TypeKind.Number ? NumericArrayStorage : StringArrayStorage;
     }
     internal readonly Dictionary<int, LocalArrow> LocalArrowCalls = [];
     internal readonly Dictionary<int, LocalArrow> LocalArrowFunctions = [];
@@ -200,10 +201,13 @@ internal sealed partial class MlirCapturePlan
                 arrow.Captures.Any(capture => capture.symbol == outer.symbol))) continue;
             localArrowReaders.Add(outer.symbol, readers.Select(reader => N(reader).symbol).ToHashSet());
 
+            if (binding.Scope == 0 || binding.IsParameter || binding.IsVar ||
+                binding.Source is not { kind: NodeKind.Variable, constant: true, left: not 0 } source ||
+                incoming[id] != 1 || incoming[source.left] != 1) continue;
             var element = ScalarArrayElement(outer, c);
-            if (element is TypeKind.Number or TypeKind.String && binding.Scope != 0 && !binding.IsParameter &&
-                !binding.IsVar && binding.Source is { kind: NodeKind.Variable, constant: true, left: not 0 } source &&
-                incoming[id] == 1 && incoming[source.left] == 1 && ScalarArrayLiteral(source.left, element, c))
+            if (c.NumberStringArrayLiteralHints.Contains(id) && IsNumberStringArrayLiteral(source.left, c))
+                localArrowScalarArrayCandidates.Add(outer.symbol, new(source.left, element, Mixed: true));
+            else if (element is TypeKind.Number or TypeKind.String && ScalarArrayLiteral(source.left, element, c))
                 localArrowScalarArrayCandidates.Add(outer.symbol, new(source.left, element));
         }
 
@@ -293,7 +297,9 @@ internal sealed partial class MlirCapturePlan
             !PlainClasses.ListLiterals.ContainsKey(candidate.Literal) &&
             !PlainClasses.TupleLiterals.ContainsKey(candidate.Literal) &&
             !PlainClasses.RecordLiterals.ContainsKey(candidate.Literal) &&
-            !(candidate.Element == TypeKind.Number ? StringArrayLiterals : NumericArrayLiterals).Contains(candidate.Literal);
+            (candidate.Storage == NumericArrayStorage || !NumericArrayLiterals.Contains(candidate.Literal)) &&
+            (candidate.Storage == StringArrayStorage || !StringArrayLiterals.Contains(candidate.Literal)) &&
+            (candidate.Mixed || !NumberStringArrayLiterals.Contains(candidate.Literal));
         bool HasRecord(Node node) => LocalRecordCaptures.Contains(node.symbol) &&
             !TypedArrayBindings.ContainsKey(node.symbol) &&
             (!PlainClasses.NullableRecordBindings.Contains(node.symbol) ||
@@ -348,7 +354,8 @@ internal sealed partial class MlirCapturePlan
             if (HasScalarArray(symbol))
             {
                 var array = localArrowScalarArrayCandidates[symbol];
-                SelectScalarArrayLiteral(array.Literal, array.Element, c);
+                if (array.Mixed) NumberStringArrayLiterals.Add(array.Literal);
+                else SelectScalarArrayLiteral(array.Literal, array.Element, c);
                 TypedArrayBindings.TryAdd(symbol, array.Storage);
             }
             Captured.Remove(symbol);

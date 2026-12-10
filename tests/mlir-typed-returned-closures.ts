@@ -481,3 +481,33 @@ function updateCapturedStrings(text: string): number {
     return values[0]!.length;
 }
 console.log(updateCapturedStrings("prefix"));
+
+function updateMixedPath(key: string): number {
+    const path: (string | number)[] = [];
+    function enter(): number {
+        path.push(key);
+        path.push(0);
+        return step();
+    }
+    function step(): number {
+        return (path[path.length - 1] as number)++;
+    }
+    const first: number = enter();
+    const second: number = step();
+    console.log(typeof path[0], typeof path[1], path.length);
+    path.pop();
+    return 10 * first + second + path.length;
+}
+console.log(updateMixedPath("items"));
+
+function updateMixedArrayProperties(): number {
+    const path: (string | number)[] = ["item", "007"];
+    path[3] = 42;
+    path[-1] = "5";
+    const previous: number = (path[1] as number)++;
+    const missing: number = (path[2] as number)--;
+    const named: number = ++(path[-1] as number);
+    console.log(previous, missing !== missing, named, typeof path[2], path.length);
+    return (path[1] as number)++;
+}
+console.log(updateMixedArrayProperties());

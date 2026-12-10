@@ -98,7 +98,7 @@ internal static partial class MlirAssemblyEmitter
         if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "byte_record" or "byte_view" or "uint16_view" or "text_decoder" or "uint16_array" or "int32_array" or "uint32_array" or "numeric_array" or
             "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" or
             "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or "clr_string_array_list" or
-            "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "regexp" or "regexp_array" or "regexp_match" or "string_or_regexp" or "string_array" or "optional_string" ||
+            "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "regexp" or "regexp_array" or "regexp_match" or "string_or_regexp" or "string_array" or "number_string_array" or "optional_string" ||
             type.Kind == "opaque" && Text(type.NamespaceHex) == "poc" && Text(type.DataHex) == "string")
             return;
         throw Disabled(function, source, $"storage type '{type.Kind}'");
@@ -224,6 +224,20 @@ internal static partial class MlirAssemblyEmitter
                 "IndexOf" => Signature(Kind.Double, Kind.NumericArray, Kind.Number, Kind.Number),
                 "CopyWithin" => Signature(Kind.NumericArray, Kind.NumericArray, Kind.Number, Kind.Number, Kind.Number),
                 "CheckPushLength" => Signature(Kind.Double, Kind.Double),
+                _ => false
+            };
+        if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedNumberStringArray" })
+            return binding.Method switch
+            {
+                "Create" => Signature(Kind.NumberStringArray, Kind.Double),
+                "Length" => Signature(Kind.Double, Kind.NumberStringArray),
+                "WriteNumber" => Signature(Kind.Void, Kind.NumberStringArray, Kind.Number, Kind.Number),
+                "WriteString" => Signature(Kind.Void, Kind.NumberStringArray, Kind.Number, Kind.OptionalString),
+                "PushNumber" => Signature(Kind.Double, Kind.NumberStringArray, Kind.Number),
+                "PushString" => Signature(Kind.Double, Kind.NumberStringArray, Kind.OptionalString),
+                "DiscardPop" => Signature(Kind.Void, Kind.NumberStringArray),
+                "Update" => Signature(Kind.Double, Kind.NumberStringArray, Kind.Number, Kind.Boolean, Kind.Boolean),
+                "TypeOf" => Signature(Kind.String, Kind.NumberStringArray, Kind.Number),
                 _ => false
             };
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedStringArray" })

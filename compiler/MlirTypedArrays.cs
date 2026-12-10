@@ -186,6 +186,13 @@ internal sealed partial class MlirCapturePlan
 
             int expression = declaration.left;
             var initializer = get_node(expression, compiler);
+            if (binding.Scope != 0 && compiler.NumberStringArrayLiteralHints.Contains(declarationId) &&
+                Incoming()[expression] == 1 && IsNumberStringArrayLiteral(expression, compiler))
+            {
+                NumberStringArrayLiterals.Add(expression);
+                Record(declaration.symbol, NumberStringArrayStorage);
+                continue;
+            }
             string requiredStorage = null;
             for (int receiver = NumericArrayMutationReceiver(initializer, compiler); receiver != 0;
                 receiver = NumericArrayMutationReceiver(initializer, compiler))

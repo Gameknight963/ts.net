@@ -66,6 +66,7 @@ Object type(mlir::Type t) {
     if (mlir::isa<tsnet::Uint16ArrayType>(t)) return Object{{"kind", "uint16_array"}};
     if (mlir::isa<tsnet::Int32ArrayType>(t)) return Object{{"kind", "int32_array"}};
     if (mlir::isa<tsnet::NumericArrayType>(t)) return Object{{"kind", "numeric_array"}};
+    if (mlir::isa<tsnet::NumberStringArrayType>(t)) return Object{{"kind", "number_string_array"}};
     if (mlir::isa<tsnet::StringArrayType>(t)) return Object{{"kind", "string_array"}};
     if (mlir::isa<tsnet::NumericMapType>(t)) return Object{{"kind", "numeric_map"}};
     if (mlir::isa<tsnet::NumericSetType>(t)) return Object{{"kind", "numeric_set"}};

@@ -30,7 +30,7 @@ public sealed class MlirSession : IDisposable
     public MlirSession()
     {
         try {
-            if (Native.AbiVersion() != 31)
+            if (Native.AbiVersion() != 32)
                 throw new NotSupportedException("The MLIR bridge has an incompatible ABI. Rebuild the bridge and compiler together.");
         }
         catch (DllNotFoundException error) {

@@ -211,6 +211,13 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(NumericArrayType)
     static constexpr llvm::StringLiteral name = "tsnet.numeric_array";
 };
+class NumberStringArrayType : public mlir::Type::TypeBase<NumberStringArrayType, mlir::Type,
+    mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(NumberStringArrayType)
+    static constexpr llvm::StringLiteral name = "tsnet.number_string_array";
+};
 class NumericMapType : public mlir::Type::TypeBase<NumericMapType, mlir::Type,
     mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
 public:
