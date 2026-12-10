@@ -294,6 +294,10 @@ internal sealed partial class MlirPlainClasses
             var payloadUses = new Queue<(int Syntax, Field[] Layout)>();
             var deferredPayloadUses = new List<(int Syntax, Field[] Layout)>();
             var initialBrands = new HashSet<int>();
+            var uninitializedFields = new HashSet<int>();
+            var callbackFields = new Dictionary<int, int>();
+            var callbackTargets = new HashSet<int>();
+            var callbackCalls = new Dictionary<int, Node>();
             foreach (int fieldId in List(fieldBody.children))
             {
                 var field = N(fieldId);
@@ -306,6 +310,12 @@ internal sealed partial class MlirPlainClasses
                 }
                 if (field.third != 0 || field.name == 0) return;
                 var initializer = N(field.right);
+                if (!hasEval && initializer.kind == NodeKind.Undefined && Marker(field.right, "undefined"))
+                {
+                    if (!IsFieldName(field.name) || !fields.TryAdd(field.name, new(field.name, field.right, null))) return;
+                    uninitializedFields.Add(field.name);
+                    continue;
+                }
                 if (initializer.kind == NodeKind.Name && factoryParameters.TryGetValue(initializer.symbol, out string capturedStorage))
                 {
                     if (!IsFieldName(field.name) || incoming[field.right] != 1 || !parameterReads.Add(field.right) ||
@@ -342,7 +352,8 @@ internal sealed partial class MlirPlainClasses
                     string storage = get_type(param.type, c).kind switch
                     {
                         TypeKind.Number => "!tsnet.number", TypeKind.Boolean => "!tsnet.optional_boolean",
-                        TypeKind.String => "!tsnet.optional_string", _ => null
+                        TypeKind.String => "!tsnet.optional_string",
+                        TypeKind.Shape or TypeKind.Any => "!tsnet.clr_delegate", _ => null
                     };
                     if (param.kind != NodeKind.Variable || param.constant || param.left != 0 || param.right != 0 ||
                         param.third != 0 || storage == null || !parameters.TryAdd(param.symbol, (argumentCount++, storage)))
@@ -363,6 +374,14 @@ internal sealed partial class MlirPlainClasses
                     var resolve = N(left.left);
                     if (resolve.kind != NodeKind.ResolveThis || resolve.constant || !IsName(resolve.left, thisSymbol))
                         return;
+                    if (parameter.Storage == "!tsnet.clr_delegate")
+                    {
+                        if (!uninitializedFields.Remove(field.Name) ||
+                            !callbackFields.TryAdd(field.Name, parameter.Position)) return;
+                        fields[field.Name] = field with { Storage = parameter.Storage };
+                        assignments.Add(new(field.Name, parameter.Position));
+                        continue;
+                    }
                     string storage = field.Storage switch
                     {
                         "f64" => "!tsnet.number", "i1" => "!tsnet.optional_boolean",
@@ -372,7 +391,10 @@ internal sealed partial class MlirPlainClasses
                     fields[left.name] = field with { Storage = storage };
                     assignments.Add(new(left.name, parameter.Position));
                 }
+                if (parameters.Values.Any(parameter => parameter.Storage == "!tsnet.clr_delegate" &&
+                    !callbackFields.ContainsValue(parameter.Position))) return;
             }
+            if (uninitializedFields.Count != 0) return;
             var publicMethods = new Dictionary<int, int>();
             var privateMethods = new Dictionary<int, int>();
             var staticGetters = new Dictionary<int, int>();
@@ -458,6 +480,34 @@ internal sealed partial class MlirPlainClasses
             if (constructions.Count != 0)
             {
                 var arguments = constructions.Select(site => List(N(site).children).ToArray()).ToArray();
+                foreach (var (field, ordinal) in callbackFields)
+                {
+                    Node signature = default;
+                    TypeKind[] parameterKinds = null;
+                    foreach (var actuals in arguments)
+                    {
+                        var target = InlineCallback(actuals[ordinal], c, names, functionValues, incoming);
+                        if (target is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0,
+                            internal_continuation: false } || !ScalarCallbackKind(target) ||
+                            captures.TypedCallbackTargets.Contains(target.symbol) ||
+                            captures.TypedClosures.ContainsKey(target.symbol) ||
+                            captures.LoopClosureSnapshots.ContainsKey(target.symbol)) return;
+                        var parameters = List(target.children).Select(N).ToArray();
+                        if (parameters.Length > 16 ||
+                            parameters.Any(parameter => parameter.constant || !OrdinaryForwardingParameter(parameter) ||
+                                !ScalarCallbackKind(parameter))) return;
+                        var kinds = parameters.Select(parameter => get_type(parameter.type, c).kind).ToArray();
+                        if (signature.symbol == 0)
+                        {
+                            signature = target;
+                            parameterKinds = kinds;
+                        }
+                        else if (get_type(target.type, c).kind != get_type(signature.type, c).kind ||
+                            !kinds.SequenceEqual(parameterKinds)) return;
+                        callbackTargets.Add(target.symbol);
+                    }
+                    fields[field] = fields[field] with { CallbackSignature = signature };
+                }
                 foreach (var group in assignments.GroupBy(assignment => assignment.Field))
                 {
                     var field = fields[group.Key];
@@ -466,6 +516,7 @@ internal sealed partial class MlirPlainClasses
                         fields[group.Key] = field with { Storage = "f64" };
                 }
             }
+            else if (callbackFields.Count != 0) return;
             var reads = new Dictionary<int, Field>();
             var assertions = new HashSet<int>();
             var writes = new Dictionary<int, Field>();
@@ -518,6 +569,17 @@ internal sealed partial class MlirPlainClasses
                 int writeId = Parent(propertyId);
                 var property = N(propertyId);
                 var write = writeId != 0 ? N(writeId) : default;
+                if (field.CallbackSignature.symbol != 0)
+                {
+                    var signature = field.CallbackSignature;
+                    return property is { third: 0, children: 0 } &&
+                        write is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } &&
+                        write.left == propertyId && incoming[writeId] <= 1 &&
+                        List(write.children).Count() == List(signature.children).Count() &&
+                        List(write.children).All(arg => N(arg).kind != NodeKind.Spread) &&
+                        !captures.TypedCallbackCalls.ContainsKey(writeId) &&
+                        callbackCalls.TryAdd(writeId, signature) && reads.TryAdd(propertyId, field);
+                }
                 if (write.kind == NodeKind.Assign && write.left == propertyId)
                 {
                     if (incoming[writeId] > 1 || property.third != 0 || property.children != 0 ||
@@ -853,9 +915,14 @@ internal sealed partial class MlirPlainClasses
                 else LocalInstances.Add(symbol, entry.Layout);
             }
             foreach (var (methodCall, method) in calls) Calls.Add(methodCall, method);
+            captures.TypedCallbackTargets.UnionWith(callbackTargets);
+            foreach (var (callbackCall, signature) in callbackCalls) captures.TypedCallbackCalls.Add(callbackCall, signature);
             captures.Captured.ExceptWith(instanceSymbols);
             captures.Captured.ExceptWith(brands);
         }
         foreach (int candidate in candidates) SelectClass(candidate);
+
+        bool ScalarCallbackKind(Node node) => node.type != 0 &&
+            get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String;
     }
 }

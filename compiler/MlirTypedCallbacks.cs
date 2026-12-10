@@ -164,6 +164,18 @@ internal sealed partial class MlirPlainClasses
         for (int id = first; id != 0; id = get_node(id, c).next) yield return id;
     }
 
+    static Node InlineCallback(int value, Compiler c, ILookup<int, int> names,
+        ILookup<int, int> functionValues, int[] incoming)
+    {
+        var expression = get_node(value, c);
+        if (incoming[value] != 1 || expression is not { kind: NodeKind.FunctionValue, symbol: not 0, left: not 0,
+            constant: false, right: 0, third: 0, fourth: 0, children: 0 } ||
+            functionValues[expression.symbol].Count() != 1 || names.Contains(expression.symbol) ||
+            expression.left != get_symbol(expression.symbol, c).function) return default;
+        var target = get_node(expression.left, c);
+        return target.symbol == expression.symbol ? target : default;
+    }
+
     internal static List<CallbackGroup> FindCallbacks(Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, int> functionValues, int[] incoming,
         HashSet<int> moduleDeclarations, IEnumerable<RootCallSites> directCalls, bool regexResults = false,
@@ -255,14 +267,8 @@ internal sealed partial class MlirPlainClasses
                         value = source.left;
                     }
                     else if (actual.kind != NodeKind.FunctionValue) return false;
-                    var functionValue = N(value);
-                    if (incoming[value] != 1 || functionValue.kind != NodeKind.FunctionValue ||
-                        functionValue.symbol == 0 || functionValue.left == 0 || functionValue.constant ||
-                        functionValue.right != 0 || functionValue.third != 0 || functionValue.fourth != 0 || functionValue.children != 0 ||
-                        functionValues[functionValue.symbol].Count() != 1 || names.Contains(functionValue.symbol) ||
-                        functionValue.left != get_symbol(functionValue.symbol, c).function) return false;
-                    var target = N(functionValue.left);
-                    return target.symbol == functionValue.symbol && IncludeFunction(target);
+                    var target = InlineCallback(value, c, names, functionValues, incoming);
+                    return target.symbol != 0 && IncludeFunction(target);
                 }
 
                 bool IncludeFunction(Node target)

@@ -72,3 +72,21 @@ class Ticket {
 console.log(readTicket());
 Ticket.number;
 console.log(Ticket.number, Ticket.label, Ticket.ready, new Ticket().number());
+
+class CallbackCounter {
+    private readonly callback: (value: number) => number;
+
+    constructor(callback: (value: number) => number) {
+        this.callback = callback;
+    }
+
+    add(value: number): number { return this.callback(value); }
+}
+
+let callbackTotal: number = 0;
+const accumulated = new CallbackCounter((value: number): number => callbackTotal += value);
+const discounted = new CallbackCounter((value: number): number => callbackTotal -= value * 2);
+console.log(accumulated.add(7), discounted.add(2), accumulated.add(5), callbackTotal);
+const passThrough = new CallbackCounter((value: number): number => value);
+const callbackInputs: number[] = [1];
+console.log(passThrough.add(callbackInputs[4]) === undefined);
