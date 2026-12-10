@@ -135,6 +135,14 @@ internal sealed partial class MlirCapturePlan
         var pendingInitializers = new List<(int Symbol, int Expression)>();
         var uninitializedLocals = new List<(int Symbol, int Declaration)>();
         var typed = new Queue<int>();
+        Node N(int id) => get_node(id, compiler);
+        var ids = Enumerable.Range(1, compiler.node_store.count());
+        ILookup<int, int> indexedNames = null;
+        ILookup<int, int> Names() => indexedNames ??= ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        int[] indexedIncoming = null;
+        int[] Incoming() => indexedIncoming ??= MlirPlainClasses.RecordIncomingEdges(compiler);
+        bool? eval = null;
+        bool HasEval() => eval ??= Names().SelectMany(group => group).Any(id => is_text(N(id).name, "eval", compiler));
         void Record(int symbol, string storage)
         {
             if (TypedArrayBindings.TryAdd(symbol, storage)) typed.Enqueue(symbol);
@@ -153,8 +161,16 @@ internal sealed partial class MlirCapturePlan
                 if (binding.Scope > 0 && declaration is { right: 0, third: 0, children: 0 } &&
                     get_node(declaration.left, compiler) is { kind: NodeKind.Undefined, constant: true } &&
                     IsExplicitUndefined(declaration.left, compiler))
+                {
                     uninitializedLocals.Add((declaration.symbol, declarationId));
-                continue;
+                    continue;
+                }
+                // Mutating an element keeps the same array layout. Rebinding
+                // the variable could bring in an array with different storage.
+                if (binding.Scope == 0 || get_type(declaration.type, compiler).kind != TypeKind.Array ||
+                    HasEval() || !Names()[declaration.symbol].All(read =>
+                        Incoming()[read] == 1 && MlirPlainClasses.ReadOnlyUse(read, compiler, Parents, stopAtOuterProperty: true)))
+                    continue;
             }
 
             int expression = declaration.left;
@@ -254,11 +270,9 @@ internal sealed partial class MlirCapturePlan
             ImmediateArrows.Values.Any(arrow => HasStringArrayElements(arrow.Function, compiler));
         if (!canReturnStrings && pendingInitializers.Count == 0 && uninitializedLocals.Count == 0) return;
 
-        Node N(int id) => get_node(id, compiler);
-        var ids = Enumerable.Range(1, compiler.node_store.count());
-        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
-        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", compiler))) return;
-        var incoming = MlirPlainClasses.RecordIncomingEdges(compiler);
+        var names = Names();
+        if (HasEval()) return;
+        var incoming = Incoming();
         var optionalLocals = new List<(int Symbol, int[] Writes)>();
         foreach (var (symbol, declaration) in uninitializedLocals)
             if (OptionalLocalWrites(symbol, declaration) is { Length: > 0 } writes)

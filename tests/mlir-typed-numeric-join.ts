@@ -58,3 +58,12 @@ try {
 } catch {
     console.log("invalid length");
 }
+
+function joinPieces(): string {
+    let pieces: string[] = [], index: number = 0;
+    const alias = pieces;
+    pieces.push("a", "b");
+    alias[index++] = "A";
+    return pieces.join("-") + index;
+}
+console.log(joinPieces());
