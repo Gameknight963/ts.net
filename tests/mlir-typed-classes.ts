@@ -90,3 +90,19 @@ console.log(accumulated.add(7), discounted.add(2), accumulated.add(5), callbackT
 const passThrough = new CallbackCounter((value: number): number => value);
 const callbackInputs: number[] = [1];
 console.log(passThrough.add(callbackInputs[4]) === undefined);
+
+class Listener {
+    private readonly callback: (value: number) => void;
+
+    constructor(callback: (value: number) => void) {
+        this.callback = callback;
+    }
+
+    accept(value: number): number {
+        this.callback(value);
+        return value;
+    }
+}
+
+const listener = new Listener((value: number): void => { callbackTotal += value; });
+console.log(listener.accept(4), callbackTotal);
