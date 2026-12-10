@@ -30,3 +30,22 @@ function wrapEscaped(action: (value: number) => void): (value: number) => void {
 const notices = [escapedNotice];
 wrapEscaped(escapedNotice)(3);
 notices[0](4);
+
+function chooseResult(callback?: () => void): () => void {
+    return callback ? (): void => { callback(); } : (): number => 42;
+}
+console.log(chooseResult()());
+
+function chooseIdentity(callback?: () => void): () => void {
+    return callback ? (): void => { callback(); } : (): void => {};
+}
+const same = chooseIdentity();
+console.log(same === chooseIdentity());
+
+function chooseCounter(base: number, callback?: (value: number) => number): (value: number) => number {
+    return callback
+        ? (value: number): number => callback(value + base)
+        : (value: number): number => { base += value; return base; };
+}
+const counter = chooseCounter(1);
+console.log(counter(2), counter(3), chooseCounter(1, (value: number): number => value * 10)(2));

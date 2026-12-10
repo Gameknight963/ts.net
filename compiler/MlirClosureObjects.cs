@@ -4,7 +4,8 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
-    internal sealed record ClosureObject(int? Self, Dictionary<int, Field> State, Field[] Layout, Field[] Selectors = null);
+    internal sealed record ClosureObject(int? Self, Dictionary<int, Field> State, Field[] Layout,
+        Field[] Selectors = null, int DelegateTarget = 0);
     internal sealed record ClosureMethodChoice(Field Selector, Node WhenTrue, Node WhenFalse);
     internal readonly Dictionary<int, ClosureObject> ClosureObjects = [];
     internal readonly Dictionary<int, ClosureObject> ClosureMethods = [];

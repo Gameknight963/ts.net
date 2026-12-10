@@ -85,3 +85,28 @@ silentNotice(1);
 activeNotice(1);
 otherNotice(1);
 guardedNotice(40, undefined)(2);
+
+function chooseNotice(offset: number, callback?: Notice): Notice {
+    return callback
+        ? (value: number): void => { callback(value + offset); }
+        : (value: number): boolean => { console.log("disabled", value); return true; };
+}
+
+function firstChoice(value: number): void { console.log("first choice", value); }
+function secondChoice(value: number): void { console.log("second choice", value); }
+const disabled = chooseNotice(99);
+const choiceOne = chooseNotice(10, firstChoice);
+const choiceTwo = chooseNotice(20, secondChoice);
+disabled(1);
+choiceOne(1);
+choiceTwo(1);
+choiceOne(2);
+chooseNotice(50, undefined)(3);
+
+function chooseNumber(offset: number, fallback: number, callback?: (value: number) => number): (value: number) => number {
+    return callback
+        ? (value: number): number => callback(value + offset)
+        : (value: number): number => value + offset + fallback;
+}
+function adjust(value: number): number { return value * 2; }
+console.log(chooseNumber(4, 200)(5), chooseNumber(4, 200, adjust)(5));

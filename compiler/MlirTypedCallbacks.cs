@@ -147,7 +147,8 @@ internal sealed partial class MlirPlainClasses
     internal static List<CallbackGroup> FindCallbacks(Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, int> functionValues, int[] incoming,
         HashSet<int> moduleDeclarations, IEnumerable<RootCallSites> directCalls, bool regexResults = false,
-        IReadOnlySet<int> closureCaptures = null)
+        IReadOnlySet<int> closureCaptures = null,
+        IReadOnlyDictionary<int, (int Condition, int Arm)> guardedCreations = null)
     {
         var groups = new List<CallbackGroup>();
         Node N(int id) => get_node(id, c);
@@ -281,6 +282,7 @@ internal sealed partial class MlirPlainClasses
             Node parameter, int[] reads, HashSet<int> actuals)
         {
             if (!OptionalRecordCandidate(parameter, c)) return null;
+            var creation = guardedCreations?.GetValueOrDefault(parameter.symbol) ?? default;
             var calls = new List<int>();
             foreach (int read in reads)
             {
@@ -288,6 +290,7 @@ internal sealed partial class MlirPlainClasses
                 int parent = captures.Parents.at(read);
                 if (N(parent) is { kind: NodeKind.If } test && test.left == read &&
                     incoming[parent] == 1) continue;
+                if (parent != 0 && parent == creation.Condition && N(parent).left == read) continue;
                 if (!ExactCall(parent, read) || !Guarded(parent)) return null;
                 calls.Add(parent);
             }
@@ -315,8 +318,9 @@ internal sealed partial class MlirPlainClasses
                 for (int child = call, parent = captures.Parents.at(child); parent != 0;
                      child = parent, parent = captures.Parents.at(child))
                 {
-                    if (incoming[parent] != 1 || N(parent).kind == NodeKind.Function) return false;
+                    if (incoming[parent] != 1) return false;
                     var test = N(parent);
+                    if (test.kind == NodeKind.Function) return parent == creation.Arm;
                     if (test.kind == NodeKind.If && test.right == child &&
                         N(test.left) is { kind: NodeKind.Name } condition && condition.symbol == parameter.symbol)
                         return true;

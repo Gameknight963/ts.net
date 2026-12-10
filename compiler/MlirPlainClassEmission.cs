@@ -42,7 +42,8 @@ internal sealed partial class MlirFrontend
                 WriteClrField(instance, selector, Condition(selector.Initializer), node);
             foreach (var (symbol, field) in closure.State)
                 WriteClrField(instance, field, Read(Binding(symbol)), node);
-            return instance;
+            return closure.DelegateTarget == 0
+                ? instance : CreateTypedCallback(owner.functions[closure.DelegateTarget], instance);
         }
 
         Value CallConditionalClosure(Node call, MlirPlainClasses.ClosureMethodChoice choice)
