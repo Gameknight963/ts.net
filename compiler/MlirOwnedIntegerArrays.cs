@@ -25,6 +25,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> OwnedArrayFallbacks = [];
     internal readonly Dictionary<int, string> OwnedArrayRecordFields = [];
     internal readonly Dictionary<int, string> ClassArrayFieldStorage = [];
+    internal readonly Dictionary<int, string> PayloadArrayViewStorage = [];
     internal readonly HashSet<int> OwnedArrayAssertions = [];
     internal readonly HashSet<int> ByteJoinReceivers = [];
     internal readonly Dictionary<int, (int Operand, bool PresentOnTrue)> OwnedArrayPresenceComparisons = [];
@@ -68,7 +69,7 @@ internal sealed partial class MlirCapturePlan
         {
             var node = get_node(site, c);
             var fields = node.kind == NodeKind.Assign ? PlainClasses.Writes : PlainClasses.Reads;
-            if (fields.TryGetValue(site, out var field) && field.Storage == storage) continue;
+            if (fields.TryGetValue(site, out var field) && PayloadFieldStorage(field) == storage) continue;
             var token = get_token(node.token, c);
             throw new MlirTypedRejectionException($"Dynamic code is disabled. The array property at {token.line}:{token.column} needs a proven record layout.");
         }
@@ -77,7 +78,8 @@ internal sealed partial class MlirCapturePlan
         foreach (var (site, field) in PlainClasses.PayloadArrayAccesses)
         {
             if (!(GuardedRecordArrayTests.Contains(site) && mutablePayloadArrays.Contains(field.Name)) &&
-                (PlainClasses.RecordArrayTruthReads.Contains(site) || OwnedArrayRecordFields.GetValueOrDefault(site) == field.Storage))
+                (PlainClasses.RecordArrayTruthReads.Contains(site) ||
+                    OwnedArrayRecordFields.GetValueOrDefault(site) == PayloadFieldStorage(field)))
                 continue;
             var token = get_token(get_node(site, c).token, c);
             throw new MlirTypedRejectionException($"Dynamic code is disabled. The array field at {token.line}:{token.column} needs a proven access.");
@@ -90,6 +92,9 @@ internal sealed partial class MlirCapturePlan
             throw new MlirTypedRejectionException($"Dynamic code is disabled. The array binding at {token.line}:{token.column} needs a proven record layout.");
         }
     }
+
+    internal string PayloadFieldStorage(MlirPlainClasses.Field field) =>
+        PayloadArrayViewStorage.GetValueOrDefault(field.PayloadSlot, field.Storage);
 
     internal string OwnedArrayValueStorage(int id, Compiler c)
     {
@@ -248,18 +253,31 @@ internal sealed partial class MlirCapturePlan
         var activeByteRecords = new HashSet<ByteRecordPlan>();
         var byteRecordReads = new HashSet<int>();
         var pending = new Queue<int>();
+        var viewSuccessors = new Dictionary<int, List<int>>();
+        foreach (var (left, right) in PlainClasses.EquivalentPayloadArraySlots)
+        {
+            string storage = PlainClasses.PayloadArraySlots[left];
+            LinkArrayValue(storage, left, right);
+            LinkArrayValue(storage, right, left);
+        }
         foreach (var (id, storage) in constructors) Queue(id, storage);
         foreach (int id in byteLiterals.Keys) Queue(id, Uint8ArrayStorage);
-        foreach (var (initializer, storage) in PlainClasses.PayloadArrayInitializers)
-            if (!Require(initializer, storage)) return;
+        foreach (var (initializer, field) in PlainClasses.PayloadArrayInitializers)
+        {
+            if (!Require(initializer, field.Storage)) return;
+            if (field.PayloadSlot != 0) LinkArrayValue(field.Storage, initializer, field.PayloadSlot);
+        }
         // Only seed aliases that the nullable-local proof can audit for presence.
         foreach (var (site, field) in PlainClasses.PayloadArrayAccesses)
-            if (N(site).kind == NodeKind.Property && N(Parents.at(site)) is { kind: NodeKind.Variable } local &&
-                local.left == site && !Queue(site, field.Storage)) return;
+            if (N(site).kind == NodeKind.Property)
+            {
+                if (field.PayloadSlot != 0) LinkArrayValue(field.Storage, field.PayloadSlot, site);
+                if (N(Parents.at(site)) is { kind: NodeKind.Variable } local &&
+                    local.left == site && !Queue(site, field.Storage)) return;
+            }
         var copySources = new HashSet<int>();
         var byteSets = new Dictionary<int, ByteSet>();
         var arrayViews = new Dictionary<int, ArrayView>();
-        var viewSuccessors = new Dictionary<int, List<int>>();
         var byteConversions = new Dictionary<int, ByteArrayConversion>();
         var classArrayWrites = new Dictionary<int, string>();
         foreach (var (slot, field) in PlainClasses.ArrayFields)
@@ -477,10 +495,13 @@ internal sealed partial class MlirCapturePlan
         var tupleViews = tupleElements.Where(viewValues.Contains).Select(id => tupleColumns[id])
             .Where(column => column.AllowsViews).Distinct().SelectMany(column => column.Producers).ToHashSet();
         if (viewValues.Count != 0 &&
-            (PlainClasses.PayloadArrayInitializers.Keys.Any(viewValues.Contains) ||
+            (PlainClasses.RawPayloadArraySlots.Overlaps(viewValues) ||
+             PlainClasses.PayloadArrayAccesses.Any(access => PlainClasses.Writes.ContainsKey(access.Key) &&
+                viewValues.Contains(access.Value.PayloadSlot)) ||
              bindings.Keys.Any(symbol => viewValues.Contains(declarations[symbol].Single().Key) &&
                 (optional.ContainsKey(symbol) || nullableLocals.Contains(symbol) || uninitialized.Contains(symbol) || CanBorrowCapturedArray(symbol))) ||
-             recordFields.Keys.Any(id => viewValues.Contains(id) && !viewRecordFields.Contains(id)) ||
+             recordFields.Keys.Any(id => viewValues.Contains(id) && !viewRecordFields.Contains(id) &&
+                 !(PlainClasses.PayloadArrayAccesses.TryGetValue(id, out var field) && viewValues.Contains(field.PayloadSlot))) ||
              tupleElements.Any(id => viewValues.Contains(id) && !tupleViews.Contains(id)) ||
              patternBindings.Values.Any(binding => binding.Producers.Any(id =>
                  viewValues.Contains(id) && !tupleViews.Contains(id))))) return;
@@ -488,6 +509,8 @@ internal sealed partial class MlirCapturePlan
         foreach (var (id, view) in arrayViews) OwnedArrayViews.Add(id, view);
         foreach (var (slot, field) in PlainClasses.ArrayFields)
             ClassArrayFieldStorage.Add(slot, viewValues.Contains(slot) ? ViewStorageForArray(field.Storage) : field.Storage);
+        foreach (var (slot, storage) in PlainClasses.PayloadArraySlots)
+            if (viewValues.Contains(slot)) PayloadArrayViewStorage.Add(slot, ViewStorageForArray(storage));
         foreach (int id in viewValues)
             if (values.TryGetValue(id, out string storage)) viewValueStorage.Add(id, ViewStorageForArray(storage));
         typedDecodeInputs.UnionWith(decodeInputs);
@@ -604,7 +627,8 @@ internal sealed partial class MlirCapturePlan
         {
             if (ViewStorageForArray(storage) == null ||
                 windowCalls.Count == 0 && byteRecordReads.Count == 0 &&
-                PlainClasses.TupleMapCandidates.Count == 0 && PlainClasses.ArrayFields.Count == 0) return;
+                PlainClasses.TupleMapCandidates.Count == 0 && PlainClasses.ArrayFields.Count == 0 &&
+                PlainClasses.PayloadArraySlots.Count == 0) return;
             if (!viewSuccessors.TryGetValue(source, out var links)) viewSuccessors.Add(source, links = []);
             links.Add(destination);
         }

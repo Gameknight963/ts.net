@@ -89,14 +89,16 @@ internal sealed partial class MlirFrontend
     void DeclareByteViewHelpers()
     {
         var storages = captures.OwnedArrayViews.Values.Select(view => view.Storage)
-            .Concat(captures.OwnedArrayRecordFields.Values.Where(MlirCapturePlan.ArrayViewStorage));
+            .Concat(captures.OwnedArrayRecordFields.Values.Where(MlirCapturePlan.ArrayViewStorage))
+            .Concat(captures.PayloadArrayViewStorage.Values);
         if (captures.ByteRecordCreations.Count != 0) storages = storages.Append(ByteViewStorage);
         foreach (string storage in storages.Distinct())
         {
             string family = ViewFamily(storage);
             string raw = storage == ByteViewStorage ? RawByteArray : RawUint16Array;
             module.AppendLine($"  func.func private @__tsnet_whole_{family}_view({raw}) -> {storage}");
-            if (captures.OwnedArrayRecordFields.ContainsValue(storage) || captures.OptionalOwnedArrayWindows.ContainsValue(storage))
+            if (captures.OwnedArrayRecordFields.ContainsValue(storage) || captures.OptionalOwnedArrayWindows.ContainsValue(storage) ||
+                captures.PayloadArrayViewStorage.ContainsValue(storage))
             {
                 module.AppendLine($"  func.func private @__tsnet_optional_{family}_view({raw}) -> {storage}");
                 module.AppendLine($"  func.func private @__tsnet_{family}_view_present({storage}) -> i1");

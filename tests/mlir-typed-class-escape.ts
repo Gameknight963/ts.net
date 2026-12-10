@@ -358,3 +358,22 @@ class SuppliedBuffer {
 
 const suppliedWords = new Uint16Array([700]);
 console.log(new SuppliedBuffer({ values: suppliedWords as unknown as Uint8Array }).first());
+
+class ReplacedBuffer {
+    private options: { values?: Uint8Array };
+    constructor(options?: { values?: Uint8Array }) { this.options = options || {}; }
+    replace(values: Uint8Array): void { this.options.values = values; }
+    first(): number {
+        if (this.options.values) {
+            const values = this.options.values.subarray(0);
+            return values[0];
+        }
+        return 0;
+    }
+}
+
+const initialBacking = new Uint8Array([1, 2, 3]);
+const replacedBuffer = new ReplacedBuffer({ values: initialBacking.subarray(1) });
+console.log(replacedBuffer.first());
+replacedBuffer.replace(initialBacking);
+console.log(replacedBuffer.first());

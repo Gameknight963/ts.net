@@ -22,7 +22,7 @@ internal sealed partial class MlirFrontend
         field.CallbackSignature.symbol != 0 ? CallbackType(field.CallbackSignature) :
         field.RowLayout != null ? (field.Storage == "!tsnet.clr_record_list"
             ? PlainClassType(field.RowLayout, list: true) : NestedRowType(field.RowLayout)) :
-        field.Nested == null ? field.Storage : PlainClassType(field.Nested);
+        field.Nested == null ? captures.PayloadFieldStorage(field) : PlainClassType(field.Nested);
 
     sealed partial class Body
     {

@@ -608,3 +608,27 @@ sharedWindowSource[1] = 13;
 console.log(aliasedWindow.copyTail(), aliasedWindow.first());
 const literalWindow = new BufferedWindow({ source: new Uint8Array([5, 9]) });
 console.log(literalWindow.copyTail(), literalWindow.first());
+
+class RetainedWindow {
+    private options: { source?: Uint8Array };
+    private buffer: Uint8Array;
+    constructor(options?: { source?: Uint8Array }) {
+        this.options = options || {};
+        this.buffer = new Uint8Array(4);
+    }
+    first(): number {
+        if (this.options.source) {
+            const slice = this.options.source.subarray(0);
+            this.buffer.set(slice);
+            return this.buffer[0];
+        }
+        return -1;
+    }
+}
+
+const windowBacking = new Uint8Array([2, 6, 10]);
+const windowView = windowBacking.subarray(1, 2);
+const retainedView = new RetainedWindow({ source: windowView });
+windowBacking[1] = 13;
+console.log(retainedView.first(), new RetainedWindow({ source: windowBacking }).first(),
+    new RetainedWindow({ source: windowBacking.subarray(1, 1) }).first(), new RetainedWindow().first());
