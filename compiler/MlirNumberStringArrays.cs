@@ -7,6 +7,8 @@ internal sealed partial class MlirCapturePlan
 {
     internal const string NumberStringArrayStorage = "!tsnet.number_string_array";
     internal readonly HashSet<int> NumberStringArrayLiterals = [];
+    internal readonly HashSet<int> NumberStringIterations = [];
+    internal readonly HashSet<int> NumberStringIterationBindings = [];
     readonly HashSet<int> numberStringArrayCalls = [];
 
     static bool IsNumberStringArrayLiteral(int id, Compiler c) =>
@@ -92,6 +94,75 @@ internal sealed partial class MlirCapturePlan
             return id;
         }
     }
+
+    void PlanNumberStringArrayIterations(Compiler c)
+    {
+        Node N(int id) => get_node(id, c);
+        var ids = Enumerable.Range(1, c.node_store.count());
+        var loops = ids.Where(id => N(id) is
+            { kind: NodeKind.ForOf, constant: true, left: not 0, right: not 0, third: 0 }).ToArray();
+        if (loops.Length == 0) return;
+        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
+        var candidates = new Dictionary<int, (int Symbol, MlirPlainClasses.PrimitiveUse Uses)>();
+        foreach (int id in loops)
+        {
+            var loop = N(id);
+            if (incoming[loop.right] != 1 || incoming[loop.left] != 1) continue;
+            int declaration = N(loop.left).kind == NodeKind.Block ? N(loop.left).children : loop.left;
+            if (incoming[declaration] != 1 ||
+                N(declaration) is not { kind: NodeKind.Variable, symbol: not 0, right: 0, third: 0,
+                    fourth: 0, children: 0, next: 0 } target ||
+                Captured.Contains(target.symbol) || BindingAlreadyTyped(target.symbol) ||
+                declarations[target.symbol].Count() != 1 ||
+                !Declarations.TryGetValue(declaration, out var binding) || binding.Scope != id || binding.IsVar ||
+                !names[target.symbol].All(read => MlirPlainClasses.ReadOnlyUse(read, c, Parents)) ||
+                MlirPlainClasses.PrimitiveCallbackReads(target.symbol, names[target.symbol], c, this, incoming,
+                    numberOrString: true) is not {} uses) continue;
+            candidates.Add(id, (target.symbol, uses));
+        }
+        if (candidates.Count == 0) return;
+
+        var values = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
+        foreach (var sites in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming))
+        {
+            int position = 0;
+            foreach (int id in MlirPlainClasses.CallbackNodes(c, sites.Function.children))
+            {
+                var parameter = N(id);
+                int symbol = parameter.symbol;
+                int slot = position++;
+                if (parameter.constant || parameter.type == 0 ||
+                    get_type(parameter.type, c).kind != TypeKind.Array || Captured.Contains(symbol) ||
+                    BindingAlreadyTyped(symbol) || !names[symbol].Any() || !names[symbol].All(read =>
+                        candidates.ContainsKey(Parents.at(read)) && N(Parents.at(read)).right == read))
+                    continue;
+                int[] arguments = sites.Arguments.Select(actuals => actuals[slot]).ToArray();
+                if (!arguments.All(CompatibleArgument)) continue;
+                TypedArrayBindings.Add(symbol, NumberStringArrayStorage);
+                foreach (int argument in arguments)
+                    if (N(argument).kind == NodeKind.Array) NumberStringArrayLiterals.Add(argument);
+            }
+        }
+
+        foreach (var (id, (symbol, uses)) in candidates)
+        {
+            if (!IsNumberStringArrayExpression(N(id).right, c)) continue;
+            NumberStringIterations.Add(id);
+            NumberStringIterationBindings.Add(symbol);
+            foreach (var (read, type) in uses.Reads) PrimitiveReads.Add(read, (type, uses.MayBeUndefined));
+            PrimitiveMissingComparisons.UnionWith(uses.MissingComparisons);
+        }
+
+        bool CompatibleArgument(int id) => incoming[id] == 1 &&
+            (IsNumberStringArrayExpression(id, c) ||
+                N(id) is { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0 } &&
+                !NumericArrayLiterals.Contains(id) && !StringArrayLiterals.Contains(id) &&
+                !PlainClasses.ListLiterals.ContainsKey(id) && !PlainClasses.TupleLiterals.ContainsKey(id) &&
+                IsNumberStringArrayLiteral(id, c));
+    }
 }
 
 internal sealed partial class MlirFrontend
@@ -114,6 +185,8 @@ internal sealed partial class MlirFrontend
         """);
         if (captures.NumberStringArrayLiterals.Count != 0)
             module.AppendLine("  func.func private @__tsnet_slice_number_string_array(!tsnet.number_string_array, !tsnet.number, !tsnet.number) -> !tsnet.number_string_array");
+        if (captures.NumberStringIterations.Count != 0)
+            module.AppendLine("  func.func private @__tsnet_number_string_read_iteration(!tsnet.number_string_array, f64) -> !tsnet.primitive_value");
     }
 
     static void BindNumberStringArrays(Dictionary<string, MlirExternalBinding> bindings)
@@ -124,7 +197,8 @@ internal sealed partial class MlirFrontend
             ("slice_number_string_array", "Slice"),
             ("number_string_write_number", "WriteNumber"), ("number_string_write_string", "WriteString"),
             ("number_string_push_number", "PushNumber"), ("number_string_push_string", "PushString"),
-            ("number_string_discard_pop", "DiscardPop"), ("number_string_update", "Update"), ("number_string_typeof", "TypeOf")
+            ("number_string_discard_pop", "DiscardPop"), ("number_string_update", "Update"), ("number_string_typeof", "TypeOf"),
+            ("number_string_read_iteration", "ReadIteration")
         })
             bindings.Add($"__tsnet_{name}", new("Tsnet.Runtime", "", "TypedNumberStringArray", method));
     }

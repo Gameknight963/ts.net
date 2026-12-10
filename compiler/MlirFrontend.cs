@@ -2120,7 +2120,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             foreach (var slot in slots)
             {
                 if (Captured(slot.Key) || owner.captures.StringOrRegExpParameters.Contains(slot.Key) ||
-                    IsPrimitiveParameter(slot.Key)) continue;
+                    IsPrimitiveParameter(slot.Key) || owner.captures.NumberStringIterationBindings.Contains(slot.Key)) continue;
                 if (owner.captures.FixedViewArrayBindings.ContainsKey(slot.Key)) continue;
                 if (owner.captures.LocalArrowArrayReferences.Contains(slot.Key))
                 {
@@ -2583,6 +2583,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (tupleMap) iterable = TupleMapKeys(iterable);
             if ((!keys || tupleMap) && !lexical && target.kind == NodeKind.Variable &&
                 (owner.captures.PlainClasses.RecordListIterations.Contains(id) ||
+                 owner.captures.NumberStringIterations.Contains(id) ||
                  iterable.Type == NumericArrayStorage && owner.StorageType(target) == "f64" ||
                  iterable.Type == MlirCapturePlan.StringRowListStorage && owner.captures.StringRowIterations.Contains(id) ||
                  iterable.Type == StringArrayStorage && owner.StorageType(target) == "!tsnet.string" &&

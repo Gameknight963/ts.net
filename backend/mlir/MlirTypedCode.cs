@@ -245,6 +245,7 @@ internal static partial class MlirAssemblyEmitter
             {
                 "Create" => Signature(Kind.NumberStringArray, Kind.Double),
                 "Length" => Signature(Kind.Double, Kind.NumberStringArray),
+                "ReadIteration" => Signature(Kind.PrimitiveValue, Kind.NumberStringArray, Kind.Double),
                 "Slice" => Signature(Kind.NumberStringArray, Kind.NumberStringArray, Kind.Number, Kind.Number),
                 "WriteNumber" => Signature(Kind.Void, Kind.NumberStringArray, Kind.Number, Kind.Number),
                 "WriteString" => Signature(Kind.Void, Kind.NumberStringArray, Kind.Number, Kind.OptionalString),

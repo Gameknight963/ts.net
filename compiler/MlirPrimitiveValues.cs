@@ -16,7 +16,8 @@ internal sealed partial class MlirPlainClasses
         bool MayBeUndefined = false, HashSet<int> Inspectors = null);
 
     internal static PrimitiveUse PrimitiveCallbackReads(int symbol, IEnumerable<int> references,
-        Compiler c, MlirCapturePlan captures, int[] incoming, IReadOnlyDictionary<int, int> inspectorInputs = null)
+        Compiler c, MlirCapturePlan captures, int[] incoming, IReadOnlyDictionary<int, int> inspectorInputs = null,
+        bool numberOrString = false)
     {
         Node N(int id) => get_node(id, c);
         var result = new Dictionary<int, TypeKind>();
@@ -42,10 +43,10 @@ internal sealed partial class MlirPlainClasses
                 continue;
             }
             if (!ReadOnlyUse(read, c, captures.Parents) ||
-                TypeOfGuardedRead(read, symbol, c, captures.Parents, incoming) is not {} type) return null;
+                TypeOfGuardedRead(read, symbol, c, captures.Parents, incoming, numberOrString) is not {} type) return null;
             result.Add(read, type);
         }
-        return new(result, comparisons, Inspectors: inspectors);
+        return new(result, comparisons, MayBeUndefined: numberOrString, Inspectors: inspectors);
     }
 
     static bool IsPrimitiveMissingComparison(Node expression, int value, Compiler c) =>
@@ -60,7 +61,8 @@ internal sealed partial class MlirPlainClasses
         get_node(call.left, c) is { kind: NodeKind.Property, array_is_array_proof: true } &&
         get_node(call.children, c) is { kind: not NodeKind.Spread, next: 0 };
 
-    static TypeKind? TypeOfGuardedRead(int read, int symbol, Compiler c, Vector<int> parents, int[] incoming)
+    static TypeKind? TypeOfGuardedRead(int read, int symbol, Compiler c, Vector<int> parents, int[] incoming,
+        bool numberOrString = false)
     {
         Node N(int id) => get_node(id, c);
         for (int child = read, ancestor = parents.at(read); ancestor != 0; child = ancestor, ancestor = parents.at(ancestor))
@@ -74,7 +76,9 @@ internal sealed partial class MlirPlainClasses
             if (test is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
                 incoming[test.left] != 1 || incoming[test.right] != 1) continue;
             int op = get_token(test.token, c).text;
-            if (!(child == branch.right ? is_text(op, "===", c) : is_text(op, "!==", c))) continue;
+            bool matches = child == branch.right ? is_text(op, "===", c) : is_text(op, "!==", c);
+            if (!matches && (!numberOrString ||
+                !(child == branch.right ? is_text(op, "!==", c) : is_text(op, "===", c)))) continue;
             var left = N(test.left);
             var right = N(test.right);
             if (right.kind == NodeKind.TypeOf) (left, right) = (right, left);
@@ -83,9 +87,9 @@ internal sealed partial class MlirPlainClasses
                 incoming[left.left] != 1 ||
                 N(left.left) is not { kind: NodeKind.Name } name || name.symbol != symbol) continue;
             int tag = get_token(right.token, c).text;
-            if (is_text(tag, "number", c)) return TypeKind.Number;
-            if (is_text(tag, "string", c)) return TypeKind.String;
-            if (is_text(tag, "boolean", c)) return TypeKind.Boolean;
+            if (is_text(tag, "number", c)) return matches ? TypeKind.Number : TypeKind.String;
+            if (is_text(tag, "string", c)) return matches ? TypeKind.String : TypeKind.Number;
+            if (matches && is_text(tag, "boolean", c)) return TypeKind.Boolean;
         }
         return null;
     }
@@ -97,7 +101,8 @@ internal sealed partial class MlirFrontend
 
     void DeclarePrimitiveValues()
     {
-        if (!captures.ClosedScalarParameters.ContainsValue(PrimitiveValueStorage)) return;
+        if (!captures.ClosedScalarParameters.ContainsValue(PrimitiveValueStorage) &&
+            captures.NumberStringIterations.Count == 0) return;
         module.AppendLine("""
           func.func private @__tsnet_primitive_undefined() -> !tsnet.primitive_value
           func.func private @__tsnet_primitive_null() -> !tsnet.primitive_value
@@ -136,7 +141,7 @@ internal sealed partial class MlirFrontend
         bool IsPrimitiveArrayTest(Node call) => owner.NoDynamic &&
             MlirPlainClasses.IsCertifiedArrayTest(call, C) &&
             N(call.children) is { kind: NodeKind.Name } argument &&
-            IsPrimitiveParameter(argument.symbol);
+            (IsPrimitiveParameter(argument.symbol) || owner.captures.NumberStringIterationBindings.Contains(argument.symbol));
 
         bool IsProjectedPrimitiveString(int id) =>
             owner.captures.PrimitiveReads.TryGetValue(id, out var read) && read.Type == TypeKind.String;

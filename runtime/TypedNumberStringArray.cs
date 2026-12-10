@@ -17,6 +17,12 @@ public sealed class TypedNumberStringArray
             SlotKind.String => Js.Number(text),
             _ => double.NaN
         };
+        internal PrimitiveValue ToPrimitive() => kind switch
+        {
+            SlotKind.Number => PrimitiveValue.Number(number),
+            SlotKind.String => PrimitiveValue.String(text),
+            _ => PrimitiveValue.Undefined()
+        };
     }
 
     readonly struct MissingSlot : IArrayMissing<Slot>
@@ -46,6 +52,9 @@ public sealed class TypedNumberStringArray
     public static TypedNumberStringArray Create(double length) => new(JsArray.CheckedLength(length));
 
     public static double Length(TypedNumberStringArray array) => array.elements.Length;
+
+    public static PrimitiveValue ReadIteration(TypedNumberStringArray array, double index) =>
+        array.Read(index).ToPrimitive();
 
     Slot Read(double? key)
     {

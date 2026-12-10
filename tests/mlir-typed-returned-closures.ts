@@ -954,3 +954,31 @@ function collectPayloads(): void {
 }
 
 collectPayloads();
+
+function scoreMixedPath(path: (number | string | undefined)[]): number {
+    let score = 0;
+    for (let segment of path) {
+        console.log(typeof segment, segment === undefined);
+        score += typeof segment === "string" ? segment.length : segment!;
+    }
+    return score;
+}
+
+console.log(scoreMixedPath(["items", 2, "name"]), scoreMixedPath([]));
+console.log(scoreMixedPath([, "key", undefined]));
+
+function walkGrowingMixedPath(): number {
+    const path: (number | string)[] = ["x", 3];
+    let score = 0;
+    for (const segment of path) {
+        if (typeof segment === "string") {
+            score += segment.length;
+            path.push(5);
+        } else {
+            score += segment;
+        }
+    }
+    return score;
+}
+
+console.log(walkGrowingMixedPath());

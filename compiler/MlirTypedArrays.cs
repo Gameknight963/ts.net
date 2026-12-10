@@ -186,7 +186,8 @@ internal sealed partial class MlirCapturePlan
 
             int expression = declaration.left;
             var initializer = get_node(expression, compiler);
-            if (binding.Scope != 0 && compiler.NumberStringArrayLiteralHints.Contains(declarationId) &&
+            if ((binding.Scope != 0 || !Captured.Contains(declaration.symbol)) &&
+                compiler.NumberStringArrayLiteralHints.Contains(declarationId) &&
                 Incoming()[expression] == 1 && IsNumberStringArrayLiteral(expression, compiler))
             {
                 NumberStringArrayLiterals.Add(expression);
@@ -466,6 +467,7 @@ internal sealed partial class MlirFrontend
         void EmitTypedArrayForOf(int id, Node loop, Node target, Value array)
         {
             bool records = owner.captures.PlainClasses.RecordListIterations.Contains(id);
+            bool mixed = owner.captures.NumberStringIterations.Contains(id);
             bool rows = array.Type == MlirCapturePlan.StringRowListStorage;
             bool strings = array.Type == StringArrayStorage;
             if (strings)
@@ -483,6 +485,7 @@ internal sealed partial class MlirFrontend
             {
                 MlirCapturePlan.StringRowListStorage => ClrListSize(array),
                 StringArrayStorage => Call("__tsnet_string_array_iteration_length", "i32", array),
+                NumberStringArrayStorage => Call("__tsnet_number_string_array_length", "f64", array),
                 _ => TypedArrayRead(new(array, default, false), loop)
             };
             var more = integerIndex ? Instruction($"arith.cmpi {(strings ? "ult" : "slt")}, {index}, {length.Name} : i32", "i1") :
@@ -490,14 +493,17 @@ internal sealed partial class MlirFrontend
             Line($"cf.cond_br {more.Name}, ^{body}, ^{done}");
             Mark(body);
             string element = records ? owner.StorageType(target) : StringArrayStorage;
-            var value = records || rows
+            var value = mixed ? Call("__tsnet_number_string_read_iteration", PrimitiveValueStorage, array, new(index, "f64"))
+                : records || rows
                 ? Instruction($"\"tsnet.clr_list_read\"({array.Name}, {index}) : ({array.Type}, i32) -> {element}", element)
                 : strings ? Unpack(Call("__tsnet_read_string_array_iteration", "!tsnet.optional_string", array, new(index, "i32")))
                 : TypedArrayRead(new(array, new(index, "f64"), true), loop);
-            Store(target.symbol, value, initialize: !IsVar(target));
+            if (mixed) packedValues.Add(target.symbol, value);
+            else Store(target.symbol, value, initialize: !IsVar(target));
             initialized.Add(target.symbol);
             loops.Add(id, (done, step));
             Statement(loop.fourth);
+            if (mixed) packedValues.Remove(target.symbol);
             if (!terminated) Jump(step);
             Mark(step);
             var one = integerIndex ? Integer(1) : Constant(1);
