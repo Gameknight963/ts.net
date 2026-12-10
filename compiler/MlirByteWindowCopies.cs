@@ -46,8 +46,7 @@ internal sealed partial class MlirCapturePlan
             if (get_node(id, c) is not { kind: NodeKind.Call, left: not 0, children: not 0, right: 0, third: 0, fourth: 0 } call ||
                 get_node(call.left, c) is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } member ||
                 !is_text(member.name, "set", c) || incoming[id] != 1 || incoming[call.left] != 1 ||
-                Parents.at(id) == 0 || get_node(Parents.at(id), c) is not { kind: NodeKind.Expression } statement ||
-                statement.left != id) continue;
+                !DiscardsByteSetResult(id, incoming, c)) continue;
             int offset = get_node(call.children, c).next;
             if (!NumericByteBound(offset, c) || offset != 0 && get_node(offset, c).next != 0) continue;
             var window = ByteWindowArgument(call.children, c) ?? new ByteWindow(call.children, 0, 0);
@@ -58,6 +57,22 @@ internal sealed partial class MlirCapturePlan
         }
         invocation = 0;
         transfer = default;
+        return false;
+    }
+
+    bool DiscardsByteSetResult(int id, int[] incoming, Compiler c)
+    {
+        // A comma expression always discards its left operand. Its right
+        // operand supplies the result unless the enclosing expression discards it.
+        for (int parent = Parents.at(id); parent != 0; parent = Parents.at(id))
+        {
+            var use = get_node(parent, c);
+            if (use.kind == NodeKind.Expression) return use.left == id;
+            if (incoming[parent] != 1 || !PlainSequence(use)) return false;
+            if (use.left == id) return true;
+            if (use.right != id) return false;
+            id = parent;
+        }
         return false;
     }
 }

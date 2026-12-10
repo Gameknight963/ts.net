@@ -26,3 +26,12 @@ try {
 } catch {
     console.log(order, source[0], target[0], target[1], target[3]);
 }
+
+const copied = (target.set(source, 0), order);
+target.set(source, 1), target.set(source, 2);
+console.log(copied, target[0], target[1], target[2], target[3]);
+try {
+    target.set(source, 3), order += 1000;
+} catch {
+    console.log("range", order);
+}
