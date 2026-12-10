@@ -28,6 +28,7 @@ internal sealed partial class MlirPlainClasses
             int parentId = captures.Parents.at(read);
             var parent = N(parentId);
             if (parent.kind == NodeKind.TypeOf && parent.left == read) continue;
+            if (IsCertifiedArrayTest(parent, c) && parent.children == read) continue;
             if (IsTruthRead(read, c, captures.Parents, incoming)) continue;
             if (inspectorInputs?.TryGetValue(read, out int inspector) == true)
             {
@@ -48,6 +49,11 @@ internal sealed partial class MlirPlainClasses
         }
         return new(result, comparisons, Inspectors: inspectors);
     }
+
+    internal static bool IsCertifiedArrayTest(Node call, Compiler c) =>
+        call is { kind: NodeKind.Call, left: not 0, children: not 0, right: 0, third: 0, fourth: 0 } &&
+        get_node(call.left, c) is { kind: NodeKind.Property, array_is_array_proof: true } &&
+        get_node(call.children, c) is { kind: not NodeKind.Spread, next: 0 };
 
     static TypeKind? TypeOfGuardedRead(int read, int symbol, Compiler c, Vector<int> parents, int[] incoming)
     {
@@ -119,6 +125,11 @@ internal sealed partial class MlirFrontend
     {
         bool IsPrimitiveParameter(int symbol) =>
             owner.captures.ClosedScalarParameters.GetValueOrDefault(symbol) == PrimitiveValueStorage;
+
+        bool IsPrimitiveArrayTest(Node call) => owner.NoDynamic &&
+            MlirPlainClasses.IsCertifiedArrayTest(call, C) &&
+            N(call.children) is { kind: NodeKind.Name } argument &&
+            IsPrimitiveParameter(argument.symbol);
 
         bool IsProjectedPrimitiveString(int id) =>
             owner.captures.PrimitiveReads.TryGetValue(id, out var read) && read.Type == TypeKind.String;

@@ -5,6 +5,22 @@ import (
 	"strings"
 )
 
+func (b *irBuilder) isBuiltinArrayTest(n *ast.Node) bool {
+	if b.mutableArrayMethods {
+		return false
+	}
+	call := n.AsCallExpression()
+	callee := call.Expression
+	if call.QuestionDotToken != nil || callee.Kind != ast.KindPropertyAccessExpression ||
+		callee.AsPropertyAccessExpression().QuestionDotToken != nil ||
+		callee.Name().Text() != "isArray" || len(call.Arguments.Nodes) != 1 ||
+		call.Arguments.Nodes[0].Kind == ast.KindSpreadElement {
+		return false
+	}
+	owner := callee.Expression()
+	return owner.Kind == ast.KindIdentifier && owner.Text() == "Array" && b.isBuiltinIdentifier(owner)
+}
+
 func (b *irBuilder) isBuiltinHasOwn(n *ast.Node) bool {
 	if b.mutableObjectMethods {
 		return false

@@ -3,12 +3,20 @@ package main
 // A possible constructor lookup blocks ordinary intrinsic lowering. Keep the
 // relevant node IDs marked so typed code can prove that none reaches Object.
 const objectKeysProofFlag = 4
+const arrayIsArrayProofFlag = 8
 
 // Intrinsic calls remain available when their namespace never becomes a value.
 // Once it does, property lookups must observe writes through aliases as well.
 func (b *irBuilder) dynamicNamespaces() {
-	number, object := false, false
+	number, object, array := false, false, false
 	var possibleConstructorReads []int
+	possibleConstructorKey := func(id int) bool {
+		key := b.nodes[id-1]
+		if key.kind == 1 {
+			return b.texts[b.tokens[key.token-1].text-1] == "constructor"
+		}
+		return key.typ == 0 || (b.types[key.typ-1].kind != 0 && b.types[key.typ-1].kind != 2)
+	}
 	// Definitions and plain assignment targets do not read a constructor alias.
 	noRead := map[int]bool{}
 	for _, node := range b.nodes {
@@ -25,25 +33,32 @@ func (b *irBuilder) dynamicNamespaces() {
 		if !noRead[index+1] {
 			if (node.kind == 5 || node.kind == 63) && node.name != 0 && b.texts[node.name-1] == "constructor" {
 				object = true
+				array = true
 			}
-			if (node.kind == 33 || node.kind == 64) && node.right != 0 {
-				key := b.nodes[node.right-1]
-				if key.kind == 1 {
-					object = object || b.texts[b.tokens[key.token-1].text-1] == "constructor"
-				} else if key.typ == 0 || (b.types[key.typ-1].kind != 0 && b.types[key.typ-1].kind != 2) {
+			if (node.kind == 33 || node.kind == 64) && node.right != 0 && possibleConstructorKey(node.right) {
+				if b.nodes[node.right-1].kind == 1 {
+					object = true
+					array = true
+				} else {
 					possibleConstructorReads = append(possibleConstructorReads, index)
 				}
 			}
+		}
+		// Binding keys can obtain the constructor without a property node.
+		if node.kind == 37 && node.third != 0 && possibleConstructorKey(node.third) {
+			array = true
 		}
 
 		if node.kind == 66 {
 			name := b.texts[b.tokens[node.token-1].text-1]
 			number = number || name == "Number"
 			object = object || name == "Object" || name == "globalThis"
+			array = array || name == "globalThis"
 		}
 	}
 	proveObjectKeys := !object && len(possibleConstructorReads) != 0
 	object = object || len(possibleConstructorReads) != 0
+	array = array || len(possibleConstructorReads) != 0
 	if !number && !object {
 		return
 	}
@@ -68,6 +83,10 @@ func (b *irBuilder) dynamicNamespaces() {
 	}
 	for index := 0; index < count; index++ {
 		node := b.nodes[index]
+		if array && node.kind == 5 && node.constant&arrayIsArrayProofFlag != 0 {
+			node.constant &^= arrayIsArrayProofFlag
+			b.nodes[index] = node
+		}
 		if number && node.kind >= 39 && node.kind <= 42 {
 			node.left = property(predicates[node.kind-39], "Number", node.token)
 			node.kind = 6

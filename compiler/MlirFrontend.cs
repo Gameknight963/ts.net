@@ -3199,6 +3199,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (IsPrimitiveArrayTest(n))
+                    {
+                        _ = Expression(n.children);
+                        return Boolean(false);
+                    }
                     if (owner.captures.PlainClasses.SiblingClosureCalls.TryGetValue(id, out int sibling))
                         return EmitDirectCall(n, owner.functions[sibling], closure: ClosureReceiver(ClosureMethod));
                     if (owner.captures.PlainClasses.ConditionalClosureCalls.TryGetValue(id, out var choice))

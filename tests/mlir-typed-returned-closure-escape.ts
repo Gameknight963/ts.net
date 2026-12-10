@@ -448,6 +448,7 @@ function visitorBeforeHelperInitialization(): void {
 visitorBeforeHelperInitialization();
 
 function inspectOpenValue(value: unknown): string {
+    if (Array.isArray(value)) return "array";
     return value ? typeof value : "empty " + typeof value;
 }
 

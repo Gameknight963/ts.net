@@ -56,12 +56,14 @@ func builtinNamespaceMayChange(n *ast.Node) bool {
 func (b *irBuilder) prepareBuiltinMethodWrites(files []*ast.SourceFile) {
 	var visit func(*ast.Node)
 	visit = func(n *ast.Node) {
-		if n.Kind == ast.KindIdentifier && (n.Text() == "Number" || n.Text() == "Object" || n.Text() == "console" || n.Text() == "performance") && b.isBuiltinIdentifier(n) && builtinNamespaceMayChange(n) {
+		if n.Kind == ast.KindIdentifier && (n.Text() == "Number" || n.Text() == "Object" || n.Text() == "Array" || n.Text() == "console" || n.Text() == "performance") && b.isBuiltinIdentifier(n) && builtinNamespaceMayChange(n) {
 			switch n.Text() {
 			case "Number":
 				b.mutableNumberMethods = true
 			case "Object":
 				b.mutableObjectMethods = true
+			case "Array":
+				b.mutableArrayMethods = true
 			case "console":
 				b.mutableConsoleLog = true
 			case "performance":

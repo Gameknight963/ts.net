@@ -632,6 +632,7 @@ function observeSnapshots(key: string): void {
 observeSnapshots("root");
 
 function describePrimitive(value: unknown): string {
+    if (Array.isArray(value)) return "array";
     return !value ? "empty " + typeof value : typeof value;
 }
 

@@ -114,6 +114,7 @@ internal struct Node
     public bool constant;
     public bool internal_continuation;
     public bool object_keys_proof;
+    public bool array_is_array_proof;
     public int receiver_type_hint;
 }
 

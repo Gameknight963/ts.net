@@ -34,6 +34,7 @@ type irLabel struct {
 type irBuilder struct {
 	calleeSummaries       *calleeSummaries
 	mutableNumberMethods  bool
+	mutableArrayMethods   bool
 	mutableObjectMethods  bool
 	mutableConsoleLog     bool
 	mutablePerformanceNow bool
@@ -930,6 +931,9 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			row.left = property
 		} else {
 			row.left = b.lower(call.Expression)
+		}
+		if b.isBuiltinArrayTest(n) {
+			b.nodes[row.left-1].constant |= arrayIsArrayProofFlag
 		}
 		row.children = b.list(call.Arguments.Nodes)
 		if b.intrinsicVoidCall(row.left) {
