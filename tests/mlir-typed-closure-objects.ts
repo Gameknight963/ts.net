@@ -178,3 +178,16 @@ function readCursor(start: number): number {
 }
 
 console.log(readCursor(10));
+
+function advanceTogether(start: number): number {
+    let first = makeCursor(start);
+    const second = makeCursor(start + 10);
+    function advanceBoth(): number {
+        return first.advance() + second.advance(2);
+    }
+    function readFirst(): number {
+        return first.read();
+    }
+    return advanceBoth() + readFirst() + second.read() + advanceBoth();
+}
+console.log(advanceTogether(1), advanceTogether(4));
