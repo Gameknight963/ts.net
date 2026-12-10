@@ -54,3 +54,18 @@ function observedNotice(callback?: () => void): () => void {
     return callback ? () => true && callback() : () => 8;
 }
 console.log(observedNotice(() => 17)(), observedNotice()());
+
+function outerCapture(): void {
+    let offset = 1;
+    function wrap(callback?: (value: number) => void): (value: number) => void {
+        return callback
+            ? (value: number): void => { callback(value + offset); }
+            : (value: number): void => { console.log("outer alternate", value + offset); };
+    }
+    const absent = wrap();
+    const present = wrap((value: number): void => { console.log("outer callback", value); });
+    offset = 7;
+    absent(4);
+    present(4);
+}
+outerCapture();

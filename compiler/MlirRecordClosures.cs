@@ -20,7 +20,8 @@ internal sealed partial class MlirCapturePlan
         MlirPlainClasses.RootCallSites[] roots, ILookup<int, int> names, ILookup<int, int> functionValues,
         ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, HashSet<int> module, int[] incoming,
         Dictionary<int, LocalRecordFactory> localFactories = null,
-        Dictionary<int, ConditionalClosure> conditionalClosures = null)
+        Dictionary<int, ConditionalClosure> conditionalClosures = null,
+        IReadOnlySet<int> liftedFactories = null)
     {
         bool mutableScalars = localFactories != null;
         var closures = new Dictionary<int, RecordClosure>();
@@ -44,6 +45,7 @@ internal sealed partial class MlirCapturePlan
             if (N(factory.left) is not { kind: NodeKind.Block } body ||
                 PlainClasses.RecordResults.ContainsKey(factory.symbol) || declarations.Contains(factory.symbol)) continue;
             int factoryId = get_symbol(factory.symbol, c).function;
+            bool lifted = liftedFactories?.Contains(factory.symbol) == true;
             var statements = List(body.children).ToArray();
             if (statements.Length == 0 || !statements.Take(statements.Length - 1).All(id =>
                 LocalDeclaration(id) && (mutableScalars || N(id).constant))) continue;
@@ -69,6 +71,9 @@ internal sealed partial class MlirCapturePlan
             }
             if (!ClosureArm(creation, out var function)) continue;
             var value = N(creation);
+            // A lifted factory's own capture list excludes references from its returned arrows.
+            if (lifted && (UsesOuterLocal(value.left, factoryId) ||
+                otherwiseId != 0 && UsesOuterLocal(otherwiseId, factoryId))) continue;
             var parameters = List(function.children).Select(N).ToArray();
             if (mutableScalars && (TypedClosures.ContainsKey(function.symbol) ||
                     function.type == 0 || ScalarClosureStorage(function, c) == null ||
@@ -221,6 +226,16 @@ internal sealed partial class MlirCapturePlan
         }
         return closures;
 
+        bool UsesOuterLocal(int arm, int factory) => names.SelectMany(group => group).Any(read =>
+            Inside(read, arm) && declarations[N(read).symbol].Any(entry =>
+                entry.Value.Scope != 0 && Owner(entry.Key) != factory && !Inside(entry.Key, arm)));
+
+        bool Inside(int id, int region)
+        {
+            while (id != 0 && id != region) id = Parent(id);
+            return id == region;
+        }
+
         bool ClosureArm(int creation, out Node function)
         {
             function = default;
@@ -289,10 +304,14 @@ internal sealed partial class MlirCapturePlan
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var module = ModuleVariableDeclarations(c.statements, c).ToHashSet();
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
-        var roots = MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming).ToArray();
+        var localSites = LocalArrowFunctions.Values.Where(arrow => arrow.Captures.Length == 0)
+            .Select(arrow => arrow.Sites).ToArray();
+        var liftedFactories = localSites.Select(sites => sites.Function.symbol).ToHashSet();
+        var roots = MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming)
+            .Concat(localSites).DistinctBy(sites => sites.Function.symbol).ToArray();
         var conditionalClosures = new Dictionary<int, ConditionalClosure>();
         var closures = FindRecordClosures(c, roots, names, values, declarations, module, incoming,
-            conditionalClosures: conditionalClosures).Values
+            conditionalClosures: conditionalClosures, liftedFactories: liftedFactories).Values
             .Where(closure => closure.StoredValues.Length == 0 && closure.Calls.Length != 0 &&
                 closure.State.Any(id => Declarations[id].IsParameter && ScalarClosureStorage(N(id), c) == null))
             .ToArray();

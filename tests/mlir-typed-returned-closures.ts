@@ -138,3 +138,23 @@ const either = eitherNotice((value: number): void => { console.log("either notic
 either(-1);
 either(1);
 either(4);
+
+function localWrappedNotice(offset: number): number {
+    function optional(delta: number, callback?: Notice): Notice {
+        return callback
+            ? (value: number) => value >= 0 && callback(value + delta)
+            : (_value: number) => true;
+    }
+    function required(callback: Notice): Notice {
+        return (value: number): void => { callback(value * 2); };
+    }
+    const noNotice = optional(100);
+    const one = optional(offset, (value: number): void => { console.log("local optional", value); });
+    const two = required((value: number): void => { console.log("local required", value); });
+    noNotice(4);
+    one(-1);
+    one(4);
+    two(4);
+    return offset;
+}
+console.log(localWrappedNotice(7));
