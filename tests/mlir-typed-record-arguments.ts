@@ -760,6 +760,36 @@ function detachTreeChild(index: number): number {
 
 console.log(detachTreeChild(0), detachTreeChild(1));
 
+function readSavedChildren(root: TreeEntry): number {
+    const children = root.children;
+    console.log(Array.isArray(children));
+    delete root.children;
+    let sum = 0;
+    // @ts-expect-error Exercise the runtime length check before the loop.
+    for (let index = 0; index < children.length; index++) {
+        // @ts-expect-error The loop's runtime receiver check runs first.
+        sum += children[index].weight;
+    }
+    return sum;
+}
+
+function observeChildAliases(include: boolean): number {
+    const root: TreeEntry = { weight: 1, children: [] };
+    makeChild(root, 7);
+    if (!include) delete root.children;
+    const children = root.children;
+    try { console.log(readSavedChildren(root)); }
+    catch { console.log("missing saved length"); }
+    if (Array.isArray(children)) console.log(children.length, children[0].weight);
+    try {
+        // @ts-expect-error Exercise the index evaluation before the receiver check.
+        console.log(children[markTreeOperand("saved child index", 0)].weight);
+    } catch { console.log("missing saved child"); }
+    return root.weight;
+}
+
+console.log(observeChildAliases(true), observeChildAliases(false));
+
 interface NameOptions { filename?: string }
 
 function printFilename(options: NameOptions): number {

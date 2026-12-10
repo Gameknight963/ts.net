@@ -82,6 +82,7 @@ internal sealed partial class MlirFrontend
             if (!indexed) return false;
 
             var array = Expression(length.left);
+            RequireRecordListReceiver(length.left, array, () => Literal(length.name));
             var count = ClrListSize(array);
             var before = new HashSet<int>(initialized);
             classListLoop = (source.symbol, counter, array, count);

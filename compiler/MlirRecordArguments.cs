@@ -314,6 +314,51 @@ internal sealed partial class MlirPlainClasses
                 arrayCheckedFields.Add((receiver.symbol, property.name));
         }
 
+        var recursiveAliases = new Dictionary<int, (int Field, RecordBinding Owner, int[] Reads)>();
+        foreach (var group in declarations)
+        {
+            if (group.Count() != 1) continue;
+            var (declaration, lexical) = group.Single();
+            var variable = lexical.Source;
+            if (lexical is not { IsParameter: false, IsVar: false, Scope: > 0 } ||
+                variable is not { kind: NodeKind.Variable, constant: true, left: not 0, fourth: 0 } ||
+                lexical.Storage.type == 0 || get_type(lexical.Storage.type, c).kind is not (TypeKind.Array or TypeKind.Any) ||
+                captures.Captured.Contains(variable.symbol) || Lists.ContainsKey(variable.symbol) ||
+                captures.TypedArrayBindings.ContainsKey(variable.symbol) || rowOwners.Contains(variable.symbol) ||
+                NestedRowBindings.ContainsKey(variable.symbol) || LocalInstances.ContainsKey(variable.symbol) ||
+                N(variable.left) is not { kind: NodeKind.Property, right: 0 } field ||
+                RecordReadName(field, c) == 0 || Reads.ContainsKey(variable.left) ||
+                incoming[variable.left] != 1 || incoming[field.left] != 1 ||
+                N(field.left).kind != NodeKind.Name || Origin(field.left) is not {} owner ||
+                consumed.Contains(field.left))
+                continue;
+            int[] references = names[variable.symbol].ToArray();
+            if (references.Length == 0 || !references.All(reference =>
+                    ReadAfterDeclaration(declaration, reference) && IsRecursiveAliasRead(reference)) ||
+                !IsRecordArray(variable.left) && !references.Any(reference => IsCertifiedArrayTest(N(captures.Parents.at(reference)), c)))
+                continue;
+            bindings.Remove(variable.symbol);
+            consumed.Add(field.left);
+            owner.Reads.Add(variable.left);
+            recursiveFieldNames.Add(field.name);
+            recursiveAliases.Add(variable.symbol, (variable.left, owner, references));
+        }
+
+        bool IsRecursiveAliasRead(int reference)
+        {
+            int id = captures.Parents.at(reference);
+            if (id == 0 || incoming[id] != 1 || incoming[reference] != 1) return false;
+            var use = N(id);
+            if (IsCertifiedArrayTest(use, c)) return use.children == reference;
+            if (use.left != reference || use.third != 0 || use.fourth != 0 || use.children != 0) return false;
+            return use.kind switch
+            {
+                NodeKind.Index => IsNumericIndex(use.right) && ReadOnlyUse(id, c, captures.Parents, stopAtOuterProperty: true),
+                NodeKind.Property => use.right == 0 && is_text(use.name, "length", c) && ReadOnlyUse(id, c, captures.Parents),
+                _ => false,
+            };
+        }
+
         foreach (int id in ids)
         {
             var operation = N(id);
@@ -335,6 +380,14 @@ internal sealed partial class MlirPlainClasses
                 operation.third != 0 || operation.kind != NodeKind.ForOf &&
                     (operation.right != 0 && operation.kind != NodeKind.Index || operation.fourth != 0))
                 continue;
+            if (N(list) is { kind: NodeKind.Name } listName &&
+                recursiveAliases.TryGetValue(listName.symbol, out var alias))
+            {
+                var aliasElements = RecursiveElements(alias.Owner);
+                recursiveUses.Add(id, new(alias.Field, 0, aliasElements, arrayTest));
+                if (operation.kind == NodeKind.Index) elementOrigins.Add(id, aliasElements);
+                continue;
+            }
             int field = ListField(list);
             int assertion = field == list ? 0 : list;
             if (incoming[field] != 1 || N(field) is not { kind: NodeKind.Property, right: 0 } access ||
@@ -1379,6 +1432,12 @@ internal sealed partial class MlirPlainClasses
             if (HasLayout(binding)) ListLiterals.Add(literal, layouts[valid[binding]]);
         foreach (var (call, binding) in resultCalls)
             if (HasLayout(binding) && nullableBindings.Contains(binding)) NullableRowResultCalls.Add(call);
+        foreach (var (symbol, alias) in recursiveAliases)
+        {
+            if (!HasLayout(alias.Owner)) continue;
+            Lists.Add(symbol, layouts[valid[alias.Owner]]);
+            RecursiveListFields.UnionWith(alias.Reads);
+        }
         foreach (var (operation, use) in recursiveUses)
         {
             if (!HasLayout(use.Elements)) continue;
