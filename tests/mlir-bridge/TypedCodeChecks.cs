@@ -234,6 +234,38 @@ static class TypedCodeChecks
         if (!initial.Contains("tsnet.proven_number", StringComparison.Ordinal))
             throw new InvalidOperationException("The typed inlining retry fixture did not require a proof");
 
+        const int kernelAdditions = 600;
+        string kernelChain = string.Join('\n', chain.ToString().Split('\n').Take(kernelAdditions));
+        const int helperCalls = 5;
+        string input = "%x";
+        var caller = new System.Text.StringBuilder();
+        for (int i = 0; i < helperCalls; i++)
+        {
+            string result = $"%part{i}";
+            caller.AppendLine($"    {result}_packed = func.call @repeated({input}) : (f64) -> !tsnet.number");
+            caller.AppendLine($"    {result} = \"tsnet.number_payload\"({result}_packed) : (!tsnet.number) -> f64");
+            input = result;
+        }
+        string expansion = $$"""
+            module {
+              func.func private @kernel(%x: f64) -> f64 {
+                %one = arith.constant 1.0 : f64
+            {{kernelChain}}
+                return %sum{{kernelAdditions - 1}} : f64
+              }
+              func.func private @repeated(%x: f64) -> !tsnet.number {
+                %first = func.call @kernel(%x) : (f64) -> f64
+                %second = func.call @kernel(%first) : (f64) -> f64
+                %present = arith.constant true
+                %result = "tsnet.number_pack"(%second, %present) : (f64, i1) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+              func.func @run(%x: f64) -> f64 {
+            {{caller}}
+                return {{input}} : f64
+              }
+            }
+            """;
         var context = new AssemblyLoadContext("TypedInlining", isCollectible: true);
         try
         {
@@ -302,6 +334,17 @@ static class TypedCodeChecks
                 inlined.Contains("tsnet.proven_number", StringComparison.Ordinal))
                 throw new InvalidOperationException("An isolated large body should inline when its proof depends on the caller");
 
+            string budgetedIr = session.Optimize(expansion, "builtin.module(tsnet-inline-typed{inlining-threshold=100})");
+            if (!budgetedIr.Contains("tsnet.kept_large_calls", StringComparison.Ordinal) ||
+                !budgetedIr.Contains(Convert.ToHexString("repeated"u8), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Repeated wrappers must stay separate when their combined expansion is large");
+            byte[] bounded = session.CompileAssembly(expansion, "BoundedExpansion",
+                pipeline: MlirSession.TypedDefaultPipeline, noDynamic: true);
+            var budgeted = context.LoadFromStream(new MemoryStream(bounded)).GetType("Program", true)!;
+            double budgetedResult = budgeted.GetMethod("run")!.CreateDelegate<Func<double, double>>()(3);
+            if (budgetedResult != 3 + helperCalls * 2 * kernelAdditions ||
+                !budgetedIr.Contains("call @repeated", StringComparison.Ordinal))
+                throw new InvalidOperationException($"The repeated wrapper changed the result or was inlined: {budgetedResult}");
             foreach (int callerAdditions in new[] { 2, 270 })
             {
                 string callerChain = string.Join('\n', chain.ToString().Split('\n').Take(callerAdditions));

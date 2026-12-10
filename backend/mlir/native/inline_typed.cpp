@@ -147,6 +147,83 @@ void keepRepeatedBodies(const CallCounts &counts, const DirectCalls &calls,
     }
 }
 
+bool keepWithinExpansionBudget(ModuleOp module, const CallCounts &counts, const DirectCalls &calls,
+                               llvm::DenseSet<Operation *> &kept) {
+    constexpr unsigned budget = largeBody * 4;
+    constexpr unsigned maximumCost = budget * 4;
+    llvm::DenseMap<Operation *, unsigned> bodySizes, expandedSizes;
+    llvm::SmallPtrSet<Operation *, 16> expanding;
+    for (auto function : module.getOps<func::FuncOp>()) {
+        if (function.isExternal()) continue;
+        unsigned size = 0;
+        function.walk([&](Operation *) {
+            return ++size >= maximumCost ? WalkResult::interrupt() : WalkResult::advance();
+        });
+        bodySizes[function] = size;
+    }
+
+    auto expandedSize = [&](auto &&self, Operation *function, unsigned depth) -> unsigned {
+        if (depth == 0) return maximumCost;
+        auto cached = expandedSizes.find(function);
+        if (cached != expandedSizes.end()) return cached->second;
+        // Recursive calls cannot expand back into the active body.
+        if (!expanding.insert(function).second) return 0;
+        unsigned size = bodySizes.lookup(function);
+        if (auto targets = calls.find(function); targets != calls.end()) {
+            for (auto target : targets->second) {
+                if (kept.contains(target)) continue;
+                size = std::min(maximumCost, size + self(self, target, depth - 1));
+                if (size == maximumCost) break;
+            }
+        }
+        expanding.erase(function);
+        expandedSizes[function] = size;
+        return size;
+    };
+
+    for (auto function : module.getOps<func::FuncOp>())
+        if (!function.isExternal()) expandedSize(expandedSize, function, 64);
+
+    bool changed = false;
+    for (auto caller : module.getOps<func::FuncOp>()) {
+        auto targets = calls.find(caller);
+        if (targets == calls.end()) continue;
+
+        uint64_t projectedSize = bodySizes.lookup(caller);
+        CallCounts sitesByTarget;
+        for (auto target : targets->second) {
+            if (kept.contains(target)) continue;
+            projectedSize += expandedSizes.lookup(target);
+            ++sitesByTarget[target];
+        }
+        if (projectedSize <= budget) continue;
+
+        SmallVector<std::pair<func::FuncOp, uint64_t>> candidates;
+        for (auto [target, sites] : sitesByTarget) {
+            auto callee = cast<func::FuncOp>(target);
+            uint64_t saving = uint64_t(sites) * expandedSizes.lookup(target);
+            if (sites < 2 || sites != counts.lookup(target) || saving < largeBody / 2 ||
+                callsBackInto(callee, caller, calls)) continue;
+            // The tsnet dialect enforces keep_call when a body contains one of its operations.
+            if (!callee.walk([](Operation *op) {
+                    return isa_and_nonnull<tsnet::Dialect>(op->getDialect())
+                        ? WalkResult::interrupt() : WalkResult::advance();
+                }).wasInterrupted()) continue;
+            candidates.emplace_back(callee, saving);
+        }
+        llvm::sort(candidates, [](auto left, auto right) {
+            if (left.second != right.second) return left.second > right.second;
+            return left.first.getSymName() < right.first.getSymName();
+        });
+        for (auto [callee, saving] : candidates) {
+            kept.insert(callee);
+            changed = true;
+            projectedSize -= saving;
+            if (projectedSize <= budget) break;
+        }
+    }
+    return changed;
+}
 struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(InlineTyped)
     InlineTyped() = default;
@@ -195,6 +272,7 @@ struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
         keepIndependentBodies(counts, callers, singleUse, kept);
         keepRepeatedBodies(counts, calls, shared, kept);
         keepWrappersAroundLargeBodies(counts, calls, callers, singleUse, kept);
+        bool budgetApplied = inliningThreshold.getValue() != -1U && keepWithinExpansionBudget(module, counts, calls, kept);
 
         std::string keptNames;
         for (auto function : module.getOps<func::FuncOp>()) {
@@ -219,7 +297,7 @@ struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
             });
             if (hasLargeCallee)
                 pipeline += " inlining-threshold=" + std::to_string(inliningThreshold.getValue());
-            else
+            else if (!budgetApplied)
                 module->setAttr("tsnet.skipped_inlining_limit", UnitAttr::get(&getContext()));
         }
         pipeline += '}';
