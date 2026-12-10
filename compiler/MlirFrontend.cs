@@ -507,6 +507,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.PlainClasses.NestedRowBindings.TryGetValue(node.symbol, out fields)) return NestedRowType(fields);
         if (captures.PlainClasses.Lists.TryGetValue(node.symbol, out fields)) return RecordCollectionType(node.symbol, fields);
         if (captures.ClosedScalarParameters.TryGetValue(node.symbol, out string closedScalar)) return closedScalar;
+        if (captures.CallbackBooleanLocals.Contains(node.symbol)) return "i1";
         return get_type(node.type, compiler).kind switch
         {
             TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => generalStrings ? "!tsnet.value" : "!tsnet.string",
@@ -3206,7 +3207,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.NumericCollectionCalls.TryGetValue(id, out var typedCollectionMethod))
                         return TypedCollectionCall(n, typedCollectionMethod);
                     if (owner.captures.TypedCallbackCalls.TryGetValue(id, out var callback))
-                        return InvokeTypedCallback(n, callback, owner.captures.DirectCallbackCalls.Contains(id));
+                        return InvokeTypedCallback(n, callback, owner.captures.DirectCallbackCalls.Contains(id),
+                            owner.captures.ComparedCallbackCalls.Contains(id));
                     if (owner.captures.RecordClosureCalls.TryGetValue(id, out int recordClosure))
                         return CallRecordClosure(n, owner.functions[recordClosure]);
                     if (owner.captures.ReturnedClosureCalls.TryGetValue(id, out int returnedClosure))

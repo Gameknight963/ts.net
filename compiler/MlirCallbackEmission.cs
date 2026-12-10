@@ -72,7 +72,7 @@ internal sealed partial class MlirFrontend
             return callback;
         }
 
-        Value InvokeTypedCallback(Node call, Node target, bool direct)
+        Value InvokeTypedCallback(Node call, Node target, bool direct, bool compared)
         {
             var callback = Expression(call.left);
             var parameters = owner.Parameters(target).ToArray();
@@ -94,7 +94,7 @@ internal sealed partial class MlirFrontend
                 string function = owner.FunctionName(target);
                 if (!returnsVoid) return Unpack(Call(function, result, inputs));
                 Effect(function, inputs);
-                return new("", "void");
+                return VoidResult();
             }
             var operands = new Value[inputs.Length + 1];
             operands[0] = callback;
@@ -103,7 +103,9 @@ internal sealed partial class MlirFrontend
                 $"({string.Join(", ", operands.Select(value => value.Type))}) -> ";
             if (!returnsVoid) return Unpack(Instruction(invoke + result, result));
             Operation(invoke + "()");
-            return new("", "void");
+            return VoidResult();
+
+            Value VoidResult() => compared ? Boolean(false) with { Defined = Boolean(false).Name } : new("", "void");
         }
     }
 }

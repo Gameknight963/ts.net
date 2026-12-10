@@ -301,3 +301,33 @@ function observeIgnoredArraySupplier(text: string): number {
     return path[0]!.length;
 }
 console.log(observeIgnoredArraySupplier("sample"));
+
+function observeBooleanResult(value: number): number {
+    type Callback = (value: number) => boolean | void;
+    function wrap(callback?: Callback): (value: number) => void {
+        return callback ? (value: number): void => {
+            let result: boolean | void = callback(value);
+            console.log(false === result, result !== true);
+        } : (_value: number): void => {};
+    }
+    const report = wrap((input: number): boolean => input > 5);
+    report(value);
+    report(value + 1);
+    return value;
+}
+console.log(observeBooleanResult(5));
+
+function observeVoidResult(value: number): number {
+    type Callback = (value: number) => boolean | void;
+    function wrap(callback?: Callback): (value: number) => void {
+        return callback ? (value: number): void => {
+            console.log(false !== callback(value));
+            let result: boolean | void = callback(value + 1);
+            console.log(result === false, true !== result);
+        } : (_value: number): void => {};
+    }
+    const report = wrap((input: number): void => { console.log("callback", input); });
+    report(value);
+    return value;
+}
+console.log(observeVoidResult(8));

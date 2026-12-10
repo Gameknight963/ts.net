@@ -16,6 +16,8 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, (Node Signature, Node Target)> ProjectedCallbackOptionValues = [];
     internal readonly HashSet<int> AbsentCallbackChoices = [];
     internal readonly HashSet<int> IgnoredCallbackArrows = [];
+    internal readonly HashSet<int> ComparedCallbackCalls = [];
+    internal readonly HashSet<int> CallbackBooleanLocals = [];
 }
 
 internal sealed partial class MlirPlainClasses
@@ -25,7 +27,7 @@ internal sealed partial class MlirPlainClasses
 
     internal sealed record CallbackGroup(int Parameter, int[] Calls, Dictionary<int, MlirLexicalBinding> Bindings,
         Node[] Targets, CallbackProjection Projection = null, bool ReturnsVoid = false,
-        Dictionary<int, Node> NamedArguments = null)
+        Dictionary<int, Node> NamedArguments = null, Dictionary<int, int> BooleanResults = null)
     {
         internal bool PresenceOnly => Projection is { RequiresDelegate: false } && Targets.Length == 1;
 
@@ -64,6 +66,12 @@ internal sealed partial class MlirPlainClasses
             if (NamedArguments != null)
                 foreach (var (expression, target) in NamedArguments)
                     captures.ProjectedCallbackOptionValues.Add(expression, (signature, target));
+            if (BooleanResults != null)
+                foreach (var (call, local) in BooleanResults)
+                {
+                    captures.ComparedCallbackCalls.Add(call);
+                    if (local != 0) captures.CallbackBooleanLocals.Add(local);
+                }
             foreach (int call in Calls)
             {
                 captures.TypedCallbackCalls.Add(call, signature);
@@ -196,12 +204,15 @@ internal sealed partial class MlirPlainClasses
                 TypeKind resultKind = TypeKind.Void;
                 bool discardedResults = (projection == null || projection.Alias == 0) && !regexResults && calls.All(call =>
                     IsDiscardedExpression(call, c, captures, incoming, discardedReturns));
+                var booleanResults = !discardedResults && !regexResults && closureCaptures != null
+                    ? ComparedBooleanResults(calls) : null;
                 if (!argumentIds.All(IncludeTarget)) continue;
                 if (bindings.Keys.Any(binding => !names[binding].All(argumentIds.Contains))) continue;
                 if (calls.Any(call => Nodes(N(call).children).Count() < signature.Length ||
                     Nodes(N(call).children).Any(arg => N(arg).kind == NodeKind.Spread))) continue;
                 groups.Add(new(parameter, calls, bindings, targets.Values.ToArray(), projection,
-                    resultKind == TypeKind.Void, namedArguments));
+                    resultKind == TypeKind.Void, namedArguments,
+                    resultKind is TypeKind.Void or TypeKind.Boolean ? booleanResults : null));
 
                 bool IncludeTarget(int argument)
                 {
@@ -260,7 +271,8 @@ internal sealed partial class MlirPlainClasses
                     if (output is TypeKind.Any or TypeKind.Void)
                     {
                         // Contextual void can hide an actual return value.
-                        output = discardedResults && !ReturnsValue(target) ? TypeKind.Void : TypeKind.Shape;
+                        output = (discardedResults || booleanResults != null) && !ReturnsValue(target)
+                            ? TypeKind.Void : TypeKind.Shape;
                     }
                     if (types.Any(type => type is not (TypeKind.Shape or TypeKind.Number or TypeKind.Boolean or TypeKind.String)) ||
                         output is not (TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Shape or TypeKind.Void))
@@ -278,6 +290,43 @@ internal sealed partial class MlirPlainClasses
             }
         }
         return groups;
+
+        Dictionary<int, int> ComparedBooleanResults(int[] calls)
+        {
+            var observed = new Dictionary<int, int>();
+            foreach (int call in calls)
+            {
+                if (IsDiscardedExpression(call, c, captures, incoming, discardedReturns)) continue;
+                if (IsBooleanComparison(call))
+                {
+                    observed.Add(call, 0);
+                    continue;
+                }
+                int declaration = captures.Parents.at(call);
+                if (incoming[call] != 1 || incoming[declaration] != 1 ||
+                    !captures.Declarations.TryGetValue(declaration, out var binding) ||
+                    binding.IsVar || binding.IsParameter || binding.Scope == 0 ||
+                    binding.Source is not { kind: NodeKind.Variable, right: 0, third: 0, fourth: 0 } local ||
+                    local.left != call || captures.Captured.Contains(local.symbol) ||
+                    declarations[local.symbol].Count() != 1 || !names.Contains(local.symbol) ||
+                    !names[local.symbol].All(read => IsBooleanComparison(read) &&
+                        captures.BindingPrecedes(declaration, read, incoming, c))) return null;
+                observed.Add(call, local.symbol);
+            }
+            return observed.Count == 0 ? null : observed;
+        }
+
+        bool IsBooleanComparison(int value)
+        {
+            int parent = captures.Parents.at(value);
+            if (parent == 0 || incoming[value] != 1 || incoming[parent] != 1 ||
+                N(parent) is not { kind: NodeKind.Binary, third: 0, fourth: 0, children: 0 } comparison)
+                return false;
+            int other = comparison.left == value ? comparison.right : comparison.right == value ? comparison.left : 0;
+            int op = get_token(comparison.token, c).text;
+            return other != 0 && N(other).kind == NodeKind.Boolean &&
+                (is_text(op, "===", c) || is_text(op, "!==", c));
+        }
 
         bool ReturnsValue(Node function)
         {

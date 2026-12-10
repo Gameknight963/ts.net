@@ -544,6 +544,7 @@ internal sealed partial class MlirCapturePlan
                 .Concat(groups.SelectMany(group => new[] { group.Parameter, group.Projection?.Alias ?? 0 }
                     .Concat(group.Targets.Select(target => target.symbol))
                     .Concat(group.Bindings.Keys)
+                    .Concat(group.BooleanResults?.Values ?? Enumerable.Empty<int>())
                     .Concat(group.Projection?.Options.Keys ?? Enumerable.Empty<int>())))
                 .Concat(pendingAbsent.SelectMany(plan =>
                     new[] { plan.Closure.Factory.symbol, plan.Closure.Function.symbol, plan.Choice.Parameter }
@@ -688,7 +689,9 @@ internal sealed partial class MlirCapturePlan
                         conditional.Parameter == binding.symbol && Parents.at(read) == conditional.Condition) &&
                     !group.Targets.Any(target => TypedCallbackTargets.Contains(target.symbol)) &&
                     !group.Bindings.Keys.Any(symbol => TypedCallbackBindings.ContainsKey(symbol) ||
-                        ProjectedCallbackBindings.Contains(symbol)))
+                        ProjectedCallbackBindings.Contains(symbol)) &&
+                    (group.BooleanResults == null ||
+                        !group.BooleanResults.Values.Any(symbol => symbol != 0 && BindingAlreadyTyped(symbol))))
                 {
                     state.Add(binding.symbol, new(binding.name, 0, group.PresenceOnly ? "i1" : "!tsnet.clr_delegate",
                         CallbackSignature: group.PresenceOnly ? default : group.Targets[0]));
@@ -800,6 +803,7 @@ internal sealed partial class MlirCapturePlan
 
         bool BindingAlreadyTyped(int symbol) =>
             StaticBindings.ContainsKey(symbol) || StaticCallbacks.Contains(symbol) ||
+            CallbackBooleanLocals.Contains(symbol) ||
             TypedCallbackBindings.ContainsKey(symbol) || ProjectedCallbackBindings.Contains(symbol) ||
             ReturnedClosureBindings.ContainsKey(symbol) || TypedArrayBindings.ContainsKey(symbol) ||
             PlainClasses.Instances.ContainsKey(symbol) || PlainClasses.LocalInstances.ContainsKey(symbol);

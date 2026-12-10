@@ -129,3 +129,19 @@ function observeArguments(text: string): number {
     return length;
 }
 console.log(observeArguments("kept"));
+
+function observeHiddenResult(value: number): number {
+    type Callback = (value: number) => boolean | void;
+    function wrap(callback?: Callback): (value: number) => void {
+        return callback ? (value: number): void => {
+            let result: boolean | void = callback(value);
+            console.log(result === false);
+        } : (_value: number): void => {};
+    }
+    const hidden: (input: number) => void = (input: number) => input > 0 ? false : input;
+    const report = wrap(hidden);
+    report(value);
+    report(-value);
+    return value;
+}
+console.log(observeHiddenResult(8));
