@@ -632,20 +632,60 @@ internal static partial class MlirAssemblyEmitter
             {
                 if (!callee.Source.Blocks.IsEmpty || callee.Inputs.Length != 1 ||
                     callee.Inputs[0] != new Storage(Kind.Double) || callee.Output != new Storage(Kind.Int32) ||
-                    bindings == null || !bindings.TryGetValue(callee.Name, out var binding) || binding != ToInt32Binding ||
-                    !definitions.TryGetValue(call.Operands[0], out var input)) return false;
-                if (TryProjectedInt32(call.Operands[0], out int integer)) {
-                    // ToInt32 keeps all 32 bits after either exact conversion.
-                    Load(integer);
+                    bindings == null || !bindings.TryGetValue(callee.Name, out var binding) || binding != ToInt32Binding)
+                    return false;
+                return TryEmitExactInt32(call.Operands[0]);
+            }
+
+            bool TryEmitExactInt32(int id)
+            {
+                const int LoadValue = -1;
+                const ulong MaxExactInteger = 1UL << 53;
+                Span<(int Opcode, int Operand)> steps = stackalloc (int, int)[31];
+                int count = 0;
+                if (!Prove(id, 4, steps, ref count, out _)) return false;
+                foreach (var (opcode, operand) in steps[..count])
+                    if (opcode == LoadValue) Load(operand);
+                    else Ins(opcode, operand);
+                return true;
+
+                bool Prove(int value, int depth, Span<(int Opcode, int Operand)> instructions,
+                    ref int next, out ulong bound)
+                {
+                    bound = 0;
+                    if (next == instructions.Length || !definitions.TryGetValue(value, out var input)) return false;
+                    if (TryProjectedInt32(value, out int integer))
+                    {
+                        bound = input.Name == "arith.sitofp" ? 1UL << 31 : uint.MaxValue;
+                        instructions[next++] = (LoadValue, integer);
+                        return true;
+                    }
+                    if (input.Name == "arith.constant" && input.Attributes.Length == 1 &&
+                        Text(input.Attributes[0].NameHex) == "value" &&
+                        input.Attributes[0].Value is { Kind: "float" } literal)
+                    {
+                        double number = BitConverter.Int64BitsToDouble(unchecked((long)Bits(literal)));
+                        if (!(Math.Abs(number) <= MaxExactInteger) || number != Math.Truncate(number)) return false;
+                        bound = (ulong)Math.Abs(number);
+                        instructions[next++] = (0x20, unchecked((int)(long)number));
+                        return true;
+                    }
+
+                    int opcode = input.Name switch { "arith.addf" => 0x58, "arith.subf" => 0x59, "arith.mulf" => 0x5a, _ => 0 };
+                    bool exactMath = input.Attributes.IsEmpty || input.Attributes is [var flags] &&
+                        Text(flags.NameHex) == "fastmath" && flags.Value is { Kind: "flags", Hex: "0" };
+                    if (opcode == 0 || depth == 0 || !exactMath || input.Operands.Length != 2 ||
+                        !Prove(input.Operands[0], depth - 1, instructions, ref next, out ulong left) ||
+                        !Prove(input.Operands[1], depth - 1, instructions, ref next, out ulong right) ||
+                        next == instructions.Length) return false;
+                    if (opcode == 0x5a && left != 0 && right > MaxExactInteger / left) return false;
+                    bound = opcode == 0x5a ? left * right : left + right;
+                    if (bound > MaxExactInteger) return false;
+                    // The double result is exact, and these integer operations
+                    // preserve its low 32 bits even if the CLR int wraps.
+                    instructions[next++] = (opcode, 0);
                     return true;
                 }
-                if (input.Name != "arith.constant" || input.Attributes.Length != 1 ||
-                    Text(input.Attributes[0].NameHex) != "value" ||
-                    input.Attributes[0].Value is not { Kind: "float" } literal) return false;
-                double number = BitConverter.Int64BitsToDouble(unchecked((long)Bits(literal)));
-                if (number < int.MinValue || number > int.MaxValue || number != Math.Truncate(number)) return false;
-                Ins(0x20, (int)number);
-                return true;
             }
             bool TryEmitIntegerArrayStore(Function callee, MlirOperation call)
             {
@@ -678,8 +718,7 @@ internal static partial class MlirAssemblyEmitter
                 Ins(0xfe05); // clt.un
                 Ins(0x39, skip);
                 Load(call.Operands[0]); Load(index);
-                if (TryProjectedInt32(call.Operands[2], out int value)) Load(value);
-                else
+                if (!TryEmitExactInt32(call.Operands[2]))
                 {
                     Load(call.Operands[2]);
                     if (integerStoreConversion == 0)
@@ -809,7 +848,8 @@ internal static partial class MlirAssemblyEmitter
                     {
                         foreach (var value in op.Results) {
                             Define(value, local: op.Name == "tsnet.local");
-                            if (op.Name is "arith.constant" or "tsnet.string_constant" or "tsnet.number_pack" or "arith.sitofp" or "arith.uitofp")
+                            if (op.Name is "arith.constant" or "tsnet.string_constant" or "tsnet.number_pack"
+                                or "arith.sitofp" or "arith.uitofp" or "arith.addf" or "arith.subf" or "arith.mulf")
                                 definitions.Add(value.Id, op);
                         }
                         foreach (var region in op.Regions) Allocate(region.Blocks);

@@ -152,3 +152,19 @@ function writeIntegerKeys(key: number): number {
 
 writeIntegerKeys(-1);
 writeIntegerKeys(1);
+
+function writeIntegerExpressions(a: number, b: number): number {
+    const signed = a | 0;
+    const unsigned = b >>> 0;
+    const exact = signed * 17 - unsigned + 3;
+    const atBoundary = unsigned * 2097152;
+    const rounded = unsigned * 2097153 + 1;
+    const values = new Uint32Array(2);
+    for (let i = 0; i < values.length; ++i) values[i] = exact + i;
+    values[unsigned] = signed * 31;
+    console.log(values[0], values[1], exact | 0, atBoundary | 0, rounded | 0, (signed * 1.5) | 0);
+    return exact;
+}
+
+console.log(writeIntegerExpressions(-2147483648, 4294967295));
+console.log(writeIntegerExpressions(2147483647, 1));
