@@ -89,6 +89,29 @@ console.log(firstEdits[0].content, firstAlias.length);
 console.log(secondEdits[1].offset, secondEdits[0].content, secondEdits.length);
 console.log(collectEdits(false, "inline")[1].length);
 
+function traceEditFlag(early: boolean): boolean {
+    console.log("edit flag", early);
+    return early;
+}
+
+function traceEditContent(content: string): string {
+    console.log("edit content", content);
+    if (content === "stop") throw new Error("stop editing");
+    return content;
+}
+
+function forwardEdits(early: boolean, content: string): Edit[] {
+    return collectEdits(traceEditFlag(early), traceEditContent(content));
+}
+
+function forwardAgain(content: string): Edit[] {
+    return forwardEdits(false, content);
+}
+
+const forwardedEdits = forwardAgain("wrapped");
+console.log(forwardedEdits.length, forwardedEdits[1].content);
+try { console.log(forwardAgain("stop").length); } catch { console.log("forwarded edit failed"); }
+
 type HuffmanLeaf = { s: number; f: number };
 
 function sortByCodeLength(): number {

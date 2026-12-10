@@ -14,7 +14,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, int?> RecordListWrites = [];
     internal readonly Dictionary<int, Node> RecordSortComparators = [];
     internal sealed record RecordSort(Node Comparator, int[] Reads, int Capture);
-    sealed record RecordListReturn(int Function, Dictionary<int, bool> Aliases);
+    sealed record RecordListReturn(HashSet<int> Functions, Dictionary<int, bool> Aliases);
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, Dictionary<int, int> Copies,
         Dictionary<int, RecordSort> Sorts, List<int> DeferredItems, Dictionary<int, int?> Replacements,
@@ -274,11 +274,17 @@ internal sealed partial class MlirPlainClasses
                 if (id == 0 || incoming[reference] != 1 || incoming[id] != 1) return;
                 var member = N(id);
                 if (member.left != reference || member.third != 0 || member.fourth != 0) return;
-                if (member.kind == NodeKind.Return && binding.Scope > 0 && N(reference).kind == NodeKind.Name &&
-                    N(reference).symbol == list)
+                if (member.kind == NodeKind.Return)
                 {
-                    if (FunctionOwner(id) != FunctionOwner(declarations[list].Single().Key)) return;
-                    if (result == null && !FollowReturns(id)) return;
+                    var returned = N(reference);
+                    if (returned.kind == NodeKind.Name && binding.Scope > 0 && returned.symbol == list)
+                    {
+                        int owner = FunctionOwner(id);
+                        if (owner == 0 || owner != FunctionOwner(declarations[list].Single().Key) ||
+                            result?.Functions.Contains(N(owner).symbol) != true && !FollowReturns(owner)) return;
+                    }
+                    else if (returned.kind != NodeKind.Call || result == null ||
+                        !FollowReturns(FunctionOwner(id), reference)) return;
                 }
                 else if (result != null && member.kind == NodeKind.Variable && captures.Declarations.TryGetValue(id, out var alias))
                 {
@@ -357,13 +363,13 @@ internal sealed partial class MlirPlainClasses
             literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies, sorts,
                 deferredItems, replacements, map, Result: result));
 
-            bool FollowReturns(int firstReturn)
+            bool FollowReturns(int function, int forwardedCall = 0)
             {
-                int function = FunctionOwner(firstReturn);
                 if (function == 0) return false;
                 var target = N(function);
                 int symbol = target.symbol;
                 if (get_type(target.type, c).kind != TypeKind.Array ||
+                    result?.Functions.Contains(symbol) == true ||
                     ListResults.ContainsKey(symbol) || RecordResults.ContainsKey(symbol) ||
                     captures.OwnedArrayReturns.ContainsKey(symbol) || captures.ReturnedClosureFactories.ContainsKey(symbol) ||
                     captures.ByteRecordReturns.Contains(symbol) || captures.ErrorResults.Contains(symbol)) return false;
@@ -373,9 +379,14 @@ internal sealed partial class MlirPlainClasses
                 if (!directCalls.TryGetValue(symbol, out var sites)) return false;
                 returns ??= ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(FunctionOwner);
                 var exits = RecordReturnExpressions(target, c, captures, returns, incoming);
-                if (exits.Length == 0 || exits.Any(exit => incoming[exit] != 1 ||
+                if (forwardedCall != 0)
+                {
+                    if (exits.Length != 1 || exits[0] != forwardedCall) return false;
+                }
+                else if (exits.Length == 0 || exits.Any(exit => incoming[exit] != 1 ||
                     N(exit) is not { kind: NodeKind.Name } value || value.symbol != list)) return false;
-                result = new(symbol, []);
+                result ??= new([], []);
+                result.Functions.Add(symbol);
                 foreach (int call in sites.Calls) pending.Enqueue(call);
                 return true;
             }
@@ -612,7 +623,7 @@ internal sealed partial class MlirPlainClasses
         }
         if (list.Result is {} result)
         {
-            ListResults.Add(result.Function, layout);
+            foreach (int function in result.Functions) ListResults.Add(function, layout);
             foreach (var (symbol, moduleAlias) in result.Aliases)
             {
                 Lists.Add(symbol, layout);

@@ -67,3 +67,9 @@ function returnedEntries(): { value: number }[] {
 }
 const reflectedEntries = returnedEntries();
 console.log(reflectedEntries.length, Object.keys(reflectedEntries).join(","));
+
+function mixedForwarding(forward: boolean): { value: number }[] {
+    if (forward) return returnedEntries();
+    return [{ value: 5 }];
+}
+console.log(mixedForwarding(false)[0].value, mixedForwarding(true)[0].value);
