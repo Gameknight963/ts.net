@@ -159,3 +159,21 @@ function computedEntry(name: string): number {
 }
 
 console.log(computedEntry("docs"), initializerOrder);
+
+const byteSource = new Uint8Array([11, 12, 13, 14]);
+const wordSource = new Uint16Array([21, 22, 23, 24]);
+const ranges: Record<string, [Uint8Array, Uint16Array]> = {};
+ranges["first"] = [byteSource, wordSource.subarray(2, 4)];
+ranges["second"] = [byteSource.subarray(1, 3), wordSource];
+ranges["empty"] = [byteSource.subarray(2, 2), wordSource.subarray(1, 1)];
+const [allBytes, someWords] = ranges["first"];
+const [someBytes, allWords] = ranges["second"];
+const [emptyBytes, emptyWords] = ranges["empty"];
+someBytes[0] = 70;
+someWords[0] = 700;
+allBytes[2] = 71;
+allWords[3] = 701;
+emptyBytes[0] = 9;
+emptyWords[0] = 99;
+console.log(allBytes[1], someBytes[1], allWords[2], someWords[1], emptyBytes.length, emptyWords.length);
+console.log(byteSource[2], wordSource[1]);

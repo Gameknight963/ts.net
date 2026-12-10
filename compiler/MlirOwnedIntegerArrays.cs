@@ -359,12 +359,15 @@ internal sealed partial class MlirCapturePlan
             if (viewSuccessors.TryGetValue(current, out var destinations))
                 foreach (int destination in destinations)
                     if (viewValues.Add(destination)) views.Enqueue(destination);
+        var tupleViews = tupleElements.Where(viewValues.Contains).Select(id => tupleColumns[id])
+            .Where(column => column.AllowsViews).Distinct().SelectMany(column => column.Producers).ToHashSet();
         if (viewValues.Count != 0 &&
             (bindings.Keys.Any(symbol => viewValues.Contains(declarations[symbol].Single().Key) &&
                 (optional.ContainsKey(symbol) || nullableLocals.Contains(symbol) || uninitialized.Contains(symbol) || CanBorrowCapturedArray(symbol))) ||
              recordFields.Keys.Any(viewValues.Contains) ||
-             tupleElements.Any(viewValues.Contains) ||
-             patternBindings.Values.Any(binding => binding.Producers.Any(viewValues.Contains)))) return;
+             tupleElements.Any(id => viewValues.Contains(id) && !tupleViews.Contains(id)) ||
+             patternBindings.Values.Any(binding => binding.Producers.Any(id =>
+                 viewValues.Contains(id) && !tupleViews.Contains(id))))) return;
         foreach (var (id, view) in arrayViews) OwnedArrayViews.Add(id, view);
         foreach (int id in viewValues)
             if (values.TryGetValue(id, out string storage)) viewValueStorage.Add(id, ViewStorageForArray(storage));
@@ -392,8 +395,11 @@ internal sealed partial class MlirCapturePlan
         foreach (var (id, storage) in missingLiterals) MissingOwnedArrayLiterals.Add(id, storage);
         foreach (var (id, storage) in guardedReads) GuardedOwnedArrayReads.Add(id, storage);
         foreach (var (id, storage) in projections) OptionalOwnedArrayProjections.Add(id, storage);
-        foreach (var (symbol, binding) in patternBindings) RequiredRecordArrayBindings.Add(symbol, (binding.Pattern, binding.Storage));
-        foreach (int id in tupleElements) OwnedArrayTupleElements.Add(id, values[id]);
+        foreach (var (symbol, binding) in patternBindings)
+            RequiredRecordArrayBindings.Add(symbol, (binding.Pattern, binding.Producers.Any(tupleViews.Contains)
+                ? ViewStorageForArray(binding.Storage) : binding.Storage));
+        foreach (int id in tupleElements)
+            OwnedArrayTupleElements.Add(id, tupleViews.Contains(id) ? ViewStorageForArray(values[id]) : values[id]);
         foreach (var record in activeByteRecords)
         {
             if (record.Function != 0) ByteRecordReturns.Add(record.Function);
@@ -474,7 +480,8 @@ internal sealed partial class MlirCapturePlan
 
         void LinkArrayValue(string storage, int source, int destination)
         {
-            if (windowCalls.Count == 0 || ViewStorageForArray(storage) == null) return;
+            if (ViewStorageForArray(storage) == null ||
+                windowCalls.Count == 0 && PlainClasses.TupleMapCandidates.Count == 0) return;
             if (!viewSuccessors.TryGetValue(source, out var links)) viewSuccessors.Add(source, links = []);
             links.Add(destination);
         }
@@ -576,7 +583,12 @@ internal sealed partial class MlirCapturePlan
                 foreach (var (pattern, symbol) in column.Bindings)
                 {
                     patternBindings.Add(symbol, (pattern, storage, column.Producers));
-                    foreach (int read in names[symbol]) Queue(read, storage);
+                    foreach (int read in names[symbol])
+                    {
+                        Queue(read, storage);
+                        if (column.AllowsViews)
+                            foreach (int producer in column.Producers) LinkArrayValue(storage, producer, read);
+                    }
                 }
                 return true;
             }

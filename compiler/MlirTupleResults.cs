@@ -135,7 +135,7 @@ internal sealed partial class MlirPlainClasses
 
 internal sealed partial class MlirCapturePlan
 {
-    sealed record OwnedTupleColumn(int[] Producers, (int Pattern, int Symbol)[] Bindings);
+    sealed record OwnedTupleColumn(int[] Producers, (int Pattern, int Symbol)[] Bindings, bool AllowsViews);
 
     Dictionary<int, OwnedTupleColumn> FindOwnedTupleColumns(Compiler c, ILookup<int, int> names,
         ILookup<int, int> functionValues, ILookup<int, int> returns,
@@ -147,10 +147,10 @@ internal sealed partial class MlirCapturePlan
             var expressions = MlirPlainClasses.RecordReturnExpressions(site.Function, c, this, returns, incoming);
             if (MlirPlainClasses.FindTupleResult(c, this, site, expressions, incoming) is {} tuple) AddColumns(tuple);
         }
-        foreach (var map in PlainClasses.TupleMapCandidates) AddColumns(map.Values);
+        foreach (var map in PlainClasses.TupleMapCandidates) AddColumns(map.Values, allowsViews: true);
         return columns;
 
-        void AddColumns(MlirPlainClasses.TupleResult tuple)
+        void AddColumns(MlirPlainClasses.TupleResult tuple, bool allowsViews = false)
         {
             int count = tuple.Returns[0].Elements.Length;
             var bindings = Enumerable.Range(0, count).Select(_ => new List<(int Pattern, int Symbol)>()).ToArray();
@@ -159,7 +159,7 @@ internal sealed partial class MlirCapturePlan
             {
                 var producers = new int[tuple.Returns.Length];
                 for (int result = 0; result < producers.Length; result++) producers[result] = tuple.Returns[result].Elements[index];
-                var column = new OwnedTupleColumn(producers, bindings[index].ToArray());
+                var column = new OwnedTupleColumn(producers, bindings[index].ToArray(), allowsViews);
                 foreach (int producer in producers) columns.Add(producer, column);
             }
 
