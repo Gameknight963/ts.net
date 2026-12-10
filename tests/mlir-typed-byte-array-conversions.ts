@@ -39,6 +39,16 @@ alias[1] = 500;
 console.log(values.join(","), original[0], original[1], alias.length);
 console.log(Array.from(original.subarray(1, 3)).join("-"));
 console.log(Array.from(empty).length);
+console.log(original.join(), original.join(undefined), original.join(""), empty.join("-"));
+console.log(original.subarray(1, 3).join("😀"));
+function byteJoinSeparator(): string {
+    original[0] = 255;
+    return "|";
+}
+console.log(original.join(byteJoinSeparator()), original[0]);
+original[0] = 10;
+// @ts-expect-error JavaScript evaluates ignored arguments before joining.
+console.log(original.join(undefined, byteJoinSeparator()));
 
 const codeUnits = new Uint8Array([0, 127, 128, 233, 255]);
 // @ts-expect-error JavaScript apply accepts the array-like byte buffer.

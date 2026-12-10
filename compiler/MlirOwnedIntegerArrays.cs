@@ -23,6 +23,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> OwnedArrayFallbacks = [];
     internal readonly Dictionary<int, string> OwnedArrayRecordFields = [];
     internal readonly HashSet<int> OwnedArrayAssertions = [];
+    internal readonly HashSet<int> ByteJoinReceivers = [];
     internal readonly Dictionary<int, (int Operand, bool PresentOnTrue)> OwnedArrayPresenceComparisons = [];
     readonly Dictionary<int, string> ownedArrayCalls = [];
     readonly Dictionary<int, string> viewValueStorage = [];
@@ -163,6 +164,7 @@ internal sealed partial class MlirCapturePlan
         var recordArrayTests = new HashSet<int>();
         var decodeInputs = new HashSet<int>();
         var byteArrayToNumbers = new HashSet<int>();
+        var byteJoinReceivers = new HashSet<int>();
         var byteCodeUnitCalls = new Dictionary<int, int>();
         var assertions = new HashSet<int>();
         var presenceComparisons = new Dictionary<int, (int Operand, bool PresentOnTrue)>();
@@ -218,6 +220,15 @@ internal sealed partial class MlirCapturePlan
             {
                 byteArrayToNumbers.Add(parent);
                 continue;
+            }
+            if (storage == Uint8ArrayStorage && use.kind == NodeKind.Property && incoming[parent] == 1)
+            {
+                int call = Parents.at(parent);
+                if (incoming[call] == 1 && N(call).left == parent && MethodReceiver(N(call), "join", c) == id)
+                {
+                    byteJoinReceivers.Add(id);
+                    continue;
+                }
             }
             if (storage == Uint8ArrayStorage && incoming[parent] == 1 && ByteCodeUnitSource(use, c) == id)
             {
@@ -342,6 +353,7 @@ internal sealed partial class MlirCapturePlan
             if (values.TryGetValue(id, out string storage)) viewValueStorage.Add(id, ViewStorageForArray(storage));
         typedDecodeInputs.UnionWith(decodeInputs);
         ByteArrayToNumbers.UnionWith(byteArrayToNumbers);
+        ByteJoinReceivers.UnionWith(byteJoinReceivers);
         foreach (var (call, source) in byteCodeUnitCalls) ByteCodeUnitCalls.Add(call, source);
         foreach (var (symbol, storage) in bindings)
             TypedArrayBindings.Add(symbol, viewValues.Contains(declarations[symbol].Single().Key)
@@ -1011,6 +1023,12 @@ internal sealed partial class MlirFrontend
     void DeclareOwnedArrayHelpers()
     {
         DeclareByteViewHelpers();
+        if (captures.ByteJoinReceivers.Count != 0)
+        {
+            module.AppendLine($"  func.func private @__tsnet_check_byte_join_receiver({RawByteArray})");
+            module.AppendLine($"  func.func private @__tsnet_join_byte_array({RawByteArray}, !tsnet.string) -> !tsnet.string");
+            module.AppendLine($"  func.func private @__tsnet_join_byte_view({ByteViewStorage}, !tsnet.string) -> !tsnet.string");
+        }
         if (captures.ByteArrayToNumbers.Count != 0)
         {
             module.AppendLine($"  func.func private @__tsnet_number_array_from_bytes({RawByteArray}) -> {NumericArrayStorage}");
@@ -1061,6 +1079,9 @@ internal sealed partial class MlirFrontend
     static void BindOwnedArrayHelpers(Dictionary<string, MlirExternalBinding> bindings)
     {
         BindByteViewHelpers(bindings);
+        bindings.Add("__tsnet_check_byte_join_receiver", new("Tsnet.Runtime", "", "Js", "MlirCheckByteJoinReceiver"));
+        bindings.Add("__tsnet_join_byte_array", new("Tsnet.Runtime", "", "Js", "MlirJoinByteArray"));
+        bindings.Add("__tsnet_join_byte_view", new("Tsnet.Runtime", "", "Js", "MlirJoinByteView"));
         bindings.Add("__tsnet_try_typed_forward_byte_copy", new("Tsnet.Runtime", "", "Js", "MlirTryTypedForwardByteCopy"));
         bindings.Add("__tsnet_number_array_from_bytes", new("Tsnet.Runtime", "", "TypedNumberArray", "FromBytes"));
         bindings.Add("__tsnet_number_array_from_byte_view", new("Tsnet.Runtime", "", "TypedNumberArray", "FromByteView"));

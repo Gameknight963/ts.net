@@ -580,12 +580,48 @@ internal sealed partial class MlirFrontend
                 node.kind == NodeKind.Name && owner.captures.TypedArrayBindings.GetValueOrDefault(node.symbol) == NumericArrayStorage;
         }
 
+        Value ArrayJoinSeparator(int first)
+        {
+            var separator = Text(",");
+            for (int argument = first; argument != 0; argument = N(argument).next)
+            {
+                var source = N(argument);
+                if (source.kind == NodeKind.Spread)
+                    throw RejectTyped(source, "Spread array arguments require the compatibility path");
+                if (source.kind == NodeKind.Undefined)
+                {
+                    if (source.left != 0) Expression(source.left);
+                    continue;
+                }
+                var value = Expression(argument);
+                if (argument != first || value.Missing) continue;
+                if (value.Type != "!tsnet.string")
+                    throw RejectTyped(source, "Array join requires a string separator");
+                separator = value.Defined == null ? value :
+                    Instruction($"arith.select {value.Defined}, {value.Name}, {separator.Name} : !tsnet.string", "!tsnet.string");
+            }
+            return separator;
+        }
+
         bool TryTypedArrayMethodCall(Node call, out Value result)
         {
             result = default;
             var target = N(call.left);
             if (target.kind != NodeKind.Property || target.left == 0 || target.right != 0 || target.third != 0 ||
                 target.fourth != 0) return false;
+            if (owner.captures.ByteJoinReceivers.Contains(target.left))
+            {
+                var bytes = Expression(target.left);
+                if (bytes.Type == ByteViewStorage)
+                    result = Call("__tsnet_join_byte_view", "!tsnet.string", bytes, ArrayJoinSeparator(call.children));
+                else
+                {
+                    bytes = Expect(bytes, RawByteArray, call);
+                    Effect("__tsnet_check_byte_join_receiver", bytes);
+                    result = Call("__tsnet_join_byte_array", "!tsnet.string", bytes, ArrayJoinSeparator(call.children));
+                }
+                return true;
+            }
             var sourceArray = N(target.left);
             bool strings = owner.NoDynamic && (IsStringArrayConstruction(target.left, sourceArray) ||
                 owner.captures.IsTypedStringArrayExpression(target.left, C));
@@ -622,25 +658,7 @@ internal sealed partial class MlirFrontend
             string family = strings ? "string" : "numeric";
             if (method == "join")
             {
-                var separator = Text(",");
-                for (int argument = call.children; argument != 0; argument = N(argument).next)
-                {
-                    var source = N(argument);
-                    if (source.kind == NodeKind.Spread)
-                        throw RejectTyped(source, "Spread array arguments require the compatibility path");
-                    if (source.kind == NodeKind.Undefined)
-                    {
-                        if (source.left != 0) Expression(source.left);
-                        continue;
-                    }
-                    var value = Expression(argument);
-                    if (argument != call.children || value.Missing) continue;
-                    if (value.Type != "!tsnet.string")
-                        throw RejectTyped(source, "Array join requires a string separator");
-                    separator = value.Defined == null ? value :
-                        Instruction($"arith.select {value.Defined}, {value.Name}, {separator.Name} : !tsnet.string", "!tsnet.string");
-                }
-                result = Call($"__tsnet_join_{family}_array", "!tsnet.string", array, separator);
+                result = Call($"__tsnet_join_{family}_array", "!tsnet.string", array, ArrayJoinSeparator(call.children));
                 return true;
             }
             var values = new List<Value>();

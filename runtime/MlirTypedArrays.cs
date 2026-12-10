@@ -1,5 +1,7 @@
 using System;
+using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text;
 
 public static partial class Js
 {
@@ -40,6 +42,32 @@ public static partial class Js
     public static bool MlirInt32ArrayPresent(int[] values) => OwnedArrayPresent(values);
 
     static bool OwnedArrayPresent<T>(T[] values) => values != null && !ReferenceEquals(values, NullArray<T>.Value);
+
+    public static void MlirCheckByteJoinReceiver(byte[] values)
+    {
+        if (OwnedArrayPresent(values)) return;
+        string receiver = values == null ? "undefined" : "null";
+        throw MakeThrown(new JsCaughtError("TypeError", $"Cannot read properties of {receiver} (reading 'join')"));
+    }
+
+    public static string MlirJoinByteArray(byte[] values, string separator) => JoinByteSpan(values, separator);
+
+    public static string MlirJoinByteView(ArraySegment<byte> values, string separator) => JoinByteSpan(values.AsSpan(), separator);
+
+    static string JoinByteSpan(ReadOnlySpan<byte> values, string separator)
+    {
+        if (values.IsEmpty) return "";
+        separator ??= "null";
+        var result = new StringBuilder();
+        Span<char> digits = stackalloc char[3];
+        for (int i = 0; i < values.Length; i++)
+        {
+            if (i != 0) result.Append(separator);
+            values[i].TryFormat(digits, out int written, provider: CultureInfo.InvariantCulture);
+            result.Append(digits[..written]);
+        }
+        return result.ToString();
+    }
 
     public static byte[] MlirRequireUint8ArrayIndex(byte[] values, double? index) => RequireOwnedArrayIndex(values, index);
     public static ushort[] MlirRequireUint16ArrayIndex(ushort[] values, double? index) => RequireOwnedArrayIndex(values, index);
