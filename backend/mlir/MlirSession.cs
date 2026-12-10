@@ -18,6 +18,7 @@ public sealed class MlirSession : IDisposable
     const string TypedCleanup = ",tsnet-drop-unused-string-proofs)";
     public const string DefaultPipeline = "builtin.module(" + InlinePass + AfterInlining + ")";
     public const string TypedDefaultPipeline = "builtin.module(tsnet-inline-typed" + AfterInlining + TypedCleanup;
+    const string TypedBoundedInliningPipeline = "builtin.module(tsnet-inline-typed{inlining-threshold=100}" + AfterInlining + TypedCleanup;
     const string TypedFullInliningPipeline = "builtin.module(" + InlinePass + AfterInlining + TypedCleanup;
     static readonly string KeptCallsAttribute = Convert.ToHexString("tsnet.kept_large_calls"u8);
     static readonly Encoding Utf8 = new UTF8Encoding(false, true);
@@ -28,7 +29,7 @@ public sealed class MlirSession : IDisposable
     public MlirSession()
     {
         try {
-            if (Native.AbiVersion() != 30)
+            if (Native.AbiVersion() != 31)
                 throw new NotSupportedException("The MLIR bridge has an incompatible ABI. Rebuild the bridge and compiler together.");
         }
         catch (DllNotFoundException error) {
@@ -102,8 +103,20 @@ public sealed class MlirSession : IDisposable
         MlirModuleSnapshot OptimizeForBindings(string passes) => OptimizeSnapshot(source,
             passes.Replace(",tsnet-string-scans,", scanPass, StringComparison.Ordinal), allowUnregisteredDialects);
 
+        if (pipeline != TypedDefaultPipeline) return Emit(OptimizeForBindings(pipeline));
+        var bounded = OptimizeForBindings(TypedBoundedInliningPipeline);
+        try
+        {
+            return Emit(KeptCalls(bounded) is { } retained
+                ? bounded with { Attributes = bounded.Attributes.Remove(retained) } : bounded);
+        }
+        catch (Exception error) when (error is MlirTypedRejectionException or MlirStringRepresentationException)
+        {
+            // An inlined call can be required for a typed argument or result proof.
+            // Retry with the ordinary inliner even when the size limit left no marker.
+        }
+
         var module = OptimizeForBindings(pipeline);
-        if (pipeline != TypedDefaultPipeline) return Emit(module);
         var marker = KeptCalls(module);
         if (marker == null) return Emit(module);
         try

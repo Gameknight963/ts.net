@@ -153,6 +153,8 @@ struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
     InlineTyped(const InlineTyped &other) : PassWrapper(other) {}
     Option<std::string> inlineFunction{*this, "inline-function",
         llvm::cl::desc("Inline one otherwise retained function named by its hexadecimal symbol")};
+    Option<unsigned> inliningThreshold{*this, "inlining-threshold",
+        llvm::cl::desc("Maximum callee size as a percentage of the caller size"), llvm::cl::init(-1U)};
     StringRef getArgument() const override { return "tsnet-inline-typed"; }
     StringRef getDescription() const override { return "Inline typed calls while keeping large bodies separate"; }
 
@@ -207,7 +209,11 @@ struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
         if (!keptNames.empty()) module->setAttr("tsnet.kept_large_calls", StringAttr::get(&getContext(), keptNames));
 
         OpPassManager inliner(ModuleOp::getOperationName());
-        auto result = parsePassPipeline("inline{default-pipeline=\"canonicalize{top-down=false}\"}", inliner);
+        std::string pipeline = "inline{default-pipeline=\"canonicalize{top-down=false}\"";
+        if (inliningThreshold.getValue() != -1U)
+            pipeline += " inlining-threshold=" + std::to_string(inliningThreshold.getValue());
+        pipeline += '}';
+        auto result = parsePassPipeline(pipeline, inliner);
         if (succeeded(result)) result = runPipeline(inliner, module);
         if (failed(result)) return signalPassFailure();
         for (auto function : module.getOps<func::FuncOp>()) function->removeAttr(tsnet::keepCallAttr);
