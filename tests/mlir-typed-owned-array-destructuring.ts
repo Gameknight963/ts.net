@@ -95,3 +95,17 @@ function readLocalLabel(input: string): boolean {
 const { label: moduleLabel, buffer: moduleBuffer } = labelBuffer("zip");
 console.log(moduleLabel, moduleLabel.length, moduleBuffer.length);
 console.log(readLocalLabel(""), readLocalLabel("entry"));
+
+const headerBytes = new Uint8Array([1, 2]);
+function section(input: Uint8Array, reuse: boolean): readonly [Uint8Array, number] {
+    if (reuse) return [input, noteInitializer(1)] as const;
+    return [new Uint8Array([255, 7, 8]), noteInitializer(2)] as const;
+}
+
+function payloadLength(bytes: Uint8Array): number { return bytes.length; }
+const [sectionBytes, sectionStart] = section(headerBytes, false);
+const [sectionAlias, aliasStart] = section(headerBytes, true);
+const [, skippedStart] = section(headerBytes, true);
+sectionAlias[0] = 111;
+console.log(sectionBytes.join("|"), payloadLength(sectionBytes), headerBytes[0]);
+console.log(sectionStart, aliasStart, skippedStart, initializerOrder);

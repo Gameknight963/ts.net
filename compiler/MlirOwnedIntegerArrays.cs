@@ -19,6 +19,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, string> GuardedOwnedArrayReads = [];
     internal readonly Dictionary<int, string> OptionalOwnedArrayProjections = [];
     internal readonly Dictionary<int, (int Pattern, string Storage)> RequiredRecordArrayBindings = [];
+    internal readonly Dictionary<int, string> OwnedArrayTupleElements = [];
     internal readonly HashSet<int> GuardedRecordArrayTests = [];
     internal readonly HashSet<int> OwnedArrayFallbacks = [];
     internal readonly Dictionary<int, string> OwnedArrayRecordFields = [];
@@ -173,6 +174,9 @@ internal sealed partial class MlirCapturePlan
         var bindings = new Dictionary<int, string>();
         var required = new Dictionary<int, string>();
         var patternBindings = new Dictionary<int, (int Pattern, string Storage, int[] Producers)>();
+        Dictionary<int, OwnedTupleColumn> tupleColumns = null;
+        var tupleElements = new HashSet<int>();
+        var queuedTupleColumns = new HashSet<OwnedTupleColumn>();
         var pending = new Queue<int>();
         foreach (var (id, storage) in constructors) Queue(id, storage);
         foreach (int id in byteLiterals.Keys) Queue(id, Uint8ArrayStorage);
@@ -195,6 +199,7 @@ internal sealed partial class MlirCapturePlan
             if (!pending.TryDequeue(out int id))
             {
                 if (QueueRequiredRecordInput()) continue;
+                if (QueueTupleBindings()) continue;
                 if (!tryHints) break;
                 tryHints = false;
                 if (!SeedHintedOptionalArrayParameters()) return;
@@ -321,6 +326,7 @@ internal sealed partial class MlirCapturePlan
                 if (!BindReturn(parent, storage)) return;
                 LinkArrayValue(storage, id, FunctionOwner(parent));
             }
+            else if (use.kind == NodeKind.Array && PlanTupleElement(id)) continue;
             else if (use.kind == NodeKind.Call && use.left != id && calls.TryGetValue(parent, out var site))
             {
                 int position = Array.IndexOf(site.group.Arguments[site.index], id);
@@ -332,7 +338,7 @@ internal sealed partial class MlirCapturePlan
             }
             else if (!IsFixedViewElement(id) && !OwnedArrayUse(id, c, allowRecordField: true)) return;
         }
-        if (!BindArrayPresenceParameters() ||
+        if (!BindArrayPresenceParameters() || tupleElements.Any(id => !queuedTupleColumns.Contains(tupleColumns[id])) ||
             required.Any(entry => values.GetValueOrDefault(entry.Key) != entry.Value) ||
             aliases.Any(alias => alias.Conversions.Any(site => !byteConversions.ContainsKey(site)))) return;
         // Representation follows values into their destinations. In particular a
@@ -347,6 +353,7 @@ internal sealed partial class MlirCapturePlan
             (bindings.Keys.Any(symbol => viewValues.Contains(declarations[symbol].Single().Key) &&
                 (optional.ContainsKey(symbol) || nullableLocals.Contains(symbol) || uninitialized.Contains(symbol) || CanBorrowCapturedArray(symbol))) ||
              recordFields.Keys.Any(viewValues.Contains) ||
+             tupleElements.Any(viewValues.Contains) ||
              patternBindings.Values.Any(binding => binding.Producers.Any(viewValues.Contains)))) return;
         foreach (var (id, view) in arrayViews) OwnedArrayViews.Add(id, view);
         foreach (int id in viewValues)
@@ -376,6 +383,7 @@ internal sealed partial class MlirCapturePlan
         foreach (var (id, storage) in guardedReads) GuardedOwnedArrayReads.Add(id, storage);
         foreach (var (id, storage) in projections) OptionalOwnedArrayProjections.Add(id, storage);
         foreach (var (symbol, binding) in patternBindings) RequiredRecordArrayBindings.Add(symbol, (binding.Pattern, binding.Storage));
+        foreach (int id in tupleElements) OwnedArrayTupleElements.Add(id, values[id]);
         OwnedArrayFallbacks.UnionWith(fallbacks);
         foreach (var (id, storage) in recordFields) OwnedArrayRecordFields.Add(id, storage);
         GuardedRecordArrayTests.UnionWith(recordArrayTests);
@@ -501,6 +509,34 @@ internal sealed partial class MlirCapturePlan
 
                 patternBindings.Add(name.symbol, (pattern, storage, producers));
                 foreach (int read in names[name.symbol]) Queue(read, storage);
+                return true;
+            }
+            return false;
+        }
+
+        bool PlanTupleElement(int element)
+        {
+            tupleColumns ??= FindOwnedTupleColumns(c, names, functionValues, returns, declarations, incoming);
+            return tupleColumns.ContainsKey(element) && tupleElements.Add(element);
+        }
+
+        bool QueueTupleBindings()
+        {
+            foreach (int element in tupleElements)
+            {
+                var column = tupleColumns[element];
+                string storage = values[element];
+                if (queuedTupleColumns.Contains(column) || column.Producers.Any(id => values.GetValueOrDefault(id) != storage))
+                    continue;
+                if (column.Bindings.Any(binding => patternBindings.ContainsKey(binding.Symbol) || bindings.ContainsKey(binding.Symbol) ||
+                    names[binding.Symbol].Any(read => values.TryGetValue(read, out string known) && known != storage ||
+                        required.TryGetValue(read, out string expected) && expected != storage))) continue;
+                queuedTupleColumns.Add(column);
+                foreach (var (pattern, symbol) in column.Bindings)
+                {
+                    patternBindings.Add(symbol, (pattern, storage, column.Producers));
+                    foreach (int read in names[symbol]) Queue(read, storage);
+                }
                 return true;
             }
             return false;

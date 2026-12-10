@@ -56,6 +56,33 @@ internal sealed partial class MlirPlainClasses
         internal bool Unsupported;
     }
 
+    static int SoleReturn(Node function, Compiler c)
+    {
+        if (function.left == 0) return 0;
+        var body = get_node(function.left, c);
+        var first = body.kind == NodeKind.Block && body.children != 0 ? get_node(body.children, c) : body;
+        return first.kind == NodeKind.Return && first.next == 0 ? first.left : 0;
+    }
+
+    internal static int[] RecordReturnExpressions(Node function, Compiler c, MlirCapturePlan captures,
+        ILookup<int, int> returns, int[] incoming)
+    {
+        int single = SoleReturn(function, c);
+        if (single != 0) return [single];
+        if (!AlwaysReturnsOrThrows(function.left, c)) return [];
+        int owner = get_symbol(function.symbol, c).function;
+        var expressions = new List<int>();
+        foreach (int statement in returns[owner])
+        {
+            var node = get_node(statement, c);
+            if (node.left == 0 || incoming[statement] != 1) return [];
+            for (int parent = captures.Parents.at(statement); parent != owner; parent = captures.Parents.at(parent))
+                if (parent == 0 || get_node(parent, c).kind == NodeKind.Try) return [];
+            expressions.Add(node.left);
+        }
+        return expressions.ToArray();
+    }
+
     internal void SelectRecordArguments(Compiler c, MlirCapturePlan captures)
     {
         // This marker is only used while matching literal properties against a proved layout.
@@ -63,13 +90,6 @@ internal sealed partial class MlirPlainClasses
         Node N(int id) => get_node(id, c);
         bool Shape(Node node) => node.type != 0 && get_type(node.type, c).kind == TypeKind.Shape;
         bool CouldBeRecord(Node node) => node.type != 0 && get_type(node.type, c).kind is TypeKind.Shape or TypeKind.Any;
-        int SoleReturn(Node function)
-        {
-            if (function.left == 0) return 0;
-            var body = N(function.left);
-            var statement = body.kind == NodeKind.Block && body.children != 0 ? N(body.children) : body;
-            return statement.kind == NodeKind.Return && statement.next == 0 ? statement.left : 0;
-        }
         IEnumerable<int> Nodes(int first)
         {
             for (int id = first; id != 0; id = N(id).next) yield return id;
@@ -135,23 +155,7 @@ internal sealed partial class MlirPlainClasses
             return id;
         }
 
-        int[] RecordReturns(Node function)
-        {
-            int single = SoleReturn(function);
-            if (single != 0) return [single];
-            if (!AlwaysReturnsOrThrows(function.left, c)) return [];
-            int owner = get_symbol(function.symbol, c).function;
-            var expressions = new List<int>();
-            foreach (int statement in functionReturns[owner])
-            {
-                var node = N(statement);
-                if (node.left == 0 || incoming[statement] != 1) return [];
-                for (int parent = captures.Parents.at(statement); parent != owner; parent = captures.Parents.at(parent))
-                    if (parent == 0 || N(parent).kind == NodeKind.Try) return [];
-                expressions.Add(node.left);
-            }
-            return expressions.ToArray();
-        }
+        int[] RecordReturns(Node function) => RecordReturnExpressions(function, c, captures, functionReturns, incoming);
 
         foreach (var list in literalLists)
         {
@@ -324,7 +328,7 @@ internal sealed partial class MlirPlainClasses
             var records = new List<RecordBinding>();
             if (CouldBeRecord(group.Targets[0]))
             {
-                var returns = group.Targets.Select(SoleReturn).ToArray();
+                var returns = group.Targets.Select(function => SoleReturn(function, c)).ToArray();
                 if (returns.Contains(0)) continue;
                 var representative = new RecordBinding(result: group.Targets[0].symbol);
                 for (int i = 0; i < group.Targets.Length; i++)
