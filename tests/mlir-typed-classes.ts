@@ -349,21 +349,26 @@ const secondDecoder = new Decoder(4);
 console.log(firstDecoder.advance(3), secondDecoder.advance(1), firstDecoder.advance(1));
 
 class ByteDecoder {
-    private buffer = new Uint8Array(1);
+    private buffer = new Uint8Array(2);
 
-    private append(bytes: Uint8Array): void {
+    private append(bytes: Uint8Array, offset?: number): void {
         if (bytes.length === 0) return;
-        this.buffer.set(bytes);
+        this.buffer.set(bytes, offset ?? 1);
     }
 
-    push(bytes: Uint8Array): void {
-        this.append(bytes);
+    push(bytes: Uint8Array, offset?: number, copy?: boolean): void {
+        if (copy !== false) this.append(bytes, offset);
     }
 
     first(): number { return this.buffer[0]; }
+    last(): number { return this.buffer[1]; }
 }
 
 const byteDecoder = new ByteDecoder();
-console.log(byteDecoder.push(new Uint8Array([5])) === undefined);
+const byteInput = new Uint8Array([5, 7]);
+console.log(byteDecoder.push(byteInput.subarray(1)) === undefined, byteDecoder.first(), byteDecoder.last());
 byteDecoder.push(new Uint8Array(0));
-console.log(byteDecoder.push(new Uint8Array([7])), byteDecoder.first());
+byteDecoder.push(new Uint8Array([8]), 0, false);
+console.log(byteDecoder.first(), byteDecoder.last());
+console.log(byteDecoder.push(new Uint8Array([9]), void byteDecoder.push(byteInput.subarray(0, 1), 0, true),
+    void byteDecoder.push(new Uint8Array(0))), byteDecoder.first(), byteDecoder.last());

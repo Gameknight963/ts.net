@@ -176,13 +176,13 @@ internal sealed partial class MlirFrontend
             var constructor = plan.Body == 0 ? default : owner.functions[plan.Body];
             var parameters = plan.Body == 0 ? [] : owner.SourceParameters(constructor).ToArray();
             int callbackFirstOptions = plan.CallbackFirstOptions;
-            Value firstCallback = callbackFirstOptions == 0 ? default : ConstructorArgument(node.children, parameters[1]);
+            Value firstCallback = callbackFirstOptions == 0 ? default : PlainClassArgument(node.children, parameters[1]);
             for (int argument = callbackFirstOptions == 0 ? node.children : 0; argument != 0; argument = N(argument).next)
             {
                 int position = arguments.Count;
                 if (plan.Body != 0)
                 {
-                    arguments.Add(ConstructorArgument(argument, parameters[position]));
+                    arguments.Add(PlainClassArgument(argument, parameters[position]));
                     continue;
                 }
                 bool optionalString = N(argument).kind == NodeKind.Undefined &&
@@ -211,14 +211,14 @@ internal sealed partial class MlirFrontend
             {
                 if (callbackFirstOptions != 0)
                 {
-                    arguments.Add(ConstructorArgument(callbackFirstOptions, parameters[0]));
+                    arguments.Add(PlainClassArgument(callbackFirstOptions, parameters[0]));
                     arguments.Add(firstCallback);
                 }
                 var inputs = new Value[parameters.Length + 1];
                 inputs[0] = instance;
                 for (int i = 0; i < parameters.Length; i++)
                 {
-                    var argument = i < arguments.Count ? arguments[i] : ConstructorArgument(0, parameters[i]);
+                    var argument = i < arguments.Count ? arguments[i] : PlainClassArgument(0, parameters[i]);
                     inputs[i + 1] = DirectArgument(argument, parameters[i], node);
                 }
                 Effect(owner.FunctionName(constructor), inputs);
@@ -226,14 +226,14 @@ internal sealed partial class MlirFrontend
             return instance;
         }
 
-        Value ConstructorArgument(int id, Node parameter)
+        Value PlainClassArgument(int id, Node parameter)
         {
             if (id != 0 && N(id).kind != NodeKind.Undefined) return DirectSourceArgument(id, parameter);
             string storage = owner.StorageType(parameter);
             if (storage == "!tsnet.string") return StringOperand(id);
             bool callback = storage.StartsWith("!tsnet.clr_delegate<", StringComparison.Ordinal);
             if (storage != "i1" && !callback) return DirectSourceArgument(id, parameter);
-            if (id != 0 && N(id).left != 0) Expression(N(id).left);
+            if (id != 0 && N(id).left != 0) DiscardExpression(N(id).left);
             if (callback) return CallbackOption(default, storage);
             return Boolean(false) with { Defined = Boolean(false).Name };
         }

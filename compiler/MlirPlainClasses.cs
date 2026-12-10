@@ -28,6 +28,13 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> Methods = [];
     internal readonly HashSet<int> Constructors = [];
     internal readonly HashSet<int> VoidMethods = [];
+
+    internal static bool CanOmitMethodParameter(Node parameter, Compiler c) =>
+        parameter is { kind: NodeKind.Variable, constant: true, type: not 0 } &&
+        OrdinaryForwardingParameter(parameter) && get_type(parameter.type, c).kind is TypeKind.Number or TypeKind.Boolean;
+
+    internal static bool MethodArgumentsFit(Node[] parameters, int supplied, Compiler c) =>
+        supplied <= parameters.Length && parameters.Skip(supplied).All(parameter => CanOmitMethodParameter(parameter, c));
     internal readonly HashSet<int> ConstructorRoutingStatements = [];
     internal readonly HashSet<int> ConstructorRoutingNames = [];
     internal readonly HashSet<int> ConstructorEmptyOptions = [];
@@ -542,8 +549,9 @@ internal sealed partial class MlirPlainClasses
                     voidMethods.Add(fn.symbol);
                 }
                 int firstParameter = fn.fourth == 0 ? fn.children : N(fn.fourth).next;
-                if (List(firstParameter).Any(param => N(param).kind != NodeKind.Variable || N(param).constant ||
-                    N(param).left != 0 || N(param).right != 0 || N(param).third != 0)) return;
+                if (List(firstParameter).Select(N).Any(param => param.kind != NodeKind.Variable ||
+                    param.constant && !CanOmitMethodParameter(param, c) ||
+                    param.left != 0 || param.right != 0 || param.third != 0)) return;
                 if (property.fourth == 0)
                 {
                     if (property.right != 0 || fields.ContainsKey(property.name) ||
@@ -812,7 +820,8 @@ internal sealed partial class MlirPlainClasses
                 int firstParameter = method.fourth == 0 ? method.children : N(method.fourth).next;
                 if (invocation.kind != NodeKind.Call || invocation.left != propertyId ||
                     List(invocation.children).Any(arg => N(arg).kind == NodeKind.Spread) ||
-                    List(invocation.children).Count() != List(firstParameter).Count()) return false;
+                    !MethodArgumentsFit(List(firstParameter).Select(N).ToArray(), List(invocation.children).Count(), c))
+                    return false;
                 if (property.fourth != 0) privateReferences.Add(property.fourth);
                 MarkNullableReceiver();
                 return calls.TryAdd(callId, N(functionId).symbol);

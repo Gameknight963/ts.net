@@ -883,7 +883,10 @@ internal sealed partial class MlirCapturePlan
                 if (parameters.Length == 0 || !parameters.All(OrdinaryForwardingParameter)) continue;
                 var sites = group.ToArray();
                 var arguments = sites.Select(site => MlirPlainClasses.CallbackNodes(c, N(site).children).ToArray()).ToArray();
-                if (arguments.Any(actuals => actuals.Length != parameters.Length)) continue;
+                if (arguments.Any(actuals => !MlirPlainClasses.MethodArgumentsFit(parameters, actuals.Length, c))) continue;
+                for (int i = 0; i < arguments.Length; i++)
+                    if (arguments[i].Length != parameters.Length)
+                        Array.Resize(ref arguments[i], parameters.Length);
                 yield return new(method, sites, arguments);
             }
         }

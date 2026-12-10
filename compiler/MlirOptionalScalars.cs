@@ -43,7 +43,7 @@ internal sealed partial class MlirFrontend
                         throw RejectTyped(source, "This operation requires a typed numeric argument");
                     return Convert(value, "f64", source);
                 }
-                if (node.left != 0) Expression(node.left);
+                if (node.left != 0) DiscardExpression(node.left);
             }
             return Constant(0) with { Defined = Boolean(false).Name };
         }

@@ -3283,7 +3283,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         int argument = n.children;
                         foreach (var parameter in owner.SourceParameters(targetMethod))
                         {
-                            arguments.Add(DirectArgument(DirectSourceArgument(argument, parameter), parameter, n));
+                            var value = MlirPlainClasses.CanOmitMethodParameter(parameter, C)
+                                ? PlainClassArgument(argument, parameter) : DirectSourceArgument(argument, parameter);
+                            arguments.Add(DirectArgument(value, parameter, n));
                             if (argument != 0) argument = N(argument).next;
                         }
                         if (owner.captures.PlainClasses.VoidMethods.Contains(typedMethod))
