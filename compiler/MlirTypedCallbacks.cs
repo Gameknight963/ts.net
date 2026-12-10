@@ -155,6 +155,9 @@ internal sealed partial class MlirPlainClasses
         parameter.constant && OrdinaryForwardingParameter(parameter) && parameter.type != 0 &&
         get_type(parameter.type, c).kind is TypeKind.Any or TypeKind.Shape;
 
+    internal static bool OrdinaryDefaultParameter(Node parameter) =>
+        parameter.left != 0 && parameter.constant && OrdinaryForwardingParameter(parameter with { left = 0 });
+
     internal static IEnumerable<int> CallbackNodes(Compiler c, int first)
     {
         for (int id = first; id != 0; id = get_node(id, c).next) yield return id;

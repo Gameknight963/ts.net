@@ -110,3 +110,9 @@ function isNullFilename(options: { filename?: string | null }): boolean {
 }
 
 console.log(isNullFilename({}), isNullFilename({ filename: null }), isNullFilename({ filename: "a" }));
+
+const readOnDemand = { get score(): number { console.log("default getter"); return 61; } };
+function readScore(options: { score: number } = readOnDemand): number {
+    return options.score;
+}
+console.log(readScore({ score: 16 }), readScore());

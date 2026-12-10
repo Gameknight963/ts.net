@@ -2151,6 +2151,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     {
                         var missing = owner.captures.OptionalOwnedArrayParameters.Contains(p.symbol) ? Not(OwnedArrayPresent(argument))
                             : owner.captures.LocalArrayDefaults.Contains(p.symbol) ? LocalArrayDefaultIsMissing(argument)
+                            : owner.captures.PlainClasses.DefaultRecordParameters.Contains(p.symbol) ? RecordsEqual(argument, MissingRecord(argument.Type))
                             : Paired(argument.Type) ? Not(Defined(argument))
                             : Call("__tsnet_is_undefined", "i1", argument);
                         // The present arm is known defined by the default's
@@ -3543,6 +3544,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 (MlirCapturePlan.IsMissingOwnedArrayArgument(id, C) ||
                     N(id) is { kind: NodeKind.Name } forwarded && owner.captures.OmittedParameters.Contains(forwarded.symbol)))
                 return Boolean(false) with { Defined = Boolean(false).Name };
+            if (owner.captures.PlainClasses.DefaultRecordParameters.Contains(parameter.symbol) &&
+                MlirPlainClasses.RecordDefaultArgumentMissing(id, C))
+            {
+                if (id != 0 && N(id).left != 0) Expression(N(id).left);
+                return MissingRecord(owner.StorageType(parameter));
+            }
             if (owner.captures.PlainClasses.OptionalRecordParameters.Contains(parameter.symbol) &&
                 MlirCapturePlan.IsMissingOwnedArrayArgument(id, C))
                 return MissingRecord(owner.StorageType(parameter));

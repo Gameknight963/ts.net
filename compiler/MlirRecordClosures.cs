@@ -455,10 +455,8 @@ internal sealed partial class MlirCapturePlan
         var adopted = new Dictionary<int, (OuterCapture Capture, HashSet<int> Readers)>();
         var erasedOwners = new HashSet<int>();
         PlanWrappers();
-        static bool HasOrdinaryDefault(Node parameter) => parameter.left != 0 && parameter.constant &&
-            OrdinaryForwardingParameter(parameter with { left = 0 });
         var recordRoots = MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming,
-                canOmit: HasOrdinaryDefault, supportsDefault: HasOrdinaryDefault)
+                canOmit: MlirPlainClasses.OrdinaryDefaultParameter, supportsDefault: MlirPlainClasses.OrdinaryDefaultParameter)
             .Concat(localSites).DistinctBy(sites => sites.Function.symbol);
         foreach (var record in PlainClasses.FindCallbackFieldRecords(c, this, roots, recordRoots, names, incoming, parameters))
             PlanWrappers(record);

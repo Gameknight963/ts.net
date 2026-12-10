@@ -716,3 +716,31 @@ function chooseRange(include: boolean): number {
 }
 console.log(chooseRange(true));
 try { chooseRange(false); } catch { console.log("missing chosen range receiver"); }
+
+type ScoreOptions = { enabled: boolean; weight: number };
+
+function nextDefaultScore(options: ScoreOptions = sharedScoreOptions): number {
+    options.weight = options.weight + 1;
+    return options.enabled ? options.weight : options.weight * 2;
+}
+
+console.log(nextDefaultScore({ enabled: true, weight: 2 }));
+try { nextDefaultScore(); } catch { console.log("default is not initialized"); }
+const sharedScoreOptions: ScoreOptions = { enabled: false, weight: 5 };
+
+function missingScoreArgument(): number {
+    console.log("evaluate missing score argument");
+    return 7;
+}
+
+console.log(nextDefaultScore(), nextDefaultScore(undefined), nextDefaultScore(void missingScoreArgument()));
+console.log(sharedScoreOptions.weight);
+
+function nextLiteralScore(options: ScoreOptions = { enabled: true, weight: 7 }): number {
+    options.weight = options.weight + 1;
+    return options.enabled ? options.weight : 0;
+}
+
+const suppliedScoreOptions: ScoreOptions = { enabled: true, weight: 13 };
+console.log(nextLiteralScore(), nextLiteralScore(), nextLiteralScore(suppliedScoreOptions));
+console.log(suppliedScoreOptions.weight);
