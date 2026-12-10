@@ -1424,7 +1424,8 @@ func exportIR(s *session) (result []byte, err error) {
 	for _, file := range files {
 		b.file = file
 		for _, n := range file.Statements.Nodes {
-			if n.Kind != ast.KindFunctionDeclaration || n.Body() == nil || unusedDeclarations[n] {
+			_, omitted := unusedDeclarations[n]
+			if n.Kind != ast.KindFunctionDeclaration || n.Body() == nil || omitted {
 				continue
 			}
 			name := "default"
@@ -1488,18 +1489,9 @@ func exportIR(s *session) (result []byte, err error) {
 			b.usingStack = b.newUsingStack()
 		}
 		child := 0
-		var exportAssignment *ast.Node
-		for _, n := range file.Statements.Nodes {
-			if n.Kind == ast.KindFunctionDeclaration || unusedDeclarations[n] {
-				continue
-			}
-			if n.Kind == ast.KindExportAssignment && n.AsExportAssignment().IsExportEquals {
-				exportAssignment = n
-				continue
-			}
-			id := b.lower(n)
+		appendStatement := func(id int) {
 			if id == 0 {
-				continue
+				return
 			}
 			if child == 0 {
 				b.nodes[block-1].children = id
@@ -1508,13 +1500,25 @@ func exportIR(s *session) (result []byte, err error) {
 			}
 			child = id
 		}
-		if exportAssignment != nil {
-			id := b.lower(exportAssignment)
-			if child == 0 {
-				b.nodes[block-1].children = id
-			} else {
-				b.nodes[child-1].next = id
+		var exportAssignment *ast.Node
+		for _, n := range file.Statements.Nodes {
+			if n.Kind == ast.KindFunctionDeclaration {
+				continue
 			}
+			if effects, omitted := unusedDeclarations[n]; omitted {
+				for _, expression := range effects {
+					appendStatement(b.expressionStatement(expression, b.lower(expression)))
+				}
+				continue
+			}
+			if n.Kind == ast.KindExportAssignment && n.AsExportAssignment().IsExportEquals {
+				exportAssignment = n
+				continue
+			}
+			appendStatement(b.lower(n))
+		}
+		if exportAssignment != nil {
+			appendStatement(b.lower(exportAssignment))
 		}
 		if b.usingStack != previousUsing {
 			b.nodes[block-1].children = b.wrapUsing(file.AsNode(), b.usingStack, b.nodes[block-1].children)

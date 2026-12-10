@@ -69,15 +69,15 @@ func (b *irBuilder) moduleLocalArrows(files []*ast.SourceFile) []int {
 	return slices.Compact(bindings)
 }
 
-// Imported ES modules keep their initialization order. Only discard declarations
-// whose initialization is unobservable and whose bindings cannot be reached.
-func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast.SourceFile) map[*ast.Node]bool {
+// Imported ES modules keep their initialization order. An omitted binding can
+// still have initializer expressions that must execute at the declaration.
+func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast.SourceFile) map[*ast.Node][]*ast.Node {
 	if len(files) < 2 || b.moduleLoader {
 		return nil
 	}
 
 	candidates := map[*ast.Node]*ast.Node{} // declaration to containing statement
-	unused := map[*ast.Node]bool{}
+	unused := map[*ast.Node][]*ast.Node{}
 	for _, file := range files {
 		if !ast.IsExternalModule(file) {
 			return nil
@@ -90,6 +90,15 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 				continue
 			}
 			declaration := b.removableModuleDeclaration(statement)
+			var effects []*ast.Node
+			if declaration == nil {
+				if binding := singleModuleConst(statement); binding != nil {
+					if init := binding.Initializer(); init != nil && init.Kind == ast.KindObjectLiteralExpression &&
+						b.unusedObjectEffects(init, &effects) {
+						declaration = binding
+					}
+				}
+			}
 			if declaration == nil {
 				continue
 			}
@@ -101,7 +110,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 				continue
 			}
 			candidates[declaration] = statement
-			unused[statement] = true
+			unused[statement] = effects
 		}
 	}
 	if len(unused) == 0 {
@@ -118,7 +127,10 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 		}
 		seenSymbols[symbol] = true
 		for _, declaration := range symbol.Declarations {
-			if statement := candidates[declaration]; unused[statement] {
+			if statement := candidates[declaration]; statement != nil {
+				if _, omitted := unused[statement]; !omitted {
+					continue
+				}
 				delete(unused, statement)
 				pending = append(pending, statement)
 			}
@@ -147,7 +159,9 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 					continue
 				}
 			}
-			if !unused[statement] {
+			if effects, omitted := unused[statement]; omitted {
+				pending = append(pending, effects...)
+			} else {
 				pending = append(pending, statement)
 			}
 		}
@@ -193,6 +207,49 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 	return unused
 }
 
+func singleModuleConst(statement *ast.Node) *ast.Node {
+	if statement.Kind != ast.KindVariableStatement {
+		return nil
+	}
+	list := statement.AsVariableStatement().DeclarationList
+	declarations := list.AsVariableDeclarationList().Declarations.Nodes
+	if list.Flags&ast.NodeFlagsConst == 0 || len(declarations) != 1 || declarations[0].Name().Kind != ast.KindIdentifier {
+		return nil
+	}
+	return declarations[0]
+}
+
+func (b *irBuilder) unusedObjectEffects(node *ast.Node, effects *[]*ast.Node) bool {
+	if b.moduleLiteralHasNoEffects(node) || functionExpression(node) {
+		return true
+	}
+	if node.Kind == ast.KindObjectLiteralExpression {
+		for _, property := range node.AsObjectLiteralExpression().Properties.Nodes {
+			if property.Kind != ast.KindPropertyAssignment || ast.IsComputedPropertyName(property.Name()) {
+				return false
+			}
+			name, known := b.literalPropertyName(property.Name())
+			if !known || name == "__proto__" || !b.unusedObjectEffects(property.Initializer(), effects) {
+				return false
+			}
+		}
+		return true
+	}
+	// A class initializer can observe its property-inferred name while running.
+	for expression := node; ; expression = expression.Expression() {
+		switch expression.Kind {
+		case ast.KindParenthesizedExpression, ast.KindAsExpression, ast.KindTypeAssertionExpression,
+			ast.KindSatisfiesExpression, ast.KindNonNullExpression:
+			continue
+		case ast.KindClassExpression:
+			return false
+		}
+		break
+	}
+	*effects = append(*effects, node)
+	return true
+}
+
 func uniqueModuleImplementation(implementation *ast.Node, declarations []*ast.Node) bool {
 	found := false
 	for _, declaration := range declarations {
@@ -223,12 +280,7 @@ func (b *irBuilder) removableModuleDeclaration(statement *ast.Node) *ast.Node {
 			return statement
 		}
 	case ast.KindVariableStatement:
-		list := statement.AsVariableStatement().DeclarationList
-		if list.Flags&ast.NodeFlagsConst == 0 || len(list.AsVariableDeclarationList().Declarations.Nodes) != 1 {
-			return nil
-		}
-		declaration := list.AsVariableDeclarationList().Declarations.Nodes[0]
-		if declaration.Name().Kind == ast.KindIdentifier {
+		if declaration := singleModuleConst(statement); declaration != nil {
 			value := declaration.Initializer()
 			if functionExpression(value) || b.moduleLiteralHasNoEffects(value) || b.hoistedNamespaceFunction(value) != nil {
 				return declaration
