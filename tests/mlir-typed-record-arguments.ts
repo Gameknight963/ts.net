@@ -973,6 +973,23 @@ const suppliedScoreOptions: ScoreOptions = { enabled: true, weight: 13 };
 console.log(nextLiteralScore(), nextLiteralScore(), nextLiteralScore(suppliedScoreOptions));
 console.log(suppliedScoreOptions.weight);
 
+function defaultIncludeEnd(): boolean {
+    console.log("default boundary");
+    return true;
+}
+
+function rangeEndsAt(range: Bounds, offset: number, includeEnd = defaultIncludeEnd()): boolean {
+    return includeEnd && range.offset + range.length === offset;
+}
+
+function checkRangeDefaults(): void {
+    const range: Bounds = { offset: 3, length: 4 };
+    console.log(rangeEndsAt(range, 7), rangeEndsAt(range, 7, false), rangeEndsAt(range, 7, true));
+    console.log(rangeEndsAt(range, 7, void console.log("evaluate missing boundary")));
+}
+
+checkRangeDefaults();
+
 function readWordView(values: Uint16Array): number {
     return values.length ? values[0] + values.length : 100;
 }

@@ -553,11 +553,19 @@ internal sealed partial class MlirPlainClasses
         var directCalls = FindRootCallSites(c, captures, names, functionValues, incoming)
             .Concat(captures.ProvisionalVisitorHelpers.Values.Select(helper => helper.Arrow.Sites)).ToArray();
         var recordCalls = directCalls.AsEnumerable();
-        if (bindings.Values.Any(binding => binding.HasDefault))
+        bool HasScalarDefault(Node parameter) => OrdinaryDefaultParameter(parameter) && parameter.type != 0 &&
+            get_type(parameter.type, c).kind is TypeKind.Boolean or TypeKind.Number;
+        bool SupportsDefaults(Node function)
+        {
+            var parameters = Nodes(function.children).Select(N);
+            return parameters.Any(parameter => bindings.GetValueOrDefault(parameter.symbol)?.HasDefault == true) ||
+                parameters.Any(HasScalarDefault) && parameters.All(parameter => parameter.left == 0 || HasScalarDefault(parameter));
+        }
+        if (bindings.Values.Any(binding => binding.HasDefault) ||
+            captures.RootFunctions.Values.Any(SupportsDefaults))
             recordCalls = recordCalls.Concat(FindRootCallSites(c, captures, names, functionValues, incoming,
                     canOmit: OrdinaryDefaultParameter, supportsDefault: OrdinaryDefaultParameter)
-                .Where(site => Nodes(site.Function.children).Any(id =>
-                    bindings.GetValueOrDefault(N(id).symbol)?.HasDefault == true)))
+                .Where(site => SupportsDefaults(site.Function)))
                 .DistinctBy(site => site.Function.symbol);
         recordCalls = recordCalls.Concat(ClosedConstructorCallSites(c, parameter =>
             ConstructorRecordParameters.Contains(N(parameter).symbol)));

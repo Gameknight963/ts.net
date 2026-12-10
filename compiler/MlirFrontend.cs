@@ -3604,6 +3604,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return MissingLocalArrayArgument(parameter);
             if ((id == 0 || N(id).kind == NodeKind.Undefined) && owner.StorageType(parameter) == "f64")
                 return OptionalNumberOperand(id, parameter);
+            if ((id == 0 || N(id).kind == NodeKind.Undefined) && owner.StorageType(parameter) == "i1")
+            {
+                if (id != 0 && N(id).left != 0) DiscardExpression(N(id).left);
+                return Boolean(false) with { Defined = Boolean(false).Name };
+            }
             if ((id == 0 || N(id).kind == NodeKind.Undefined) &&
                 (owner.captures.StringDefaultParameters.Contains(parameter.symbol) ||
                     owner.captures.ClosedScalarParameters.GetValueOrDefault(parameter.symbol) == "!tsnet.string"))
