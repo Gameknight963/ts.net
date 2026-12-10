@@ -544,7 +544,7 @@ internal sealed partial class MlirCapturePlan
         {
             if (record != null && (BindingAlreadyTyped(record.Parameter) || RegExpBindings.Contains(record.Parameter) ||
                 ByteRecordBindings.Contains(record.Parameter) || PlainClasses.TupleMaps.ContainsKey(record.Parameter) ||
-                record.Bindings.Any(symbol => BindingAlreadyTyped(symbol) || RegExpBindings.Contains(symbol) ||
+                record.Bindings.Keys.Any(symbol => BindingAlreadyTyped(symbol) || RegExpBindings.Contains(symbol) ||
                     ByteRecordBindings.Contains(symbol) || PlainClasses.TupleMaps.ContainsKey(symbol) ||
                     PlainClasses.Lists.ContainsKey(symbol) || PlainClasses.NestedRowBindings.ContainsKey(symbol)) ||
                 record.Literals.Keys.Any(id => PlainClasses.RecordLiterals.ContainsKey(id) || PlainClasses.RecordInitializers.ContainsKey(id)))) return;
@@ -610,7 +610,7 @@ internal sealed partial class MlirCapturePlan
                     new[] { plan.Closure.Factory.symbol, plan.Closure.Function.symbol, plan.Choice.Parameter }
                         .Concat(plan.Closure.Bindings.Select(id => N(id).symbol))
                         .Concat(plan.DeadOwners.Select(id => N(id).symbol))))
-                .Concat(record.Bindings).Append(record.Parameter);
+                .Concat(record.Bindings.Keys).Append(record.Parameter);
             var expressions = pending.SelectMany(plan => plan.Closure.Calls.Concat(plan.Closure.DeferredArguments)
                     .Concat(plan.Inactive?.Calls ?? []).Concat(plan.Inactive?.Creations ?? []))
                 .Concat(groups.SelectMany(group => group.Calls
@@ -621,6 +621,7 @@ internal sealed partial class MlirCapturePlan
             if (!fieldParameters.IsSubsetOf(proved) || !UniqueClaims(symbols) || !UniqueClaims(expressions))
                 return;
             record.Select(PlainClasses, callbacks, absent);
+            Captured.ExceptWith(record.Bindings.Where(binding => binding.Value).Select(binding => binding.Key));
             foreach (var plan in pending)
             {
                 Publish(plan.Closure, plan.State, plan.Groups, plan.Conditional, plan.ReturnsVoid, plan.DeadOwners);

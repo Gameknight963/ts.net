@@ -578,3 +578,20 @@ function observeNamedVisitor(): number {
 }
 
 console.log(observeNamedVisitor());
+
+function visitorLabel(): string {
+    console.log("first argument");
+    return "shared";
+}
+
+function observeSharedVisitor(): number {
+    return observeMixedVisitorField(visitorLabel(), sharedMixedNotices, visitorDefaultOffset());
+}
+
+try {
+    observeSharedVisitor();
+} catch {
+    console.log("visitor is not initialized");
+}
+const sharedMixedNotices: MixedVisitor = { name: (value: string): void => { console.log(value); } };
+console.log(observeSharedVisitor(), observeSharedVisitor());

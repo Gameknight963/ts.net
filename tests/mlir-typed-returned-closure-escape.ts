@@ -296,3 +296,11 @@ function replaceVisitorCallback(): number {
 }
 
 console.log(replaceVisitorCallback());
+
+const mutableVisitor = { name: (value: string): void => { console.log("original", value); } };
+function reportWithMutableVisitor(key: string): number {
+    return visitThroughMutableRecord(key, mutableVisitor);
+}
+console.log(reportWithMutableVisitor("before"));
+mutableVisitor.name = (value: string): void => { console.log("replacement", value); };
+console.log(reportWithMutableVisitor("after"));
