@@ -161,17 +161,18 @@ internal sealed partial class MlirPlainClasses
         bool CapturedList(MlirLexicalBinding binding) => ConstantBinding(binding) && binding.Scope > 0 &&
             captures.CapturedOnlyByLocalArrows(binding.Storage.symbol);
         var module = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
-        var candidates = captures.Declarations.Where(entry =>
-            entry.Value.Scope == 0 ? module.Contains(entry.Key) && ConstantBinding(entry.Value) :
-                LocalConstant(entry.Value) || CapturedList(entry.Value))
-            .Select(entry => entry.Value).Where(binding =>
-            binding.Storage.type != 0 && binding.Source.left != 0 &&
-            (N(binding.Source.left).kind == NodeKind.Array || binding.Scope > 0 && N(binding.Source.left).kind == NodeKind.Call) &&
-            get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } type &&
-            (get_type(type.element, c).kind == TypeKind.Shape ||
-             IsNestedRecordList(type.element, c) ||
-             prototypePushArguments.Count != 0 && get_type(type.element, c).kind == TypeKind.Any) &&
-            !Lists.ContainsKey(binding.Storage.symbol)).ToArray();
+        var candidates = captures.Declarations.Where(entry => ConstantBinding(entry.Value) &&
+            (entry.Value.Scope > 0 || module.Contains(entry.Key))).Where(entry =>
+        {
+            var binding = entry.Value;
+            return binding.Storage.type != 0 && binding.Source.left != 0 &&
+                (N(binding.Source.left).kind == NodeKind.Array || binding.Scope > 0 && N(binding.Source.left).kind == NodeKind.Call) &&
+                get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } type &&
+                (get_type(type.element, c).kind == TypeKind.Shape ||
+                 IsNestedRecordList(type.element, c) ||
+                 prototypePushArguments.Count != 0 && get_type(type.element, c).kind == TypeKind.Any) &&
+                !Lists.ContainsKey(binding.Storage.symbol);
+        }).ToArray();
         var fieldCandidates = captures.Declarations.Values.Where(binding => LocalConstant(binding) &&
             binding.Source.left != 0 && binding.Storage.type != 0 &&
             get_type(binding.Storage.type, c).kind == TypeKind.Shape && N(binding.Source.left).kind == NodeKind.Object &&
@@ -202,9 +203,23 @@ internal sealed partial class MlirPlainClasses
 
         foreach (var binding in stringArrayRecords)
             SelectStringArrayRecord(binding, c, captures, names, declarations, incoming);
-        foreach (var binding in candidates)
+        foreach (var (declaration, binding) in candidates)
         {
             var type = get_type(binding.Storage.type, c);
+            int symbol = binding.Storage.symbol;
+            bool visitorCapture = false;
+            if (binding.Scope > 0 && captures.Captured.Contains(symbol) && !CapturedList(binding))
+            {
+                int owner = FunctionOwner(declaration);
+                if (owner == 0 || N(binding.Source.left).kind != NodeKind.Array) continue;
+                if (!names[symbol].All(reference =>
+                {
+                    int reader = FunctionOwner(reference);
+                    int site = reader == owner ? reference : captures.InlineVisitorCreation(reader, owner, c, incoming);
+                    return site != 0 && captures.BindingPrecedes(declaration, site, incoming, c);
+                })) continue;
+                visitorCapture = true;
+            }
             if (IsNestedRecordList(type.element, c))
             {
                 if (!LocalConstant(binding) || N(binding.Source.left) is not { kind: NodeKind.Array, children: 0 }) continue;
@@ -213,7 +228,7 @@ internal sealed partial class MlirPlainClasses
                     c, captures, names, declarations, incoming, density) is {} rows)
                     literalLists.Add(rows);
             }
-            else SelectList(binding);
+            else SelectList(binding, visitorCapture);
         }
         foreach (var (binding, literals) in fieldCandidates)
         {
@@ -222,7 +237,13 @@ internal sealed partial class MlirPlainClasses
                 literalLists.AddRange(lists);
         }
 
-        void SelectList(MlirLexicalBinding binding)
+        int FunctionOwner(int id)
+        {
+            while (id != 0 && N(id).kind != NodeKind.Function) id = Parent(id);
+            return id;
+        }
+
+        void SelectList(MlirLexicalBinding binding, bool visitorCapture)
         {
             int list = binding.Storage.symbol, literal = binding.Source.left;
             Field[] layout = null;
@@ -365,6 +386,7 @@ internal sealed partial class MlirPlainClasses
             foreach (var (assignment, index) in replacements)
                 if (index is int offset ? offset >= MinimumCount(assignment) : !BoundedPostIncrement(assignment)) return;
             bool hasTypedUse = indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
+                visitorCapture && pushes.Count != 0 ||
                 (flow.Results.Count != 0 || flow.Bindings.Count != 0 || CapturedList(binding) && pushes.Count != 0) &&
                 lengths.Count != 0;
             if (!hasTypedUse || deferredItems.Count == 0 &&
@@ -428,12 +450,6 @@ internal sealed partial class MlirPlainClasses
                 requiredReturns.Add(symbol, exits);
                 foreach (int call in sites.Calls) pending.Enqueue(call);
                 return true;
-            }
-
-            int FunctionOwner(int id)
-            {
-                while (id != 0 && N(id).kind != NodeKind.Function) id = Parent(id);
-                return id;
             }
 
             bool Standalone(int expression) => expression != 0 && incoming[expression] == 1 &&

@@ -740,11 +740,10 @@ internal sealed partial class MlirCapturePlan
                     ProvisionalVisitorHelpers[helper].Arrow.Sites.Calls)));
             if (!fieldParameters.IsSubsetOf(proved) || !UniqueClaims(symbols) || !UniqueClaims(expressions))
                 return;
-            foreach (var (symbol, cell, targets, helpers) in callbackState)
+            foreach (var (symbol, receiver, targets, helpers) in callbackState)
             {
-                LocalArrowCells.Add(symbol, cell);
+                if (!receiver.ListReceiver) LocalArrowCells.Add(symbol, receiver.State[symbol]);
                 Captured.Remove(symbol);
-                var receiver = new MlirPlainClasses.ClosureObject(null, new() { [symbol] = cell }, [cell]);
                 foreach (int target in targets)
                 {
                     CallbackReceiverBindings.Add(target, symbol);
@@ -776,7 +775,7 @@ internal sealed partial class MlirCapturePlan
             }
         }
 
-        (int Symbol, MlirPlainClasses.Field Cell, int[] Targets, int[] Helpers)[] PlanInlineVisitorState(
+        (int Symbol, MlirPlainClasses.ClosureObject Receiver, int[] Targets, int[] Helpers)[] PlanInlineVisitorState(
             MlirPlainClasses.CallbackGroup[] groups)
         {
             if (groups.Length == 0) return [];
@@ -806,19 +805,22 @@ internal sealed partial class MlirCapturePlan
                     var (declaration, binding) = declarations[symbol].Single();
                     bool recordCapture = PlainClasses.ProvisionalVisitorRecordCaptures.TryGetValue(symbol, out var readers) &&
                         readers.Contains(function);
+                    bool listCapture = binding.Source.constant && PlainClasses.Lists.ContainsKey(symbol) &&
+                        InlineVisitorCreation(function, enclosing, c, incoming) == creation && helpers.Length == 0;
+                    bool mutableCapture = !binding.Source.constant && (recordCapture ||
+                        !BindingAlreadyTyped(symbol) &&
+                        ScalarClosureStorage(binding.Storage, c) is ("!tsnet.number" or "!tsnet.optional_boolean"));
                     if (!Captured.Contains(symbol) || enclosing == 0 || Owner(declaration) != enclosing ||
                         binding.IsParameter || binding.IsVar || binding.Source is not
-                            { kind: NodeKind.Variable, constant: false, left: not 0, right: 0, third: 0, fourth: 0 } ||
-                        LocalArrowCells.ContainsKey(symbol) || !recordCapture &&
-                        (BindingAlreadyTyped(symbol) ||
-                            ScalarClosureStorage(binding.Storage, c) is not ("!tsnet.number" or "!tsnet.optional_boolean")) ||
+                            { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } ||
+                        LocalArrowCells.ContainsKey(symbol) || !listCapture && !mutableCapture ||
                         !BindingPrecedes(declaration, creation, incoming, c)) continue;
                     int block = Parents.at(declaration), body = N(enclosing).left;
                     if (block != body && (Parents.at(block) != body || !IsDeclaratorGroup(block, incoming, c))) continue;
                     candidates.Add((symbol, function, target.symbol, helpers));
                 }
             }
-            var result = new List<(int, MlirPlainClasses.Field, int[], int[])>();
+            var result = new List<(int, MlirPlainClasses.ClosureObject, int[], int[])>();
             foreach (var group in candidates.GroupBy(candidate => candidate.Symbol))
             {
                 int symbol = group.Key;
@@ -835,11 +837,18 @@ internal sealed partial class MlirCapturePlan
                 if (!names[symbol].All(read => incoming[read] == 1 &&
                     (readers.Contains(Owner(read)) ||
                         Owner(read) == enclosing && BindingPrecedes(declaration, read, incoming, c)))) continue;
-                var layout = PlainClasses.ProvisionalVisitorRecordCaptures.ContainsKey(symbol)
-                    ? PlainClasses.LocalInstances[symbol] : null;
-                var cell = new MlirPlainClasses.Field(binding.Storage.name, 0,
-                    layout == null ? ScalarClosureStorage(binding.Storage, c) : "!tsnet.clr_record", Nested: layout);
-                result.Add((symbol, cell, group.Select(candidate => candidate.Target).Distinct().ToArray(), helpers));
+                MlirPlainClasses.ClosureObject receiver;
+                if (binding.Source.constant)
+                    receiver = new(symbol, [], PlainClasses.Lists[symbol], ListReceiver: true);
+                else
+                {
+                    var layout = PlainClasses.ProvisionalVisitorRecordCaptures.ContainsKey(symbol)
+                        ? PlainClasses.LocalInstances[symbol] : null;
+                    var cell = new MlirPlainClasses.Field(binding.Storage.name, 0,
+                        layout == null ? ScalarClosureStorage(binding.Storage, c) : "!tsnet.clr_record", Nested: layout);
+                    receiver = new(null, new() { [symbol] = cell }, [cell]);
+                }
+                result.Add((symbol, receiver, group.Select(candidate => candidate.Target).Distinct().ToArray(), helpers));
             }
             return result.ToArray();
         }

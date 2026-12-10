@@ -861,3 +861,36 @@ function buildVisitedTreeWithHelper(weight: number): number {
 }
 
 console.log(buildVisitedTreeWithHelper(1), buildVisitedTreeWithHelper(10));
+
+interface VisitorDiagnostic { code: number; offset: number }
+
+function visitDiagnosticEntries(visitor: { onError?: (code: number, offset: number) => void }): void {
+    function wrap(callback?: (code: number, offset: number) => void): (code: number, offset: number) => void {
+        return callback ? (code: number, offset: number): void => { callback(code, offset); } : () => {};
+    }
+    const error = wrap(visitor.onError);
+    error(4, 7);
+    error(6, 12);
+}
+
+function collectDiagnostics(): void {
+    const diagnostics: VisitorDiagnostic[] = [];
+    visitDiagnosticEntries({
+        onError: (code: number, offset: number): void => { diagnostics.push({ code, offset }); }
+    });
+    console.log(diagnostics.length, diagnostics[0].code, diagnostics[1].offset);
+}
+
+function appendOnlyDiagnostics(): void {
+    const diagnostics: VisitorDiagnostic[] = [];
+    visitDiagnosticEntries({
+        onError: (code: number, offset: number): void => {
+            diagnostics.push({ code, offset });
+            console.log("diagnostic", code, offset);
+        }
+    });
+}
+
+collectDiagnostics();
+appendOnlyDiagnostics();
+collectDiagnostics();

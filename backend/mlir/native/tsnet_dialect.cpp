@@ -472,7 +472,7 @@ mlir::LogicalResult ClrDelegateOp::verify() {
     auto captures = op->getOperandTypes();
     auto signature = target.getFunctionType();
     if (captures.size() > 1 || (!captures.empty() &&
-        (!mlir::isa<Uint8ArrayType, Uint16ArrayType, Int32ArrayType, ClrRecordType>(captures.front()) ||
+        (!mlir::isa<Uint8ArrayType, Uint16ArrayType, Int32ArrayType, ClrRecordType, ClrRecordListType>(captures.front()) ||
          signature.getNumInputs() == 0 || signature.getInput(0) != captures.front())) ||
         signature.getInputs().drop_front(captures.size()) != delegate.getSignature().getInputs() ||
         signature.getResults() != delegate.getSignature().getResults())

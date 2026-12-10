@@ -868,6 +868,16 @@ static class TypedCodeChecks
         RejectNative(source.Replace($"(%callback, %entry, %extra) : ({binary}, {record}, f64)",
                            $"(%callback, %entry) : ({binary}, {record})", StringComparison.Ordinal),
             "matching the delegate signature");
+        RejectNative("""
+            module {
+              func.func private @read(%list: !tsnet.clr_record_list<{value = f64}>) { return }
+              func.func @run(%list: !tsnet.clr_record_list<{other = f64}>) {
+                %callback = "tsnet.clr_delegate"(%list) {callee = @read}
+                  : (!tsnet.clr_record_list<{other = f64}>) -> !tsnet.clr_delegate<() -> ()>
+                return
+              }
+            }
+            """, "matching signature");
 
         void RejectNative(string text, string diagnostic)
         {

@@ -463,3 +463,19 @@ function observeOpenInspection(): void {
 
 observeOpenInspection();
 console.log(inspectOpenValue([1, 2]));
+
+function visitLateDiagnostics(visitor: { onError?: (code: number) => void }): void {
+    function wrap(callback?: (code: number) => void): (code: number) => void {
+        return callback ? (code: number): void => { callback(code); } : () => {};
+    }
+    wrap(visitor.onError)(4);
+}
+
+function collectLateDiagnostics(): void {
+    const visitor = { onError: (code: number): void => { diagnostics.push({ code }); } };
+    const diagnostics: { code: number }[] = [];
+    visitLateDiagnostics(visitor);
+    console.log(diagnostics.length, diagnostics[0].code);
+}
+
+collectLateDiagnostics();

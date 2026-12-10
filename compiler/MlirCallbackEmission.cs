@@ -87,7 +87,8 @@ internal sealed partial class MlirFrontend
         Value CreateTypedCallback(Node function, Value? captured = null)
         {
             if (captured == null && owner.captures.CallbackReceiverBindings.TryGetValue(function.symbol, out int symbol))
-                captured = ReadLocalArrowCell(Binding(symbol));
+                captured = owner.captures.PlainClasses.ClosureMethods[function.symbol].ListReceiver
+                    ? Read(Binding(symbol)) : ReadLocalArrowCell(Binding(symbol));
             string type = owner.CallbackType(function);
             return Instruction($"\"tsnet.clr_delegate\"({captured?.Name}) {{callee = @{owner.FunctionName(function)}}} : ({captured?.Type}) -> {type}", type);
         }

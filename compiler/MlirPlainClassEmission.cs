@@ -29,11 +29,14 @@ internal sealed partial class MlirFrontend
         MlirPlainClasses.ClosureObject ClosureMethod =>
             function is { } fn ? owner.captures.PlainClasses.ClosureMethods.GetValueOrDefault(fn.symbol) : null;
 
+        string ClosureReceiverType(MlirPlainClasses.ClosureObject closure) =>
+            owner.PlainClassType(closure.Layout, list: closure.ListReceiver);
+
         Value ClosureReceiver(MlirPlainClasses.ClosureObject closure) =>
-            new("%closure", owner.PlainClassType(closure.Layout));
+            new("%closure", ClosureReceiverType(closure));
 
         IEnumerable<string> ClosureParameters() => ClosureMethod is { } closure
-            ? [$"%closure: {owner.PlainClassType(closure.Layout)}"] : [];
+            ? [$"%closure: {ClosureReceiverType(closure)}"] : [];
 
         Value ConstructClosureObject(Node node, MlirPlainClasses.ClosureObject closure)
         {
