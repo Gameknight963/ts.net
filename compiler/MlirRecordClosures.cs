@@ -302,16 +302,18 @@ internal sealed partial class MlirCapturePlan
             .Where(id => Declarations[id].IsParameter).Select(id => N(id).symbol).ToHashSet();
         var guardedCreations = conditionalClosures.ToDictionary(entry => entry.Value.Parameter,
             entry => (entry.Value.Condition, get_symbol(entry.Key, c).function));
+        var discardedReturns = closures.Where(closure => ScalarClosureStorage(closure.Function, c) == null &&
+            closure.Calls.All(call => MlirPlainClasses.IsDiscardedExpression(call, c, this, incoming)))
+            .Select(closure => get_symbol(closure.Function.symbol, c).function).ToHashSet();
         var callbacks = MlirPlainClasses.FindCallbacks(c, this, names, values, incoming, module,
             roots.Where(root => factories.Contains(root.Function.symbol)), closureCaptures: parameters,
-            guardedCreations: guardedCreations)
+            guardedCreations: guardedCreations, discardedReturns: discardedReturns)
             .Where(group => parameters.Contains(group.Parameter) && group.Targets.All(target =>
                 (group.ReturnsVoid || ScalarClosureStorage(target, c) != null) &&
                 MlirPlainClasses.CallbackNodes(c, target.children).All(id => ScalarClosureStorage(N(id), c) != null)))
             .ToDictionary(group => group.Parameter);
         if (callbacks.Count == 0) return;
 
-        HashSet<int> valueReturning = null;
         foreach (var closure in closures)
         {
             int function = closure.Function.symbol;
@@ -320,9 +322,7 @@ internal sealed partial class MlirCapturePlan
             var otherwise = conditional.Otherwise;
             int factory = closure.Factory.symbol;
             bool returnsVoid = ScalarClosureStorage(closure.Function, c) == null;
-            if (returnsVoid && ((valueReturning ??= MlirPlainClasses.ValueReturningFunctions(c, this)).Contains(owner) ||
-                closure.Calls.Any(call => N(Parents.at(call)) is not { kind: NodeKind.Expression } statement ||
-                    statement.left != call))) continue;
+            if (returnsVoid && !discardedReturns.Contains(owner)) continue;
             if (closure.Bindings.Any(id => BindingAlreadyTyped(N(id).symbol)) ||
                 closure.Calls.Any(call => RecordClosureCalls.ContainsKey(call) || TypedCallbackCalls.ContainsKey(call))) continue;
             if (otherwise.symbol != 0 && (!SameCallbackParameters(closure.Function, otherwise) ||

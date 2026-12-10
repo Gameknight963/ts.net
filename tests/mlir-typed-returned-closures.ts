@@ -110,3 +110,31 @@ function chooseNumber(offset: number, fallback: number, callback?: (value: numbe
 }
 function adjust(value: number): number { return value * 2; }
 console.log(chooseNumber(4, 200)(5), chooseNumber(4, 200, adjust)(5));
+
+function noticeArgument(value: number): number {
+    console.log("argument", value);
+    if (value === 4) throw new Error("argument failed");
+    return value + 1;
+}
+
+function conditionalNotice(callback?: Notice): Notice {
+    return callback
+        ? (value: number) => value >= 0 && callback(noticeArgument(value))
+        : (_value: number) => true;
+}
+function reportNotice(value: number): void { console.log("notice", value); }
+const report = conditionalNotice(reportNotice);
+conditionalNotice()(4);
+report(-1);
+report(2);
+try { report(4); } catch { console.log("argument failed"); }
+
+function eitherNotice(callback?: Notice): Notice {
+    return callback
+        ? (value: number) => value <= 0 || (value > 2 ? callback(value) : void callback(value + 2))
+        : (_value: number): void => {};
+}
+const either = eitherNotice((value: number): void => { console.log("either notice", value); });
+either(-1);
+either(1);
+either(4);

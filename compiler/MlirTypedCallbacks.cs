@@ -148,7 +148,8 @@ internal sealed partial class MlirPlainClasses
         ILookup<int, int> names, ILookup<int, int> functionValues, int[] incoming,
         HashSet<int> moduleDeclarations, IEnumerable<RootCallSites> directCalls, bool regexResults = false,
         IReadOnlySet<int> closureCaptures = null,
-        IReadOnlyDictionary<int, (int Condition, int Arm)> guardedCreations = null)
+        IReadOnlyDictionary<int, (int Condition, int Arm)> guardedCreations = null,
+        IReadOnlySet<int> discardedReturns = null)
     {
         var groups = new List<CallbackGroup>();
         Node N(int id) => get_node(id, c);
@@ -188,7 +189,7 @@ internal sealed partial class MlirPlainClasses
                 TypeKind[] signature = null;
                 TypeKind resultKind = TypeKind.Void;
                 bool discardedResults = (projection == null || projection.Alias == 0) && !regexResults && calls.All(call =>
-                    N(captures.Parents.at(call)) is { kind: NodeKind.Expression } statement && statement.left == call);
+                    IsDiscardedExpression(call, c, captures, incoming, discardedReturns));
                 if (!argumentIds.All(IncludeTarget)) continue;
                 if (bindings.Keys.Any(binding => !names[binding].All(argumentIds.Contains))) continue;
                 if (calls.Any(call => Nodes(N(call).children).Count() < signature.Length ||
@@ -422,6 +423,29 @@ internal sealed partial class MlirPlainClasses
                 is_text(get_token(node.token, c).text, "!", c) &&
                 N(node.left) is { kind: NodeKind.Name } name && name.symbol == local.symbol;
         }
+    }
+
+    internal static bool IsDiscardedExpression(int id, Compiler c, MlirCapturePlan captures, int[] incoming,
+        IReadOnlySet<int> discardedReturns = null)
+    {
+        for (int parent = captures.Parents.at(id); parent != 0; id = parent, parent = captures.Parents.at(parent))
+        {
+            if (incoming[id] != 1 || incoming[parent] != 1) return false;
+            var node = get_node(parent, c);
+            if (node.kind == NodeKind.Expression && node.left == id) return true;
+            if (node.kind == NodeKind.Return && node.left == id && discardedReturns != null)
+            {
+                int owner = captures.Parents.at(parent);
+                while (owner != 0 && get_node(owner, c).kind != NodeKind.Function) owner = captures.Parents.at(owner);
+                return discardedReturns.Contains(owner);
+            }
+            if (node.kind == NodeKind.Conditional && (node.right == id || node.third == id) ||
+                node.kind == NodeKind.Undefined && node.left == id) continue;
+            if (node.kind != NodeKind.Binary || node.right != id) return false;
+            int op = get_token(node.token, c).text;
+            if (!is_text(op, "&&", c) && !is_text(op, "||", c)) return false;
+        }
+        return false;
     }
 
     internal static HashSet<int> ValueReturningFunctions(Compiler c, MlirCapturePlan captures) =>

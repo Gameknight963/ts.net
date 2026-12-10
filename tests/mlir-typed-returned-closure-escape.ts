@@ -49,3 +49,8 @@ function chooseCounter(base: number, callback?: (value: number) => number): (val
 }
 const counter = chooseCounter(1);
 console.log(counter(2), counter(3), chooseCounter(1, (value: number): number => value * 10)(2));
+
+function observedNotice(callback?: () => void): () => void {
+    return callback ? () => true && callback() : () => 8;
+}
+console.log(observedNotice(() => 17)(), observedNotice()());

@@ -3613,7 +3613,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     } else value = Expression(n.left);
                     Store(n.symbol, value, initialize: true); initialized.Add(n.symbol); break;
                 }
-                case NodeKind.Expression: Expression(n.left); break;
+                case NodeKind.Expression: DiscardExpression(n.left); break;
                 case NodeKind.ClassStatic:
                 case NodeKind.SuperInitializer:
                 {
@@ -3660,7 +3660,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (IsVoidTypedBody)
                     {
                         if (protectedScope != null) throw Error(n, "Returning from this executor's protected region requires dynamic code");
-                        if (n.left != 0) Expression(n.left);
+                        if (n.left != 0) DiscardExpression(n.left);
                         Jump(returnLabel);
                         break;
                     }

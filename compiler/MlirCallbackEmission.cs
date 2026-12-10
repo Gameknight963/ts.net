@@ -18,6 +18,45 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
+        void DiscardExpression(int id)
+        {
+            var node = N(id);
+            if (node.kind == NodeKind.Undefined)
+            {
+                if (node.left != 0) DiscardExpression(node.left);
+                return;
+            }
+            string op = node.kind == NodeKind.Binary ? owner.Op(node) : "";
+            if (node.kind == NodeKind.Conditional || op is "&&" or "||")
+            {
+                using var source = AtSource(node);
+                var condition = Condition(node.left);
+                var before = new HashSet<int>(initialized);
+                string done = Label();
+                int whenTrue = op == "||" ? 0 : node.right;
+                int whenFalse = node.kind == NodeKind.Conditional ? node.third : op == "||" ? node.right : 0;
+                string yes = whenTrue == 0 ? done : Label();
+                string no = whenFalse == 0 ? done : Label();
+                Operation($"cf.cond_br {condition.Name}, ^{yes}, ^{no}");
+                EmitArm(whenTrue, yes);
+                EmitArm(whenFalse, no);
+                Mark(done);
+                return;
+
+                void EmitArm(int arm, string label)
+                {
+                    if (arm == 0) return;
+                    initialized = new(before);
+                    Mark(label);
+                    DiscardExpression(arm);
+                    Jump(done);
+                    initialized = before;
+                }
+            }
+            if (EagerBinary(node, id)) BinaryExpression(id);
+            else ExpressionCore(id, discardResult: true);
+        }
+
         Value CreateTypedCallback(Node function, Value? captured = null)
         {
             string type = owner.CallbackType(function);
