@@ -129,6 +129,24 @@ function summarizeEdits(offset: number, edits: Edit[]): number {
 console.log(summarizeEdits(1, collectEdits(true, "one")));
 console.log(summarizeEdits(2, collectEdits(false, "four")));
 
+function selectEditList(edits: Edit[], makeCopy: boolean): Edit[] {
+    if (!makeCopy) return edits;
+    const sorted = edits.slice(0).sort((a: Edit, b: Edit): number => b.offset - a.offset);
+    return sorted;
+}
+
+function checkSelectedList(makeCopy: boolean): number {
+    const original: Edit[] = [
+        { offset: 0, length: 3, content: "first" },
+        { offset: 4, length: 3, content: "second" },
+    ];
+    const selected = selectEditList(original, makeCopy);
+    selected.push({ offset: 8, length: 1, content: "last" });
+    console.log(original.length, selected.length, original[0].offset, selected[0].offset);
+    return original.length;
+}
+console.log(checkSelectedList(true), checkSelectedList(false));
+
 function traceEditFlag(early: boolean): boolean {
     console.log("edit flag", early);
     return early;

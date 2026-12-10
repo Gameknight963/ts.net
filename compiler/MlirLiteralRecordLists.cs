@@ -230,6 +230,7 @@ internal sealed partial class MlirPlainClasses
             var replacements = new Dictionary<int, int?>();
             var flow = new RecordListFlow([], []);
             var requiredArguments = new Dictionary<int, int[]>();
+            var requiredReturns = new Dictionary<int, int[]>();
             var checkedValues = new HashSet<int>();
 
             bool IncludeItems(int first)
@@ -290,14 +291,7 @@ internal sealed partial class MlirPlainClasses
                 }
                 if (member.kind == NodeKind.Return)
                 {
-                    var returned = N(reference);
-                    if (returned.kind == NodeKind.Name && binding.Scope > 0 && returned.symbol == list)
-                    {
-                        int owner = FunctionOwner(id);
-                        if (owner == 0 || owner != FunctionOwner(declarations[list].Single().Key) ||
-                            !flow.Results.Contains(N(owner).symbol) && !FollowReturns(owner)) return;
-                    }
-                    else if (returned.kind != NodeKind.Call || !FollowReturns(FunctionOwner(id), reference)) return;
+                    if (!FollowReturns(FunctionOwner(id), reference)) return;
                 }
                 else if (member.kind == NodeKind.Variable && captures.Declarations.TryGetValue(id, out var alias))
                 {
@@ -356,10 +350,11 @@ internal sealed partial class MlirPlainClasses
                 }
                 else return;
             }
-            // A typed parameter can only accept the list layout if every caller
-            // supplies a value reached by this proof.
-            if (requiredArguments.Values.Any(arguments => arguments.Any(argument => !checkedValues.Contains(argument))))
+            // Every argument and every normal return must carry this layout.
+            if (requiredArguments.Values.Concat(requiredReturns.Values)
+                .Any(values => values.Any(value => !checkedValues.Contains(value))))
                 return;
+            flow.Results.UnionWith(requiredReturns.Keys);
             foreach (var (assignment, index) in replacements)
                 if (index is int offset ? offset >= MinimumCount(assignment) : !BoundedPostIncrement(assignment)) return;
             bool hasTypedUse = indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
@@ -409,26 +404,21 @@ internal sealed partial class MlirPlainClasses
                 N(argument) is { kind: NodeKind.Number, next: 0, left: 0, right: 0, third: 0, fourth: 0, children: 0 } value &&
                 number(get_token(value.token, c).text, c) == 0;
 
-            bool FollowReturns(int function, int forwardedCall = 0)
+            bool FollowReturns(int function, int reference)
             {
                 if (function == 0) return false;
                 var target = N(function);
                 int symbol = target.symbol;
+                if (requiredReturns.TryGetValue(symbol, out var knownExits)) return knownExits.Contains(reference);
                 if (get_type(target.type, c).kind != TypeKind.Array ||
-                    flow.Results.Contains(symbol) ||
                     ListResults.ContainsKey(symbol) || RecordResults.ContainsKey(symbol) ||
                     captures.OwnedArrayReturns.ContainsKey(symbol) || captures.ReturnedClosureFactories.ContainsKey(symbol) ||
                     captures.ByteRecordReturns.Contains(symbol) || captures.ErrorResults.Contains(symbol)) return false;
                 if (!DirectCalls().TryGetValue(symbol, out var sites)) return false;
                 returns ??= ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(FunctionOwner);
                 var exits = RecordReturnExpressions(target, c, captures, returns, incoming);
-                if (forwardedCall != 0)
-                {
-                    if (exits.Length != 1 || exits[0] != forwardedCall) return false;
-                }
-                else if (exits.Length == 0 || exits.Any(exit => incoming[exit] != 1 ||
-                    N(exit) is not { kind: NodeKind.Name } value || value.symbol != list)) return false;
-                flow.Results.Add(symbol);
+                if (!exits.Contains(reference)) return false;
+                requiredReturns.Add(symbol, exits);
                 foreach (int call in sites.Calls) pending.Enqueue(call);
                 return true;
             }
