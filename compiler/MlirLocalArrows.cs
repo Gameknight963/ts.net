@@ -427,7 +427,7 @@ internal sealed partial class MlirFrontend
             function is {} fn && (owner.captures.VoidDirectArrows.Contains(fn.symbol) ||
                 owner.captures.VoidCallbackTargets.Contains(fn.symbol) ||
                 owner.captures.PlainClasses.Constructors.Contains(fn.symbol) ||
-                owner.captures.PlainClasses.VoidMethods.Contains(fn.symbol) ||
+                owner.captures.PlainClasses.VoidFunctions.Contains(fn.symbol) ||
                 owner.captures.VoidRecordClosures.Contains(fn.symbol) ||
                 owner.captures.TypedMicrotaskCallbacks.Contains(fn.symbol));
 

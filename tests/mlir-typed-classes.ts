@@ -380,6 +380,13 @@ function stateNumber(value: number): number {
     return value;
 }
 
+const advanceDecoderState = (state: DecoderState, position: number): void => {
+    state.position = position;
+    state.finished = false;
+};
+
+function decoderStateLength(state: DecoderState): number { return state.bytes; }
+
 class OptionalStateDecoder {
     private state: DecoderState;
 
@@ -389,13 +396,12 @@ class OptionalStateDecoder {
 
     advance(): void {
         const state = this.state;
-        state.position = 0;
-        state.finished = false;
+        advanceDecoderState(state, 0);
     }
 
     clear(): void { this.state = { bytes: 4 }; }
     position(): number { return this.state.position ?? -1; }
-    length(): number { return this.state.bytes; }
+    length(): number { return decoderStateLength(this.state); }
     finalStatus(): number { return this.state.finished === undefined ? 0 : this.state.finished ? 1 : 2; }
 
     advancePosition(): number { return this.state.position!++; }
@@ -421,6 +427,9 @@ optionalStateDecoder.clear();
 console.log(optionalStateDecoder.position(), optionalStateDecoder.length(), optionalStateDecoder.finalStatus());
 console.log(optionalStateDecoder.advancePosition(), optionalStateDecoder.maskPosition(), optionalStateDecoder.position(),
     optionalStateDecoder.updateOriginal());
+const standaloneDecoderState: DecoderState = { bytes: 8 };
+console.log(advanceDecoderState(standaloneDecoderState, 4) === undefined,
+    standaloneDecoderState.position, standaloneDecoderState.finished);
 
 class CompoundCounter { value = 1; }
 const compoundCounters = [new CompoundCounter()];

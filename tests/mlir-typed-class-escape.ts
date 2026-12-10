@@ -198,3 +198,22 @@ const statePresence = new StatePresence();
 console.log(statePresence.hasFlag());
 statePresence.finish();
 console.log(statePresence.hasFlag());
+
+function bumpState(state: { value: number }): void { state.value = state.value + 1; }
+
+class SharedState {
+    private state: { value: number };
+    constructor() { this.state = { value: 4 }; }
+    bump(): void { bumpState(this.state); }
+    read(): number { return this.state.value; }
+}
+
+let getterValue = 10;
+const accessorState = {
+    get value(): number { console.log("read state"); return getterValue; },
+    set value(value: number) { getterValue = value; },
+};
+const sharedState = new SharedState();
+sharedState.bump();
+bumpState(accessorState);
+console.log(sharedState.read(), getterValue);

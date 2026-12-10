@@ -3288,7 +3288,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             arguments.Add(DirectArgument(value, parameter, n));
                             if (argument != 0) argument = N(argument).next;
                         }
-                        if (owner.captures.PlainClasses.VoidMethods.Contains(typedMethod))
+                        if (owner.captures.PlainClasses.VoidFunctions.Contains(typedMethod))
                         {
                             Effect(owner.FunctionName(targetMethod), arguments.ToArray());
                             return new("", "void", Missing: true);
@@ -3524,10 +3524,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 else throw Error(n, "Missing required argument");
                 arguments.Add(DirectArgument(argument, parameter, n));
             }
-            if (owner.captures.VoidDirectArrows.Contains(callee.symbol))
+            bool voidFunction = owner.captures.PlainClasses.VoidFunctions.Contains(callee.symbol);
+            if (owner.captures.VoidDirectArrows.Contains(callee.symbol) || voidFunction)
             {
                 Effect(owner.FunctionName(callee), arguments.ToArray());
-                return new("", "void");
+                return new("", "void", Missing: voidFunction);
             }
             string resultType = owner.AbiType(callee);
             var result = Unpack(Call(owner.FunctionName(callee), resultType, arguments.ToArray()));

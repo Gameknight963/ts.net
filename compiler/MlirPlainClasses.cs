@@ -27,7 +27,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field[]> Receivers = [];
     internal readonly HashSet<int> Methods = [];
     internal readonly HashSet<int> Constructors = [];
-    internal readonly HashSet<int> VoidMethods = [];
+    internal readonly HashSet<int> VoidFunctions = [];
     static readonly string[] NumericFieldAssignments = ["+=", "-=", "*=", "/=", "%=", "**=", "&=", "|=", "^=", "<<=", ">>=", ">>>="];
 
     internal static bool CanOmitMethodParameter(Node parameter, Compiler c) =>
@@ -168,6 +168,7 @@ internal sealed partial class MlirPlainClasses
                 if (child != node.fourth) incoming[child]++;
         }
         var declarations = captures.Declarations.ToLookup(entry => entry.Value.Storage.symbol);
+        ILookup<int, (RootCallSites Sites, int Index)> payloadCallSites = null;
         int Parent(int id) => captures.Parents.at(id);
         bool Binding(int id) => root.ContainsKey(id) && captures.Declarations.TryGetValue(id, out var declaration) &&
             declaration.Scope == 0 && declarations[declaration.Storage.symbol].Count() == 1;
@@ -509,7 +510,7 @@ internal sealed partial class MlirPlainClasses
             if (uninitializedFields.Count != 0) return;
             var publicMethods = new Dictionary<int, int>();
             var privateMethods = new Dictionary<int, int>();
-            var voidMethods = new HashSet<int>();
+            var voidFunctions = new HashSet<int>();
             var staticGetters = new Dictionary<int, int>();
             var gettersNeedingTypes = new HashSet<int>();
             var methodReceivers = new Dictionary<int, int>();
@@ -547,7 +548,7 @@ internal sealed partial class MlirPlainClasses
                     if (resultKind is not (TypeKind.Void or TypeKind.Any) || fn.right != 0 || fn.internal_continuation) return;
                     valueReturningFunctions ??= ValueReturningFunctions(c, captures);
                     if (valueReturningFunctions.Contains(functionId)) return;
-                    voidMethods.Add(fn.symbol);
+                    voidFunctions.Add(fn.symbol);
                 }
                 int firstParameter = fn.fourth == 0 ? fn.children : N(fn.fourth).next;
                 if (List(firstParameter).Select(N).Any(param => param.kind != NodeKind.Variable ||
@@ -736,15 +737,43 @@ internal sealed partial class MlirPlainClasses
             bool BindPayload(int declarationId, Field[] layout, int budget)
             {
                 var source = N(declarationId);
+                if (payloadBindings.TryGetValue(source.symbol, out var existing))
+                    return SameFieldLayout(existing.Layout, layout);
                 if (source.kind != NodeKind.Variable || !source.constant || source.left == 0 || source.fourth != 0 ||
                     !captures.Declarations.TryGetValue(declarationId, out var lexical) ||
                     lexical.IsVar || lexical.IsParameter || !Binding(declarationId) && !LocalConstant(declarationId) ||
                     Instances.ContainsKey(source.symbol) || LocalInstances.ContainsKey(source.symbol)) return false;
-                if (payloadBindings.TryGetValue(source.symbol, out var existing))
-                    return SameFieldLayout(existing.Layout, layout);
                 payloadBindings.Add(source.symbol, (lexical, layout));
                 foreach (int use in names[source.symbol]) payloadUses.Enqueue((use, layout));
                 return AcceptPayloadInput(source.left, layout, budget - 1);
+            }
+            bool BindPayloadArgument(int syntax, Field[] layout, RootCallSites sites, int callIndex)
+            {
+                int position = Array.IndexOf(sites.Arguments[callIndex], syntax);
+                if (position < 0 || incoming[syntax] != 1) return false;
+                int parameterId = List(sites.Function.children).ElementAt(position);
+                var parameter = N(parameterId);
+                if (payloadBindings.TryGetValue(parameter.symbol, out var existing))
+                    return SameFieldLayout(existing.Layout, layout);
+                if (parameter is not { kind: NodeKind.Variable, constant: false, type: not 0 } ||
+                    get_type(parameter.type, c).kind is not (TypeKind.Shape or TypeKind.Any) ||
+                    !captures.Declarations.TryGetValue(parameterId, out var binding) || !binding.IsParameter ||
+                    declarations[parameter.symbol].Count() != 1 || captures.Captured.Contains(parameter.symbol) ||
+                    Instances.ContainsKey(parameter.symbol) || LocalInstances.ContainsKey(parameter.symbol) ||
+                    captures.TypedArrayBindings.ContainsKey(parameter.symbol) ||
+                    captures.TypedCallbackBindings.ContainsKey(parameter.symbol) ||
+                    !names[parameter.symbol].All(read => ReadOnlyUse(read, c, captures.Parents, stopAtOuterProperty: true)))
+                    return false;
+                payloadBindings.Add(parameter.symbol, (binding, layout));
+                foreach (int use in names[parameter.symbol]) payloadUses.Enqueue((use, layout));
+                if (!sites.Arguments.All(actuals => AcceptPayloadInput(actuals[position], layout))) return false;
+                if (get_type(sites.Function.type, c).kind is TypeKind.Void or TypeKind.Any)
+                {
+                    valueReturningFunctions ??= ValueReturningFunctions(c, captures);
+                    if (!valueReturningFunctions.Contains(get_symbol(sites.Function.symbol, c).function))
+                        voidFunctions.Add(sites.Function.symbol);
+                }
+                return true;
             }
             bool AcceptPayloadInput(int syntax, Field[] expected, int budget = 48)
             {
@@ -1060,6 +1089,17 @@ internal sealed partial class MlirPlainClasses
                 {
                     if (!BindPayload(parent, use.Layout, 48)) return;
                 }
+                else if (consumer.kind == NodeKind.Call && consumer.left != use.Syntax)
+                {
+                    payloadCallSites ??= FindRootCallSites(c, captures, names, functionValues, incoming)
+                        .Where(sites => captures.RootFunctions.ContainsKey(sites.Function.symbol) ||
+                            captures.ModuleArrowBindings.ContainsKey(sites.Function.symbol))
+                        .SelectMany(sites => sites.Calls.Select((call, index) => (call, sites, index)))
+                        .ToLookup(entry => entry.call, entry => (entry.sites, entry.index));
+                    if (payloadCallSites[parent].Count() != 1) return;
+                    var (sites, index) = payloadCallSites[parent].Single();
+                    if (!BindPayloadArgument(use.Syntax, use.Layout, sites, index)) return;
+                }
                 else if (N(use.Syntax).kind != NodeKind.Assign || parent != 0 &&
                     (consumer.kind != NodeKind.Expression || consumer.left != use.Syntax))
                     deferredPayloadUses.Add(use);
@@ -1146,7 +1186,7 @@ internal sealed partial class MlirPlainClasses
                 ErasedFunctions.Add(N(fn).symbol);
             if (constructorBody != 0) Constructors.Add(constructorBody);
             else if (constructorId != 0) ErasedFunctions.Add(N(constructorId).symbol);
-            VoidMethods.UnionWith(voidMethods);
+            VoidFunctions.UnionWith(voidFunctions);
             ConstructorRecordParameters.UnionWith(recordParameters);
             if (routing is {} normalized)
             {
