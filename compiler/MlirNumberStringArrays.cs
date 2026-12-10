@@ -236,10 +236,16 @@ internal sealed partial class MlirCapturePlan
             return widened.Contains(NumberStringArraySource(source, c));
         }
         var candidates = new Dictionary<int, (int Symbol, MlirPlainClasses.PrimitiveUse Uses)>();
+        var indexAliases = new Dictionary<int, (int Symbol, int[] Comparisons)>();
         foreach (var (id, symbol) in targets)
+        {
+            bool widenedSource = MayContainOtherPrimitives(N(id).right);
+            if (widenedSource)
+                foreach (int read in names[symbol]) FindPrimitiveIndexAlias(read, symbol);
             if (MlirPlainClasses.PrimitiveCallbackReads(symbol, names[symbol], c, this, incoming,
-                numberOrString: !MayContainOtherPrimitives(N(id).right)) is {} uses)
+                numberOrString: !widenedSource, allowRawRead: widenedSource ? indexAliases.ContainsKey : null) is {} uses)
                 candidates.Add(id, (symbol, uses));
+        }
 
         foreach (var (symbol, arguments) in formalSources)
         {
@@ -256,6 +262,56 @@ internal sealed partial class MlirCapturePlan
             NumberStringIterationBindings.Add(symbol);
             foreach (var (read, type) in uses.Reads) PrimitiveReads.Add(read, (type, uses.MayBeUndefined));
             PrimitiveMissingComparisons.UnionWith(uses.MissingComparisons);
+            foreach (int read in names[symbol])
+                if (!uses.Reads.ContainsKey(read) && indexAliases.TryGetValue(read, out var alias))
+                {
+                    PrimitiveIndexLocals.Add(alias.Symbol);
+                    PrimitiveNumericComparisonReads.UnionWith(alias.Comparisons);
+                }
+        }
+
+        void FindPrimitiveIndexAlias(int read, int loopSymbol)
+        {
+            int assertion = Parents.at(read);
+            if (assertion == 0 || incoming[assertion] != 1 ||
+                N(assertion) is not { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0, type: not 0 } cast ||
+                cast.left != read || get_type(cast.type, c).kind != TypeKind.Number ||
+                !is_text(get_token(cast.token, c).text, "as", c))
+                return;
+            // The positive number test and the negative string test both
+            // exclude strings. They do not prove that the value is a number.
+            if (MlirPlainClasses.TypeOfGuardedRead(read, loopSymbol, c, Parents, incoming, numberOrString: true) != TypeKind.Number)
+                return;
+            int declaration = Parents.at(assertion);
+            if (declaration == 0 || !Declarations.TryGetValue(declaration, out var binding) ||
+                binding is not { IsParameter: false, IsVar: false, Scope: > 0 } ||
+                binding.Source is not { kind: NodeKind.Variable, constant: true, symbol: not 0, fourth: 0, type: not 0 } local ||
+                local.left != assertion || get_type(local.type, c).kind != TypeKind.Number ||
+                Captured.Contains(local.symbol) || BindingAlreadyTyped(local.symbol) || declarations[local.symbol].Count() != 1)
+                return;
+            var comparisons = new List<int>();
+            bool usedAsIndex = false;
+            foreach (int reference in names[local.symbol])
+            {
+                if (!BindingPrecedes(declaration, reference, incoming, c)) return;
+                int consumer = Parents.at(reference);
+                var use = N(consumer);
+                if (use is { kind: NodeKind.Index } && use.right == reference && PlainClasses.NullableListReads.Contains(consumer))
+                {
+                    usedAsIndex = true;
+                    continue;
+                }
+                if (use is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                    (use.left != reference && use.right != reference)) return;
+                int op = get_token(use.token, c).text;
+                if (!is_text(op, "<", c) && !is_text(op, "<=", c) && !is_text(op, ">", c) && !is_text(op, ">=", c))
+                    return;
+                int other = use.left == reference ? use.right : use.left;
+                if (incoming[other] != 1 || N(other).type == 0 || get_type(N(other).type, c).kind != TypeKind.Number)
+                    return;
+                comparisons.Add(reference);
+            }
+            if (usedAsIndex) indexAliases.Add(read, (local.symbol, comparisons.ToArray()));
         }
 
         bool CompatibleArgument(int id) => incoming[id] == 1 &&

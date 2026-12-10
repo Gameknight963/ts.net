@@ -114,8 +114,8 @@ internal static partial class MlirAssemblyEmitter
                 "Number" => Signature(Kind.PrimitiveValue, Kind.Number),
                 "String" => Signature(Kind.PrimitiveValue, Kind.OptionalString),
                 "Boolean" => Signature(Kind.PrimitiveValue, Kind.OptionalBoolean),
-                "TypeOf" or "AsString" => Signature(Kind.String, Kind.PrimitiveValue),
-                "AsNumber" => Signature(Kind.Double, Kind.PrimitiveValue),
+                "TypeOf" or "AsString" or "NonStringKeyText" => Signature(Kind.String, Kind.PrimitiveValue),
+                "AsNumber" or "NonStringNumber" or "NumericKey" => Signature(Kind.Double, Kind.PrimitiveValue),
                 "AsBoolean" or "IsNull" or "IsUndefined" or "IsTruthy" => Signature(Kind.Boolean, Kind.PrimitiveValue),
                 "StrictEquals" => Signature(Kind.Boolean, Kind.PrimitiveValue, Kind.PrimitiveValue),
                 _ => false

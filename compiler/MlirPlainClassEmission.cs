@@ -477,10 +477,14 @@ internal sealed partial class MlirFrontend
         {
             var list = Expression(node.left);
             var input = Expression(node.right);
-            RequireRecordListReceiver(node.left, list, () => input.Defined == null
+            bool primitiveKey = nullOnMissing && N(node.right).kind == NodeKind.Name &&
+                owner.captures.PrimitiveIndexLocals.Contains(N(node.right).symbol);
+            RequireRecordListReceiver(node.left, list, () => primitiveKey
+                ? Call("__tsnet_primitive_nonstring_key_text", "!tsnet.string", input)
+                : input.Defined == null
                 ? Call("__tsnet_number_text", "!tsnet.string", input)
                 : Merge(Defined(input), () => Call("__tsnet_number_text", "!tsnet.string", input), () => Text("undefined"), node));
-            var key = NumericValue(input, node);
+            var key = primitiveKey ? Call("__tsnet_primitive_numeric_key", "f64", input) : NumericValue(input, node);
             var index = ToInt32(key);
             int count = owner.FixedRecordLength(N(node.left).symbol);
             if (count != 0 && MlirPlainClasses.RecordIndexInBounds(N(node.right), count, C))

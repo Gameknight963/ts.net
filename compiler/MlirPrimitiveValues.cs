@@ -9,6 +9,8 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, (TypeKind Type, bool MayBeUndefined)> PrimitiveReads = [];
     internal readonly HashSet<int> PrimitiveMissingComparisons = [];
     internal readonly HashSet<int> PrimitiveRecordLocals = [];
+    internal readonly HashSet<int> PrimitiveIndexLocals = [];
+    internal readonly HashSet<int> PrimitiveNumericComparisonReads = [];
 
     void PlanPrimitiveRecordLocals(Compiler c)
     {
@@ -104,7 +106,7 @@ internal sealed partial class MlirPlainClasses
         get_node(call.left, c) is { kind: NodeKind.Property, array_is_array_proof: true } &&
         get_node(call.children, c) is { kind: not NodeKind.Spread, next: 0 };
 
-    static TypeKind? TypeOfGuardedRead(int read, int symbol, Compiler c, Vector<int> parents, int[] incoming,
+    internal static TypeKind? TypeOfGuardedRead(int read, int symbol, Compiler c, Vector<int> parents, int[] incoming,
         bool numberOrString = false)
     {
         Node N(int id) => get_node(id, c);
@@ -161,6 +163,12 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_primitive_truthy(!tsnet.primitive_value) -> i1
           func.func private @__tsnet_primitive_strict_equal(!tsnet.primitive_value, !tsnet.primitive_value) -> i1
         """);
+        if (captures.PrimitiveIndexLocals.Count != 0)
+            module.AppendLine("""
+              func.func private @__tsnet_primitive_nonstring_number(!tsnet.primitive_value) -> f64
+              func.func private @__tsnet_primitive_numeric_key(!tsnet.primitive_value) -> f64
+              func.func private @__tsnet_primitive_nonstring_key_text(!tsnet.primitive_value) -> !tsnet.string
+            """);
     }
 
     static void BindPrimitiveValues(Dictionary<string, MlirExternalBinding> bindings)
@@ -174,6 +182,9 @@ internal sealed partial class MlirFrontend
             ("strict_equal", "StrictEquals")
         })
             bindings.Add($"__tsnet_primitive_{name}", new("Tsnet.Runtime", "", "PrimitiveValue", method));
+        bindings.Add("__tsnet_primitive_nonstring_number", new("Tsnet.Runtime", "", "PrimitiveValue", "NonStringNumber"));
+        bindings.Add("__tsnet_primitive_numeric_key", new("Tsnet.Runtime", "", "PrimitiveValue", "NumericKey"));
+        bindings.Add("__tsnet_primitive_nonstring_key_text", new("Tsnet.Runtime", "", "PrimitiveValue", "NonStringKeyText"));
     }
 
     sealed partial class Body

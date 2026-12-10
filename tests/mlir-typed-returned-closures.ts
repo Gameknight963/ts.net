@@ -936,6 +936,18 @@ function visitPayloads(visitor: { literal?: (value: unknown) => void }): void {
     literal(NaN);
 }
 
+function hasPrimitiveChild(root: PayloadTreeNode, path: (number | string)[]): boolean {
+    for (const segment of path) {
+        if (typeof segment === "string") return false;
+        else {
+            const index = <number>segment;
+            if (index < 0 || index >= root.children!.length) return false;
+            return root.children![index] !== undefined;
+        }
+    }
+    return false;
+}
+
 function collectPayloads(): void {
     let current: PayloadTreeNode = { children: [] };
     const root = current;
@@ -955,6 +967,10 @@ function collectPayloads(): void {
         const saved = entry.value;
         // @ts-expect-error The source can carry any primitive, including null or false.
         alias.push(saved);
+        const single: (number | string)[] = [];
+        // @ts-expect-error Exercise lookup with the original primitive key.
+        single.push(saved);
+        console.log(hasPrimitiveChild(root, single));
     }
     const copied = payloads.slice();
     for (const value of copied) {

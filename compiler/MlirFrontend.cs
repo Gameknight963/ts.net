@@ -2122,7 +2122,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 if (Captured(slot.Key) || owner.captures.StringOrRegExpParameters.Contains(slot.Key) ||
                     IsPrimitiveParameter(slot.Key) || owner.captures.NumberStringIterationBindings.Contains(slot.Key) ||
-                    owner.captures.PrimitiveRecordLocals.Contains(slot.Key)) continue;
+                    owner.captures.PrimitiveRecordLocals.Contains(slot.Key) || owner.captures.PrimitiveIndexLocals.Contains(slot.Key)) continue;
                 if (owner.captures.FixedViewArrayBindings.ContainsKey(slot.Key)) continue;
                 if (owner.captures.LocalArrowArrayReferences.Contains(slot.Key))
                 {
@@ -2950,6 +2950,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Name:
                 {
                     var value = Read(n);
+                    if (owner.captures.PrimitiveNumericComparisonReads.Contains(id))
+                        return Call("__tsnet_primitive_nonstring_number", "f64", value);
                     if (owner.captures.PrimitiveReads.TryGetValue(id, out var primitive))
                         return ReadPrimitive(value, primitive);
                     if (!owner.captures.StringOrRegExpReads.TryGetValue(id, out bool text)) return value;
@@ -3683,7 +3685,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var initializer = N(n.left);
                     var type = get_type(n.type, C);
                     Value value;
-                    if (owner.captures.OptionalStringArrayLocals.Contains(n.symbol))
+                    if (owner.captures.PrimitiveIndexLocals.Contains(n.symbol))
+                        value = Expression(initializer.left);
+                    else if (owner.captures.OptionalStringArrayLocals.Contains(n.symbol))
                         value = Call("__tsnet_missing_string_array", StringArrayStorage);
                     else if (owner.captures.NumberResolverBindings.Contains(n.symbol)) value = DeclarePromiseResolver();
                     else if (initializer.kind == NodeKind.Array && !owner.captures.NumericArrayLiterals.Contains(n.left) &&
@@ -3691,7 +3695,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         using var initializerSource = AtSource(initializer);
                         value = ArgumentArray(initializer.children, type.element);
                     } else value = Expression(n.left);
-                    if (owner.captures.PrimitiveRecordLocals.Contains(n.symbol))
+                    if (owner.captures.PrimitiveRecordLocals.Contains(n.symbol) || owner.captures.PrimitiveIndexLocals.Contains(n.symbol))
                         packedValues[n.symbol] = Expect(value, PrimitiveValueStorage, n);
                     else Store(n.symbol, value, initialize: true);
                     initialized.Add(n.symbol);

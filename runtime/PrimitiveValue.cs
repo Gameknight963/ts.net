@@ -34,6 +34,24 @@ public readonly struct PrimitiveValue
     public static bool AsBoolean(PrimitiveValue value) => value.number != 0;
     public static bool IsNull(PrimitiveValue value) => value.tag == Tag.Null;
     public static bool IsUndefined(PrimitiveValue value) => value.tag == Tag.Undefined;
+    public static double NonStringNumber(PrimitiveValue value) => value.tag switch
+    {
+        Tag.Null => 0,
+        Tag.Number or Tag.Boolean => value.number,
+        Tag.Undefined => double.NaN,
+        _ => throw new System.InvalidOperationException("Expected a non-string primitive")
+    };
+
+    public static double NumericKey(PrimitiveValue value) => value.tag == Tag.Number ? value.number : double.NaN;
+
+    public static string NonStringKeyText(PrimitiveValue value) => value.tag switch
+    {
+        Tag.Null => "null",
+        Tag.Undefined => "undefined",
+        Tag.Boolean => value.number != 0 ? "true" : "false",
+        Tag.Number => Js.MlirNumberText(value.number),
+        _ => throw new System.InvalidOperationException("Expected a non-string primitive")
+    };
     public static bool StrictEquals(PrimitiveValue left, PrimitiveValue right) =>
         left.tag == right.tag && left.tag switch
         {
