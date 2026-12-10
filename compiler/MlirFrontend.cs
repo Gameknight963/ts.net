@@ -2203,7 +2203,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 if (!terminated)
                 {
-                    EmitReturn(Undefined(), fn);
+                    EmitReturn(MissingReturn(fn), fn);
                 }
                 // Merge scalar payloads and flags before packing the ABI.
                 // Inlining can then expose those separate values to stock
@@ -3719,7 +3719,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     }
                     EmitReturn(n.left != 0 ? Expression(n.left) :
                         owner.captures.PlainClasses.BareRowReturns.Contains(id)
-                            ? MissingRecord(owner.StorageType(function.Value)) : Undefined(), function.Value);
+                            ? MissingRecord(owner.StorageType(function.Value)) : MissingReturn(function.Value), function.Value);
                     break;
                 case NodeKind.Throw:
                 {

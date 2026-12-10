@@ -630,7 +630,8 @@ internal sealed partial class MlirCapturePlan
                 guardedCreations: guardedCreations, discardedReturns: discardedReturns, callbackFieldActuals: fieldActuals,
                 suppliers: supplierArguments, primitiveArguments: primitiveArguments, routedScalars: routedScalars)
                 .Where(group => parameters.Contains(group.Parameter) && group.Targets.All(target =>
-                    (group.ReturnsVoid || ScalarClosureStorage(target, c) != null) &&
+                    (group.ReturnsVoid || ScalarClosureStorage(target, c) != null ||
+                        group.UndefinedBooleanTargets?.Contains(target.symbol) == true) &&
                     MlirPlainClasses.CallbackNodes(c, target.children).All(id => ScalarClosureStorage(N(id), c) != null ||
                         group.SupplierParameters?.ContainsKey(N(id).symbol) == true ||
                         group.PrimitiveParameters?.ContainsKey(N(id).symbol) == true)))

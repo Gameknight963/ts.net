@@ -385,7 +385,7 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
-    static bool HasOnlyBareReturns(int id, Compiler c)
+    internal static bool HasOnlyBareReturns(int id, Compiler c)
     {
         if (id == 0) return true;
         var node = get_node(id, c);

@@ -736,3 +736,33 @@ function reportDiagnostics(): void {
 }
 
 reportDiagnostics();
+
+type Veto = (level: number) => boolean | void;
+function inspectGates(level: number, gates: { open?: Veto; close?: Veto }): void {
+    function wrap(callback?: Veto): () => void {
+        return callback ? (): void => {
+            const result = callback(level);
+            if (result === false) console.log("veto", level);
+            if (result === true) console.log("allow", level);
+        } : (): void => {};
+    }
+    const open = wrap(gates.open);
+    const close = wrap(gates.close);
+    open();
+    close();
+}
+
+function reportGates(): void {
+    const gates = {
+        open: (level: number): void => {
+            console.log("observe", level);
+            if (level === 0) return;
+            console.log("fallthrough");
+        },
+        close: (level: number): boolean => level > 0
+    };
+    inspectGates(0, gates);
+    inspectGates(1, gates);
+}
+
+reportGates();

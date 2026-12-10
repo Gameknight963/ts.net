@@ -33,7 +33,8 @@ internal sealed partial class MlirPlainClasses
         Dictionary<int, Node> NamedArguments = null, Dictionary<int, int> BooleanResults = null,
         Dictionary<int, int> SupplierParameters = null,
         Dictionary<int, PrimitiveUse> PrimitiveParameters = null,
-        Dictionary<int, Node[]> IgnoredParameters = null)
+        Dictionary<int, Node[]> IgnoredParameters = null,
+        HashSet<int> UndefinedBooleanTargets = null)
     {
         internal bool PresenceOnly => Projection is { RequiresDelegate: false } && Targets.Length == 1;
 
@@ -82,6 +83,9 @@ internal sealed partial class MlirPlainClasses
             if (IgnoredParameters != null)
                 foreach (var (symbol, parameters) in IgnoredParameters)
                     captures.IgnoredCallbackParameters.Add(symbol, parameters);
+            if (UndefinedBooleanTargets != null)
+                foreach (int symbol in UndefinedBooleanTargets)
+                    captures.ClosedScalarReturns.Add(symbol, "i1");
             foreach (int call in Calls)
             {
                 captures.TypedCallbackCalls.Add(call, signature);
@@ -262,11 +266,18 @@ internal sealed partial class MlirPlainClasses
                     IsDiscardedExpression(call, c, captures, incoming, discardedReturns));
                 var booleanResults = !discardedResults && !regexResults && closureCaptures != null
                     ? ComparedBooleanResults(calls) : null;
+                bool joinBooleanResults = routedTargets != null && (discardedResults || booleanResults != null);
+                HashSet<int> voidTargets = null;
                 if (!argumentIds.All(IncludeTarget)) continue;
                 if (bindings.Keys.Any(binding => !names[binding].All(argumentIds.Contains))) continue;
                 if (calls.Any(call => Nodes(N(call).children).Count() < signature.Length ||
                     Nodes(N(call).children).Any(arg => N(arg).kind == NodeKind.Spread))) continue;
                 if (routedTargets != null && !UnifyPrimitiveParameters()) continue;
+                var undefinedBooleanTargets = resultKind == TypeKind.Boolean ? voidTargets : null;
+                if (undefinedBooleanTargets != null && undefinedBooleanTargets.Any(symbol =>
+                    !MlirCapturePlan.HasOnlyBareReturns(targets[symbol].left, c) ||
+                    captures.VoidDirectArrows.Contains(symbol) || captures.PlainClasses.VoidFunctions.Contains(symbol) ||
+                    captures.ClosedScalarReturns.ContainsKey(symbol))) continue;
                 var orderedTargets = targets.Values.Prepend(signatureTarget).DistinctBy(target => target.symbol).ToArray();
                 Dictionary<int, Node[]> ignored = null;
                 if (routedTargets != null)
@@ -279,7 +290,7 @@ internal sealed partial class MlirPlainClasses
                 groups.Add(new(parameter, calls, bindings, orderedTargets, projection,
                     resultKind == TypeKind.Void, namedArguments,
                     resultKind is TypeKind.Void or TypeKind.Boolean ? booleanResults : null, supplierParameters,
-                    primitiveParameters, ignored));
+                    primitiveParameters, ignored, undefinedBooleanTargets));
 
                 bool IncludeTarget(int argument)
                 {
@@ -372,13 +383,18 @@ internal sealed partial class MlirPlainClasses
                         (supplierParameters ??= []).TryAdd(formal.symbol, actuals[0]);
                     }
                     if (regexResults && (output != TypeKind.Shape || types.Contains(TypeKind.Shape))) return false;
-                    if (signature != null && (output != resultKind ||
-                        routedTargets == null && !types.SequenceEqual(signature))) return false;
+                    if (signature != null)
+                    {
+                        if (routedTargets == null && !types.SequenceEqual(signature)) return false;
+                        if (output != resultKind && (!joinBooleanResults || output is not (TypeKind.Void or TypeKind.Boolean) ||
+                            resultKind is not (TypeKind.Void or TypeKind.Boolean))) return false;
+                    }
+                    if (joinBooleanResults && output == TypeKind.Void) (voidTargets ??= []).Add(target.symbol);
+                    if (signature == null || output != TypeKind.Void) resultKind = output;
                     if (signature == null || types.Length > signature.Length)
                     {
                         signature = types;
                         signatureTarget = target;
-                        resultKind = output;
                     }
                     routedTargets?.Add((argument, target, parameters));
                     targets.TryAdd(target.symbol, target);
