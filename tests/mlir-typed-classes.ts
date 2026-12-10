@@ -303,8 +303,7 @@ class StreamFrame {
         this.onData = onData;
         this.bytes = new Uint8Array(options ? (options.size ?? 2) : 3);
         if (options && options.dictionary) {
-            const prefix = options.dictionary.subarray(0, 2);
-            this.bytes.set(prefix);
+            this.bytes.set(options.dictionary.subarray(0, 2));
         }
     }
 

@@ -602,8 +602,10 @@ internal sealed partial class MlirCapturePlan
             foreach (var (reference, storage) in required)
             {
                 if (values.ContainsKey(reference)) continue;
-                if (PlainProperty(reference) && calls[Parents.at(reference)].Any(site =>
-                    site.group.Arguments[site.index].Contains(reference)) &&
+                if (PlainProperty(reference) &&
+                    (calls[Parents.at(reference)].Any(site => site.group.Arguments[site.index].Contains(reference)) ||
+                     storage == Uint8ArrayStorage && TryFindByteSetUse(reference, incoming, c, out int set, out _) &&
+                     byteSets.TryGetValue(set, out var transfer) && transfer.Window.Source == reference) &&
                     QueueGuardedRecordField(reference, reference, storage)) return true;
                 if (N(reference) is not { kind: NodeKind.Name } name ||
                     patternBindings.ContainsKey(name.symbol) || bindings.ContainsKey(name.symbol) ||
