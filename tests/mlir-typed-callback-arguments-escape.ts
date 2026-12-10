@@ -25,3 +25,15 @@ function invokeOptional(options?: Options): number {
 
 try { invokeOptional(); } catch (error) { console.log(error instanceof TypeError); }
 console.log(invokeOptional({ callback: (item: Item): number => item.value }));
+
+function escapedReader(item: Item): boolean {
+    return item.value === 5;
+}
+
+function useGuardedOption(options?: { callback?: (item: Item) => boolean }): boolean {
+    const callback = options && options.callback;
+    return !callback || callback(createItem());
+}
+
+const savedReaders = [escapedReader];
+console.log(useGuardedOption(), useGuardedOption({ callback: escapedReader }), savedReaders[0]({ value: 3 }));

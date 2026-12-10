@@ -76,3 +76,18 @@ function includeSample(size: number): boolean {
 }
 
 console.log(includeEntry(0), includeEntry(0, {}), includeEntry(0, undefined), includeSample(3), includeSample(0));
+
+let namedFiltersRun = 0;
+
+function includeNamedEntry(size: number, options?: ArchiveOptions): boolean {
+    const include = options && options.include;
+    return !include || include({ name: entryName(size), size });
+}
+
+console.log(includeNamedEntry(0), includeNamedEntry(0, {}), includeNamedEntry(3, { include: namedFilter }));
+console.log(includeNamedEntry(0, { include: namedFilter }), namedFiltersRun);
+
+function namedFilter(entry: ArchiveEntry): boolean {
+    namedFiltersRun++;
+    return entry.name === "sample" && entry.size > 0;
+}

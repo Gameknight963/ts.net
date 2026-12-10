@@ -37,7 +37,13 @@ internal sealed partial class MlirPlainClasses
                 captures.TypedCallbackCalls.Add(call, signature);
                 if (Targets.Length == 1) captures.DirectCallbackCalls.Add(call);
             }
-            foreach (var target in Targets) captures.TypedCallbackTargets.Add(target.symbol);
+            foreach (var target in Targets)
+            {
+                captures.TypedCallbackTargets.Add(target.symbol);
+                // The option carries presence only. All references to this root were proved to be option values.
+                if (Projection != null && captures.RootFunctions.ContainsKey(target.symbol))
+                    captures.Captured.Remove(target.symbol);
+            }
             foreach (var (symbol, binding) in Bindings)
             {
                 captures.TypedCallbackBindings.Add(symbol, signature);
@@ -158,6 +164,11 @@ internal sealed partial class MlirPlainClasses
                     var actual = N(argument);
                     if (actual.kind == NodeKind.Name)
                     {
+                        if (projection != null)
+                            return captures.RootFunctions.TryGetValue(actual.symbol, out var root) &&
+                                !captures.WrittenFunctions.Contains(root.symbol) && !declarations.Contains(root.symbol) &&
+                                !functionValues.Contains(root.symbol) && names[root.symbol].All(argumentIds.Contains) &&
+                                IncludeFunction(root);
                         var definitions = declarations[actual.symbol];
                         if (definitions.Count() != 1) return false;
                         var (id, binding) = definitions.Single();
@@ -177,8 +188,17 @@ internal sealed partial class MlirPlainClasses
                         functionValues[functionValue.symbol].Count() != 1 || names.Contains(functionValue.symbol) ||
                         functionValue.left != get_symbol(functionValue.symbol, c).function) return false;
                     var target = N(functionValue.left);
-                    if (target.kind != NodeKind.Function || target.symbol != functionValue.symbol || target.left == 0 ||
-                        target.right != 0 || target.third != 0 || target.fourth != 0 || target.internal_continuation ||
+                    return target.symbol == functionValue.symbol && IncludeFunction(target);
+                }
+
+                bool IncludeFunction(Node target)
+                {
+                    bool ordinaryPrototype = projection != null && captures.RootFunctions.ContainsKey(target.symbol) &&
+                        target.third != 0 && N(target.third) is { kind: NodeKind.Undefined } marker &&
+                        is_text(get_token(marker.token, c).text, "function prototype", c);
+                    if (target.kind != NodeKind.Function || target.left == 0 ||
+                        target.right != 0 || target.third != 0 && !ordinaryPrototype ||
+                        target.fourth != 0 || target.internal_continuation ||
                         captures.TypedCallbackTargets.Contains(target.symbol) || captures.TypedClosures.ContainsKey(target.symbol) ||
                         captures.LoopClosureSnapshots.ContainsKey(target.symbol))
                         return false;
@@ -254,11 +274,11 @@ internal sealed partial class MlirPlainClasses
                 var field = N(literal.children);
                 if (field is not { kind: NodeKind.Property, left: not 0, next: 0,
                     right: 0, third: 0, fourth: 0, children: 0, constant: false } ||
-                    field.name != member.name || N(field.left).kind != NodeKind.FunctionValue) return null;
+                    field.name != member.name || N(field.left).kind is not (NodeKind.FunctionValue or NodeKind.Name)) return null;
                 supplied.Add(actual);
                 arguments.Add(field.left);
             }
-            return arguments.Count == 1 ? (new(local.symbol, read, supplied), calls.ToArray(), arguments) : null;
+            return arguments.Count != 0 ? (new(local.symbol, read, supplied), calls.ToArray(), arguments) : null;
 
             bool NegatesAlias(Node node) => node.kind == NodeKind.Unary &&
                 is_text(get_token(node.token, c).text, "!", c) &&
