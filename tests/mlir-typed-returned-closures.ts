@@ -571,3 +571,10 @@ console.log(observeMixedVisitorField("second", {
     name: (value: string): void => { console.log(value); },
     literal: undefined
 }, 3));
+
+function observeNamedVisitor(): number {
+    const notices: MixedVisitor = { name: (value: string): void => { console.log(value); } };
+    return observeMixedVisitorField("named", notices) + observeMixedVisitorField("reused", notices, 5);
+}
+
+console.log(observeNamedVisitor());

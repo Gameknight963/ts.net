@@ -7,7 +7,7 @@ internal sealed partial class MlirPlainClasses
     internal sealed record CallbackFieldRead(int Name, int CallbackParameter);
 
     internal sealed record CallbackFieldRecord(int Parameter, Dictionary<int, CallbackFieldRead> Reads,
-        Dictionary<int, (int Name, int Initializer)[]> Literals)
+        Dictionary<int, (int Name, int Initializer)[]> Literals, HashSet<int> Bindings)
     {
         internal Dictionary<int, int[]> Actuals()
         {
@@ -22,6 +22,7 @@ internal sealed partial class MlirPlainClasses
                     new Field(read.Name, 0, "!tsnet.clr_delegate", CallbackSignature: callbacks[read.CallbackParameter].Targets[0]));
             var layout = fields.Values.ToArray();
             classes.LocalInstances.Add(Parameter, layout);
+            foreach (int binding in Bindings) classes.LocalInstances.Add(binding, layout);
             foreach (var (id, read) in Reads) classes.Reads.Add(id, fields[read.Name]);
             foreach (var (literal, initialized) in Literals)
             {
@@ -89,9 +90,27 @@ internal sealed partial class MlirPlainClasses
                 reads.Add(read, new(member.name, callback));
             }
             if (fields.Count == 0) return null;
+            var inputs = actuals.ToHashSet();
             var literals = new Dictionary<int, (int Name, int Initializer)[]>();
-            foreach (int actual in actuals)
+            var bindings = new HashSet<int>();
+            foreach (int input in inputs)
             {
+                if (input == 0 || incoming[input] != 1) return null;
+                int actual = input;
+                if (N(input) is { kind: NodeKind.Name } reference)
+                {
+                    if (declarations[reference.symbol].Count() != 1 || captures.Captured.Contains(reference.symbol))
+                        return null;
+                    var (declaration, binding) = declarations[reference.symbol].Single();
+                    if (binding is not { Scope: > 0, IsVar: false, IsParameter: false, Source:
+                        { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } source } ||
+                        Owner(declaration) != Owner(input) || !captures.BindingPrecedes(declaration, input, incoming, c) ||
+                        !names[reference.symbol].All(inputs.Contains))
+                        return null;
+                    bindings.Add(reference.symbol);
+                    actual = source.left;
+                }
+                if (literals.ContainsKey(actual)) continue;
                 if (actual == 0 || incoming[actual] != 1 || RecordLiterals.ContainsKey(actual) || RecordInitializers.ContainsKey(actual) ||
                     N(actual) is not { kind: NodeKind.Object, constant: false, left: 0, right: 0, third: 0, fourth: 0 } literal)
                     return null;
@@ -108,7 +127,13 @@ internal sealed partial class MlirPlainClasses
                 }
                 literals.Add(actual, initialized.ToArray());
             }
-            return new(symbol, reads, literals);
+            return new(symbol, reads, literals, bindings);
+
+            int Owner(int id)
+            {
+                while (id != 0 && N(id).kind != NodeKind.Function) id = captures.Parents.at(id);
+                return id;
+            }
         }
     }
 }

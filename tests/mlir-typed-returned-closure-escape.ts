@@ -278,3 +278,21 @@ function observeOmittedFieldResult(key: string, visitor: {
     return key.length;
 }
 console.log(observeOmittedFieldResult("observed", { name: (value: string): boolean => value === "other" }));
+
+function visitThroughMutableRecord(key: string, visitor: { name?: (name: string) => void }): number {
+    function wrap(callback?: (name: string) => void): (name: string) => void {
+        return callback ? (name: string): void => { callback(name); } : () => true;
+    }
+    const report = wrap(visitor.name);
+    report(key);
+    return key.length;
+}
+
+function replaceVisitorCallback(): number {
+    const notices = { name: (value: string): void => { console.log("first", value); } };
+    const first = visitThroughMutableRecord("before", notices);
+    notices.name = (value: string): void => { console.log("second", value); };
+    return first + visitThroughMutableRecord("after", notices);
+}
+
+console.log(replaceVisitorCallback());

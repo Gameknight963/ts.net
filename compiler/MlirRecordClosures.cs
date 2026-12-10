@@ -543,7 +543,11 @@ internal sealed partial class MlirCapturePlan
         void PlanWrappers(MlirPlainClasses.CallbackFieldRecord record = null)
         {
             if (record != null && (BindingAlreadyTyped(record.Parameter) || RegExpBindings.Contains(record.Parameter) ||
-                ByteRecordBindings.Contains(record.Parameter) || PlainClasses.TupleMaps.ContainsKey(record.Parameter))) return;
+                ByteRecordBindings.Contains(record.Parameter) || PlainClasses.TupleMaps.ContainsKey(record.Parameter) ||
+                record.Bindings.Any(symbol => BindingAlreadyTyped(symbol) || RegExpBindings.Contains(symbol) ||
+                    ByteRecordBindings.Contains(symbol) || PlainClasses.TupleMaps.ContainsKey(symbol) ||
+                    PlainClasses.Lists.ContainsKey(symbol) || PlainClasses.NestedRowBindings.ContainsKey(symbol)) ||
+                record.Literals.Keys.Any(id => PlainClasses.RecordLiterals.ContainsKey(id) || PlainClasses.RecordInitializers.ContainsKey(id)))) return;
             var fieldParameters = record?.Reads.Values.Select(read => read.CallbackParameter).ToHashSet();
             var fieldActuals = record?.Actuals();
             var candidates = record == null ? closures : closures.Where(closure =>
@@ -606,7 +610,7 @@ internal sealed partial class MlirCapturePlan
                     new[] { plan.Closure.Factory.symbol, plan.Closure.Function.symbol, plan.Choice.Parameter }
                         .Concat(plan.Closure.Bindings.Select(id => N(id).symbol))
                         .Concat(plan.DeadOwners.Select(id => N(id).symbol))))
-                .Append(record.Parameter);
+                .Concat(record.Bindings).Append(record.Parameter);
             var expressions = pending.SelectMany(plan => plan.Closure.Calls.Concat(plan.Closure.DeferredArguments)
                     .Concat(plan.Inactive?.Calls ?? []).Concat(plan.Inactive?.Creations ?? []))
                 .Concat(groups.SelectMany(group => group.Calls
