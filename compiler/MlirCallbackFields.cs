@@ -15,11 +15,11 @@ internal sealed partial class MlirPlainClasses
             return Reads.ToDictionary(pair => pair.Key, pair => values[pair.Value.Name].ToArray());
         }
 
-        internal void Select(MlirPlainClasses classes, Dictionary<int, CallbackGroup> callbacks)
+        internal void Select(MlirPlainClasses classes, Dictionary<int, CallbackGroup> callbacks, HashSet<int> absent)
         {
             var fields = Reads.Values.Distinct().ToDictionary(read => read.Name,
-                read => new Field(read.Name, 0, "!tsnet.clr_delegate",
-                    CallbackSignature: callbacks[read.CallbackParameter].Targets[0]));
+                read => absent.Contains(read.CallbackParameter) ? new Field(read.Name, 0, "i1") :
+                    new Field(read.Name, 0, "!tsnet.clr_delegate", CallbackSignature: callbacks[read.CallbackParameter].Targets[0]));
             var layout = fields.Values.ToArray();
             classes.LocalInstances.Add(Parameter, layout);
             foreach (var (id, read) in Reads) classes.Reads.Add(id, fields[read.Name]);

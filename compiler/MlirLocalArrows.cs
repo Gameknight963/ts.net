@@ -222,6 +222,7 @@ internal sealed partial class MlirCapturePlan
             (!PlainClasses.NullableRecordBindings.Contains(node.symbol) ||
                 Bindings.TryGetValue(node.symbol, out var binding) && binding.IsParameter);
         var eligible = localArrowCandidates.Values.Where(arrow =>
+            !PlainClasses.ErasedFunctions.Contains(arrow.Sites.Function.symbol) &&
             (!LocalArrowFunctions.TryGetValue(arrow.Sites.Function.symbol, out var selected) || ReferenceEquals(selected, arrow)) &&
             arrow.Captures.All(node => get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String ||
                 HasIntegerArray(node) || HasRecord(node) || OmittedParameters.Contains(node.symbol)) &&

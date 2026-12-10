@@ -72,6 +72,19 @@ function outerCapture(): void {
 }
 outerCapture();
 
+function liveReaderWithAbsentCallback(offset: number): void {
+    function wrap(callback?: (value: number) => void): (value: number) => void {
+        return callback
+            ? (value: number): void => { callback(value + offset); }
+            : (value: number): void => { console.log("absent callback", value); };
+    }
+    const absent = wrap();
+    const readers = [(): number => offset];
+    absent(4);
+    console.log(readers[0]());
+}
+liveReaderWithAbsentCallback(19);
+
 type Hooks = { onItem?: (value: number) => void };
 function invokeHooks(value: number, hooks: Hooks): number {
     function wrap(callback?: (value: number) => void): (value: number) => void {

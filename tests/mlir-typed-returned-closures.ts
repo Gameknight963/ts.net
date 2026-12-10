@@ -159,7 +159,7 @@ function localWrappedNotice(offset: number): number {
 }
 console.log(localWrappedNotice(7));
 
-type Visitor = { onBegin?: (offset: number) => boolean; onValue?: Notice; onAfter?: Notice };
+type Visitor = { onBegin?: (offset: number) => boolean; onValue?: Notice; onAfter?: Notice; onClose?: Notice };
 
 function observeVisitor(value: number, visitor: Visitor): number {
     function wrapBegin(callback?: (offset: number) => boolean): (offset: number) => boolean {
@@ -168,11 +168,18 @@ function observeVisitor(value: number, visitor: Visitor): number {
     function wrapValue(callback?: Notice): Notice {
         return callback ? (item: number): void => { callback(item); } : (_item: number): void => {};
     }
+    function wrapClose(callback?: Notice): Notice {
+        return callback
+            ? (item: number): void => { callback(item + value); }
+            : (item: number) => { console.log("closed", item); return 21; };
+    }
     const begin = wrapBegin(visitor.onBegin);
     const onValue = wrapValue(visitor.onValue);
     const onAfter = wrapValue(visitor.onAfter);
     if (begin(0)) onValue(value);
     onAfter(value);
+    const close = wrapClose(visitor.onClose);
+    console.log(close(value));
     return value;
 }
 function suppressValue(offset: number): boolean {
@@ -251,3 +258,19 @@ function cursorVisitor(start: number): number {
     return readOwner();
 }
 console.log(cursorVisitor(5), cursorVisitor(30));
+
+function omittedWrapper(offset: number): number {
+    function wrap(callback?: Notice): Notice {
+        return callback
+            ? (value: number): void => {
+                const readers = [(): number => value + offset];
+                callback(readers[0]());
+            }
+            : (value: number) => { console.log("fallback", value); return 64; };
+    }
+    const first = wrap();
+    const second = wrap(undefined);
+    console.log(first(1), second(2));
+    return offset;
+}
+console.log(omittedWrapper(40));

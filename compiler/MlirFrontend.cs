@@ -3115,6 +3115,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     throw new InvalidOperationException("Eager binary expression bypassed its work stack");
                 }
                 case NodeKind.Conditional:
+                    if (owner.captures.AbsentCallbackChoices.Contains(id)) return Expression(n.third);
                     return Merge(Condition(n.left), () => Expression(n.right), () => Expression(n.third), n);
                 case NodeKind.Assign: case NodeKind.Update:
                 {

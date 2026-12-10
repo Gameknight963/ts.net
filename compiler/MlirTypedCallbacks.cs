@@ -14,6 +14,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> ProjectedCallbackReads = [];
     internal readonly HashSet<int> ProjectedCallbackBindings = [];
     internal readonly Dictionary<int, (Node Signature, Node Target)> ProjectedCallbackOptionValues = [];
+    internal readonly HashSet<int> AbsentCallbackChoices = [];
 }
 
 internal sealed partial class MlirPlainClasses
