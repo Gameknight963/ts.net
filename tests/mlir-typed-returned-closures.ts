@@ -915,3 +915,39 @@ const callerDiagnostics: VisitorDiagnostic[] = [{ code: 9, offset: 20 }];
 collectDefaultDiagnostics(callerDiagnostics);
 collectDefaultDiagnostics(callerDiagnostics);
 console.log(callerDiagnostics.length, callerDiagnostics[0].code, callerDiagnostics[4].offset);
+
+interface PayloadTreeNode {
+    value?: unknown;
+    parent?: PayloadTreeNode;
+    children?: PayloadTreeNode[];
+}
+
+function visitPayloads(visitor: { literal?: (value: unknown) => void }): void {
+    function wrap(callback?: (value: unknown) => void): (value: any) => void {
+        return callback ? (value: any): void => { callback(value); } : () => {};
+    }
+    const literal = wrap(visitor.literal);
+    literal(0);
+    literal(false);
+    literal(null);
+    literal("");
+    literal("text");
+}
+
+function collectPayloads(): void {
+    let current: PayloadTreeNode = { children: [] };
+    const root = current;
+    current.children!.push({ parent: current });
+    current.children!.push({ value: null, parent: current });
+    current.children!.push({ value: "property", parent: current });
+    visitPayloads({
+        literal: (value: unknown): void => { current.children!.push({ value, parent: current }); }
+    });
+    for (let index = 0; index < root.children!.length; index++) {
+        const entry = root.children![index];
+        console.log(typeof entry.value, entry.value === null, entry.value === undefined);
+        if (entry.value) console.log("present value");
+    }
+}
+
+collectPayloads();

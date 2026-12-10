@@ -27,6 +27,7 @@ internal sealed partial class MlirPlainClasses
             if (incoming[read] != 1) return null;
             int parentId = captures.Parents.at(read);
             var parent = N(parentId);
+            if (captures.PlainClasses.PrimitiveRecordInputs.Contains(read)) continue;
             if (parent.kind == NodeKind.TypeOf && parent.left == read) continue;
             if (IsCertifiedArrayTest(parent, c) && parent.children == read) continue;
             if (IsTruthRead(read, c, captures.Parents, incoming)) continue;
@@ -35,10 +36,7 @@ internal sealed partial class MlirPlainClasses
                 (inspectors ??= []).Add(inspector);
                 continue;
             }
-            if (parent is { kind: NodeKind.Binary, third: 0, fourth: 0, children: 0 } &&
-                incoming[parentId] == 1 && (parent.left == read || parent.right == read) &&
-                (is_text(get_token(parent.token, c).text, "===", c) || is_text(get_token(parent.token, c).text, "!==", c)) &&
-                MlirCapturePlan.IsMissingOwnedArrayValue(parent.left == read ? parent.right : parent.left, c))
+            if (incoming[parentId] == 1 && IsPrimitiveMissingComparison(parent, read, c))
             {
                 comparisons.Add(parentId);
                 continue;
@@ -49,6 +47,13 @@ internal sealed partial class MlirPlainClasses
         }
         return new(result, comparisons, Inspectors: inspectors);
     }
+
+    static bool IsPrimitiveMissingComparison(Node expression, int value, Compiler c) =>
+        expression is { kind: NodeKind.Binary, third: 0, fourth: 0, children: 0 } &&
+        (expression.left == value || expression.right == value) &&
+        (is_text(get_token(expression.token, c).text, "===", c) ||
+         is_text(get_token(expression.token, c).text, "!==", c)) &&
+        MlirCapturePlan.IsMissingOwnedArrayValue(expression.left == value ? expression.right : expression.left, c);
 
     internal static bool IsCertifiedArrayTest(Node call, Compiler c) =>
         call is { kind: NodeKind.Call, left: not 0, children: not 0, right: 0, third: 0, fourth: 0 } &&

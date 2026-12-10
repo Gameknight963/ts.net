@@ -488,3 +488,26 @@ function collectMissingDiagnostics(diagnostics: { code: number }[] = []): void {
 collectMissingDiagnostics();
 try { collectMissingDiagnostics(null as unknown as { code: number }[]); }
 catch { console.log("null diagnostics"); }
+
+interface OpenPayloadNode { value?: unknown; parent?: OpenPayloadNode; children?: OpenPayloadNode[] }
+
+function visitOpenPayloads(visitor: { literal?: (value: unknown) => void }): void {
+    function wrap(callback?: (value: unknown) => void): (value: any) => void {
+        return callback ? (value: any): void => { callback(value); } : () => {};
+    }
+    const literal = wrap(visitor.literal);
+    literal(1);
+    literal("text");
+    literal({ code: 4 });
+}
+
+function collectOpenPayloads(): void {
+    let current: OpenPayloadNode = { children: [] };
+    visitOpenPayloads({
+        literal: (value: unknown): void => { current.children!.push({ value, parent: current }); }
+    });
+    const object = current.children![2].value;
+    console.log(typeof object, (object as { code: number }).code);
+}
+
+collectOpenPayloads();
