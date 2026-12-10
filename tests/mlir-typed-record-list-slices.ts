@@ -51,6 +51,24 @@ function sortSmall(count: number): number {
 }
 console.log(sortSmall(0), sortSmall(1));
 
+function collectEntries(first: number): number {
+    const entries: Entry[] = [];
+    const skipped: Entry[] = [];
+    let skip = false;
+    const markSkipped = (): void => { skip = true; };
+    const append = (code: number): void => {
+        if (skip) skipped.push({ code, length: code + 2 });
+        else entries.push({ code, length: code + 1 });
+    };
+    append(first);
+    markSkipped();
+    append(first + 10);
+    append(first + 20);
+    console.log(entries.length, skipped.length, entries[0].length);
+    return entries.length + skipped.length;
+}
+console.log(collectEntries(2), collectEntries(30));
+
 type HuffmanLeaf = { s: number; f: number };
 
 function sortByCodeLength(): number {

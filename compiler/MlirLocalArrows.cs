@@ -78,7 +78,6 @@ internal sealed partial class MlirCapturePlan
             }
 
             var captures = new List<Node>();
-            int nonScalarCaptures = 0;
             bool valid = true;
             foreach (int symbol in namesByOwner[value.left].Select(read => N(read).symbol).Distinct())
             {
@@ -122,11 +121,6 @@ internal sealed partial class MlirCapturePlan
                 int block = Parent(outerId), body = N(owner).left;
                 bool bodyDeclaration = block == body || Parent(block) == body && IsDeclaratorGroup(block, incoming, c);
                 if (mutable && (outer.IsParameter ? scalar : !bodyDeclaration))
-                {
-                    valid = false;
-                    break;
-                }
-                if (!scalar && type.kind != TypeKind.Shape && ++nonScalarCaptures != 1)
                 {
                     valid = false;
                     break;
@@ -219,7 +213,7 @@ internal sealed partial class MlirCapturePlan
 
     void FinalizeLocalArrows(Compiler c, bool afterRecordArguments = false)
     {
-        if (afterRecordArguments && LocalRecordCaptures.All(symbol => !Captured.Contains(symbol))) return;
+        if (afterRecordArguments && !LocalRecordCaptures.Overlaps(Captured)) return;
 
         bool HasIntegerArray(Node node) => OwnedIntegerStorage(TypedArrayBindings.GetValueOrDefault(node.symbol));
         bool HasRecord(Node node) => LocalRecordCaptures.Contains(node.symbol) &&
@@ -246,7 +240,7 @@ internal sealed partial class MlirCapturePlan
         if (afterRecordArguments && LocalRecordCaptures.Any(symbol =>
             Captured.Contains(symbol) && !localArrowReaders[symbol].IsSubsetOf(eligible)))
             throw new MlirTypedRejectionException(
-                "Dynamic code is disabled. A local function capturing a record requires a runtime lexical frame.");
+                "Dynamic code is disabled. A local function capturing typed records requires a runtime lexical frame.");
 
         foreach (var (binding, arrow) in localArrowCandidates)
         {
@@ -262,7 +256,8 @@ internal sealed partial class MlirCapturePlan
             Captured.Remove(symbol);
         }
         var localProcedures = LocalArrowFunctions.Values.Where(arrow => arrow.Captures.Any(capture =>
-            LocalArrowArrayReferences.Contains(capture.symbol) || LocalArrowCells.ContainsKey(capture.symbol)));
+            LocalArrowArrayReferences.Contains(capture.symbol) || LocalArrowCells.ContainsKey(capture.symbol) ||
+            PlainClasses.Lists.ContainsKey(capture.symbol)));
         foreach (var sites in ModuleArrows.Values.Concat(ImmediateArrows.Values).Concat(localProcedures.Select(arrow => arrow.Sites)))
         {
             if (sites.Calls.All(DiscardsResult) && HasOnlyBareReturns(sites.Function.left))

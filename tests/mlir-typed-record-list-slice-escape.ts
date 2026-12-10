@@ -51,3 +51,12 @@ function inspectTable(text: string): { header: Item[]; rows: Item[][] } {
 }
 const inspected = inspectTable("a|bb");
 console.log(Object.keys(inspected.header[0]).join(","), inspected.rows[0][1].value);
+function observeReboundList(): number {
+    let entries: { value: number }[] = [{ value: 1 }];
+    const append = (): void => { entries.push({ value: 2 }); };
+    const original = entries;
+    entries = [{ value: 3 }];
+    append();
+    return original.length + entries.length * 10;
+}
+console.log(observeReboundList());

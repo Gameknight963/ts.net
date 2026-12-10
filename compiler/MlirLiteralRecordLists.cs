@@ -150,9 +150,12 @@ internal sealed partial class MlirPlainClasses
             !binding.IsVar && !binding.IsParameter && declarations[binding.Storage.symbol].Count() == 1;
         bool LocalConstant(MlirLexicalBinding binding) => ConstantBinding(binding) &&
             binding.Scope > 0 && !captures.Captured.Contains(binding.Storage.symbol);
+        bool CapturedList(MlirLexicalBinding binding) => ConstantBinding(binding) && binding.Scope > 0 &&
+            captures.CapturedOnlyByLocalArrows(binding.Storage.symbol);
         var module = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
         var candidates = captures.Declarations.Where(entry =>
-            entry.Value.Scope == 0 ? module.Contains(entry.Key) && ConstantBinding(entry.Value) : LocalConstant(entry.Value))
+            entry.Value.Scope == 0 ? module.Contains(entry.Key) && ConstantBinding(entry.Value) :
+                LocalConstant(entry.Value) || CapturedList(entry.Value))
             .Select(entry => entry.Value).Where(binding =>
             binding.Storage.type != 0 && binding.Source.left != 0 &&
             (N(binding.Source.left).kind == NodeKind.Array || binding.Scope > 0 && N(binding.Source.left).kind == NodeKind.Call) &&
@@ -183,7 +186,7 @@ internal sealed partial class MlirPlainClasses
             var type = get_type(binding.Storage.type, c);
             if (IsNestedRecordList(type.element, c))
             {
-                if (binding.Scope == 0 || N(binding.Source.left) is not { kind: NodeKind.Array, children: 0 }) continue;
+                if (!LocalConstant(binding) || N(binding.Source.left) is not { kind: NodeKind.Array, children: 0 }) continue;
                 density ??= new(c, captures, names, declarations, incoming);
                 if (PlanClosedRecordList(binding, binding.Source.left, true, names[binding.Storage.symbol],
                     c, captures, names, declarations, incoming, density) is {} rows)
@@ -315,7 +318,9 @@ internal sealed partial class MlirPlainClasses
             }
             foreach (var (assignment, index) in replacements)
                 if (index is int offset ? offset >= MinimumCount(assignment) : !BoundedPostIncrement(assignment)) return;
-            if (indices.Count == 0 && sorts.Count == 0 && replacements.Count == 0 || deferredItems.Count == 0 &&
+            bool hasTypedUse = indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
+                CapturedList(binding) && pushes.Count != 0 && lengths.Count != 0;
+            if (!hasTypedUse || deferredItems.Count == 0 &&
                 (layout == null || sorts.Values.Any(sort => sort.Reads.Any(read =>
                     !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number")))) return;
             // Fixed numeric records already have a lowering that can eliminate
@@ -539,7 +544,12 @@ internal sealed partial class MlirPlainClasses
             foreach (int read in rows.Reads) NestedRowReads.Add(read, layout);
             foreach (var (call, map) in rows.Maps) PublishRecordMap(call, map, layout);
         }
-        else if (list.Owner == null) Lists.Add(list.Symbol, layout);
+        else if (list.Owner == null)
+        {
+            Lists.Add(list.Symbol, layout);
+            if (!list.Module && captures.Captured.Contains(list.Symbol))
+                captures.LocalRecordCaptures.Add(list.Symbol);
+        }
         foreach (var (symbol, call) in list.Copies)
         {
             Lists.Add(symbol, layout);
