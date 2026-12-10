@@ -197,3 +197,38 @@ class DefaultBeforeRequired {
 }
 
 console.log(new DefaultBeforeRequired(undefined, 3).result);
+
+class BytePublisher {
+    private bytes: Uint8Array;
+    private onData?: (bytes: Uint8Array) => void;
+
+    constructor(onData?: (bytes: Uint8Array) => void) {
+        this.bytes = new Uint8Array(3);
+        this.onData = onData;
+    }
+
+    publish(value: number): number {
+        this.bytes[0] = value;
+        if (!this.onData) return value;
+        this.onData(this.bytes);
+        return this.bytes[0];
+    }
+}
+
+let published: number = 0;
+const quiet = new BytePublisher();
+const silent = new BytePublisher(undefined);
+const loud = new BytePublisher((bytes: Uint8Array): void => { published += bytes[0]; });
+console.log(quiet.publish(7), silent.publish(8), loud.publish(12), published);
+
+class RequiredListener {
+    private value: number;
+    private callback: (value: number) => number;
+    constructor(initial: number, callback: (value: number) => number) {
+        this.value = initial + 1;
+        this.callback = callback;
+    }
+    read(): number { return this.callback(this.value); }
+}
+
+console.log(new RequiredListener(4, (value: number): number => value * 2).read());

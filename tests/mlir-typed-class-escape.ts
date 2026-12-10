@@ -71,3 +71,20 @@ class Replaced {
 }
 
 console.log(new Replaced(7).amount);
+
+class OptionalEmitter {
+    onData?: (value: number) => void;
+    constructor(onData?: (value: number) => void) { this.onData = onData; }
+}
+
+const listens = new OptionalEmitter((value: number): void => { console.log(value); });
+const ignores = new OptionalEmitter();
+function publishUnderOtherGuard(): number {
+    if (listens.onData) {
+        // @ts-expect-error The presence check is on a different instance.
+        ignores.onData(9);
+    }
+    return 1;
+}
+try { console.log(publishUnderOtherGuard()); }
+catch { console.log("missing callback"); }

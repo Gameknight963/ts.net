@@ -302,7 +302,8 @@ internal sealed partial class MlirPlainClasses
             var initialBrands = new HashSet<int>();
             var uninitializedFields = new HashSet<int>();
             var arrayFields = new List<Field>();
-            var callbackFields = new Dictionary<int, int>();
+            var callbackFields = new Dictionary<int, (int Argument, int Store, int Parameter, bool Optional)>();
+            var callbackParameters = new Dictionary<int, Node>();
             var callbackTargets = new HashSet<int>();
             var voidCallbackTargets = new HashSet<int>();
             var callbackCalls = new Dictionary<int, Node>();
@@ -364,7 +365,7 @@ internal sealed partial class MlirPlainClasses
                 if (constructor.fourth == 0 || constructor.fourth != constructor.children || constructor.third != 0 ||
                     N(constructor.fourth).name != 0 || constructor.left == 0 || N(constructor.left).kind != NodeKind.Block) return;
                 int thisSymbol = N(constructor.fourth).symbol;
-                var parameters = new Dictionary<int, (int Position, string Storage)>();
+                var parameters = new Dictionary<int, (int Position, string Storage, bool Optional)>();
                 bool hasOptionalParameters = false;
                 foreach (int parameter in List(N(constructor.fourth).next))
                 {
@@ -377,36 +378,46 @@ internal sealed partial class MlirPlainClasses
                         TypeKind.Shape or TypeKind.Any => "!tsnet.clr_delegate", _ => null
                     };
                     if (param.kind != NodeKind.Variable || param.right != 0 || param.third != 0 || param.fourth != 0 ||
-                        param.constant && storage is not ("!tsnet.number" or "!tsnet.optional_boolean") ||
+                        param.constant && storage is not ("!tsnet.number" or "!tsnet.optional_boolean") &&
+                            (storage != "!tsnet.clr_delegate" || param.left != 0) ||
                         !param.constant && param.left != 0 ||
-                        storage == null || !parameters.TryAdd(param.symbol, (argumentCount++, storage)))
+                        storage == null || !parameters.TryAdd(param.symbol, (argumentCount++, storage, param.constant)))
                         return;
                     if (param.constant) hasOptionalParameters = true;
                     else requiredArgumentCount = argumentCount;
                 }
-                var copies = new List<(int Field, int Argument, string Storage)>();
-                if (arrayFields.Count == 0 && !hasOptionalParameters && List(N(constructor.left).children).All(FindCopy))
+                var copies = new List<(int Field, int Argument, string Storage, int Store, int Parameter, bool Optional)>();
+                bool onlyCopies = true;
+                foreach (int statement in List(N(constructor.left).children)) onlyCopies &= FindCopy(statement);
+                if (arrayFields.Count == 0 && !hasOptionalParameters && onlyCopies)
                 {
-                    foreach (var (name, argument, parameterStorage) in copies)
+                    foreach (var (name, argument, parameterStorage, _, _, _) in copies)
                     {
                         var field = fields[name];
                         bool uninitialized = uninitializedFields.Remove(name);
                         if (parameterStorage == "!tsnet.clr_delegate")
                         {
-                            if (!uninitialized || !callbackFields.TryAdd(name, argument)) return;
+                            if (!uninitialized || !callbackFields.TryAdd(name, (argument, 0, 0, false))) return;
                         }
                         else if (!uninitialized && OptionalClassScalar(field.Storage) != parameterStorage) return;
                         fields[name] = field with { Storage = parameterStorage };
                         assignments.Add(new(name, argument));
                     }
-                    if (parameters.Values.Any(parameter => parameter.Storage == "!tsnet.clr_delegate" &&
-                        !callbackFields.ContainsValue(parameter.Position))) return;
                 }
                 else
                 {
-                    if (hasEval || parameters.Values.Any(parameter => parameter.Storage == "!tsnet.clr_delegate")) return;
+                    if (hasEval) return;
                     valueReturningFunctions ??= ValueReturningFunctions(c, captures);
                     if (valueReturningFunctions.Contains(constructorId)) return;
+                    foreach (var (name, argument, storage, store, parameter, optional) in copies)
+                    {
+                        if (storage != "!tsnet.clr_delegate") continue;
+                        if (names[parameter].Count() != 1 || names[parameter].Single() != N(store).right ||
+                            captures.Captured.Contains(parameter) || captures.TypedCallbackBindings.ContainsKey(parameter) ||
+                            !uninitializedFields.Remove(name) || !callbackFields.TryAdd(name, (argument, store, parameter, optional)))
+                            return;
+                        fields[name] = fields[name] with { Storage = storage };
+                    }
                     foreach (var (name, field) in fields.ToArray())
                     {
                         string storage = field.Storage;
@@ -426,6 +437,8 @@ internal sealed partial class MlirPlainClasses
                     constructorBody = constructor.symbol;
                     constructorReceiver = thisSymbol;
                 }
+                if (parameters.Values.Any(parameter => parameter.Storage == "!tsnet.clr_delegate" &&
+                    !callbackFields.Values.Any(callback => callback.Argument == parameter.Position))) return;
 
                 bool FindCopy(int statement)
                 {
@@ -441,7 +454,7 @@ internal sealed partial class MlirPlainClasses
                         !parameters.TryGetValue(right.symbol, out var parameter)) return false;
                     var resolve = N(left.left);
                     if (resolve.kind != NodeKind.ResolveThis || resolve.constant || !IsName(resolve.left, thisSymbol)) return false;
-                    copies.Add((left.name, parameter.Position, parameter.Storage));
+                    copies.Add((left.name, parameter.Position, parameter.Storage, expression.left, right.symbol, parameter.Optional));
                     return true;
                 }
             }
@@ -534,7 +547,7 @@ internal sealed partial class MlirPlainClasses
             if (constructions.Count != 0)
             {
                 var arguments = constructions.Select(site => List(N(site).children).ToArray()).ToArray();
-                foreach (var (field, ordinal) in callbackFields)
+                foreach (var (field, callback) in callbackFields)
                 {
                     Node signature = default;
                     (TypeKind Kind, OwnedArrayFamily Family)[] parameterKinds = null;
@@ -542,7 +555,10 @@ internal sealed partial class MlirPlainClasses
                     var fieldTargets = new List<Node>();
                     foreach (var actuals in arguments)
                     {
-                        var target = InlineCallback(actuals[ordinal], c, names, functionValues, incoming);
+                        int actual = callback.Argument < actuals.Length ? actuals[callback.Argument] : 0;
+                        if (callback.Optional && (actual == 0 || MlirCapturePlan.IsExplicitUndefined(actual, c))) continue;
+                        if (actual == 0) return;
+                        var target = InlineCallback(actual, c, names, functionValues, incoming);
                         if (target is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0,
                             internal_continuation: false } || target.type == 0 ||
                             captures.TypedCallbackTargets.Contains(target.symbol) ||
@@ -572,7 +588,9 @@ internal sealed partial class MlirPlainClasses
                         if (output == TypeKind.Void) voidCallbackTargets.Add(target.symbol);
                         fieldTargets.Add(target);
                     }
+                    if (signature.symbol == 0) return;
                     fields[field] = fields[field] with { CallbackSignature = signature };
+                    if (callback.Parameter != 0) callbackParameters.Add(callback.Parameter, signature);
                     if (parameterKinds.Any(kind => kind.Family != 0))
                         arrayCallbackFields.Add(field, fieldTargets.ToArray());
                 }
@@ -593,6 +611,7 @@ internal sealed partial class MlirPlainClasses
             var nullableIndices = new HashSet<int>();
             var calls = new Dictionary<int, int>();
             var privateReferences = new HashSet<int>();
+            var optionalCallbackInvocations = new Dictionary<int, (int Field, int Receiver)>();
             bool RegisterPayloadLiteral(int syntax, Field[] layout)
             {
                 if (incoming[syntax] != 1 || RecordLiterals.ContainsKey(syntax) ||
@@ -641,6 +660,11 @@ internal sealed partial class MlirPlainClasses
                 var write = writeId != 0 ? N(writeId) : default;
                 if (field.CallbackSignature.symbol != 0)
                 {
+                    if (!callbackFields.TryGetValue(field.Name, out var callback)) return false;
+                    if (callback.Store != 0 && writeId == callback.Store)
+                        return writes.TryAdd(writeId, field);
+                    if (IsCallbackPresenceUse(propertyId, write))
+                        return reads.TryAdd(propertyId, field);
                     var signature = field.CallbackSignature;
                     bool valid = property is { third: 0, children: 0 } &&
                         write is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } &&
@@ -653,6 +677,8 @@ internal sealed partial class MlirPlainClasses
                         callbackCalls.TryAdd(writeId, signature) && reads.TryAdd(propertyId, field);
                     if (valid && arrayCallbackFields.TryGetValue(field.Name, out var targets))
                         arrayCallbackCalls.Add(writeId, targets);
+                    if (valid && callback.Optional)
+                        optionalCallbackInvocations.Add(writeId, (field.Name, CallbackReceiver(receiver)));
                     return valid;
                 }
                 if (write.kind == NodeKind.Assign && write.left == propertyId)
@@ -916,6 +942,31 @@ internal sealed partial class MlirPlainClasses
             }
 
             var checkedArrays = new Dictionary<int, ArrayField>();
+            foreach (var (name, callback) in callbackFields)
+            {
+                if (callback.Store == 0 || callback.Optional) continue;
+                var readsInConstructor = reads.Where(read => read.Value.Name == name && read.Value.CallbackSignature.symbol != 0)
+                    .Select(read => read.Key).Concat(calls.Keys).Where(InConstructor).ToHashSet();
+                if (!captures.ReadsHaveValue(0, false, readsInConstructor, [callback.Store], c, incoming,
+                    parameterBody: N(constructorId).left, requiredOnExit: true)) return;
+            }
+            foreach (var group in optionalCallbackInvocations.ToLookup(call =>
+                (call.Value.Field, call.Value.Receiver, Function: CallbackOwner(call.Key, c, captures))))
+            {
+                var (name, receiver, function) = group.Key;
+                if (receiver == 0 || function == 0 ||
+                    !captures.ReadsHaveValue(0, false, group.Select(call => call.Key).ToHashSet(), [], c, incoming,
+                        parameterBody: N(function).left, presenceOnTrue: Presence)) return;
+
+                bool? Presence(int test)
+                {
+                    var value = N(test);
+                    if (value is { kind: NodeKind.Unary, left: not 0 } && HasOp(value, "!")) return !Presence(value.left);
+                    return value.kind == NodeKind.Property && reads.TryGetValue(test, out var field) &&
+                        field.Name == name && field.CallbackSignature.symbol != 0 &&
+                        CallbackReceiver(value.left) == receiver ? true : null;
+                }
+            }
             foreach (var field in arrayFields)
             {
                 int initializer = Marker(field.Initializer, "undefined") ? 0 : field.Initializer;
@@ -1014,6 +1065,7 @@ internal sealed partial class MlirPlainClasses
             captures.TypedCallbackTargets.UnionWith(callbackTargets);
             captures.VoidCallbackTargets.UnionWith(voidCallbackTargets);
             foreach (var (callbackCall, signature) in callbackCalls) captures.TypedCallbackCalls.Add(callbackCall, signature);
+            foreach (var (parameter, signature) in callbackParameters) captures.TypedCallbackBindings.Add(parameter, signature);
             captures.Captured.ExceptWith(instanceSymbols);
             captures.Captured.ExceptWith(brands);
 
@@ -1045,5 +1097,18 @@ internal sealed partial class MlirPlainClasses
             "f64" => "!tsnet.number", "i1" => "!tsnet.optional_boolean",
             "!tsnet.string" => "!tsnet.optional_string", _ => storage
         };
+
+        int CallbackReceiver(int id)
+        {
+            var receiver = N(id);
+            if (receiver.kind == NodeKind.ResolveThis && !receiver.constant) receiver = N(receiver.left);
+            return receiver.kind == NodeKind.Name ? receiver.symbol : 0;
+        }
+
+        bool IsCallbackPresenceUse(int id, Node parent) => parent.left == id &&
+            (parent.kind is NodeKind.If or NodeKind.Conditional ||
+                parent.kind == NodeKind.Unary && HasOp(parent, "!") ||
+                parent.kind == NodeKind.Binary && (HasOp(parent, "&&") || HasOp(parent, "||")) &&
+                    IsDiscardedExpression(Parent(id), c, captures, incoming));
     }
 }

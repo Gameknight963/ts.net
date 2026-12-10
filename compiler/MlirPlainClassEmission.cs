@@ -224,8 +224,10 @@ internal sealed partial class MlirFrontend
             if (id != 0 && N(id).kind != NodeKind.Undefined) return DirectSourceArgument(id, parameter);
             string storage = owner.StorageType(parameter);
             if (storage == "!tsnet.string") return StringOperand(id);
-            if (storage != "i1") return DirectSourceArgument(id, parameter);
+            bool callback = storage.StartsWith("!tsnet.clr_delegate<", StringComparison.Ordinal);
+            if (storage != "i1" && !callback) return DirectSourceArgument(id, parameter);
             if (id != 0 && N(id).left != 0) Expression(N(id).left);
+            if (callback) return CallbackOption(default, storage);
             return Boolean(false) with { Defined = Boolean(false).Name };
         }
 
