@@ -130,6 +130,8 @@ internal static partial class CompilerFunctions
             var hint = get_node(node, c);
             if (hint.kind == NodeKind.ClassField && hint.name != 0 && family <= (int)OwnedArrayFamily.Int32)
                 c.ClassArrayFieldHints.Add(node, (OwnedArrayFamily)family);
+            else if (hint.kind == NodeKind.Array && family == 6)
+                c.ContextualNumberStringArrays.Add(node);
             else if (hint is not { kind: NodeKind.Variable, symbol: not 0 } ||
                 family > (int)OwnedArrayFamily.Int32 && !hint.constant)
                 throw new CompilationException("invalid frontend array parameter hint");

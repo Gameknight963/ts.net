@@ -736,6 +736,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		id = b.node(32, n, "[")
 		row = b.nodes[id-1]
 		row.children = b.list(n.AsArrayLiteralExpression().Elements.Nodes)
+		if n.Parent != nil && n.Parent.Kind == ast.KindReturnStatement {
+			if context := b.c.GetContextualType(n, checker.ContextFlagsNone); context != nil && b.isNumberStringArray(context) {
+				row.arrayParameterHint = 6
+			}
+		}
 	case ast.KindOmittedExpression:
 		id = b.node(20, n, "hole")
 		row = b.nodes[id-1]
@@ -1642,7 +1647,7 @@ func exportIR(s *session) (result []byte, err error) {
 	}
 	hints = hints[:0]
 	for i, n := range b.nodes {
-		if (n.kind == 13 || n.kind == 57) && n.arrayParameterHint != 0 {
+		if (n.kind == 13 || n.kind == 32 || n.kind == 57) && n.arrayParameterHint != 0 {
 			hints = append(hints, i+1, n.arrayParameterHint)
 		}
 	}

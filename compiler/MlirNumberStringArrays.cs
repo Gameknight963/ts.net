@@ -34,9 +34,11 @@ internal sealed partial class MlirCapturePlan
         return false;
     }
 
-    void PlanNumberStringArraySlices(Compiler c)
+    void PlanNumberStringArrayResults(Compiler c)
     {
-        if (NumberStringArrayLiterals.Count == 0) return;
+        if (NumberStringArrayLiterals.Count == 0 && c.ContextualNumberStringArrays.Count == 0) return;
+        const int invalidSource = -1;
+        const int concreteSource = 0;
         Node N(int id) => get_node(id, c);
         var ids = Enumerable.Range(1, c.node_store.count());
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
@@ -44,15 +46,15 @@ internal sealed partial class MlirCapturePlan
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(ReturnOwner);
-        var locals = Declarations.Values.GroupBy(binding => binding.Storage.symbol).Where(group => group.Count() == 1)
+        var aliases = Declarations.Values.GroupBy(binding => binding.Storage.symbol).Where(group => group.Count() == 1)
             .Select(group => group.Single())
             .Where(binding => !binding.IsVar && !binding.IsParameter &&
                 binding.Source is { kind: NodeKind.Variable, constant: true, left: not 0, fourth: 0, type: not 0 } source &&
                 get_type(source.type, c).kind == TypeKind.Array &&
                 !Captured.Contains(source.symbol) && !BindingAlreadyTyped(source.symbol) &&
                 !PlainClasses.Lists.ContainsKey(source.symbol))
-            .Select(binding => binding.Source).ToList();
-        var functions = new List<(MlirPlainClasses.RootCallSites Sites, int[] Returns)>();
+            .ToDictionary(binding => binding.Source.symbol, binding => binding.Source.left);
+        var results = new Dictionary<int, (int[] Returns, int[] Calls)>();
         foreach (var sites in MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming)
             .Concat(LocalArrowFunctions.Values.Select(arrow => arrow.Sites)).DistinctBy(sites => sites.Function.symbol))
         {
@@ -62,31 +64,60 @@ internal sealed partial class MlirCapturePlan
                 PlainClasses.RecordResults.ContainsKey(function.symbol) || PlainClasses.ListResults.ContainsKey(function.symbol))
                 continue;
             var expressions = MlirPlainClasses.RecordReturnExpressions(function, c, this, returns, incoming);
-            if (expressions.Length != 0) functions.Add((sites, expressions));
+            if (expressions.Length != 0) results.Add(function.symbol, (expressions, sites.Calls));
         }
 
-        bool changed;
-        do
+        var calls = results.SelectMany(result => result.Value.Calls.Select(call => (call, result.Key)))
+            .ToDictionary(entry => entry.call, entry => entry.Key);
+        var sources = new Dictionary<int, (int Symbol, int Literal)[]>();
+        foreach (var (symbol, initializer) in aliases) sources.Add(symbol, [FindSource(initializer)]);
+        foreach (var (symbol, result) in results) sources.Add(symbol, result.Returns.Select(FindSource).ToArray());
+
+        // Reject unsupported inputs, then keep only cycles that can reach a
+        // concrete mixed array. All producers of a selected value must survive.
+        var users = sources.SelectMany(entry => entry.Value.Where(source => source.Symbol > 0)
+            .Select(source => (Producer: source.Symbol, User: entry.Key))).ToLookup(edge => edge.Producer, edge => edge.User);
+        RemoveWithUsers(sources.Where(entry => entry.Value.Any(source => source.Symbol == invalidSource)).Select(entry => entry.Key));
+        var reachable = sources.Where(entry => entry.Value.Any(source => source.Symbol == concreteSource))
+            .Select(entry => entry.Key).ToHashSet();
+        var pending = new Queue<int>(reachable);
+        while (pending.TryDequeue(out int symbol))
+            foreach (int user in users[symbol])
+                if (sources.ContainsKey(user) && reachable.Add(user)) pending.Enqueue(user);
+        RemoveWithUsers(sources.Keys.Where(symbol => !reachable.Contains(symbol)));
+
+        foreach (var (symbol, inputs) in sources)
         {
-            changed = false;
-            for (int i = locals.Count - 1; i >= 0; i--)
+            if (results.TryGetValue(symbol, out var result))
             {
-                var local = locals[i];
-                if (!IsNumberStringArrayExpression(local.left, c)) continue;
-                changed |= TypedArrayBindings.TryAdd(local.symbol, NumberStringArrayStorage);
-                locals.RemoveAt(i);
+                OwnedArrayReturns.Add(symbol, NumberStringArrayStorage);
+                numberStringArrayCalls.UnionWith(result.Calls);
             }
-            for (int i = functions.Count - 1; i >= 0; i--)
-            {
-                var (sites, expressions) = functions[i];
-                if (!expressions.All(id => IsNumberStringArrayExpression(id, c))) continue;
-                OwnedArrayReturns.Add(sites.Function.symbol, NumberStringArrayStorage);
-                numberStringArrayCalls.UnionWith(sites.Calls);
-                functions.RemoveAt(i);
-                changed = true;
-            }
+            else TypedArrayBindings.Add(symbol, NumberStringArrayStorage);
+            foreach (var input in inputs)
+                if (input.Literal != 0) NumberStringArrayLiterals.Add(input.Literal);
         }
-        while (changed);
+
+        (int Symbol, int Literal) FindSource(int id)
+        {
+            if (IsNumberStringArrayExpression(id, c)) return (concreteSource, 0);
+            for (int receiver; (receiver = MethodReceiver(N(id), "slice", c)) != 0;) id = receiver;
+            if (N(id) is { kind: NodeKind.Name } name && aliases.ContainsKey(name.symbol)) return (name.symbol, 0);
+            if (calls.TryGetValue(id, out int symbol)) return (symbol, 0);
+            if (c.ContextualNumberStringArrays.Contains(id) && incoming[id] == 1 &&
+                !NumericArrayLiterals.Contains(id) && !StringArrayLiterals.Contains(id) &&
+                !PlainClasses.ListLiterals.ContainsKey(id) && !PlainClasses.TupleLiterals.ContainsKey(id) &&
+                IsNumberStringArrayLiteral(id, c)) return (concreteSource, id);
+            return (invalidSource, 0);
+        }
+
+        void RemoveWithUsers(IEnumerable<int> rejected)
+        {
+            var queue = new Queue<int>(rejected);
+            while (queue.TryDequeue(out int symbol))
+                if (sources.Remove(symbol))
+                    foreach (int user in users[symbol]) queue.Enqueue(user);
+        }
 
         int ReturnOwner(int id)
         {

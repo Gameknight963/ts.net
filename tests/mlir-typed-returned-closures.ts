@@ -982,3 +982,26 @@ function walkGrowingMixedPath(): number {
 }
 
 console.log(walkGrowingMixedPath());
+
+function buildMixedPath(depth: number): (number | string)[] {
+    if (depth === 0) return [];
+    const path = buildMixedPath(depth - 1);
+    path.push("level");
+    path.push(depth);
+    return path;
+}
+
+function buildEvenPath(depth: number): (number | string)[] {
+    if (depth === 0) return [];
+    const path = buildOddPath(depth - 1);
+    path.push(depth);
+    return path;
+}
+
+function buildOddPath(depth: number): (number | string)[] {
+    const path = buildEvenPath(depth - 1);
+    path.push("odd");
+    return path;
+}
+
+console.log(scoreMixedPath(buildMixedPath(3)), scoreMixedPath(buildEvenPath(4)), buildMixedPath(0).length);

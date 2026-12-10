@@ -136,6 +136,7 @@ internal sealed class Compiler
     internal bool HasOptionalArrayFields;
     internal readonly Dictionary<int, TypeKind> ScalarArrayParameterHints = [];
     internal readonly HashSet<int> NumberStringArrayLiteralHints = [];
+    internal readonly HashSet<int> ContextualNumberStringArrays = [];
     internal readonly HashSet<int> ModuleLocalArrowBindings = [];
     internal ClassFieldPlan ClassFields;
     internal readonly Dictionary<int,int> function_sources = [];
