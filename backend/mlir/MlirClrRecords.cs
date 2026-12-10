@@ -35,9 +35,9 @@ internal static partial class MlirAssemblyEmitter
         internal RecordType Record(RecordLayout layout, int baseError = 0)
         {
             if (records.TryGetValue((layout, baseError), out var existing)) return existing;
-            // Self fields need the owner's type token, while ordinary nested
-            // field types are defined before the owner as usual.
-            var fieldTypes = layout.Fields.Select(field => field.Storage.Kind == Kind.ClrRecordSelf ? 0 : fieldType(field.Storage)).ToArray();
+            // Recursive fields use the owner's token once it has been defined.
+            var fieldTypes = layout.Fields.Select(field => field.Storage.Kind is Kind.ClrRecordSelf or Kind.ClrRecordSelfList
+                ? 0 : fieldType(field.Storage)).ToArray();
             int type = plan.DefineType("__record" + records.Count, baseError == 0 ? objectType : baseError, flags: 0x100);
             int[] parameters = baseError == 0 ? [] : [-4, -2];
             int constructor = plan.Method(5, type, ".ctor", -1, parameters, flags: 0x1886);
@@ -59,9 +59,19 @@ internal static partial class MlirAssemblyEmitter
             for (int i = 0; i < layout.Fields.Length; i++)
             {
                 var (name, storage) = layout.Fields[i];
-                bool self = storage.Kind == Kind.ClrRecordSelf;
-                int token = plan.Field(type, self ? type : fieldTypes[i], name, flags: 0x06);
-                if (self) storage = new(Kind.ClrRecord, Layout: layout);
+                int fieldType = storage.Kind switch
+                {
+                    Kind.ClrRecordSelf => type,
+                    Kind.ClrRecordSelfList => List(type).Type,
+                    _ => fieldTypes[i]
+                };
+                int token = plan.Field(type, fieldType, name, flags: 0x06);
+                storage = storage.Kind switch
+                {
+                    Kind.ClrRecordSelf => new(Kind.ClrRecord, Layout: layout),
+                    Kind.ClrRecordSelfList => new(Kind.ClrRecordList, Layout: layout),
+                    _ => storage
+                };
                 fields.Add(name, (token, storage));
             }
             var record = new RecordType(type, constructor, fields);

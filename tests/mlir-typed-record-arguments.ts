@@ -581,6 +581,42 @@ function walkParentsThroughHelpers(depth: number): number {
 
 console.log(walkParentsThroughHelpers(0), walkParentsThroughHelpers(2), walkParentsThroughHelpers(3));
 
+interface TreeEntry { weight: number; parent?: TreeEntry; children?: TreeEntry[] }
+
+function childCount(node: TreeEntry): number { return node.children!.length; }
+
+function markTreeOperand(label: string, value: number): number {
+    console.log(label);
+    return value;
+}
+
+function observeChildren(useMissing: boolean, index: number): number {
+    const root: TreeEntry = { children: [], weight: 1 };
+    const empty: TreeEntry = { weight: 2, parent: root };
+    const branch: TreeEntry = { weight: 3, parent: root, children: [empty] };
+    console.log(root.children!.push(empty, branch));
+    branch.children!.push({ weight: 4, parent: branch });
+    const first = root.children![index];
+    if (first) {
+        let original: TreeEntry | undefined = root;
+        original = first.parent;
+        console.log(first.weight, original === root);
+    } else console.log("no child");
+    const selected: TreeEntry = useMissing ? empty : branch;
+    try {
+        const child = selected.children![markTreeOperand("index", 0)];
+        if (child) console.log("indexed", child.weight);
+    } catch { console.log("missing list read"); }
+    try {
+        selected.children!.push({ weight: markTreeOperand("push argument", 5), parent: selected });
+    } catch { console.log("missing push receiver"); }
+    try { console.log(childCount(selected)); }
+    catch { console.log("missing length receiver"); }
+    return branch.children!.length + childCount(root);
+}
+
+console.log(observeChildren(false, 1), observeChildren(true, 0.5), observeChildren(false, 100));
+
 interface NameOptions { filename?: string }
 
 function printFilename(options: NameOptions): number {

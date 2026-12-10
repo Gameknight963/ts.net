@@ -72,9 +72,16 @@ internal sealed partial class MlirFrontend
                 () => EmitDirectCall(call, choice.WhenFalse, closure: receiver), call);
         }
 
+        string MemberStorage(Value receiver, MlirPlainClasses.Field field) => field.Storage switch
+        {
+            MlirPlainClasses.SelfRecordField => receiver.Type,
+            MlirPlainClasses.SelfListField => "!tsnet.clr_record_list" + receiver.Type["!tsnet.clr_record".Length..],
+            _ => owner.ClrFieldType(field)
+        };
+
         Value ReadClrField(Value receiver, MlirPlainClasses.Field field)
         {
-            string storage = field.Storage == MlirPlainClasses.SelfRecordField ? receiver.Type : owner.ClrFieldType(field);
+            string storage = MemberStorage(receiver, field);
             return Unpack(Instruction($"\"tsnet.clr_record_read\"({receiver.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({receiver.Type}) -> {storage}", storage));
         }
 
@@ -302,7 +309,7 @@ internal sealed partial class MlirFrontend
 
         void WriteClrField(Value instance, MlirPlainClasses.Field field, Value value, Node node)
         {
-            string storage = field.Storage == MlirPlainClasses.SelfRecordField ? instance.Type : owner.ClrFieldType(field);
+            string storage = MemberStorage(instance, field);
             value = storage switch
             {
                 "!tsnet.number" => Pack(Convert(value, "f64", node)),
@@ -406,7 +413,7 @@ internal sealed partial class MlirFrontend
             if (classListLoop is { } loop && N(node.left) is { kind: NodeKind.Name } receiver &&
                 receiver.symbol == loop.Symbol) return FromInt32(loop.Count, false);
             var array = Expression(node.left);
-            RequireNestedRow(node.left, array, () => Literal(node.name));
+            RequireRecordListReceiver(node.left, array, () => Literal(node.name));
             int count = owner.FixedRecordLength(N(node.left).symbol);
             return count != 0 ? Constant(count) : ClrListCount(array);
         }
@@ -423,7 +430,9 @@ internal sealed partial class MlirFrontend
 
         Value PushClrList(Node node)
         {
-            var list = Expression(N(node.left).left);
+            var target = N(node.left);
+            var list = Expression(target.left);
+            RequireRecordListReceiver(target.left, list, () => Literal(target.name));
             // Argument expressions can read the list before push modifies it.
             foreach (var argument in EvaluateArguments(node.children)) AppendClrList(list, argument);
             return ClrListCount(list);
@@ -443,7 +452,7 @@ internal sealed partial class MlirFrontend
         {
             var list = Expression(node.left);
             var input = Expression(node.right);
-            RequireNestedRow(node.left, list, () => input.Defined == null
+            RequireRecordListReceiver(node.left, list, () => input.Defined == null
                 ? Call("__tsnet_number_text", "!tsnet.string", input)
                 : Merge(Defined(input), () => Call("__tsnet_number_text", "!tsnet.string", input), () => Text("undefined"), node));
             var key = NumericValue(input, node);

@@ -161,3 +161,15 @@ function makeEscapingCursor(): () => number {
 
 const readEscapingCursor = makeEscapingCursor();
 console.log(callCursorReaderEarly(), readEscapingCursor(), readEscapingCursor(), readEscapingCursor());
+
+interface SparseTreeEntry { weight: number; children?: SparseTreeEntry[] }
+
+function sparseChildren(): void {
+    const root: SparseTreeEntry = { weight: 1, children: [] };
+    const child: SparseTreeEntry = { weight: 3 };
+    root.children!.push(child);
+    root.children![3] = child;
+    console.log(root.children!.length, root.children![1] === undefined, root.children![3] === child);
+}
+
+sparseChildren();

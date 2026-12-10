@@ -173,9 +173,10 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
-        void RequireNestedRow(int source, Value row, Func<Value> property)
+        void RequireRecordListReceiver(int source, Value row, Func<Value> property)
         {
-            if (!owner.captures.PlainClasses.NestedRowReads.ContainsKey(source)) return;
+            if (!owner.captures.PlainClasses.NestedRowReads.ContainsKey(source) &&
+                !owner.captures.PlainClasses.RecursiveListFields.Contains(source)) return;
             var missing = RecordsEqual(row, MissingRecord(row.Type));
             string fail = Label(), ready = Label();
             Line($"cf.cond_br {missing.Name}, ^{fail}, ^{ready}");

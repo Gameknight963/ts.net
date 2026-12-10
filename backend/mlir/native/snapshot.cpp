@@ -47,10 +47,12 @@ template<class T> std::string display(T value) {
 Object type(mlir::Type t);
 Object clrRecordType(mlir::DictionaryAttr fields, const char *kind) {
     Array entries;
-    for (auto field : fields)
+    for (auto field : fields) {
+        auto marker = mlir::dyn_cast<mlir::StringAttr>(field.getValue());
         entries.push_back(Object{{"nameHex", hex(field.getName().strref())},
-            {"type", mlir::isa<mlir::StringAttr>(field.getValue()) ? Object{{"kind", "clr_record_self"}} :
+            {"type", marker ? Object{{"kind", marker.getValue() == "self_list" ? "clr_record_self_list" : "clr_record_self"}} :
                 type(mlir::cast<mlir::TypeAttr>(field.getValue()).getValue())}});
+    }
     return Object{{"kind", kind}, {"fields", std::move(entries)}};
 }
 Object type(mlir::Type t) {

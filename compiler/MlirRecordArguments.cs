@@ -5,6 +5,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirPlainClasses
 {
     internal const string SelfRecordField = "\"self\"";
+    internal const string SelfListField = "\"self_list\"";
     internal readonly Dictionary<int, Field[]> RecordResults = [];
     internal readonly Dictionary<int, Field[]> MissingRecords = [];
     internal readonly HashSet<int> RecordComparisons = [];
@@ -16,6 +17,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> RecursiveRecordReads = [];
     internal readonly HashSet<int> NullableRecordBindings = [];
     internal readonly HashSet<int> RecordStringLocals = [];
+    internal readonly HashSet<int> RecursiveListFields = [];
 
     internal static int RecordReadName(Node node, Compiler c)
     {
@@ -68,7 +70,8 @@ internal sealed partial class MlirPlainClasses
     }
 
     sealed class RecordBinding(MlirLexicalBinding lexical = null, int result = 0, RecordList list = null,
-        OptionalRecordParameter optional = null, bool allReturnsPresent = false, bool hasDefault = false)
+        OptionalRecordParameter optional = null, bool allReturnsPresent = false, bool hasDefault = false,
+        bool recursiveListElements = false)
     {
         internal readonly MlirLexicalBinding Lexical = lexical;
         internal readonly int Result = result;
@@ -76,6 +79,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly OptionalRecordParameter Optional = optional;
         internal readonly bool AllReturnsPresent = allReturnsPresent;
         internal readonly bool HasDefault = hasDefault;
+        internal readonly bool RecursiveListElements = recursiveListElements;
         internal readonly List<RecordBinding> Connected = [];
         internal readonly List<RecordBinding> ValueInputs = [];
         internal readonly Dictionary<int, Field[]> Literals = list?.Records ?? [];
@@ -91,6 +95,8 @@ internal sealed partial class MlirPlainClasses
         internal bool MayReceiveMissingRecord;
         internal bool Unsupported;
     }
+
+    sealed record RecursiveListUse(int Field, int Assertion, RecordBinding Elements);
 
     static int SoleReturn(Node function, Compiler c)
     {
@@ -211,6 +217,10 @@ internal sealed partial class MlirPlainClasses
         var returned = new List<(RecordBinding Binding, int Expression)>();
         var elementOrigins = new Dictionary<int, RecordBinding>();
         var listOrigins = new List<RecordBinding>();
+        var recursiveElements = new Dictionary<RecordBinding, RecordBinding>();
+        var recursiveLiterals = new Dictionary<int, RecordBinding>();
+        var recursiveUses = new Dictionary<int, RecursiveListUse>();
+        var recursiveFieldNames = new HashSet<int>();
         int ReturnOwner(int id)
         {
             while (id != 0 && N(id).kind != NodeKind.Function) id = captures.Parents.at(id);
@@ -243,6 +253,54 @@ internal sealed partial class MlirPlainClasses
             first.Connected.Add(second);
             second.Connected.Add(first);
         }
+
+        RecordBinding RecursiveElements(RecordBinding owner)
+        {
+            if (!recursiveElements.TryGetValue(owner, out var elements))
+            {
+                recursiveElements.Add(owner, elements = new(recursiveListElements: true));
+                Connect(owner, elements);
+            }
+            return elements;
+        }
+
+        foreach (int id in ids)
+        {
+            var operation = N(id);
+            int list = operation.kind switch
+            {
+                NodeKind.Index when IsNumericIndex(operation.right) &&
+                    ReadOnlyUse(id, c, captures.Parents, stopAtOuterProperty: true) => operation.left,
+                NodeKind.Property when is_text(operation.name, "length", c) &&
+                    ReadOnlyUse(id, c, captures.Parents) => operation.left,
+                NodeKind.Call when operation.left != 0 && N(operation.left) is { kind: NodeKind.Property, right: 0 } member &&
+                    is_text(member.name, "push", c) && Nodes(operation.children).All(arg => N(arg).kind != NodeKind.Spread) =>
+                    member.left,
+                _ => 0
+            };
+            if (list == 0 || !IsRecordArray(list) || incoming[id] != 1 || incoming[list] != 1 ||
+                operation.right != 0 && operation.kind != NodeKind.Index || operation.third != 0 || operation.fourth != 0)
+                continue;
+            int assertion = N(list) is { kind: NodeKind.Assert } && NonNullAssertion(list) ? list : 0;
+            int field = assertion == 0 ? list : N(assertion).left;
+            if (incoming[field] != 1 || N(field) is not { kind: NodeKind.Property, right: 0 } access ||
+                RecordReadName(access, c) == 0 || Reads.ContainsKey(field) ||
+                N(access.left).kind != NodeKind.Name || incoming[access.left] != 1 ||
+                Origin(access.left) is not {} owner || !consumed.Add(access.left)) continue;
+            var elements = RecursiveElements(owner);
+            owner.Reads.Add(field);
+            recursiveFieldNames.Add(access.name);
+            recursiveUses.Add(id, new(field, assertion, elements));
+            if (operation.kind == NodeKind.Index) elementOrigins.Add(id, elements);
+        }
+        var recursiveFieldReads = recursiveUses.Values.Select(use => use.Field).ToHashSet();
+
+        bool NonNullAssertion(int id) =>
+            is_text(get_token(N(id).token, c).text, "non-null assertion", c);
+        bool IsNumericIndex(int id) => id != 0 && N(id).type != 0 && get_type(N(id).type, c).kind == TypeKind.Number;
+        bool IsRecordArray(int id) => N(id).type != 0 && get_type(N(id).type, c) is
+            { kind: TypeKind.Array, element: not 0 } array &&
+            get_type(array.element, c).kind is (TypeKind.Shape or TypeKind.Any);
 
         void AddInput(RecordBinding binding, int id, int budget = 64, bool rebindsLocal = false)
         {
@@ -281,6 +339,17 @@ internal sealed partial class MlirPlainClasses
                 {
                     consumed.Add(field.Initializer);
                     Connect(binding, Origin(field.Initializer));
+                }
+                foreach (var field in fields.Where(field => field.Storage == SelfListField))
+                {
+                    if (!recursiveLiterals.TryAdd(field.Initializer, binding))
+                    {
+                        binding.Unsupported = true;
+                        return;
+                    }
+                    var elements = RecursiveElements(binding);
+                    foreach (int item in Nodes(N(field.Initializer).children))
+                        AddInput(elements, item, budget - 1);
                 }
                 binding.Literals.Add(id, fields);
             }
@@ -348,6 +417,10 @@ internal sealed partial class MlirPlainClasses
                 ? missingField
                 : captures.OwnedArrayValueStorage(id, c) ??
                   OptionalStringStorage(id, c) ??
+                  (N(id).kind == NodeKind.Array && !ListLiterals.ContainsKey(id) &&
+                      recursiveFieldNames.Contains(N(captures.Parents.at(id)).name) &&
+                      Nodes(N(id).children).All(item => N(item).kind is NodeKind.Object or NodeKind.Name)
+                      ? SelfListField : null) ??
                   (N(id).kind == NodeKind.Name && Origin(id)?.Lexical is { IsParameter: false }
                       ? SelfRecordField : null);
 
@@ -456,6 +529,10 @@ internal sealed partial class MlirPlainClasses
         }
 
         foreach (var (result, expression) in returned) AddInput(result, expression);
+        foreach (var (operation, use) in recursiveUses)
+            if (N(operation).kind == NodeKind.Call)
+                foreach (int item in Nodes(N(operation).children))
+                    AddInput(use.Elements, item);
         foreach (var origin in listOrigins)
             foreach (int item in origin.List.DeferredItems)
             {
@@ -795,7 +872,7 @@ internal sealed partial class MlirPlainClasses
             }
             while (added);
         }
-        foreach (var root in bindings.Values.Concat(results.Values).Concat(listOrigins))
+        foreach (var root in bindings.Values.Concat(results.Values).Concat(listOrigins).Concat(recursiveElements.Values))
         {
             if (!visited.Add(root)) continue;
             var component = new List<RecordBinding> { root };
@@ -860,12 +937,18 @@ internal sealed partial class MlirPlainClasses
             var optionalFields = new Dictionary<int, Field>(arrayFields);
             var selfFields = literals.SelectMany(literal => literal.Value).Where(field => field.Storage == SelfRecordField)
                 .Select(field => field.Name).ToHashSet();
-            if (selfFields.Count != 0 && (selfFields.Any(name => InheritedObjectProperty(name, c) || optionalFields.ContainsKey(name)) ||
-                component.Any(binding => (binding.List == null && binding.Lexical is not { IsParameter: false } &&
+            var selfListFields = literals.SelectMany(literal => literal.Value).Where(field => field.Storage == SelfListField)
+                .Select(field => field.Name).ToHashSet();
+            bool recursive = selfFields.Count != 0 || selfListFields.Count != 0;
+            if (recursive && (selfFields.Overlaps(selfListFields) ||
+                selfFields.Concat(selfListFields).Any(name => InheritedObjectProperty(name, c) || optionalFields.ContainsKey(name)) ||
+                component.Any(binding => (binding.List == null && !binding.RecursiveListElements &&
+                    binding.Lexical is not { IsParameter: false } &&
                     !directRecordParameters.Contains(binding)) || binding.HasMissingInput ||
                     binding.List is { } list && list.Indices.Any(UnauditedListIndex) ||
                     binding.Patterns.Count != 0))) continue;
             foreach (int name in selfFields) optionalFields.Add(name, new(name, 0, SelfRecordField));
+            foreach (int name in selfListFields) optionalFields.Add(name, new(name, 0, SelfListField));
             bool conflictingScalars = false;
             if (literals.Length != 0 && component.All(binding => binding.List == null && binding.Patterns.Count == 0))
             {
@@ -910,8 +993,9 @@ internal sealed partial class MlirPlainClasses
             var first = literals.Length == 0 ? Array.Empty<Field>() : literals[0].Value;
             var layout = optionalFields.Count == 0 ? first :
                 first.Where(field => !optionalFields.ContainsKey(field.Name)).Concat(optionalFields.Values).ToArray();
-            if (layout.Length == 0 || selfFields.Count != 0 && layout.Any(field =>
-                field.Storage is not (SelfRecordField or "!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string"))) continue;
+            if (layout.Length == 0 || recursive && layout.Any(field =>
+                field.Storage is not (SelfRecordField or SelfListField or "!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string")))
+                continue;
             var fields = layout.ToDictionary(field => field.Name);
             if (component.SelectMany(binding => binding.ScalarShortCircuits).Any(id =>
                 !reads.Contains(N(id).right) || !fields.TryGetValue(RecordReadName(N(N(id).right), c), out var field) ||
@@ -929,6 +1013,7 @@ internal sealed partial class MlirPlainClasses
                 continue;
             if (reads.Any(id => !fields.TryGetValue(RecordReadName(N(id), c), out var field) || Reads.ContainsKey(id) ||
                 linkedInputs.ContainsKey(id) && field.Storage != SelfRecordField ||
+                recursiveFieldReads.Contains(id) != (field.Storage == SelfListField) ||
                 arrayFields.ContainsKey(RecordReadName(N(id), c)) && !captures.OwnedArrayRecordFields.ContainsKey(id) &&
                     !IsTruthRead(id) && BitwiseArrayOperand(id) == 0))
                 continue;
@@ -1016,13 +1101,13 @@ internal sealed partial class MlirPlainClasses
             if (!layouts.TryGetValue(root, out var layout)) continue;
             if (binding.List is { } list) SelectRecordList(list, layout, captures, c);
             else if (binding.Result != 0) RecordResults.Add(binding.Result, layout);
-            else if (binding.Lexical.Scope == 0)
+            else if (binding.Lexical is { Scope: 0 })
             {
                 int symbol = binding.Lexical.Storage.symbol;
                 Instances.Add(symbol, layout);
                 captures.Captured.Remove(symbol);
             }
-            else
+            else if (binding.Lexical != null)
             {
                 int symbol = binding.Lexical.Storage.symbol;
                 LocalInstances.Add(symbol, layout);
@@ -1037,6 +1122,7 @@ internal sealed partial class MlirPlainClasses
                 var field = layout.First(field => field.Name == RecordReadName(N(read), c));
                 Reads.Add(read, field);
                 if (field.Storage == SelfRecordField) RecursiveRecordReads.Add(read);
+                if (field.Storage == SelfListField) RecursiveListFields.Add(read);
                 if (arrayTruthReads.Contains(read)) RecordArrayTruthReads.Add(read);
                 int operand = MlirCapturePlan.OwnedIntegerStorage(field.Storage) ? BitwiseArrayOperand(read) : 0;
                 if (operand != 0)
@@ -1070,6 +1156,27 @@ internal sealed partial class MlirPlainClasses
             foreach (int missing in binding.Missing) MissingRecords.TryAdd(missing, layout);
             RecordComparisons.UnionWith(binding.Comparisons);
             RecordScalarShortCircuits.UnionWith(binding.ScalarShortCircuits);
+        }
+
+        foreach (var (literal, binding) in recursiveLiterals)
+            if (HasLayout(binding)) ListLiterals.Add(literal, layouts[valid[binding]]);
+        foreach (var (operation, use) in recursiveUses)
+        {
+            if (!HasLayout(use.Elements)) continue;
+            if (use.Assertion != 0)
+            {
+                RecordAssertions.Add(use.Assertion);
+                RecursiveListFields.Add(use.Assertion);
+            }
+            switch (N(operation).kind)
+            {
+                case NodeKind.Call: ListPushes.Add(operation); break;
+                case NodeKind.Property: ListLengths.Add(operation); break;
+                case NodeKind.Index:
+                    ListReads.Add(operation, layouts[valid[use.Elements]]);
+                    NullableListReads.Add(operation);
+                    break;
+            }
         }
 
         foreach (var (group, records) in callbackRecords)

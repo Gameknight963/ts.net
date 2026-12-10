@@ -27,7 +27,8 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding BoxStringBinding = new("Tsnet.Runtime", "", "Js", "MlirBoxString");
     static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ClrArrayReference, ByteReadBuffer, ByteRecord, ByteView, Uint16View, TextDecoder, String, Value, Number, OptionalBoolean, OptionalString,
-        CollectionBlock, CollectionView, ClrRecord, ClrRecordList, ClrRecordMap, ClrOrderedRecordMap, ClrList, ClrRecordSelf, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error,
+        CollectionBlock, CollectionView, ClrRecord, ClrRecordList, ClrRecordMap, ClrOrderedRecordMap, ClrList,
+        ClrRecordSelf, ClrRecordSelfList, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList, ClrStringArrayList,
         ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, StringArray, NumberStringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, PrimitiveValue, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, RecordLayout? Layout = null,
@@ -116,7 +117,12 @@ internal static partial class MlirAssemblyEmitter
             { "clr_record_list" => Kind.ClrRecordList, "clr_record_map" => Kind.ClrRecordMap,
                 "clr_ordered_record_map" => Kind.ClrOrderedRecordMap, _ => Kind.ClrRecord },
             Layout: new RecordLayout(t.Fields.Select(field => (Text(field.NameHex),
-                field.Type.Kind == "clr_record_self" ? new Storage(Kind.ClrRecordSelf) : UnborrowedType(field.Type))))),
+                field.Type.Kind switch
+                {
+                    "clr_record_self" => new Storage(Kind.ClrRecordSelf),
+                    "clr_record_self_list" => new Storage(Kind.ClrRecordSelfList),
+                    _ => UnborrowedType(field.Type)
+                })))),
         "index" => new(Kind.Index),
         "integer" when t.Signedness == "signless" && t.Width == 1 => new(Kind.Boolean),
         "integer" when t.Signedness == "signless" && t.Width == 32 => new(Kind.Int32),

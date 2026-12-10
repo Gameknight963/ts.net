@@ -38,6 +38,7 @@ public static class ObjectRecords
         using var session = new MlirSession();
         CheckPlainRecord(session);
         CheckTypedRecordList(session);
+        CheckRecursiveRecordList(session);
         CheckTypedCaptureMethods(session);
         foreach (string pipeline in new[] { "builtin.module()", MlirSession.DefaultPipeline }) {
             void CheckModule(string function, bool specialized, Action<Func<int, string, object>> check, bool fake = false)
@@ -95,6 +96,51 @@ public static class ObjectRecords
             CheckModule(Function(), false, create => Require(ReferenceEquals(create(0, "ignored"), marker), "Specialization ignored external binding"), fake: true);
         }
         Console.WriteLine("PASS shared literal object layouts, raw values, mutation fallback and specialization boundaries");
+    }
+
+    static void CheckRecursiveRecordList(MlirSession session)
+    {
+        const string fields = "{children = \"self_list\", parent = \"self\", value = f64}";
+        const string record = "!tsnet.clr_record<" + fields + ">";
+        const string list = "!tsnet.clr_record_list<" + fields + ">";
+        const string source = $$"""
+            module {
+              func.func private @append_child(%root: {{record}}, %child: {{record}}) {
+                %children = "tsnet.clr_record_read"(%root) {field = "children"} : ({{record}}) -> {{list}}
+                "tsnet.clr_list_append"(%children, %child) : ({{list}}, {{record}}) -> ()
+                "tsnet.clr_record_write"(%child, %root) {field = "parent"} : ({{record}}, {{record}}) -> ()
+                return
+              }
+              func.func @build() -> {{record}} {
+                %root = "tsnet.clr_record_new"() : () -> {{record}}
+                %children = "tsnet.clr_list_new"() : () -> {{list}}
+                "tsnet.clr_record_write"(%root, %children) {field = "children"} : ({{record}}, {{list}}) -> ()
+                %child = "tsnet.clr_record_new"() : () -> {{record}}
+                func.call @append_child(%root, %child) : ({{record}}, {{record}}) -> ()
+                return %root : {{record}}
+              }
+            }
+            """;
+        foreach (string pipeline in new[] { "builtin.module()", MlirSession.DefaultPipeline })
+        {
+            var context = new AssemblyLoadContext("RecursiveRecordList", true);
+            try
+            {
+                var bytes = session.CompileAssembly(source, "RecursiveRecordList", pipeline: pipeline, noDynamic: true);
+                var assembly = context.LoadFromStream(new MemoryStream(bytes));
+                var build = assembly.GetType("Program", true)!.GetMethod("build")!;
+                var type = build.ReturnType;
+                var children = type.GetField("children")!;
+                var parent = type.GetField("parent")!;
+                Require(children.FieldType == typeof(List<>).MakeGenericType(type) && parent.FieldType == type,
+                    "Recursive records lost their CLR list or parent type");
+                var root = build.Invoke(null, null)!;
+                var entries = (System.Collections.IList)children.GetValue(root)!;
+                Require(entries.Count == 1 && children.GetValue(entries[0]) == null &&
+                    ReferenceEquals(parent.GetValue(entries[0]), root), "Recursive records lost child or parent identity");
+            }
+            finally { context.Unload(); }
+        }
     }
 
     static void CheckTypedCaptureMethods(MlirSession session)

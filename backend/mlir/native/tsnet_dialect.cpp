@@ -335,7 +335,8 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
             mlir::failed(parser.parseGreater())) return {};
         if (!llvm::all_of(fields, [](mlir::NamedAttribute field) {
             if (field.getName().strref().empty() || field.getName().strref().contains('\0')) return false;
-            if (auto marker = mlir::dyn_cast<mlir::StringAttr>(field.getValue())) return marker.getValue() == "self";
+            if (auto marker = mlir::dyn_cast<mlir::StringAttr>(field.getValue()))
+                return marker.getValue() == "self" || marker.getValue() == "self_list";
             auto type = mlir::dyn_cast<mlir::TypeAttr>(field.getValue());
             if (!type) return false;
             auto value = type.getValue();
@@ -434,8 +435,11 @@ mlir::Type clrFieldType(mlir::Operation *operation) {
     auto name = operation->getAttrOfType<mlir::StringAttr>("field");
     if ((!record && !error) || !name || operation->getAttrs().size() != 1) return {};
     auto fields = record ? record.getFields() : error.getFields();
-    if (auto marker = fields.getAs<mlir::StringAttr>(name.getValue()); marker && marker.getValue() == "self")
-        return record;
+    if (auto marker = fields.getAs<mlir::StringAttr>(name.getValue())) {
+        if (marker.getValue() == "self") return record;
+        if (record && marker.getValue() == "self_list")
+            return ClrRecordListType::get(record.getContext(), fields);
+    }
     auto field = fields.getAs<mlir::TypeAttr>(name.getValue());
     return field ? field.getValue() : mlir::Type{};
 }

@@ -357,7 +357,9 @@ void simplifyFreshRecordArguments(ModuleOp module) {
         for (auto parameter : function.getArguments()) {
             auto type = dyn_cast<tsnet::ClrRecordType>(parameter.getType());
             if (!type || !llvm::all_of(type.getFields(), [](NamedAttribute field) {
-                    Type t = cast<TypeAttr>(field.getValue()).getValue();
+                    auto attr = dyn_cast<TypeAttr>(field.getValue());
+                    if (!attr) return false;
+                    Type t = attr.getValue();
                     return t.isF64() || t.isSignlessInteger(1) ||
                         isa<tsnet::NumberType, tsnet::OptionalBooleanType, tsnet::StringType,
                             tsnet::Uint8ArrayType, tsnet::Uint16ArrayType, tsnet::Int32ArrayType>(t);
