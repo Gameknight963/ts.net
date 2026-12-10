@@ -153,3 +153,19 @@ function makeCursor(start: number) {
 const left = makeCursor(5), right = makeCursor(20);
 console.log(left.twice(2), right.advance(3), left.read(), right.read());
 console.log(left.advance(-1), left.read(), right.read());
+
+function chooseStep(up: boolean) {
+    let position: number = 0;
+    function forward(delta: number): number { position += delta; return position; }
+    function backward(delta: number): number { position -= delta; return position; }
+    return {
+        step: ++position === 1 && up ? forward : backward,
+        forceForward: ++position === 2 ? forward : backward,
+        read: (): number => position,
+    };
+}
+
+const positive = chooseStep(true), negative = chooseStep(false);
+console.log(positive.read(), negative.read());
+console.log(positive.step(argument("left").length), negative.step(argument("right").length));
+console.log(positive.forceForward(1), negative.forceForward(1), positive.step(1));

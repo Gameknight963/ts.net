@@ -3161,6 +3161,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 {
                     if (owner.captures.PlainClasses.SiblingClosureCalls.TryGetValue(id, out int sibling))
                         return EmitDirectCall(n, owner.functions[sibling], closure: ClosureReceiver(ClosureMethod));
+                    if (owner.captures.PlainClasses.ConditionalClosureCalls.TryGetValue(id, out var choice))
+                        return CallConditionalClosure(n, choice);
                     if (owner.captures.PlainClasses.RecordMaps.TryGetValue(id, out var map))
                         return EmitRecordMap(map.Map, map.Layout);
                     if (owner.captures.PlainClasses.PrototypeCreations.TryGetValue(id, out var prototype))

@@ -38,9 +38,21 @@ internal sealed partial class MlirFrontend
         {
             string type = owner.PlainClassType(closure.Layout);
             var instance = Instruction($"\"tsnet.clr_record_new\"() : () -> {type}", type);
+            foreach (var selector in closure.Selectors ?? [])
+                WriteClrField(instance, selector, Condition(selector.Initializer), node);
             foreach (var (symbol, field) in closure.State)
                 WriteClrField(instance, field, Read(Binding(symbol)), node);
             return instance;
+        }
+
+        Value CallConditionalClosure(Node call, MlirPlainClasses.ClosureMethodChoice choice)
+        {
+            var member = N(call.left);
+            var receiver = Expression(member.left);
+            RequireClassReadReceiver(member.left, receiver, member.name);
+            return Merge(ReadClrField(receiver, choice.Selector),
+                () => EmitDirectCall(call, choice.WhenTrue, closure: receiver),
+                () => EmitDirectCall(call, choice.WhenFalse, closure: receiver), call);
         }
 
         Value ReadClrField(Value receiver, MlirPlainClasses.Field field)

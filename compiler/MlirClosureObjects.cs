@@ -4,10 +4,12 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
-    internal sealed record ClosureObject(int? Self, Dictionary<int, Field> State, Field[] Layout);
+    internal sealed record ClosureObject(int? Self, Dictionary<int, Field> State, Field[] Layout, Field[] Selectors = null);
+    internal sealed record ClosureMethodChoice(Field Selector, Node WhenTrue, Node WhenFalse);
     internal readonly Dictionary<int, ClosureObject> ClosureObjects = [];
     internal readonly Dictionary<int, ClosureObject> ClosureMethods = [];
     internal readonly Dictionary<int, int> SiblingClosureCalls = [];
+    internal readonly Dictionary<int, ClosureMethodChoice> ConditionalClosureCalls = [];
 
     internal void SelectClosureObjects(Compiler c, MlirCapturePlan captures)
     {
@@ -171,6 +173,8 @@ internal sealed partial class MlirPlainClasses
                 return;
 
             var methods = new Dictionary<int, Node>();
+            var choices = new Dictionary<int, ClosureMethodChoice>();
+            var selectors = new List<Field>();
             var methodIds = new HashSet<int>();
             var localMethods = new Dictionary<int, Node>();
             var memberReferences = new HashSet<int>();
@@ -184,14 +188,35 @@ internal sealed partial class MlirPlainClasses
                 int valueId = property.left;
                 var value = N(valueId);
                 Node method;
-                if (value.kind == NodeKind.Name)
+                if (value is { kind: NodeKind.Conditional, left: not 0, right: not 0, third: not 0, fourth: 0, children: 0 })
                 {
-                    if (incoming[valueId] != 1 || !LocalMethod(value.symbol, out method) ||
-                        !localMethods.TryAdd(value.symbol, method)) return;
-                    memberReferences.Add(valueId);
+                    if (incoming[valueId] != 1 || !MemberMethod(value.right, out method) ||
+                        !MemberMethod(value.third, out var alternative) ||
+                        method.type != alternative.type ||
+                        get_type(method.type, c).kind is not (TypeKind.Number or TypeKind.String or TypeKind.Boolean) ||
+                        !List(method.children).Select(parameter => N(parameter).type)
+                            .SequenceEqual(List(alternative.children).Select(parameter => N(parameter).type))) return;
+                    var selector = new Field(property.name, value.left, "i1");
+                    if (!choices.TryAdd(property.name, new(selector, method, alternative))) return;
+                    selectors.Add(selector);
                 }
-                else if (!Function(valueId, named: false, out method)) return;
-                if (!methods.TryAdd(property.name, method) || !methodIds.Add(FunctionId(method))) return;
+                else if (!MemberMethod(valueId, out method)) return;
+                if (!methods.TryAdd(property.name, method)) return;
+            }
+
+            bool MemberMethod(int valueId, out Node method)
+            {
+                var value = N(valueId);
+                if (value.kind != NodeKind.Name)
+                    return Function(valueId, named: false, out method) && methodIds.Add(FunctionId(method));
+                method = default;
+                if (incoming[valueId] != 1) return false;
+                if (!localMethods.TryGetValue(value.symbol, out method))
+                {
+                    if (!LocalMethod(value.symbol, out method) || !methodIds.Add(FunctionId(method))) return false;
+                    localMethods.Add(value.symbol, method);
+                }
+                return memberReferences.Add(valueId);
             }
 
             var siblingCalls = new Dictionary<int, int>();
@@ -266,7 +291,10 @@ internal sealed partial class MlirPlainClasses
                 // undefined under a CLR record return signature.
                 int body = N(id).left;
                 var last = N(body).kind == NodeKind.Block ? N(List(N(body).children).LastOrDefault()) : N(body);
-                if (siblingCalls.ContainsValue(N(id).symbol) || last.kind != NodeKind.Return || returns[id].Any(r =>
+                int method = N(id).symbol;
+                if (siblingCalls.ContainsValue(method) || choices.Values.Any(choice =>
+                    choice.WhenTrue.symbol == method || choice.WhenFalse.symbol == method) ||
+                    last.kind != NodeKind.Return || returns[id].Any(r =>
                     N(r).left == 0 || N(N(r).left) is not { kind: NodeKind.Name } name || name.symbol != self)) return;
             }
             var state = new Dictionary<int, Field>();
@@ -290,7 +318,7 @@ internal sealed partial class MlirPlainClasses
                     !fieldNames.Add(binding.name)) return;
                 state.Add(binding.symbol, new(binding.name, 0, storage));
             }
-            if (state.Count == 0) return;
+            if (state.Count == 0 && selectors.Count == 0 || selectors.Any(selector => !fieldNames.Add(selector.Name))) return;
 
             var uses = new Queue<int>(directCalls ?? []);
             if (directCalls == null)
@@ -303,6 +331,7 @@ internal sealed partial class MlirPlainClasses
             if (uses.Count == 0) return;
             var aliases = new Dictionary<int, bool>();
             var calls = new Dictionary<int, int>();
+            var conditionalCalls = new Dictionary<int, ClosureMethodChoice>();
             var values = new HashSet<int>();
             var comparisons = new HashSet<int>();
             while (uses.TryDequeue(out int use))
@@ -333,14 +362,20 @@ internal sealed partial class MlirPlainClasses
                 if (consumer is not { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
                     incoming[parent] != 1 || !methods.TryGetValue(consumer.name, out var method)) return;
                 int invocation = Parent(parent);
-                if (invocation == 0 || !PlainCall(invocation, parent, method) ||
-                    Calls.ContainsKey(invocation) || !calls.TryAdd(invocation, method.symbol)) return;
+                if (invocation == 0 || !PlainCall(invocation, parent, method) || Calls.ContainsKey(invocation) ||
+                    ConditionalClosureCalls.ContainsKey(invocation)) return;
+                if (choices.TryGetValue(consumer.name, out var choice))
+                {
+                    if (!PlainCall(invocation, parent, choice.WhenFalse) || !conditionalCalls.TryAdd(invocation, choice)) return;
+                }
+                else if (!calls.TryAdd(invocation, method.symbol)) return;
                 if (selfReturns.Contains(FunctionId(method))) uses.Enqueue(invocation);
             }
-            if (calls.Count == 0 || comparisons.Any(id => !values.Contains(N(id).left) || !values.Contains(N(id).right))) return;
+            if (calls.Count == 0 && conditionalCalls.Count == 0 ||
+                comparisons.Any(id => !values.Contains(N(id).left) || !values.Contains(N(id).right))) return;
 
-            var layout = state.Values.ToArray();
-            var closure = new ClosureObject(self, state, layout);
+            var layout = state.Values.Concat(selectors).ToArray();
+            var closure = new ClosureObject(self, state, layout, selectors.Count == 0 ? null : selectors.ToArray());
             ClosureObjects.Add(objectId, closure);
             if (self is int bindingSymbol)
             {
@@ -354,13 +389,16 @@ internal sealed partial class MlirPlainClasses
                 Methods.Add(method.symbol);
                 ClosureMethods.Add(method.symbol, closure);
                 captures.SelectStringDefaults(c, method,
-                    calls.Concat(siblingCalls).Where(call => call.Value == method.symbol).Select(call => call.Key).ToArray(), names);
+                    calls.Concat(siblingCalls).Where(call => call.Value == method.symbol).Select(call => call.Key)
+                        .Concat(conditionalCalls.Where(call => call.Value.WhenTrue.symbol == method.symbol ||
+                            call.Value.WhenFalse.symbol == method.symbol).Select(call => call.Key)).ToArray(), names);
                 if (selfReturns.Contains(methodId)) RecordResults.Add(method.symbol, layout);
             }
             foreach (var (symbol, moduleBinding) in aliases)
                 (moduleBinding ? Instances : LocalInstances).Add(symbol, layout);
             foreach (var (call, method) in calls) Calls.Add(call, method);
             foreach (var (call, method) in siblingCalls) SiblingClosureCalls.Add(call, method);
+            foreach (var (call, choice) in conditionalCalls) ConditionalClosureCalls.Add(call, choice);
             foreach (var (symbol, literals) in rowFields)
             {
                 captures.TypedArrayBindings.Add(symbol, MlirCapturePlan.StringArrayStorage);
