@@ -3081,7 +3081,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Unary:
                 {
                     string op = owner.Op(n);
-                    if (op == "delete") return Delete(n);
+                    if (op == "delete")
+                        return owner.captures.PlainClasses.RecursiveFieldDeletes.TryGetValue(id, out var deletedField)
+                            ? DeleteRecursiveField(N(n.left), deletedField) : Delete(n);
                     // Non-numeric operands require coercion. Keep numbers on
                     // the arithmetic path below.
                     if (op is "+" or "-" or "~")

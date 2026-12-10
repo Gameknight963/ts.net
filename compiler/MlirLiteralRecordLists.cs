@@ -59,18 +59,25 @@ internal sealed partial class MlirPlainClasses
 
     internal static Field[] LiteralFields(int id, Compiler c, bool allowNested = false, int budget = 16,
         Func<int, string> leafStorage = null, Func<int, int> literalMethod = null, Func<int, int> storedClosure = null,
-        Func<int, int, Field[]> recordReference = null, Dictionary<int, LiteralInitializer[]> initializers = null)
+        Func<int, int, Field[]> recordReference = null, Dictionary<int, LiteralInitializer[]> initializers = null,
+        bool allowDeletionHint = false)
     {
         if (budget == 0) return null;
         Node N(int entry) => get_node(entry, c);
 
         var node = N(id);
-        if (node.kind != NodeKind.Object || node.constant || node.left != 0 || node.right != 0 ||
+        bool deletionHint = allowDeletionHint && node.kind == NodeKind.Object && node.right != 0 &&
+            N(node.right) is { kind: NodeKind.Undefined, left: 0 } hint &&
+            is_text(get_token(hint.token, c).text, "object literal type", c) && node.children != 0 &&
+            N(node.children) is { kind: NodeKind.Spread, right: 0, third: 0, fourth: 0, children: 0, constant: false } spread &&
+            MlirCapturePlan.IsExplicitUndefined(spread.left, c);
+        if (node.kind != NodeKind.Object || node.constant || node.left != 0 || node.right != 0 && !deletionHint ||
             node.third != 0 || node.fourth != 0 || node.children == 0) return null;
         var fields = new List<Field>();
         var fieldIndices = new Dictionary<int, int>();
         List<LiteralInitializer> ordered = null;
-        for (int child = node.children; child != 0; child = N(child).next)
+        // The frontend inserts an inert spread to keep the general path dictionary-backed.
+        for (int child = deletionHint ? N(node.children).next : node.children; child != 0; child = N(child).next)
         {
             var field = N(child);
             if (field.kind == NodeKind.Spread)

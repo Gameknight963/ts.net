@@ -192,3 +192,17 @@ function observeMissingChildResult(index: number): void {
 
 observeMissingChildResult(0);
 observeMissingChildResult(1);
+
+interface DetachEntry { weight: number; parent?: DetachEntry; children?: DetachEntry[] }
+function observeParentPresence(index: number): void {
+    const root: DetachEntry = { weight: 1, children: [] };
+    const child: DetachEntry = { weight: 2, parent: root };
+    root.children!.push(child);
+    console.log("parent" in child);
+    try { delete root.children![index].parent; }
+    catch { console.log("missing delete receiver"); }
+    console.log("parent" in child);
+}
+
+observeParentPresence(0);
+observeParentPresence(1);

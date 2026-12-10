@@ -661,6 +661,20 @@ function checkChildResult(index: number): number {
 
 console.log(checkChildResult(0), checkChildResult(1), checkChildResult(0.5));
 
+function detachTreeChild(index: number): number {
+    const root: TreeEntry = { weight: 1, children: [] };
+    const child = makeChild(root, 7);
+    const entry = forwardChildAt(root, index);
+    if (entry) console.log(delete entry.parent, !child.parent);
+    else console.log("nothing to detach");
+    console.log(delete root["children"]);
+    try { console.log(childCount(root)); }
+    catch { console.log("deleted children"); }
+    return child.weight;
+}
+
+console.log(detachTreeChild(0), detachTreeChild(1));
+
 interface NameOptions { filename?: string }
 
 function printFilename(options: NameOptions): number {

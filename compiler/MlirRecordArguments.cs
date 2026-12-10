@@ -18,6 +18,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> NullableRecordBindings = [];
     internal readonly HashSet<int> RecordStringLocals = [];
     internal readonly HashSet<int> RecursiveListFields = [];
+    internal readonly Dictionary<int, Field> RecursiveFieldDeletes = [];
 
     internal static int RecordReadName(Node node, Compiler c)
     {
@@ -86,6 +87,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly List<int> Reads = [];
         internal readonly List<int> ReceiverAssertions = [];
         internal readonly List<int> Assignments = [];
+        internal readonly List<int> Deletes = [];
         internal readonly List<int> Patterns = [];
         internal readonly List<int> ScalarShortCircuits = [];
         internal readonly HashSet<int> Missing = [];
@@ -93,6 +95,7 @@ internal sealed partial class MlirPlainClasses
         internal bool HasMissingInput;
         internal bool HasUntrackedMissingInput;
         internal bool MayReceiveMissingRecord;
+        internal bool HasDeletionHint;
         internal bool Unsupported;
     }
 
@@ -326,7 +329,7 @@ internal sealed partial class MlirPlainClasses
             else if ((directRecordParameters.Contains(binding) ||
                 binding.Lexical is { IsParameter: false, Scope: > 0 }) &&
                 AddLinkedInput(binding, id)) return;
-            else if (LiteralFields(id, c, leafStorage: LiteralFieldStorage) is { } fields &&
+            else if (LiteralFields(id, c, leafStorage: LiteralFieldStorage, allowDeletionHint: true) is { } fields &&
                 !RecordLiterals.ContainsKey(id))
             {
                 var links = fields.Where(field => field.Storage == SelfRecordField).ToArray();
@@ -354,6 +357,7 @@ internal sealed partial class MlirPlainClasses
                         AddInput(elements, item, budget - 1);
                 }
                 binding.Literals.Add(id, fields);
+                binding.HasDeletionHint |= node.right != 0;
             }
             else if (!RecordLiterals.ContainsKey(id) && node is
                 { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false })
@@ -699,6 +703,14 @@ internal sealed partial class MlirPlainClasses
             }
             if (access.left == reference && RecordReadName(access, c) != 0)
             {
+                int parent = captures.Parents.at(id);
+                if (parent != 0 && incoming[parent] == 1 && N(parent) is
+                    { kind: NodeKind.Unary, right: 0, third: 0, fourth: 0, children: 0 } deletion &&
+                    deletion.left == id && is_text(get_token(deletion.token, c).text, "delete", c))
+                {
+                    binding.Deletes.Add(parent);
+                    return;
+                }
                 if (!ReadOnlyUse(id, c, captures.Parents))
                 {
                     if (!ReadOnlyUse(id, c, captures.Parents, stopAtOuterProperty: true))
@@ -740,6 +752,21 @@ internal sealed partial class MlirPlainClasses
             return field.Storage is "!tsnet.number" or "!tsnet.optional_boolean" &&
                 (MlirCapturePlan.IsExplicitUndefined(write.right, c) ||
                  value.kind != NodeKind.Assert && OptionalScalarStorage(value) == field.Storage);
+        }
+
+        bool InPresentBranch(int deletion, RecordBinding binding)
+        {
+            if (binding.Lexical is not { IsParameter: false, Source.constant: true }) return false;
+            int symbol = binding.Lexical.Storage.symbol;
+            for (int child = deletion, parent = captures.Parents.at(child);
+                parent != 0 && N(parent).kind != NodeKind.Function; child = parent, parent = captures.Parents.at(child))
+            {
+                var branch = N(parent);
+                if (branch is { kind: NodeKind.If, left: not 0 } && branch.right == child &&
+                    incoming[parent] == 1 && incoming[branch.left] == 1 &&
+                    N(branch.left) is { kind: NodeKind.Name } test && test.symbol == symbol) return true;
+            }
+            return false;
         }
 
         bool IsTruthRead(int id) => MlirPlainClasses.IsTruthRead(id, c, captures.Parents);
@@ -945,6 +972,7 @@ internal sealed partial class MlirPlainClasses
             var selfListFields = literals.SelectMany(literal => literal.Value).Where(field => field.Storage == SelfListField)
                 .Select(field => field.Name).ToHashSet();
             bool recursive = selfFields.Count != 0 || selfListFields.Count != 0;
+            if (!recursive && component.Any(binding => binding.HasDeletionHint)) continue;
             if (recursive && (selfFields.Overlaps(selfListFields) ||
                 selfFields.Concat(selfListFields).Any(name => InheritedObjectProperty(name, c) || optionalFields.ContainsKey(name)) ||
                 component.Any(binding => (binding.List == null && !binding.RecursiveListElements &&
@@ -1002,6 +1030,20 @@ internal sealed partial class MlirPlainClasses
                 field.Storage is not (SelfRecordField or SelfListField or "!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string")))
                 continue;
             var fields = layout.ToDictionary(field => field.Name);
+            if (component.Any(binding => binding.Deletes.Any(id => !CanDeleteField(id, binding))))
+                continue;
+
+            bool CanDeleteField(int id, RecordBinding binding)
+            {
+                var member = N(N(id).left);
+                if (!fields.TryGetValue(RecordReadName(member, c), out var field) ||
+                    field.Storage is not (SelfRecordField or SelfListField) ||
+                    RecursiveFieldDeletes.ContainsKey(id)) return false;
+                var receiver = N(member.left);
+                if (receiver.kind == NodeKind.Index && !HasBoundedFixedRecordIndex(binding.List, receiver, c))
+                    return false;
+                return !nullable.Contains(binding) || InPresentBranch(id, binding);
+            }
             if (component.SelectMany(binding => binding.ScalarShortCircuits).Any(id =>
                 !reads.Contains(N(id).right) || !fields.TryGetValue(RecordReadName(N(N(id).right), c), out var field) ||
                 field.Storage is not ("f64" or "!tsnet.number" or "i1" or "!tsnet.optional_boolean" or
@@ -1140,6 +1182,8 @@ internal sealed partial class MlirPlainClasses
             }
             foreach (int id in binding.Assignments)
                 Writes.Add(id, layout.First(field => field.Name == N(N(id).left).name));
+            foreach (int id in binding.Deletes)
+                RecursiveFieldDeletes.Add(id, layout.First(field => field.Name == RecordReadName(N(N(id).left), c)));
             foreach (var (literal, sourceFields) in binding.Literals)
             {
                 var sourceOrder = sourceFields.Select(field =>

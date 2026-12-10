@@ -279,6 +279,13 @@ internal sealed partial class MlirFrontend
         Value MissingRecord(string type) =>
             Instruction($"\"tsnet.clr_record_missing\"() : () -> {type}", type);
 
+        Value DeleteRecursiveField(Node target, MlirPlainClasses.Field field)
+        {
+            var receiver = Expression(target.left);
+            WriteClrField(receiver, field, MissingRecord(MemberStorage(receiver, field)), target);
+            return Boolean(true);
+        }
+
         Value CompareRecords(Node node, bool negate)
         {
             var left = Expression(node.left);
