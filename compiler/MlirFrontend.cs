@@ -2009,6 +2009,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.StaticBindingType(n.symbol) == null &&
                         !owner.captures.OmittedOptionAliases.Contains(n.symbol) &&
                         !owner.captures.ModuleArrows.ContainsKey(n.symbol) &&
+                        !owner.captures.ModuleFunctionAliases.ContainsKey(n.symbol) &&
                         !owner.captures.TypedMicrotaskAliases.ContainsKey(n.symbol) &&
                         !owner.captures.ElidedLocalFunctionBindings.Contains(n.symbol) &&
                         !owner.captures.OwnedArrayConstructorAliases.Contains(n.symbol) &&
@@ -2206,6 +2207,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 foreach (int symbol in owner.captures.StaticBindings.Keys.Concat(owner.captures.StaticCallbacks)
                     .Concat(owner.captures.ModuleArrows.Keys)
+                    .Concat(owner.captures.ModuleFunctionAliases.Keys)
                     .Concat(owner.captures.TypedMicrotaskAliases.Where(alias => alias.Value).Select(alias => alias.Key))
                     .Concat(owner.captures.OwnedArrayConstructorAliases)
                     .Concat(owner.captures.PlainClasses.ModuleLists)
@@ -3187,6 +3189,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         Line($"\"tsnet.static_check\"() {{slot = \"{calleeExpression.symbol}\"}} : () -> ()");
                         return EmitDirectCall(n, arrow.Function);
                     }
+                    if (calleeExpression.kind == NodeKind.Name &&
+                        owner.captures.ModuleFunctionAliases.TryGetValue(calleeExpression.symbol, out var aliasedFunction))
+                    {
+                        Line($"\"tsnet.static_check\"() {{slot = \"{calleeExpression.symbol}\"}} : () -> ()");
+                        return EmitDirectCall(n, aliasedFunction);
+                    }
                     if (owner.captures.RegExpExecs.Contains(id)) return MatchTypedRegExp(n, exec: true);
                     if (owner.captures.RegExpTests.Contains(id)) return MatchTypedRegExp(n, exec: false);
                     if (owner.captures.NumericCollectionVisits.TryGetValue(id, out var visitor))
@@ -3568,6 +3576,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.TypedMicrotaskAliases.TryGetValue(n.symbol, out bool moduleMicrotaskAlias) &&
                         !moduleMicrotaskAlias) break;
                     if (moduleMicrotaskAlias || owner.captures.ModuleArrows.ContainsKey(n.symbol) ||
+                        owner.captures.ModuleFunctionAliases.ContainsKey(n.symbol) ||
                         owner.captures.OwnedArrayConstructorAliases.Contains(n.symbol))
                     {
                         Line($"\"tsnet.static_mark\"() {{slot = \"{n.symbol}\"}} : () -> ()");

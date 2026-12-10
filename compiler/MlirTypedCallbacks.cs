@@ -86,20 +86,23 @@ internal sealed partial class MlirPlainClasses
             if (function.right != 0 || function.fourth != 0 || function.internal_continuation ||
                 captures.Captured.Contains(symbol) || captures.WrittenFunctions.Contains(symbol) ||
                 functionValues.Contains(symbol)) continue;
-            if (OrdinaryCallSites(c, captures, symbol, function, names, incoming, canOmit, supportsDefault) is {} sites)
+            var references = captures.ModuleFunctionAliasCalls.TryGetValue(symbol, out var calls)
+                ? calls.Select(call => get_node(call, c).left) : null;
+            if (OrdinaryCallSites(c, captures, symbol, function, names, incoming, canOmit, supportsDefault, references) is {} sites)
                 yield return sites;
         }
     }
 
     internal static RootCallSites? OrdinaryCallSites(Compiler c, MlirCapturePlan captures, int binding, Node function,
-        ILookup<int, int> names, int[] incoming, Func<Node, bool> canOmit = null, Func<Node, bool> supportsDefault = null)
+        ILookup<int, int> names, int[] incoming, Func<Node, bool> canOmit = null, Func<Node, bool> supportsDefault = null,
+        IEnumerable<int> references = null)
     {
         Node N(int id) => get_node(id, c);
         var parameters = CallbackNodes(c, function.children).ToArray();
         if (!parameters.All(id => OrdinaryForwardingParameter(N(id)) || supportsDefault?.Invoke(N(id)) == true)) return null;
         var sites = new List<int[]>();
         var callIds = new List<int>();
-        foreach (int name in names[binding])
+        foreach (int name in references ?? names[binding])
         {
             if (captures.IsOmittedStackCaptureRead(name)) continue;
             int id = captures.Parents.at(name);

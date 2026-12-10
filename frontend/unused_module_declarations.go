@@ -162,6 +162,14 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 			return false
 		}
 		seenNodes[node] = true
+		if node.Kind == ast.KindPropertyAccessExpression && node.Parent != nil &&
+			node.Parent.Kind == ast.KindVariableDeclaration && node.Parent.Initializer() == node {
+			if member := b.hoistedNamespaceFunction(node); member != nil {
+				// Reading a single hoisted export does not expose the namespace.
+				keepSymbol(member)
+				return false
+			}
+		}
 		if node.Kind == ast.KindIdentifier {
 			// Direct eval can refer to lexical bindings without AST references.
 			if node.Text() == "eval" {
@@ -222,9 +230,46 @@ func (b *irBuilder) removableModuleDeclaration(statement *ast.Node) *ast.Node {
 		declaration := list.AsVariableDeclarationList().Declarations.Nodes[0]
 		if declaration.Name().Kind == ast.KindIdentifier {
 			value := declaration.Initializer()
-			if functionExpression(value) || b.moduleLiteralHasNoEffects(value) {
+			if functionExpression(value) || b.moduleLiteralHasNoEffects(value) || b.hoistedNamespaceFunction(value) != nil {
 				return declaration
 			}
+		}
+	}
+	return nil
+}
+
+// A real ES module namespace can read a top-level function during a cycle:
+// the function binding is initialized before the module bodies execute.
+func (b *irBuilder) hoistedNamespaceFunction(node *ast.Node) *ast.Symbol {
+	if node == nil || node.Kind != ast.KindPropertyAccessExpression ||
+		node.AsPropertyAccessExpression().QuestionDotToken != nil || node.Expression().Kind != ast.KindIdentifier {
+		return nil
+	}
+	receiver := b.c.GetSymbolAtLocation(node.Expression())
+	if receiver == nil || receiver.Flags&ast.SymbolFlagsAlias == 0 || len(receiver.Declarations) != 1 ||
+		receiver.Declarations[0].Kind != ast.KindNamespaceImport {
+		return nil
+	}
+	module := b.c.GetAliasedSymbol(receiver)
+	if module == nil || !module.IsExternalModule() {
+		return nil
+	}
+	member := b.c.GetSymbolAtLocation(node.Name())
+	if member == nil {
+		return nil
+	}
+	target := member
+	if target.Flags&ast.SymbolFlagsAlias != 0 {
+		target = b.c.GetAliasedSymbol(target)
+	}
+	if target == nil || target.Flags&ast.SymbolFlagsFunction == 0 {
+		return nil
+	}
+	for _, declaration := range target.Declarations {
+		if declaration.Kind == ast.KindFunctionDeclaration && declaration.Parent != nil &&
+			declaration.Parent.Kind == ast.KindSourceFile && declaration.Body() != nil &&
+			uniqueModuleImplementation(declaration, target.Declarations) {
+			return member
 		}
 	}
 	return nil

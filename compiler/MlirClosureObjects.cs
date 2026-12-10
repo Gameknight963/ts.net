@@ -19,7 +19,8 @@ internal sealed partial class MlirPlainClasses
         {
             for (int id = first; id != 0; id = N(id).next) yield return id;
         }
-        var factories = captures.RootFunctions.Values.Select(fn => (Factory: fn, DirectCalls: (int[])null))
+        var factories = captures.RootFunctions.Values.Select(fn =>
+                (Factory: fn, DirectCalls: captures.ModuleFunctionAliasCalls.GetValueOrDefault(fn.symbol)))
             .Concat(captures.ModuleArrows.Values.Select(sites => (Factory: sites.Function, DirectCalls: sites.Calls)));
         var candidates = factories.Where(candidate =>
             {

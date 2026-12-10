@@ -7,6 +7,67 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, MlirPlainClasses.RootCallSites> ModuleArrows = [];
     internal readonly Dictionary<int, int> ModuleArrowBindings = [];
     internal readonly Dictionary<int, MlirPlainClasses.RootCallSites> ImmediateArrows = [];
+    internal readonly Dictionary<int, Node> ModuleFunctionAliases = [];
+    internal readonly Dictionary<int, int[]> ModuleFunctionAliasCalls = [];
+
+    void PlanModuleFunctionAliases(Compiler c)
+    {
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        var candidates = ModuleVariableDeclarations(c.statements, c)
+            .Where(id => N(id) is { constant: true, left: not 0, right: 0, third: 0, fourth: 0 } declaration &&
+                N(declaration.left) is { kind: NodeKind.Name, symbol: not 0 } target &&
+                RootFunctions.ContainsKey(target.symbol)).ToArray();
+        if (candidates.Length == 0) return;
+
+        var ids = Enumerable.Range(1, c.node_store.count());
+        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        var declarationCounts = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
+        var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+
+        foreach (var group in candidates.GroupBy(id => N(N(id).left).symbol))
+        {
+            int target = group.Key;
+            var function = RootFunctions[target];
+            if (function is not { left: not 0, right: 0, fourth: 0, internal_continuation: false } ||
+                WrittenFunctions.Contains(target) || declarationCounts.Contains(target) || functionValues.Contains(target))
+                continue;
+            var aliasInitializers = new HashSet<int>();
+            var aliases = new List<int>();
+            var calls = new List<int>();
+            foreach (int id in group)
+            {
+                var alias = N(id);
+                if (!Declarations.TryGetValue(id, out var binding) || binding.Scope != 0 || binding.IsVar ||
+                    binding.IsParameter || declarationCounts[alias.symbol].Count() != 1 || RootFunctions.ContainsKey(alias.symbol) ||
+                    Parents.at(alias.left) != id || incoming[alias.left] != 1 ||
+                    !names[alias.symbol].All(AddCall)) break;
+                aliasInitializers.Add(alias.left);
+                aliases.Add(alias.symbol);
+            }
+            // A const alias captures the original function. Direct calls can
+            // share its code only while the original binding stays immutable.
+            if (aliases.Count != group.Count() || !names[target].All(read => aliasInitializers.Contains(read) || AddCall(read)))
+                continue;
+            ModuleFunctionAliasCalls.Add(target, calls.ToArray());
+            foreach (int alias in aliases) ModuleFunctionAliases.Add(alias, function);
+            Captured.Remove(target);
+            Captured.ExceptWith(aliases);
+
+            bool AddCall(int read)
+            {
+                int callId = Parents.at(read);
+                if (incoming[read] != 1 || callId == 0 || incoming[callId] > 1 ||
+                    N(callId) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } call || call.left != read)
+                    return false;
+                for (int arg = call.children; arg != 0; arg = N(arg).next)
+                    if (N(arg).kind == NodeKind.Spread) return false;
+                calls.Add(callId);
+                return true;
+            }
+        }
+    }
 
     void PlanDirectArrows(Compiler c)
     {
