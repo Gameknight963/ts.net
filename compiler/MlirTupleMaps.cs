@@ -29,6 +29,7 @@ internal sealed partial class MlirPlainClasses
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var module = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
         var incoming = RecordIncomingEdges(c);
+        Dictionary<int, (RootCallSites Group, int Index)> directCalls = null;
 
         foreach (var (id, declaration) in candidates)
         {
@@ -37,11 +38,12 @@ internal sealed partial class MlirPlainClasses
             var writes = new List<int>();
             var iterations = new HashSet<int>();
             var keySources = new HashSet<int>();
+            var callArguments = new HashSet<int>();
             var patterns = new List<int>();
             var literals = new List<(int Expression, int[] Elements)>();
             int creation = declaration.Source.left;
             if (incoming[creation] != 1 || !AddBinding(id) || reads.Count == 0 && iterations.Count == 0 || writes.Count == 0 ||
-                !keySources.IsSubsetOf(iterations)) continue;
+                !keySources.IsSubsetOf(iterations) || !callArguments.All(UsesSameMap)) continue;
             TupleMapCandidates.Add(new(creation, bindings.ToArray(), reads.ToArray(), writes.ToArray(), iterations.ToArray(),
                 new(patterns.ToArray(), literals.ToArray())));
 
@@ -64,6 +66,7 @@ internal sealed partial class MlirPlainClasses
                 if (use.kind == NodeKind.ForIn && use.right == value &&
                     captures.SupportsTypedArrayIteration(access, use with { kind = NodeKind.ForOf }, TypeKind.String, c))
                     return iterations.Add(access);
+                if (use.kind == NodeKind.Call) return ForwardArgument(access, value);
                 if (use.left != value) return false;
                 if (use.kind == NodeKind.Variable) return AddBinding(access);
                 int key = RecordReadName(use, c);
@@ -97,6 +100,26 @@ internal sealed partial class MlirPlainClasses
                 return true;
             }
 
+            bool ForwardArgument(int call, int argument)
+            {
+                if (N(call).left == argument) return false;
+                directCalls ??= DirectCalls();
+                if (!directCalls.TryGetValue(call, out var site)) return false;
+                int position = Array.IndexOf(site.Group.Arguments[site.Index], argument);
+                if (position < 0) return false;
+                int parameter = CallbackNodes(c, site.Group.Function.children).ElementAt(position);
+                var formal = N(parameter);
+                if (formal.constant || !OrdinaryForwardingParameter(formal) ||
+                    !captures.Declarations.TryGetValue(parameter, out var lexical) || !lexical.IsParameter ||
+                    declarations[formal.symbol].Count() != 1 || captures.Captured.Contains(formal.symbol)) return false;
+                // Validate all callers after discovering aliases, including the recursive call's formal.
+                callArguments.UnionWith(site.Group.Arguments.Select(args => args[position]));
+                return !bindings.Add(formal.symbol) || names[formal.symbol].All(Use);
+            }
+
+            bool UsesSameMap(int argument) => argument != 0 && incoming[argument] == 1 &&
+                N(argument) is { kind: NodeKind.Name } name && bindings.Contains(name.symbol);
+
             bool EnumeratedKey(int access, Node use)
             {
                 if (incoming[use.right] != 1 || N(use.right) is not { kind: NodeKind.Name, symbol: not 0 } key ||
@@ -121,6 +144,17 @@ internal sealed partial class MlirPlainClasses
                 }
                 return false;
             }
+        }
+
+        Dictionary<int, (RootCallSites Group, int Index)> DirectCalls()
+        {
+            var functionValues = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.FunctionValue)
+                .ToLookup(id => N(id).symbol);
+            var calls = new Dictionary<int, (RootCallSites, int)>();
+            foreach (var group in FindRootCallSites(c, captures, names, functionValues, incoming))
+                for (int index = 0; index < group.Calls.Length; index++)
+                    calls.TryAdd(group.Calls[index], (group, index));
+            return calls;
         }
 
         bool SafeComputedKey(int key)

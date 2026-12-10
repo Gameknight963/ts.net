@@ -216,3 +216,27 @@ function readManifestOptions(directory: string): number {
 }
 
 console.log(readManifestOptions("zip"), initializerOrder);
+
+type FileTable = Record<string, [Uint8Array, { level: number, label: string }]>;
+
+function addFiles(files: FileTable, depth: number): number {
+    const output: FileTable = files;
+    const bytes = new Uint8Array(1);
+    bytes[0] = depth;
+    output[depth + ".bin"] = [bytes, { level: depth, label: "entry" }];
+    if (depth > 0) return addFiles(output, depth - 1);
+    return depth;
+}
+
+function recursiveManifest(): number {
+    const files: FileTable = {};
+    addFiles(files, 3);
+    let result = 0;
+    for (const key in files) {
+        const [content, options] = files[key];
+        result = result * 100 + content[0] + options.level + options.label.length;
+    }
+    return result;
+}
+
+console.log(recursiveManifest());
