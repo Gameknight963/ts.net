@@ -43,11 +43,23 @@ public static partial class Js
 
     static bool OwnedArrayPresent<T>(T[] values) => values != null && !ReferenceEquals(values, NullArray<T>.Value);
 
-    public static void MlirCheckByteJoinReceiver(byte[] values)
+    public static void MlirCheckByteJoinReceiver(byte[] values) => CheckOwnedArrayProperty(values, "join");
+
+    public static double MlirCheckedUint8ArrayLength(byte[] values) => CheckedOwnedArrayLength(values);
+    public static double MlirCheckedUint16ArrayLength(ushort[] values) => CheckedOwnedArrayLength(values);
+    public static double MlirCheckedInt32ArrayLength(int[] values) => CheckedOwnedArrayLength(values);
+
+    static double CheckedOwnedArrayLength<T>(T[] values)
+    {
+        CheckOwnedArrayProperty(values, "length");
+        return values.Length;
+    }
+
+    static void CheckOwnedArrayProperty<T>(T[] values, string property)
     {
         if (OwnedArrayPresent(values)) return;
         string receiver = values == null ? "undefined" : "null";
-        throw MakeThrown(new JsCaughtError("TypeError", $"Cannot read properties of {receiver} (reading 'join')"));
+        throw MakeThrown(new JsCaughtError("TypeError", $"Cannot read properties of {receiver} (reading '{property}')"));
     }
 
     public static string MlirJoinByteArray(byte[] values, string separator) => JoinByteSpan(values, separator);

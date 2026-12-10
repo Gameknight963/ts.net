@@ -488,6 +488,8 @@ internal sealed partial class MlirFrontend
 
         Value TypedArrayRead(Reference reference, Node node)
         {
+            if (!reference.Numeric && owner.captures.GuardedOwnedArrayReads.ContainsKey(node.left))
+                return Call($"__tsnet_checked_{IntegerArrayFamily(reference.Receiver.Type)}_array_length", "f64", reference.Receiver);
             if (MlirCapturePlan.ArrayViewStorage(reference.Receiver.Type))
             {
                 string viewFamily = ViewFamily(reference.Receiver.Type);

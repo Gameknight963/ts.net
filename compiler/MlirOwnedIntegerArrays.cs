@@ -931,13 +931,17 @@ internal sealed partial class MlirCapturePlan
                 receiver = parent;
                 parent = Parents.at(receiver);
             }
-            var index = N(parent);
-            if (incoming[parent] != 1 || index is not
-                { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } ||
-                index.left != receiver || !MlirPlainClasses.ReadOnlyUse(parent, c, Parents, stopAtOuterProperty: true)) return false;
-            var key = N(index.right);
-            if (key.kind != NodeKind.Undefined &&
-                (key.type == 0 || get_type(key.type, c).kind != TypeKind.Number)) return false;
+            var member = N(parent);
+            if (incoming[parent] != 1 || member.left != receiver || member.third != 0 ||
+                member.fourth != 0 || member.children != 0 ||
+                !MlirPlainClasses.ReadOnlyUse(parent, c, Parents, stopAtOuterProperty: true)) return false;
+            if (member is { kind: NodeKind.Index, right: not 0 })
+            {
+                var key = N(member.right);
+                if (key.kind != NodeKind.Undefined &&
+                    (key.type == 0 || get_type(key.type, c).kind != TypeKind.Number)) return false;
+            }
+            else if (member is not { kind: NodeKind.Property, right: 0 } || !is_text(member.name, "length", c)) return false;
             guardedReads.TryAdd(receiver, storage);
             return true;
         }
@@ -1079,7 +1083,10 @@ internal sealed partial class MlirFrontend
             module.AppendLine($"  func.func private @__tsnet_null_{family}_array() -> {type}");
             module.AppendLine($"  func.func private @__tsnet_{family}_array_present({type}) -> i1");
             if (captures.GuardedOwnedArrayReads.ContainsValue(type))
+            {
                 module.AppendLine($"  func.func private @__tsnet_require_{family}_array_index({type}, !tsnet.number) -> {type}");
+                module.AppendLine($"  func.func private @__tsnet_checked_{family}_array_length({type}) -> f64");
+            }
         }
         if (captures.OwnedByteCopies.Count != 0)
             module.AppendLine("  func.func private @__tsnet_copy_byte_window(!tsnet.uint8_array, !tsnet.number, !tsnet.number) -> !tsnet.uint8_array");
@@ -1147,6 +1154,7 @@ internal sealed partial class MlirFrontend
             bindings.Add($"__tsnet_null_{family}_array", new("Tsnet.Runtime", "", "Js", $"MlirNull{runtimeName}Array"));
             bindings.Add($"__tsnet_{family}_array_present", new("Tsnet.Runtime", "", "Js", $"Mlir{runtimeName}ArrayPresent"));
             bindings.Add($"__tsnet_require_{family}_array_index", new("Tsnet.Runtime", "", "Js", $"MlirRequire{runtimeName}ArrayIndex"));
+            bindings.Add($"__tsnet_checked_{family}_array_length", new("Tsnet.Runtime", "", "Js", $"MlirChecked{runtimeName}ArrayLength"));
         }
     }
 

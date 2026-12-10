@@ -287,6 +287,24 @@ try { console.log(readNullableTable({ table: new Uint16Array([8]) }, 0, true)); 
 catch { console.log("cleared table"); }
 console.log(tableIndexCalls);
 
+function readNullableTableLength(state: TableState, reset: boolean, allocate: boolean): number {
+    let table = state.table;
+    if (allocate) table = new Uint16Array(3);
+    if (reset) table = null;
+    state.table = table;
+    return table!.length;
+}
+
+console.log(readNullableTableLength({ table: new Uint16Array([8]) }, false, false));
+console.log(readNullableTableLength({ table: new Uint16Array(0) }, false, false));
+console.log(readNullableTableLength({}, false, true));
+try { console.log(readNullableTableLength({}, false, false)); }
+catch { console.log("missing table length"); }
+try { console.log(readNullableTableLength({ table: null }, false, false)); }
+catch { console.log("null table length"); }
+try { console.log(readNullableTableLength({ table: new Uint16Array([8]) }, true, false)); }
+catch { console.log("cleared table length"); }
+
 interface BufferOptions {
     out?: Uint8Array;
     dictionary?: Uint8Array;
