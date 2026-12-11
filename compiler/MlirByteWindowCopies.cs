@@ -91,7 +91,7 @@ internal sealed partial class MlirFrontend
         var storages = captures.OwnedArrayViews.Values.Select(view => view.Storage)
             .Concat(captures.OwnedArrayRecordFields.Values.Where(MlirCapturePlan.ArrayViewStorage))
             .Concat(captures.OwnedArrayTupleElements.Values.Where(MlirCapturePlan.ArrayViewStorage))
-            .Concat(captures.OptionalOwnedArrayWindows.Values)
+            .Concat(captures.GuardedOwnedArrayInitializers.Values.Where(MlirCapturePlan.ArrayViewStorage))
             .Concat(captures.PayloadArrayViewStorage.Values);
         if (captures.ByteRecordCreations.Count != 0) storages = storages.Append(ByteViewStorage);
         foreach (string storage in storages.Distinct())
@@ -160,13 +160,13 @@ internal sealed partial class MlirFrontend
             return Call($"__tsnet_subarray_{ViewFamily(view.Storage)}_view", view.Storage, source, start, end);
         }
 
-        Value OptionalArrayWindow(Node node, string storage)
+        Value GuardedOwnedArrayInitializer(Node node, string storage)
         {
             var condition = Condition(node.left);
-            var beforeWindow = initialized;
-            initialized = new(beforeWindow);
+            var beforeArray = initialized;
+            initialized = new(beforeArray);
             try { return Merge(condition, () => Expression(node.right), () => MissingOwnedArray(storage), node); }
-            finally { initialized = beforeWindow; }
+            finally { initialized = beforeArray; }
         }
 
         Value CopyByteWindow(MlirCapturePlan.ByteWindow copy, Node node)

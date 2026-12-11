@@ -18,7 +18,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, string> MissingOwnedArrayLiterals = [];
     internal readonly Dictionary<int, string> GuardedOwnedArrayReads = [];
     internal readonly Dictionary<int, string> OptionalOwnedArrayProjections = [];
-    internal readonly Dictionary<int, string> OptionalOwnedArrayWindows = [];
+    internal readonly Dictionary<int, string> GuardedOwnedArrayInitializers = [];
     internal readonly Dictionary<int, (int Pattern, string Storage)> RequiredRecordArrayBindings = [];
     internal readonly Dictionary<int, string> OwnedArrayTupleElements = [];
     internal readonly HashSet<int> GuardedRecordArrayTests = [];
@@ -238,8 +238,8 @@ internal sealed partial class MlirCapturePlan
         var optional = new Dictionary<int, string>();
         var optionalParametersWithCheckedReads = new HashSet<int>();
         var nullableLocals = new HashSet<int>();
-        var nullableWindowLocals = new HashSet<int>();
-        var optionalWindows = new Dictionary<int, string>();
+        var guardedLocals = new HashSet<int>();
+        var guardedInitializers = new Dictionary<int, string>();
         var missingLiterals = new Dictionary<int, string>();
         var guardedReads = new Dictionary<int, string>();
         var projections = new Dictionary<int, string>();
@@ -406,8 +406,9 @@ internal sealed partial class MlirCapturePlan
                 byteConversions.Add(parent, new(id, storage));
                 if (!Queue(parent, Uint8ArrayStorage)) return;
             }
-            else if (use.right == id && optionalWindows.ContainsKey(parent))
+            else if (use.right == id && IsGuardedArrayInitializer(parent, use))
             {
+                guardedInitializers.TryAdd(parent, storage);
                 if (!Queue(parent, storage)) return;
                 LinkArrayValue(storage, id, parent);
             }
@@ -565,8 +566,9 @@ internal sealed partial class MlirCapturePlan
         UninitializedOwnedArrays.UnionWith(uninitialized);
         OptionalOwnedArrayParameters.UnionWith(optional.Keys);
         NullableOwnedArrayLocals.UnionWith(nullableLocals);
-        NullableOwnedArrayLocals.UnionWith(nullableWindowLocals);
-        foreach (var (id, storage) in optionalWindows) OptionalOwnedArrayWindows.Add(id, storage);
+        NullableOwnedArrayLocals.UnionWith(guardedLocals);
+        foreach (var (id, storage) in guardedInitializers)
+            GuardedOwnedArrayInitializers.Add(id, viewValues.Contains(id) ? ViewStorageForArray(storage) ?? storage : storage);
         foreach (var (id, storage) in missingLiterals) MissingOwnedArrayLiterals.Add(id, storage);
         foreach (var (id, storage) in guardedReads) GuardedOwnedArrayReads.Add(id, storage);
         foreach (var (id, storage) in projections) OptionalOwnedArrayProjections.Add(id, storage);
@@ -819,7 +821,7 @@ internal sealed partial class MlirCapturePlan
                 !windowCalls.TryGetValue(guard.right, out window) || !ExactByteWindow(window, incoming, c) ||
                 !QueueRequiredGuardedField(window.Source, declaration, storage, guard.left)) return false;
 
-            optionalWindows.Add(initializer, view);
+            guardedInitializers.Add(initializer, view);
             return true;
         }
 
@@ -991,6 +993,18 @@ internal sealed partial class MlirCapturePlan
             node is { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
             (node.kind == NodeKind.Nullish ||
              node.kind == NodeKind.Binary && is_text(get_token(node.token, c).text, "||", c));
+
+        bool IsGuardedArrayInitializer(int id, Node node)
+        {
+            if (guardedInitializers.ContainsKey(id)) return true;
+            return incoming[id] == 1 && node is
+                { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                is_text(get_token(node.token, c).text, "&&", c) &&
+                Declarations.TryGetValue(Parents.at(id), out var binding) &&
+                binding is { Scope: > 0, IsVar: false, IsParameter: false, Source:
+                    { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } } &&
+                binding.Source.left == id && !Captured.Contains(binding.Source.symbol);
+        }
 
         bool PlainProperty(int id) => incoming[id] == 1 && N(id) is
             { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 };
@@ -1382,25 +1396,27 @@ internal sealed partial class MlirCapturePlan
             bool borrow = CanBorrowCapturedReference(symbol);
             if (!binding.IsParameter && !byteRecordReads.Contains(binding.Source.left) && PlainProperty(binding.Source.left))
                 return BindNullableLocal(id, binding, storage);
-            if (!binding.IsParameter && optionalWindows.ContainsKey(binding.Source.left))
+            if (!binding.IsParameter && guardedInitializers.ContainsKey(binding.Source.left))
             {
-                var readsOfWindow = new HashSet<int>();
+                var guardedReadsOfLocal = new HashSet<int>();
                 foreach (int reference in names[symbol])
                 {
                     if (!BindingPrecedes(id, reference, incoming, c)) return false;
                     if (MlirPlainClasses.IsTruthRead(reference, c, Parents, incoming)) continue;
                     if (!Queue(reference, storage)) return false;
-                    readsOfWindow.Add(reference);
+                    guardedReadsOfLocal.Add(reference);
                 }
-                if (!ReadsHaveValue(id, false, readsOfWindow, [], c, incoming, presenceOnTrue: WindowPresence))
+                // Only truth tests may observe the absent arm. Uses that can
+                // observe the array itself must run after a successful test.
+                if (!ReadsHaveValue(id, false, guardedReadsOfLocal, [], c, incoming, presenceOnTrue: GuardedPresence))
                     return false;
-                nullableWindowLocals.Add(symbol);
+                guardedLocals.Add(symbol);
                 return true;
 
-                bool? WindowPresence(int test)
+                bool? GuardedPresence(int test)
                 {
                     var node = N(test);
-                    if (IsNegation(node)) return !WindowPresence(node.left);
+                    if (IsNegation(node)) return !GuardedPresence(node.left);
                     return node.kind == NodeKind.Name && node.symbol == symbol ? true : null;
                 }
             }

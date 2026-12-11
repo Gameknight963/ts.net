@@ -30,3 +30,28 @@ console.log(read(bytes), read(bytes.subarray(1, 3)), read(bytes.subarray(1, 1)),
 console.log(route(bytes.subarray(2)), route());
 console.log(choose(bytes.subarray(1)), choose());
 console.log(withDefault(bytes.subarray(1)), withDefault(), withDefault(bytes.subarray(1, 1)));
+
+let encoded = 0;
+
+function encodeLabel(label: string): Uint8Array {
+    encoded++;
+    return label === "-" ? new Uint8Array(0) : new TextEncoder().encode(label);
+}
+
+function describeLabel(label?: string): void {
+    const data = label && encodeLabel(label);
+    if (data) console.log(data.length, data[0]);
+    else console.log("missing");
+}
+
+function guardedTail(start: number): number {
+    const tail = start && bytes.subarray(start);
+    if (!tail) return -1;
+    return tail.length;
+}
+
+describeLabel();
+describeLabel("");
+describeLabel("-");
+describeLabel("π");
+console.log(encoded, guardedTail(0), guardedTail(2), guardedTail(4));
