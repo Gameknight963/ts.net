@@ -15,6 +15,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     const string NumericMapStorage = MlirCapturePlan.NumericMapStorage;
     readonly Dictionary<int, Node> functions = [];
     readonly HashSet<int> adapters = [];
+    readonly HashSet<int> compatibilityBooleanParameters = [];
     readonly MlirCapturePlan captures = MlirCapturePlan.Create(compiler, typedModuleStorage: noDynamic);
     readonly HashSet<int> numericCells = [];
     readonly Dictionary<int, PrivateClassArrayPlan> packedArrays = [];
@@ -124,6 +125,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     throw Error(p, "Unsupported rest parameter form");
             }
         }
+        // A runtime caller can pass a value outside the declared Boolean type.
+        // Preserve it across the adapter and the function's direct call ABI.
+        if (!NoDynamic)
+            foreach (int symbol in adapters)
+                foreach (var parameter in SourceParameters(functions[symbol]))
+                    if (get_type(parameter.type, compiler).kind == TypeKind.Boolean)
+                        compatibilityBooleanParameters.Add(parameter.symbol);
         module.AppendLine("module {");
         if (captures.NumberPromiseResolves.Count != 0 || captures.NumberPromiseConstructors.Count != 0 || captures.NumberPromiseAll.Count != 0)
         {
@@ -519,7 +527,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             return closedReturn;
         return get_type(node.type, compiler).kind switch
         {
-            TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => generalStrings ? "!tsnet.value" : "!tsnet.string",
+            TypeKind.Number => "f64",
+            TypeKind.Boolean => compatibilityBooleanParameters.Contains(node.symbol) ? "!tsnet.value" : "i1",
+            TypeKind.String => generalStrings ? "!tsnet.value" : "!tsnet.string",
             TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape => "!tsnet.value",
             _ => throw Error(node, "Unsupported value type")
         };
@@ -1114,7 +1124,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value PropertyRead(Reference reference, Node node)
         {
             if (IsTypedArray(reference.Receiver.Type)) return TypedArrayRead(reference, node);
-            if (!reference.Private && owner.StorageType(node) == "f64")
+            string storage = owner.StorageType(node);
+            if (!reference.Private && storage == "f64")
             {
                 if (reference.Numeric) return Unpack(Call("__tsnet_index_get_number", "!tsnet.number", reference.Receiver, reference.Key));
                 if (reference.Key.Type == "!tsnet.string" && node.kind == NodeKind.Property) {
@@ -1128,7 +1139,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (!reference.Private && node.kind == NodeKind.Property && reference.Key.Type == "!tsnet.string" &&
                 get_type(node.type, C).kind == TypeKind.String && RecordFieldHint(node) is >= 0 and var slot)
                 return ProducerResult(Call("__tsnet_record_field", "!tsnet.value", reference.Receiver, reference.Key, Integer(slot)), node);
-            return ProducerResult(ReferenceTarget(reference), node);
+            var value = ReferenceTarget(reference);
+            // A dynamic property can hold a non-Boolean despite its annotation.
+            // Keep the value until it reaches a storage or conversion boundary.
+            return !owner.NoDynamic && storage == "i1" ? value : ProducerResult(value, node);
         }
         int RecordFieldHint(Node node)
         {
@@ -2693,6 +2707,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 (operand.kind != NodeKind.Name || owner.captures.ClosedScalarParameters.GetValueOrDefault(operand.symbol) != "i1"))
                 return Expression(id);
             var value = Expression(input);
+            if (!owner.NoDynamic && value.Type == "!tsnet.value") return value;
             if (value.Type != "i1") return Assertion(assertion, value);
             return addition ? value : BooleanNumber(value);
         }
