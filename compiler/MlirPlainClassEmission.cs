@@ -256,7 +256,8 @@ internal sealed partial class MlirFrontend
             {
                 foreach (var step in ordered)
                 {
-                    if (step.SpreadSource == 0) Initialize(step.Field);
+                    if (step.Discard != 0) DiscardExpression(step.Discard);
+                    else if (step.SpreadSource == 0) Initialize(step.Field);
                     else
                     {
                         var source = Expression(step.SpreadSource);

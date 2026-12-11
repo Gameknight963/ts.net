@@ -258,6 +258,7 @@ internal sealed partial class MlirCapturePlan
         {
             result.PlanDirectArrows(c);
             result.PlanModuleFunctionAliases(c);
+            result.PlanRecordCopies(c);
             result.PlanTypedArrays(c);
             result.PlanTextDecoders(c);
             result.PlanTextEncoders(c);
@@ -298,6 +299,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanTypedMicrotasks(c);
             result.PlanUncalledPrivateArrows(c);
             result.PlainClasses.SelectRecordArguments(c, result);
+            result.ValidateRecordCopies();
             result.ValidateConstructorReadIntrinsics(c);
             if (result.PlainClasses.PayloadConstructorArguments.Count != 0)
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A shared constructor options object needs a proven read-only use.");

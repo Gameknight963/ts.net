@@ -98,13 +98,14 @@ internal sealed partial class MlirCapturePlan
 
         bool InsideOmittedBody(int id)
         {
-            if (uncalledArrowBodies.Count == 0) return false;
+            if (uncalledArrowBodies.Count == 0 && RecordCopyFunctions.Count == 0) return false;
             incoming ??= MlirPlainClasses.RecordIncomingEdges(c);
             for (int parent = Parents.at(id); parent != 0; id = parent, parent = Parents.at(parent))
             {
                 if (incoming[id] != 1 || incoming[parent] != 1) return false;
                 var enclosing = N(parent);
-                if (enclosing.kind == NodeKind.Function) return enclosing.left == id && uncalledArrowBodies.Contains(parent);
+                if (enclosing.kind == NodeKind.Function) return enclosing.left == id &&
+                    (uncalledArrowBodies.Contains(parent) || RecordCopyFunctions.Contains(enclosing.symbol));
                 if (enclosing.kind == NodeKind.FunctionValue) return false;
             }
             return false;
@@ -504,6 +505,7 @@ internal sealed partial class MlirCapturePlan
                     NodeKind.Object => PlainObject(node) && holders.Add(id),
                     NodeKind.Name => Collect(LocalInitializer(id), budget - 1),
                     NodeKind.Index => CollectList(id, node, budget - 1),
+                    NodeKind.Call when RecordCopyCalls.ContainsKey(id) => holders.Add(id),
                     NodeKind.Call => DirectCall(id, out int owner, out _) &&
                         MlirPlainClasses.RecordReturnExpressions(sites[owner].Function, c, this, returns, incoming)
                             is { Length: > 0 } exits && exits.All(exit => Collect(exit, budget - 1)),
@@ -559,9 +561,14 @@ internal sealed partial class MlirCapturePlan
             var values = new List<int>();
             foreach (int holder in holders)
             {
-                if (incoming[holder] != 1 || !PlainObject(N(holder))) return null;
+                if (incoming[holder] != 1) return null;
+                var literal = N(holder);
+                IEnumerable<int> properties;
+                if (RecordCopyCalls.TryGetValue(holder, out var copy)) properties = copy.OutputProperties;
+                else if (PlainObject(literal)) properties = MlirPlainClasses.CallbackNodes(c, literal.children);
+                else return null;
                 bool found = false;
-                foreach (int id in MlirPlainClasses.CallbackNodes(c, N(holder).children))
+                foreach (int id in properties)
                 {
                     var field = N(id);
                     if (field is not { kind: NodeKind.Property, name: not 0, left: not 0, right: 0,

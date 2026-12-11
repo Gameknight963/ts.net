@@ -544,6 +544,22 @@ internal sealed partial class MlirPlainClasses
                 }
                 else binding.ValueInputs.Add(input);
             }
+            else if (captures.RecordCopyCalls.TryGetValue(id, out var copy))
+            {
+                var fields = new Dictionary<int, Field>();
+                foreach (int argument in copy.Inputs)
+                {
+                    if (N(argument).children == 0) continue;
+                    var source = LiteralFields(argument, c, leafStorage: LiteralFieldStorage);
+                    if (source == null || source.Any(field => field.Storage is SelfRecordField or SelfListField))
+                    {
+                        binding.Unsupported = true;
+                        return;
+                    }
+                    foreach (var field in source) fields[field.Name] = field;
+                }
+                binding.Literals.Add(id, fields.Values.ToArray());
+            }
             else if ((directRecordParameters.Contains(binding) ||
                 binding.Lexical is { IsParameter: false, Scope: > 0 }) &&
                 AddLinkedInput(binding, id)) return;
@@ -709,7 +725,8 @@ internal sealed partial class MlirPlainClasses
                 .DistinctBy(site => site.Function.symbol);
         recordCalls = recordCalls.Concat(ClosedConstructorCallSites(c, parameter =>
             ConstructorRecordParameters.Contains(N(parameter).symbol)));
-        foreach (var (function, callIds, sites) in recordCalls.Where(site => !captures.IsUncalledPrivateArrow(site.Function, c)))
+        foreach (var (function, callIds, sites) in recordCalls.Where(site =>
+            !captures.IsUncalledPrivateArrow(site.Function, c) && !captures.RecordCopyFunctions.Contains(site.Function.symbol)))
         {
             int symbol = function.symbol;
             var parameters = Nodes(function.children).Select(N).ToArray();
@@ -879,6 +896,9 @@ internal sealed partial class MlirPlainClasses
                     present = Origin(id)?.Lexical is
                         { IsParameter: false, Source: { constant: true, left: not 0 } source } &&
                         PresentListItem(source.left, budget - 1);
+                    break;
+                case NodeKind.Call when captures.RecordCopyCalls.ContainsKey(id):
+                    present = true;
                     break;
                 case NodeKind.Call when resultCalls.TryGetValue(id, out var result) && directRecordResults.Contains(result):
                     factoryReturns ??= returned.ToLookup(site => site.Binding, site => site.Expression);
@@ -1670,7 +1690,18 @@ internal sealed partial class MlirPlainClasses
                     captures.MissingOwnedArrayLiterals.TryAdd(field.Initializer, storage);
                     return field with { Storage = storage };
                 }).Where(field => field != null).ToArray();
-                if (sourceOrder.Length == layout.Length) RecordLiterals.Add(literal, sourceOrder);
+                if (captures.RecordCopyCalls.TryGetValue(literal, out var copy))
+                {
+                    RecordLiterals.Add(literal, layout);
+                    var initializers = sourceOrder.ToDictionary(field => field.Initializer);
+                    RecordInitializers.Add(literal, copy.Properties.Select(property =>
+                    {
+                        int value = N(property).left;
+                        return initializers.TryGetValue(value, out var field)
+                            ? new LiteralInitializer(field) : new LiteralInitializer(null, Discard: value);
+                    }).Where(step => !MlirCapturePlan.IsExplicitUndefined(step.Discard, c)).ToArray());
+                }
+                else if (sourceOrder.Length == layout.Length) RecordLiterals.Add(literal, sourceOrder);
                 else
                 {
                     RecordLiterals.Add(literal, layout);

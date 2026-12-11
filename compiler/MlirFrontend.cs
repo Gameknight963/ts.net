@@ -3268,6 +3268,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.RecordCopyCalls.ContainsKey(id))
+                        return ConstructLiteralRecord(id, n, owner.captures.PlainClasses.RecordLiterals[id]);
                     if (owner.captures.PlainClasses.RecordListArrayTests.Contains(id))
                     {
                         var list = Expression(n.children);

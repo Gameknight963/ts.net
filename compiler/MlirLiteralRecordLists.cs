@@ -5,7 +5,8 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirPlainClasses
 {
     internal readonly Dictionary<int, Field[]> RecordLiterals = [];
-    internal readonly record struct LiteralInitializer(Field Field, int SpreadSource = 0, Field[] SpreadFields = null);
+    internal readonly record struct LiteralInitializer(Field Field, int SpreadSource = 0,
+        Field[] SpreadFields = null, int Discard = 0);
     internal readonly Dictionary<int, LiteralInitializer[]> RecordInitializers = [];
     internal readonly HashSet<int> NullableListReads = [];
     internal readonly HashSet<int> ModuleLists = [];
