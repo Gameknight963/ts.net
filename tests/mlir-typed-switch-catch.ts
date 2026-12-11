@@ -171,3 +171,52 @@ function resumeAfterIdentityCatch(fail: boolean): number {
 
 console.log(classifyCaughtError(0), classifyCaughtError(1), classifyCaughtError(2));
 console.log(resumeAfterIdentityCatch(false), resumeAfterIdentityCatch(true));
+
+function classifyStopToken(which: number): number {
+    const first = new Object();
+    const second = new Object();
+    try {
+        try {
+            if (which === 1) throw first;
+            if (which === 2) throw second;
+        } catch (error) {
+            if (error !== first) throw error;
+            return 1;
+        }
+    } catch (error) {
+        if (error !== second) throw error;
+        return 2;
+    }
+    return 0;
+}
+
+function stopFromVisitor(fail: boolean): number {
+    const stop = new Object();
+    let total = 0;
+    try {
+        visitRangeForThrow({
+            enter: (offset: number): void => {
+                if (fail) throw stop;
+                total += offset;
+            },
+            leave: (offset: number): void => { total += offset; }
+        });
+    } catch (error) {
+        if (error !== stop) throw error;
+        total += 10;
+    }
+    return total;
+}
+
+function visitRangeForThrow(visitor: { enter?: (offset: number) => void; leave?: (offset: number) => void }): void {
+    function wrap(callback?: (offset: number) => void): (offset: number) => void {
+        return callback ? (offset: number): void => { callback(offset); } : (): void => {};
+    }
+    const enter = wrap(visitor.enter);
+    const leave = wrap(visitor.leave);
+    enter(2);
+    leave(7);
+}
+
+console.log(classifyStopToken(0), classifyStopToken(1), classifyStopToken(2));
+console.log(stopFromVisitor(false), stopFromVisitor(true));

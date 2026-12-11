@@ -7,10 +7,11 @@ internal sealed partial class MlirCapturePlan
     internal readonly record struct IdentityCatch(int Expected, int Tail);
     internal readonly Dictionary<int, IdentityCatch> IdentityCatches = [];
     internal readonly HashSet<int> IdentityCatchBindings = [];
+    internal readonly HashSet<int> ObjectThrowTokens = [];
+    readonly HashSet<int> pendingVisitorThrowTokens = [];
 
     void PlanIdentityCatches(Compiler c)
     {
-        if (ErrorBindings.Count == 0) return;
         Node N(int id) => id == 0 ? default : get_node(id, c);
         var ids = Enumerable.Range(1, c.node_store.count());
         var tries = ids.Where(id => N(id) is { kind: NodeKind.Try, right: not 0, third: 0 }).ToArray();
@@ -19,6 +20,7 @@ internal sealed partial class MlirCapturePlan
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var guards = new List<(int Try, int Handler, int Caught, int Expected, int Tail)>();
 
         foreach (int id in tries)
         {
@@ -43,7 +45,7 @@ internal sealed partial class MlirCapturePlan
             if (N(expected).symbol == binding.symbol) (caught, expected) = (expected, caught);
             if (N(caught) is not { kind: NodeKind.Name } caughtName || caughtName.symbol != binding.symbol ||
                 N(expected) is not { kind: NodeKind.Name } token || incoming[expected] != 1 || incoming[caught] != 1 ||
-                !ErrorBindings.Contains(token.symbol) || declarations[token.symbol].Count() != 1) continue;
+                declarations[token.symbol].Count() != 1) continue;
 
             var (expectedDeclaration, expectedBinding) = declarations[token.symbol].Single();
             if (expectedBinding.Scope == 0 || !expectedBinding.Source.constant ||
@@ -55,8 +57,47 @@ internal sealed partial class MlirCapturePlan
                 incoming[rethrow] != 1 || incoming[thrown.left] != 1 ||
                 names[binding.symbol].Count() != 2 || !names[binding.symbol].All(read => read == caught || read == thrown.left))
                 continue;
-            IdentityCatches.Add(handler, new(expected, branch.next));
-            IdentityCatchBindings.Add(binding.symbol);
+            guards.Add((id, handler, binding.symbol, expected, branch.next));
+        }
+
+        foreach (var group in guards.GroupBy(guard => N(guard.Expected).symbol))
+        {
+            int symbol = group.Key;
+            if (!ErrorBindings.Contains(symbol))
+            {
+                var (declaration, binding) = declarations[symbol].Single();
+                int initializer = binding.Source.left;
+                if (binding.IsVar || binding.IsParameter ||
+                    N(initializer) is not { kind: NodeKind.Construct, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } construct ||
+                    N(construct.left) is not { kind: NodeKind.BuiltinNamespace } target ||
+                    !is_text(get_token(target.token, c).text, "Object", c) ||
+                    incoming[initializer] != 1 || incoming[construct.left] != 1)
+                    continue;
+
+                var guardReads = group.Select(guard => guard.Expected).ToHashSet();
+                var protectedBodies = group.Select(guard => N(guard.Try).left).ToHashSet();
+                var throws = names[symbol].Where(read => !guardReads.Contains(read)).ToArray();
+                if (throws.Length == 0 || !throws.All(IsProtectedThrow)) continue;
+
+                ObjectThrowTokens.Add(initializer);
+                ErrorBindings.Add(symbol);
+                if (Captured.Contains(symbol)) pendingVisitorThrowTokens.Add(symbol);
+
+                bool IsProtectedThrow(int read)
+                {
+                    int parent = Parents.at(read);
+                    if (incoming[read] != 1 || N(parent) is not { kind: NodeKind.Throw } thrown || thrown.left != read)
+                        return false;
+                    for (; parent != 0 && incoming[parent] == 1; parent = Parents.at(parent))
+                        if (protectedBodies.Contains(parent)) return true;
+                    return false;
+                }
+            }
+            foreach (var guard in group)
+            {
+                IdentityCatches.Add(guard.Handler, new(guard.Expected, guard.Tail));
+                IdentityCatchBindings.Add(guard.Caught);
+            }
         }
     }
 }
@@ -78,7 +119,7 @@ internal sealed partial class MlirFrontend
                 return false;
             }
 
-            // The matcher reads a dominating const Error, so taking the reference here has no effects.
+            // The matcher reads a dominating const, so taking the reference here has no effects.
             var expected = guarded ? AsBaseError(Expression(identity.Expected), node) : default;
 
             bool enclosingReturn = protectedReturn;

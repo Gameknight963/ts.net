@@ -167,6 +167,8 @@ internal sealed partial class MlirFrontend
 
     void DeclareTypedErrors()
     {
+        if (captures.ObjectThrowTokens.Count != 0)
+            module.AppendLine($"  func.func private @__tsnet_object_throw_token() -> {ErrorStorage}");
         if (captures.ErrorValues.Count == 0) return;
         module.AppendLine($"  func.func private @__tsnet_typed_error(!tsnet.string, i1) -> {ErrorStorage}");
         module.AppendLine($"  func.func private @__tsnet_error_message({ErrorStorage}) -> !tsnet.string");
@@ -175,6 +177,7 @@ internal sealed partial class MlirFrontend
 
     static void BindTypedErrors(Dictionary<string, MlirExternalBinding> bindings)
     {
+        bindings.Add("__tsnet_object_throw_token", new("Tsnet.Runtime", "", "TypedError", "CreateObjectToken"));
         bindings.Add("__tsnet_typed_error", new("Tsnet.Runtime", "", "TypedError", "Create"));
         bindings.Add("__tsnet_error_message", new("Tsnet.Runtime", "", "TypedError", "ReadMessage"));
         bindings.Add("__tsnet_error_equal", new("Tsnet.Runtime", "", "TypedError", "Equal"));

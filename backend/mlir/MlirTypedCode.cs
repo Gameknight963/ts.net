@@ -133,6 +133,7 @@ internal static partial class MlirAssemblyEmitter
             return binding.Method switch
             {
                 "Create" => Signature(Kind.Error, Kind.String, Kind.Boolean),
+                "CreateObjectToken" => Signature(Kind.Error),
                 "ReadMessage" => Signature(Kind.String, Kind.Error),
                 "Equal" => Signature(Kind.Boolean, Kind.Error, Kind.Error),
                 _ => false

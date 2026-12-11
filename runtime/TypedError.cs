@@ -8,6 +8,13 @@ public class TypedError : Exception
 
     public static TypedError Create(string message, bool present) => new(message, present);
 
+    public static TypedError CreateObjectToken() => new ObjectToken();
+
+    sealed class ObjectToken() : TypedError("", false)
+    {
+        public override string ToString() => "[object Object]";
+    }
+
     public static string ReadMessage(TypedError error) => error.Message;
 
     public static bool Equal(TypedError left, TypedError right) => ReferenceEquals(left, right);

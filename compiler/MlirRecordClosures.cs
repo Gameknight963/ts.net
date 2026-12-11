@@ -747,6 +747,7 @@ internal sealed partial class MlirCapturePlan
                 foreach (var (symbol, field) in receiver.State)
                 {
                     VisitorStateFields.Add(symbol, field);
+                    pendingVisitorThrowTokens.Remove(symbol);
                     if (field.Storage == NumberStringArrayStorage)
                     {
                         if (!PlainClasses.PendingMixedArrayCaptures.Remove(symbol))
@@ -882,6 +883,7 @@ internal sealed partial class MlirCapturePlan
                         if (storage == null && (pending != null ? TypedArrayBindings.GetValueOrDefault(symbol) == NumberStringArrayStorage :
                             IsMixedVisitorArray(symbol, declaration, binding.Source)))
                             storage = NumberStringArrayStorage;
+                        if (pendingVisitorThrowTokens.Contains(symbol)) storage = ErrorStorage;
                     }
                     if (storage == null) break;
                     var readers = cohort.Where(target => target.Symbols.Contains(symbol)).ToArray();
@@ -899,7 +901,7 @@ internal sealed partial class MlirCapturePlan
                 if (fields.Count != symbols.Count || fields.Values.Select(field => field.Name).Distinct().Count() != fields.Count)
                     continue;
                 if (cohort.All(target => target.Symbols.Length == 1) &&
-                    fields.Values.All(field => field.Storage != NumberStringArrayStorage)) continue;
+                    fields.Values.All(field => field.Storage is not (NumberStringArrayStorage or ErrorStorage))) continue;
                 selected.Add((owner, new(null, fields, fields.Values.ToArray()), cohort.Select(target => target.Target).Distinct().ToArray()));
                 sharedSymbols.UnionWith(symbols);
             }

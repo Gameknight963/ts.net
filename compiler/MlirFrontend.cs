@@ -3030,6 +3030,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.NumberIsInteger:
                 case NodeKind.NumberIsSafeInteger:
                     return RuntimeMethodCall(BuiltinReference(n), n.children, n);
+                case NodeKind.Construct when owner.captures.ObjectThrowTokens.Contains(id):
+                    return Call("__tsnet_object_throw_token", ErrorStorage);
                 case NodeKind.Construct when owner.NoDynamic && MlirCapturePlan.IsPlainErrorConstruction(n, C):
                     return ConstructTypedError(id, n);
                 case NodeKind.Construct:
