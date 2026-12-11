@@ -844,6 +844,26 @@ function accumulateRange(minimum: number): number {
 
 console.log(accumulateRange(0), accumulateRange(4));
 
+function collectVisitPath(label: string): (number | string)[] {
+    const path: (number | string)[] = [];
+    visitRange({
+        enter: (offset: number): void => {
+            path.push(label);
+            path.push(offset);
+        },
+        leave: (offset: number): void => {
+            path[path.length - 1] = offset;
+        }
+    });
+    path.push("done");
+    return path;
+}
+
+for (const segment of collectVisitPath("path")) {
+    if (typeof segment === "number") console.log("offset", segment);
+    else console.log(segment);
+}
+
 interface VisitEntry { weight: number; parent?: VisitEntry; children?: VisitEntry[] }
 
 function invokeTreeVisitor(visitor: { enter?: (value: number) => void; leave?: (value: number) => void }): void {
