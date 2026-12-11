@@ -3272,7 +3272,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     {
                         var copyTarget = N(n.left);
                         if (copyTarget.kind == NodeKind.Name && owner.captures.ModuleArrows.ContainsKey(copyTarget.symbol))
-                            Line($""tsnet.static_check"() {{slot = "{copyTarget.symbol}"}} : () -> ()");
+                            Line($"\"tsnet.static_check\"() {{slot = \"{copyTarget.symbol}\"}} : () -> ()");
                         return ConstructLiteralRecord(id, n, owner.captures.PlainClasses.RecordLiterals[id]);
                     }
                     if (owner.captures.PlainClasses.RecordListArrayTests.Contains(id))
