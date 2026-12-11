@@ -827,6 +827,7 @@ internal sealed partial class MlirPlainClasses
             if (binding.Lexical is not { IsParameter: false, Source.constant: false }) continue;
             foreach (int reference in names[symbol])
             {
+                if (captures.InDeadByteRecordArm(reference, c, incoming)) continue;
                 int id = captures.Parents.at(reference);
                 var write = N(id);
                 if (write.left != reference || !MlirCapturePlan.PlainAssignment(write, c)) continue;
@@ -924,7 +925,7 @@ internal sealed partial class MlirPlainClasses
 
         void AddUse(RecordBinding binding, int reference)
         {
-            if (consumed.Contains(reference)) return;
+            if (consumed.Contains(reference) || captures.InDeadByteRecordArm(reference, c, incoming)) return;
             int id = captures.Parents.at(reference);
             var access = id != 0 ? N(id) : default;
             if (id == 0 || incoming[reference] != 1 || incoming[id] > 1)

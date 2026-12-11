@@ -309,33 +309,42 @@ function printPrefixedManifest(source: Record<string, Uint8Array>): void {
 printPrefixedManifest({ "2": new Uint8Array([8]), file: new Uint8Array([6]) });
 
 type ByteDirectory = { [key: string]: Uint8Array | ByteDirectory | [Uint8Array | ByteDirectory] };
-type ByteManifest = Record<string, [Uint8Array, number]>;
+type ByteOptions = { level: number };
+type ByteManifest = Record<string, [Uint8Array, ByteOptions]>;
 
-function flattenBytes<D extends ByteDirectory>(source: D, output: ByteManifest, prefix: string): void {
+function markLevel(level: number): number {
+    console.log("level", level);
+    return level;
+}
+
+function flattenBytes<D extends ByteDirectory>(source: D, output: ByteManifest, prefix: string, options: ByteOptions): void {
     for (const key in source) {
         let entry = source[key];
+        let selected = options;
         const name = prefix + key;
         if (Array.isArray(entry)) {
+            var tupleMarker: number | undefined = 9;
             console.log("tuple", name);
-            entry = entry[0] as unknown as D[Extract<keyof D, string>];
+            selected = { level: markLevel(9) }, entry = entry[0] as unknown as D[Extract<keyof D, string>];
         }
-        if (ArrayBuffer.isView(entry)) output[name] = [entry, entry.length];
+        if (ArrayBuffer.isView(entry)) output[name] = [entry, selected];
         else {
             console.log("directory", name);
-            output[name + "/"] = [new Uint8Array(0), 0];
-            flattenBytes(entry as ByteDirectory, output, name + "/");
+            const directory = { level: 0, directory: true };
+            output[name + "/"] = [new Uint8Array(0), directory];
+            flattenBytes(entry as ByteDirectory, output, name + "/", options);
         }
-        console.log("visited", name);
+        console.log("visited", name, typeof tupleMarker);
     }
 }
 
 function printFlatBytes(): void {
     const output: ByteManifest = {};
     const bytes = new Uint8Array([5, 128]);
-    flattenBytes({ "2": bytes.subarray(1), empty: new Uint8Array(0) }, output, "");
+    flattenBytes({ "2": bytes.subarray(1), empty: new Uint8Array(0) }, output, "", { level: markLevel(6) });
     for (const key in output) {
-        const [view, size] = output[key];
-        console.log(key, size, view[0]);
+        const [view, options] = output[key];
+        console.log(key, options.level, view[0]);
     }
 }
 

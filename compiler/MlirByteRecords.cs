@@ -21,13 +21,17 @@ internal sealed partial class MlirCapturePlan
     sealed record ByteRecordPlan(int[] Functions, int[] Bindings, int[] Creations, int[] Reads,
         Dictionary<int, int> Writes, int[] KeyCalls, int[] KeyLoops, int[] SnapshotReads, Dictionary<int, bool> Branches);
 
-    bool InDeadByteRecordArm(int id, Dictionary<int, bool> branches, Compiler c)
+    internal bool InDeadByteRecordArm(int id, Compiler c, int[] incoming) =>
+        InDeadByteRecordArm(id, ByteRecordBranches, c, incoming);
+
+    bool InDeadByteRecordArm(int id, Dictionary<int, bool> branches, Compiler c, int[] incoming)
     {
         if (branches.Count == 0) return false;
         for (int parent = Parents.at(id); parent != 0; id = parent, parent = Parents.at(parent))
         {
+            if (incoming[id] != 1 || incoming[parent] != 1) return false;
             var node = get_node(parent, c);
-            if (node.kind == NodeKind.Function) break;
+            if (node.kind is NodeKind.Function or NodeKind.FunctionValue) break;
             if (branches.TryGetValue(parent, out bool live) && id == (live ? node.third : node.right)) return true;
         }
         return false;
@@ -109,7 +113,7 @@ internal sealed partial class MlirCapturePlan
                     {
                         if (!names[work.Parameter].All(Use)) return false;
                         for (int i = 0; i < site.Calls.Length; i++)
-                            if (!InDeadByteRecordArm(site.Calls[i], branches, c) &&
+                            if (!InDeadByteRecordArm(site.Calls[i], branches, c, incoming) &&
                                 !Require(site.Arguments[i][work.Position])) return false;
                     }
                 }
@@ -291,7 +295,7 @@ internal sealed partial class MlirCapturePlan
                 var reassignments = uses.Where(reference =>
                     !MlirPlainClasses.ReadOnlyUse(reference, c, Parents, stopAtOuterProperty: true)).ToArray();
                 if (reassignments.Length == 0 ||
-                    reassignments.Any(reference => !InDeadByteRecordArm(reference, tests, c))) return;
+                    reassignments.Any(reference => !InDeadByteRecordArm(reference, tests, c, incoming))) return;
                 foreach (var (statement, outcome) in tests) branches.TryAdd(statement, outcome);
             }
 

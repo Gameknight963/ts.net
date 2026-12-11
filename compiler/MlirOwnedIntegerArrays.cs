@@ -1474,7 +1474,7 @@ internal sealed partial class MlirCapturePlan
             foreach (int reference in names[symbol])
             {
                 if (incoming[reference] != 1) return false;
-                if (InDeadByteRecordArm(reference, byteRecordBranches, c)) continue;
+                if (InDeadByteRecordArm(reference, byteRecordBranches, c, incoming)) continue;
                 int parent = Parents.at(reference);
                 var use = N(parent);
                 if (use.left == reference && PlainAssignment(use, c))
