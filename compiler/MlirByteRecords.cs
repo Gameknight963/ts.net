@@ -16,9 +16,22 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> EnumerableByteRecordCreations = [];
     internal readonly HashSet<int> ByteRecordKeyCalls = [];
     internal readonly HashSet<int> ByteRecordKeyLoops = [];
+    internal readonly Dictionary<int, bool> ByteRecordBranches = [];
 
     sealed record ByteRecordPlan(int[] Functions, int[] Bindings, int[] Creations, int[] Reads,
-        Dictionary<int, int> Writes, int[] KeyCalls, int[] KeyLoops, int[] SnapshotReads);
+        Dictionary<int, int> Writes, int[] KeyCalls, int[] KeyLoops, int[] SnapshotReads, Dictionary<int, bool> Branches);
+
+    bool InDeadByteRecordArm(int id, Dictionary<int, bool> branches, Compiler c)
+    {
+        if (branches.Count == 0) return false;
+        for (int parent = Parents.at(id); parent != 0; id = parent, parent = Parents.at(parent))
+        {
+            var node = get_node(parent, c);
+            if (node.kind == NodeKind.Function) break;
+            if (branches.TryGetValue(parent, out bool live) && id == (live ? node.third : node.right)) return true;
+        }
+        return false;
+    }
 
     void ValidateConstructorReadIntrinsics(Compiler c)
     {
@@ -33,7 +46,7 @@ internal sealed partial class MlirCapturePlan
 
     Dictionary<int, ByteRecordPlan> FindByteRecords(Compiler c, ILookup<int, int> names, ILookup<int, int> functionValues,
         ILookup<int, int> returns, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
-        HashSet<int> module, int[] incoming)
+        HashSet<int> module, int[] incoming, Func<int, bool> presentBytes)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         bool PlainObject(Node node) => node is
@@ -59,6 +72,7 @@ internal sealed partial class MlirCapturePlan
             var creations = new HashSet<int>();
             var reads = new HashSet<int>();
             var snapshotReads = new HashSet<int>();
+            var branches = new Dictionary<int, bool>();
             var writes = new Dictionary<int, int>();
             var keyCalls = new HashSet<int>();
             var keyLoops = new HashSet<int>();
@@ -69,13 +83,14 @@ internal sealed partial class MlirCapturePlan
             var pending = new Queue<(int Owner, int Parameter, int Position)>();
             if (!Require(creation) || !FollowCalls() || writes.Count == 0 ||
                 keyCalls.Count == 0 && keyLoops.Count == 0 && creations.Any(id => N(id).children != 0) ||
+                branches.Count != 0 && !writes.Values.All(presentBytes) ||
                 !requiredKeyCalls.All(key => keyCalls.Contains(key) || keyLoops.Contains(key)) ||
                 keyLoops.Count != 0 && !writes.Keys.All(PreservesPrototype) || writes.Keys.Any(plans.ContainsKey) ||
                 creations.Overlaps(plannedCreations) || symbols.Overlaps(plannedBindings) ||
                 plannedReturns.Overlaps(returned.Keys)) continue;
             var plan = new ByteRecordPlan(returned.Keys.Select(function => sites[function].Function.symbol).ToArray(),
                 symbols.ToArray(), creations.ToArray(), reads.ToArray(), writes, keyCalls.ToArray(), keyLoops.ToArray(),
-                snapshotReads.ToArray());
+                snapshotReads.ToArray(), branches);
             plannedCreations.UnionWith(creations);
             plannedBindings.UnionWith(symbols);
             plannedReturns.UnionWith(returned.Keys);
@@ -90,8 +105,13 @@ internal sealed partial class MlirCapturePlan
                     {
                         if (!returned[work.Owner].All(Require) || !site.Calls.All(Use)) return false;
                     }
-                    else if (!names[work.Parameter].All(Use) ||
-                        !site.Arguments.All(arguments => Require(arguments[work.Position]))) return false;
+                    else
+                    {
+                        if (!names[work.Parameter].All(Use)) return false;
+                        for (int i = 0; i < site.Calls.Length; i++)
+                            if (!InDeadByteRecordArm(site.Calls[i], branches, c) &&
+                                !Require(site.Arguments[i][work.Position])) return false;
+                    }
                 }
                 return true;
             }
@@ -242,9 +262,37 @@ internal sealed partial class MlirCapturePlan
                     if (source == 0) return false;
                     requiredKeyCalls.Add(source);
                     snapshotReads.Add(parent);
+                    PlanSnapshotBranches(parent);
                 }
                 else if (!SafeByteRecordRead(key, c)) return false;
                 return reads.Add(parent);
+            }
+
+            void PlanSnapshotBranches(int read)
+            {
+                int declaration = Parents.at(read);
+                if (!Declarations.TryGetValue(declaration, out var binding) || binding.IsVar || binding.IsParameter ||
+                    binding.Scope <= 0 || binding.Source is not
+                        { kind: NodeKind.Variable, symbol: not 0, right: 0, third: 0, fourth: 0 } local ||
+                    local.left != read || Captured.Contains(local.symbol) || declarations[local.symbol].Count() != 1) return;
+                var uses = names[local.symbol];
+                var tests = new Dictionary<int, bool>();
+                foreach (int reference in uses)
+                {
+                    int call = Parents.at(reference);
+                    int statement = Parents.at(call);
+                    var test = N(call);
+                    if (N(statement) is not { kind: NodeKind.If } branch || branch.left != call ||
+                        test.children != reference || incoming[call] != 1 || incoming[statement] != 1) continue;
+                    if (IsArrayBufferViewTest(test, c)) tests.Add(statement, true);
+                    else if (MlirPlainClasses.IsCertifiedArrayTest(test, c)) tests.Add(statement, false);
+                }
+                if (tests.Count == 0 || uses.Any(reference => !BindingPrecedes(declaration, reference, incoming, c))) return;
+                var reassignments = uses.Where(reference =>
+                    !MlirPlainClasses.ReadOnlyUse(reference, c, Parents, stopAtOuterProperty: true)).ToArray();
+                if (reassignments.Length == 0 ||
+                    reassignments.Any(reference => !InDeadByteRecordArm(reference, tests, c))) return;
+                foreach (var (statement, outcome) in tests) branches.TryAdd(statement, outcome);
             }
 
             int KeySnapshotForRead(int member, Node access)

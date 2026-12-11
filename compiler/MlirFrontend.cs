@@ -3852,9 +3852,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.If:
                 {
                     if (owner.captures.OmittedStackCaptureGuards.Contains(id)) break;
-                    if (OmittedOptionCondition(n.left) is bool known)
+                    var known = owner.captures.ByteRecordBranches.TryGetValue(id, out bool live)
+                        ? live : OmittedOptionCondition(n.left);
+                    if (known is bool taken)
                     {
-                        Statement(known ? n.right : n.third);
+                        Statement(taken ? n.right : n.third);
                         break;
                     }
                     var condition = Condition(n.left); var before = new HashSet<int>(initialized);

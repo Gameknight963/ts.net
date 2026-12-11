@@ -264,6 +264,7 @@ internal sealed partial class MlirCapturePlan
         var queuedTupleColumns = new HashSet<OwnedTupleColumn>();
         Dictionary<int, ByteRecordPlan> byteRecordPlans = null;
         var activeByteRecords = new HashSet<ByteRecordPlan>();
+        var byteRecordBranches = new Dictionary<int, bool>();
         var byteRecordReads = new HashSet<int>();
         var byteRecordSnapshotReads = new HashSet<int>();
         var pending = new Queue<int>();
@@ -597,6 +598,7 @@ internal sealed partial class MlirCapturePlan
                 ByteRecordKeyLoops.UnionWith(record.KeyLoops);
             }
         }
+        foreach (var (branch, outcome) in byteRecordBranches) ByteRecordBranches.Add(branch, outcome);
         OwnedArrayFallbacks.UnionWith(fallbacks);
         foreach (var (id, storage) in recordFields)
             OwnedArrayRecordFields.Add(id, viewValues.Contains(id) ? ViewStorageForArray(storage) : storage);
@@ -766,12 +768,14 @@ internal sealed partial class MlirCapturePlan
         bool PlanByteRecordWrite(int assignment, string storage)
         {
             if (storage != Uint8ArrayStorage) return false;
-            byteRecordPlans ??= FindByteRecords(c, names, functionValues, returns, declarations, module, incoming);
+            byteRecordPlans ??= FindByteRecords(c, names, functionValues, returns, declarations, module, incoming,
+                value => PresentByteValue(value, budget: 16));
             if (!byteRecordPlans.TryGetValue(assignment, out var record)) return false;
             if (activeByteRecords.Contains(record)) return true;
             if (record.Writes.Values.Any(value => required.TryGetValue(value, out string expected) && expected != storage) ||
                 record.Reads.Any(values.ContainsKey)) return false;
             activeByteRecords.Add(record);
+            foreach (var (branch, outcome) in record.Branches) byteRecordBranches.TryAdd(branch, outcome);
             byteRecordSnapshotReads.UnionWith(record.SnapshotReads);
             foreach (int value in record.Writes.Values) Require(value, storage);
             foreach (int read in record.Reads)
@@ -780,6 +784,23 @@ internal sealed partial class MlirCapturePlan
                 Queue(read, storage);
             }
             return true;
+        }
+
+        bool PresentByteValue(int id, int budget)
+        {
+            if (id == 0 || budget == 0 || incoming[id] != 1) return false;
+            if (constructors.GetValueOrDefault(id) == Uint8ArrayStorage || byteLiterals.ContainsKey(id)) return true;
+            var value = N(id);
+            if (value.kind == NodeKind.Name && !Captured.Contains(value.symbol) &&
+                declarations[value.symbol].Count() == 1)
+            {
+                var (declaration, binding) = declarations[value.symbol].Single();
+                return !binding.IsParameter && !binding.IsVar &&
+                    binding.Source is { kind: NodeKind.Variable, constant: true, left: not 0 } local &&
+                    BindingPrecedes(declaration, id, incoming, c) && PresentByteValue(local.left, budget - 1);
+            }
+            return windowCalls.TryGetValue(id, out var window) && ExactByteWindow(window, incoming, c) &&
+                PresentByteValue(window.Source, budget - 1);
         }
 
         bool QueueTupleBindings()
@@ -1453,6 +1474,7 @@ internal sealed partial class MlirCapturePlan
             foreach (int reference in names[symbol])
             {
                 if (incoming[reference] != 1) return false;
+                if (InDeadByteRecordArm(reference, byteRecordBranches, c)) continue;
                 int parent = Parents.at(reference);
                 var use = N(parent);
                 if (use.left == reference && PlainAssignment(use, c))
