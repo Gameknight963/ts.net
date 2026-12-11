@@ -10,6 +10,9 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, Node> TypedCallbackCalls = [];
     internal readonly HashSet<int> DirectCallbackCalls = [];
     internal readonly Dictionary<int, int> CallbackReceiverBindings = [];
+    internal readonly Dictionary<int, MlirPlainClasses.ClosureObject> VisitorStates = [];
+    internal readonly Dictionary<int, MlirPlainClasses.Field> VisitorStateFields = [];
+    internal readonly HashSet<int> VisitorStateCallbacks = [];
     internal readonly HashSet<int> StaticCallbacks = [];
     internal readonly HashSet<int> ProjectedCallbackArguments = [];
     internal readonly HashSet<int> ProjectedCallbackReads = [];
@@ -90,7 +93,8 @@ internal sealed partial class MlirPlainClasses
             foreach (int call in Calls)
             {
                 captures.TypedCallbackCalls.Add(call, signature);
-                if (Targets.Length == 1 && !captures.CallbackReceiverBindings.ContainsKey(signature.symbol))
+                if (Targets.Length == 1 && !captures.CallbackReceiverBindings.ContainsKey(signature.symbol) &&
+                    !captures.VisitorStateCallbacks.Contains(signature.symbol))
                     captures.DirectCallbackCalls.Add(call);
             }
             foreach (var target in Targets)

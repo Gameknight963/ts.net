@@ -2118,12 +2118,18 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     "  func.func @__tsnet_initialize() {");
             }
             Line("%zero_index = arith.constant 0 : index");
+            if (function is {} visitorOwner && owner.captures.VisitorStates.ContainsKey(visitorOwner.symbol))
+            {
+                var state = VisitorState();
+                Line($"{state.Name} = \"tsnet.clr_record_new\"() : () -> {state.Type}");
+            }
             foreach (var slot in slots)
             {
                 if (Captured(slot.Key) || owner.captures.StringOrRegExpParameters.Contains(slot.Key) ||
                     IsPrimitiveParameter(slot.Key) || owner.captures.NumberStringIterationBindings.Contains(slot.Key) ||
                     owner.captures.PrimitiveRecordLocals.Contains(slot.Key) || owner.captures.PrimitiveIndexLocals.Contains(slot.Key)) continue;
-                if (owner.captures.FixedViewArrayBindings.ContainsKey(slot.Key)) continue;
+                if (owner.captures.FixedViewArrayBindings.ContainsKey(slot.Key) ||
+                    owner.captures.VisitorStateFields.ContainsKey(slot.Key)) continue;
                 if (owner.captures.LocalArrowArrayReferences.Contains(slot.Key))
                 {
                     Line($"%s{slot.Key} = \"tsnet.local\"() : () -> {LocalArrayReferenceType(slot.Value)}");
@@ -2284,6 +2290,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 if (node.symbol == closure.Self) return receiver;
                 if (closure.State.TryGetValue(node.symbol, out var field)) return ReadClosureField(receiver, field);
             }
+            if (owner.captures.VisitorStateFields.TryGetValue(node.symbol, out var visitorField))
+            {
+                Ready(node);
+                return ReadClrField(VisitorState(), visitorField);
+            }
             if (owner.captures.PlainClasses.Instances.TryGetValue(node.symbol, out var fields))
             {
                 string classType = owner.PlainClassType(fields);
@@ -2345,6 +2356,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (ClosureMethod is { } closure && closure.State.TryGetValue(symbol, out var field))
             {
                 WriteClosureField(ClosureReceiver(closure), field, value, binding);
+                return value;
+            }
+            if (owner.captures.VisitorStateFields.TryGetValue(symbol, out var visitorField))
+            {
+                if (!initialize) Ready(binding);
+                WriteClrField(VisitorState(), visitorField, value, binding);
                 return value;
             }
             if (owner.captures.LocalArrowCells.TryGetValue(symbol, out var cellField))

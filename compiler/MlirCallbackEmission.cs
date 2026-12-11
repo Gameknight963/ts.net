@@ -86,11 +86,20 @@ internal sealed partial class MlirFrontend
 
         Value CreateTypedCallback(Node function, Value? captured = null)
         {
+            if (captured == null && owner.captures.VisitorStateCallbacks.Contains(function.symbol))
+                captured = VisitorState();
             if (captured == null && owner.captures.CallbackReceiverBindings.TryGetValue(function.symbol, out int symbol))
                 captured = owner.captures.PlainClasses.ClosureMethods[function.symbol].ListReceiver
                     ? Read(Binding(symbol)) : ReadLocalArrowCell(Binding(symbol));
             string type = owner.CallbackType(function);
             return Instruction($"\"tsnet.clr_delegate\"({captured?.Name}) {{callee = @{owner.FunctionName(function)}}} : ({captured?.Type}) -> {type}", type);
+        }
+
+        Value VisitorState()
+        {
+            if (function is not {} fn || !owner.captures.VisitorStates.TryGetValue(fn.symbol, out var state))
+                throw RejectTyped(function ?? default, "A visitor callback needs its declaring function's state");
+            return new("%visitor_state", owner.PlainClassType(state.Layout));
         }
 
         Value CallbackOption(Node target, string type)

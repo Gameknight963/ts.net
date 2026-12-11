@@ -814,6 +814,36 @@ function countVisitValues(start: number): number {
 
 console.log(countVisitValues(1), countVisitValues(5));
 
+function visitRange(visitor: { enter?: (offset: number) => void; leave?: (offset: number) => void }): void {
+    function wrap(callback?: (offset: number) => void): (offset: number) => void {
+        return callback ? (offset: number): void => { callback(offset); } : (): void => {};
+    }
+    const enter = wrap(visitor.enter);
+    const leave = wrap(visitor.leave);
+    enter(2);
+    leave(7);
+}
+
+function accumulateRange(minimum: number): number {
+    let last = minimum + 1;
+    let seen = false;
+    console.log("before visit", last);
+    for (let pass = 0; pass < 2; pass++) {
+        visitRange({
+            enter: (offset: number): void => {
+                last += offset;
+                seen = offset >= minimum;
+            },
+            leave: (offset: number): void => {
+                last += seen ? offset : -offset;
+            }
+        });
+    }
+    return last;
+}
+
+console.log(accumulateRange(0), accumulateRange(4));
+
 interface VisitEntry { weight: number; parent?: VisitEntry; children?: VisitEntry[] }
 
 function invokeTreeVisitor(visitor: { enter?: (value: number) => void; leave?: (value: number) => void }): void {
