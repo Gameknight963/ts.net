@@ -1151,6 +1151,7 @@ internal sealed partial class MlirPlainClasses
         var visited = new HashSet<RecordBinding>();
         var valid = new Dictionary<RecordBinding, RecordBinding>();
         var layouts = new Dictionary<RecordBinding, Field[]>();
+        var projectedLiterals = new Dictionary<int, Field[]>();
         var patterns = new Dictionary<RecordBinding, Dictionary<int, RecordPatternField[]>>();
         var arrayTruthReads = new HashSet<int>();
         var nullableBindings = new HashSet<RecordBinding>();
@@ -1251,6 +1252,27 @@ internal sealed partial class MlirPlainClasses
                     HasMissingInputOtherThanTrackedReturn(binding) ||
                     binding.List is { } list && list.Indices.Any(UnauditedListIndex) ||
                     binding.Patterns.Count != 0))) continue;
+            bool droppedFields = false;
+            // These closed records have no operation that can distinguish an unused own undefined field.
+            if (!recursive && literals.Any(literal => literal.Value.Any(field => field.Storage == missingField)) &&
+                !literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key)) &&
+                component.All(binding => binding.List == null && binding.Patterns.Count == 0))
+            {
+                var observed = reads.Select(id => RecordReadName(N(id), c))
+                    .Concat(assignments.Select(id => N(N(id).left).name))
+                    .Concat(component.SelectMany(binding => binding.Deletes).Select(id => RecordReadName(N(N(id).left), c)))
+                    .ToHashSet();
+                var unused = literals.SelectMany(literal => literal.Value).GroupBy(field => field.Name)
+                    .Where(fields => !observed.Contains(fields.Key) && fields.All(field => field.Storage == missingField &&
+                        MlirCapturePlan.IsExplicitUndefined(field.Initializer, c)))
+                    .Select(fields => fields.Key).ToHashSet();
+                if (unused.Count != 0)
+                {
+                    droppedFields = true;
+                    literals = literals.Select(literal => KeyValuePair.Create(literal.Key,
+                        literal.Value.Where(field => !unused.Contains(field.Name)).ToArray())).ToArray();
+                }
+            }
             foreach (int name in selfFields) optionalFields.Add(name, new(name, 0, SelfRecordField));
             foreach (int name in selfListFields) optionalFields.Add(name, new(name, 0, SelfListField));
             var primitiveFields = literals.SelectMany(literal => literal.Value)
@@ -1423,6 +1445,8 @@ internal sealed partial class MlirPlainClasses
                         : field).ToArray();
             }
             layouts.Add(root, layout);
+            if (droppedFields)
+                foreach (var (id, literalFields) in literals) projectedLiterals.Add(id, literalFields);
             nullableBindings.UnionWith(nullable);
             foreach (int id in reads)
                 if (arrayFields.ContainsKey(RecordReadName(N(id), c)) && IsTruthRead(id)) arrayTruthReads.Add(id);
@@ -1504,7 +1528,7 @@ internal sealed partial class MlirPlainClasses
                 RecursiveFieldDeletes.Add(id, layout.First(field => field.Name == RecordReadName(N(N(id).left), c)));
             foreach (var (literal, sourceFields) in binding.Literals)
             {
-                var sourceOrder = sourceFields.Select(field =>
+                var sourceOrder = (projectedLiterals.GetValueOrDefault(literal) ?? sourceFields).Select(field =>
                 {
                     string storage = layout.First(item => item.Name == field.Name).Storage;
                     if (field.Storage == primitiveField) PrimitiveRecordInputs.Add(field.Initializer);

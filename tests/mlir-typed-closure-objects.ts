@@ -263,10 +263,10 @@ console.log(visited.matches(["entry", 2, 5]), visited.path.length);
 visited.path[2] = 8;
 console.log(visited.matches(["entry", 2, 8]), visited.matches(["entry", 2, 5]));
 
-interface PreviousEntry { offset: number }
+interface PreviousEntry { offset: number; parent?: PreviousEntry }
 
 function makeRecordSnapshot(offset: number) {
-    let previous: PreviousEntry | undefined = offset >= 0 ? { offset } : undefined;
+    let previous: PreviousEntry | undefined = offset >= 0 ? { offset, parent: undefined } : undefined;
     return {
         previous,
         matches: (other: number): boolean => offset === other,
