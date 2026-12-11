@@ -9,8 +9,9 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, RecordCopy> RecordCopyCalls = [];
     internal readonly HashSet<int> RecordCopyFunctions = [];
 
-    void PlanRecordCopies(Compiler c)
+    void PlanRecordCopies(Compiler c, bool afterBranchProofs = false)
     {
+        if (afterBranchProofs && ByteRecordBranches.Count == 0) return;
         Node N(int id) => id == 0 ? default : get_node(id, c);
         var ids = Enumerable.Range(1, c.node_store.count());
         if (!ids.Any(id => N(id).kind == NodeKind.ForIn)) return;
@@ -21,13 +22,16 @@ internal sealed partial class MlirCapturePlan
 
         foreach (var (function, calls, arguments) in MlirPlainClasses.FindRootCallSites(c, this, names, functions, incoming))
         {
-            if (ModuleFunctionAliasCalls.ContainsKey(function.symbol) ||
+            if (RecordCopyFunctions.Contains(function.symbol) || ModuleFunctionAliasCalls.ContainsKey(function.symbol) ||
                 ModuleArrowBindings.TryGetValue(function.symbol, out int binding) && !c.ModuleLocalArrowBindings.Contains(binding) ||
                 !CopiesTwoRecords(function)) continue;
-            var copies = arguments.Select(CopyFromLiterals).ToArray();
+            var live = Enumerable.Range(0, calls.Length)
+                .Where(index => !afterBranchProofs || !InDeadByteRecordArm(calls[index], c, incoming)).ToArray();
+            if (live.Length == 0 || afterBranchProofs && live.Length == calls.Length) continue;
+            var copies = live.Select(index => CopyFromLiterals(arguments[index])).ToArray();
             if (copies.Any(copy => copy == null)) continue;
             RecordCopyFunctions.Add(function.symbol);
-            for (int i = 0; i < calls.Length; i++) RecordCopyCalls.Add(calls[i], copies[i]);
+            for (int i = 0; i < live.Length; i++) RecordCopyCalls.Add(calls[live[i]], copies[i]);
         }
 
         bool CopiesTwoRecords(Node function)
@@ -109,9 +113,12 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
-    void ValidateRecordCopies()
+    void ValidateRecordCopies(Compiler c)
     {
-        if (RecordCopyCalls.Keys.Any(call => !PlainClasses.RecordLiterals.ContainsKey(call)))
+        if (RecordCopyCalls.Count == 0) return;
+        var incoming = ByteRecordBranches.Count == 0 ? null : MlirPlainClasses.RecordIncomingEdges(c);
+        if (RecordCopyCalls.Keys.Any(call => !PlainClasses.RecordLiterals.ContainsKey(call) &&
+            (incoming == null || !InDeadByteRecordArm(call, c, incoming))))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A copied record needs a proven layout.");
         PlainClasses.ErasedFunctions.UnionWith(RecordCopyFunctions);
     }

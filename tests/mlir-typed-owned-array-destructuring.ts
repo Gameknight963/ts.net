@@ -358,6 +358,9 @@ function printFlatBytes(): void {
 
 printFlatBytes();
 
+const mergedArchiveOptions = mergeByteOptions({ level: 5 }, { stamp: 9 });
+console.log(mergedArchiveOptions.level, mergedArchiveOptions.stamp);
+
 function addFileOptions(files: FileTable, options: { level: number, label: string }): void {
     files["passed"] = [new Uint8Array([5]), options];
 }
