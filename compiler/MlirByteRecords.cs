@@ -9,6 +9,7 @@ internal sealed partial class MlirCapturePlan
 {
     internal const string ByteRecordStorage = "!tsnet.byte_record";
     internal readonly HashSet<int> ByteRecordBindings = [];
+    internal readonly HashSet<int> OptionalByteRecordParameters = [];
     internal readonly HashSet<int> ByteRecordReturns = [];
     internal readonly HashSet<int> ByteRecordCreations = [];
     internal readonly HashSet<int> ByteRecordReads = [];
@@ -19,7 +20,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, bool> ByteRecordBranches = [];
     readonly HashSet<int> uncalledArrowBodies = [];
 
-    sealed record ByteRecordPlan(int[] Functions, int[] Bindings, int[] Creations, int[] Reads,
+    sealed record ByteRecordPlan(int[] Functions, int[] Bindings, int[] OptionalParameters, int[] Creations, int[] Reads,
         Dictionary<int, int> Writes, int[] KeyCalls, int[] KeyLoops, int[] SnapshotReads, Dictionary<int, bool> Branches);
 
     internal bool InDeadByteRecordArm(int id, Compiler c, int[] incoming) =>
@@ -120,6 +121,7 @@ internal sealed partial class MlirCapturePlan
         {
             if (plannedCreations.Contains(creation)) continue;
             var symbols = new HashSet<int>();
+            var optionalParameters = new Dictionary<int, int>();
             var creations = new HashSet<int>();
             var reads = new HashSet<int>();
             var snapshotReads = new HashSet<int>();
@@ -132,7 +134,8 @@ internal sealed partial class MlirCapturePlan
             var requiredValues = new HashSet<int>();
             var returned = new Dictionary<int, HashSet<int>>();
             var pending = new Queue<(int Owner, int Parameter, int Position)>();
-            if (!Require(creation) || !FollowCalls() || writes.Count == 0 ||
+            if (!Require(creation) || !FollowCalls() ||
+                !optionalParameters.All(parameter => GuardedOptionalUses(parameter.Key, parameter.Value)) || writes.Count == 0 ||
                 keyCalls.Count == 0 && keyLoops.Count == 0 && creations.Any(id => N(id).children != 0) ||
                 branches.Count != 0 && !writes.Values.All(presentBytes) ||
                 !requiredKeyCalls.All(key => keyCalls.Contains(key) || keyLoops.Contains(key)) ||
@@ -140,8 +143,8 @@ internal sealed partial class MlirCapturePlan
                 creations.Overlaps(plannedCreations) || symbols.Overlaps(plannedBindings) ||
                 plannedReturns.Overlaps(returned.Keys)) continue;
             var plan = new ByteRecordPlan(returned.Keys.Select(function => sites[function].Function.symbol).ToArray(),
-                symbols.ToArray(), creations.ToArray(), reads.ToArray(), writes, keyCalls.ToArray(), keyLoops.ToArray(),
-                snapshotReads.ToArray(), branches);
+                symbols.ToArray(), optionalParameters.Keys.ToArray(), creations.ToArray(), reads.ToArray(), writes,
+                keyCalls.ToArray(), keyLoops.ToArray(), snapshotReads.ToArray(), branches);
             plannedCreations.UnionWith(creations);
             plannedBindings.UnionWith(symbols);
             plannedReturns.UnionWith(returned.Keys);
@@ -160,8 +163,12 @@ internal sealed partial class MlirCapturePlan
                     {
                         if (!names[work.Parameter].All(Use)) return false;
                         for (int i = 0; i < site.Calls.Length; i++)
-                            if (!InDeadByteRecordArm(site.Calls[i], branches, c, incoming) &&
-                                !Require(site.Arguments[i][work.Position])) return false;
+                        {
+                            int argument = site.Arguments[i][work.Position];
+                            if (InDeadByteRecordArm(site.Calls[i], branches, c, incoming) ||
+                                optionalParameters.ContainsKey(work.Parameter) && IsMissingOwnedArrayArgument(argument, c)) continue;
+                            if (!Require(argument)) return false;
+                        }
                     }
                 }
                 return true;
@@ -182,11 +189,43 @@ internal sealed partial class MlirCapturePlan
             {
                 if (incoming[declaration] != 1 || !Declarations.TryGetValue(declaration, out var lexical) ||
                     !lexical.IsParameter || lexical.Scope != owner ||
-                    lexical.Source is not { kind: NodeKind.Variable, constant: false } parameter ||
+                    lexical.Source is not { kind: NodeKind.Variable } parameter ||
                     !OrdinaryForwardingParameter(parameter) || declarations[parameter.symbol].Count() != 1 ||
                     Captured.Contains(parameter.symbol) || TypedArrayBindings.ContainsKey(parameter.symbol)) return false;
-                if (symbols.Add(parameter.symbol)) pending.Enqueue((owner, parameter.symbol, position));
+                if (symbols.Add(parameter.symbol))
+                {
+                    if (parameter.constant || sites[owner].Arguments.Any(args => IsMissingOwnedArrayArgument(args[position], c)))
+                        optionalParameters.Add(parameter.symbol, owner);
+                    pending.Enqueue((owner, parameter.symbol, position));
+                }
                 return true;
+            }
+
+            bool GuardedOptionalUses(int symbol, int owner)
+            {
+                // An exact optional callee can receive the same missing reference.
+                var reads = names[symbol].Where(read => !PresenceRead(read) &&
+                    (!TryForwardArgument(Parents.at(read), read, out int parameter, out _, out _) ||
+                     !optionalParameters.ContainsKey(N(parameter).symbol))).ToHashSet();
+                return ReadsHaveValue(0, false, reads, [], c, incoming, parameterBody: N(owner).left,
+                    presenceOnTrue: Presence);
+
+                bool? Presence(int condition)
+                {
+                    var node = N(condition);
+                    if (Negated(node) && N(node.left) is { kind: NodeKind.Name } operand && operand.symbol == symbol)
+                        return false;
+                    return node.kind == NodeKind.Name && node.symbol == symbol ? true : null;
+                }
+            }
+
+            bool Negated(Node node) => node is { kind: NodeKind.Unary, right: 0, third: 0, fourth: 0, children: 0 } &&
+                is_text(get_token(node.token, c).text, "!", c);
+
+            bool PresenceRead(int read)
+            {
+                var use = N(Parents.at(read));
+                return use.left == read && (Negated(use) || use.kind is NodeKind.If or NodeKind.Conditional);
             }
 
             bool RequireParameter(int declaration, int owner)
@@ -247,15 +286,16 @@ internal sealed partial class MlirCapturePlan
                 return true;
             }
 
-            bool ForwardArgument(int call, int value)
+            bool TryForwardArgument(int call, int value, out int parameter, out int owner, out int position)
             {
-                if (!DirectCall(call, out int owner, out int index)) return false;
+                parameter = position = 0;
+                if (!DirectCall(call, out owner, out int index)) return false;
                 var site = sites[owner];
-                int position = Array.IndexOf(site.Arguments[index], value);
+                position = Array.IndexOf(site.Arguments[index], value);
                 if (position < 0) return false;
-                int parameter = site.Function.children;
+                parameter = site.Function.children;
                 for (int i = 0; i < position; i++) parameter = N(parameter).next;
-                return TrackParameter(parameter, owner, position);
+                return parameter != 0;
             }
 
             static bool Conditional(Node node) => node is { kind: NodeKind.Conditional, left: not 0,
@@ -278,12 +318,16 @@ internal sealed partial class MlirCapturePlan
                 var use = N(parent);
                 if (incoming[value] != 1 || incoming[parent] != 1) return false;
                 if (!visitedUses.Add(value)) return true;
+                if (N(value) is { kind: NodeKind.Name } name && symbols.Contains(name.symbol) && PresenceRead(value))
+                    return true;
                 if (IsObjectKeys(use, value)) return keyCalls.Add(parent);
                 if (use.kind == NodeKind.ForIn && use.right == value &&
                     SupportsTypedArrayIteration(parent, use with { kind = NodeKind.ForOf }, TypeKind.String, c))
                     return keyLoops.Add(parent);
                 if (Conditional(use) && (use.right == value || use.third == value)) return Require(parent);
-                if (use.kind == NodeKind.Call && use.left != value) return ForwardArgument(parent, value);
+                if (use.kind == NodeKind.Call && use.left != value)
+                    return TryForwardArgument(parent, value, out int parameter, out int calleeOwner, out int position) &&
+                        TrackParameter(parameter, calleeOwner, position);
                 if (use.left != value) return false;
                 if (use.kind == NodeKind.Variable) return AddBinding(parent);
                 if (use.kind == NodeKind.Return)

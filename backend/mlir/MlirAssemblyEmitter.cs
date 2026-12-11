@@ -1755,7 +1755,7 @@ internal static partial class MlirAssemblyEmitter
                             break;
                         case "tsnet.clr_record_missing":
                             Arity(0, 1);
-                            if (Result().Kind is not (Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrList))
+                            if (Result().Kind is not (Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrList or Kind.ByteRecord))
                                 throw Unsupported("Expected CLR record or list type");
                             Ins(0x14);
                             break;
@@ -1763,7 +1763,7 @@ internal static partial class MlirAssemblyEmitter
                         {
                             Arity(2, 1);
                             var type = f.Values[op.Operands[0]].Type;
-                            if (type.Kind is not (Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrList))
+                            if (type.Kind is not (Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrList or Kind.ByteRecord))
                                 throw Unsupported("Expected CLR record or list operands");
                             Expect(op.Operands[1], type);
                             Expect(op.Results[0].Id, new(Kind.Boolean));

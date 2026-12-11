@@ -577,13 +577,13 @@ mlir::LogicalResult ClrRecordNewOp::verify() {
 }
 mlir::LogicalResult ClrRecordMissingOp::verify() {
     auto *op = getOperation();
-    if (!op->getAttrs().empty() || !mlir::isa<ClrRecordType, ClrRecordListType, ClrListType>(op->getResult(0).getType()))
+    if (!op->getAttrs().empty() || !mlir::isa<ClrRecordType, ClrRecordListType, ClrListType, ByteRecordType>(op->getResult(0).getType()))
         return emitOpError("requires a CLR record or list result");
     return mlir::success();
 }
 mlir::LogicalResult ClrRecordEqualOp::verify() {
     auto *op = getOperation();
-    if (!op->getAttrs().empty() || !mlir::isa<ClrRecordType, ClrRecordListType, ClrListType>(op->getOperand(0).getType()) ||
+    if (!op->getAttrs().empty() || !mlir::isa<ClrRecordType, ClrRecordListType, ClrListType, ByteRecordType>(op->getOperand(0).getType()) ||
         op->getOperand(0).getType() != op->getOperand(1).getType() ||
         !op->getResult(0).getType().isSignlessInteger(1))
         return emitOpError("requires matching CLR record or list operands and a boolean result");

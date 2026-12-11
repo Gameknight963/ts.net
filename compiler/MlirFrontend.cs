@@ -1810,7 +1810,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (value.Type == PrimitiveValueStorage) return Call("__tsnet_primitive_truthy", "i1", value);
             if (value.Type.StartsWith("!tsnet.clr_delegate<", StringComparison.Ordinal))
                 return Instruction($"\"tsnet.clr_delegate_present\"({value.Name}) : ({value.Type}) -> i1", "i1");
-            if (value.Type.StartsWith("!tsnet.clr_record<{", StringComparison.Ordinal) ||
+            if (value.Type == ByteRecordStorage || value.Type.StartsWith("!tsnet.clr_record<{", StringComparison.Ordinal) ||
                 value.Type.StartsWith("!tsnet.clr_record_list<{", StringComparison.Ordinal))
                 return Not(RecordsEqual(value, MissingRecord(value.Type)));
             if (value.Type == TextDecoderStorage) return Boolean(true);
@@ -3669,7 +3669,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 if (id != 0 && N(id).left != 0) Expression(N(id).left);
                 return MissingRecord(owner.StorageType(parameter));
             }
-            if (owner.captures.PlainClasses.OptionalRecordParameters.Contains(parameter.symbol) &&
+            if ((owner.captures.OptionalByteRecordParameters.Contains(parameter.symbol) ||
+                 owner.captures.PlainClasses.OptionalRecordParameters.Contains(parameter.symbol)) &&
                 MlirCapturePlan.IsMissingOwnedArrayArgument(id, C))
                 return MissingRecord(owner.StorageType(parameter));
             if (owner.captures.OptionalOwnedArrayParameters.Contains(parameter.symbol) &&

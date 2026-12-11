@@ -596,6 +596,7 @@ internal sealed partial class MlirCapturePlan
         {
             ByteRecordReturns.UnionWith(record.Functions);
             ByteRecordBindings.UnionWith(record.Bindings);
+            OptionalByteRecordParameters.UnionWith(record.OptionalParameters);
             ByteRecordCreations.UnionWith(record.Creations);
             ByteRecordReads.UnionWith(record.Reads);
             ByteRecordWrites.UnionWith(record.Writes.Keys.Where(site => N(site).kind == NodeKind.Assign));
