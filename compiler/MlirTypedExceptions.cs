@@ -4,32 +4,91 @@ internal sealed partial class MlirFrontend
 {
     sealed partial class Body
     {
-        bool TryTypedCatch(Node node)
+        bool protectedReturn;
+
+        bool TryTypedCatch(Node node, bool returnsVoid)
         {
             if (!owner.NoDynamic || protectedScope != null || node.right == 0 || node.third != 0 ||
-                !LocalProtectedControlFlow(node.left) || !LocalProtectedControlFlow(node.right))
+                !LocalProtectedControlFlow(node.left, out bool tryReturns) ||
+                !LocalProtectedControlFlow(node.right, out bool catchReturns))
                 return false;
 
+            bool enclosingReturn = protectedReturn;
+            bool hasReturn = function.HasValue && (tryReturns || catchReturns);
+            string storage = hasReturn && !returnsVoid ? owner.StorageType(function.Value) : null;
+            bool paired = storage != null && Paired(storage);
+            string results = !hasReturn ? "()" : storage == null ? "i1" : paired ? $"(i1, {storage}, i1)" : $"(i1, {storage})";
+            string completion = hasReturn ? "%v" + nextValue++ : null;
+            string prefix = !hasReturn ? "" : storage == null ? $"{completion} = " : $"{completion}:{(paired ? 3 : 2)} = ";
+            protectedReturn = hasReturn;
             var before = initialized;
-            void Region(int statement)
+            bool Region(int statement)
             {
                 initialized = new(before);
                 terminated = false;
                 Statement(statement);
-                if (!terminated) Line("\"tsnet.leave_protected\"() : () -> ()");
+                if (terminated) return false;
+                LeaveProtected();
+                return true;
             }
-            Line("\"tsnet.try_catch\"() ({");
-            Region(node.left);
+            Line(prefix + "\"tsnet.try_catch\"() ({");
+            bool tryContinues = Region(node.left);
             Line("}, {");
-            Region(node.right);
-            Line("}) : () -> ()");
+            bool catchContinues = Region(node.right);
+            Line($"}}) : () -> {results}");
+            protectedReturn = enclosingReturn;
             initialized = before;
             terminated = false;
+            if (!hasReturn) return true;
+
+            string resume = null;
+            if (tryContinues || catchContinues)
+            {
+                string finish = Label();
+                resume = Label();
+                string pending = storage == null ? completion : completion + "#0";
+                Operation($"cf.cond_br {pending}, ^{finish}, ^{resume}");
+                Mark(finish);
+            }
+            if (storage == null)
+                EmitVoidReturn();
+            else
+                BranchToReturn(new(completion + "#1", storage, paired ? completion + "#2" : null));
+            if (resume != null) Mark(resume);
             return true;
         }
 
-        bool LocalProtectedControlFlow(int root)
+        void LeaveProtected() => Operation("\"tsnet.leave_protected\"() : () -> ()");
+
+        bool ReturnThroughProtectedRegion(Value? result = null)
         {
+            if (!protectedReturn) return false;
+            var pending = Boolean(true);
+            string operands = pending.Name;
+            string types = "i1";
+            if (result is {} value)
+            {
+                operands += ", " + value.Name;
+                types += ", " + value.Type;
+                if (Paired(value.Type))
+                {
+                    operands += ", " + Defined(value).Name;
+                    types += ", i1";
+                }
+            }
+            Operation($"\"tsnet.leave_protected\"({operands}) : ({types}) -> ()");
+            terminated = true;
+            return true;
+        }
+
+        void EmitVoidReturn()
+        {
+            if (!ReturnThroughProtectedRegion()) Jump(returnLabel);
+        }
+
+        bool LocalProtectedControlFlow(int root, out bool hasReturn)
+        {
+            hasReturn = false;
             var visited = new HashSet<int>();
             var targets = new HashSet<int>();
             var pending = new Stack<int>();
@@ -38,7 +97,8 @@ internal sealed partial class MlirFrontend
             {
                 if (id == 0 || !visited.Add(id)) continue;
                 var node = N(id);
-                if (node.kind is NodeKind.Return or NodeKind.CatchValue) return false;
+                if (node.kind == NodeKind.CatchValue) return false;
+                if (node.kind == NodeKind.Return) hasReturn = true;
                 if (node.kind is NodeKind.Break or NodeKind.Continue)
                 {
                     targets.Add(node.left);

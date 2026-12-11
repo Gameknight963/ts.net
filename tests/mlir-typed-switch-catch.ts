@@ -73,3 +73,62 @@ function localFlow(): number {
 }
 
 console.log(localFlow());
+
+function readValue(input: number): number {
+    if (input === 0) throw new Error("empty");
+    return 2 * input;
+}
+
+function readOrDefault(input: number): number {
+    try {
+        return readValue(input);
+    } catch {
+        return -1;
+    }
+}
+
+function nestedReturn(input: number): number {
+    try {
+        try {
+            if (input > 0) return readValue(input);
+            if (input === 0) throw new Error("inner");
+        } catch {
+            return 4;
+        }
+        throw new Error("outer");
+    } catch {
+        return 5;
+    }
+}
+
+function catchInLoop(limit: number): number {
+    let total = 0;
+    for (let i = 0; i < limit; i++) {
+        try {
+            if (i === 3) return total;
+            total += readValue(i);
+        } catch {
+            total += 1;
+        }
+    }
+    return total;
+}
+
+function runAction(action: (fail: boolean) => void): void {
+    action(false);
+    action(true);
+}
+
+runAction((fail: boolean): void => {
+    try {
+        if (fail) throw new Error("callback");
+        return;
+    } catch {
+        console.log("caught callback");
+        return;
+    }
+});
+
+console.log(readOrDefault(3), readOrDefault(0));
+console.log(nestedReturn(2), nestedReturn(0), nestedReturn(-1));
+console.log(catchInLoop(2), catchInLoop(5));

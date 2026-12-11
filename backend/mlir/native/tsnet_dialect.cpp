@@ -102,6 +102,10 @@ mlir::LogicalResult YieldOp::verify() {
 mlir::LogicalResult TryCatchOp::verify() {
     auto *op = getOperation();
     if (!op->getAttrs().empty()) return emitOpError("does not support attributes");
+    auto results = op->getResultTypes();
+    if (results.size() > 3 || (!results.empty() && !results[0].isSignlessInteger(1)) ||
+        (results.size() == 3 && !results[2].isSignlessInteger(1)))
+        return emitOpError("requires optional completion results (i1, payload, presence)");
     for (auto &region : op->getRegions()) {
         if (region.empty() || region.front().getNumArguments())
             return emitOpError("requires nonempty try and catch regions with zero entry arguments");
@@ -119,8 +123,11 @@ mlir::LogicalResult TryCatchOp::verify() {
 }
 mlir::LogicalResult LeaveProtectedOp::verify() {
     auto *op = getOperation();
-    if (!op->getAttrs().empty() || !mlir::isa<TryCatchOp>(op->getParentOp()))
+    auto *parent = op->getParentOp();
+    if (!op->getAttrs().empty() || !mlir::isa<TryCatchOp>(parent))
         return emitOpError("requires direct tsnet.try_catch parent and no attributes");
+    if (op->getNumOperands() && !llvm::equal(op->getOperandTypes(), parent->getResultTypes()))
+        return emitOpError("return operands must match the parent completion types");
     return mlir::success();
 }
 mlir::LogicalResult ThrowOp::verify() {

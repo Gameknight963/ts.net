@@ -2411,6 +2411,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 protectedScope.Returns = true;
                 YieldCompletion(Integer(1), Convert(value, "!tsnet.value", fn)); return;
             }
+            BranchToReturn(value);
+        }
+        void BranchToReturn(Value value)
+        {
+            if (ReturnThroughProtectedRegion(value)) return;
             string arguments = Paired(value.Type)
                 ? $"{value.Name}, {Defined(value).Name} : {value.Type}, i1"
                 : $"{value.Name} : {value.Type}";
@@ -3766,7 +3771,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     {
                         if (protectedScope != null) throw RejectTyped(n, "Returning from this protected region requires the compatibility path");
                         if (n.left != 0) DiscardExpression(n.left);
-                        Jump(returnLabel);
+                        EmitVoidReturn();
                         break;
                     }
                     EmitReturn(n.left != 0 ? Expression(n.left) :
@@ -3780,7 +3785,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     Operation($"\"tsnet.throw\"({thrown.Name}) : ({thrown.Type}) -> ()"); terminated = true; break;
                 }
                 case NodeKind.Try:
-                    if (!TryTypedCatch(n)) TryStatement(n);
+                    if (!TryTypedCatch(n, IsVoidTypedBody)) TryStatement(n);
                     break;
                 case NodeKind.AsyncBindingScope: break;
                 case NodeKind.Debugger: Effect("__tsnet_debugger"); break;

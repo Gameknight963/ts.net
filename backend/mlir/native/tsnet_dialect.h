@@ -54,7 +54,7 @@ public:
     mlir::LogicalResult verify();
 };
 class TryCatchOp : public mlir::Op<TryCatchOp, mlir::OpTrait::ZeroOperands,
-    mlir::OpTrait::ZeroResults, mlir::OpTrait::NRegions<2>::Impl, mlir::OpTrait::ZeroSuccessors> {
+    mlir::OpTrait::VariadicResults, mlir::OpTrait::NRegions<2>::Impl, mlir::OpTrait::ZeroSuccessors> {
 public:
     using Op::Op;
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(TryCatchOp)
@@ -62,7 +62,7 @@ public:
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
 };
-class LeaveProtectedOp : public mlir::Op<LeaveProtectedOp, mlir::OpTrait::ZeroOperands,
+class LeaveProtectedOp : public mlir::Op<LeaveProtectedOp, mlir::OpTrait::VariadicOperands,
     mlir::OpTrait::ZeroResults, mlir::OpTrait::ZeroRegions, mlir::OpTrait::ZeroSuccessors,
     mlir::OpTrait::IsTerminator> {
 public:

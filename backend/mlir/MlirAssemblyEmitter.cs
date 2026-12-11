@@ -1096,7 +1096,10 @@ internal static partial class MlirAssemblyEmitter
                         }
                         case "tsnet.try_catch":
                         {
-                            Arity(0, 0);
+                            if (!op.Operands.IsEmpty || op.Results.Length > 3)
+                                throw Unsupported("Invalid typed try/catch completion");
+                            if (!op.Results.IsEmpty) Expect(op.Results[0].Id, new(Kind.Boolean));
+                            if (op.Results.Length == 3) Expect(op.Results[2].Id, new(Kind.Boolean));
                             if (op.Regions.Length != 2 || op.Regions.Any(region =>
                                 region.Blocks.IsEmpty || !region.Blocks[0].Arguments.IsEmpty))
                                 throw Unsupported("Try/catch requires two regions with zero entry arguments");
@@ -1111,10 +1114,32 @@ internal static partial class MlirAssemblyEmitter
                             break;
                         }
                         case "tsnet.leave_protected":
-                            Arity(0, 0);
+                        {
                             if (protectedOp?.Name != "tsnet.try_catch") throw Unsupported("Leave outside typed try/catch");
+                            if (!op.Results.IsEmpty) throw Unsupported("Unexpected typed leave result");
+                            if (op.Operands.IsEmpty)
+                            {
+                                if (!protectedOp.Results.IsEmpty)
+                                {
+                                    Ins(0x16);
+                                    Store(protectedOp.Results[0].Id);
+                                }
+                            }
+                            else
+                            {
+                                if (op.Operands.Length != protectedOp.Results.Length)
+                                    throw Unsupported("Typed leave operands must match try/catch results");
+                                for (int i = 0; i < op.Operands.Length; i++)
+                                {
+                                    int result = protectedOp.Results[i].Id;
+                                    Expect(op.Operands[i], f.Values[result].Type);
+                                    Load(op.Operands[i]);
+                                    Store(result);
+                                }
+                            }
                             Ins(0xdd, continuation);
                             break;
+                        }
                         case "tsnet.yield":
                             Arity(2, 0);
                             if (protectedOp?.Name != "tsnet.try") throw Unsupported("Yield outside protected region");
@@ -2077,7 +2102,8 @@ internal static partial class MlirAssemblyEmitter
                         default: throw Unsupported("Unsupported operation " + op.Name);
                     }
                     if (attrs.Count != 0) throw Unsupported($"Unsupported attributes on {op.Name}: {string.Join(", ", attrs.Keys)}");
-                    if (op.Results.Length == 1 && !refOrigins.ContainsKey(op.Results[0].Id)) Store(op.Results[0].Id);
+                    if (op.Results.Length == 1 && op.Name != "tsnet.try_catch" && !refOrigins.ContainsKey(op.Results[0].Id))
+                        Store(op.Results[0].Id);
                 }
             }
         }
