@@ -127,6 +127,7 @@ internal sealed partial class MlirCapturePlan
             .ToDictionary(site => get_symbol(site.Function.symbol, c).function);
         ILookup<int, (int Owner, int Index)> callSites = null;
         var fieldCandidates = new Dictionary<int, ByteRecordField>();
+        var fieldAliases = new Dictionary<int, (int Owner, int Symbol)>();
         foreach (var (owner, site) in sites)
         {
             int position = 0;
@@ -141,16 +142,35 @@ internal sealed partial class MlirCapturePlan
                 {
                     int read = Parents.at(receiver);
                     var member = N(read);
-                    int call = Parents.at(read);
                     if (member is not { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
-                        member.left != receiver || MlirPlainClasses.InheritedObjectProperty(member.name, c) ||
-                        N(call).kind != NodeKind.Call || !TryForwardArgument(call, read, out int target, out int callee, out _) ||
-                        callee == owner || !N(target).constant) continue;
+                        member.left != receiver || MlirPlainClasses.InheritedObjectProperty(member.name, c)) continue;
+                    int declaration = Parents.at(read);
+                    int alias = 0;
+                    if (!OptionalArgument(read, owner))
+                    {
+                        if (!Declarations.TryGetValue(declaration, out var binding) ||
+                            binding is not { Scope: > 0, IsVar: false, IsParameter: false, Source:
+                                { kind: NodeKind.Variable, constant: true, symbol: not 0 } local } ||
+                            local.left != read || Captured.Contains(local.symbol) || declarations[local.symbol].Count() != 1 ||
+                            names[local.symbol].Any(use => LocalInitializer(use) != read) ||
+                            !names[local.symbol].Any(use => OptionalArgument(use, owner) ||
+                                N(Parents.at(use)) is { kind: NodeKind.ForIn } loop && loop.right == use)) continue;
+                        alias = local.symbol;
+                    }
                     sources ??= HolderSources(site.Arguments.Select(arguments => arguments[index]));
                     if (sources is { } source && FieldValues(source.Holders, member.name) is { Length: > 0 } values)
+                    {
                         fieldCandidates.Add(read, new(formal.symbol, member.name, source.Holders, source.Indices, values));
+                        if (alias != 0) fieldAliases.Add(read, (owner, alias));
+                    }
                 }
             }
+        }
+        bool OptionalArgument(int argument, int owner)
+        {
+            int call = Parents.at(argument);
+            return N(call).kind == NodeKind.Call && TryForwardArgument(call, argument, out int target, out int callee, out _) &&
+                callee != owner && N(target).constant;
         }
         var fieldUses = fieldCandidates.SelectMany(field => field.Value.Values.Select(value => (value, field.Key)))
             .ToLookup(entry => entry.value, entry => entry.Key);
@@ -181,7 +201,9 @@ internal sealed partial class MlirCapturePlan
             var returned = new Dictionary<int, HashSet<int>>();
             var pending = new Queue<(int Owner, int Parameter, int Position)>();
             if (!Require(creation) || !FollowCalls() ||
-                !optionalParameters.All(parameter => GuardedOptionalUses(parameter.Key, parameter.Value)) || writes.Count == 0 ||
+                !optionalParameters.All(parameter => GuardedOptionalUses(parameter.Key, parameter.Value)) ||
+                !fields.Keys.Where(fieldAliases.ContainsKey).All(field =>
+                    GuardedOptionalUses(fieldAliases[field].Symbol, fieldAliases[field].Owner)) || writes.Count == 0 ||
                 keyCalls.Count == 0 && keyLoops.Count == 0 && creations.Any(id => N(id).children != 0) ||
                 branches.Count != 0 && !writes.Values.All(presentBytes) ||
                 !requiredKeyCalls.All(key => keyCalls.Contains(key) || keyLoops.Contains(key)) ||

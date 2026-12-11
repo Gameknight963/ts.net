@@ -1,6 +1,6 @@
 export {};
 
-type ExtraFields = Record<number, Uint8Array>;
+type ExtraFields = Record<string, Uint8Array>;
 type Header = { offset: number; extra?: ExtraFields };
 
 function copyExtra(output: Uint8Array, extra?: ExtraFields): number {
@@ -15,7 +15,11 @@ function copyExtra(output: Uint8Array, extra?: ExtraFields): number {
 }
 
 function headerSize(header: Header, output: Uint8Array): number {
-    return header.offset + copyExtra(output, header.extra);
+    const fields = header.extra;
+    const copied = copyExtra(output, fields);
+    let length = 0;
+    for (const key in fields) length += fields[key].length;
+    return header.offset + copied + length;
 }
 
 function makeHeader(offset: number): Header {
