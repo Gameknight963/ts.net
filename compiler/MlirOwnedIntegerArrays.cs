@@ -24,6 +24,8 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> GuardedRecordArrayTests = [];
     internal readonly HashSet<int> OwnedArrayFallbacks = [];
     internal readonly Dictionary<int, string> OwnedArrayRecordFields = [];
+    internal readonly Dictionary<int, int> RequiredByteListFields = [];
+    internal readonly HashSet<int> PresentByteListInitializers = [];
     internal readonly Dictionary<int, string> ClassArrayFieldStorage = [];
     internal readonly Dictionary<int, string> PayloadArrayViewStorage = [];
     internal readonly HashSet<int> OwnedArrayAssertions = [];
@@ -267,6 +269,7 @@ internal sealed partial class MlirCapturePlan
         var byteRecordBranches = new Dictionary<int, bool>();
         var byteRecordReads = new HashSet<int>();
         var byteRecordSnapshotReads = new HashSet<int>();
+        var requiredByteListFields = new Dictionary<int, int>();
         var pending = new Queue<int>();
         var viewSuccessors = new Dictionary<int, List<int>>();
         foreach (var (left, right) in PlainClasses.EquivalentPayloadArraySlots)
@@ -516,10 +519,12 @@ internal sealed partial class MlirCapturePlan
             required.Any(entry => values.GetValueOrDefault(entry.Key) != entry.Value) ||
             aliases.Any(alias => alias.Conversions.Any(site => !byteConversions.ContainsKey(site)))) return;
         var viewRecordFields = LinkGuardedRecordFields();
+        viewRecordFields.UnionWith(requiredByteListFields.Keys);
         // Representation follows values into their destinations. In particular a
         // view parameter does not force the caller's original array off byte[].
         var viewValues = arrayViews.Keys.ToHashSet();
         viewValues.UnionWith(byteRecordReads);
+        viewValues.UnionWith(requiredByteListFields.Keys);
         var views = new Queue<int>(viewValues);
         while (views.TryDequeue(out int current))
             if (viewSuccessors.TryGetValue(current, out var destinations))
@@ -602,6 +607,55 @@ internal sealed partial class MlirCapturePlan
         OwnedArrayFallbacks.UnionWith(fallbacks);
         foreach (var (id, storage) in recordFields)
             OwnedArrayRecordFields.Add(id, viewValues.Contains(id) ? ViewStorageForArray(storage) : storage);
+        if (requiredByteListFields.Count != 0)
+        {
+            var present = new Dictionary<int, bool>();
+            foreach (var (read, index) in requiredByteListFields) RequiredByteListFields.Add(read, index);
+            foreach (var (id, storage) in values)
+            {
+                var property = N(Parents.at(id));
+                if (storage == Uint8ArrayStorage && property.kind == NodeKind.Property && property.left == id &&
+                    N(Parents.at(Parents.at(id))).kind == NodeKind.Object && PresentListValue(id, budget: 16))
+                    PresentByteListInitializers.Add(id);
+            }
+
+            bool PresentListValue(int id, int budget)
+            {
+                if (budget == 0 || incoming[id] != 1 || values.GetValueOrDefault(id) != Uint8ArrayStorage) return false;
+                if (!present.TryAdd(id, false)) return present[id];
+                bool proven = PresentByteValue(id, budget) || FollowValue(id, budget - 1);
+                present[id] = proven;
+                return proven;
+            }
+
+            bool FollowValue(int id, int budget)
+            {
+                if (arrayViews.TryGetValue(id, out var window)) return PresentListValue(window.Window.Source, budget);
+                var node = N(id);
+                if (node.kind == NodeKind.Conditional)
+                    return PresentListValue(node.right, budget) && PresentListValue(node.third, budget);
+                if (node.kind == NodeKind.Call && calls[id].Count() == 1)
+                {
+                    var call = calls[id].Single().group;
+                    int owner = get_symbol(call.Function.symbol, c).function;
+                    return returned.ContainsKey(call.Function.symbol) && returns[owner].Any() &&
+                        returns[owner].All(exit => PresentListValue(N(exit).left, budget));
+                }
+                if (node.kind != NodeKind.Name || declarations[node.symbol].Count() != 1 ||
+                    Captured.Contains(node.symbol)) return false;
+                var (declaration, binding) = declarations[node.symbol].Single();
+                if (!binding.IsParameter)
+                    return binding.Scope > 0 && binding.Source is { constant: true, left: not 0 } local &&
+                        BindingPrecedes(declaration, id, incoming, c) && PresentListValue(local.left, budget);
+                if (optional.ContainsKey(node.symbol) ||
+                    !functions.TryGetValue(N(FunctionOwner(declaration)).symbol, out var group)) return false;
+                int position = 0;
+                for (int parameter = group.Function.children; parameter != 0; parameter = N(parameter).next, position++)
+                    if (parameter == declaration)
+                        return group.Arguments.All(arguments => PresentListValue(arguments[position], budget));
+                return false;
+            }
+        }
         GuardedRecordArrayTests.UnionWith(recordArrayTests);
         OwnedArrayAssertions.UnionWith(assertions);
         foreach (var (id, comparison) in presenceComparisons) OwnedArrayPresenceComparisons.Add(id, comparison);
@@ -667,10 +721,7 @@ internal sealed partial class MlirCapturePlan
 
         void LinkArrayValue(string storage, int source, int destination)
         {
-            if (ViewStorageForArray(storage) == null ||
-                windowCalls.Count == 0 && byteRecordReads.Count == 0 &&
-                PlainClasses.TupleMapCandidates.Count == 0 && PlainClasses.ArrayFields.Count == 0 &&
-                PlainClasses.PayloadArraySlots.Count == 0) return;
+            if (ViewStorageForArray(storage) == null) return;
             if (!viewSuccessors.TryGetValue(source, out var links)) viewSuccessors.Add(source, links = []);
             links.Add(destination);
         }
@@ -722,6 +773,7 @@ internal sealed partial class MlirCapturePlan
             foreach (var (reference, storage) in required)
             {
                 if (values.ContainsKey(reference)) continue;
+                if (storage == Uint8ArrayStorage && QueueRequiredByteListField(reference)) return true;
                 if (PlainProperty(reference) && calls[Parents.at(reference)].Any(site =>
                     site.group.Arguments[site.index].Contains(reference)) &&
                     QueueGuardedRecordField(reference, reference, storage)) return true;
@@ -757,6 +809,31 @@ internal sealed partial class MlirCapturePlan
                 return true;
             }
             return null;
+        }
+
+        bool QueueRequiredByteListField(int read)
+        {
+            if (!PlainProperty(read) || incoming[read] != 1 || recordFields.ContainsKey(read)) return false;
+            int receiver = N(read).left;
+            var name = N(receiver);
+            if (incoming[receiver] != 1 || name.kind != NodeKind.Name || Captured.Contains(name.symbol) ||
+                declarations[name.symbol].Count() != 1) return false;
+            var (declaration, binding) = declarations[name.symbol].Single();
+            if (binding is not { Scope: > 0, IsParameter: false, IsVar: false, Source:
+                { kind: NodeKind.Variable, constant: true, left: not 0 } local } ||
+                !BindingPrecedes(declaration, read, incoming, c)) return false;
+            var index = N(local.left);
+            var source = N(index.left);
+            if (index is not { kind: NodeKind.Index, right: not 0 } || incoming[local.left] != 1 ||
+                source.kind != NodeKind.Name || declarations[source.symbol].Count() != 1) return false;
+            var (listDeclaration, list) = declarations[source.symbol].Single();
+            if (list.Scope <= 0 || FunctionOwner(listDeclaration) != FunctionOwner(declaration) ||
+                Captured.Contains(source.symbol) || list.IsParameter || list.IsVar ||
+                list.Source is not { kind: NodeKind.Variable, constant: true, left: not 0 } sourceList ||
+                N(sourceList.left).kind != NodeKind.Array || !BindingPrecedes(listDeclaration, local.left, incoming, c)) return false;
+            requiredByteListFields.Add(read, local.left);
+            recordFields.Add(read, Uint8ArrayStorage);
+            return Queue(read, Uint8ArrayStorage);
         }
 
         bool PlanTupleElement(int element)

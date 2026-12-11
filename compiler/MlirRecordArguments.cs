@@ -1310,10 +1310,24 @@ internal sealed partial class MlirPlainClasses
             if (literals.Length == 0 && (component.Count != 1 ||
                 root.Optional is not { MayBeMissing: true, HasSuppliedValue: false } omitted ||
                 omitted.Rebindings.Count != 0 || projectedFields.Count == 0 || !reads.All(ProjectedRead))) continue;
-            var arrayFields = SelectOptionalArrayFields(reads.Concat(assignments));
+            var requiredByteReads = reads.Where(captures.RequiredByteListFields.ContainsKey).ToArray();
+            var requiredByteFields = requiredByteReads.Select(read => N(read).name).ToHashSet();
+            if (requiredByteFields.Count != 0 &&
+                (requiredByteReads.Any(read => !elementOrigins.TryGetValue(captures.RequiredByteListFields[read], out var list) ||
+                    !component.Contains(list) || !listAliasInputs.Contains(captures.RequiredByteListFields[read])) ||
+                 literals.Length == 0 || literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) ||
+                    requiredByteFields.Any(name => !literal.Value.Any(field => field.Name == name &&
+                        captures.PresentByteListInitializers.Contains(field.Initializer)))) ||
+                 assignments.Any(id => requiredByteFields.Contains(N(N(id).left).name)) ||
+                 component.Any(binding => binding.Deletes.Any(id =>
+                    requiredByteFields.Contains(RecordReadName(N(N(id).left), c)))))) continue;
+            var arrayFields = SelectOptionalArrayFields(reads.Concat(assignments)
+                .Where(id => !captures.RequiredByteListFields.ContainsKey(id)));
             if (arrayFields == null || arrayFields.Count != 0 &&
                 component.Any(binding => binding.List != null || binding.Missing.Count != 0 || binding.Patterns.Count != 0)) continue;
             var optionalFields = new Dictionary<int, Field>(arrayFields);
+            foreach (int name in requiredByteFields)
+                optionalFields.Add(name, new(name, 0, MlirCapturePlan.ByteViewStorage));
             var selfFields = literals.SelectMany(literal => literal.Value).Where(field => field.Storage == SelfRecordField)
                 .Select(field => field.Name).ToHashSet();
             var selfListFields = literals.SelectMany(literal => literal.Value).Where(field => field.Storage == SelfListField)
@@ -1460,7 +1474,8 @@ internal sealed partial class MlirPlainClasses
                      (field.Storage != "!tsnet.string" || expected.Storage != "!tsnet.optional_string") &&
                      (expected.Storage != primitiveField ||
                          field.Storage is not ("!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string" or "!tsnet.optional_string")) &&
-                     (!arrayFields.ContainsKey(field.Name) || MlirCapturePlan.ViewStorageForArray(field.Storage) != expected.Storage)))))
+                     (!arrayFields.ContainsKey(field.Name) && !requiredByteFields.Contains(field.Name) ||
+                         MlirCapturePlan.ViewStorageForArray(field.Storage) != expected.Storage)))))
                 continue;
             if (reads.Any(id => !fields.TryGetValue(RecordReadName(N(id), c), out var field) || Reads.ContainsKey(id) ||
                 (linkedInputs.ContainsKey(id) || recursiveListReceiverLinks.Contains(id)) && field.Storage != SelfRecordField ||
