@@ -1,3 +1,4 @@
+using Tsnet.Mlir;
 using static Tsnet.Compiler.CompilerFunctions;
 
 namespace Tsnet.Compiler;
@@ -185,6 +186,7 @@ internal sealed partial class MlirPlainClasses
                     N(node.left).kind is not (NodeKind.Object or NodeKind.Name or NodeKind.Call or NodeKind.Conditional or NodeKind.Index) &&
                     !(mutableLocal && N(node.left).kind is (NodeKind.Property or NodeKind.Assert)) &&
                     !(mutableLocal && MlirCapturePlan.IsExplicitUndefined(node.left, c)) &&
+                    !ExposedClosureRecordReads.ContainsKey(node.left) &&
                     !(node.constant && source.Scope > 0 && Shape(source.Storage) && LinkedPropertyRead(node.left) != 0)) continue;
             bindings.Add(node.symbol, new(source, optional: optional ? new(N(ReturnOwner(id)).left) : null,
                 hasDefault: hasDefault));
@@ -195,7 +197,7 @@ internal sealed partial class MlirPlainClasses
             N(id) is { kind: NodeKind.Name } name && captures.Bindings.TryGetValue(name.symbol, out var binding) &&
             binding is { Scope: 0, IsVar: false, IsParameter: false, Source: { constant: true, left: not 0 } source } &&
             N(source.left).kind == NodeKind.Object;
-        if (bindings.Count == 0 && captures.RootFunctions.Count == 0 && captures.ModuleArrows.Count == 0 && captures.ImmediateArrows.Count == 0 &&
+        if (bindings.Count == 0 && ClosureRecordSnapshots.Count == 0 && captures.RootFunctions.Count == 0 && captures.ModuleArrows.Count == 0 && captures.ImmediateArrows.Count == 0 &&
             literalLists.Count == 0 && TupleMapCandidates.Count == 0) return;
 
         var ids = Enumerable.Range(1, c.node_store.count());
@@ -268,6 +270,7 @@ internal sealed partial class MlirPlainClasses
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var hasDefinedNumber = DefinedRecordNumbers(c, captures, names, declarations, incoming, hasEval: false);
         var consumed = new HashSet<int>();
+        consumed.UnionWith(ClosureRecordSnapshots.Keys);
         var listAliasInputs = new HashSet<int>();
         var linkedReceivers = new HashSet<int>();
         var linkedInputs = new Dictionary<int, int>();
@@ -309,6 +312,8 @@ internal sealed partial class MlirPlainClasses
             {
                 NodeKind.Name => bindings.GetValueOrDefault(node.symbol),
                 NodeKind.Index => elementOrigins.GetValueOrDefault(id),
+                NodeKind.Property when ExposedClosureRecordReads.TryGetValue(id, out int source) =>
+                    bindings.GetValueOrDefault(source),
                 _ => resultCalls.GetValueOrDefault(id)
             };
         }
@@ -840,6 +845,8 @@ internal sealed partial class MlirPlainClasses
             foreach (int reference in names[symbol]) AddUse(binding, reference);
         }
         foreach (var (call, result) in resultCalls) AddUse(result, call);
+        foreach (int read in ExposedClosureRecordReads.Keys)
+            if (Origin(read) is {} source) AddUse(source, read);
         foreach (var (index, list) in elementOrigins) AddUse(list, index);
 
         bool PresentListItem(int id)
@@ -1439,6 +1446,9 @@ internal sealed partial class MlirPlainClasses
             }
         }
         while (changed);
+
+        if (ClosureRecordSnapshots.Values.Any(symbol => !bindings.TryGetValue(symbol, out var binding) || !HasLayout(binding)))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A returned object's record field needs a proven typed layout.");
 
         foreach (var group in owners)
             if (group.All(HasLayout))

@@ -14,6 +14,8 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, ClosureObject> ClosureMethods = [];
     internal readonly HashSet<int> ClosedClosureObjectMethods = [];
     internal readonly Dictionary<int, int> ExposedMixedArrayReads = [];
+    internal readonly Dictionary<int, int> ClosureRecordSnapshots = [];
+    internal readonly Dictionary<int, int> ExposedClosureRecordReads = [];
     internal readonly Dictionary<int, MixedArrayCaptureReaders> PendingMixedArrayCaptures = [];
     internal readonly Dictionary<int, int> SiblingClosureCalls = [];
     internal readonly Dictionary<int, ClosureMethodChoice> ConditionalClosureCalls = [];
@@ -183,7 +185,7 @@ internal sealed partial class MlirPlainClasses
 
             var methods = new Dictionary<int, Node>();
             var exposedArrays = new Dictionary<int, int>();
-            var scalarProperties = new Dictionary<int, Field>();
+            var snapshotProperties = new Dictionary<int, Field>();
             var choices = new Dictionary<int, ClosureMethodChoice>();
             var initializers = new List<ClosureInitializer>();
             var propertyNames = new HashSet<int>();
@@ -225,7 +227,20 @@ internal sealed partial class MlirPlainClasses
                     if (storage != null)
                     {
                         var field = new Field(property.name, valueId, storage);
-                        scalarProperties.Add(property.name, field);
+                        snapshotProperties.Add(property.name, field);
+                        initializers.Add(new(field, IsSelector: false));
+                        continue;
+                    }
+                }
+                if (!methodValue && value is { kind: NodeKind.Name } && declarations[value.symbol].Count() == 1)
+                {
+                    var (source, binding) = declarations[value.symbol].Single();
+                    if (stateDeclarations.Contains(source) && binding.Storage.type != 0 &&
+                        get_type(binding.Storage.type, c).kind is (TypeKind.Shape or TypeKind.Any) &&
+                        incoming[valueId] == 1 && captures.BindingPrecedes(source, valueId, incoming, c))
+                    {
+                        var field = new Field(property.name, valueId, "!tsnet.clr_record", RecordSnapshot: value.symbol);
+                        snapshotProperties.Add(property.name, field);
                         initializers.Add(new(field, IsSelector: false));
                         continue;
                     }
@@ -435,7 +450,7 @@ internal sealed partial class MlirPlainClasses
                 if (consumer is not { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
                     incoming[parent] != 1) return;
                 Field field = exposedArrays.TryGetValue(consumer.name, out int array) ? state[array] :
-                    scalarProperties.GetValueOrDefault(consumer.name);
+                    snapshotProperties.GetValueOrDefault(consumer.name);
                 if (field != null)
                 {
                     if (Reads.ContainsKey(parent) || !ReadOnlyUse(parent, c, captures.Parents, stopAtOuterProperty: true) ||
@@ -494,7 +509,10 @@ internal sealed partial class MlirPlainClasses
             {
                 Reads.Add(read, field);
                 if (exposedArrays.TryGetValue(field.Name, out int symbol)) ExposedMixedArrayReads.Add(read, symbol);
+                if (field.RecordSnapshot != 0) ExposedClosureRecordReads.Add(read, field.RecordSnapshot);
             }
+            foreach (var field in snapshotProperties.Values)
+                if (field.RecordSnapshot != 0) ClosureRecordSnapshots.Add(field.Initializer, field.RecordSnapshot);
             foreach (var (symbol, literals) in rowFields)
             {
                 captures.TypedArrayBindings.Add(symbol, MlirCapturePlan.StringArrayStorage);

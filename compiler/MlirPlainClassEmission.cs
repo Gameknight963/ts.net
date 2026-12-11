@@ -19,6 +19,7 @@ internal sealed partial class MlirFrontend
     string ClrFieldType(MlirPlainClasses.Field field) =>
         field.ArraySlot != 0 ? captures.ClassArrayFieldStorage[field.ArraySlot] :
         field.StoredClosure != 0 ? PlainClassType(captures.PlainClasses.ClosureMethods[field.StoredClosure].Layout) :
+        field.RecordSnapshot != 0 ? PlainClassType(captures.PlainClasses.LocalInstances[field.RecordSnapshot]) :
         field.CallbackSignature.symbol != 0 ? CallbackType(field.CallbackSignature) :
         field.RowLayout != null ? (field.Storage == "!tsnet.clr_record_list"
             ? PlainClassType(field.RowLayout, list: true) : NestedRowType(field.RowLayout)) :
@@ -319,6 +320,8 @@ internal sealed partial class MlirFrontend
             }
             return classes.RecursiveRecordReads.Contains(source) || classes.NullableRowResultCalls.Contains(source) ||
                 receiver.kind == NodeKind.Name && classes.NullableRecordBindings.Contains(receiver.symbol) ||
+                classes.ExposedClosureRecordReads.TryGetValue(source, out int snapshot) &&
+                    classes.NullableRecordBindings.Contains(snapshot) ||
                 classes.NullableListReads.Contains(source) && !IsBoundedClassIndex(source);
         }
 

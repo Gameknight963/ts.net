@@ -263,6 +263,35 @@ console.log(visited.matches(["entry", 2, 5]), visited.path.length);
 visited.path[2] = 8;
 console.log(visited.matches(["entry", 2, 8]), visited.matches(["entry", 2, 5]));
 
+interface PreviousEntry { offset: number }
+
+function makeRecordSnapshot(offset: number) {
+    let previous: PreviousEntry | undefined = offset >= 0 ? { offset } : undefined;
+    return {
+        previous,
+        matches: (other: number): boolean => offset === other,
+    };
+}
+
+function readRecordSnapshot(offset: number): number {
+    const result = makeRecordSnapshot(offset);
+    const previous = result.previous;
+    if (!result.matches(offset) || previous === undefined) return -1;
+    previous.offset = offset + 2;
+    console.log(previous === result.previous, previous === makeRecordSnapshot(offset).previous);
+    return result.previous ? result.previous.offset : -2;
+}
+
+function readUncheckedSnapshot(offset: number): number {
+    const result = makeRecordSnapshot(offset);
+    if (!result.matches(offset)) return -2;
+    // @ts-ignore: exercise the runtime check for a missing result field.
+    return result.previous.offset;
+}
+
+console.log(readRecordSnapshot(-1), readRecordSnapshot(4));
+try { readUncheckedSnapshot(-1); } catch { console.log("missing snapshot record"); }
+
 function snapshotField(label: string, value: number): number {
     console.log(label, value);
     if (value < 0) throw new Error("negative snapshot");
