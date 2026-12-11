@@ -153,6 +153,7 @@ internal sealed partial class MlirCapturePlan
             var node = get_node(id, c);
             if (NumberStringArrayLiterals.Contains(id)) return (0, id);
             if (numberStringArrayCalls.TryGetValue(id, out int symbol)) return (symbol, 0);
+            if (PlainClasses.ExposedMixedArrayReads.TryGetValue(id, out symbol)) return (symbol, 0);
             if (node.kind == NodeKind.Name && TypedArrayBindings.GetValueOrDefault(node.symbol) == NumberStringArrayStorage)
                 return (node.symbol, 0);
             id = MethodReceiver(node, "slice", c);

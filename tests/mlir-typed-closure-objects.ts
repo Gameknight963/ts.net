@@ -218,6 +218,7 @@ function makePathMatcher(key: string, offset: number, allowPrefix: boolean) {
     }
 
     return {
+        segments: path,
         matches: allowPrefix ? matchesPrefix : matchesExact,
         matchesSelf: (): boolean => matchesExact(path),
     };
@@ -228,3 +229,8 @@ const prefixMatcher = makePathMatcher("items", 4, true);
 console.log(exactMatcher.matches(["items", 3]), prefixMatcher.matches(["items"]));
 console.log(exactMatcher.matches(["items"]), prefixMatcher.matches(["items", 3]));
 console.log(exactMatcher.matches(["items", "*"]), prefixMatcher.matches([]), exactMatcher.matchesSelf());
+const exposedSegments = exactMatcher.segments;
+exposedSegments[1] = 9;
+console.log(exactMatcher.matches(["items", 9]), prefixMatcher.matches(["items", 9]));
+prefixMatcher.segments[0] = "other";
+console.log(prefixMatcher.matches(["other"]), exactMatcher.matches(["items"]), exactMatcher.segments.length);
