@@ -172,7 +172,8 @@ internal sealed partial class MlirPlainClasses
                 get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } type &&
                 (get_type(type.element, c).kind == TypeKind.Shape ||
                  IsNestedRecordList(type.element, c) ||
-                 prototypePushArguments.Count != 0 && get_type(type.element, c).kind == TypeKind.Any) &&
+                 get_type(type.element, c).kind == TypeKind.Any &&
+                 (prototypePushArguments.Count != 0 || CanInferFactoryList(binding))) &&
                 !Lists.ContainsKey(binding.Storage.symbol);
         }).ToArray();
         var fieldCandidates = captures.Declarations.Values.Where(binding => LocalConstant(binding) &&
@@ -279,6 +280,10 @@ internal sealed partial class MlirPlainClasses
             { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0, constant: false } array &&
             (!empty || array.children == 0);
 
+        bool CanInferFactoryList(MlirLexicalBinding binding) =>
+            LocalConstant(binding) && OrdinaryArray(binding.Source.left, empty: true) &&
+            !captures.TypedArrayBindings.ContainsKey(binding.Storage.symbol);
+
         void SelectList(MlirLexicalBinding binding, bool visitorCapture, HashSet<int> defaultArguments = null)
         {
             int list = binding.Storage.symbol, literal = binding.Source.left;
@@ -312,7 +317,7 @@ internal sealed partial class MlirPlainClasses
                     else fields = LiteralFields(item, c);
                     if (fields == null)
                     {
-                        if (N(item).kind is not (NodeKind.Name or NodeKind.Object)) return false;
+                        if (N(item).kind is not (NodeKind.Name or NodeKind.Object or NodeKind.Call)) return false;
                         deferredItems.Add(item);
                         continue;
                     }
@@ -431,6 +436,10 @@ internal sealed partial class MlirPlainClasses
             if (!hasTypedUse || deferredItems.Count == 0 &&
                 (layout == null || sorts.Values.Any(sort => sort.Reads.Any(read =>
                     !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number")))) return;
+            if (CanInferFactoryList(binding) && binding.Storage.type != 0 &&
+                get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } array &&
+                get_type(array.element, c).kind == TypeKind.Any && prototypePushArguments.Count == 0 &&
+                !deferredItems.Any(item => N(item).kind == NodeKind.Call)) return;
             if (flow.HasDefault && deferredItems.Count != 0) return;
             // Fixed numeric records already have a lowering that can eliminate
             // list storage and checked index conversions.

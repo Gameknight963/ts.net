@@ -806,6 +806,8 @@ internal sealed partial class MlirPlainClasses
             if (N(operation).kind == NodeKind.Call && !use.ArrayTest && !recursiveSearches.Contains(operation))
                 foreach (int item in Nodes(N(operation).children))
                     AddInput(use.Elements, item);
+        ILookup<RecordBinding, int> factoryReturns = null;
+        var listItemPresence = new Dictionary<int, bool>();
         foreach (var origin in listOrigins)
             foreach (int item in origin.List.DeferredItems)
             {
@@ -860,16 +862,36 @@ internal sealed partial class MlirPlainClasses
             if (Origin(read) is {} source) AddUse(source, read);
         foreach (var (index, list) in elementOrigins) AddUse(list, index);
 
-        bool PresentListItem(int id)
+        bool PresentListItem(int id, int budget = 64)
         {
-            for (int budget = 64; budget != 0; --budget)
+            if (budget == 0 || incoming[id] != 1) return false;
+            if (!listItemPresence.TryAdd(id, false)) return listItemPresence[id];
+            var item = N(id);
+            bool present;
+            switch (item.kind)
             {
-                if (N(id).kind == NodeKind.Object) return true;
-                if (N(id).kind != NodeKind.Name || Origin(id)?.Lexical is not
-                    { IsParameter: false, Source: { constant: true, left: not 0 } source }) return false;
-                id = source.left;
+                case NodeKind.Object:
+                    present = true;
+                    break;
+                case NodeKind.Name:
+                    present = Origin(id)?.Lexical is
+                        { IsParameter: false, Source: { constant: true, left: not 0 } source } &&
+                        PresentListItem(source.left, budget - 1);
+                    break;
+                case NodeKind.Call when resultCalls.TryGetValue(id, out var result) && directRecordResults.Contains(result):
+                    factoryReturns ??= returned.ToLookup(site => site.Binding, site => site.Expression);
+                    present = factoryReturns.Contains(result) &&
+                        factoryReturns[result].All(exit => PresentListItem(exit, budget - 1));
+                    break;
+                case NodeKind.Conditional:
+                    present = PresentListItem(item.right, budget - 1) && PresentListItem(item.third, budget - 1);
+                    break;
+                default:
+                    present = false;
+                    break;
             }
-            return false;
+            listItemPresence[id] = present;
+            return present;
         }
 
         bool UnauditedListIndex(int id) => consumed.Contains(id) && !listAliasInputs.Contains(id);
