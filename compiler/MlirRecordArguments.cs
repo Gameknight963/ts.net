@@ -138,6 +138,7 @@ internal sealed partial class MlirPlainClasses
     {
         // This marker is only used while matching literal properties against a proved layout.
         const string missingField = "";
+        const string emptyObjectInitializer = "empty object";
         const string primitiveField = MlirCapturePlan.PrimitiveValueStorage;
         Node N(int id) => get_node(id, c);
         bool Shape(Node node) => node.type != 0 && get_type(node.type, c).kind == TypeKind.Shape;
@@ -541,7 +542,11 @@ internal sealed partial class MlirPlainClasses
             else if ((directRecordParameters.Contains(binding) ||
                 binding.Lexical is { IsParameter: false, Scope: > 0 }) &&
                 AddLinkedInput(binding, id)) return;
-            else if (LiteralFields(id, c, leafStorage: LiteralFieldStorage, allowDeletionHint: true) is { } fields &&
+            else if (LiteralFields(id, c, leafStorage: value =>
+                binding.Lexical is { IsParameter: false, Scope: > 0, Source.constant: true } local &&
+                local.Source.left == id && N(value) is { kind: NodeKind.Object, left: 0, right: 0, third: 0,
+                    fourth: 0, children: 0, constant: false }
+                    ? emptyObjectInitializer : LiteralFieldStorage(value), allowDeletionHint: true) is { } fields &&
                 !RecordLiterals.ContainsKey(id))
             {
                 var links = fields.Where(field => field.Storage == SelfRecordField).ToArray();
@@ -1022,6 +1027,26 @@ internal sealed partial class MlirPlainClasses
         bool CanWriteOptionalString(int id) => MlirCapturePlan.IsExplicitUndefined(id, c) ||
             N(id).kind is not (NodeKind.Assert or NodeKind.Null) && OptionalStringStorage(id, c) != null;
 
+        bool InitializerOverwritten(RecordBinding binding, int name)
+        {
+            int symbol = binding.Lexical.Storage.symbol;
+            var writes = binding.Assignments.ToHashSet();
+            var stores = writes.Where(id => N(N(id).left).name == name).Select(id => captures.Parents.at(id))
+                .Where(statement => N(statement) is { kind: NodeKind.Expression } expression &&
+                    writes.Contains(expression.left) && incoming[statement] == 1 &&
+                    captures.Parents.at(statement) == N(ReturnOwner(statement)).left).ToArray();
+            // A direct property store doesn't expose the receiver. All other uses
+            // must come after a store in that same execution of the function.
+            return stores.Length != 0 && names[symbol].All(read =>
+            {
+                int member = captures.Parents.at(read);
+                int parent = captures.Parents.at(member);
+                return N(member).left == read && writes.Contains(parent) && N(parent).left == member ||
+                    stores.Any(store => ReturnOwner(store) == ReturnOwner(read) &&
+                        captures.BindingPrecedes(store, read, incoming, c));
+            });
+        }
+
         bool PrimitiveVisitorFieldWrite(Node write)
         {
             var member = N(write.left);
@@ -1294,6 +1319,9 @@ internal sealed partial class MlirPlainClasses
             primitiveFields.UnionWith(assignments.Where(id => PrimitiveVisitorFieldWrite(N(id)))
                 .Select(id => N(N(id).left).name));
             if (primitiveFields.Any(name => InheritedObjectProperty(name, c) || optionalFields.ContainsKey(name))) continue;
+            if (component.Any(binding => binding.Literals.Values.SelectMany(fields => fields).Any(field =>
+                field.Storage == emptyObjectInitializer && (recursive || !primitiveFields.Contains(field.Name) ||
+                    !InitializerOverwritten(binding, field.Name))))) continue;
             foreach (int name in primitiveFields) optionalFields.Add(name, new(name, 0, primitiveField));
             bool conflictingScalars = false;
             if (literals.Length != 0 && component.All(binding => binding.List == null && binding.Patterns.Count == 0))
@@ -1389,7 +1417,7 @@ internal sealed partial class MlirPlainClasses
                 .Any(sort => sort.Reads.Any(read => !fields.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number"))) continue;
             int requiredCount = layout.Length - optionalFields.Count;
             if (literals.Any(literal => literal.Value.Count(field => !optionalFields.ContainsKey(field.Name)) != requiredCount ||
-                literal.Value.Any(field => field.Storage != missingField &&
+                literal.Value.Any(field => field.Storage is not (missingField or emptyObjectInitializer) &&
                     (!fields.TryGetValue(field.Name, out var expected) ||
                      field.Storage != expected.Storage &&
                      (field.Storage != "!tsnet.string" || expected.Storage != "!tsnet.optional_string") &&
@@ -1552,6 +1580,7 @@ internal sealed partial class MlirPlainClasses
             {
                 var sourceOrder = (projectedLiterals.GetValueOrDefault(literal) ?? sourceFields).Select(field =>
                 {
+                    if (field.Storage == emptyObjectInitializer) return null;
                     string storage = layout.First(item => item.Name == field.Name).Storage;
                     if (field.Storage == primitiveField) PrimitiveRecordInputs.Add(field.Initializer);
                     if (storage == primitiveField) return field with { Storage = storage };

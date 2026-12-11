@@ -1109,23 +1109,20 @@ function collectPayloads(): void {
 collectPayloads();
 
 function writeVisitorPayloads(): number {
-    const entry: { value?: unknown } = { value: "initial" };
+    const entry: { value?: unknown } = { value: {} };
     let writes = 0;
     function save(value: unknown): void {
         entry.value = value;
         writes += 1;
+        const saved = entry.value;
+        if (typeof saved === "number") console.log(saved + 1);
+        else if (typeof saved === "boolean") console.log(saved);
+        else if (typeof saved === "string") console.log(saved.length);
+        else console.log(saved === null, saved === undefined);
     }
     save(undefined);
-    console.log(entry.value === undefined);
     visitPayloads({
-        literal: (value: unknown): void => {
-            save(value);
-            const saved = entry.value;
-            if (typeof saved === "number") console.log(saved + 1);
-            else if (typeof saved === "boolean") console.log(saved);
-            else if (typeof saved === "string") console.log(saved.length);
-            else console.log(saved === null);
-        }
+        literal: (value: unknown): void => { save(value); }
     });
     return writes;
 }
