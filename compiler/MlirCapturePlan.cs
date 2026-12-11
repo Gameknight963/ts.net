@@ -320,6 +320,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanReplacementCallbacks(c);
             result.PlanStringFallbacks(c);
             result.ValidateOwnedArrayRecordFields(c);
+            result.ValidateByteRecordFields(c);
             result.FinalizeRecordSortCaptures();
             result.PlanNumericArrayLocals(c);
             result.PlanClosedScalarParameters(c);

@@ -210,6 +210,7 @@ internal sealed partial class MlirPlainClasses
             .ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = RecordIncomingEdges(c);
+        var byteRecordFieldInitializers = captures.ByteRecordFields.Values.SelectMany(field => field.Values).ToHashSet();
         var tupleInputs = TupleMapCandidates.SelectMany(map => map.Values.Returns)
             .SelectMany(tuple => tuple.Elements).Where(id => N(id).kind == NodeKind.Name).ToHashSet();
         var tupleRecords = new Dictionary<int, RecordBinding>();
@@ -650,7 +651,8 @@ internal sealed partial class MlirPlainClasses
         string LiteralFieldStorage(int id) =>
             incoming[id] == 1 && MlirCapturePlan.IsMissingOwnedArrayValue(id, c)
                 ? missingField
-                : captures.OwnedArrayValueStorage(id, c) ??
+                : (byteRecordFieldInitializers.Contains(id) ? MlirCapturePlan.ByteRecordStorage : null) ??
+                  captures.OwnedArrayValueStorage(id, c) ??
                   OptionalStringStorage(id, c) ??
                   PrimitiveParameterFieldStorage(id) ??
                   (N(id).kind == NodeKind.Array && !ListLiterals.ContainsKey(id) &&
@@ -1328,6 +1330,28 @@ internal sealed partial class MlirPlainClasses
             var optionalFields = new Dictionary<int, Field>(arrayFields);
             foreach (int name in requiredByteFields)
                 optionalFields.Add(name, new(name, 0, MlirCapturePlan.ByteViewStorage));
+            var byteRecordFields = reads.Where(captures.ByteRecordFields.ContainsKey)
+                .Select(read => captures.ByteRecordFields[read]).GroupBy(field => field.Name);
+            bool validByteRecordFields = true;
+            foreach (var group in byteRecordFields)
+            {
+                int name = group.Key;
+                var holders = group.SelectMany(field => field.Holders).ToHashSet();
+                var values = group.SelectMany(field => field.Values).ToHashSet();
+                if (!group.All(field => component.Any(binding => binding.Lexical?.Storage.symbol == field.Receiver)) ||
+                    !holders.SetEquals(literals.Select(literal => literal.Key)) ||
+                    literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) ||
+                        literal.Value.Any(field => field.Name == name && !values.Contains(field.Initializer) &&
+                            !MlirCapturePlan.IsExplicitUndefined(field.Initializer, c))) ||
+                    assignments.Any(id => N(N(id).left).name == name) ||
+                    component.Any(binding => binding.Deletes.Any(id => RecordReadName(N(N(id).left), c) == name)) ||
+                    !optionalFields.TryAdd(name, new(name, 0, MlirCapturePlan.ByteRecordStorage)))
+                {
+                    validByteRecordFields = false;
+                    break;
+                }
+            }
+            if (!validByteRecordFields) continue;
             var selfFields = literals.SelectMany(literal => literal.Value).Where(field => field.Storage == SelfRecordField)
                 .Select(field => field.Name).ToHashSet();
             var selfListFields = literals.SelectMany(literal => literal.Value).Where(field => field.Storage == SelfListField)
@@ -1726,7 +1750,7 @@ internal sealed partial class MlirPlainClasses
         }
     }
 
-    static bool InheritedObjectProperty(int name, Compiler c) =>
+    internal static bool InheritedObjectProperty(int name, Compiler c) =>
         is_text(name, "constructor", c) || is_text(name, "toString", c) || is_text(name, "toLocaleString", c) ||
         is_text(name, "valueOf", c) || is_text(name, "hasOwnProperty", c) || is_text(name, "isPrototypeOf", c) ||
         is_text(name, "propertyIsEnumerable", c) || is_text(name, "__proto__", c) ||

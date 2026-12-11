@@ -10,6 +10,7 @@ internal sealed partial class MlirCapturePlan
     internal const string ByteRecordStorage = "!tsnet.byte_record";
     internal readonly HashSet<int> ByteRecordBindings = [];
     internal readonly HashSet<int> OptionalByteRecordParameters = [];
+    internal readonly Dictionary<int, ByteRecordField> ByteRecordFields = [];
     internal readonly HashSet<int> ByteRecordReturns = [];
     internal readonly HashSet<int> ByteRecordCreations = [];
     internal readonly HashSet<int> ByteRecordReads = [];
@@ -20,8 +21,22 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, bool> ByteRecordBranches = [];
     readonly HashSet<int> uncalledArrowBodies = [];
 
-    sealed record ByteRecordPlan(int[] Functions, int[] Bindings, int[] OptionalParameters, int[] Creations, int[] Reads,
+    internal sealed record ByteRecordField(int Receiver, int Name, int[] Holders, int[] Values);
+
+    sealed record ByteRecordPlan(int[] Functions, int[] Bindings, int[] OptionalParameters,
+        int[] Creations, int[] Reads, Dictionary<int, ByteRecordField> Fields,
         Dictionary<int, int> Writes, int[] KeyCalls, int[] KeyLoops, int[] SnapshotReads, Dictionary<int, bool> Branches);
+
+    void ValidateByteRecordFields(Compiler c)
+    {
+        foreach (int read in ByteRecordFields.Keys)
+        {
+            if (PlainClasses.Reads.GetValueOrDefault(read)?.Storage == ByteRecordStorage) continue;
+            var token = get_token(get_node(read, c).token, c);
+            throw new MlirTypedRejectionException(
+                $"Dynamic code is disabled. The byte record field at {token.line}:{token.column} needs a proven record layout.");
+        }
+    }
 
     internal bool InDeadByteRecordArm(int id, Compiler c, int[] incoming) =>
         InDeadByteRecordArm(id, ByteRecordBranches, c, incoming);
@@ -110,18 +125,48 @@ internal sealed partial class MlirCapturePlan
         var sites = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming)
             .ToDictionary(site => get_symbol(site.Function.symbol, c).function);
         ILookup<int, (int Owner, int Index)> callSites = null;
+        var fieldCandidates = new Dictionary<int, ByteRecordField>();
+        foreach (var (owner, site) in sites)
+        {
+            int position = 0;
+            foreach (int parameter in MlirPlainClasses.CallbackNodes(c, site.Function.children))
+            {
+                var formal = N(parameter);
+                int index = position++;
+                if (formal.constant || formal.type == 0 || get_type(formal.type, c).kind is not (TypeKind.Shape or TypeKind.Any) ||
+                    Captured.Contains(formal.symbol) || declarations[formal.symbol].Count() != 1) continue;
+                int[] holders = null;
+                foreach (int receiver in names[formal.symbol])
+                {
+                    int read = Parents.at(receiver);
+                    var member = N(read);
+                    int call = Parents.at(read);
+                    if (member is not { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                        member.left != receiver || MlirPlainClasses.InheritedObjectProperty(member.name, c) ||
+                        N(call).kind != NodeKind.Call || !TryForwardArgument(call, read, out int target, out int callee, out _) ||
+                        callee == owner || !N(target).constant) continue;
+                    holders ??= site.Arguments.Select(arguments => arguments[index]).ToArray();
+                    if (FieldValues(holders, member.name) is { Length: > 0 } values)
+                        fieldCandidates.Add(read, new(formal.symbol, member.name, holders, values));
+                }
+            }
+        }
+        var fieldUses = fieldCandidates.SelectMany(field => field.Value.Values.Select(value => (value, field.Key)))
+            .ToLookup(entry => entry.value, entry => entry.Key);
         var plans = new Dictionary<int, ByteRecordPlan>();
         var plannedCreations = new HashSet<int>();
         var plannedBindings = new HashSet<int>();
         var plannedReturns = new HashSet<int>();
         var literalRoots = Declarations.Values.Select(binding => binding.Source.left)
             .Concat(sites.Values.SelectMany(site => site.Arguments).SelectMany(arguments => arguments))
+            .Concat(fieldUses.Select(group => group.Key))
             .Where(id => PlainObject(N(id))).Distinct();
         foreach (int creation in literalRoots)
         {
             if (plannedCreations.Contains(creation)) continue;
             var symbols = new HashSet<int>();
             var optionalParameters = new Dictionary<int, int>();
+            var fields = new Dictionary<int, ByteRecordField>();
             var creations = new HashSet<int>();
             var reads = new HashSet<int>();
             var snapshotReads = new HashSet<int>();
@@ -143,7 +188,7 @@ internal sealed partial class MlirCapturePlan
                 creations.Overlaps(plannedCreations) || symbols.Overlaps(plannedBindings) ||
                 plannedReturns.Overlaps(returned.Keys)) continue;
             var plan = new ByteRecordPlan(returned.Keys.Select(function => sites[function].Function.symbol).ToArray(),
-                symbols.ToArray(), optionalParameters.Keys.ToArray(), creations.ToArray(), reads.ToArray(), writes,
+                symbols.ToArray(), optionalParameters.Keys.ToArray(), creations.ToArray(), reads.ToArray(), fields, writes,
                 keyCalls.ToArray(), keyLoops.ToArray(), snapshotReads.ToArray(), branches);
             plannedCreations.UnionWith(creations);
             plannedBindings.UnionWith(symbols);
@@ -271,31 +316,13 @@ internal sealed partial class MlirCapturePlan
                 {
                     if (!DirectCall(value, out int owner, out _) || !TrackReturns(owner)) return false;
                 }
+                else if (fieldCandidates.TryGetValue(value, out var field))
+                {
+                    fields.Add(value, field);
+                    if (!field.Values.All(Require)) return false;
+                }
                 else return false;
                 return Use(value);
-            }
-
-            bool DirectCall(int call, out int owner, out int index)
-            {
-                owner = index = 0;
-                callSites ??= sites.SelectMany(pair => pair.Value.Calls.Select((id, index) => (Call: id, Owner: pair.Key, Index: index)))
-                    .ToLookup(site => site.Call, site => (site.Owner, site.Index));
-                var matches = callSites[call];
-                if (matches.Count() != 1) return false;
-                (owner, index) = matches.Single();
-                return true;
-            }
-
-            bool TryForwardArgument(int call, int value, out int parameter, out int owner, out int position)
-            {
-                parameter = position = 0;
-                if (!DirectCall(call, out owner, out int index)) return false;
-                var site = sites[owner];
-                position = Array.IndexOf(site.Arguments[index], value);
-                if (position < 0) return false;
-                parameter = site.Function.children;
-                for (int i = 0; i < position; i++) parameter = N(parameter).next;
-                return parameter != 0;
             }
 
             static bool Conditional(Node node) => node is { kind: NodeKind.Conditional, left: not 0,
@@ -318,6 +345,7 @@ internal sealed partial class MlirCapturePlan
                 var use = N(parent);
                 if (incoming[value] != 1 || incoming[parent] != 1) return false;
                 if (!visitedUses.Add(value)) return true;
+                if (fieldUses.Contains(value)) return fieldUses[value].All(Require);
                 if (N(value) is { kind: NodeKind.Name } name && symbols.Contains(name.symbol) && PresenceRead(value))
                     return true;
                 if (IsObjectKeys(use, value)) return keyCalls.Add(parent);
@@ -458,6 +486,52 @@ internal sealed partial class MlirCapturePlan
             }
         }
         return plans;
+
+        int[] FieldValues(int[] holders, int name)
+        {
+            var values = new List<int>();
+            foreach (int holder in holders)
+            {
+                if (incoming[holder] != 1 || !PlainObject(N(holder))) return null;
+                bool found = false;
+                foreach (int id in MlirPlainClasses.CallbackNodes(c, N(holder).children))
+                {
+                    var field = N(id);
+                    if (field is not { kind: NodeKind.Property, name: not 0, left: not 0, right: 0,
+                            third: 0, fourth: 0, children: 0, constant: false } ||
+                        incoming[id] != 1 || is_text(field.name, "__proto__", c)) return null;
+                    if (field.name != name) continue;
+                    if (found || incoming[field.left] != 1) return null;
+                    found = true;
+                    if (PlainObject(N(field.left))) values.Add(field.left);
+                    else if (!IsExplicitUndefined(field.left, c)) return null;
+                }
+            }
+            return values.ToArray();
+        }
+
+        bool DirectCall(int call, out int owner, out int index)
+        {
+            owner = index = 0;
+            callSites ??= sites.SelectMany(pair => pair.Value.Calls.Select((id, index) => (Call: id, Owner: pair.Key, Index: index)))
+                .ToLookup(site => site.Call, site => (site.Owner, site.Index));
+            var matches = callSites[call];
+            if (matches.Count() != 1) return false;
+            (owner, index) = matches.Single();
+            return true;
+        }
+
+        bool TryForwardArgument(int call, int value, out int parameter, out int owner, out int position)
+        {
+            parameter = position = 0;
+            if (!DirectCall(call, out owner, out int index)) return false;
+            var site = sites[owner];
+            position = Array.IndexOf(site.Arguments[index], value);
+            if (position < 0) return false;
+            parameter = site.Function.children;
+            for (int i = 0; i < position; i++) parameter = N(parameter).next;
+            return parameter != 0;
+        }
     }
 
     static bool SafeByteRecordRead(int key, Compiler c)
