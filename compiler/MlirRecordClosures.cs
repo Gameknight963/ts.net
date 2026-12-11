@@ -749,8 +749,11 @@ internal sealed partial class MlirCapturePlan
                     VisitorStateFields.Add(symbol, field);
                     if (field.Storage == NumberStringArrayStorage)
                     {
-                        TypedArrayBindings.Add(symbol, NumberStringArrayStorage);
-                        NumberStringArrayLiterals.Add(declarations[symbol].Single().Value.Source.left);
+                        if (!PlainClasses.PendingMixedArrayCaptures.Remove(symbol))
+                        {
+                            TypedArrayBindings.Add(symbol, NumberStringArrayStorage);
+                            NumberStringArrayLiterals.Add(declarations[symbol].Single().Value.Source.left);
+                        }
                     }
                     Captured.Remove(symbol);
                 }
@@ -861,8 +864,9 @@ internal sealed partial class MlirCapturePlan
                 var fields = new Dictionary<int, MlirPlainClasses.Field>();
                 foreach (int symbol in symbols)
                 {
+                    var pending = PlainClasses.PendingMixedArrayCaptures.GetValueOrDefault(symbol);
                     if (!Captured.Contains(symbol) || declarations[symbol].Count() != 1 ||
-                        BindingAlreadyTyped(symbol) || LocalArrowCells.ContainsKey(symbol)) break;
+                        BindingAlreadyTyped(symbol) && pending == null || LocalArrowCells.ContainsKey(symbol)) break;
                     var (declaration, binding) = declarations[symbol].Single();
                     if (Owner(declaration) != enclosing || binding.IsVar) break;
                     string storage = ScalarClosureStorage(binding.Storage, c);
@@ -875,13 +879,19 @@ internal sealed partial class MlirCapturePlan
                         if (binding.Source is not { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 }) break;
                         int block = Parents.at(declaration), body = N(enclosing).left;
                         if (block != body && (Parents.at(block) != body || !IsDeclaratorGroup(block, incoming, c))) break;
-                        if (storage == null && IsMixedVisitorArray(symbol, declaration, binding.Source))
+                        if (storage == null && (pending != null ? TypedArrayBindings.GetValueOrDefault(symbol) == NumberStringArrayStorage :
+                            IsMixedVisitorArray(symbol, declaration, binding.Source)))
                             storage = NumberStringArrayStorage;
                     }
                     if (storage == null) break;
                     var readers = cohort.Where(target => target.Symbols.Contains(symbol)).ToArray();
                     if (readers.Any(target => !CaptureReady(declaration, binding, enclosing, target.Creation))) break;
                     var readerBodies = readers.Select(target => target.Function).ToHashSet();
+                    if (pending != null)
+                    {
+                        if (!readerBodies.SetEquals(pending.Visitors)) break;
+                        readerBodies.UnionWith(pending.Methods);
+                    }
                     if (!names[symbol].All(read => incoming[read] == 1 && (readerBodies.Contains(Owner(read)) ||
                         Owner(read) == enclosing && CaptureReady(declaration, binding, enclosing, read)))) break;
                     fields.Add(symbol, new(binding.Storage.name, 0, storage));

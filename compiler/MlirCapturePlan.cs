@@ -301,6 +301,8 @@ internal sealed partial class MlirCapturePlan
             if (result.PlainClasses.ConstructorRecordParameters.Any(symbol => !result.PlainClasses.LocalInstances.ContainsKey(symbol)))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A constructor argument needs a proven record layout.");
             result.PlanReturnedCallbackWrappers(c);
+            if (result.PlainClasses.PendingMixedArrayCaptures.Count != 0)
+                throw new MlirTypedRejectionException("Dynamic code is disabled. The returned object's mixed array also has a visitor capture without typed storage.");
             if (result.PlainClasses.PrimitiveRecordInputs.Any(id =>
                 result.ClosedScalarParameters.GetValueOrDefault(get_node(id, c).symbol) != PrimitiveValueStorage))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A record field can receive a general value.");

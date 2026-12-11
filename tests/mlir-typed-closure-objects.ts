@@ -234,3 +234,31 @@ exposedSegments[1] = 9;
 console.log(exactMatcher.matches(["items", 9]), prefixMatcher.matches(["items", 9]));
 prefixMatcher.segments[0] = "other";
 console.log(prefixMatcher.matches(["other"]), exactMatcher.matches(["items"]), exactMatcher.segments.length);
+
+function visitCoordinates(visitor: { value?: (offset: number) => void }): void {
+    function wrap(callback?: (offset: number) => void): (offset: number) => void {
+        return callback ? (offset: number): void => { callback(offset); } : (): void => {};
+    }
+    const value = wrap(visitor.value);
+    value(2);
+    value(5);
+}
+
+function visitAndMatch(key: string) {
+    const coordinates: (number | string)[] = [key];
+    visitCoordinates({
+        value: (offset: number): void => { coordinates.push(offset); },
+    });
+    return {
+        path: coordinates,
+        matches: (pattern: (number | string)[]): boolean => {
+            return pattern.length === coordinates.length &&
+                pattern[0] === coordinates[0] && pattern[1] === coordinates[1] && pattern[2] === coordinates[2];
+        },
+    };
+}
+
+const visited = visitAndMatch("entry");
+console.log(visited.matches(["entry", 2, 5]), visited.path.length);
+visited.path[2] = 8;
+console.log(visited.matches(["entry", 2, 8]), visited.matches(["entry", 2, 5]));

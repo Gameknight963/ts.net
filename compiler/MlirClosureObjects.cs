@@ -7,10 +7,12 @@ internal sealed partial class MlirPlainClasses
     internal sealed record ClosureObject(int? Self, Dictionary<int, Field> State, Field[] Layout,
         Field[] Selectors = null, int DelegateTarget = 0, bool ListReceiver = false);
     internal sealed record ClosureMethodChoice(Field Selector, Node WhenTrue, Node WhenFalse);
+    internal sealed record MixedArrayCaptureReaders(HashSet<int> Methods, HashSet<int> Visitors);
     internal readonly Dictionary<int, ClosureObject> ClosureObjects = [];
     internal readonly Dictionary<int, ClosureObject> ClosureMethods = [];
     internal readonly HashSet<int> ClosedClosureObjectMethods = [];
     internal readonly Dictionary<int, int> ExposedMixedArrayReads = [];
+    internal readonly Dictionary<int, MixedArrayCaptureReaders> PendingMixedArrayCaptures = [];
     internal readonly Dictionary<int, int> SiblingClosureCalls = [];
     internal readonly Dictionary<int, ClosureMethodChoice> ConditionalClosureCalls = [];
 
@@ -166,12 +168,13 @@ internal sealed partial class MlirPlainClasses
                 declarationCount--;
             }
             var literal = N(objectId);
-            var stateDeclarations = statements.Take(declarationCount)
-                .SelectMany(id => N(id) is { kind: NodeKind.Block, name: 0, children: not 0 } group ? List(group.children) : [id])
-                .ToArray();
+            var prelude = statements.Take(declarationCount)
+                .SelectMany(id => MlirCapturePlan.IsDeclaratorGroup(id, incoming, c) ? List(N(id).children) : [id]).ToArray();
+            bool hasExecutablePrelude = prelude.Any(id => !Declaration(id));
+            var stateDeclarations = prelude.Where(Declaration).ToArray();
             if (literal.right != 0 || literal.children == 0 || incoming[objectId] != 1 ||
                 RecordLiterals.ContainsKey(objectId) || ClosureObjects.ContainsKey(objectId) ||
-                !stateDeclarations.All(Declaration)) return;
+                hasExecutablePrelude && returns[factoryId].Any(id => id != statements[^1])) return;
             var parameters = List(factory.children).ToArray();
             if (!parameters.All(id => PlainParameter(id) && declarations[N(id).symbol].Count() == 1))
                 return;
@@ -317,13 +320,15 @@ internal sealed partial class MlirPlainClasses
             var state = new Dictionary<int, Field>();
             var rowFields = new Dictionary<int, int[]>();
             var mixedFields = new Dictionary<int, int>();
+            var sharedMixedCaptures = new Dictionary<int, MixedArrayCaptureReaders>();
             var fieldNames = new HashSet<int>();
             foreach (int id in parameters.Concat(stateDeclarations))
             {
                 var binding = N(id);
                 if (localMethods.ContainsKey(binding.symbol)) continue;
                 var references = names[binding.symbol].Where(read => Owner(read) != factoryId).ToArray();
-                if (references.Length == 0) continue;
+                if (references.Length == 0 || hasExecutablePrelude && !references.Any(read => methodIds.Contains(Owner(read))))
+                    continue;
                 string storage = ScalarStorage(id);
                 if (storage == null && CapturedRowLiterals(binding, methodIds) is {} literals)
                 {
@@ -335,14 +340,30 @@ internal sealed partial class MlirPlainClasses
                     storage = MlirCapturePlan.NumberStringArrayStorage;
                     mixedFields.Add(binding.symbol, binding.left);
                 }
+                var outsideMethods = references.Select(Owner).Where(reader => !methodIds.Contains(reader)).ToHashSet();
+                if (outsideMethods.Count != 0)
+                {
+                    if (storage != MlirCapturePlan.NumberStringArrayStorage || !captures.Captured.Contains(binding.symbol) ||
+                        !references.Any(read => methodIds.Contains(Owner(read))) ||
+                        names[binding.symbol].Any(read => Owner(read) == factoryId &&
+                            !captures.BindingPrecedes(id, read, incoming, c)) ||
+                        outsideMethods.Any(reader =>
+                        {
+                            int creation = captures.InlineVisitorCreation(reader, factoryId, c, incoming);
+                            return creation == 0 || !captures.BindingPrecedes(id, creation, incoming, c);
+                        })) return;
+                    sharedMixedCaptures.Add(binding.symbol,
+                        new(references.Select(Owner).Where(methodIds.Contains).ToHashSet(), outsideMethods));
+                }
                 int publicName = exposedArrays.FirstOrDefault(property => property.Value == binding.symbol).Key;
                 int fieldName = publicName == 0 ? binding.name : publicName;
-                if (storage == null || !references.All(read => methodIds.Contains(Owner(read)) && incoming[read] == 1) ||
+                if (storage == null || references.Any(read => incoming[read] != 1) ||
                     binding.constant && references.Any(read => N(Parent(read)).left == read &&
                         N(Parent(read)).kind is NodeKind.Assign or NodeKind.Update) ||
                     !fieldNames.Add(fieldName)) return;
                 state.Add(binding.symbol, new(fieldName, 0, storage));
             }
+            if (hasExecutablePrelude && sharedMixedCaptures.Count == 0) return;
             if (exposedArrays.Values.Any(symbol => !mixedFields.ContainsKey(symbol))) return;
             if (state.Count == 0 && selectors.Count == 0 || selectors.Any(selector => !fieldNames.Add(selector.Name))) return;
 
@@ -449,9 +470,10 @@ internal sealed partial class MlirPlainClasses
                 captures.TypedArrayBindings.Add(symbol, MlirCapturePlan.NumberStringArrayStorage);
                 captures.NumberStringArrayLiterals.Add(literalId);
             }
+            foreach (var (symbol, readers) in sharedMixedCaptures) PendingMixedArrayCaptures.Add(symbol, readers);
             captures.ElidedLocalFunctionBindings.UnionWith(localMethods.Keys);
             RecordComparisons.UnionWith(comparisons);
-            captures.Captured.ExceptWith(state.Keys);
+            captures.Captured.ExceptWith(state.Keys.Where(symbol => !sharedMixedCaptures.ContainsKey(symbol)));
             // Keep the lexical slot until every capturing function has a typed way to receive this record.
             foreach (int symbol in aliases.Keys)
             {
