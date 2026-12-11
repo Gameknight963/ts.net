@@ -37,7 +37,11 @@ function process(index: number): void {
     headers.push({ offset: 30 });
     headers.push(makeHeader(12), makeHeader(0));
     const header = headers[index];
-    console.log(headerSize(header, outputBuffer()));
+    if (index === 3) {
+        console.log(copyExtra(outputBuffer(), header.extra));
+        return;
+    }
+    console.log(headerSize(header, outputBuffer()), copyExtra(outputBuffer(), header.extra));
 }
 
 process(0);

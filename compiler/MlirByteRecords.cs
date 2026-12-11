@@ -140,32 +140,48 @@ internal sealed partial class MlirCapturePlan
                 int index = position++;
                 if (formal.constant || formal.type == 0 || get_type(formal.type, c).kind is not (TypeKind.Shape or TypeKind.Any) ||
                     Captured.Contains(formal.symbol) || declarations[formal.symbol].Count() != 1) continue;
-                (int[] Holders, int[] Indices)? sources = null;
-                foreach (int receiver in names[formal.symbol])
+                AddFieldCandidates(formal.symbol, owner, site.Arguments.Select(arguments => arguments[index]));
+            }
+        }
+        foreach (var (_, binding) in Declarations)
+        {
+            if (binding is not { Scope: > 0, IsVar: false, IsParameter: false, Source:
+                    { kind: NodeKind.Variable, constant: true, left: not 0, symbol: not 0 } source } ||
+                N(source.left).kind != NodeKind.Index || Captured.Contains(source.symbol) ||
+                declarations[source.symbol].Count() != 1) continue;
+            int owner = binding.Scope;
+            while (owner != 0 && N(owner).kind != NodeKind.Function) owner = Parents.at(owner);
+            if (owner != 0) AddFieldCandidates(source.symbol, owner, arguments: null);
+        }
+
+        void AddFieldCandidates(int symbol, int owner, IEnumerable<int> arguments)
+        {
+            (int[] Holders, int[] Indices)? sources = null;
+            foreach (int receiver in names[symbol])
+            {
+                if (arguments == null && LocalInitializer(receiver) == 0) continue;
+                int read = Parents.at(receiver);
+                var member = N(read);
+                if (member is not { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                    member.left != receiver || MlirPlainClasses.InheritedObjectProperty(member.name, c)) continue;
+                int declaration = Parents.at(read);
+                int alias = 0;
+                if (!OptionalArgument(read, owner))
                 {
-                    int read = Parents.at(receiver);
-                    var member = N(read);
-                    if (member is not { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
-                        member.left != receiver || MlirPlainClasses.InheritedObjectProperty(member.name, c)) continue;
-                    int declaration = Parents.at(read);
-                    int alias = 0;
-                    if (!OptionalArgument(read, owner))
-                    {
-                        if (!Declarations.TryGetValue(declaration, out var binding) ||
-                            binding is not { Scope: > 0, IsVar: false, IsParameter: false, Source:
-                                { kind: NodeKind.Variable, constant: true, symbol: not 0 } local } ||
-                            local.left != read || Captured.Contains(local.symbol) || declarations[local.symbol].Count() != 1 ||
-                            names[local.symbol].Any(use => LocalInitializer(use) != read) ||
-                            !names[local.symbol].Any(use => OptionalArgument(use, owner) ||
-                                N(Parents.at(use)) is { kind: NodeKind.ForIn } loop && loop.right == use)) continue;
-                        alias = local.symbol;
-                    }
-                    sources ??= HolderSources(site.Arguments.Select(arguments => arguments[index]));
-                    if (sources is { } source && source.Holders.Length != 0 && FieldValues(source.Holders, member.name) is {} values)
-                    {
-                        fieldCandidates.Add(read, new(formal.symbol, member.name, source.Holders, source.Indices, values));
-                        if (alias != 0) fieldAliases.Add(read, (owner, alias));
-                    }
+                    if (!Declarations.TryGetValue(declaration, out var binding) ||
+                        binding is not { Scope: > 0, IsVar: false, IsParameter: false, Source:
+                            { kind: NodeKind.Variable, constant: true, symbol: not 0 } local } ||
+                        local.left != read || Captured.Contains(local.symbol) || declarations[local.symbol].Count() != 1 ||
+                        names[local.symbol].Any(use => LocalInitializer(use) != read) ||
+                        !names[local.symbol].Any(use => OptionalArgument(use, owner) ||
+                            N(Parents.at(use)) is { kind: NodeKind.ForIn } loop && loop.right == use)) continue;
+                    alias = local.symbol;
+                }
+                sources ??= HolderSources(arguments ?? [receiver]);
+                if (sources is { } source && source.Holders.Length != 0 && FieldValues(source.Holders, member.name) is {} values)
+                {
+                    fieldCandidates.Add(read, new(symbol, member.name, source.Holders, source.Indices, values));
+                    if (alias != 0) fieldAliases.Add(read, (owner, alias));
                 }
             }
         }
