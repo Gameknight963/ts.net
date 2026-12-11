@@ -21,7 +21,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, bool> ByteRecordBranches = [];
     readonly HashSet<int> uncalledArrowBodies = [];
 
-    internal sealed record ByteRecordField(int Receiver, int Name, int[] Holders, int[] Values);
+    internal sealed record ByteRecordField(int Receiver, int Name, int[] Holders, int[] Indices, int[] Values);
 
     sealed record ByteRecordPlan(int[] Functions, int[] Bindings, int[] OptionalParameters,
         int[] Creations, int[] Reads, Dictionary<int, ByteRecordField> Fields,
@@ -135,7 +135,7 @@ internal sealed partial class MlirCapturePlan
                 int index = position++;
                 if (formal.constant || formal.type == 0 || get_type(formal.type, c).kind is not (TypeKind.Shape or TypeKind.Any) ||
                     Captured.Contains(formal.symbol) || declarations[formal.symbol].Count() != 1) continue;
-                int[] holders = null;
+                (int[] Holders, int[] Indices)? sources = null;
                 foreach (int receiver in names[formal.symbol])
                 {
                     int read = Parents.at(receiver);
@@ -145,9 +145,9 @@ internal sealed partial class MlirCapturePlan
                         member.left != receiver || MlirPlainClasses.InheritedObjectProperty(member.name, c) ||
                         N(call).kind != NodeKind.Call || !TryForwardArgument(call, read, out int target, out int callee, out _) ||
                         callee == owner || !N(target).constant) continue;
-                    holders ??= site.Arguments.Select(arguments => arguments[index]).ToArray();
-                    if (FieldValues(holders, member.name) is { Length: > 0 } values)
-                        fieldCandidates.Add(read, new(formal.symbol, member.name, holders, values));
+                    sources ??= HolderSources(site.Arguments.Select(arguments => arguments[index]));
+                    if (sources is { } source && FieldValues(source.Holders, member.name) is { Length: > 0 } values)
+                        fieldCandidates.Add(read, new(formal.symbol, member.name, source.Holders, source.Indices, values));
                 }
             }
         }
@@ -486,6 +486,73 @@ internal sealed partial class MlirCapturePlan
             }
         }
         return plans;
+
+        (int[] Holders, int[] Indices)? HolderSources(IEnumerable<int> arguments)
+        {
+            var holders = new HashSet<int>();
+            var indices = new HashSet<int>();
+            var checkedSources = new Dictionary<int, bool>();
+            return arguments.All(id => Collect(id, budget: 32)) ? (holders.ToArray(), indices.ToArray()) : null;
+
+            bool Collect(int id, int budget)
+            {
+                if (id == 0 || budget == 0 || incoming[id] != 1) return false;
+                if (!checkedSources.TryAdd(id, false)) return checkedSources[id];
+                var node = N(id);
+                bool proven = node.kind switch
+                {
+                    NodeKind.Object => PlainObject(node) && holders.Add(id),
+                    NodeKind.Name => Collect(LocalInitializer(id), budget - 1),
+                    NodeKind.Index => CollectList(id, node, budget - 1),
+                    NodeKind.Call => DirectCall(id, out int owner, out _) &&
+                        MlirPlainClasses.RecordReturnExpressions(sites[owner].Function, c, this, returns, incoming)
+                            is { Length: > 0 } exits && exits.All(exit => Collect(exit, budget - 1)),
+                    NodeKind.Conditional => Collect(node.right, budget - 1) && Collect(node.third, budget - 1),
+                    _ => false
+                };
+                checkedSources[id] = proven;
+                return proven;
+            }
+
+            bool CollectList(int id, Node index, int budget)
+            {
+                var key = N(index.right);
+                if (index is not { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                    key.type == 0 || get_type(key.type, c).kind != TypeKind.Number) return false;
+                var list = N(LocalInitializer(index.left));
+                if (list is not { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0, constant: false }) return false;
+                indices.Add(id);
+                return MlirPlainClasses.CallbackNodes(c, list.children)
+                    .Concat(PushItems(N(index.left).symbol)).All(item => Collect(item, budget));
+            }
+        }
+
+        int LocalInitializer(int read)
+        {
+            var node = N(read);
+            if (incoming[read] != 1 || node.kind != NodeKind.Name ||
+                Captured.Contains(node.symbol) || declarations[node.symbol].Count() != 1) return 0;
+            var (declaration, binding) = declarations[node.symbol].Single();
+            return binding is { Scope: > 0, IsParameter: false, IsVar: false, Source:
+                { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } local } &&
+                BindingPrecedes(declaration, read, incoming, c) ? local.left : 0;
+        }
+
+        // The final list proof audits all aliases, reads, and writes. Here we
+        // only find the sources that might carry byte-record initializers.
+        IEnumerable<int> PushItems(int symbol)
+        {
+            foreach (int read in names[symbol])
+            {
+                int member = Parents.at(read);
+                int call = Parents.at(member);
+                if (N(member) is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } access ||
+                    access.left != read || !is_text(access.name, "push", c) ||
+                    N(call) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } invocation ||
+                    invocation.left != member) continue;
+                foreach (int item in MlirPlainClasses.CallbackNodes(c, invocation.children)) yield return item;
+            }
+        }
 
         int[] FieldValues(int[] holders, int name)
         {

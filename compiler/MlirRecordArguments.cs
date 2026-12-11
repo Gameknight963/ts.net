@@ -1339,6 +1339,8 @@ internal sealed partial class MlirPlainClasses
                 var holders = group.SelectMany(field => field.Holders).ToHashSet();
                 var values = group.SelectMany(field => field.Values).ToHashSet();
                 if (!group.All(field => component.Any(binding => binding.Lexical?.Storage.symbol == field.Receiver)) ||
+                    group.SelectMany(field => field.Indices).Any(index => !listAliasInputs.Contains(index) ||
+                        !elementOrigins.TryGetValue(index, out var list) || !component.Contains(list)) ||
                     !holders.SetEquals(literals.Select(literal => literal.Key)) ||
                     literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) ||
                         literal.Value.Any(field => field.Name == name && !values.Contains(field.Initializer) &&
