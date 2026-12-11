@@ -3261,7 +3261,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.OwnedArrayViews.TryGetValue(id, out var window))
                         return CreateArrayView(window, n);
                     if (owner.captures.LocalArrowCalls.TryGetValue(id, out var localArrow))
-                        return EmitDirectCall(n, localArrow.Sites.Function);
+                    {
+                        Value? receiver = null;
+                        if (localArrow.UsesVisitorState)
+                            receiver = ClosureMethod is { } sharedState ? ClosureReceiver(sharedState) : VisitorState();
+                        return EmitDirectCall(n, localArrow.Sites.Function, closure: receiver);
+                    }
                     var calleeExpression = N(n.left);
                     if (calleeExpression.kind == NodeKind.FunctionValue &&
                         owner.captures.ImmediateArrows.TryGetValue(calleeExpression.symbol, out var immediate))

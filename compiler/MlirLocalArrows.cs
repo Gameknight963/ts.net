@@ -5,7 +5,7 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
-    internal sealed record LocalArrow(MlirPlainClasses.RootCallSites Sites, Node[] Captures);
+    internal sealed record LocalArrow(MlirPlainClasses.RootCallSites Sites, Node[] Captures, bool UsesVisitorState = false);
     internal sealed record VisitorHelper(LocalArrow Arrow, HashSet<int> Callers);
     sealed record LocalFunctionCandidate(int Declaration, int Owner, int Body, MlirPlainClasses.RootCallSites Sites);
     readonly record struct ScalarArrayCapture(int Literal, TypeKind Element, bool Mixed = false)
@@ -157,9 +157,7 @@ internal sealed partial class MlirCapturePlan
             var shared = captures.Values.ToArray();
             if (visitorHelper)
             {
-                if (Captured.Contains(binding) && shared.Length == 1 &&
-                    Bindings.TryGetValue(shared[0].symbol, out var source) &&
-                    !source.IsParameter && !source.Source.constant)
+                if (Captured.Contains(binding) && shared.Length != 0)
                     ProvisionalVisitorHelpers.Add(binding, new(new(functions[binding].Sites, shared), visitorCallers[binding]));
                 continue;
             }

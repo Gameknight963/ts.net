@@ -866,6 +866,28 @@ function readRangeMark(start: number): number {
 
 console.log(readRangeMark(1), readRangeMark(4), readRangeMark(-1), readRangeMark(1));
 
+function readRangeMarkWithHelper(start: number): number {
+    let mark: RangeMark | undefined = undefined;
+    let total = 0;
+    function setMark(offset: number): void {
+        total += offset;
+        if (total >= 0) mark = { offset: total };
+        else mark = undefined;
+    }
+    setMark(start);
+    visitRange({
+        enter: (offset: number): void => { setMark(offset); },
+        leave: (offset: number): void => {
+            setMark(mark ? offset : -offset);
+            total += 1;
+        }
+    });
+    setMark(1);
+    return total;
+}
+
+console.log(readRangeMarkWithHelper(1), readRangeMarkWithHelper(-6), readRangeMarkWithHelper(1));
+
 function collectVisitPath(label: string): (number | string)[] {
     const path: (number | string)[] = [];
     visitRange({
