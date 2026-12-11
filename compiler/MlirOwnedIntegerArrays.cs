@@ -41,6 +41,17 @@ internal sealed partial class MlirCapturePlan
 
     internal static bool ArrayViewStorage(string storage) => storage is ByteViewStorage or Uint16ViewStorage;
 
+    internal static bool IsArrayBufferViewTest(Node call, Compiler c)
+    {
+        if (call is not { kind: NodeKind.Call, left: not 0, children: not 0, right: 0, third: 0, fourth: 0 } ||
+            get_node(call.children, c) is not { kind: not NodeKind.Spread, next: 0 }) return false;
+        var member = get_node(call.left, c);
+        if (member is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+            !is_text(member.name, "isView", c)) return false;
+        var receiver = get_node(member.left, c);
+        return receiver.kind == NodeKind.BuiltinNamespace && is_text(get_token(receiver.token, c).text, "ArrayBuffer", c);
+    }
+
     internal static string ArrayStorageForView(string storage) => storage switch
     {
         ByteViewStorage => Uint8ArrayStorage,
@@ -329,6 +340,8 @@ internal sealed partial class MlirCapturePlan
             string storage = values[id];
             int parent = Parents.at(id);
             var use = N(parent);
+            if (use.children == id && (IsArrayBufferViewTest(use, c) || MlirPlainClasses.IsCertifiedArrayTest(use, c)))
+                continue;
             bool directArgument = use.kind is NodeKind.Call or NodeKind.Construct && use.left != id && calls.Contains(parent);
             if (byteRecordReads.Contains(id) && use.kind != NodeKind.Variable && !GuardArrayRead(id, storage))
             {
@@ -1165,6 +1178,11 @@ internal sealed partial class MlirCapturePlan
                 }
                 else if (incoming[parent] == 1 && PresenceComparison(use) is {} comparison && comparison.Operand == reference)
                     presenceComparisons.TryAdd(parent, comparison);
+                else if (use.children == reference &&
+                    (IsArrayBufferViewTest(use, c) || MlirPlainClasses.IsCertifiedArrayTest(use, c)))
+                {
+                    if (!Queue(reference, storage)) return false;
+                }
                 else if (use.left != reference || !IsNegation(use) &&
                     use.kind is not (NodeKind.If or NodeKind.Conditional))
                 {
@@ -1182,6 +1200,7 @@ internal sealed partial class MlirCapturePlan
                 var node = N(id);
                 if (IsNegation(node)) return !PresenceOnTrue(node.left, test, allowSnapshot);
                 if (id != 0 && incoming[id] == 1 && PresenceComparison(node) is {} comparison) return comparison.PresentOnTrue;
+                if (id != 0 && incoming[id] == 1 && IsArrayBufferViewTest(node, c) && ArrayName(node.children)) return true;
                 if (node.kind != NodeKind.Name) return null;
                 if (node.symbol == symbol) return true;
                 if (!allowSnapshot || declarations[node.symbol].Count() != 1 || Captured.Contains(node.symbol)) return null;
@@ -1489,22 +1508,27 @@ internal sealed partial class MlirFrontend
             module.AppendLine($"  func.func private @__tsnet_number_array_from_bytes({RawByteArray}) -> {NumericArrayStorage}");
             module.AppendLine($"  func.func private @__tsnet_number_array_from_byte_view({ByteViewStorage}) -> {NumericArrayStorage}");
         }
-        foreach (string type in captures.OptionalOwnedArrayParameters.Concat(captures.NullableOwnedArrayLocals)
+        var optionalArrays = captures.OptionalOwnedArrayParameters.Concat(captures.NullableOwnedArrayLocals)
                      .Select(symbol => MlirCapturePlan.ArrayStorageForView(captures.TypedArrayBindings[symbol]))
                      .Concat(captures.OwnedArrayRecordFields.Values.Select(MlirCapturePlan.ArrayStorageForView))
                      .Concat(captures.PlainClasses.PayloadArrayAccesses.Values.Select(field => field.Storage))
-                     .Concat(captures.GuardedOwnedArrayReads.Values).Distinct())
+                     .Concat(captures.GuardedOwnedArrayReads.Values).Distinct().ToArray();
+        foreach (string type in optionalArrays)
         {
             string family = IntegerArrayFamily(type);
             module.AppendLine($"  func.func private @__tsnet_missing_{family}_array() -> {type}");
             module.AppendLine($"  func.func private @__tsnet_null_{family}_array() -> {type}");
-            module.AppendLine($"  func.func private @__tsnet_{family}_array_present({type}) -> i1");
             if (captures.GuardedOwnedArrayReads.ContainsValue(type))
             {
                 module.AppendLine($"  func.func private @__tsnet_require_{family}_array_index({type}, !tsnet.number) -> {type}");
                 module.AppendLine($"  func.func private @__tsnet_checked_{family}_array_length({type}) -> f64");
             }
         }
+        var ownedArrays = captures.OwnedIntegerConstructions.Values.Concat(captures.TypedArrayBindings.Values)
+            .Where(MlirCapturePlan.OwnedIntegerStorage);
+        if (captures.HasOwnedByteArrays) ownedArrays = ownedArrays.Append(RawByteArray);
+        foreach (string type in optionalArrays.Concat(ownedArrays).Distinct())
+            module.AppendLine($"  func.func private @__tsnet_{IntegerArrayFamily(type)}_array_present({type}) -> i1");
         if (captures.OwnedByteCopies.Count != 0)
             module.AppendLine("  func.func private @__tsnet_copy_byte_window(!tsnet.uint8_array, !tsnet.number, !tsnet.number) -> !tsnet.uint8_array");
         if (captures.OwnedByteSets.Count != 0)
@@ -1595,6 +1619,26 @@ internal sealed partial class MlirFrontend
         Value OwnedArrayPresent(Value value) => MlirCapturePlan.ArrayViewStorage(value.Type)
             ? Call($"__tsnet_{ViewFamily(value.Type)}_view_present", "i1", value)
             : Call($"__tsnet_{IntegerArrayFamily(value.Type)}_array_present", "i1", value);
+
+        Value TestArrayView(Node call, bool testForView)
+        {
+            // This path is only used in typed assemblies. Dynamic builtin
+            // writes or aliases cause the assembly to use compatibility mode.
+            var argument = N(call.children);
+            if (argument.kind is NodeKind.Null or NodeKind.Undefined)
+            {
+                if (argument.left != 0) DiscardExpression(argument.left);
+                return Boolean(false);
+            }
+            var value = Expression(call.children);
+            if (MlirCapturePlan.OwnedIntegerStorage(value.Type) || MlirCapturePlan.ArrayViewStorage(value.Type))
+                return testForView ? OwnedArrayPresent(value) : Boolean(false);
+            if (testForView && (value.Type is "f64" or "i1" or "!tsnet.string" or "void" or
+                NumericArrayStorage or StringArrayStorage or RegExpArrayStorage or ByteRecordStorage or
+                MlirCapturePlan.PrimitiveValueStorage || value.Type.StartsWith("!tsnet.clr_record", StringComparison.Ordinal)))
+                return Boolean(false);
+            throw RejectTyped(call, "The array test needs proven typed storage");
+        }
 
         Value MissingOwnedArrayArgument(Node parameter) => MissingOwnedArray(owner.StorageType(parameter));
 

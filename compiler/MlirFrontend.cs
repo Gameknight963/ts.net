@@ -3260,6 +3260,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         _ = Expression(n.children);
                         return Boolean(false);
                     }
+                    if (owner.NoDynamic && MlirCapturePlan.IsArrayBufferViewTest(n, C)) return TestArrayView(n, testForView: true);
+                    if (owner.NoDynamic && MlirPlainClasses.IsCertifiedArrayTest(n, C)) return TestArrayView(n, testForView: false);
                     if (owner.captures.PlainClasses.SiblingClosureCalls.TryGetValue(id, out int sibling))
                         return EmitDirectCall(n, owner.functions[sibling], closure: ClosureReceiver(ClosureMethod));
                     if (owner.captures.PlainClasses.ConditionalClosureCalls.TryGetValue(id, out var choice))
