@@ -106,8 +106,7 @@ internal sealed partial class MlirFrontend
                 var node = N(id);
                 if (node.kind == NodeKind.Spread)
                     throw RejectTyped(node, "Spread arguments require the compatibility path");
-                if (node.kind != NodeKind.Undefined) Expression(id);
-                else if (node.left != 0) Expression(node.left);
+                DiscardExpression(id);
             }
         }
 

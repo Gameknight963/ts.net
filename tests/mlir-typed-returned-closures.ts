@@ -442,6 +442,12 @@ function callOmittedShortWrapper(value: number): number {
 }
 console.log(callOmittedShortWrapper(3));
 
+function reportWithSurplusArguments(report: (index: number, token: unknown, extra: unknown) => void): void {
+    report(3, null, false && (console.log("unexpected argument"), null));
+    report(4, (console.log("before report"), null), void console.log("last argument"));
+}
+reportWithSurplusArguments((index: number): void => { console.log("reported", index); });
+
 function callGenericWrapper(text: string): number {
     function wrap<T>(callback?: (value: T) => void): (value: T) => void {
         return callback
