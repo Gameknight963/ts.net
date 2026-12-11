@@ -262,3 +262,28 @@ const visited = visitAndMatch("entry");
 console.log(visited.matches(["entry", 2, 5]), visited.path.length);
 visited.path[2] = 8;
 console.log(visited.matches(["entry", 2, 8]), visited.matches(["entry", 2, 5]));
+
+function snapshotField(label: string, value: number): number {
+    console.log(label, value);
+    if (value < 0) throw new Error("negative snapshot");
+    return value;
+}
+
+function makeSnapshot(initial: number, forward: boolean) {
+    let count = initial;
+    function increment(): number { return ++count; }
+    function decrement(): number { return --count; }
+    return {
+        count,
+        beforeSelector: snapshotField("before selector", count),
+        step: ++count > 0 && forward ? increment : decrement,
+        afterSelector: snapshotField("after selector", count),
+        read: (): number => count,
+    };
+}
+
+const snapshot = makeSnapshot(2, true);
+console.log(snapshot.count, snapshot.beforeSelector, snapshot.afterSelector, snapshot.step(), snapshot.read());
+console.log(snapshot.count, snapshot.afterSelector);
+try { makeSnapshot(-1, true).read(); }
+catch { console.log("caught snapshot initializer"); }

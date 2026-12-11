@@ -1,3 +1,4 @@
+using System.Text;
 using static Tsnet.Compiler.CompilerFunctions;
 
 namespace Tsnet.Compiler;
@@ -5,7 +6,8 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirPlainClasses
 {
     internal sealed record ClosureObject(int? Self, Dictionary<int, Field> State, Field[] Layout,
-        Field[] Selectors = null, int DelegateTarget = 0, bool ListReceiver = false);
+        ClosureInitializer[] Initializers = null, int DelegateTarget = 0, bool ListReceiver = false);
+    internal sealed record ClosureInitializer(Field Field, bool IsSelector);
     internal sealed record ClosureMethodChoice(Field Selector, Node WhenTrue, Node WhenFalse);
     internal sealed record MixedArrayCaptureReaders(HashSet<int> Methods, HashSet<int> Visitors);
     internal readonly Dictionary<int, ClosureObject> ClosureObjects = [];
@@ -181,8 +183,10 @@ internal sealed partial class MlirPlainClasses
 
             var methods = new Dictionary<int, Node>();
             var exposedArrays = new Dictionary<int, int>();
+            var scalarProperties = new Dictionary<int, Field>();
             var choices = new Dictionary<int, ClosureMethodChoice>();
-            var selectors = new List<Field>();
+            var initializers = new List<ClosureInitializer>();
+            var propertyNames = new HashSet<int>();
             var methodIds = new HashSet<int>();
             var localMethods = new Dictionary<int, Node>();
             var memberReferences = new HashSet<int>();
@@ -193,7 +197,7 @@ internal sealed partial class MlirPlainClasses
                 var property = N(id);
                 if (property is not { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0, fourth: 0,
                     children: 0, constant: false } || is_text(property.name, "__proto__", c) ||
-                    exposedArrays.ContainsKey(property.name) || methods.ContainsKey(property.name)) return;
+                    !propertyNames.Add(property.name)) return;
                 int valueId = property.left;
                 var value = N(valueId);
                 if (value.kind == NodeKind.Name && incoming[valueId] == 1 &&
@@ -204,6 +208,25 @@ internal sealed partial class MlirPlainClasses
                     {
                         if (exposedArrays.ContainsValue(value.symbol)) return;
                         exposedArrays.Add(property.name, value.symbol);
+                        continue;
+                    }
+                }
+                bool methodValue = IsMethodReference(value) ||
+                    value.kind == NodeKind.Conditional && (IsMethodReference(N(value.right)) || IsMethodReference(N(value.third)));
+                if (!methodValue && value.type != 0 && incoming[valueId] == 1)
+                {
+                    string storage = get_type(value.type, c).kind switch
+                    {
+                        TypeKind.Number => "!tsnet.number",
+                        TypeKind.Boolean => "!tsnet.optional_boolean",
+                        TypeKind.String => "!tsnet.optional_string",
+                        _ => null
+                    };
+                    if (storage != null)
+                    {
+                        var field = new Field(property.name, valueId, storage);
+                        scalarProperties.Add(property.name, field);
+                        initializers.Add(new(field, IsSelector: false));
                         continue;
                     }
                 }
@@ -218,11 +241,15 @@ internal sealed partial class MlirPlainClasses
                             .SequenceEqual(List(alternative.children).Select(parameter => N(parameter).type))) return;
                     var selector = new Field(property.name, value.left, "i1");
                     if (!choices.TryAdd(property.name, new(selector, method, alternative))) return;
-                    selectors.Add(selector);
+                    initializers.Add(new(selector, IsSelector: true));
                 }
                 else if (!MemberMethod(valueId, out method)) return;
                 if (!methods.TryAdd(property.name, method)) return;
             }
+
+            bool IsMethodReference(Node value) => value.kind == NodeKind.FunctionValue ||
+                value.kind == NodeKind.Name && (localFunctions.ContainsKey(value.symbol) ||
+                    captures.RootFunctions.ContainsKey(value.symbol) || captures.ModuleArrows.ContainsKey(value.symbol));
 
             bool MemberMethod(int valueId, out Node method)
             {
@@ -321,7 +348,6 @@ internal sealed partial class MlirPlainClasses
             var rowFields = new Dictionary<int, int[]>();
             var mixedFields = new Dictionary<int, int>();
             var sharedMixedCaptures = new Dictionary<int, MixedArrayCaptureReaders>();
-            var fieldNames = new HashSet<int>();
             foreach (int id in parameters.Concat(stateDeclarations))
             {
                 var binding = N(id);
@@ -356,16 +382,15 @@ internal sealed partial class MlirPlainClasses
                         new(references.Select(Owner).Where(methodIds.Contains).ToHashSet(), outsideMethods));
                 }
                 int publicName = exposedArrays.FirstOrDefault(property => property.Value == binding.symbol).Key;
-                int fieldName = publicName == 0 ? binding.name : publicName;
                 if (storage == null || references.Any(read => incoming[read] != 1) ||
                     binding.constant && references.Any(read => N(Parent(read)).left == read &&
-                        N(Parent(read)).kind is NodeKind.Assign or NodeKind.Update) ||
-                    !fieldNames.Add(fieldName)) return;
+                        N(Parent(read)).kind is NodeKind.Assign or NodeKind.Update)) return;
+                int fieldName = publicName == 0 ? binding.name : publicName;
                 state.Add(binding.symbol, new(fieldName, 0, storage));
             }
             if (hasExecutablePrelude && sharedMixedCaptures.Count == 0) return;
             if (exposedArrays.Values.Any(symbol => !mixedFields.ContainsKey(symbol))) return;
-            if (state.Count == 0 && selectors.Count == 0 || selectors.Any(selector => !fieldNames.Add(selector.Name))) return;
+            if (state.Count == 0 && initializers.Count == 0) return;
 
             var uses = new Queue<int>(directCalls ?? []);
             if (directCalls == null)
@@ -381,7 +406,7 @@ internal sealed partial class MlirPlainClasses
             var conditionalCalls = new Dictionary<int, ClosureMethodChoice>();
             var values = new HashSet<int>();
             var comparisons = new HashSet<int>();
-            var exposedReads = new Dictionary<int, int>();
+            var exposedReads = new Dictionary<int, Field>();
             while (uses.TryDequeue(out int use))
             {
                 if (!values.Add(use)) return;
@@ -409,10 +434,12 @@ internal sealed partial class MlirPlainClasses
                 }
                 if (consumer is not { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
                     incoming[parent] != 1) return;
-                if (exposedArrays.TryGetValue(consumer.name, out int array))
+                Field field = exposedArrays.TryGetValue(consumer.name, out int array) ? state[array] :
+                    scalarProperties.GetValueOrDefault(consumer.name);
+                if (field != null)
                 {
                     if (Reads.ContainsKey(parent) || !ReadOnlyUse(parent, c, captures.Parents, stopAtOuterProperty: true) ||
-                        !exposedReads.TryAdd(parent, array)) return;
+                        !exposedReads.TryAdd(parent, field)) return;
                     continue;
                 }
                 if (!methods.TryGetValue(consumer.name, out var method)) return;
@@ -429,8 +456,16 @@ internal sealed partial class MlirPlainClasses
             if (calls.Count == 0 && conditionalCalls.Count == 0 ||
                 comparisons.Any(id => !values.Contains(N(id).left) || !values.Contains(N(id).right))) return;
 
-            var layout = state.Values.Concat(selectors).ToArray();
-            var closure = new ClosureObject(self, state, layout, selectors.Count == 0 ? null : selectors.ToArray());
+            var fieldNames = initializers.Select(initializer => initializer.Field.Name).Concat(exposedArrays.Keys).ToHashSet();
+            int nextPrivateField = 0;
+            foreach (int symbol in state.Keys.ToArray())
+                if (!exposedArrays.ContainsValue(symbol))
+                {
+                    var capture = state[symbol];
+                    state[symbol] = capture with { Name = ReserveCaptureField(capture.Name) };
+                }
+            var layout = state.Values.Concat(initializers.Select(initializer => initializer.Field)).ToArray();
+            var closure = new ClosureObject(self, state, layout, initializers.Count == 0 ? null : initializers.ToArray());
             ClosureObjects.Add(objectId, closure);
             if (self is int bindingSymbol)
             {
@@ -455,10 +490,10 @@ internal sealed partial class MlirPlainClasses
             foreach (var (call, method) in calls) Calls.Add(call, method);
             foreach (var (call, method) in siblingCalls) SiblingClosureCalls.Add(call, method);
             foreach (var (call, choice) in conditionalCalls) ConditionalClosureCalls.Add(call, choice);
-            foreach (var (read, symbol) in exposedReads)
+            foreach (var (read, field) in exposedReads)
             {
-                Reads.Add(read, state[symbol]);
-                ExposedMixedArrayReads.Add(read, symbol);
+                Reads.Add(read, field);
+                if (exposedArrays.TryGetValue(field.Name, out int symbol)) ExposedMixedArrayReads.Add(read, symbol);
             }
             foreach (var (symbol, literals) in rowFields)
             {
@@ -482,6 +517,25 @@ internal sealed partial class MlirPlainClasses
                 else captures.Captured.Remove(symbol);
             }
             captures.Captured.ExceptWith(localMethods.Keys);
+
+            int ReserveCaptureField(int name)
+            {
+                if (!fieldNames.Any(existing => same(existing, name, c)))
+                {
+                    fieldNames.Add(name);
+                    return name;
+                }
+                // A public snapshot and a live capture can have the same source name.
+                string privateName;
+                do { privateName = $"$capture{nextPrivateField++}"; }
+                while (fieldNames.Any(existing => is_text(existing, privateName, c)));
+                byte[] bytes = Encoding.UTF8.GetBytes(privateName);
+                int start = c.source.length();
+                c.source.append(bytes);
+                int field = source_text(start, bytes.Length, c);
+                fieldNames.Add(field);
+                return field;
+            }
 
             bool IsMixedCapture(int id, Node binding) =>
                 binding is { constant: true, left: not 0 } &&

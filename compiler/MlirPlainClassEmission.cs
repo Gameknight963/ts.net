@@ -42,8 +42,8 @@ internal sealed partial class MlirFrontend
         {
             string type = owner.PlainClassType(closure.Layout);
             var instance = Instruction($"\"tsnet.clr_record_new\"() : () -> {type}", type);
-            foreach (var selector in closure.Selectors ?? [])
-                WriteClrField(instance, selector, Condition(selector.Initializer), node);
+            foreach (var (field, isSelector) in closure.Initializers ?? [])
+                WriteClrField(instance, field, isSelector ? Condition(field.Initializer) : Expression(field.Initializer), node);
             foreach (var (symbol, field) in closure.State)
             {
                 var binding = Binding(symbol);
