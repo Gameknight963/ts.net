@@ -2885,8 +2885,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (owner.captures.ProjectedCallbackOptionValues.TryGetValue(id, out var option))
                 return CallbackOption(option.Target, option.Signature.symbol == 0 ? "i1" : owner.CallbackType(option.Signature));
             if (owner.captures.ByteRecordCreations.Contains(id))
-                return Call(owner.captures.EnumerableByteRecordCreations.Contains(id)
-                    ? "__tsnet_new_enumerable_byte_record" : "__tsnet_new_byte_record", ByteRecordStorage);
+                return CreateByteRecord(id);
             if (owner.captures.ByteRecordKeyCalls.Contains(id))
                 return Call("__tsnet_byte_record_keys", StringArrayStorage,
                     Expect(Expression(N(id).children), ByteRecordStorage, N(id)));

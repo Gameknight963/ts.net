@@ -449,6 +449,7 @@ internal sealed partial class MlirCapturePlan
             }
             else if (use.right == id && PlainAssignment(use, c) && N(use.left).kind is NodeKind.Index or NodeKind.Property &&
                 PlanByteRecordWrite(parent, storage)) continue;
+            else if (use is { kind: NodeKind.Property } && use.left == id && PlanByteRecordWrite(parent, storage)) continue;
             else if (use.right == id && PlainAssignment(use, c) && PlainProperty(use.left))
             {
                 if (!recordFields.TryAdd(parent, storage)) return;
@@ -557,7 +558,7 @@ internal sealed partial class MlirCapturePlan
             ByteRecordBindings.UnionWith(record.Bindings);
             ByteRecordCreations.UnionWith(record.Creations);
             ByteRecordReads.UnionWith(record.Reads);
-            ByteRecordWrites.UnionWith(record.Writes.Keys);
+            ByteRecordWrites.UnionWith(record.Writes.Keys.Where(site => N(site).kind == NodeKind.Assign));
             if (record.KeyCalls.Length != 0 || record.KeyLoops.Length != 0)
             {
                 EnumerableByteRecordCreations.UnionWith(record.Creations);

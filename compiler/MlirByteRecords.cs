@@ -25,8 +25,8 @@ internal sealed partial class MlirCapturePlan
         HashSet<int> module, int[] incoming)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
-        bool EmptyObject(int id) => incoming[id] == 1 && N(id) is
-            { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false };
+        bool PlainObject(Node node) => node is
+            { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false };
         bool IsObjectKeys(Node call, int value) =>
             call is { kind: NodeKind.Call, left: not 0, right: 0, third: 0, fourth: 0 } &&
             value != 0 && call.children == value && N(value).next == 0 &&
@@ -38,11 +38,14 @@ internal sealed partial class MlirCapturePlan
         var plannedCreations = new HashSet<int>();
         var plannedBindings = new HashSet<int>();
         var plannedReturns = new HashSet<int>();
-        foreach (var (id, binding) in Declarations)
+        var literalRoots = Declarations.Values.Select(binding => binding.Source.left)
+            .Concat(sites.Values.SelectMany(site => site.Arguments).SelectMany(arguments => arguments))
+            .Where(id => PlainObject(N(id))).Distinct();
+        foreach (int creation in literalRoots)
         {
-            if (!EmptyObject(binding.Source.left) || plannedCreations.Contains(binding.Source.left)) continue;
+            if (plannedCreations.Contains(creation)) continue;
             var symbols = new HashSet<int>();
-            var creations = new HashSet<int> { binding.Source.left };
+            var creations = new HashSet<int>();
             var reads = new HashSet<int>();
             var snapshotReads = new HashSet<int>();
             var writes = new Dictionary<int, int>();
@@ -53,7 +56,8 @@ internal sealed partial class MlirCapturePlan
             var requiredValues = new HashSet<int>();
             var returned = new Dictionary<int, HashSet<int>>();
             var pending = new Queue<(int Owner, int Parameter, int Position)>();
-            if (!AddBinding(id) || !FollowCalls() || writes.Count == 0 ||
+            if (!Require(creation) || !FollowCalls() || writes.Count == 0 ||
+                keyCalls.Count == 0 && keyLoops.Count == 0 && creations.Any(id => N(id).children != 0) ||
                 !requiredKeyCalls.All(key => keyCalls.Contains(key) || keyLoops.Contains(key)) ||
                 keyLoops.Count != 0 && !writes.Keys.All(PreservesPrototype) || writes.Keys.Any(plans.ContainsKey) ||
                 creations.Overlaps(plannedCreations) || symbols.Overlaps(plannedBindings) ||
@@ -119,7 +123,18 @@ internal sealed partial class MlirCapturePlan
                 if (value == 0 || incoming[value] != 1) return false;
                 if (!requiredValues.Add(value)) return true;
                 var source = N(value);
-                if (EmptyObject(value)) creations.Add(value);
+                if (PlainObject(source))
+                {
+                    creations.Add(value);
+                    for (int child = source.children; child != 0; child = N(child).next)
+                    {
+                        var field = N(child);
+                        if (incoming[child] != 1 || field is not { kind: NodeKind.Property, name: not 0,
+                            left: not 0, right: 0, third: 0, fourth: 0, children: 0, constant: false } ||
+                            is_text(field.name, "__proto__", c) || incoming[field.left] != 1 ||
+                            !writes.TryAdd(child, field.left)) return false;
+                    }
+                }
                 else if (Conditional(source))
                 {
                     if (!Require(source.right) || !Require(source.third)) return false;
@@ -252,7 +267,9 @@ internal sealed partial class MlirCapturePlan
 
             bool PreservesPrototype(int write)
             {
-                int id = N(write).left;
+                var source = N(write);
+                if (source.kind == NodeKind.Property) return true; // Plain literal fields passed the prototype check.
+                int id = source.left;
                 var access = N(id);
                 int name = MlirPlainClasses.RecordReadName(access, c);
                 if (name != 0) return !is_text(name, "__proto__", c);
@@ -339,6 +356,18 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
+        Value CreateByteRecord(int id)
+        {
+            var record = Call(owner.captures.EnumerableByteRecordCreations.Contains(id)
+                ? "__tsnet_new_enumerable_byte_record" : "__tsnet_new_byte_record", ByteRecordStorage);
+            for (int child = N(id).children; child != 0; child = N(child).next)
+            {
+                var field = N(child);
+                SetByteRecord(record, Literal(field.name), Expression(field.left), field);
+            }
+            return record;
+        }
+
         Value ByteRecordKey(Node member) => member.kind == NodeKind.Property
             ? Literal(member.name) : StringOperandOr(member.right, "undefined");
 
@@ -351,10 +380,15 @@ internal sealed partial class MlirFrontend
             var record = Expect(Expression(member.left), ByteRecordStorage, member);
             var key = ByteRecordKey(member);
             var value = Expression(assignment.right);
-            var view = value.Type == ByteViewStorage ? value
-                : Call("__tsnet_whole_byte_view", ByteViewStorage, Expect(value, RawByteArray, assignment));
-            Effect("__tsnet_set_byte_record", record, key, view);
+            SetByteRecord(record, key, value, assignment);
             return value;
+        }
+
+        void SetByteRecord(Value record, Value key, Value value, Node node)
+        {
+            var view = value.Type == ByteViewStorage ? value
+                : Call("__tsnet_whole_byte_view", ByteViewStorage, Expect(value, RawByteArray, node));
+            Effect("__tsnet_set_byte_record", record, key, view);
         }
     }
 }

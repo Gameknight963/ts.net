@@ -188,3 +188,30 @@ const indexedFiles: Record<string, Uint8Array> = {};
 for (const name of Object.keys(sourceFiles)) indexedFiles["copy/" + name] = sourceFiles[name];
 bytes[0] = 77;
 for (const name in indexedFiles) console.log(name, indexedFiles[name].length, indexedFiles[name][0]);
+
+function initialBytes(value: number): Uint8Array {
+    console.log("initialize", value);
+    if (value < 0) throw new Error("initializer failed");
+    const data = new Uint8Array(1);
+    data[0] = value;
+    return data;
+}
+
+function showLiteral(files: Record<string, Uint8Array>): void {
+    for (const name in files) console.log(name, files[name].length, files[name][0]);
+}
+
+const literal: Record<string, Uint8Array> = {
+    "10": initialBytes(10),
+    "01": bytes.subarray(1),
+    "2": initialBytes(2),
+    "empty": new Uint8Array(0),
+};
+bytes[1] = 58;
+showLiteral(literal);
+showLiteral({ inline: bytes });
+try {
+    showLiteral({ first: initialBytes(1), fail: initialBytes(-1), skipped: initialBytes(3) });
+} catch {
+    console.log("initializer failed");
+}
