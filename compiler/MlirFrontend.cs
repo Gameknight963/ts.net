@@ -3627,7 +3627,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (owner.captures.ClosedScalarParameters.GetValueOrDefault(parameter.symbol) == storage &&
                 (argument.Type != storage || argument.Addition != null))
                 throw RejectTyped(call, "The direct call needs a different argument representation");
-            argument = Convert(argument, storage, call);
+            argument = owner.captures.OptionalOwnedArrayParameters.Contains(parameter.symbol) &&
+                MlirCapturePlan.ViewStorageForArray(argument.Type) == storage
+                ? AsOptionalArrayView(argument, storage, call) : Convert(argument, storage, call);
             return Paired(argument.Type) && !owner.captures.ProjectedCallbackArguments.Contains(parameter.symbol)
                 ? Pack(argument) : argument;
         }

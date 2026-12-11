@@ -236,6 +236,7 @@ internal sealed partial class MlirCapturePlan
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(FunctionOwner);
         var returned = new Dictionary<int, string>();
         var optional = new Dictionary<int, string>();
+        var optionalParametersWithCheckedReads = new HashSet<int>();
         var nullableLocals = new HashSet<int>();
         var nullableWindowLocals = new HashSet<int>();
         var optionalWindows = new Dictionary<int, string>();
@@ -519,7 +520,8 @@ internal sealed partial class MlirCapturePlan
              PlainClasses.PayloadArrayAccesses.Any(access => PlainClasses.Writes.ContainsKey(access.Key) &&
                 viewValues.Contains(access.Value.PayloadSlot)) ||
              bindings.Keys.Any(symbol => viewValues.Contains(declarations[symbol].Single().Key) &&
-                (optional.ContainsKey(symbol) || nullableLocals.Contains(symbol) || uninitialized.Contains(symbol) || CanBorrowCapturedReference(symbol))) ||
+                (optionalParametersWithCheckedReads.Contains(symbol) || nullableLocals.Contains(symbol) ||
+                 uninitialized.Contains(symbol) || CanBorrowCapturedReference(symbol))) ||
              recordFields.Keys.Any(id => viewValues.Contains(id) && !viewRecordFields.Contains(id) &&
                  !(PlainClasses.PayloadArrayAccesses.TryGetValue(id, out var field) && viewValues.Contains(field.PayloadSlot))) ||
              tupleElements.Any(id => viewValues.Contains(id) && !tupleViews.Contains(id)) ||
@@ -1066,6 +1068,8 @@ internal sealed partial class MlirCapturePlan
                 else
                 {
                     if (TypedArrayBindings.ContainsKey(parameter.symbol) || !bindings.TryAdd(parameter.symbol, storage)) return false;
+                    int slot = declarations[parameter.symbol].Single().Key;
+                    foreach (int read in names[parameter.symbol]) LinkArrayValue(storage, slot, read);
                     bool presentOnEntry = group.Arguments.All(arguments =>
                         !IsMissingOwnedArrayArgument(arguments[position], c) && !projections.ContainsKey(arguments[position]));
                     if (!ProveOptionalArrayUses(get_symbol(group.Function.symbol, c).function, group.Function.left,
@@ -1173,6 +1177,7 @@ internal sealed partial class MlirCapturePlan
                 {
                     fallbacks.Add(parent);
                     if (!Require(use.right, storage) || !Queue(parent, storage)) return false;
+                    LinkArrayValue(storage, declarations[symbol].Single().Key, parent);
                 }
                 else if (incoming[parent] == 1 && PresenceComparison(use) is {} comparison && comparison.Operand == reference)
                     presenceComparisons.TryAdd(parent, comparison);
@@ -1191,7 +1196,14 @@ internal sealed partial class MlirCapturePlan
 
             return ReadsHaveValue(0, presentOnEntry, reads, writes, c, incoming, parameterBody: body,
                 presenceOnTrue: condition => PresenceOnTrue(condition, condition),
-                guardRead: Captured.Contains(symbol) ? null : reference => GuardArrayRead(reference, storage));
+                guardRead: Captured.Contains(symbol) ? null : CheckOptionalRead);
+
+            bool CheckOptionalRead(int reference)
+            {
+                if (!GuardArrayRead(reference, storage)) return false;
+                optionalParametersWithCheckedReads.Add(symbol);
+                return true;
+            }
 
             bool? PresenceOnTrue(int id, int test, bool allowSnapshot = true)
             {
