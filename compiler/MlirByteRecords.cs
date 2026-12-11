@@ -30,9 +30,11 @@ internal sealed partial class MlirCapturePlan
 
     void ValidateByteRecordFields(Compiler c)
     {
-        foreach (int read in ByteRecordFields.Keys)
+        foreach (var (read, field) in ByteRecordFields)
         {
-            if (PlainClasses.Reads.GetValueOrDefault(read)?.Storage == ByteRecordStorage) continue;
+            if (PlainClasses.Reads.GetValueOrDefault(read)?.Storage == ByteRecordStorage &&
+                field.Holders.All(holder => !recordCopyCandidates.ContainsKey(holder) ||
+                    RecordCopyCalls.ContainsKey(holder))) continue;
             var token = get_token(get_node(read, c).token, c);
             throw new MlirTypedRejectionException(
                 $"Dynamic code is disabled. The byte record field at {token.line}:{token.column} needs a proven record layout.");
@@ -542,7 +544,7 @@ internal sealed partial class MlirCapturePlan
                     NodeKind.Object => PlainObject(node) && holders.Add(id),
                     NodeKind.Name => Collect(LocalInitializer(id), budget - 1),
                     NodeKind.Index => CollectList(id, node, budget - 1),
-                    NodeKind.Call when RecordCopyCalls.ContainsKey(id) => holders.Add(id),
+                    NodeKind.Call when recordCopyCandidates.ContainsKey(id) => holders.Add(id),
                     NodeKind.Call => DirectCall(id, out int owner, out _) &&
                         MlirPlainClasses.RecordReturnExpressions(sites[owner].Function, c, this, returns, incoming)
                             is { Length: > 0 } exits && exits.All(exit => Collect(exit, budget - 1)),
@@ -601,7 +603,7 @@ internal sealed partial class MlirCapturePlan
                 if (incoming[holder] != 1) return null;
                 var literal = N(holder);
                 IEnumerable<int> properties;
-                if (RecordCopyCalls.TryGetValue(holder, out var copy)) properties = copy.OutputProperties;
+                if (recordCopyCandidates.TryGetValue(holder, out var copy)) properties = copy.OutputProperties;
                 else if (PlainObject(literal)) properties = MlirPlainClasses.CallbackNodes(c, literal.children);
                 else return null;
                 bool found = false;

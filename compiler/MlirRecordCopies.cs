@@ -8,6 +8,7 @@ internal sealed partial class MlirCapturePlan
     internal sealed record RecordCopy(int[] Inputs, int EmptyInput, int[] OutputProperties);
     internal readonly Dictionary<int, RecordCopy> RecordCopyCalls = [];
     internal readonly HashSet<int> RecordCopyFunctions = [];
+    readonly Dictionary<int, RecordCopy> recordCopyCandidates = [];
 
     void PlanRecordCopies(Compiler c, bool afterBranchProofs = false)
     {
@@ -32,7 +33,12 @@ internal sealed partial class MlirCapturePlan
             var live = Enumerable.Range(0, calls.Length)
                 .Where(index => !afterBranchProofs || !InDeadByteRecordArm(calls[index], c, incoming)).ToArray();
             if (live.Length == 0 || afterBranchProofs && live.Length == calls.Length) continue;
-            var copies = live.Select(index => CopyFromLiterals(arguments[index])).ToArray();
+            if (!afterBranchProofs)
+                foreach (int index in live)
+                    if (CopyFromLiterals(arguments[index]) is {} candidate)
+                        recordCopyCandidates.Add(calls[index], candidate);
+            var copies = live.Select(index => afterBranchProofs ? CopyFromLiterals(arguments[index]) :
+                recordCopyCandidates.GetValueOrDefault(calls[index])).ToArray();
             if (copies.Any(copy => copy == null)) continue;
             RecordCopyFunctions.Add(function.symbol);
             for (int i = 0; i < live.Length; i++) RecordCopyCalls.Add(calls[live[i]], copies[i]);
