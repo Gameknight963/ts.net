@@ -94,6 +94,11 @@ public sealed class TypedNumberStringArray
     double Push(Slot value)
     {
         uint index = elements.Length;
+        if (index != uint.MaxValue)
+        {
+            elements.Set(index, value);
+            return elements.Length;
+        }
         Write(index, value);
         return TypedNumberArray.CheckPushLength((double)index + 1);
     }
