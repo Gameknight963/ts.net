@@ -136,7 +136,7 @@ internal static partial class MlirAssemblyEmitter
             return binding.Method switch
             {
                 "Create" or "CreateEnumerable" => Signature(Kind.ByteRecord),
-                "Keys" => Signature(Kind.StringArray, Kind.ByteRecord),
+                "Keys" or "KeysForIn" => Signature(Kind.StringArray, Kind.ByteRecord),
                 "Get" => Signature(Kind.ByteView, Kind.ByteRecord, Kind.String),
                 "Set" => Signature(Kind.Void, Kind.ByteRecord, Kind.String, Kind.ByteView),
                 _ => false

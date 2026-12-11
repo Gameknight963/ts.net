@@ -2634,7 +2634,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             bool tupleMap = keys && owner.captures.PlainClasses.TupleMapIterations.Contains(id);
             bool byteRecord = keys && owner.captures.ByteRecordKeyLoops.Contains(id);
             if (tupleMap) iterable = TupleMapKeys(iterable);
-            if (byteRecord) iterable = Call("__tsnet_byte_record_keys", StringArrayStorage, iterable);
+            if (byteRecord) iterable = Call("__tsnet_byte_record_for_in_keys", StringArrayStorage, iterable);
             if ((!keys || tupleMap || byteRecord) && !lexical && target.kind == NodeKind.Variable &&
                 (owner.captures.PlainClasses.RecordListIterations.Contains(id) ||
                  owner.captures.NumberStringIterations.Contains(id) ||

@@ -250,11 +250,20 @@ internal sealed partial class MlirCapturePlan
             bool GuardedOptionalUses(int symbol, int owner)
             {
                 // An exact optional callee can receive the same missing reference.
-                var reads = names[symbol].Where(read => !PresenceRead(read) &&
+                var reads = names[symbol].Where(read => !PresenceRead(read) && !SafeForInRead(read) &&
                     (!TryForwardArgument(Parents.at(read), read, out int parameter, out _, out _) ||
                      !optionalParameters.ContainsKey(N(parameter).symbol))).ToHashSet();
                 return ReadsHaveValue(0, false, reads, [], c, incoming, parameterBody: N(owner).left,
                     presenceOnTrue: Presence);
+
+                bool SafeForInRead(int read)
+                {
+                    int parent = Parents.at(read);
+                    var use = N(parent);
+                    return keyLoops.Contains(parent) && use.right == read ||
+                        use.kind == NodeKind.Index && use.left == read &&
+                        keyLoops.Contains(KeySnapshotForRead(parent, use));
+                }
 
                 bool? Presence(int condition)
                 {
@@ -638,6 +647,8 @@ internal sealed partial class MlirFrontend
         {
             module.AppendLine($"  func.func private @__tsnet_new_enumerable_byte_record() -> {ByteRecordStorage}");
             module.AppendLine($"  func.func private @__tsnet_byte_record_keys({ByteRecordStorage}) -> !tsnet.string_array");
+            if (captures.ByteRecordKeyLoops.Count != 0)
+                module.AppendLine($"  func.func private @__tsnet_byte_record_for_in_keys({ByteRecordStorage}) -> !tsnet.string_array");
         }
         module.AppendLine($"  func.func private @__tsnet_get_byte_record({ByteRecordStorage}, !tsnet.string) -> {ByteViewStorage}");
         module.AppendLine($"  func.func private @__tsnet_set_byte_record({ByteRecordStorage}, !tsnet.string, {ByteViewStorage})");
@@ -650,6 +661,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_new_byte_record", new("Tsnet.Runtime", "", "TypedByteRecord", "Create"));
         bindings.Add("__tsnet_new_enumerable_byte_record", new("Tsnet.Runtime", "", "TypedByteRecord", "CreateEnumerable"));
         bindings.Add("__tsnet_byte_record_keys", new("Tsnet.Runtime", "", "TypedByteRecord", "Keys"));
+        bindings.Add("__tsnet_byte_record_for_in_keys", new("Tsnet.Runtime", "", "TypedByteRecord", "KeysForIn"));
         bindings.Add("__tsnet_get_byte_record", new("Tsnet.Runtime", "", "TypedByteRecord", "Get"));
         bindings.Add("__tsnet_set_byte_record", new("Tsnet.Runtime", "", "TypedByteRecord", "Set"));
         bindings.Add("__tsnet_checked_byte_view_length", new("Tsnet.Runtime", "", "Js", "MlirCheckedByteViewLength"));

@@ -16,6 +16,9 @@ public sealed class TypedByteRecord
 
     public static TypedByteRecord CreateEnumerable() => new(true);
 
+    public static TypedStringArray KeysForIn(TypedByteRecord record) =>
+        record == null ? TypedStringArray.FromDense(Array.Empty<string>()) : Keys(record);
+
     public static TypedStringArray Keys(TypedByteRecord record)
     {
         var names = record.keys.ToArray();
