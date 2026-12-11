@@ -1000,10 +1000,18 @@ internal sealed partial class MlirPlainClasses
         {
             if (!fields.TryGetValue(N(write.left).name, out var field)) return false;
             var value = N(write.right);
-            return field.Storage is "!tsnet.number" or "!tsnet.optional_boolean" &&
-                (MlirCapturePlan.IsExplicitUndefined(write.right, c) ||
-                 value.kind != NodeKind.Assert && OptionalScalarStorage(value) == field.Storage);
+            return field.Storage switch
+            {
+                "!tsnet.string" => DefinedStringLiteral(write.right, c),
+                "!tsnet.optional_string" => CanWriteOptionalString(write.right),
+                "!tsnet.number" or "!tsnet.optional_boolean" => MlirCapturePlan.IsExplicitUndefined(write.right, c) ||
+                    value.kind != NodeKind.Assert && OptionalScalarStorage(value) == field.Storage,
+                _ => false
+            };
         }
+
+        bool CanWriteOptionalString(int id) => MlirCapturePlan.IsExplicitUndefined(id, c) ||
+            N(id).kind is not (NodeKind.Assert or NodeKind.Null) && OptionalStringStorage(id, c) != null;
 
         bool InPresentBranch(int deletion, RecordBinding binding)
         {
@@ -1274,6 +1282,10 @@ internal sealed partial class MlirPlainClasses
                     int name = write ? N(use.left).name : RecordReadName(use, c);
                     if (primitiveFields.Contains(name)) continue;
                     string storage = OptionalScalarStorage(write ? N(use.right) : use);
+                    bool stringWrite = write && CanWriteOptionalString(use.right) &&
+                        (stringFields.Contains(name) || !MlirCapturePlan.IsExplicitUndefined(use.right, c));
+                    bool mayWriteMissingString = stringWrite && !DefinedStringLiteral(use.right, c);
+                    if (stringWrite) storage = "!tsnet.optional_string";
                     if (!write && (storage == null && stringFields.Contains(name) ||
                         use.type != 0 && get_type(use.type, c).kind == TypeKind.String))
                         storage = "!tsnet.optional_string";
@@ -1286,6 +1298,7 @@ internal sealed partial class MlirPlainClasses
                     if (!write && storage == null && (numberFields.Contains(name) || ComparedWithNumber(id)))
                         storage = "!tsnet.number";
                     if (storage == null || name == 0 || arrayFields.ContainsKey(name) || InheritedObjectProperty(name, c) ||
+                        !mayWriteMissingString &&
                         literals.All(literal => literal.Value.Any(field => field.Name == name && field.Storage != missingField))) continue;
                     if (!optionalFields.TryAdd(name, new(name, 0, storage)) && optionalFields[name].Storage != storage)
                     {

@@ -1113,3 +1113,22 @@ function uncheckedPrevious(present: boolean): number {
 console.log(resetPrevious(0), resetPrevious(8));
 console.log(uncheckedPrevious(true));
 try { uncheckedPrevious(false); } catch { console.log("missing previous record"); }
+
+interface TextRecord { label?: string }
+
+function updateLabel(label: string, clear: boolean): string {
+    const record: TextRecord = { label: "seed" };
+    const alias = record;
+    record.label = label;
+    if (clear) record.label = undefined;
+    return alias.label === undefined ? "missing" : "[" + alias.label + "]";
+}
+
+function updateLiteralLabel(replace: boolean): number {
+    const record = { label: "seed" };
+    record.label = replace ? "new" : "";
+    return record.label.length;
+}
+
+console.log(updateLabel("", false), updateLabel("new", false), updateLabel("old", true));
+console.log(updateLiteralLabel(false), updateLiteralLabel(true));

@@ -360,8 +360,20 @@ internal sealed partial class MlirFrontend
             Value value;
             if (field.Storage is "!tsnet.number" or "!tsnet.optional_boolean" && MlirCapturePlan.IsExplicitUndefined(node.right, C))
                 value = (field.Storage == "!tsnet.number" ? Constant(0) : Boolean(false)) with { Defined = Boolean(false).Name };
+            else if (field.Storage == "!tsnet.optional_string")
+            {
+                if (N(node.right).kind == NodeKind.Undefined)
+                    value = StringOperand(node.right);
+                else
+                {
+                    value = Expression(node.right);
+                    if (value.Addition != null)
+                        throw RejectTyped(node, "The field assignment can produce either a string or a number");
+                    value = Convert(value, "!tsnet.string", node);
+                }
+            }
             else
-                value = field.Storage == "!tsnet.optional_string" ? StringOperand(node.right) : Expression(node.right);
+                value = Expression(node.right);
             if (field.Storage is "f64" or "i1" or "!tsnet.string")
             {
                 if (value.Type != field.Storage)
