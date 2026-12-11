@@ -340,3 +340,25 @@ function printFlatBytes(): void {
 }
 
 printFlatBytes();
+
+function addFileOptions(files: FileTable, options: { level: number, label: string }): void {
+    files["passed"] = [new Uint8Array([5]), options];
+}
+
+function printSharedOptions(): void {
+    const files: FileTable = {};
+    let options = { level: 1, label: "first" };
+    files["local"] = [new Uint8Array([4]), options];
+    const [first, earlier] = files["local"];
+    console.log("before", first[0], earlier.level, earlier.label);
+    options.level = 2;
+    addFileOptions(files, options);
+    options = { level: 3, label: "new" };
+    files["new"] = [new Uint8Array([6]), options];
+    for (const key in files) {
+        const [bytes, settings] = files[key];
+        console.log(key, bytes[0], settings.level, settings.label);
+    }
+}
+
+printSharedOptions();

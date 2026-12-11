@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Tsnet.Mlir;
 using static Tsnet.Compiler.CompilerFunctions;
 
 namespace Tsnet.Compiler;
@@ -54,9 +55,11 @@ internal sealed partial class MlirPlainClasses
 
     void SelectTupleResults(Compiler c, MlirCapturePlan captures, RootCallSites[] sites,
         Func<Node, int[]> findReturns, ILookup<int, int> names,
-        ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, int[] incoming)
+        ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, int[] incoming,
+        Dictionary<int, Field[]> typedTupleRecords)
     {
         var slotNames = new List<int>();
+        var storedRecords = new HashSet<int>();
         Node N(int id) => get_node(id, c);
         foreach (var site in sites)
         {
@@ -86,6 +89,8 @@ internal sealed partial class MlirPlainClasses
                 }
             }
         }
+        if (typedTupleRecords.Keys.Any(id => !storedRecords.Contains(id)))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A record stored in a tuple needs a matching typed layout.");
 
         Field[] Select(TupleResult tuple, bool allowNested)
         {
@@ -100,9 +105,10 @@ internal sealed partial class MlirPlainClasses
                 literals.Add(id, fields);
             }
             if (literals.Count != tuple.Returns.Length) return null;
-            var nestedLiterals = literals.Values.SelectMany(fields => fields)
+            var nestedFields = literals.Values.SelectMany(fields => fields)
                 .Where(field => field.Nested != null).ToArray();
-            if (nestedLiterals.Any(field => RecordLiterals.TryGetValue(field.Initializer, out var existing) &&
+            if (nestedFields.Any(field => N(field.Initializer).kind == NodeKind.Object &&
+                RecordLiterals.TryGetValue(field.Initializer, out var existing) &&
                 !SameFieldLayout(existing, field.Nested))) return null;
 
             var bindings = new Dictionary<int, RecordPatternField[]>();
@@ -117,7 +123,10 @@ internal sealed partial class MlirPlainClasses
             if (bindings.Count != tuple.Patterns.Length) return null;
 
             foreach (var (literal, fields) in literals) TupleLiterals.Add(literal, fields);
-            foreach (var field in nestedLiterals) RecordLiterals.TryAdd(field.Initializer, field.Nested);
+            foreach (var field in nestedFields)
+                if (N(field.Initializer).kind == NodeKind.Object)
+                    RecordLiterals.TryAdd(field.Initializer, field.Nested);
+                else storedRecords.Add(field.Initializer);
             foreach (var (pattern, fields) in bindings) PublishRecordPattern(pattern, fields, captures);
             if (nestedReads != null)
                 foreach (var (read, field) in nestedReads) Reads.Add(read, field);
@@ -137,11 +146,18 @@ internal sealed partial class MlirPlainClasses
                     TypeKind.String => "!tsnet.optional_string",
                     _ => null,
                 });
-                Field[] nested = storage == null && allowNested && value.kind == NodeKind.Object
-                    ? LiteralFields(id, c, leafStorage: child => OptionalStringStorage(child, c))?
-                        .Select(field => field.Storage == "!tsnet.string" ?
-                            field with { Storage = "!tsnet.optional_string" } : field).ToArray()
-                    : null;
+                Field[] nested = null;
+                if (storage == null && allowNested)
+                {
+                    if (value.kind == NodeKind.Object)
+                        nested = LiteralFields(id, c, leafStorage: child => OptionalStringStorage(child, c))?
+                            .Select(field => field.Storage == "!tsnet.string" ?
+                                field with { Storage = "!tsnet.optional_string" } : field).ToArray();
+                    else if (typedTupleRecords.TryGetValue(id, out var record) &&
+                        record.All(field => field.Storage is "f64" or "i1" or "!tsnet.number" or "!tsnet.optional_boolean" or
+                            "!tsnet.string" or "!tsnet.optional_string"))
+                        nested = record;
+                }
                 if (storage == null && nested == null) return null;
                 int index = fields.Count;
                 if (index == slotNames.Count)

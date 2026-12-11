@@ -101,6 +101,7 @@ internal sealed partial class MlirPlainClasses
         internal bool HasMissingInput;
         internal bool HasUntrackedMissingInput;
         internal bool MayReceiveMissingRecord;
+        internal bool StoredInTuple;
         internal bool HasDeletionHint;
         internal bool Unsupported;
     }
@@ -209,6 +210,9 @@ internal sealed partial class MlirPlainClasses
             .ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = RecordIncomingEdges(c);
+        var tupleInputs = TupleMapCandidates.SelectMany(map => map.Values.Returns)
+            .SelectMany(tuple => tuple.Elements).Where(id => N(id).kind == NodeKind.Name).ToHashSet();
+        var tupleRecords = new Dictionary<int, RecordBinding>();
         var visitorReaders = new Dictionary<int, HashSet<int>>();
         var visitorHelpersByBody = captures.ProvisionalVisitorHelpers.Values
             .ToDictionary(helper => get_symbol(helper.Arrow.Sites.Function.symbol, c).function);
@@ -929,6 +933,12 @@ internal sealed partial class MlirPlainClasses
                 return;
             }
             if (access.kind == NodeKind.Expression && access.left == reference) return;
+            if (binding.Lexical != null && access.kind == NodeKind.Array && tupleInputs.Contains(reference))
+            {
+                binding.StoredInTuple = true;
+                tupleRecords.Add(reference, binding);
+                return;
+            }
             if (access.kind == NodeKind.Assert && RecordReceiverNameNode(id, incoming, c) == reference)
             {
                 int member = captures.Parents.at(id);
@@ -1221,6 +1231,9 @@ internal sealed partial class MlirPlainClasses
                 foreach (var other in component[i].Connected)
                     if (visited.Add(other)) component.Add(other);
             if (component.Any(binding => binding.Unsupported)) continue;
+            bool storedInTuple = component.Any(binding => binding.StoredInTuple);
+            if (storedInTuple && component.Any(binding => binding.HasMissingInput ||
+                binding.MayReceiveMissingRecord || binding.Optional?.MayBeMissing == true)) continue;
             if (component.Any(binding => binding.List is { DeferredItems.Count: > 0 }) &&
                 component.Any(binding => binding.HasMissingInput || binding.List is { } source && source.Indices.Any(UnauditedListIndex))) continue;
             var nullable = component.Where(binding => binding.MayReceiveMissingRecord).ToHashSet();
@@ -1258,7 +1271,7 @@ internal sealed partial class MlirPlainClasses
             {
                 // The caller already owns this object. The receiving constructor
                 // may read it through the same fields after proving presence.
-                if (component.Count != 1 || assignments.Length != 0 || root.Literals.Count != 0 ||
+                if (storedInTuple || component.Count != 1 || assignments.Length != 0 || root.Literals.Count != 0 ||
                     root.Patterns.Count != 0 || root.Optional.Rebindings.Count != 0 ||
                     root.Comparisons.Count != 0 ||
                     reads.Any(read => !CanReadBorrowedField(read, borrowed.Layout))) continue;
@@ -1293,7 +1306,7 @@ internal sealed partial class MlirPlainClasses
                     binding.Patterns.Count != 0))) continue;
             bool droppedFields = false;
             // These closed records have no operation that can distinguish an unused own undefined field.
-            if (!recursive && literals.Any(literal => literal.Value.Any(field => field.Storage == missingField)) &&
+            if (!storedInTuple && !recursive && literals.Any(literal => literal.Value.Any(field => field.Storage == missingField)) &&
                 !literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key)) &&
                 component.All(binding => binding.List == null && binding.Patterns.Count == 0))
             {
@@ -1320,7 +1333,7 @@ internal sealed partial class MlirPlainClasses
                 .Select(id => N(N(id).left).name));
             if (primitiveFields.Any(name => InheritedObjectProperty(name, c) || optionalFields.ContainsKey(name))) continue;
             if (component.Any(binding => binding.Literals.Values.SelectMany(fields => fields).Any(field =>
-                field.Storage == emptyObjectInitializer && (recursive || !primitiveFields.Contains(field.Name) ||
+                field.Storage == emptyObjectInitializer && (storedInTuple || recursive || !primitiveFields.Contains(field.Name) ||
                     !InitializerOverwritten(binding, field.Name))))) continue;
             foreach (int name in primitiveFields) optionalFields.Add(name, new(name, 0, primitiveField));
             bool conflictingScalars = false;
@@ -1658,7 +1671,11 @@ internal sealed partial class MlirPlainClasses
         foreach (var (binding, borrowed) in borrowedConstructorLayouts)
             if (HasLayout(binding))
                 foreach (int argument in borrowed.Arguments) PayloadConstructorArguments.Remove(argument);
-        SelectTupleResults(c, captures, directCalls, RecordReturns, names, declarations, incoming);
+        var typedTupleRecords = new Dictionary<int, Field[]>();
+        foreach (var (input, binding) in tupleRecords)
+            if (valid.TryGetValue(binding, out var root) && layouts.TryGetValue(root, out var layout))
+                typedTupleRecords.Add(input, layout);
+        SelectTupleResults(c, captures, directCalls, RecordReturns, names, declarations, incoming, typedTupleRecords);
 
         bool CanReadBorrowedField(int id, Field[] layout)
         {
