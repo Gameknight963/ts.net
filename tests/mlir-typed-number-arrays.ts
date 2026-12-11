@@ -104,3 +104,27 @@ try {
 } catch {
     console.log("invalid length");
 }
+
+function readMixedIndices(): void {
+    const path: (number | string)[] = [4, "item"];
+    const saved = path[0];
+    path[0] = "replacement";
+    if (typeof saved === "number") console.log("saved", saved + 1);
+
+    path[-1] = "negative";
+    path[1.5] = 9;
+    path[4] = "sparse";
+    const fraction = path[1.5];
+    if (typeof fraction === "number") console.log("fraction", fraction);
+    const hole = path[3];
+    console.log("named key", path[-1] === "negative", "hole", hole === undefined, "length", path.length);
+    console.log("missing index", path[8] === undefined, path[8] !== null);
+
+    // @ts-expect-error An undefined key becomes the property named "undefined".
+    path[undefined] = "named";
+    // @ts-expect-error The ignored result of console.log is an undefined key.
+    const named = path[void console.log("key evaluated")];
+    if (typeof named === "string") console.log("undefined key", named);
+}
+
+readMixedIndices();

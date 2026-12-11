@@ -1035,6 +1035,8 @@ function collectPayloads(): void {
         if (typeof value === "string") console.log(value);
         if (typeof value === "number") console.log(value);
     }
+    const originalNull = copied[1];
+    console.log("widened indexed read", originalNull === null, copied[1] === null, copied[0] === undefined);
     console.log(typeof copied[1], ++(copied[1] as number), typeof copied[1]);
 }
 

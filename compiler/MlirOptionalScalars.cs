@@ -16,6 +16,10 @@ internal sealed partial class MlirFrontend
             {
                 if (N(comparison.left) is { kind: NodeKind.Undefined, left: 0 }) return comparison.left;
                 if (N(comparison.right) is { kind: NodeKind.Undefined, left: 0 }) return comparison.right;
+                if (N(comparison.left).kind == NodeKind.Null &&
+                    owner.captures.IsNumberStringIndexedRead(N(comparison.right), C)) return comparison.left;
+                if (N(comparison.right).kind == NodeKind.Null &&
+                    owner.captures.IsNumberStringIndexedRead(N(comparison.left), C)) return comparison.right;
             }
             return 0;
         }
@@ -26,7 +30,8 @@ internal sealed partial class MlirFrontend
                 return Boolean(owner.Op(comparison) is "==" or "===");
             if (N(literal).kind == NodeKind.Undefined ? Paired(operand.Type) : operand.Type is "f64" or "i1")
                 return owner.Op(comparison) is "==" or "===" ? Not(Defined(operand)) : Defined(operand);
-            var missing = ExpressionCore(literal);
+            var missing = operand.Type == PrimitiveValueStorage && owner.Op(comparison) is ("===" or "!==")
+                ? PrimitiveArgument(literal) : ExpressionCore(literal);
             return comparison.left == literal
                 ? BinaryValues(comparison, missing, operand) : BinaryValues(comparison, operand, missing);
         }

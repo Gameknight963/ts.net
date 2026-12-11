@@ -69,6 +69,9 @@ public sealed class TypedNumberStringArray
     public static PrimitiveValue ReadIteration(TypedNumberStringArray array, double index) =>
         array.Read(index).ToPrimitive();
 
+    public static PrimitiveValue ReadValue(TypedNumberStringArray array, double? key) =>
+        array.Read(key).ToPrimitive();
+
     Slot Read(double? key)
     {
         if (key is not double number) return undefinedProperty;

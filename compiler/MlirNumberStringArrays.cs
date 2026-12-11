@@ -25,6 +25,14 @@ internal sealed partial class MlirCapturePlan
 
     internal bool IsNumberStringArrayExpression(int id, Compiler c) => NumberStringArraySource(id, c) != default;
 
+    internal bool IsNumberStringIndexedRead(Node node, Compiler c)
+    {
+        if (node is not { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0 } ||
+            !IsNumberStringArrayExpression(node.left, c)) return false;
+        var key = get_node(node.right, c);
+        return key.kind == NodeKind.Undefined || key.type != 0 && get_type(key.type, c).kind == TypeKind.Number;
+    }
+
     void PlanNumberStringArrayResults(Compiler c)
     {
         if (NumberStringArrayLiterals.Count == 0 && c.ContextualNumberStringArrays.Count == 0) return;
@@ -340,6 +348,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_number_string_discard_pop(!tsnet.number_string_array)
           func.func private @__tsnet_number_string_update(!tsnet.number_string_array, !tsnet.number, i1, i1) -> f64
           func.func private @__tsnet_number_string_typeof(!tsnet.number_string_array, !tsnet.number) -> !tsnet.string
+          func.func private @__tsnet_number_string_read_value(!tsnet.number_string_array, !tsnet.number) -> !tsnet.primitive_value
         """);
         if (captures.NumberStringArrayLiterals.Count != 0)
             module.AppendLine("  func.func private @__tsnet_slice_number_string_array(!tsnet.number_string_array, !tsnet.number, !tsnet.number) -> !tsnet.number_string_array");
@@ -359,7 +368,7 @@ internal sealed partial class MlirFrontend
             ("number_string_push_number", "PushNumber"), ("number_string_push_string", "PushString"),
             ("number_string_push_primitive", "PushPrimitive"),
             ("number_string_discard_pop", "DiscardPop"), ("number_string_update", "Update"), ("number_string_typeof", "TypeOf"),
-            ("number_string_read_iteration", "ReadIteration")
+            ("number_string_read_iteration", "ReadIteration"), ("number_string_read_value", "ReadValue")
         })
             bindings.Add($"__tsnet_{name}", new("Tsnet.Runtime", "", "TypedNumberStringArray", method));
     }
@@ -423,6 +432,13 @@ internal sealed partial class MlirFrontend
                     return true;
                 }
                 return false;
+            }
+            if (owner.captures.IsNumberStringIndexedRead(node, C))
+            {
+                var array = Expression(node.left);
+                var index = Pack(OptionalNumberOperand(node.right, node));
+                result = Call("__tsnet_number_string_read_value", PrimitiveValueStorage, array, index);
+                return true;
             }
             if (node.kind is not (NodeKind.Assign or NodeKind.Update or NodeKind.TypeOf)) return false;
             var target = N(node.left);
