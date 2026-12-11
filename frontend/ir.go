@@ -72,6 +72,7 @@ type irBuilder struct {
 	nodes                 []irNode
 	symbols               []irSymbol
 	symbolIDs             map[*ast.Symbol]int
+	forInKeyTypes         map[int]int
 	functions, statements int
 	controls              []irControl
 	controlIDs            map[*ast.Node]int
@@ -413,6 +414,30 @@ var operators = map[ast.Kind]string{
 	ast.KindLessThanLessThanToken: "<<", ast.KindGreaterThanGreaterThanToken: ">>", ast.KindGreaterThanGreaterThanGreaterThanToken: ">>>",
 	ast.KindAmpersandEqualsToken: "&=", ast.KindBarEqualsToken: "|=", ast.KindCaretEqualsToken: "^=",
 	ast.KindLessThanLessThanEqualsToken: "<<=", ast.KindGreaterThanGreaterThanEqualsToken: ">>=", ast.KindGreaterThanGreaterThanGreaterThanEqualsToken: ">>>=",
+}
+
+func (b *irBuilder) constForInKey(initializer *ast.Node, id int) int {
+	if id == 0 || initializer.Kind != ast.KindVariableDeclarationList ||
+		ast.GetCombinedNodeFlags(initializer)&ast.NodeFlagsConst == 0 {
+		return 0
+	}
+	declarations := initializer.AsVariableDeclarationList().Declarations.Nodes
+	if len(declarations) != 1 || declarations[0].Name().Kind != ast.KindIdentifier || declarations[0].Initializer() != nil {
+		return 0
+	}
+	key := &b.nodes[id-1]
+	if key.kind != 13 || key.symbol == 0 || (key.typ != 0 && b.types[key.typ-1].kind == 1) {
+		return 0
+	}
+	// An instantiated generic key may have no scalar checker representation.
+	// The key produced by for-in is still a string.
+	key.typ = b.typ(b.c.GetStringType())
+	b.symbols[key.symbol-1].typ = key.typ
+	if b.forInKeyTypes == nil {
+		b.forInKeyTypes = make(map[int]int)
+	}
+	b.forInKeyTypes[key.symbol] = key.typ
+	return key.symbol
 }
 
 func (b *irBuilder) lower(n *ast.Node) int {
@@ -1401,6 +1426,10 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			row.left = b.lower(s.Initializer)
 		}
 		row.right = b.lower(s.Expression)
+		key := 0
+		if n.Kind == ast.KindForInStatement {
+			key = b.constForInKey(s.Initializer, row.left)
+		}
 		b.beginControl(n, id, true)
 		if s.Initializer.Kind == ast.KindVariableDeclarationList && ast.GetCombinedNodeFlags(s.Initializer)&ast.NodeFlagsUsing != 0 {
 			row.fourth = b.lowerUsingIteration(n, row.left)
@@ -1408,6 +1437,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			row.fourth = b.lower(s.Statement)
 		}
 		b.endControl()
+		delete(b.forInKeyTypes, key)
 	case ast.KindExpressionStatement:
 		id = b.node(18, n, ";")
 		row = b.nodes[id-1]
@@ -1428,6 +1458,9 @@ func (b *irBuilder) lower(n *ast.Node) int {
 	b.contextualObject(n, &row)
 	checkedType := row.typ
 	b.preserveDynamicType(n, &row)
+	if keyType := b.forInKeyTypes[row.symbol]; row.kind == 3 && keyType != 0 {
+		row.typ = keyType
+	}
 	if n.Kind == ast.KindPropertyAccessExpression && row.kind == 5 && row.fourth == 0 &&
 		checkedType != 0 && checkedType != row.typ {
 		checked := b.types[checkedType-1]

@@ -255,3 +255,15 @@ function showTypes(entries: Record<string, Uint8Array>): void {
 }
 
 showTypes({ constructor: new Uint8Array([1, 2]), empty: new Uint8Array(0) });
+
+function showGenericKeys<D extends Record<string, Uint8Array>>(entries: D): void {
+    for (const key in entries) {
+        {
+            const key = 7;
+            console.log(typeof key, key + 1);
+        }
+        console.log(typeof key, key, entries[key].length);
+    }
+}
+
+showGenericKeys({ sample: new Uint8Array([9]) });

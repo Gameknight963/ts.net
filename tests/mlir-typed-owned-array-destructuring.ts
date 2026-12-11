@@ -311,19 +311,19 @@ printPrefixedManifest({ "2": new Uint8Array([8]), file: new Uint8Array([6]) });
 type ByteDirectory = { [key: string]: Uint8Array | ByteDirectory | [Uint8Array | ByteDirectory] };
 type ByteManifest = Record<string, [Uint8Array, number]>;
 
-function flattenBytes(source: ByteDirectory, output: ByteManifest, prefix: string): void {
+function flattenBytes<D extends ByteDirectory>(source: D, output: ByteManifest, prefix: string): void {
     for (const key in source) {
         let entry = source[key];
         const name = prefix + key;
         if (Array.isArray(entry)) {
             console.log("tuple", name);
-            entry = entry[0];
+            entry = entry[0] as unknown as D[Extract<keyof D, string>];
         }
         if (ArrayBuffer.isView(entry)) output[name] = [entry, entry.length];
         else {
             console.log("directory", name);
             output[name + "/"] = [new Uint8Array(0), 0];
-            flattenBytes(entry, output, name + "/");
+            flattenBytes(entry as ByteDirectory, output, name + "/");
         }
         console.log("visited", name);
     }
