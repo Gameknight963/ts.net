@@ -202,14 +202,31 @@ internal sealed partial class MlirPlainClasses
                 if (declarations[expression.symbol].Count() != 1) return false;
                 var binding = declarations[expression.symbol].Single().Value;
                 if (binding.IsParameter || binding.IsVar || binding.Source is not
-                    { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } local) return false;
-                expression = N(local.left);
-                int name = LiteralKey(expression, c);
-                if (name != 0) return !InheritedObjectProperty(name, c);
-                // The initializer runs once. A later read of the const key
-                // cannot repeat any store that computed it.
+                    { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } local) return false;
+                if (!SafeKeyValue(N(local.left))) return false;
+                // Keep the original initialization and writes. Every possible
+                // assigned value must be safe, including writes after a read.
+                return local.constant || binding.Scope > 0 && !captures.Captured.Contains(local.symbol) &&
+                    names[local.symbol].All(WriteKeepsKeySafe);
             }
             return KeyHasLiteralAffix(expression, c);
+        }
+
+        bool WriteKeepsKeySafe(int reference)
+        {
+            if (incoming[reference] != 1) return false;
+            int parent = captures.Parents.at(reference);
+            var write = N(parent);
+            if (write.left != reference || write.kind != NodeKind.Assign)
+                return ReadOnlyUse(reference, c, captures.Parents);
+            if (incoming[parent] != 1) return false;
+            return MlirCapturePlan.PlainAssignment(write, c) ? SafeKeyValue(N(write.right)) : KeyHasLiteralAffix(write, c);
+        }
+
+        bool SafeKeyValue(Node value)
+        {
+            int name = LiteralKey(value, c);
+            return name != 0 ? !InheritedObjectProperty(name, c) : KeyHasLiteralAffix(value, c);
         }
     }
 

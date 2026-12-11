@@ -262,3 +262,23 @@ function nullPrototypeEntry(key: string): number {
 
 console.log(nullPrototypeEntry("file.txt"), nullPrototypeEntry("__proto__"),
     nullPrototypeEntry("toString"), nullPrototypeEntry("0"));
+
+function pathTail(): string {
+    console.log("key evaluated");
+    return "file";
+}
+
+function mutableManifest(slash: boolean): void {
+    const entries: Record<string, [Uint8Array, number]> = {};
+    let name = "archive/" + pathTail();
+    if (slash) name += "/";
+    else name = "replacement";
+    entries[name] = [new Uint8Array([6]), noteInitializer(20)];
+    for (const key in entries) {
+        const [data, marker] = entries[key];
+        console.log(key, data[0], marker);
+    }
+}
+
+mutableManifest(true);
+mutableManifest(false);
