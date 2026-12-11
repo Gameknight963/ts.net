@@ -42,19 +42,20 @@ internal sealed partial class MlirCapturePlan
             var destination = N(statements[0]);
             if (destination is not { kind: NodeKind.Variable, symbol: not 0, constant: true, left: not 0,
                     right: 0, third: 0, fourth: 0 } ||
-                N(destination.left) is not { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0,
+                WithoutRecordAssertion(N(destination.left)) is not { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0,
                     children: 0, constant: false }) return false;
             var returned = N(statements[3]);
             if (returned.kind != NodeKind.Return || returned.left == 0) return false;
-            var value = N(returned.left);
-            if (value is { kind: NodeKind.Assert, right: 0, third: 0, fourth: 0, children: 0, type: not 0 } &&
-                get_type(value.type, c) is { kind: TypeKind.Shape or TypeKind.Any or TypeKind.Unknown, name: 0 } &&
-                is_text(get_token(value.token, c).text, "as", c))
-                value = N(value.left);
+            var value = WithoutRecordAssertion(N(returned.left));
             return value.kind == NodeKind.Name && value.symbol == destination.symbol &&
                 CopiesFields(statements[1], parameters[0].symbol, destination.symbol) &&
                 CopiesFields(statements[2], parameters[1].symbol, destination.symbol);
         }
+
+        Node WithoutRecordAssertion(Node value) =>
+            value is { kind: NodeKind.Assert, right: 0, third: 0, fourth: 0, children: 0, type: not 0 } &&
+            get_type(value.type, c) is { kind: TypeKind.Shape or TypeKind.Any or TypeKind.Unknown, name: 0 } &&
+            is_text(get_token(value.token, c).text, "as", c) ? N(value.left) : value;
 
         bool CopiesFields(int id, int source, int destination)
         {

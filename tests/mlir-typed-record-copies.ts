@@ -1,11 +1,11 @@
 export {};
 
-function merge<A, B>(left: A, right: B): A & B {
-    const result: Record<string, unknown> = {};
+const merge = <A, B>(left: A, right: B): A & B => {
+    const result = {} as Record<string, unknown>;
     for (const key in left) result[key] = left[key];
     for (const key in right) result[key] = right[key];
     return result as A & B;
-}
+};
 
 type ExtraFields = Record<number, Uint8Array>;
 type Header = { offset: number; size: number; extra?: ExtraFields };
