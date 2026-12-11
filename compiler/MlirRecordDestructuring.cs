@@ -6,6 +6,7 @@ internal sealed partial class MlirPlainClasses
 {
     internal sealed record RecordPatternField(int Symbol, Field Field, bool Module);
     internal readonly Dictionary<int, RecordPatternField[]> RecordPatterns = [];
+    internal readonly Dictionary<int, int> AuditedTupleRecordBindings = [];
 
     static bool RecordArrayField(Field field) => MlirCapturePlan.OwnedIntegerStorage(field.Storage) ||
         MlirCapturePlan.ArrayViewStorage(field.Storage);
@@ -56,7 +57,12 @@ internal sealed partial class MlirPlainClasses
                 captures.StaticBindings.ContainsKey(bind.symbol))
                 return null;
             bool array = RecordArrayField(field);
-            if (field.Nested != null)
+            if (field.Nested != null && AuditedTupleRecordBindings.TryGetValue(bind.symbol, out int auditedPattern))
+            {
+                if (auditedPattern != id || !LocalInstances.TryGetValue(bind.symbol, out var expected) ||
+                    !SameFieldLayout(expected, field.Nested)) return null;
+            }
+            else if (field.Nested != null)
             {
                 if (nestedReads == null || binding.Scope <= 0 || captures.Captured.Contains(bind.symbol) ||
                     LocalInstances.ContainsKey(bind.symbol)) return null;
@@ -99,7 +105,8 @@ internal sealed partial class MlirPlainClasses
         RecordPatterns.Add(pattern, fields);
         foreach (var field in fields)
         {
-            if (field.Field.Nested != null) LocalInstances.Add(field.Symbol, field.Field.Nested);
+            if (field.Field.Nested != null && !AuditedTupleRecordBindings.ContainsKey(field.Symbol))
+                LocalInstances.Add(field.Symbol, field.Field.Nested);
             if (RecordArrayField(field.Field)) captures.TypedArrayBindings.Add(field.Symbol, field.Field.Storage);
             if (!field.Module) continue;
             captures.StaticBindings.Add(field.Symbol, field.Field.Storage);

@@ -214,6 +214,7 @@ internal sealed partial class MlirPlainClasses
         var tupleInputs = TupleMapCandidates.SelectMany(map => map.Values.Returns)
             .SelectMany(tuple => tuple.Elements).Where(id => N(id).kind == NodeKind.Name).ToHashSet();
         var tupleRecords = new Dictionary<int, RecordBinding>();
+        var tupleRecordAliases = new Dictionary<int, int>();
         var visitorReaders = new Dictionary<int, HashSet<int>>();
         var visitorHelpersByBody = captures.ProvisionalVisitorHelpers.Values
             .ToDictionary(helper => get_symbol(helper.Arrow.Sites.Function.symbol, c).function);
@@ -708,6 +709,7 @@ internal sealed partial class MlirPlainClasses
         var directCalls = FindRootCallSites(c, captures, names, functionValues, incoming)
             .Concat(captures.ProvisionalVisitorHelpers.Values.Select(helper => helper.Arrow.Sites))
             .Where(site => !captures.IsUncalledPrivateArrow(site.Function, c)).ToArray();
+        RegisterTupleRecordAliases();
         var recordCalls = directCalls.AsEnumerable();
         bool HasScalarDefault(Node parameter) => OrdinaryDefaultParameter(parameter) && parameter.type != 0 &&
             get_type(parameter.type, c).kind is TypeKind.Boolean or TypeKind.Number;
@@ -834,7 +836,8 @@ internal sealed partial class MlirPlainClasses
                 else AddInput(origin, item);
             }
         foreach (var binding in bindings.Values)
-            if (!binding.Lexical.IsParameter && !iterationBindings.Contains(binding.Lexical.Storage.symbol))
+            if (!binding.Lexical.IsParameter && !iterationBindings.Contains(binding.Lexical.Storage.symbol) &&
+                !tupleRecordAliases.ContainsKey(binding.Lexical.Storage.symbol))
                 AddInput(binding, binding.Lexical.Source.left);
         var registeredEmptyOptions = new HashSet<int>();
         foreach (var (binding, syntax) in argumentInputs)
@@ -1278,8 +1281,8 @@ internal sealed partial class MlirPlainClasses
                     if (visited.Add(other)) component.Add(other);
             if (component.Any(binding => binding.Unsupported)) continue;
             bool storedInTuple = component.Any(binding => binding.StoredInTuple);
-            if (storedInTuple && component.Any(binding => binding.HasMissingInput ||
-                binding.MayReceiveMissingRecord || binding.Optional?.MayBeMissing == true)) continue;
+            if (storedInTuple && component.Any(binding => binding.HasMissingInput || binding.MayReceiveMissingRecord))
+                continue;
             if (component.Any(binding => binding.List is { DeferredItems.Count: > 0 }) &&
                 component.Any(binding => binding.HasMissingInput || binding.List is { } source && source.Indices.Any(UnauditedListIndex))) continue;
             var nullable = component.Where(binding => binding.MayReceiveMissingRecord).ToHashSet();
@@ -1636,6 +1639,8 @@ internal sealed partial class MlirPlainClasses
             {
                 int symbol = binding.Lexical.Storage.symbol;
                 LocalInstances.Add(symbol, layout);
+                if (tupleRecordAliases.TryGetValue(symbol, out int tuplePattern))
+                    AuditedTupleRecordBindings.Add(symbol, tuplePattern);
                 if (captures.Captured.Contains(symbol)) captures.LocalRecordCaptures.Add(symbol);
                 if (visitorReaders.TryGetValue(symbol, out var readers)) ProvisionalVisitorRecordCaptures.Add(symbol, readers);
             }
@@ -1772,6 +1777,49 @@ internal sealed partial class MlirPlainClasses
             if (valid.TryGetValue(binding, out var root) && layouts.TryGetValue(root, out var layout))
                 typedTupleRecords.Add(input, layout);
         SelectTupleResults(c, captures, directCalls, RecordReturns, names, declarations, incoming, typedTupleRecords);
+        if (AuditedTupleRecordBindings.Any(entry =>
+            !RecordPatterns.TryGetValue(entry.Value, out var fields) || !fields.Any(field => field.Symbol == entry.Key)))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A forwarded tuple record needs a proven tuple layout.");
+
+        void RegisterTupleRecordAliases()
+        {
+            if (TupleMapCandidates.Count == 0) return;
+            var directArguments = directCalls.SelectMany(site => site.Arguments).SelectMany(arguments => arguments).ToHashSet();
+            foreach (var map in TupleMapCandidates)
+            {
+                var tuples = map.Values.Returns.Where(tuple =>
+                    !captures.InDeadByteRecordArm(tuple.Expression, c, incoming)).ToArray();
+                if (tuples.Length == 0) continue;
+                foreach (int pattern in map.Values.Patterns)
+                {
+                    int slot = 0;
+                    foreach (int child in Nodes(N(pattern).children))
+                    {
+                        int column = slot++;
+                        var target = N(child);
+                        if (column >= tuples[0].Elements.Length ||
+                            target is not { kind: NodeKind.Binding, symbol: not 0, left: 0, right: 0,
+                                third: 0, fourth: 0, children: 0, constant: false } ||
+                            incoming[child] != 1 || declarations[target.symbol].Count() != 1 ||
+                            captures.Captured.Contains(target.symbol) || captures.TypedArrayBindings.ContainsKey(target.symbol) ||
+                            LocalInstances.ContainsKey(target.symbol) || bindings.ContainsKey(target.symbol) ||
+                            !names[target.symbol].Any(directArguments.Contains) ||
+                            !captures.Declarations.TryGetValue(child, out var lexical) ||
+                            lexical is not { Scope: > 0, IsParameter: false, IsVar: false } || !CouldBeRecord(lexical.Storage)) continue;
+                        var producers = tuples.Select(tuple => tuple.Elements[column]).ToArray();
+                        if (producers.Any(producer => N(producer).kind != NodeKind.Name || Origin(producer) == null)) continue;
+                        var alias = new RecordBinding(lexical);
+                        bindings.Add(target.symbol, alias);
+                        tupleRecordAliases.Add(target.symbol, pattern);
+                        foreach (int producer in producers)
+                        {
+                            var source = Origin(producer);
+                            Connect(alias, source);
+                        }
+                    }
+                }
+            }
+        }
 
         bool CanReadBorrowedField(int id, Field[] layout)
         {
