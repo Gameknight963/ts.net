@@ -90,6 +90,8 @@ internal sealed partial class MlirFrontend
     {
         var storages = captures.OwnedArrayViews.Values.Select(view => view.Storage)
             .Concat(captures.OwnedArrayRecordFields.Values.Where(MlirCapturePlan.ArrayViewStorage))
+            .Concat(captures.OwnedArrayTupleElements.Values.Where(MlirCapturePlan.ArrayViewStorage))
+            .Concat(captures.OptionalOwnedArrayWindows.Values)
             .Concat(captures.PayloadArrayViewStorage.Values);
         if (captures.ByteRecordCreations.Count != 0) storages = storages.Append(ByteViewStorage);
         foreach (string storage in storages.Distinct())
@@ -97,12 +99,8 @@ internal sealed partial class MlirFrontend
             string family = ViewFamily(storage);
             string raw = storage == ByteViewStorage ? RawByteArray : RawUint16Array;
             module.AppendLine($"  func.func private @__tsnet_whole_{family}_view({raw}) -> {storage}");
-            if (captures.OwnedArrayRecordFields.ContainsValue(storage) || captures.OptionalOwnedArrayWindows.ContainsValue(storage) ||
-                captures.PayloadArrayViewStorage.ContainsValue(storage))
-            {
-                module.AppendLine($"  func.func private @__tsnet_optional_{family}_view({raw}) -> {storage}");
-                module.AppendLine($"  func.func private @__tsnet_{family}_view_present({storage}) -> i1");
-            }
+            module.AppendLine($"  func.func private @__tsnet_optional_{family}_view({raw}) -> {storage}");
+            module.AppendLine($"  func.func private @__tsnet_{family}_view_present({storage}) -> i1");
             module.AppendLine($"  func.func private @__tsnet_subarray_{family}_view({storage}, !tsnet.number, !tsnet.number) -> {storage}");
             module.AppendLine($"  func.func private @__tsnet_{family}_view_length({storage}) -> f64");
             module.AppendLine($"  func.func private @__tsnet_read_{family}_view({storage}, f64) -> !tsnet.number");
