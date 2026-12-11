@@ -83,6 +83,8 @@ internal static partial class CompilerFunctions
             c.node_store.at_mut(id).internal_continuation = function && (flags & 2) != 0;
             c.node_store.at_mut(id).object_keys_proof = (flags & 4) != 0;
             c.node_store.at_mut(id).array_is_array_proof = (flags & 8) != 0;
+            c.node_store.at_mut(id).array_is_array_pending = (flags & 16) != 0;
+            c.HasPendingArrayTests |= (flags & 16) != 0;
         }
         // Assertions annotate a storage location. Normalize mutation targets
         // before any analysis, so write tracking sees the actual binding too.

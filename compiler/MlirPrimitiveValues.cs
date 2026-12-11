@@ -104,7 +104,8 @@ internal sealed partial class MlirPlainClasses
 
     internal static bool IsCertifiedArrayTest(Node call, Compiler c) =>
         call is { kind: NodeKind.Call, left: not 0, children: not 0, right: 0, third: 0, fourth: 0 } &&
-        get_node(call.left, c) is { kind: NodeKind.Property, array_is_array_proof: true } &&
+        get_node(call.left, c) is { kind: NodeKind.Property } callee &&
+        (callee.array_is_array_proof || callee.array_is_array_pending) &&
         get_node(call.children, c) is { kind: not NodeKind.Spread, next: 0 };
 
     internal static TypeKind? TypeOfGuardedRead(int read, int symbol, Compiler c, Vector<int> parents, int[] incoming,

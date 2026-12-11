@@ -1,9 +1,11 @@
 package main
 
 // A possible constructor lookup blocks ordinary intrinsic lowering. Keep the
-// relevant node IDs marked so typed code can prove that none reaches Object.
+// relevant node IDs marked so typed code can prove that none reaches an
+// inherited constructor.
 const objectKeysProofFlag = 4
 const arrayIsArrayProofFlag = 8
+const pendingArrayIsArrayProofFlag = 16
 
 // Intrinsic calls remain available when their namespace never becomes a value.
 // Once it does, property lookups must observe writes through aliases as well.
@@ -57,6 +59,7 @@ func (b *irBuilder) dynamicNamespaces() {
 		}
 	}
 	proveObjectKeys := !object && len(possibleConstructorReads) != 0
+	proveArrayIsArray := !array && len(possibleConstructorReads) != 0
 	object = object || len(possibleConstructorReads) != 0
 	array = array || len(possibleConstructorReads) != 0
 	if !number && !object && !array {
@@ -76,7 +79,7 @@ func (b *irBuilder) dynamicNamespaces() {
 	}
 	predicates := []string{"isNaN", "isFinite", "isInteger", "isSafeInteger"}
 	objects := []string{"keys", "values", "entries"}
-	if proveObjectKeys {
+	if proveObjectKeys || proveArrayIsArray {
 		for _, index := range possibleConstructorReads {
 			b.nodes[index].constant |= objectKeysProofFlag
 		}
@@ -85,6 +88,9 @@ func (b *irBuilder) dynamicNamespaces() {
 		node := b.nodes[index]
 		if array && node.kind == 5 && node.constant&arrayIsArrayProofFlag != 0 {
 			node.constant &^= arrayIsArrayProofFlag
+			if proveArrayIsArray {
+				node.constant |= pendingArrayIsArrayProofFlag
+			}
 			b.nodes[index] = node
 		}
 		if number && node.kind >= 39 && node.kind <= 42 {

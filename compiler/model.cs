@@ -115,6 +115,7 @@ internal struct Node
     public bool internal_continuation;
     public bool object_keys_proof;
     public bool array_is_array_proof;
+    public bool array_is_array_pending;
     public int receiver_type_hint;
 }
 
@@ -131,6 +132,7 @@ internal struct Symbol
 
 internal sealed class Compiler
 {
+    internal bool HasPendingArrayTests;
     internal readonly Dictionary<int, OwnedArrayFamily> ArrayParameterHints = [];
     internal readonly Dictionary<int, OwnedArrayFamily> ClassArrayFieldHints = [];
     internal bool HasOptionalArrayFields;

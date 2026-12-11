@@ -20,15 +20,15 @@ internal sealed partial class MlirCapturePlan
     sealed record ByteRecordPlan(int[] Functions, int[] Bindings, int[] Creations, int[] Reads,
         Dictionary<int, int> Writes, int[] KeyCalls, int[] KeyLoops, int[] SnapshotReads);
 
-    void ValidateByteRecordKeyIntrinsics(Compiler c)
+    void ValidateConstructorReadIntrinsics(Compiler c)
     {
-        if (!ByteRecordKeyCalls.Any(call => get_node(get_node(call, c).left, c).object_keys_proof)) return;
-        // The native frontend marked lookups that could expose Object through
-        // an inherited constructor. Check the final typed read plans.
+        if (!c.HasPendingArrayTests && !ByteRecordKeyCalls.Any(call => get_node(get_node(call, c).left, c).object_keys_proof)) return;
+        // A computed read may expose Array or Object through an inherited
+        // constructor. Validate the final typed read plans before emission.
         for (int id = 1; id <= c.node_store.count(); id++)
             if (get_node(id, c) is { kind: NodeKind.Index or NodeKind.ChainIndex, object_keys_proof: true } &&
                 !ByteRecordReads.Contains(id) && !PlainClasses.TupleMapReads.Contains(id))
-                throw new MlirTypedRejectionException("Dynamic code is disabled. An indexed read can expose the Object constructor used by Object.keys.");
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A computed read could expose a constructor used by a builtin test.");
     }
 
     Dictionary<int, ByteRecordPlan> FindByteRecords(Compiler c, ILookup<int, int> names, ILookup<int, int> functionValues,

@@ -246,3 +246,12 @@ function showSelected(entries: Record<string, Uint8Array>): void {
 }
 
 showSelected(indexedFiles);
+
+function showTypes(entries: Record<string, Uint8Array>): void {
+    for (const key in entries) {
+        const view = entries[key];
+        console.log(key, Array.isArray(view), ArrayBuffer.isView(view), view.length);
+    }
+}
+
+showTypes({ constructor: new Uint8Array([1, 2]), empty: new Uint8Array(0) });
