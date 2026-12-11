@@ -258,7 +258,6 @@ internal sealed partial class MlirCapturePlan
         {
             result.PlanDirectArrows(c);
             result.PlanModuleFunctionAliases(c);
-            result.PlanRecordCopies(c);
             result.PlanTypedArrays(c);
             result.PlanTextDecoders(c);
             result.PlanTextEncoders(c);
@@ -267,6 +266,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanStringDefaults(c);
             result.PlainClasses.SelectClosureObjects(c, result);
             result.PlainClasses.PlanTupleMaps(c, result);
+            result.PlanRecordCopies(c);
             // Close class uses before proving the storage of array fields and delegate arguments.
             result.PlainClasses.Select(c, result, ownedArrayLayoutsOnly: true);
             result.PlanOwnedIntegerArrays(c);

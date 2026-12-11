@@ -210,6 +210,9 @@ internal sealed partial class MlirPlainClasses
             .ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = RecordIncomingEdges(c);
+        var emptyCopyInputs = captures.RecordCopyCalls.Where(entry => entry.Value.EmptyInput != 0 &&
+            !captures.InDeadByteRecordArm(entry.Key, c, incoming)).Select(entry => entry.Value.EmptyInput).ToHashSet();
+        var provedEmptyCopyInputs = new HashSet<int>();
         var byteRecordFieldInitializers = captures.ByteRecordFields.Values.SelectMany(field => field.Values).ToHashSet();
         var tupleInputs = TupleMapCandidates.SelectMany(map => map.Values.Returns)
             .SelectMany(tuple => tuple.Elements).Where(id => N(id).kind == NodeKind.Name).ToHashSet();
@@ -550,7 +553,7 @@ internal sealed partial class MlirPlainClasses
                 var fields = new Dictionary<int, Field>();
                 foreach (int argument in copy.Inputs)
                 {
-                    if (N(argument).children == 0) continue;
+                    if (argument == copy.EmptyInput || N(argument).children == 0) continue;
                     var source = LiteralFields(argument, c, leafStorage: LiteralFieldStorage);
                     if (source == null || source.Any(field => field.Storage is SelfRecordField or SelfListField))
                     {
@@ -973,7 +976,8 @@ internal sealed partial class MlirPlainClasses
 
         void AddUse(RecordBinding binding, int reference)
         {
-            if (consumed.Contains(reference) || captures.InDeadByteRecordArm(reference, c, incoming)) return;
+            if (consumed.Contains(reference) || emptyCopyInputs.Contains(reference) ||
+                captures.InDeadByteRecordArm(reference, c, incoming)) return;
             int id = captures.Parents.at(reference);
             var access = id != 0 ? N(id) : default;
             if (id == 0 || incoming[reference] != 1 || incoming[id] > 1)
@@ -1316,6 +1320,13 @@ internal sealed partial class MlirPlainClasses
             var literals = component.SelectMany(binding => binding.Literals).ToArray();
             var reads = component.SelectMany(binding => binding.Reads).ToArray();
             var assignments = component.SelectMany(binding => binding.Assignments).ToArray();
+            var emptyInputs = component.Where(binding => binding.Lexical != null &&
+                tupleRecordAliases.ContainsKey(binding.Lexical.Storage.symbol))
+                .SelectMany(binding => names[binding.Lexical.Storage.symbol]).Where(emptyCopyInputs.Contains).ToArray();
+            if (emptyInputs.Length != 0 &&
+                (literals.Length == 0 || literals.Any(literal => N(literal.Key) is not
+                    { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false }) ||
+                 assignments.Length != 0 || component.Any(binding => binding.Deletes.Count != 0))) continue;
             if (borrowedConstructorLayouts.TryGetValue(root, out var borrowed))
             {
                 // The caller already owns this object. The receiving constructor
@@ -1490,7 +1501,7 @@ internal sealed partial class MlirPlainClasses
             var first = literals.Length == 0 ? Array.Empty<Field>() : literals[0].Value;
             var layout = optionalFields.Count == 0 ? first :
                 first.Where(field => !optionalFields.ContainsKey(field.Name)).Concat(optionalFields.Values).ToArray();
-            if (layout.Length == 0 || recursive && layout.Any(field =>
+            if (layout.Length == 0 && emptyInputs.Length == 0 || recursive && layout.Any(field =>
                 field.Storage is not (SelfRecordField or SelfListField or "!tsnet.number" or "!tsnet.optional_boolean" or
                     "!tsnet.string" or "!tsnet.optional_string" or primitiveField)))
                 continue;
@@ -1590,6 +1601,7 @@ internal sealed partial class MlirPlainClasses
                         : field).ToArray();
             }
             layouts.Add(root, layout);
+            provedEmptyCopyInputs.UnionWith(emptyInputs);
             if (droppedFields)
                 foreach (var (id, literalFields) in literals) projectedLiterals.Add(id, literalFields);
             nullableBindings.UnionWith(nullable);
@@ -1699,12 +1711,22 @@ internal sealed partial class MlirPlainClasses
                 {
                     RecordLiterals.Add(literal, layout);
                     var initializers = sourceOrder.ToDictionary(field => field.Initializer);
-                    RecordInitializers.Add(literal, copy.Properties.Select(property =>
+                    var steps = new List<LiteralInitializer>();
+                    foreach (int argument in copy.Inputs)
                     {
-                        int value = N(property).left;
-                        return initializers.TryGetValue(value, out var field)
-                            ? new LiteralInitializer(field) : new LiteralInitializer(null, Discard: value);
-                    }).Where(step => !MlirCapturePlan.IsExplicitUndefined(step.Discard, c)).ToArray());
+                        if (argument == copy.EmptyInput)
+                        {
+                            steps.Add(new(null, Discard: argument));
+                            continue;
+                        }
+                        foreach (int property in Nodes(N(argument).children))
+                        {
+                            int value = N(property).left;
+                            if (initializers.TryGetValue(value, out var field)) steps.Add(new(field));
+                            else if (!MlirCapturePlan.IsExplicitUndefined(value, c)) steps.Add(new(null, Discard: value));
+                        }
+                    }
+                    RecordInitializers.Add(literal, steps.ToArray());
                 }
                 else if (sourceOrder.Length == layout.Length) RecordLiterals.Add(literal, sourceOrder);
                 else
@@ -1780,6 +1802,8 @@ internal sealed partial class MlirPlainClasses
         if (AuditedTupleRecordBindings.Any(entry =>
             !RecordPatterns.TryGetValue(entry.Value, out var fields) || !fields.Any(field => field.Symbol == entry.Key)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A forwarded tuple record needs a proven tuple layout.");
+        if (!emptyCopyInputs.IsSubsetOf(provedEmptyCopyInputs))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A copied tuple record might have own fields.");
 
         void RegisterTupleRecordAliases()
         {

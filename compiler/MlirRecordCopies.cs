@@ -5,7 +5,7 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
-    internal sealed record RecordCopy(int[] Inputs, int[] Properties, int[] OutputProperties);
+    internal sealed record RecordCopy(int[] Inputs, int EmptyInput, int[] OutputProperties);
     internal readonly Dictionary<int, RecordCopy> RecordCopyCalls = [];
     internal readonly HashSet<int> RecordCopyFunctions = [];
 
@@ -19,6 +19,10 @@ internal sealed partial class MlirCapturePlan
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var functions = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var tuplePatterns = PlainClasses.TupleMapCandidates.SelectMany(map => map.Values.Patterns).ToHashSet();
+        var tupleBindings = Declarations.Where(entry => entry.Value is { Scope: > 0, IsVar: false, IsParameter: false, Source.kind: NodeKind.Binding } &&
+            tuplePatterns.Contains(Parents.at(entry.Key)) && !Captured.Contains(entry.Value.Storage.symbol))
+            .ToLookup(entry => entry.Value.Storage.symbol, entry => Parents.at(entry.Key));
 
         foreach (var (function, calls, arguments) in MlirPlainClasses.FindRootCallSites(c, this, names, functions, incoming))
         {
@@ -90,11 +94,18 @@ internal sealed partial class MlirCapturePlan
 
         RecordCopy CopyFromLiterals(int[] arguments)
         {
-            var properties = new List<int>();
             var output = new Dictionary<int, int>();
+            int emptyInput = 0;
             foreach (int argument in arguments)
             {
                 var literal = N(argument);
+                if (argument == arguments[0] && incoming[argument] == 1 && literal.kind == NodeKind.Name &&
+                    tupleBindings[literal.symbol].Count() == 1 &&
+                    BindingPrecedes(tupleBindings[literal.symbol].Single(), argument, incoming, c))
+                {
+                    emptyInput = argument;
+                    continue;
+                }
                 if (incoming[argument] != 1 || literal is not
                     { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false }) return null;
                 var own = new HashSet<int>();
@@ -105,11 +116,10 @@ internal sealed partial class MlirCapturePlan
                             right: 0, third: 0, fourth: 0, children: 0, constant: false } ||
                         incoming[property.left] != 1 || MlirPlainClasses.InheritedObjectProperty(property.name, c) ||
                         !own.Add(property.name)) return null;
-                    properties.Add(id);
                     output[property.name] = id;
                 }
             }
-            return new(arguments, properties.ToArray(), output.Values.ToArray());
+            return new(arguments, emptyInput, output.Values.ToArray());
         }
     }
 
