@@ -464,7 +464,7 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
-        void EmitTypedArrayForOf(int id, Node loop, Node target, Value array)
+        void EmitTypedArrayForOf(int id, Node loop, Node target, Value array, bool ownKeys)
         {
             bool records = owner.captures.PlainClasses.RecordListIterations.Contains(id);
             bool mixed = owner.captures.NumberStringIterations.Contains(id);
@@ -498,6 +498,8 @@ internal sealed partial class MlirFrontend
                 ? Instruction($"\"tsnet.clr_list_read\"({array.Name}, {index}) : ({array.Type}, i32) -> {element}", element)
                 : strings ? Unpack(Call("__tsnet_read_string_array_iteration", "!tsnet.optional_string", array, new(index, "i32")))
                 : TypedArrayRead(new(array, new(index, "f64"), true), loop);
+            // A private snapshot of own keys contains a string at every index.
+            if (ownKeys) value = value with { Defined = null };
             if (mixed) packedValues.Add(target.symbol, value);
             else Store(target.symbol, value, initialize: !IsVar(target));
             initialized.Add(target.symbol);

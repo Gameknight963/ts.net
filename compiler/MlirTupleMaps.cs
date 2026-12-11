@@ -33,6 +33,7 @@ internal sealed partial class MlirPlainClasses
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var module = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
         Dictionary<int, (RootCallSites Group, int Index)> directCalls = null;
+        Dictionary<int, RootCallSites> closedFunctions = null;
 
         // Replacing or exposing Object could change the result of an intrinsic creation.
         var nullCreations = candidates.Where(candidate => candidate.NullPrototype != 0)
@@ -183,13 +184,20 @@ internal sealed partial class MlirPlainClasses
 
         Dictionary<int, (RootCallSites Group, int Index)> DirectCalls()
         {
-            var functionValues = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.FunctionValue)
-                .ToLookup(id => N(id).symbol);
             var calls = new Dictionary<int, (RootCallSites, int)>();
-            foreach (var group in FindRootCallSites(c, captures, names, functionValues, incoming))
+            foreach (var group in ClosedFunctions().Values)
                 for (int index = 0; index < group.Calls.Length; index++)
                     calls.TryAdd(group.Calls[index], (group, index));
             return calls;
+        }
+
+        Dictionary<int, RootCallSites> ClosedFunctions()
+        {
+            if (closedFunctions != null) return closedFunctions;
+            var values = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.FunctionValue)
+                .ToLookup(id => N(id).symbol);
+            return closedFunctions = FindRootCallSites(c, captures, names, values, incoming)
+                .ToDictionary(group => get_symbol(group.Function.symbol, c).function);
         }
 
         bool SafeComputedKey(int key, bool nullPrototype)
@@ -209,7 +217,7 @@ internal sealed partial class MlirPlainClasses
                 return local.constant || binding.Scope > 0 && !captures.Captured.Contains(local.symbol) &&
                     names[local.symbol].All(WriteKeepsKeySafe);
             }
-            return KeyHasLiteralAffix(expression, c);
+            return SafeKeyValue(expression);
         }
 
         bool WriteKeepsKeySafe(int reference)
@@ -226,7 +234,10 @@ internal sealed partial class MlirPlainClasses
         bool SafeKeyValue(Node value)
         {
             int name = LiteralKey(value, c);
-            return name != 0 ? !InheritedObjectProperty(name, c) : KeyHasLiteralAffix(value, c);
+            return name != 0 ? !InheritedObjectProperty(name, c) : KeyHasLiteralAffix(value, c) ||
+                value is { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                is_text(get_token(value.token, c).text, "+", c) &&
+                SafePrefixedEnumerationKey(value.left, value.right, c, captures, declarations, names, incoming, ClosedFunctions);
         }
     }
 
@@ -235,20 +246,20 @@ internal sealed partial class MlirPlainClasses
         if (expression is not { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 }) return false;
         int op = get_token(expression.token, c).text;
         if (expression.kind == NodeKind.Binary && is_text(op, "+", c))
-            return OutsidePrototypeAlphabet(get_node(expression.left, c)) || OutsidePrototypeAlphabet(get_node(expression.right, c));
+            return KeyLiteralHasAffix(get_node(expression.left, c), c) || KeyLiteralHasAffix(get_node(expression.right, c), c);
         return expression.kind == NodeKind.Assign && get_node(expression.left, c).kind == NodeKind.Name &&
-            is_text(op, "+=", c) && OutsidePrototypeAlphabet(get_node(expression.right, c));
+            is_text(op, "+=", c) && KeyLiteralHasAffix(get_node(expression.right, c), c);
+    }
 
-        bool OutsidePrototypeAlphabet(Node node)
-        {
-            int text = LiteralKey(node, c);
-            if (text == 0) return false;
-            // Every default Object.prototype name consists of ASCII letters and underscores.
-            for (int i = 0; i < text_size(text, c); i++)
-                if (text_byte(text, i, c) is not (>= (byte)'a' and <= (byte)'z' or >= (byte)'A' and <= (byte)'Z' or (byte)'_'))
-                    return true;
-            return false;
-        }
+    static bool KeyLiteralHasAffix(Node node, Compiler c)
+    {
+        int text = LiteralKey(node, c);
+        if (text == 0) return false;
+        // Every default Object.prototype name consists of ASCII letters and underscores.
+        for (int i = 0; i < text_size(text, c); i++)
+            if (text_byte(text, i, c) is not (>= (byte)'a' and <= (byte)'z' or >= (byte)'A' and <= (byte)'Z' or (byte)'_'))
+                return true;
+        return false;
     }
 
     static int LiteralKey(Node node, Compiler c) =>

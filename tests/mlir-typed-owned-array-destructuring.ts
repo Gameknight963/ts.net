@@ -282,3 +282,28 @@ function mutableManifest(slash: boolean): void {
 
 mutableManifest(true);
 mutableManifest(false);
+
+function addPrefixedFiles(source: Record<string, Uint8Array>, prefix: string,
+    output: Record<string, [Uint8Array, number]>, depth: number): void {
+    for (const key in source) {
+        const bytes = source[key];
+        let name = prefix + key;
+        output[name] = [bytes, bytes.length];
+        if (depth > 0) {
+            output[name += "/"] = [new Uint8Array(0), 0];
+            addPrefixedFiles(source, name, output, depth - 1);
+        }
+    }
+}
+
+function printPrefixedManifest(source: Record<string, Uint8Array>): void {
+    const entries: Record<string, [Uint8Array, number]> = {};
+    addPrefixedFiles(source, "", entries, 1);
+    addPrefixedFiles({ constructor: new Uint8Array([7]) }, "safe/", entries, 0);
+    for (const key in entries) {
+        const [bytes, length] = entries[key];
+        console.log(key, length, bytes[0]);
+    }
+}
+
+printPrefixedManifest({ "2": new Uint8Array([8]), file: new Uint8Array([6]) });

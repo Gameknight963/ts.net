@@ -2633,7 +2633,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     owner.StorageType(target) == "f64" &&
                     owner.captures.SupportsTypedArrayIteration(id, node, TypeKind.Number, C)))
             {
-                EmitTypedArrayForOf(id, node, target, iterable);
+                EmitTypedArrayForOf(id, node, target, iterable, ownKeys: tupleMap || byteRecord);
                 (environment, environmentSlot, initialized) = previous;
                 return;
             }
