@@ -474,6 +474,28 @@ internal sealed partial class MlirCapturePlan
         var inspectors = new Dictionary<int, (int[] Inputs, MlirPlainClasses.PrimitiveUse Uses)>();
         var inspectorInputs = new Dictionary<int, int>();
         var requestedInspectors = new HashSet<int>();
+        var primitiveHelperFormals = new Dictionary<int, int>();
+        var storedPrimitives = PlainClasses.PrimitiveRecordInputs.Select(id => N(id).symbol).ToHashSet();
+        foreach (var helper in ProvisionalVisitorHelpers.Values)
+        {
+            var sites = helper.Arrow.Sites;
+            int index = 0;
+            foreach (int id in MlirPlainClasses.CallbackNodes(c, sites.Function.children))
+            {
+                var formal = N(id);
+                int position = index++;
+                if (!storedPrimitives.Contains(formal.symbol) || Captured.Contains(formal.symbol) ||
+                    !OrdinaryForwardingParameter(formal) || sites.Arguments.Any(args =>
+                        position >= args.Length || args[position] == 0 || incoming[args[position]] != 1) ||
+                    MlirPlainClasses.PrimitiveCallbackReads(formal.symbol, names[formal.symbol], c, this, incoming) is not {} uses)
+                    continue;
+                var inputs = sites.Arguments.Select(args => args[position]).ToArray();
+                inspectors.Add(formal.symbol, (inputs, uses));
+                primitiveHelperFormals.Add(formal.symbol, sites.Function.symbol);
+                requestedInspectors.Add(formal.symbol);
+                foreach (int input in inputs) inspectorInputs.Add(input, formal.symbol);
+            }
+        }
         if (primitiveArguments.Count != 0)
         {
             foreach (var sites in roots)
@@ -513,6 +535,7 @@ internal sealed partial class MlirCapturePlan
             PlanWrappers(record);
         foreach (int inspector in requestedInspectors)
             if (ClosedScalarParameters.ContainsKey(inspector) || BindingAlreadyTyped(inspector) ||
+                primitiveHelperFormals.TryGetValue(inspector, out int helper) && !LocalArrowFunctions.ContainsKey(helper) ||
                 inspectors[inspector].Inputs.Any(id => PrimitiveProducer(id) == null &&
                     (N(id).kind != NodeKind.Name ||
                         ClosedScalarParameters.GetValueOrDefault(N(id).symbol) != PrimitiveValueStorage)))

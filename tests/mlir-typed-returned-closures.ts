@@ -1108,6 +1108,30 @@ function collectPayloads(): void {
 
 collectPayloads();
 
+function writeVisitorPayloads(): number {
+    const entry: { value?: unknown } = { value: "initial" };
+    let writes = 0;
+    function save(value: unknown): void {
+        entry.value = value;
+        writes += 1;
+    }
+    save(undefined);
+    console.log(entry.value === undefined);
+    visitPayloads({
+        literal: (value: unknown): void => {
+            save(value);
+            const saved = entry.value;
+            if (typeof saved === "number") console.log(saved + 1);
+            else if (typeof saved === "boolean") console.log(saved);
+            else if (typeof saved === "string") console.log(saved.length);
+            else console.log(saved === null);
+        }
+    });
+    return writes;
+}
+
+console.log(writeVisitorPayloads());
+
 function scoreMixedPath(path: (number | string | undefined)[]): number {
     let score = 0;
     for (let segment of path) {

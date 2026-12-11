@@ -1013,12 +1013,26 @@ internal sealed partial class MlirPlainClasses
                 "!tsnet.optional_string" => CanWriteOptionalString(write.right),
                 "!tsnet.number" or "!tsnet.optional_boolean" => MlirCapturePlan.IsExplicitUndefined(write.right, c) ||
                     value.kind != NodeKind.Assert && OptionalScalarStorage(value) == field.Storage,
+                primitiveField => PrimitiveVisitorFieldWrite(write) || IsMissing(value) || value.kind == NodeKind.Null ||
+                    OptionalScalarStorage(value) != null || OptionalStringStorage(write.right, c) != null,
                 _ => false
             };
         }
 
         bool CanWriteOptionalString(int id) => MlirCapturePlan.IsExplicitUndefined(id, c) ||
             N(id).kind is not (NodeKind.Assert or NodeKind.Null) && OptionalStringStorage(id, c) != null;
+
+        bool PrimitiveVisitorFieldWrite(Node write)
+        {
+            var member = N(write.left);
+            var value = N(write.right);
+            if (member.type == 0 || get_type(member.type, c).kind is not (TypeKind.Any or TypeKind.Unknown) ||
+                value.kind != NodeKind.Name || declarations[value.symbol].Count() != 1) return false;
+            var (declaration, binding) = declarations[value.symbol].Single();
+            int owner = ReturnOwner(declaration);
+            return binding.IsParameter && OrdinaryForwardingParameter(binding.Source) &&
+                visitorHelpersByBody.ContainsKey(owner) && owner == ReturnOwner(write.right);
+        }
 
         bool InPresentBranch(int deletion, RecordBinding binding)
         {
@@ -1277,6 +1291,8 @@ internal sealed partial class MlirPlainClasses
             foreach (int name in selfListFields) optionalFields.Add(name, new(name, 0, SelfListField));
             var primitiveFields = literals.SelectMany(literal => literal.Value)
                 .Where(field => field.Storage == primitiveField).Select(field => field.Name).ToHashSet();
+            primitiveFields.UnionWith(assignments.Where(id => PrimitiveVisitorFieldWrite(N(id)))
+                .Select(id => N(N(id).left).name));
             if (primitiveFields.Any(name => InheritedObjectProperty(name, c) || optionalFields.ContainsKey(name))) continue;
             foreach (int name in primitiveFields) optionalFields.Add(name, new(name, 0, primitiveField));
             bool conflictingScalars = false;
@@ -1523,7 +1539,13 @@ internal sealed partial class MlirPlainClasses
                 }
             }
             foreach (int id in binding.Assignments)
-                Writes.Add(id, layout.First(field => field.Name == N(N(id).left).name));
+            {
+                var write = N(id);
+                var field = layout.First(field => field.Name == N(write.left).name);
+                Writes.Add(id, field);
+                if (field.Storage == primitiveField && PrimitiveVisitorFieldWrite(write))
+                    PrimitiveRecordInputs.Add(write.right);
+            }
             foreach (int id in binding.Deletes)
                 RecursiveFieldDeletes.Add(id, layout.First(field => field.Name == RecordReadName(N(N(id).left), c)));
             foreach (var (literal, sourceFields) in binding.Literals)
