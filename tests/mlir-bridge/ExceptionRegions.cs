@@ -49,6 +49,8 @@ static class ExceptionRegions
                 using var stream = new MemoryStream(session.CompileAssembly(source, "ExceptionRegions", pipeline: pipeline));
                 var type = context.LoadFromStream(stream).GetType("Program", true)!;
                 T Bind<T>(string name) where T : Delegate => type.GetMethod(name)!.CreateDelegate<T>();
+                if (type.GetMethod("mutate")!.GetMethodBody()!.LocalVariables.Any(local => local.LocalType == typeof(double[])))
+                    throw new Exception("Protected scalar mutation should use a CLR local");
                 var marker = new JsDynamicObject();
                 if (Bind<Func<object, double>>("mutate")(marker) != 1 ||
                     !ReferenceEquals(Bind<Func<object, object>>("normal")(marker), marker) ||

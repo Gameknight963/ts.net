@@ -155,6 +155,52 @@ internal static partial class MlirAssemblyEmitter
         return new(Kind.Array, type.Shape[0], element.Kind, element.Layout, element.Signature, element.List);
     }
 
+    static HashSet<int> ScalarLocalSlots(IEnumerable<MlirBlock> blocks)
+    {
+        var slots = new HashSet<int>();
+        var zeroIndices = new HashSet<int>();
+        var operations = Operations(blocks).ToArray();
+        foreach (var op in operations)
+        {
+            if (op.Results.Length != 1) continue;
+            var result = op.Results[0];
+            if (op.Name == "tsnet.local" && Type(result.Type) is
+                { Kind: Kind.Array, Length: 1, Element: Kind.Double or Kind.Boolean or Kind.String })
+                slots.Add(result.Id);
+            else if (op.Name == "arith.constant" && result.Type.Kind == "index" &&
+                op.Attributes is [{ NameHex: var name, Value: { Kind: "integer" } value }] &&
+                Text(name) == "value" && Bits(value) == 0)
+                zeroIndices.Add(result.Id);
+        }
+        if (slots.Count == 0) return slots;
+        foreach (var op in operations)
+        {
+            int slotOperand = op.Name switch
+            {
+                "memref.load" when op.Operands.Length == 2 && zeroIndices.Contains(op.Operands[1]) => 0,
+                "memref.store" when op.Operands.Length == 3 && zeroIndices.Contains(op.Operands[2]) => 1,
+                _ => -1
+            };
+            for (int i = 0; i < op.Operands.Length; i++)
+                if (i != slotOperand) slots.Remove(op.Operands[i]);
+            foreach (var edge in op.Successors)
+                slots.ExceptWith(edge.Arguments);
+        }
+        return slots;
+
+        static IEnumerable<MlirOperation> Operations(IEnumerable<MlirBlock> blocks)
+        {
+            foreach (var block in blocks)
+                foreach (var operation in block.Operations)
+                {
+                    yield return operation;
+                    foreach (var region in operation.Regions)
+                        foreach (var nested in Operations(region.Blocks))
+                            yield return nested;
+                }
+        }
+    }
+
     sealed class Function(MlirFunction source)
     {
         public MlirFunction Source = source;
@@ -919,6 +965,7 @@ internal static partial class MlirAssemblyEmitter
             }
             int Local(Storage storage) { int slot = f.NextLocal++; plan.Local(f.Method, IlType(storage)); return slot; }
             var refOrigins = new Dictionary<int, (int Slot, bool IsArgument)>();
+            var scalarLocals = ScalarLocalSlots(f.Source.Blocks);
             void Define(MlirValue value, int parameter = -1, bool local = false)
             {
                 if (value.Id < 0) throw Unsupported("Negative SSA value ID");
@@ -931,7 +978,7 @@ internal static partial class MlirAssemblyEmitter
                     f.Values.Add(value.Id, (storage, slot));
                     return;
                 }
-                f.Values.Add(value.Id, (storage, Local(storage)));
+                f.Values.Add(value.Id, (storage, Local(scalarLocals.Contains(value.Id) ? new(storage.Element) : storage)));
             }
             void Allocate(IEnumerable<MlirBlock> blocks)
             {
@@ -964,6 +1011,7 @@ internal static partial class MlirAssemblyEmitter
             void Ins(int code, int operand = 0) => plan.Instruction(f.Method, code, operand);
             void Load(int id)
             {
+                if (scalarLocals.Contains(id)) throw Unsupported("A scalar local cannot be used as an array");
                 if (refOrigins.TryGetValue(id, out var origin))
                     Ins(origin.IsArgument ? 0xfe09 : 0xfe0d, origin.Slot);
                 else Ins(0xfe0c, f.Values[id].Slot);
@@ -1384,6 +1432,13 @@ internal static partial class MlirAssemblyEmitter
                             if (dynamic && op.Name != "memref.alloc")
                                 throw Unsupported("Dynamic array sizes require memref.alloc");
                             Arity(dynamic ? 1 : 0, 1);
+                            if (scalarLocals.Contains(op.Results[0].Id))
+                            {
+                                // Reset even when the allocation site runs repeatedly.
+                                if (Result().Element == Kind.Double) plan.Number(f.Method, 0);
+                                else Ins(Result().Element == Kind.String ? 0x14 : 0x16);
+                                break;
+                            }
                             if (op.Name != "tsnet.local")
                             {
                                 var segments = Take("operandSegmentSizes");
@@ -1456,6 +1511,12 @@ internal static partial class MlirAssemblyEmitter
                             }
                             if (storage.Kind != Kind.Array) throw Unsupported("Expected array storage");
                             if (store) Expect(op.Operands[0], element); else Expect(op.Results[0].Id, element);
+                            if (scalarLocals.Contains(array))
+                            {
+                                if (store) { Load(op.Operands[0]); Store(array); }
+                                else Ins(0xfe0c, f.Values[array].Slot);
+                                break;
+                            }
                             Load(array); Load(index); Ins(0xb7);
                             if (store) Load(op.Operands[0]);
                             if (element.Kind is Kind.RegExpMatch or Kind.ByteView or Kind.Uint16View)
