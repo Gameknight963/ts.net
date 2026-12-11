@@ -102,6 +102,10 @@ mlir::LogicalResult YieldOp::verify() {
 mlir::LogicalResult TryCatchOp::verify() {
     auto *op = getOperation();
     if (!op->getAttrs().empty()) return emitOpError("does not support attributes");
+    if (op->getNumOperands() > 1 || (op->getNumOperands() &&
+        (!mlir::isa<ErrorType>(op->getOperand(0).getType()) ||
+         mlir::cast<ErrorType>(op->getOperand(0).getType()).hasOwnFields())))
+        return emitOpError("requires an optional typed Error to match");
     auto results = op->getResultTypes();
     if (results.size() > 3 || (!results.empty() && !results[0].isSignlessInteger(1)) ||
         (results.size() == 3 && !results[2].isSignlessInteger(1)))

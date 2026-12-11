@@ -53,7 +53,7 @@ public:
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
 };
-class TryCatchOp : public mlir::Op<TryCatchOp, mlir::OpTrait::ZeroOperands,
+class TryCatchOp : public mlir::Op<TryCatchOp, mlir::OpTrait::VariadicOperands,
     mlir::OpTrait::VariadicResults, mlir::OpTrait::NRegions<2>::Impl, mlir::OpTrait::ZeroSuccessors> {
 public:
     using Op::Op;

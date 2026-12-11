@@ -132,3 +132,42 @@ runAction((fail: boolean): void => {
 console.log(readOrDefault(3), readOrDefault(0));
 console.log(nestedReturn(2), nestedReturn(0), nestedReturn(-1));
 console.log(catchInLoop(2), catchInLoop(5));
+
+function classifyCaughtError(which: number): number {
+    const expected = new Error("same message") as Error & { code?: number };
+    expected.code = 1;
+    const unexpected = new Error("same message");
+    const alias = expected;
+    try {
+        try {
+            if (which === 0) return 0;
+            if (which === 1) throw expected;
+            throw unexpected;
+        } catch (error) {
+            if (alias !== error) throw error;
+            return 1;
+        }
+    } catch (error) {
+        if (error !== unexpected) {
+            throw error;
+        }
+        return 2;
+    }
+}
+
+function resumeAfterIdentityCatch(fail: boolean): number {
+    const expected = new Error("stop");
+    let value = 4;
+    try {
+        value += 1;
+        if (fail) throw expected;
+    } catch (error) {
+        if (error !== expected) throw error;
+        let addition = 2;
+        value += addition;
+    }
+    return value * 2;
+}
+
+console.log(classifyCaughtError(0), classifyCaughtError(1), classifyCaughtError(2));
+console.log(resumeAfterIdentityCatch(false), resumeAfterIdentityCatch(true));

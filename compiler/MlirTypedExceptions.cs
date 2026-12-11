@@ -1,4 +1,65 @@
+using static Tsnet.Compiler.CompilerFunctions;
+
 namespace Tsnet.Compiler;
+
+internal sealed partial class MlirCapturePlan
+{
+    internal readonly record struct IdentityCatch(int Expected, int Tail);
+    internal readonly Dictionary<int, IdentityCatch> IdentityCatches = [];
+    internal readonly HashSet<int> IdentityCatchBindings = [];
+
+    void PlanIdentityCatches(Compiler c)
+    {
+        if (ErrorBindings.Count == 0) return;
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        var ids = Enumerable.Range(1, c.node_store.count());
+        var tries = ids.Where(id => N(id) is { kind: NodeKind.Try, right: not 0, third: 0 }).ToArray();
+        if (tries.Length == 0) return;
+        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+
+        foreach (int id in tries)
+        {
+            int handler = N(id).right;
+            var wrapper = N(handler);
+            int declaration = wrapper.children;
+            var binding = N(declaration);
+            int body = binding.next;
+            int guard = N(body).children;
+            var branch = N(guard);
+            if (wrapper.kind != NodeKind.Block || !is_text(wrapper.name, "scope", c) ||
+                binding is not { kind: NodeKind.Variable, symbol: not 0, left: not 0, right: 0, third: 0, fourth: 0 } ||
+                N(binding.left).kind != NodeKind.CatchValue || N(body) is not { kind: NodeKind.Block, next: 0 } ||
+                branch is not { kind: NodeKind.If, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                !new[] { id, handler, declaration, binding.left, body, guard, branch.left, branch.right }.All(node => incoming[node] == 1))
+                continue;
+
+            var comparison = N(branch.left);
+            if (comparison is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                !is_text(get_token(comparison.token, c).text, "!==", c)) continue;
+            int caught = comparison.left, expected = comparison.right;
+            if (N(expected).symbol == binding.symbol) (caught, expected) = (expected, caught);
+            if (N(caught) is not { kind: NodeKind.Name } caughtName || caughtName.symbol != binding.symbol ||
+                N(expected) is not { kind: NodeKind.Name } token || incoming[expected] != 1 || incoming[caught] != 1 ||
+                !ErrorBindings.Contains(token.symbol) || declarations[token.symbol].Count() != 1) continue;
+
+            var (expectedDeclaration, expectedBinding) = declarations[token.symbol].Single();
+            if (expectedBinding.Scope == 0 || !expectedBinding.Source.constant ||
+                !BindingPrecedes(expectedDeclaration, id, incoming, c)) continue;
+
+            int rethrow = N(branch.right).kind == NodeKind.Block ? N(branch.right).children : branch.right;
+            if (N(rethrow) is not { kind: NodeKind.Throw, left: not 0, next: 0 } thrown ||
+                N(thrown.left) is not { kind: NodeKind.Name } thrownName || thrownName.symbol != binding.symbol ||
+                incoming[rethrow] != 1 || incoming[thrown.left] != 1 ||
+                names[binding.symbol].Count() != 2 || !names[binding.symbol].All(read => read == caught || read == thrown.left))
+                continue;
+            IdentityCatches.Add(handler, new(expected, branch.next));
+            IdentityCatchBindings.Add(binding.symbol);
+        }
+    }
+}
 
 internal sealed partial class MlirFrontend
 {
@@ -8,10 +69,17 @@ internal sealed partial class MlirFrontend
 
         bool TryTypedCatch(Node node, bool returnsVoid)
         {
+            bool guarded = owner.captures.IdentityCatches.TryGetValue(node.right, out var identity);
             if (!owner.NoDynamic || protectedScope != null || node.right == 0 || node.third != 0 ||
-                !LocalProtectedControlFlow(node.left, out bool tryReturns) ||
-                !LocalProtectedControlFlow(node.right, out bool catchReturns))
+                !LocalProtectedControlFlow(node.left, siblings: false, out bool tryReturns) ||
+                !LocalProtectedControlFlow(guarded ? identity.Tail : node.right, siblings: guarded, out bool catchReturns))
+            {
+                if (guarded) throw RejectTyped(node, "An identity catch cannot transfer control out of its protected blocks");
                 return false;
+            }
+
+            // The matcher reads a dominating const Error, so taking the reference here has no effects.
+            var expected = guarded ? AsBaseError(Expression(identity.Expected), node) : default;
 
             bool enclosingReturn = protectedReturn;
             bool hasReturn = function.HasValue && (tryReturns || catchReturns);
@@ -22,20 +90,26 @@ internal sealed partial class MlirFrontend
             string prefix = !hasReturn ? "" : storage == null ? $"{completion} = " : $"{completion}:{(paired ? 3 : 2)} = ";
             protectedReturn = hasReturn;
             var before = initialized;
-            bool Region(int statement)
+            bool Region(Action emit)
             {
                 initialized = new(before);
                 terminated = false;
-                Statement(statement);
+                emit();
                 if (terminated) return false;
                 LeaveProtected();
                 return true;
             }
-            Line(prefix + "\"tsnet.try_catch\"() ({");
-            bool tryContinues = Region(node.left);
+            Line(prefix + $"\"tsnet.try_catch\"({expected.Name}) ({{");
+            bool tryContinues = Region(() => Statement(node.left));
             Line("}, {");
-            bool catchContinues = Region(node.right);
-            Line($"}}) : () -> {results}");
+            bool catchContinues = Region(() =>
+            {
+                if (!guarded) Statement(node.right);
+                else
+                    for (int statement = identity.Tail; statement != 0 && !terminated; statement = N(statement).next)
+                        Statement(statement);
+            });
+            Line($"}}) : ({expected.Type}) -> {results}");
             protectedReturn = enclosingReturn;
             initialized = before;
             terminated = false;
@@ -86,18 +160,25 @@ internal sealed partial class MlirFrontend
             if (!ReturnThroughProtectedRegion()) Jump(returnLabel);
         }
 
-        bool LocalProtectedControlFlow(int root, out bool hasReturn)
+        bool LocalProtectedControlFlow(int root, bool siblings, out bool hasReturn)
         {
             hasReturn = false;
             var visited = new HashSet<int>();
             var targets = new HashSet<int>();
             var pending = new Stack<int>();
-            pending.Push(root);
+            if (siblings) PushStatements(root);
+            else pending.Push(root);
             while (pending.TryPop(out int id))
             {
                 if (id == 0 || !visited.Add(id)) continue;
                 var node = N(id);
                 if (node.kind == NodeKind.CatchValue) return false;
+                if (node.kind == NodeKind.Try && owner.captures.IdentityCatches.TryGetValue(node.right, out var identity))
+                {
+                    pending.Push(node.left);
+                    PushStatements(identity.Tail);
+                    continue;
+                }
                 if (node.kind == NodeKind.Return) hasReturn = true;
                 if (node.kind is NodeKind.Break or NodeKind.Continue)
                 {
@@ -112,6 +193,11 @@ internal sealed partial class MlirFrontend
                 for (int child = node.children; child != 0; child = N(child).next) pending.Push(child);
             }
             return targets.IsSubsetOf(visited);
+
+            void PushStatements(int first)
+            {
+                for (int statement = first; statement != 0; statement = N(statement).next) pending.Push(statement);
+            }
         }
     }
 }

@@ -237,7 +237,7 @@ sealed class AssemblyPlan
             int pop = 0, push = 0;
             switch (instruction.Code)
             {
-                case -1: case 0x00: case 0x38: case 0xdd: break;
+                case -1: case 0x00: case 0x38: case 0xdd: case 0xfe1a: break;
                 case 0x14:
                 case 0x16:
                 case 0x20:
@@ -317,7 +317,7 @@ sealed class AssemblyPlan
                 if (depth != 0) throw new InvalidDataException($"Nonempty return stack in {method.Name}");
                 continue;
             }
-            if(instruction.Code==0x7a) continue;
+            if (instruction.Code is 0x7a or 0xfe1a) continue;
             if (instruction.Code is 0x38 or 0x39 or 0x3a or 0xdd) Visit(labels[instruction.Operand], instruction.Code==0xdd?0:depth);
             if (instruction.Code is not (0x38 or 0xdd)) Visit(index + 1, depth);
         }

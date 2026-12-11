@@ -1144,8 +1144,9 @@ internal static partial class MlirAssemblyEmitter
                         }
                         case "tsnet.try_catch":
                         {
-                            if (!op.Operands.IsEmpty || op.Results.Length > 3)
+                            if (op.Operands.Length > 1 || op.Results.Length > 3)
                                 throw Unsupported("Invalid typed try/catch completion");
+                            if (!op.Operands.IsEmpty) Expect(op.Operands[0], new(Kind.Error));
                             if (!op.Results.IsEmpty) Expect(op.Results[0].Id, new(Kind.Boolean));
                             if (op.Results.Length == 3) Expect(op.Results[2].Id, new(Kind.Boolean));
                             if (op.Regions.Length != 2 || op.Regions.Any(region =>
@@ -1155,7 +1156,15 @@ internal static partial class MlirAssemblyEmitter
                             Ins(-1, start);
                             EmitBlocks(op.Regions[0].Blocks, op, done);
                             Ins(-1, end); Ins(-1, handler);
-                            Ins(0x26); // A bare catch has no binding for the CLR exception.
+                            if (op.Operands.IsEmpty)
+                                Ins(0x26); // A bare catch has no binding for the CLR exception.
+                            else
+                            {
+                                int matches = f.NextLabel++;
+                                Load(op.Operands[0]); Ins(0xfe01); Ins(0x3a, matches);
+                                Ins(0xfe1a); // rethrow the original exception from this handler
+                                Ins(-1, matches);
+                            }
                             EmitBlocks(op.Regions[1].Blocks, op, done);
                             Ins(-1, handlerEnd); Ins(-1, done);
                             plan.Catch(f.Method, start, end, handler, handlerEnd, exception);

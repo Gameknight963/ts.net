@@ -2125,7 +2125,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             foreach (var slot in slots)
             {
-                if (Captured(slot.Key) || owner.captures.StringOrRegExpParameters.Contains(slot.Key) ||
+                if (Captured(slot.Key) || owner.captures.IdentityCatchBindings.Contains(slot.Key) ||
+                    owner.captures.StringOrRegExpParameters.Contains(slot.Key) ||
                     IsPrimitiveParameter(slot.Key) || owner.captures.NumberStringIterationBindings.Contains(slot.Key) ||
                     owner.captures.PrimitiveLocals.Contains(slot.Key) || owner.captures.PrimitiveIndexLocals.Contains(slot.Key)) continue;
                 if (owner.captures.FixedViewArrayBindings.ContainsKey(slot.Key) ||
