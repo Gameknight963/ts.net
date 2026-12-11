@@ -329,12 +329,13 @@ internal sealed partial class MlirCapturePlan
             string storage = values[id];
             int parent = Parents.at(id);
             var use = N(parent);
+            bool directArgument = use.kind is NodeKind.Call or NodeKind.Construct && use.left != id && calls.Contains(parent);
             if (byteRecordReads.Contains(id) && use.kind != NodeKind.Variable && !GuardArrayRead(id, storage))
             {
                 // A key from the record's own snapshot still names a byte view.
-                if (!byteRecordSnapshotReads.Contains(id) || use.right != id || !PlainAssignment(use, c) ||
-                    !PlanByteRecordWrite(parent, storage)) return;
-                continue;
+                if (!byteRecordSnapshotReads.Contains(id)) return;
+                if (use.right == id && PlainAssignment(use, c) && PlanByteRecordWrite(parent, storage)) continue;
+                if (!directArgument) return;
             }
             if (copySources.Contains(id)) continue;
             if (use.right == id && PlainClasses.ArrayFields.TryGetValue(parent, out var classField) &&
@@ -469,7 +470,7 @@ internal sealed partial class MlirCapturePlan
                 LinkArrayValue(storage, id, FunctionOwner(parent));
             }
             else if (use.kind == NodeKind.Array && PlanTupleElement(id)) continue;
-            else if (use.kind is NodeKind.Call or NodeKind.Construct && use.left != id && calls.Contains(parent))
+            else if (directArgument)
             {
                 foreach (var site in calls[parent])
                 {

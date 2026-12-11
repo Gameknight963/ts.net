@@ -215,3 +215,13 @@ try {
 } catch {
     console.log("initializer failed");
 }
+
+function bumpFirst(data: Uint8Array): number {
+    if (data.length === 0) return -1;
+    data[0] = data[0] + 1;
+    return data[0];
+}
+
+const views: Record<string, Uint8Array> = { window: bytes.subarray(1), empty: new Uint8Array(0) };
+for (const name in views) console.log(name, bumpFirst(views[name]));
+console.log(bumpFirst(bytes), bytes[0], bytes[1]);
