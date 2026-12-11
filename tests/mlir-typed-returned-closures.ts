@@ -844,6 +844,28 @@ function accumulateRange(minimum: number): number {
 
 console.log(accumulateRange(0), accumulateRange(4));
 
+interface RangeMark { offset: number }
+
+function readRangeMark(start: number): number {
+    let mark: RangeMark | undefined = start > 0 ? { offset: start } : undefined;
+    let total = 0;
+    visitRange({
+        enter: (offset: number): void => {
+            if (start >= 0) mark = { offset: start + offset };
+            else mark = undefined;
+        },
+        leave: (offset: number): void => {
+            if (mark) {
+                total = mark.offset + offset;
+                if (total > 10) mark = undefined;
+            }
+        }
+    });
+    return mark ? total + mark.offset : total - 1;
+}
+
+console.log(readRangeMark(1), readRangeMark(4), readRangeMark(-1), readRangeMark(1));
+
 function collectVisitPath(label: string): (number | string)[] {
     const path: (number | string)[] = [];
     visitRange({

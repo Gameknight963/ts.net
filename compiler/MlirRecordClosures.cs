@@ -866,8 +866,11 @@ internal sealed partial class MlirCapturePlan
                 foreach (int symbol in symbols)
                 {
                     var pending = PlainClasses.PendingMixedArrayCaptures.GetValueOrDefault(symbol);
+                    var recordReaders = PlainClasses.ProvisionalVisitorRecordCaptures.GetValueOrDefault(symbol);
+                    var recordLayout = recordReaders == null ? null : PlainClasses.LocalInstances.GetValueOrDefault(symbol);
                     if (!Captured.Contains(symbol) || declarations[symbol].Count() != 1 ||
-                        BindingAlreadyTyped(symbol) && pending == null || LocalArrowCells.ContainsKey(symbol)) break;
+                        BindingAlreadyTyped(symbol) && pending == null && recordLayout == null ||
+                        LocalArrowCells.ContainsKey(symbol)) break;
                     var (declaration, binding) = declarations[symbol].Single();
                     if (Owner(declaration) != enclosing || binding.IsVar) break;
                     string storage = ScalarClosureStorage(binding.Storage, c);
@@ -884,11 +887,13 @@ internal sealed partial class MlirCapturePlan
                             IsMixedVisitorArray(symbol, declaration, binding.Source)))
                             storage = NumberStringArrayStorage;
                         if (pendingVisitorThrowTokens.Contains(symbol)) storage = ErrorStorage;
+                        if (recordLayout != null) storage = "!tsnet.clr_record";
                     }
                     if (storage == null) break;
                     var readers = cohort.Where(target => target.Symbols.Contains(symbol)).ToArray();
                     if (readers.Any(target => !CaptureReady(declaration, binding, enclosing, target.Creation))) break;
                     var readerBodies = readers.Select(target => target.Function).ToHashSet();
+                    if (recordLayout != null && !readerBodies.SetEquals(recordReaders)) break;
                     if (pending != null)
                     {
                         if (!readerBodies.SetEquals(pending.Visitors)) break;
@@ -896,7 +901,7 @@ internal sealed partial class MlirCapturePlan
                     }
                     if (!names[symbol].All(read => incoming[read] == 1 && (readerBodies.Contains(Owner(read)) ||
                         Owner(read) == enclosing && CaptureReady(declaration, binding, enclosing, read)))) break;
-                    fields.Add(symbol, new(binding.Storage.name, 0, storage));
+                    fields.Add(symbol, new(binding.Storage.name, 0, storage, Nested: recordLayout));
                 }
                 if (fields.Count != symbols.Count || fields.Values.Select(field => field.Name).Distinct().Count() != fields.Count)
                     continue;
