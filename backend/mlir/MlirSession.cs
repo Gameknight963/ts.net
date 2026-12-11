@@ -88,7 +88,8 @@ public sealed class MlirSession : IDisposable
         bool useRuntimeEntry = false, bool noDynamic = false)
     {
         byte[] Emit(MlirModuleSnapshot module) =>
-            MlirAssemblyEmitter.Emit(module, assemblyName, bindings, entryFunction, useRuntimeEntry, noDynamic);
+            MlirAssemblyEmitter.Emit(module, assemblyName, bindings, entryFunction, useRuntimeEntry, noDynamic,
+                optimizeStops: pipeline == TypedDefaultPipeline);
 
         bool RuntimeBinding(string symbol, string method) =>
             bindings != null && bindings.TryGetValue(symbol, out var binding) &&

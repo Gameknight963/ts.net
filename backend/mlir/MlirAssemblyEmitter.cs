@@ -217,7 +217,8 @@ internal static partial class MlirAssemblyEmitter
     }
 
     internal static byte[] Emit(MlirModuleSnapshot module, string assemblyName,
-        IReadOnlyDictionary<string, MlirExternalBinding>? bindings, string? entryFunction, bool useRuntimeEntry, bool noDynamic)
+        IReadOnlyDictionary<string, MlirExternalBinding>? bindings, string? entryFunction, bool useRuntimeEntry, bool noDynamic,
+        bool optimizeStops = false)
     {
         if (module.Version != 3 || module.IndexBits != 64 || IntPtr.Size != 8)
             throw Unsupported("Requires snapshot version 3 and the 64-bit index target");
@@ -233,6 +234,7 @@ internal static partial class MlirAssemblyEmitter
                     function.Source = new ClrStorageLowering(function, byName, bindings).Lower(noDynamic);
         if (noDynamic)
             functions = ValidateTypedCode(functions, byName, bindings, useRuntimeEntry);
+        var stopFlow = noDynamic && optimizeStops ? FindStopFlow(functions, entryFunction, bindings) : null;
         using var plan = new Plan(assemblyName);
         int obj = plan.Ref("System.Runtime", "System", "Object");
         int number = plan.Ref("System.Runtime", "System", "Double");
@@ -386,7 +388,15 @@ internal static partial class MlirAssemblyEmitter
             return method;
         }
         int makeThrown = 0, makeThrownError = 0;
-        bool throwsTypedError = false;
+        bool throwsTypedError = stopFlow != null;
+        int signalStop = 0, hasPendingStop = 0, takePendingStop = 0;
+        if (stopFlow != null)
+        {
+            int typedError = plan.Ref("Tsnet.Runtime", "", "TypedError");
+            signalStop = plan.Method(6, typedError, "SignalStop", -1, [typedError]);
+            hasPendingStop = plan.Method(6, typedError, "HasPendingStop", -2, []);
+            takePendingStop = plan.Method(6, typedError, "TakePendingStop", typedError, []);
+        }
         var stringQueries = new Dictionary<string, int>();
         var functionBodies = new Dictionary<int, int>();
         int functionBodyType = 0, functionBodyConstructor = 0, createFunction = 0;
@@ -499,7 +509,9 @@ internal static partial class MlirAssemblyEmitter
                 if (bindings == null || !bindings.TryGetValue(f.Name, out var binding))
                     throw Unsupported("Unbound external function " + f.Name);
                 int owner = plan.Ref(binding.Assembly, binding.Namespace, binding.Type);
-                f.Method = plan.Method(6, owner, binding.Method, IlType(f.Output), f.Inputs.Select(IlType).ToArray());
+                string method = stopFlow != null && f.Name == "__tsnet_object_throw_token"
+                    ? "CreateBranchStopToken" : binding.Method;
+                f.Method = plan.Method(6, owner, method, IlType(f.Output), f.Inputs.Select(IlType).ToArray());
             }
             else
             {
@@ -1056,12 +1068,22 @@ internal static partial class MlirAssemblyEmitter
                 }
                 Ins(0x38, f.Labels[edge.Block]);
             }
+            int stoppedResult = -1;
             EmitBlocks(f.Source.Blocks, null, -1);
-            void EmitBlocks(IEnumerable<MlirBlock> blocks, MlirOperation? protectedOp, int continuation)
+            void ReturnAfterStop()
             {
-                foreach (var block in blocks) EmitBlock(block, protectedOp, continuation);
+                if (f.Output.Kind != Kind.Void)
+                {
+                    if (stoppedResult < 0) stoppedResult = Local(f.Output);
+                    Ins(0xfe0c, stoppedResult); // An initialized local supplies default(T).
+                }
+                Ins(0x2a);
             }
-            void EmitBlock(MlirBlock block, MlirOperation? protectedOp, int continuation)
+            void EmitBlocks(IEnumerable<MlirBlock> blocks, MlirOperation? protectedOp, int continuation, int stopHandler = -1)
+            {
+                foreach (var block in blocks) EmitBlock(block, protectedOp, continuation, stopHandler);
+            }
+            void EmitBlock(MlirBlock block, MlirOperation? protectedOp, int continuation, int stopHandler)
             {
                 Ins(-1, f.Labels[block.Id]);
                 Dictionary<int, (int Input, int Shift, bool Quotient)> integerPairs = null!;
@@ -1153,6 +1175,14 @@ internal static partial class MlirAssemblyEmitter
                                 region.Blocks.IsEmpty || !region.Blocks[0].Arguments.IsEmpty))
                                 throw Unsupported("Try/catch requires two regions with zero entry arguments");
                             int start = f.NextLabel++, end = f.NextLabel++, handler = f.NextLabel++, handlerEnd = f.NextLabel++, done = f.NextLabel++;
+                            if (ReferenceEquals(stopFlow?.Handler, op))
+                            {
+                                EmitBlocks(op.Regions[0].Blocks, op, done, handler);
+                                Ins(-1, handler);
+                                EmitBlocks(op.Regions[1].Blocks, op, done);
+                                Ins(-1, done);
+                                break;
+                            }
                             Ins(-1, start);
                             EmitBlocks(op.Regions[0].Blocks, op, done);
                             Ins(-1, end); Ins(-1, handler);
@@ -1194,7 +1224,7 @@ internal static partial class MlirAssemblyEmitter
                                     Store(result);
                                 }
                             }
-                            Ins(0xdd, continuation);
+                            Ins(ReferenceEquals(stopFlow?.Handler, protectedOp) ? 0x38 : 0xdd, continuation);
                             break;
                         }
                         case "tsnet.yield":
@@ -1205,6 +1235,13 @@ internal static partial class MlirAssemblyEmitter
                             Load(op.Operands[1]); Store(protectedOp.Results[1].Id);
                             Ins(0xdd, continuation); break;
                         case "tsnet.throw":
+                            if (stopFlow?.Throws.Contains(op) == true)
+                            {
+                                Load(op.Operands[0]);
+                                Ins(0x28, signalStop);
+                                ReturnAfterStop();
+                                break;
+                            }
                             if (op.Operands.Length == 1 && f.Values[op.Operands[0]].Type.Kind == Kind.Error)
                             {
                                 Arity(1, 0);
@@ -2174,6 +2211,27 @@ internal static partial class MlirAssemblyEmitter
                     if (attrs.Count != 0) throw Unsupported($"Unsupported attributes on {op.Name}: {string.Join(", ", attrs.Keys)}");
                     if (op.Results.Length == 1 && op.Name != "tsnet.try_catch" && !refOrigins.ContainsKey(op.Results[0].Id))
                         Store(op.Results[0].Id);
+                    if (stopFlow?.Calls.Contains(op) == true)
+                    {
+                        int resume = f.NextLabel++;
+                        Ins(0x28, hasPendingStop);
+                        Ins(0x39, resume);
+                        if (stopHandler < 0) ReturnAfterStop();
+                        else
+                        {
+                            int matches = f.NextLabel++;
+                            Ins(0x28, takePendingStop);
+                            Ins(0x25);
+                            Load(protectedOp!.Operands[0]);
+                            Ins(0xfe01);
+                            Ins(0x3a, matches);
+                            Ins(0x7a);
+                            Ins(-1, matches);
+                            Ins(0x26);
+                            Ins(0x38, stopHandler);
+                        }
+                        Ins(-1, resume);
+                    }
                 }
             }
         }

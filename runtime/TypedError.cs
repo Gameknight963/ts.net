@@ -2,16 +2,36 @@ using System;
 
 public class TypedError : Exception
 {
+    [ThreadStatic] static TypedError pendingStop;
+
     protected TypedError(string message, bool present) : base(present ? message : "")
     {
     }
 
     public static TypedError Create(string message, bool present) => new(message, present);
 
-    public static TypedError CreateObjectToken() => new ObjectToken();
+    public static TypedError CreateObjectToken() => new ObjectToken(false);
 
-    sealed class ObjectToken() : TypedError("", false)
+    public static TypedError CreateBranchStopToken() => new ObjectToken(true);
+
+    public static void SignalStop(TypedError token)
     {
+        if (token is not ObjectToken { BranchStop: true }) throw token;
+        pendingStop = token;
+    }
+
+    public static bool HasPendingStop() => pendingStop != null;
+
+    public static TypedError TakePendingStop()
+    {
+        var token = pendingStop;
+        pendingStop = null;
+        return token;
+    }
+
+    sealed class ObjectToken(bool branchStop) : TypedError("", false)
+    {
+        internal bool BranchStop { get; } = branchStop;
         public override string ToString() => "[object Object]";
     }
 
