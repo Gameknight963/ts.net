@@ -26,6 +26,7 @@ internal sealed partial class MlirCapturePlan
     sealed record ByteRecordPlan(int[] Functions, int[] Bindings, int[] OptionalParameters,
         int[] Creations, int[] Reads, Dictionary<int, ByteRecordField> Fields,
         Dictionary<int, int> Writes, int[] KeyCalls, int[] KeyLoops, int[] SnapshotReads, Dictionary<int, bool> Branches);
+    sealed record ByteRecordPlans(Dictionary<int, ByteRecordPlan> ByWrite, List<ByteRecordPlan> Absent);
 
     void ValidateByteRecordFields(Compiler c)
     {
@@ -112,7 +113,7 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
-    Dictionary<int, ByteRecordPlan> FindByteRecords(Compiler c, ILookup<int, int> names, ILookup<int, int> functionValues,
+    ByteRecordPlans FindByteRecords(Compiler c, ILookup<int, int> names, ILookup<int, int> functionValues,
         ILookup<int, int> returns, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
         HashSet<int> module, int[] incoming, Func<int, bool> presentBytes)
     {
@@ -158,7 +159,7 @@ internal sealed partial class MlirCapturePlan
                         alias = local.symbol;
                     }
                     sources ??= HolderSources(site.Arguments.Select(arguments => arguments[index]));
-                    if (sources is { } source && FieldValues(source.Holders, member.name) is { Length: > 0 } values)
+                    if (sources is { } source && source.Holders.Length != 0 && FieldValues(source.Holders, member.name) is {} values)
                     {
                         fieldCandidates.Add(read, new(formal.symbol, member.name, source.Holders, source.Indices, values));
                         if (alias != 0) fieldAliases.Add(read, (owner, alias));
@@ -175,6 +176,7 @@ internal sealed partial class MlirCapturePlan
         var fieldUses = fieldCandidates.SelectMany(field => field.Value.Values.Select(value => (value, field.Key)))
             .ToLookup(entry => entry.value, entry => entry.Key);
         var plans = new Dictionary<int, ByteRecordPlan>();
+        var absentPlans = new List<ByteRecordPlan>();
         var plannedCreations = new HashSet<int>();
         var plannedBindings = new HashSet<int>();
         var plannedReturns = new HashSet<int>();
@@ -182,9 +184,11 @@ internal sealed partial class MlirCapturePlan
             .Concat(sites.Values.SelectMany(site => site.Arguments).SelectMany(arguments => arguments))
             .Concat(fieldUses.Select(group => group.Key))
             .Where(id => PlainObject(N(id))).Distinct();
-        foreach (int creation in literalRoots)
+        var absentRoots = fieldCandidates.Where(field => field.Value.Values.Length == 0).Select(field => field.Key);
+        foreach (int root in literalRoots.Concat(absentRoots))
         {
-            if (plannedCreations.Contains(creation)) continue;
+            if (plannedCreations.Contains(root)) continue;
+            bool absent = fieldCandidates.ContainsKey(root);
             var symbols = new HashSet<int>();
             var optionalParameters = new Dictionary<int, int>();
             var fields = new Dictionary<int, ByteRecordField>();
@@ -200,10 +204,11 @@ internal sealed partial class MlirCapturePlan
             var requiredValues = new HashSet<int>();
             var returned = new Dictionary<int, HashSet<int>>();
             var pending = new Queue<(int Owner, int Parameter, int Position)>();
-            if (!Require(creation) || !FollowCalls() ||
+            if (!Require(root) || !FollowCalls() ||
                 !optionalParameters.All(parameter => GuardedOptionalUses(parameter.Key, parameter.Value)) ||
                 !fields.Keys.Where(fieldAliases.ContainsKey).All(field =>
-                    GuardedOptionalUses(fieldAliases[field].Symbol, fieldAliases[field].Owner)) || writes.Count == 0 ||
+                    GuardedOptionalUses(fieldAliases[field].Symbol, fieldAliases[field].Owner)) ||
+                (absent ? creations.Count != 0 || writes.Count != 0 || keyLoops.Count == 0 : writes.Count == 0) ||
                 keyCalls.Count == 0 && keyLoops.Count == 0 && creations.Any(id => N(id).children != 0) ||
                 branches.Count != 0 && !writes.Values.All(presentBytes) ||
                 !requiredKeyCalls.All(key => keyCalls.Contains(key) || keyLoops.Contains(key)) ||
@@ -216,7 +221,8 @@ internal sealed partial class MlirCapturePlan
             plannedCreations.UnionWith(creations);
             plannedBindings.UnionWith(symbols);
             plannedReturns.UnionWith(returned.Keys);
-            foreach (int write in writes.Keys) plans.Add(write, plan);
+            if (absent) absentPlans.Add(plan);
+            else foreach (int write in writes.Keys) plans.Add(write, plan);
 
             bool FollowCalls()
             {
@@ -517,7 +523,7 @@ internal sealed partial class MlirCapturePlan
                 return local.left;
             }
         }
-        return plans;
+        return new(plans, absentPlans);
 
         (int[] Holders, int[] Indices)? HolderSources(IEnumerable<int> arguments)
         {
@@ -663,15 +669,15 @@ internal sealed partial class MlirFrontend
 
     void DeclareByteRecordHelpers()
     {
-        if (captures.ByteRecordCreations.Count == 0) return;
-        module.AppendLine($"  func.func private @__tsnet_new_byte_record() -> {ByteRecordStorage}");
+        if (captures.ByteRecordCreations.Count == 0 && captures.ByteRecordFields.Count == 0) return;
+        if (captures.ByteRecordCreations.Count != 0)
+            module.AppendLine($"  func.func private @__tsnet_new_byte_record() -> {ByteRecordStorage}");
         if (captures.EnumerableByteRecordCreations.Count != 0)
-        {
             module.AppendLine($"  func.func private @__tsnet_new_enumerable_byte_record() -> {ByteRecordStorage}");
+        if (captures.ByteRecordKeyCalls.Count != 0)
             module.AppendLine($"  func.func private @__tsnet_byte_record_keys({ByteRecordStorage}) -> !tsnet.string_array");
-            if (captures.ByteRecordKeyLoops.Count != 0)
-                module.AppendLine($"  func.func private @__tsnet_byte_record_for_in_keys({ByteRecordStorage}) -> !tsnet.string_array");
-        }
+        if (captures.ByteRecordKeyLoops.Count != 0)
+            module.AppendLine($"  func.func private @__tsnet_byte_record_for_in_keys({ByteRecordStorage}) -> !tsnet.string_array");
         module.AppendLine($"  func.func private @__tsnet_get_byte_record({ByteRecordStorage}, !tsnet.string) -> {ByteViewStorage}");
         module.AppendLine($"  func.func private @__tsnet_set_byte_record({ByteRecordStorage}, !tsnet.string, {ByteViewStorage})");
         module.AppendLine($"  func.func private @__tsnet_checked_byte_view_length({ByteViewStorage}) -> f64");

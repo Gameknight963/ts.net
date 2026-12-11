@@ -179,9 +179,11 @@ internal sealed partial class MlirCapturePlan
         var byteCopies = new Dictionary<int, ByteWindow>();
         var windowCalls = new Dictionary<int, ByteWindow>();
         var possibleConversions = new Dictionary<int, int>();
+        bool hasRecordKeyLoop = false;
         foreach (int id in ids)
         {
             var node = N(id);
+            if (node.kind == NodeKind.ForIn && N(node.right).kind == NodeKind.Name) hasRecordKeyLoop = true;
             if (node.kind == NodeKind.Call && ByteWindowArgument(id, c) is {} window)
                 windowCalls.Add(id, window);
             if (!PlainConstruction(node)) continue;
@@ -194,7 +196,7 @@ internal sealed partial class MlirCapturePlan
             { symbol: not 0, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } binding &&
             BuiltinStorage(N(binding.left)) != null).ToArray();
         if (constructors.Count == 0 && byteLiterals.Count == 0 && byteCopies.Count == 0 && aliasCandidates.Length == 0 &&
-            c.ArrayParameterHints.Count == 0) return;
+            c.ArrayParameterHints.Count == 0 && !hasRecordKeyLoop) return;
 
         var names = ids.Where(id => N(id).kind == NodeKind.Name && !PlainClasses.ConstructorRoutingNames.Contains(id))
             .ToLookup(id => N(id).symbol);
@@ -223,7 +225,8 @@ internal sealed partial class MlirCapturePlan
             foreach (var (site, allocation) in sites) AddAllocation(site, allocation);
             aliases.Add((binding.symbol, sites.Where(site => site.Allocation.ArraySource != 0).Select(site => site.Id).ToArray()));
         }
-        if (constructors.Count == 0 && byteLiterals.Count == 0 && byteCopies.Count == 0 && c.ArrayParameterHints.Count == 0) return;
+        if (constructors.Count == 0 && byteLiterals.Count == 0 && byteCopies.Count == 0 &&
+            c.ArrayParameterHints.Count == 0 && !hasRecordKeyLoop) return;
         FindRecordSortCaptures(c, names, incoming);
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var functions = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming,
@@ -266,7 +269,7 @@ internal sealed partial class MlirCapturePlan
         Dictionary<int, OwnedTupleColumn> tupleColumns = null;
         var tupleElements = new HashSet<int>();
         var queuedTupleColumns = new HashSet<OwnedTupleColumn>();
-        Dictionary<int, ByteRecordPlan> byteRecordPlans = null;
+        ByteRecordPlans byteRecordPlans = null;
         var activeByteRecords = new HashSet<ByteRecordPlan>();
         var byteRecordBranches = new Dictionary<int, bool>();
         var byteRecordReads = new HashSet<int>();
@@ -328,6 +331,10 @@ internal sealed partial class MlirCapturePlan
             Queue(id, Uint8ArrayStorage);
             copySources.Add(copy.Source);
         }
+
+        if (hasRecordKeyLoop)
+            foreach (var record in ByteRecordCandidates().Absent)
+                ActivateByteRecord(record);
 
         bool tryHints = c.ArrayParameterHints.Count != 0;
         while (true)
@@ -857,21 +864,27 @@ internal sealed partial class MlirCapturePlan
 
         bool PlanByteRecordWrite(int assignment, string storage)
         {
-            if (storage != Uint8ArrayStorage) return false;
-            byteRecordPlans ??= FindByteRecords(c, names, functionValues, returns, declarations, module, incoming,
+            return storage == Uint8ArrayStorage && ByteRecordCandidates().ByWrite.TryGetValue(assignment, out var record) &&
+                ActivateByteRecord(record);
+        }
+
+        ByteRecordPlans ByteRecordCandidates() => byteRecordPlans ??=
+            FindByteRecords(c, names, functionValues, returns, declarations, module, incoming,
                 value => PresentByteValue(value, budget: 16));
-            if (!byteRecordPlans.TryGetValue(assignment, out var record)) return false;
+
+        bool ActivateByteRecord(ByteRecordPlan record)
+        {
             if (activeByteRecords.Contains(record)) return true;
-            if (record.Writes.Values.Any(value => required.TryGetValue(value, out string expected) && expected != storage) ||
+            if (record.Writes.Values.Any(value => required.TryGetValue(value, out string expected) && expected != Uint8ArrayStorage) ||
                 record.Reads.Any(values.ContainsKey)) return false;
             activeByteRecords.Add(record);
             foreach (var (branch, outcome) in record.Branches) byteRecordBranches.TryAdd(branch, outcome);
             byteRecordSnapshotReads.UnionWith(record.SnapshotReads);
-            foreach (int value in record.Writes.Values) Require(value, storage);
+            foreach (int value in record.Writes.Values) Require(value, Uint8ArrayStorage);
             foreach (int read in record.Reads)
             {
                 byteRecordReads.Add(read);
-                Queue(read, storage);
+                Queue(read, Uint8ArrayStorage);
             }
             return true;
         }

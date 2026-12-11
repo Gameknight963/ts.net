@@ -93,7 +93,8 @@ internal sealed partial class MlirFrontend
             .Concat(captures.OwnedArrayTupleElements.Values.Where(MlirCapturePlan.ArrayViewStorage))
             .Concat(captures.GuardedOwnedArrayInitializers.Values.Where(MlirCapturePlan.ArrayViewStorage))
             .Concat(captures.PayloadArrayViewStorage.Values);
-        if (captures.ByteRecordCreations.Count != 0) storages = storages.Append(ByteViewStorage);
+        if (captures.ByteRecordCreations.Count != 0 || captures.ByteRecordReads.Count != 0)
+            storages = storages.Append(ByteViewStorage);
         if (captures.StringOrByteViewInitializers.Count != 0) storages = storages.Append(ByteViewStorage);
         foreach (string storage in storages.Distinct())
         {
