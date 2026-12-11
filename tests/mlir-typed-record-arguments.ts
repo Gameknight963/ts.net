@@ -1079,3 +1079,37 @@ console.log(readWordView(viewWords),
     readWordViewOptions({ words: null }),
     readWordViewOptions({ words: viewWords.subarray(3) }),
     readWordViewOptions());
+
+interface OptionalRecordItem { value: number }
+
+function resetPrevious(value: number): number {
+    const item: OptionalRecordItem = { value: 0 };
+    let previous: OptionalRecordItem | undefined = undefined;
+    if (value > 0) {
+        item.value = value;
+        previous = item;
+    }
+    const copy = previous;
+    previous = undefined;
+    if (copy === undefined) return -1;
+    copy.value = value + 1;
+    return previous === undefined ? item.value : -2;
+}
+
+function reportAssignment(): number {
+    console.log("evaluated field assignment");
+    return 9;
+}
+
+function uncheckedPrevious(present: boolean): number {
+    let previous: OptionalRecordItem | undefined = undefined;
+    if (present) previous = { value: 1 };
+    // @ts-ignore: exercise unchecked access to a missing record.
+    previous.value = reportAssignment();
+    // @ts-ignore: exercise unchecked access to a missing record.
+    return previous.value;
+}
+
+console.log(resetPrevious(0), resetPrevious(8));
+console.log(uncheckedPrevious(true));
+try { uncheckedPrevious(false); } catch { console.log("missing previous record"); }

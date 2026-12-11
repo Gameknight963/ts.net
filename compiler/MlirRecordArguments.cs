@@ -180,6 +180,7 @@ internal sealed partial class MlirPlainClasses
                     node.fourth != 0 || node.left == 0 ||
                     N(node.left).kind is not (NodeKind.Object or NodeKind.Name or NodeKind.Call or NodeKind.Conditional or NodeKind.Index) &&
                     !(mutableLocal && N(node.left).kind is (NodeKind.Property or NodeKind.Assert)) &&
+                    !(mutableLocal && MlirCapturePlan.IsExplicitUndefined(node.left, c)) &&
                     !(node.constant && source.Scope > 0 && Shape(source.Storage) && LinkedPropertyRead(node.left) != 0)) continue;
             bindings.Add(node.symbol, new(source, optional: optional ? new(N(ReturnOwner(id)).left) : null,
                 hasDefault: hasDefault));
@@ -222,6 +223,9 @@ internal sealed partial class MlirPlainClasses
             captures.BindingPrecedes(declaration, read, incoming, c) ||
             captures.IsLocalArrowReader(N(read).symbol, N(ReturnOwner(read)).symbol) ||
             (visitorReaders.TryGetValue(N(read).symbol, out var readers) && readers.Contains(ReturnOwner(read)));
+
+        bool IsMutableRecordLocal(RecordBinding binding) => binding.Lexical is
+            { IsParameter: false, Scope: > 0, Source.constant: false };
         HashSet<int> InlineVisitorReaders(int symbol, int declaration)
         {
             int owner = ReturnOwner(declaration);
@@ -564,9 +568,9 @@ internal sealed partial class MlirPlainClasses
             else if (IsMissing(node))
             {
                 binding.HasMissingInput = true;
-                // A closed result or erased parameter can carry undefined as a
+                // A closed result, erased parameter or mutable local can carry undefined as a
                 // null CLR reference, with receiver checks on subsequent uses.
-                bool tracked = (directRecordResults.Contains(binding) ||
+                bool tracked = (IsMutableRecordLocal(binding) || directRecordResults.Contains(binding) ||
                     directRecordParameters.Contains(binding) && !Shape(binding.Lexical.Storage)) &&
                     MlirCapturePlan.IsExplicitUndefined(id, c);
                 binding.MayReceiveMissingRecord |= tracked;
@@ -1323,9 +1327,15 @@ internal sealed partial class MlirPlainClasses
                 arrayFields.ContainsKey(RecordReadName(N(id), c)) && !captures.OwnedArrayRecordFields.ContainsKey(id) &&
                     !IsTruthRead(id) && BitwiseArrayOperand(id) == 0))
                 continue;
+            bool hasTrackedLocalUndefined = component.Any(binding => IsMutableRecordLocal(binding) &&
+                binding.HasMissingInput && !binding.HasUntrackedMissingInput);
+            bool UnsupportedMissingWrite(RecordBinding binding) => recursive
+                ? HasMissingInputOtherThanTrackedReturn(binding)
+                : binding.Missing.Count != 0 && (!hasTrackedLocalUndefined ||
+                    binding.HasMissingInput && (!IsMutableRecordLocal(binding) || binding.HasUntrackedMissingInput));
             if (assignments.Length != 0 &&
                 (component.Any(binding => binding.List != null && binding.Assignments.Count != 0 ||
-                     (recursive ? HasMissingInputOtherThanTrackedReturn(binding) : binding.Missing.Count != 0)) ||
+                     UnsupportedMissingWrite(binding)) ||
                  assignments.Any(id => Writes.ContainsKey(id) || !captures.OwnedArrayRecordFields.ContainsKey(id) &&
                      !ScalarAssignmentFits(N(id), fields)))) continue;
             if (component.Any(binding => binding.Patterns.Count != 0))
