@@ -15,9 +15,10 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> ByteRecordWrites = [];
     internal readonly HashSet<int> EnumerableByteRecordCreations = [];
     internal readonly HashSet<int> ByteRecordKeyCalls = [];
+    internal readonly HashSet<int> ByteRecordKeyLoops = [];
 
     sealed record ByteRecordPlan(int[] Functions, int[] Bindings, int[] Creations, int[] Reads,
-        Dictionary<int, int> Writes, int[] KeyCalls);
+        Dictionary<int, int> Writes, int[] KeyCalls, int[] KeyLoops, int[] SnapshotReads);
 
     Dictionary<int, ByteRecordPlan> FindByteRecords(Compiler c, ILookup<int, int> names, ILookup<int, int> functionValues,
         ILookup<int, int> returns, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
@@ -43,19 +44,23 @@ internal sealed partial class MlirCapturePlan
             var symbols = new HashSet<int>();
             var creations = new HashSet<int> { binding.Source.left };
             var reads = new HashSet<int>();
+            var snapshotReads = new HashSet<int>();
             var writes = new Dictionary<int, int>();
             var keyCalls = new HashSet<int>();
+            var keyLoops = new HashSet<int>();
             var requiredKeyCalls = new HashSet<int>();
             var visitedUses = new HashSet<int>();
             var requiredValues = new HashSet<int>();
             var returned = new Dictionary<int, HashSet<int>>();
             var pending = new Queue<(int Owner, int Parameter, int Position)>();
             if (!AddBinding(id) || !FollowCalls() || writes.Count == 0 ||
-                !requiredKeyCalls.IsSubsetOf(keyCalls) || writes.Keys.Any(plans.ContainsKey) ||
+                !requiredKeyCalls.All(key => keyCalls.Contains(key) || keyLoops.Contains(key)) ||
+                keyLoops.Count != 0 && !writes.Keys.All(PreservesPrototype) || writes.Keys.Any(plans.ContainsKey) ||
                 creations.Overlaps(plannedCreations) || symbols.Overlaps(plannedBindings) ||
                 plannedReturns.Overlaps(returned.Keys)) continue;
             var plan = new ByteRecordPlan(returned.Keys.Select(function => sites[function].Function.symbol).ToArray(),
-                symbols.ToArray(), creations.ToArray(), reads.ToArray(), writes, keyCalls.ToArray());
+                symbols.ToArray(), creations.ToArray(), reads.ToArray(), writes, keyCalls.ToArray(), keyLoops.ToArray(),
+                snapshotReads.ToArray());
             plannedCreations.UnionWith(creations);
             plannedBindings.UnionWith(symbols);
             plannedReturns.UnionWith(returned.Keys);
@@ -177,6 +182,9 @@ internal sealed partial class MlirCapturePlan
                 if (incoming[value] != 1 || incoming[parent] != 1) return false;
                 if (!visitedUses.Add(value)) return true;
                 if (IsObjectKeys(use, value)) return keyCalls.Add(parent);
+                if (use.kind == NodeKind.ForIn && use.right == value &&
+                    SupportsTypedArrayIteration(parent, use with { kind = NodeKind.ForOf }, TypeKind.String, c))
+                    return keyLoops.Add(parent);
                 if (Conditional(use) && (use.right == value || use.third == value)) return Require(parent);
                 if (use.kind == NodeKind.Call && use.left != value) return ForwardArgument(parent, value);
                 if (use.left != value) return false;
@@ -207,6 +215,7 @@ internal sealed partial class MlirCapturePlan
                     int source = KeySnapshotForRead(parent, use);
                     if (source == 0) return false;
                     requiredKeyCalls.Add(source);
+                    snapshotReads.Add(parent);
                 }
                 else if (!SafeByteRecordRead(key, c)) return false;
                 return reads.Add(parent);
@@ -223,18 +232,33 @@ internal sealed partial class MlirCapturePlan
                 var key = declarations[name.symbol].Single().Value;
                 int loopId = key.Scope;
                 var loop = N(loopId);
-                if (!key.Source.constant ||
-                    !SupportsTypedArrayIteration(loopId, loop, TypeKind.String, c)) return 0;
-                int source = SnapshotSource(loop.right);
+                bool forIn = loop.kind == NodeKind.ForIn;
+                if (!key.Source.constant || !SupportsTypedArrayIteration(loopId,
+                    forIn ? loop with { kind = NodeKind.ForOf } : loop, TypeKind.String, c)) return 0;
+                var target = N(loop.left);
+                if (target.kind == NodeKind.Block) target = N(target.children);
+                if (target.symbol != name.symbol) return 0;
+                int source = forIn ? loopId : SnapshotSource(loop.right);
                 var snapshot = N(source);
-                if (!IsObjectKeys(snapshot, snapshot.children) ||
-                    N(snapshot.children) is not { kind: NodeKind.Name } receiver || receiver.symbol != record.symbol)
-                    return 0;
+                if (!forIn && !IsObjectKeys(snapshot, snapshot.children)) return 0;
+                int iterated = forIn ? loop.right : snapshot.children;
+                if (N(iterated) is not { kind: NodeKind.Name } receiver || receiver.symbol != record.symbol) return 0;
                 // The immutable snapshot contains only own keys. The closed
                 // record can add and replace entries but cannot remove them.
                 for (int child = member; child != 0 && N(child).kind != NodeKind.Function; child = Parents.at(child))
                     if (Parents.at(child) == loopId) return child == loop.fourth ? source : 0;
                 return 0;
+            }
+
+            bool PreservesPrototype(int write)
+            {
+                int id = N(write).left;
+                var access = N(id);
+                int name = MlirPlainClasses.RecordReadName(access, c);
+                if (name != 0) return !is_text(name, "__proto__", c);
+                if (MlirPlainClasses.KeyHasLiteralAffix(N(access.right), c)) return true;
+                int snapshot = KeySnapshotForRead(id, access);
+                return keyCalls.Contains(snapshot) || keyLoops.Contains(snapshot);
             }
 
             int SnapshotSource(int source)
@@ -291,7 +315,7 @@ internal sealed partial class MlirFrontend
     {
         if (captures.ByteRecordCreations.Count == 0) return;
         module.AppendLine($"  func.func private @__tsnet_new_byte_record() -> {ByteRecordStorage}");
-        if (captures.ByteRecordKeyCalls.Count != 0)
+        if (captures.EnumerableByteRecordCreations.Count != 0)
         {
             module.AppendLine($"  func.func private @__tsnet_new_enumerable_byte_record() -> {ByteRecordStorage}");
             module.AppendLine($"  func.func private @__tsnet_byte_record_keys({ByteRecordStorage}) -> !tsnet.string_array");

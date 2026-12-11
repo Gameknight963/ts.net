@@ -252,6 +252,7 @@ internal sealed partial class MlirCapturePlan
         Dictionary<int, ByteRecordPlan> byteRecordPlans = null;
         var activeByteRecords = new HashSet<ByteRecordPlan>();
         var byteRecordReads = new HashSet<int>();
+        var byteRecordSnapshotReads = new HashSet<int>();
         var pending = new Queue<int>();
         var viewSuccessors = new Dictionary<int, List<int>>();
         foreach (var (left, right) in PlainClasses.EquivalentPayloadArraySlots)
@@ -328,7 +329,13 @@ internal sealed partial class MlirCapturePlan
             string storage = values[id];
             int parent = Parents.at(id);
             var use = N(parent);
-            if (byteRecordReads.Contains(id) && use.kind != NodeKind.Variable && !GuardArrayRead(id, storage)) return;
+            if (byteRecordReads.Contains(id) && use.kind != NodeKind.Variable && !GuardArrayRead(id, storage))
+            {
+                // A key from the record's own snapshot still names a byte view.
+                if (!byteRecordSnapshotReads.Contains(id) || use.right != id || !PlainAssignment(use, c) ||
+                    !PlanByteRecordWrite(parent, storage)) return;
+                continue;
+            }
             if (copySources.Contains(id)) continue;
             if (use.right == id && PlainClasses.ArrayFields.TryGetValue(parent, out var classField) &&
                 classField.Initializer == id) continue;
@@ -551,10 +558,11 @@ internal sealed partial class MlirCapturePlan
             ByteRecordCreations.UnionWith(record.Creations);
             ByteRecordReads.UnionWith(record.Reads);
             ByteRecordWrites.UnionWith(record.Writes.Keys);
-            if (record.KeyCalls.Length != 0)
+            if (record.KeyCalls.Length != 0 || record.KeyLoops.Length != 0)
             {
                 EnumerableByteRecordCreations.UnionWith(record.Creations);
                 ByteRecordKeyCalls.UnionWith(record.KeyCalls);
+                ByteRecordKeyLoops.UnionWith(record.KeyLoops);
             }
         }
         OwnedArrayFallbacks.UnionWith(fallbacks);
@@ -732,6 +740,7 @@ internal sealed partial class MlirCapturePlan
             if (record.Writes.Values.Any(value => required.TryGetValue(value, out string expected) && expected != storage) ||
                 record.Reads.Any(values.ContainsKey)) return false;
             activeByteRecords.Add(record);
+            byteRecordSnapshotReads.UnionWith(record.SnapshotReads);
             foreach (int value in record.Writes.Values) Require(value, storage);
             foreach (int read in record.Reads)
             {

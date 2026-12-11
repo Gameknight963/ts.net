@@ -2619,14 +2619,16 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             var headFrame = lexical ? Environment() : default;
             var iterable = Expression(node.right);
             bool tupleMap = keys && owner.captures.PlainClasses.TupleMapIterations.Contains(id);
+            bool byteRecord = keys && owner.captures.ByteRecordKeyLoops.Contains(id);
             if (tupleMap) iterable = TupleMapKeys(iterable);
-            if ((!keys || tupleMap) && !lexical && target.kind == NodeKind.Variable &&
+            if (byteRecord) iterable = Call("__tsnet_byte_record_keys", StringArrayStorage, iterable);
+            if ((!keys || tupleMap || byteRecord) && !lexical && target.kind == NodeKind.Variable &&
                 (owner.captures.PlainClasses.RecordListIterations.Contains(id) ||
                  owner.captures.NumberStringIterations.Contains(id) ||
                  iterable.Type == NumericArrayStorage && owner.StorageType(target) == "f64" ||
                  iterable.Type == MlirCapturePlan.StringRowListStorage && owner.captures.StringRowIterations.Contains(id) ||
                  iterable.Type == StringArrayStorage && owner.StorageType(target) == "!tsnet.string" &&
-                    (tupleMap || owner.captures.SupportsTypedArrayIteration(id, node, TypeKind.String, C)) ||
+                    (tupleMap || byteRecord || owner.captures.SupportsTypedArrayIteration(id, node, TypeKind.String, C)) ||
                  (iterable.Type == Uint32ArrayStorage || MlirCapturePlan.OwnedIntegerStorage(iterable.Type)) &&
                     owner.StorageType(target) == "f64" &&
                     owner.captures.SupportsTypedArrayIteration(id, node, TypeKind.Number, C)))

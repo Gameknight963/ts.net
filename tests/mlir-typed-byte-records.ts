@@ -154,3 +154,37 @@ console.log(addFile(forwarded, bytes, 2));
 const reused = reuseFiles(forwarded);
 reused["also.bin"] = bytes.subarray(1);
 console.log(countBytes(forwarded), countBytes(chosen), forwarded["forwarded.bin"][1]);
+
+function printFiles(entries: Record<string, Uint8Array>): void {
+    const same = entries;
+    for (const name in same) {
+        if (name === "2") {
+            same["10"] = new Uint8Array([10, 12]);
+            same["later.txt"] = new Uint8Array([50]);
+        }
+        const data = same[name];
+        same[name] = new Uint8Array([33]);
+        console.log(name, data.length, data[0], same[name][0]);
+    }
+}
+
+function ownFiles(data: Uint8Array, name: string): void {
+    const entries: Record<string, Uint8Array> = {};
+    entries["10"] = data;
+    entries["2"] = data.subarray(1);
+    entries["archive/" + name] = data;
+    entries["constructor"] = data;
+    printFiles(entries);
+    console.log(entries["later.txt"][0]);
+}
+
+ownFiles(bytes, "__proto__");
+
+const sourceFiles: Record<string, Uint8Array> = {};
+sourceFiles["first"] = bytes;
+sourceFiles["second"] = bytes;
+sourceFiles["empty"] = new Uint8Array(0);
+const indexedFiles: Record<string, Uint8Array> = {};
+for (const name of Object.keys(sourceFiles)) indexedFiles["copy/" + name] = sourceFiles[name];
+bytes[0] = 77;
+for (const name in indexedFiles) console.log(name, indexedFiles[name].length, indexedFiles[name][0]);

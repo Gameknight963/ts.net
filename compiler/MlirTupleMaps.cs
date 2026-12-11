@@ -204,26 +204,27 @@ internal sealed partial class MlirPlainClasses
                 if (binding.IsParameter || binding.IsVar || binding.Source is not
                     { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } local) return false;
                 expression = N(local.left);
-                int name = LiteralKey(expression);
+                int name = LiteralKey(expression, c);
                 if (name != 0) return !InheritedObjectProperty(name, c);
                 // The initializer runs once. A later read of the const key
                 // cannot repeat any store that computed it.
             }
-            if (expression is not { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 }) return false;
-            int op = get_token(expression.token, c).text;
-            if (expression.kind == NodeKind.Binary && is_text(op, "+", c))
-                return OutsidePrototypeAlphabet(N(expression.left)) || OutsidePrototypeAlphabet(N(expression.right));
-            return expression.kind == NodeKind.Assign && N(expression.left).kind == NodeKind.Name &&
-                is_text(op, "+=", c) && OutsidePrototypeAlphabet(N(expression.right));
+            return KeyHasLiteralAffix(expression, c);
         }
+    }
 
-        int LiteralKey(Node node) =>
-            node is { kind: NodeKind.String, token: not 0, left: 0, right: 0, third: 0, fourth: 0, children: 0 }
-                ? get_token(node.token, c).text : 0;
+    internal static bool KeyHasLiteralAffix(Node expression, Compiler c)
+    {
+        if (expression is not { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 }) return false;
+        int op = get_token(expression.token, c).text;
+        if (expression.kind == NodeKind.Binary && is_text(op, "+", c))
+            return OutsidePrototypeAlphabet(get_node(expression.left, c)) || OutsidePrototypeAlphabet(get_node(expression.right, c));
+        return expression.kind == NodeKind.Assign && get_node(expression.left, c).kind == NodeKind.Name &&
+            is_text(op, "+=", c) && OutsidePrototypeAlphabet(get_node(expression.right, c));
 
         bool OutsidePrototypeAlphabet(Node node)
         {
-            int text = LiteralKey(node);
+            int text = LiteralKey(node, c);
             if (text == 0) return false;
             // Every default Object.prototype name consists of ASCII letters and underscores.
             for (int i = 0; i < text_size(text, c); i++)
@@ -232,6 +233,10 @@ internal sealed partial class MlirPlainClasses
             return false;
         }
     }
+
+    static int LiteralKey(Node node, Compiler c) =>
+        node is { kind: NodeKind.String, token: not 0, left: 0, right: 0, third: 0, fourth: 0, children: 0 }
+            ? get_token(node.token, c).text : 0;
 }
 
 internal sealed partial class MlirFrontend
