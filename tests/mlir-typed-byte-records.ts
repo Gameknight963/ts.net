@@ -225,3 +225,13 @@ function bumpFirst(data: Uint8Array): number {
 const views: Record<string, Uint8Array> = { window: bytes.subarray(1), empty: new Uint8Array(0) };
 for (const name in views) console.log(name, bumpFirst(views[name]));
 console.log(bumpFirst(bytes), bytes[0], bytes[1]);
+
+const manifest: Record<string, [Uint8Array, number]> = {};
+manifest["raw"] = [new Uint8Array([21, 22]), 2];
+for (const name in views) manifest["./" + name] = [views[name], views[name].length];
+for (const name in manifest) {
+    const [view, size] = manifest[name];
+    if (view.length !== 0) view[0] = view[0] + 1;
+    console.log(name, size, view[0]);
+}
+console.log(bytes[1]);

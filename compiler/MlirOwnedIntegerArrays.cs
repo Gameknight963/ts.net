@@ -348,6 +348,7 @@ internal sealed partial class MlirCapturePlan
                 // A key from the record's own snapshot still names a byte view.
                 if (!byteRecordSnapshotReads.Contains(id)) return;
                 if (use.right == id && PlainAssignment(use, c) && PlanByteRecordWrite(parent, storage)) continue;
+                if (use.kind == NodeKind.Array && PlanTupleElement(id)) continue;
                 if (!directArgument) return;
             }
             if (copySources.Contains(id)) continue;
@@ -498,9 +499,6 @@ internal sealed partial class MlirCapturePlan
             }
             else if (!IsFixedViewElement(id) && !OwnedArrayUse(id, c, allowRecordField: true)) return;
         }
-        if (activeByteRecords.Any(record => record.KeyCalls.Any(call => N(N(call).left).object_keys_proof)) &&
-            ids.Any(id => N(id) is { kind: NodeKind.Index or NodeKind.ChainIndex, object_keys_proof: true } &&
-                !byteRecordReads.Contains(id))) return;
         if (!BindArrayPresenceParameters() || tupleElements.Any(id => !queuedTupleColumns.Contains(tupleColumns[id])) ||
             required.Any(entry => values.GetValueOrDefault(entry.Key) != entry.Value) ||
             aliases.Any(alias => alias.Conversions.Any(site => !byteConversions.ContainsKey(site)))) return;
