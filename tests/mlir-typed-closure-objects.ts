@@ -292,6 +292,20 @@ function readUncheckedSnapshot(offset: number): number {
 console.log(readRecordSnapshot(-1), readRecordSnapshot(4));
 try { readUncheckedSnapshot(-1); } catch { console.log("missing snapshot record"); }
 
+function makeFlagWithMatcher(value: number) {
+    return {
+        flag: value > 0,
+        matches: ++value > 0
+            ? (pattern: (string | number)[]): boolean => pattern[0] === value
+            : (pattern: (string | number)[]): boolean => pattern[0] === "other",
+        selectedAt: value,
+    };
+}
+
+const positiveFlag = makeFlagWithMatcher(4);
+const negativeFlag = makeFlagWithMatcher(-1);
+console.log(positiveFlag.flag, negativeFlag.flag, positiveFlag.selectedAt, negativeFlag.selectedAt);
+
 function snapshotField(label: string, value: number): number {
     console.log(label, value);
     if (value < 0) throw new Error("negative snapshot");

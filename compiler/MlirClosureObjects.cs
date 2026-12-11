@@ -468,7 +468,9 @@ internal sealed partial class MlirPlainClasses
                 else if (!calls.TryAdd(invocation, method.symbol)) return;
                 if (selfReturns.Contains(FunctionId(method))) uses.Enqueue(invocation);
             }
-            if (calls.Count == 0 && conditionalCalls.Count == 0 ||
+            bool callsMethods = calls.Count != 0 || conditionalCalls.Count != 0;
+            if (!callsMethods && (exposedReads.Count == 0 ||
+                    functionValues.SelectMany(group => group).Any(id => methodIds.Contains(Owner(id)))) ||
                 comparisons.Any(id => !values.Contains(N(id).left) || !values.Contains(N(id).right))) return;
 
             var fieldNames = initializers.Select(initializer => initializer.Field.Name).Concat(exposedArrays.Keys).ToHashSet();
@@ -491,6 +493,11 @@ internal sealed partial class MlirPlainClasses
             foreach (int methodId in methodIds)
             {
                 var method = N(methodId);
+                if (!callsMethods)
+                {
+                    ErasedFunctions.Add(method.symbol);
+                    continue;
+                }
                 Methods.Add(method.symbol);
                 ClosureMethods.Add(method.symbol, closure);
                 ClosedClosureObjectMethods.Add(method.symbol);
@@ -503,7 +510,8 @@ internal sealed partial class MlirPlainClasses
             foreach (var (symbol, moduleBinding) in aliases)
                 (moduleBinding ? Instances : LocalInstances).Add(symbol, layout);
             foreach (var (call, method) in calls) Calls.Add(call, method);
-            foreach (var (call, method) in siblingCalls) SiblingClosureCalls.Add(call, method);
+            if (callsMethods)
+                foreach (var (call, method) in siblingCalls) SiblingClosureCalls.Add(call, method);
             foreach (var (call, choice) in conditionalCalls) ConditionalClosureCalls.Add(call, choice);
             foreach (var (read, field) in exposedReads)
             {
