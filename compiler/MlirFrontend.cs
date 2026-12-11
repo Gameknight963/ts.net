@@ -487,6 +487,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.ErrorBindings.Contains(node.symbol)) return ErrorLayoutType(captures.ErrorBindingOrigins.GetValueOrDefault(node.symbol));
         if (captures.RegexCallbackScalars.TryGetValue(node.symbol, out string callbackScalar)) return callbackScalar;
         if (captures.NumericArrayLocals.Contains(node.symbol)) return "f64";
+        if (captures.OptionalOwnedArrayLengthBindings.Contains(node.symbol)) return "f64";
         if (captures.TextEncoderBindings.Contains(node.symbol)) return "i1";
         if (captures.TextDecoderBindings.Contains(node.symbol)) return TextDecoderStorage;
         if (captures.RegExpMatchBindings.Contains(node.symbol)) return MlirCapturePlan.RegExpMatchStorage;
@@ -3201,6 +3202,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (op is "&&" or "||")
                     {
                         if (owner.captures.OwnedArrayFallbacks.Contains(id)) return OwnedArrayFallback(n);
+                        if (owner.captures.OptionalOwnedArrayLengths.Contains(id)) return OptionalOwnedArrayLength(n);
                         if (owner.captures.PlainClasses.ArrayBitwiseShortCircuits.Contains(id))
                             return Merge(Condition(n.left), () => Expect(Expression(n.right), "f64", n), () => Constant(0), n);
                         var value = Expression(n.left);

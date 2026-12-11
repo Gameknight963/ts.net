@@ -23,6 +23,8 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, string> OwnedArrayTupleElements = [];
     internal readonly HashSet<int> GuardedRecordArrayTests = [];
     internal readonly HashSet<int> OwnedArrayFallbacks = [];
+    internal readonly HashSet<int> OptionalOwnedArrayLengths = [];
+    internal readonly HashSet<int> OptionalOwnedArrayLengthBindings = [];
     internal readonly Dictionary<int, string> OwnedArrayRecordFields = [];
     internal readonly Dictionary<int, int> RequiredByteListFields = [];
     internal readonly HashSet<int> PresentByteListInitializers = [];
@@ -270,6 +272,7 @@ internal sealed partial class MlirCapturePlan
         var byteRecordReads = new HashSet<int>();
         var byteRecordSnapshotReads = new HashSet<int>();
         var requiredByteListFields = new Dictionary<int, int>();
+        var optionalLengths = new HashSet<int>();
         var pending = new Queue<int>();
         var viewSuccessors = new Dictionary<int, List<int>>();
         foreach (var (left, right) in PlainClasses.EquivalentPayloadArraySlots)
@@ -605,6 +608,14 @@ internal sealed partial class MlirCapturePlan
         }
         foreach (var (branch, outcome) in byteRecordBranches) ByteRecordBranches.Add(branch, outcome);
         OwnedArrayFallbacks.UnionWith(fallbacks);
+        OptionalOwnedArrayLengths.UnionWith(optionalLengths);
+        if (optionalLengths.Count != 0)
+            foreach (var binding in Declarations.Values)
+                if (binding is { Scope: > 0, IsParameter: false, IsVar: false, Source:
+                    { kind: NodeKind.Variable, constant: true, left: not 0 } local } &&
+                    optionalLengths.Contains(local.left) && declarations[local.symbol].Count() == 1 &&
+                    !Captured.Contains(local.symbol))
+                    OptionalOwnedArrayLengthBindings.Add(local.symbol);
         foreach (var (id, storage) in recordFields)
             OwnedArrayRecordFields.Add(id, viewValues.Contains(id) ? ViewStorageForArray(storage) : storage);
         if (requiredByteListFields.Count != 0)
@@ -1232,7 +1243,8 @@ internal sealed partial class MlirCapturePlan
                     bool presentOnEntry = group.Arguments.All(arguments =>
                         !IsMissingOwnedArrayArgument(arguments[position], c) && !projections.ContainsKey(arguments[position]));
                     if (!ProveOptionalArrayUses(get_symbol(group.Function.symbol, c).function, group.Function.left,
-                        parameter.symbol, storage, presentOnEntry)) return false;
+                        parameter.symbol, storage, presentOnEntry,
+                        group.Arguments.All(arguments => !projections.ContainsKey(arguments[position])))) return false;
                 }
                 return true;
             }
@@ -1317,10 +1329,11 @@ internal sealed partial class MlirCapturePlan
             }
         }
 
-        bool ProveOptionalArrayUses(int owner, int body, int symbol, string storage, bool presentOnEntry)
+        bool ProveOptionalArrayUses(int owner, int body, int symbol, string storage, bool presentOnEntry, bool allowOptionalLength)
         {
             var reads = new HashSet<int>();
             var writes = new HashSet<int>();
+            allowOptionalLength &= !Captured.Contains(symbol);
             if (CanBorrowCapturedReference(symbol)) reads.UnionWith(ArrayCaptureCallSites(symbol));
             foreach (int reference in names[symbol])
             {
@@ -1340,6 +1353,8 @@ internal sealed partial class MlirCapturePlan
                 }
                 else if (incoming[parent] == 1 && PresenceComparison(use) is {} comparison && comparison.Operand == reference)
                     presenceComparisons.TryAdd(parent, comparison);
+                else if (use.left == reference && OptionalLength(parent))
+                    optionalLengths.Add(parent);
                 else if (use.children == reference &&
                     (IsArrayBufferViewTest(use, c) || MlirPlainClasses.IsCertifiedArrayTest(use, c)))
                 {
@@ -1370,6 +1385,7 @@ internal sealed partial class MlirCapturePlan
                 if (IsNegation(node)) return !PresenceOnTrue(node.left, test, allowSnapshot);
                 if (id != 0 && incoming[id] == 1 && PresenceComparison(node) is {} comparison) return comparison.PresentOnTrue;
                 if (id != 0 && incoming[id] == 1 && IsArrayBufferViewTest(node, c) && ArrayName(node.children)) return true;
+                if (OptionalLength(id)) return true;
                 if (node.kind != NodeKind.Name) return null;
                 if (node.symbol == symbol) return true;
                 if (!allowSnapshot || declarations[node.symbol].Count() != 1 || Captured.Contains(node.symbol)) return null;
@@ -1378,7 +1394,8 @@ internal sealed partial class MlirCapturePlan
                     declaration.Source is not { kind: NodeKind.Variable, constant: true, left: not 0 } snapshot ||
                     !EarlierStatement(declarationId, test)) return null;
                 var initializer = N(snapshot.left);
-                if (!IsNegation(initializer) && PresenceComparison(initializer) == null) return null;
+                if (!IsNegation(initializer) && PresenceComparison(initializer) == null && !OptionalLength(snapshot.left))
+                    return null;
 
                 // Every write stores a proven non-null array. A snapshot that
                 // saw a present array therefore still proves presence.
@@ -1400,6 +1417,17 @@ internal sealed partial class MlirCapturePlan
             }
 
             bool ArrayName(int id) => N(id) is { kind: NodeKind.Name } name && name.symbol == symbol;
+
+            bool OptionalLength(int id)
+            {
+                if (!allowOptionalLength || incoming[id] != 1 ||
+                    N(id) is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } expression ||
+                    !is_text(get_token(expression.token, c).text, "&&", c) || !ArrayName(expression.left) ||
+                    incoming[expression.left] != 1 || incoming[expression.right] != 1 ||
+                    N(expression.right) is not { kind: NodeKind.Property, left: not 0, right: 0,
+                        third: 0, fourth: 0, children: 0 } length) return false;
+                return incoming[length.left] == 1 && ArrayName(length.left) && is_text(length.name, "length", c);
+            }
 
             bool EarlierStatement(int declaration, int test)
             {
@@ -1787,6 +1815,14 @@ internal sealed partial class MlirFrontend
         {
             var value = Expression(node.left);
             return Merge(OwnedArrayPresent(value), () => value, () => Expression(node.right), node);
+        }
+
+        Value OptionalOwnedArrayLength(Node node)
+        {
+            var source = Expression(node.left);
+            return Merge(OwnedArrayPresent(source),
+                () => TypedArrayRead(new(source, default, false), N(node.right)),
+                () => Constant(0) with { Defined = Boolean(false).Name }, node);
         }
 
         Value OwnedArrayPresent(Value value) => MlirCapturePlan.ArrayViewStorage(value.Type)
