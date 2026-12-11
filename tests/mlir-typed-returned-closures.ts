@@ -888,6 +888,28 @@ function readRangeMarkWithHelper(start: number): number {
 
 console.log(readRangeMarkWithHelper(1), readRangeMarkWithHelper(-6), readRangeMarkWithHelper(1));
 
+function reuseRangeMark(start: number): number {
+    const reusable: RangeMark = { offset: start };
+    let mark: RangeMark | undefined = undefined;
+    function setMark(offset: number): void {
+        reusable.offset = offset;
+        mark = reusable;
+    }
+    let seen = -1;
+    visitRange({
+        enter: (offset: number): void => { setMark(start + offset); },
+        leave: (offset: number): void => {
+            const saved = mark;
+            setMark(start + offset);
+            mark = undefined;
+            if (saved) seen = saved.offset;
+        }
+    });
+    return seen;
+}
+
+console.log(reuseRangeMark(1), reuseRangeMark(4), reuseRangeMark(1));
+
 function collectVisitPath(label: string): (number | string)[] {
     const path: (number | string)[] = [];
     visitRange({

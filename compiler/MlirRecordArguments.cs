@@ -156,6 +156,7 @@ internal sealed partial class MlirPlainClasses
         }
         var bindings = new Dictionary<int, RecordBinding>();
         var mutableLocals = new Dictionary<int, int>();
+        var capturedConstLocals = new Dictionary<int, int>();
         var declarations = captures.Declarations.ToLookup(d => d.Value.Storage.symbol);
         foreach (var group in declarations)
         {
@@ -163,12 +164,15 @@ internal sealed partial class MlirPlainClasses
             var (id, source) = group.Single();
             var node = source.Source;
             bool mutableLocal = !source.IsParameter && !node.constant && source.Scope > 0;
+            bool capturedConstLocal = !source.IsParameter && node.constant && source.Scope > 0 &&
+                captures.Captured.Contains(node.symbol);
             if (!CouldBeRecord(source.Storage) || node.kind != NodeKind.Variable || captures.RegExpBindings.Contains(node.symbol) ||
                 captures.TypedArrayBindings.ContainsKey(node.symbol) ||
                 captures.TypedCallbackBindings.ContainsKey(node.symbol) || rowOwners.Contains(node.symbol) ||
                 source.Scope == 0 && !flatModule.Contains(id) ||
                 source.Scope != 0 && captures.Captured.Contains(node.symbol) &&
-                    !(source.IsParameter && !node.constant && captures.CapturedOnlyByLocalArrows(node.symbol) || mutableLocal) ||
+                    !(source.IsParameter && !node.constant && captures.CapturedOnlyByLocalArrows(node.symbol) ||
+                        mutableLocal || capturedConstLocal) ||
                 Instances.ContainsKey(node.symbol) || LocalInstances.ContainsKey(node.symbol))
                 continue;
 
@@ -185,6 +189,7 @@ internal sealed partial class MlirPlainClasses
             bindings.Add(node.symbol, new(source, optional: optional ? new(N(ReturnOwner(id)).left) : null,
                 hasDefault: hasDefault));
             if (mutableLocal) mutableLocals.Add(node.symbol, id);
+            if (capturedConstLocal) capturedConstLocals.Add(node.symbol, id);
         }
         bool DefaultRecordInitializer(int id) => N(id) is { kind: NodeKind.Object } ||
             N(id) is { kind: NodeKind.Name } name && captures.Bindings.TryGetValue(name.symbol, out var binding) &&
@@ -204,6 +209,20 @@ internal sealed partial class MlirPlainClasses
         var visitorReaders = new Dictionary<int, HashSet<int>>();
         var visitorHelpersByBody = captures.ProvisionalVisitorHelpers.Values
             .ToDictionary(helper => get_symbol(helper.Arrow.Sites.Function.symbol, c).function);
+        foreach (var (symbol, declaration) in capturedConstLocals)
+        {
+            if (InlineVisitorReaders(symbol, declaration) is not {} readers)
+            {
+                bindings.Remove(symbol);
+                continue;
+            }
+            visitorReaders.Add(symbol, readers);
+            if (!names[symbol].All(read => ReadAfterDeclaration(declaration, read)))
+            {
+                visitorReaders.Remove(symbol);
+                bindings.Remove(symbol);
+            }
+        }
         foreach (var (symbol, binding) in bindings)
         {
             if (mutableLocals.TryGetValue(symbol, out int declaration))
