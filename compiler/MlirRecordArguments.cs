@@ -170,7 +170,7 @@ internal sealed partial class MlirPlainClasses
             bool capturedConstLocal = !source.IsParameter && node.constant && source.Scope > 0 &&
                 captures.Captured.Contains(node.symbol);
             if (!CouldBeRecord(source.Storage) || node.kind != NodeKind.Variable || captures.RegExpBindings.Contains(node.symbol) ||
-                captures.TypedArrayBindings.ContainsKey(node.symbol) ||
+                captures.TypedArrayBindings.ContainsKey(node.symbol) || captures.ByteRecordBindings.Contains(node.symbol) ||
                 captures.TypedCallbackBindings.ContainsKey(node.symbol) || rowOwners.Contains(node.symbol) ||
                 source.Scope == 0 && !flatModule.Contains(id) ||
                 source.Scope != 0 && captures.Captured.Contains(node.symbol) &&
@@ -736,7 +736,7 @@ internal sealed partial class MlirPlainClasses
             int symbol = function.symbol;
             var parameters = Nodes(function.children).Select(N).ToArray();
             int[] expressions = !Constructors.Contains(symbol) && CouldBeRecord(function) && !captures.RegExpReturns.Contains(symbol) &&
-                !captures.OwnedArrayReturns.ContainsKey(symbol) && !RecordResults.ContainsKey(symbol) &&
+                !captures.OwnedArrayReturns.ContainsKey(symbol) && !captures.ByteRecordReturns.Contains(symbol) && !RecordResults.ContainsKey(symbol) &&
                 !rowResults.Contains(symbol) ? RecordReturns(function) : [];
             if (expressions.Length != 0)
             {

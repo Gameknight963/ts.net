@@ -940,6 +940,18 @@ try {
             }
             $assemblies+= 'Default'
         }
+        if($fixture -eq 'mlir-typed-copied-byte-record-fields'){
+            $project=Join-Path $directory 'tsconfig.json'
+            $config=@{compilerOptions=@{strict=$false;target='ES2022';module='esnext';types=@()};files=@((Resolve-Path $source).Path)}
+            [IO.File]::WriteAllText($project,($config | ConvertTo-Json -Depth 4))
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --project $project --no-dynamic --emit-mlir "$directory/nonstrict-typed.mlir" $source "$directory/NonStrictTyped.dll"
+            if($LASTEXITCODE){throw "Typed compilation failed with strict checks disabled: $fixture"}
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --project $project --emit-mlir "$directory/nonstrict-default.mlir" $source "$directory/NonStrictDefault.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/nonstrict-typed.mlir") -cne [IO.File]::ReadAllText("$directory/nonstrict-default.mlir")){
+                throw "Default compilation changed typed lowering with strict checks disabled: $fixture"
+            }
+            $assemblies+= 'NonStrictTyped','NonStrictDefault'
+        }
         if($fixture -in @('mlir-typed-regexp-matches','mlir-typed-regexp-records','mlir-typed-regexp-optional-concat','mlir-typed-string-replace','mlir-typed-regexp-returns','mlir-typed-string-regexp-union','mlir-typed-regexp-method-arguments','mlir-typed-regexp-replacement','mlir-typed-regexp-editor','mlir-typed-regexp-rule-tables','mlir-typed-regexp-callbacks','mlir-typed-math-extrema','mlir-typed-regexp-arrays','mlir-typed-regexp-closures','mlir-typed-regexp-closure-fields','mlir-typed-regexp-shared-records','mlir-typed-regexp-shared-records-import','mlir-typed-regexp-shared-records-write','mlir-typed-regexp-record-spread','mlir-typed-regexp-record-results','mlir-typed-module-arrows','mlir-typed-module-arrows-tdz','mlir-typed-local-arrows','mlir-typed-local-arrow-cells','mlir-typed-mutable-returned-closures','mlir-typed-returned-closure-rows','mlir-typed-nested-row-factory','mlir-typed-sibling-row-factory','mlir-typed-string-row-iteration','mlir-typed-string-iteration','mlir-typed-owned-integer-arrays','mlir-typed-integer-array-iteration','mlir-typed-owned-array-destructuring','mlir-typed-array-constructor-aliases','mlir-typed-byte-constructor-alias','mlir-typed-array-arrow-results','mlir-typed-record-initializer-static','mlir-typed-array-assignments','mlir-typed-array-reused-counter','mlir-typed-sized-byte-arrays','mlir-typed-array-assignments-byte-write','mlir-typed-byte-window-copies','mlir-typed-byte-window-order','mlir-typed-byte-bitwise-reads','mlir-typed-byte-window-sets','mlir-typed-byte-window-set-order','mlir-typed-byte-array-conversions','mlir-typed-byte-records','mlir-typed-record-list-slices','mlir-typed-string-rows','mlir-typed-string-row-arguments')){
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --no-dynamic --no-optimize $source "$directory/NoOptimize.dll"
             if($LASTEXITCODE){throw "Unoptimized compilation failed: $fixture"}
