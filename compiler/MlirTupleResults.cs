@@ -160,7 +160,8 @@ internal sealed partial class MlirPlainClasses
                                 field with { Storage = "!tsnet.optional_string" } : field).ToArray();
                     else if (typedTupleRecords.TryGetValue(id, out var record) &&
                         record.All(field => field.Storage is "f64" or "i1" or "!tsnet.number" or "!tsnet.optional_boolean" or
-                            "!tsnet.string" or "!tsnet.optional_string"))
+                            "!tsnet.string" or "!tsnet.optional_string" ||
+                            field is { Nested: null, ArraySlot: 0, PayloadSlot: 0 } && RecordArrayField(field)))
                         nested = record;
                 }
                 if (storage == null && nested == null) return null;
