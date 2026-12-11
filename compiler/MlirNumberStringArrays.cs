@@ -12,8 +12,9 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> NumberStringPrimitivePushes = [];
     readonly Dictionary<int, int> numberStringArrayCalls = [];
     readonly Dictionary<int, int[]> numberStringArrayReturnSources = [];
+    readonly Dictionary<int, int[]> mixedClosureArguments = [];
 
-    static bool IsNumberStringArrayLiteral(int id, Compiler c) =>
+    internal static bool IsNumberStringArrayLiteral(int id, Compiler c) =>
         get_node(id, c) is { kind: NodeKind.Array } literal &&
         MlirPlainClasses.CallbackNodes(c, literal.children).All(item =>
         {
@@ -24,6 +25,13 @@ internal sealed partial class MlirCapturePlan
         });
 
     internal bool IsNumberStringArrayExpression(int id, Compiler c) => NumberStringArraySource(id, c) != default;
+
+    bool IsClosedMixedArrayArgument(int id, Compiler c, int[] incoming) => id != 0 && incoming[id] == 1 &&
+        (IsNumberStringArrayExpression(id, c) ||
+            get_node(id, c) is { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0 } &&
+            !NumericArrayLiterals.Contains(id) && !StringArrayLiterals.Contains(id) &&
+            !PlainClasses.ListLiterals.ContainsKey(id) && !PlainClasses.TupleLiterals.ContainsKey(id) &&
+            IsNumberStringArrayLiteral(id, c));
 
     internal bool IsNumberStringIndexedRead(Node node, Compiler c)
     {
@@ -162,6 +170,8 @@ internal sealed partial class MlirCapturePlan
                 Link(binding.Source.symbol, binding.Source.left);
         foreach (var (symbol, expressions) in numberStringArrayReturnSources)
             foreach (int expression in expressions) Link(symbol, expression);
+        foreach (var (symbol, arguments) in mixedClosureArguments)
+            foreach (int argument in arguments) Link(symbol, argument);
 
         // A stored value is visible through aliases. A slice can copy the
         // wider tags too, so both sides use the wider domain if either does.
@@ -182,6 +192,63 @@ internal sealed partial class MlirCapturePlan
             edges.Add((from, to));
             edges.Add((to, from));
         }
+    }
+
+    void PlanMixedArrayMethodParameters(Compiler c)
+    {
+        if (PlainClasses.ClosedClosureObjectMethods.Count == 0) return;
+        var calls = PlainClasses.Calls.Concat(PlainClasses.SiblingClosureCalls)
+            .Select(call => (Call: call.Key, Method: call.Value))
+            .Concat(PlainClasses.ConditionalClosureCalls.SelectMany(call => new[]
+            {
+                (Call: call.Key, Method: call.Value.WhenTrue.symbol),
+                (Call: call.Key, Method: call.Value.WhenFalse.symbol)
+            }))
+            .Where(call => PlainClasses.ClosedClosureObjectMethods.Contains(call.Method))
+            .ToLookup(call => call.Method, call => call.Call);
+        if (calls.Count == 0) return;
+
+        Node N(int id) => get_node(id, c);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
+            .ToLookup(id => N(id).symbol);
+        var candidates = new List<(int Symbol, int[] Actuals)>();
+        foreach (var method in calls)
+        {
+            var function = N(get_symbol(method.Key, c).function);
+            var arguments = method.Distinct().Select(call => MlirPlainClasses.CallbackNodes(c, N(call).children).ToArray()).ToArray();
+            var parameters = MlirPlainClasses.CallbackNodes(c, function.children).Select(N).ToArray();
+            for (int i = 0; i < parameters.Length; i++)
+            {
+                var parameter = parameters[i];
+                int symbol = parameter.symbol;
+                if (!OrdinaryForwardingParameter(parameter) || parameter.type == 0 ||
+                    get_type(parameter.type, c).kind != TypeKind.Array ||
+                    Captured.Contains(symbol) || BindingAlreadyTyped(symbol) ||
+                    !names[symbol].All(read => incoming[read] == 1 &&
+                        MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true))) continue;
+                int[] actuals = arguments.Select(args => i < args.Length ? args[i] : 0).ToArray();
+                candidates.Add((symbol, actuals));
+            }
+        }
+
+        // A direct sibling call can forward a parameter whose callers already supply mixed arrays.
+        bool changed;
+        do
+        {
+            changed = false;
+            for (int i = candidates.Count - 1; i >= 0; i--)
+            {
+                var (symbol, actuals) = candidates[i];
+                if (!actuals.All(actual => IsClosedMixedArrayArgument(actual, c, incoming))) continue;
+                TypedArrayBindings.Add(symbol, NumberStringArrayStorage);
+                mixedClosureArguments.Add(symbol, actuals);
+                foreach (int actual in actuals)
+                    if (N(actual).kind == NodeKind.Array) NumberStringArrayLiterals.Add(actual);
+                candidates.RemoveAt(i);
+                changed = true;
+            }
+        } while (changed && candidates.Count != 0);
     }
 
     void PlanNumberStringArrayIterations(Compiler c)
@@ -322,12 +389,7 @@ internal sealed partial class MlirCapturePlan
             if (usedAsIndex) indexAliases.Add(read, (local.symbol, comparisons.ToArray()));
         }
 
-        bool CompatibleArgument(int id) => incoming[id] == 1 &&
-            (IsNumberStringArrayExpression(id, c) ||
-                N(id) is { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0 } &&
-                !NumericArrayLiterals.Contains(id) && !StringArrayLiterals.Contains(id) &&
-                !PlainClasses.ListLiterals.ContainsKey(id) && !PlainClasses.TupleLiterals.ContainsKey(id) &&
-                IsNumberStringArrayLiteral(id, c));
+        bool CompatibleArgument(int id) => IsClosedMixedArrayArgument(id, c, incoming);
     }
 }
 

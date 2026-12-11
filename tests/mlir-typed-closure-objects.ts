@@ -201,3 +201,30 @@ function advanceWith(options: { start: number, step: number }): number {
     return advance() + cursor.read();
 }
 console.log(advanceWith({ start: 1, step: 2 }), advanceWith({ start: 5, step: 3 }));
+
+function makePathMatcher(key: string, offset: number, allowPrefix: boolean) {
+    const path: (string | number)[] = [key, offset];
+
+    function matchesPrefix(pattern: (string | number)[]): boolean {
+        if (pattern.length > path.length) return false;
+        for (let i = 0; i < pattern.length; i++) {
+            if (pattern[i] !== "*" && pattern[i] !== path[i]) return false;
+        }
+        return true;
+    }
+
+    function matchesExact(pattern: (string | number)[]): boolean {
+        return pattern.length === path.length && matchesPrefix(pattern);
+    }
+
+    return {
+        matches: allowPrefix ? matchesPrefix : matchesExact,
+        matchesSelf: (): boolean => matchesExact(path),
+    };
+}
+
+const exactMatcher = makePathMatcher("items", 3, false);
+const prefixMatcher = makePathMatcher("items", 4, true);
+console.log(exactMatcher.matches(["items", 3]), prefixMatcher.matches(["items"]));
+console.log(exactMatcher.matches(["items"]), prefixMatcher.matches(["items", 3]));
+console.log(exactMatcher.matches(["items", "*"]), prefixMatcher.matches([]), exactMatcher.matchesSelf());

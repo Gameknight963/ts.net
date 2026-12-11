@@ -9,6 +9,7 @@ internal sealed partial class MlirPlainClasses
     internal sealed record ClosureMethodChoice(Field Selector, Node WhenTrue, Node WhenFalse);
     internal readonly Dictionary<int, ClosureObject> ClosureObjects = [];
     internal readonly Dictionary<int, ClosureObject> ClosureMethods = [];
+    internal readonly HashSet<int> ClosedClosureObjectMethods = [];
     internal readonly Dictionary<int, int> SiblingClosureCalls = [];
     internal readonly Dictionary<int, ClosureMethodChoice> ConditionalClosureCalls = [];
 
@@ -301,6 +302,7 @@ internal sealed partial class MlirPlainClasses
             }
             var state = new Dictionary<int, Field>();
             var rowFields = new Dictionary<int, int[]>();
+            var mixedFields = new Dictionary<int, int>();
             var fieldNames = new HashSet<int>();
             foreach (int id in parameters.Concat(stateDeclarations))
             {
@@ -313,6 +315,19 @@ internal sealed partial class MlirPlainClasses
                 {
                     storage = MlirCapturePlan.StringArrayStorage;
                     rowFields.Add(binding.symbol, literals);
+                }
+                if (storage == null && binding is { constant: true, left: not 0 } &&
+                    captures.Declarations.TryGetValue(id, out var declaration) && !declaration.IsParameter &&
+                    c.NumberStringArrayLiteralHints.Contains(id) && incoming[binding.left] == 1 &&
+                    !captures.TypedArrayBindings.ContainsKey(binding.symbol) &&
+                    !Lists.ContainsKey(binding.symbol) && !ListLiterals.ContainsKey(binding.left) &&
+                    !TupleLiterals.ContainsKey(binding.left) &&
+                    !captures.NumericArrayLiterals.Contains(binding.left) && !captures.StringArrayLiterals.Contains(binding.left) &&
+                    MlirCapturePlan.IsNumberStringArrayLiteral(binding.left, c) &&
+                    names[binding.symbol].All(read => ReadOnlyUse(read, c, captures.Parents, stopAtOuterProperty: true)))
+                {
+                    storage = MlirCapturePlan.NumberStringArrayStorage;
+                    mixedFields.Add(binding.symbol, binding.left);
                 }
                 if (storage == null || !references.All(read => methodIds.Contains(Owner(read)) && incoming[read] == 1) ||
                     binding.constant && references.Any(read => N(Parent(read)).left == read &&
@@ -390,6 +405,7 @@ internal sealed partial class MlirPlainClasses
                 var method = N(methodId);
                 Methods.Add(method.symbol);
                 ClosureMethods.Add(method.symbol, closure);
+                ClosedClosureObjectMethods.Add(method.symbol);
                 captures.SelectStringDefaults(c, method,
                     calls.Concat(siblingCalls).Where(call => call.Value == method.symbol).Select(call => call.Key)
                         .Concat(conditionalCalls.Where(call => call.Value.WhenTrue.symbol == method.symbol ||
@@ -405,6 +421,11 @@ internal sealed partial class MlirPlainClasses
             {
                 captures.TypedArrayBindings.Add(symbol, MlirCapturePlan.StringArrayStorage);
                 captures.StringArrayLiterals.UnionWith(literals);
+            }
+            foreach (var (symbol, literalId) in mixedFields)
+            {
+                captures.TypedArrayBindings.Add(symbol, MlirCapturePlan.NumberStringArrayStorage);
+                captures.NumberStringArrayLiterals.Add(literalId);
             }
             captures.ElidedLocalFunctionBindings.UnionWith(localMethods.Keys);
             RecordComparisons.UnionWith(comparisons);
