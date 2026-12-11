@@ -1,6 +1,6 @@
 export {};
 
-type Options = { level?: number };
+type Options = { level?: number; extra?: ExtraFields };
 type Entries = Record<string, [Uint8Array, Options]>;
 
 const merge = <A, B>(left: A, right: B): A & B => {
@@ -17,11 +17,15 @@ function addFile(entries: Entries, options: Options): void {
 type ExtraFields = Record<string, Uint8Array>;
 type Header = { stamp: number; extra?: ExtraFields };
 
-function headerSize(header: Header): number {
-    const fields = header.extra;
-    let length = header.stamp;
+function extraLength(fields?: ExtraFields): number {
+    let length = 0;
     for (const key in fields) length += fields[key].length;
     return length;
+}
+
+function headerSize(header: Header): number {
+    const fields = header.extra;
+    return header.stamp + extraLength(fields);
 }
 
 function printFiles(options?: Options): void {
@@ -33,7 +37,7 @@ function printFiles(options?: Options): void {
         const headers: Header[] = [];
         headers.push(merge(fileOptions, { stamp: 9 }));
         const header = headers[0];
-        console.log(name, bytes[0], headerSize(header));
+        console.log(name, bytes[0], headerSize(header), extraLength(header.extra), extraLength(fileOptions.extra));
     }
 }
 

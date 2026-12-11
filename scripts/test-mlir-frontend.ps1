@@ -913,7 +913,8 @@ try {
                 ($fixture -eq 'mlir-typed-absent-byte-record-fields' -and
                     $typedOutput -match 'func.call @__tsnet_new_(enumerable_)?byte_record') -or
                 ($fixture -eq 'mlir-typed-copied-byte-record-fields' -and
-                    $typedOutput -match 'func.func @merge_f\d+\(')){
+                    ($typedOutput -match 'func.func @merge_f\d+\(' -or
+                     $typedOutput -notmatch '!tsnet.clr_ordered_record_map<[^\r\n]+!tsnet.clr_record<[^\r\n]+!tsnet.byte_record'))){
                 throw 'Expected the absent field to stay typed without creating a byte record'
             }
         }

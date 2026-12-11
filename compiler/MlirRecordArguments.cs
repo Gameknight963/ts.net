@@ -1370,14 +1370,17 @@ internal sealed partial class MlirPlainClasses
             foreach (var group in byteRecordFields)
             {
                 int name = group.Key;
+                bool omittedInTuple = group.Any(field => field.TuplePattern != 0);
                 var holders = group.SelectMany(field => field.Holders).ToHashSet();
                 var values = group.SelectMany(field => field.Values).ToHashSet();
-                if (!group.All(field => component.Any(binding => binding.Lexical?.Storage.symbol == field.Receiver)) ||
+                if (!group.All(field => component.Any(binding => binding.Lexical?.Storage.symbol == field.Receiver) &&
+                        (field.TuplePattern == 0 || tupleRecordAliases.GetValueOrDefault(field.Receiver) == field.TuplePattern)) ||
                     group.SelectMany(field => field.Indices).Any(index => !listAliasInputs.Contains(index) ||
                         !elementOrigins.TryGetValue(index, out var list) || !component.Contains(list)) ||
-                    !holders.SetEquals(literals.Select(literal => literal.Key)) ||
+                    (group.Any(field => field.TuplePattern == 0) && !holders.SetEquals(literals.Select(literal => literal.Key))) ||
+                    literals.Length == 0 ||
                     literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) ||
-                        literal.Value.Any(field => field.Name == name && !values.Contains(field.Initializer) &&
+                        literal.Value.Any(field => field.Name == name && (omittedInTuple || !values.Contains(field.Initializer)) &&
                             !MlirCapturePlan.IsExplicitUndefined(field.Initializer, c))) ||
                     assignments.Any(id => N(N(id).left).name == name) ||
                     component.Any(binding => binding.Deletes.Any(id => RecordReadName(N(N(id).left), c) == name)) ||
@@ -1809,6 +1812,8 @@ internal sealed partial class MlirPlainClasses
         {
             if (TupleMapCandidates.Count == 0) return;
             var directArguments = directCalls.SelectMany(site => site.Arguments).SelectMany(arguments => arguments).ToHashSet();
+            var byteRecordReceivers = captures.ByteRecordFields.Values.Where(field => field.TuplePattern != 0)
+                .Select(field => (field.TuplePattern, field.Receiver)).ToHashSet();
             foreach (var map in TupleMapCandidates)
             {
                 var tuples = map.Values.Returns.Where(tuple =>
@@ -1827,7 +1832,7 @@ internal sealed partial class MlirPlainClasses
                             incoming[child] != 1 || declarations[target.symbol].Count() != 1 ||
                             captures.Captured.Contains(target.symbol) || captures.TypedArrayBindings.ContainsKey(target.symbol) ||
                             LocalInstances.ContainsKey(target.symbol) || bindings.ContainsKey(target.symbol) ||
-                            !names[target.symbol].Any(directArguments.Contains) ||
+                            (!names[target.symbol].Any(directArguments.Contains) && !byteRecordReceivers.Contains((pattern, target.symbol))) ||
                             !captures.Declarations.TryGetValue(child, out var lexical) ||
                             lexical is not { Scope: > 0, IsParameter: false, IsVar: false } || !CouldBeRecord(lexical.Storage)) continue;
                         var producers = tuples.Select(tuple => tuple.Elements[column]).ToArray();

@@ -21,7 +21,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, bool> ByteRecordBranches = [];
     readonly HashSet<int> uncalledArrowBodies = [];
 
-    internal sealed record ByteRecordField(int Receiver, int Name, int[] Holders, int[] Indices, int[] Values);
+    internal sealed record ByteRecordField(int Receiver, int Name, int[] Holders, int[] Indices, int[] Values, int TuplePattern = 0);
 
     sealed record ByteRecordPlan(int[] Functions, int[] Bindings, int[] OptionalParameters,
         int[] Creations, int[] Reads, Dictionary<int, ByteRecordField> Fields,
@@ -149,17 +149,35 @@ internal sealed partial class MlirCapturePlan
                     { kind: NodeKind.Variable, constant: true, left: not 0, symbol: not 0 } source } ||
                 N(source.left).kind != NodeKind.Index || Captured.Contains(source.symbol) ||
                 declarations[source.symbol].Count() != 1) continue;
-            int owner = binding.Scope;
-            while (owner != 0 && N(owner).kind != NodeKind.Function) owner = Parents.at(owner);
+            int owner = FunctionOwner(binding.Scope);
             if (owner != 0) AddFieldCandidates(source.symbol, owner, arguments: null);
         }
+        foreach (int pattern in PlainClasses.TupleMapCandidates.SelectMany(map => map.Values.Patterns).Distinct())
+        {
+            foreach (int id in MlirPlainClasses.CallbackNodes(c, N(pattern).children))
+            {
+                if (incoming[id] != 1 || !Declarations.TryGetValue(id, out var binding) ||
+                    binding is not { Scope: > 0, IsVar: false, IsParameter: false, Source:
+                        { kind: NodeKind.Binding, symbol: not 0, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false } target } ||
+                    Captured.Contains(target.symbol) || declarations[target.symbol].Count() != 1) continue;
+                int owner = FunctionOwner(binding.Scope);
+                if (owner != 0) AddFieldCandidates(target.symbol, owner, arguments: null, tuplePattern: pattern);
+            }
+        }
 
-        void AddFieldCandidates(int symbol, int owner, IEnumerable<int> arguments)
+        int FunctionOwner(int id)
+        {
+            while (id != 0 && N(id).kind != NodeKind.Function) id = Parents.at(id);
+            return id;
+        }
+
+        void AddFieldCandidates(int symbol, int owner, IEnumerable<int> arguments, int tuplePattern = 0)
         {
             (int[] Holders, int[] Indices)? sources = null;
             foreach (int receiver in names[symbol])
             {
-                if (arguments == null && LocalInitializer(receiver) == 0) continue;
+                if (tuplePattern != 0 ? !BindingPrecedes(tuplePattern, receiver, incoming, c) :
+                    arguments == null && LocalInitializer(receiver) == 0) continue;
                 int read = Parents.at(receiver);
                 var member = N(read);
                 if (member is not { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
@@ -177,12 +195,16 @@ internal sealed partial class MlirCapturePlan
                             N(Parents.at(use)) is { kind: NodeKind.ForIn } loop && loop.right == use)) continue;
                     alias = local.symbol;
                 }
-                sources ??= HolderSources(arguments ?? [receiver]);
-                if (sources is { } source && source.Holders.Length != 0 && FieldValues(source.Holders, member.name) is {} values)
+                // The record planner proves which literals reach the destructured column.
+                if (tuplePattern != 0) fieldCandidates.Add(read, new(symbol, member.name, [], [], [], tuplePattern));
+                else
                 {
+                    sources ??= HolderSources(arguments ?? [receiver]);
+                    if (sources is not { } source || source.Holders.Length == 0 || FieldValues(source.Holders, member.name) is not {} values)
+                        continue;
                     fieldCandidates.Add(read, new(symbol, member.name, source.Holders, source.Indices, values));
-                    if (alias != 0) fieldAliases.Add(read, (owner, alias));
                 }
+                if (alias != 0) fieldAliases.Add(read, (owner, alias));
             }
         }
         bool OptionalArgument(int argument, int owner)
@@ -416,8 +438,7 @@ internal sealed partial class MlirCapturePlan
                 if (use.kind == NodeKind.Variable) return AddBinding(parent);
                 if (use.kind == NodeKind.Return)
                 {
-                    int owner = parent;
-                    while (owner != 0 && N(owner).kind != NodeKind.Function) owner = Parents.at(owner);
+                    int owner = FunctionOwner(parent);
                     return TrackReturns(owner) && returned[owner].Contains(value);
                 }
                 if (use.third != 0 || use.fourth != 0 || use.children != 0) return false;
