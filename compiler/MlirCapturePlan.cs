@@ -296,6 +296,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanTypedClosures(c);
             result.PlanTypedPromises(c);
             result.PlanTypedMicrotasks(c);
+            result.PlanUncalledPrivateArrows(c);
             result.PlainClasses.SelectRecordArguments(c, result);
             result.ValidateConstructorReadIntrinsics(c);
             if (result.PlainClasses.PayloadConstructorArguments.Count != 0)

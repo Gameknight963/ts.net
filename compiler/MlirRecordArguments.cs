@@ -688,7 +688,8 @@ internal sealed partial class MlirPlainClasses
 
         var argumentInputs = new List<(RecordBinding Binding, int Syntax)>();
         var directCalls = FindRootCallSites(c, captures, names, functionValues, incoming)
-            .Concat(captures.ProvisionalVisitorHelpers.Values.Select(helper => helper.Arrow.Sites)).ToArray();
+            .Concat(captures.ProvisionalVisitorHelpers.Values.Select(helper => helper.Arrow.Sites))
+            .Where(site => !captures.IsUncalledPrivateArrow(site.Function, c)).ToArray();
         var recordCalls = directCalls.AsEnumerable();
         bool HasScalarDefault(Node parameter) => OrdinaryDefaultParameter(parameter) && parameter.type != 0 &&
             get_type(parameter.type, c).kind is TypeKind.Boolean or TypeKind.Number;
@@ -706,7 +707,7 @@ internal sealed partial class MlirPlainClasses
                 .DistinctBy(site => site.Function.symbol);
         recordCalls = recordCalls.Concat(ClosedConstructorCallSites(c, parameter =>
             ConstructorRecordParameters.Contains(N(parameter).symbol)));
-        foreach (var (function, callIds, sites) in recordCalls)
+        foreach (var (function, callIds, sites) in recordCalls.Where(site => !captures.IsUncalledPrivateArrow(site.Function, c)))
         {
             int symbol = function.symbol;
             var parameters = Nodes(function.children).Select(N).ToArray();

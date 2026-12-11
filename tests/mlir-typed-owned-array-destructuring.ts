@@ -317,6 +317,13 @@ function markLevel(level: number): number {
     return level;
 }
 
+const mergeByteOptions = <A, B>(left: A, right: B): A & B => {
+    const result: Record<string, unknown> = {};
+    for (const key in left) result[key] = left[key];
+    for (const key in right) result[key] = right[key];
+    return result as A & B;
+};
+
 function flattenBytes<D extends ByteDirectory>(source: D, output: ByteManifest, prefix: string, options: ByteOptions): void {
     for (const key in source) {
         let entry = source[key];
@@ -325,7 +332,8 @@ function flattenBytes<D extends ByteDirectory>(source: D, output: ByteManifest, 
         if (Array.isArray(entry)) {
             var tupleMarker: number | undefined = 9;
             console.log("tuple", name);
-            selected = { level: markLevel(9) }, entry = entry[0] as unknown as D[Extract<keyof D, string>];
+            selected = mergeByteOptions(options, { level: markLevel(9) });
+            entry = entry[0] as unknown as D[Extract<keyof D, string>];
         }
         if (ArrayBuffer.isView(entry)) output[name] = [entry, selected];
         else {

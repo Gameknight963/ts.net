@@ -17,6 +17,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> ByteRecordKeyCalls = [];
     internal readonly HashSet<int> ByteRecordKeyLoops = [];
     internal readonly Dictionary<int, bool> ByteRecordBranches = [];
+    readonly HashSet<int> uncalledArrowBodies = [];
 
     sealed record ByteRecordPlan(int[] Functions, int[] Bindings, int[] Creations, int[] Reads,
         Dictionary<int, int> Writes, int[] KeyCalls, int[] KeyLoops, int[] SnapshotReads, Dictionary<int, bool> Branches);
@@ -37,15 +38,61 @@ internal sealed partial class MlirCapturePlan
         return false;
     }
 
+    internal bool IsUncalledPrivateArrow(Node function, Compiler c) =>
+        uncalledArrowBodies.Count != 0 && function.symbol != 0 &&
+        uncalledArrowBodies.Contains(get_symbol(function.symbol, c).function);
+
+    void PlanUncalledPrivateArrows(Compiler c)
+    {
+        if (ByteRecordBranches.Count == 0 || ModuleArrows.Count == 0) return;
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var candidates = ModuleArrows.Where(entry => c.ModuleLocalArrowBindings.Contains(entry.Key) &&
+            entry.Value.Calls.Length != 0 && entry.Value.Calls.All(call => InDeadByteRecordArm(call, c, incoming))).ToArray();
+        if (candidates.Length == 0) return;
+        // Inspect all physical references, including references that other
+        // analyses may have excluded from their capture scans.
+        var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
+            .ToLookup(id => N(id).symbol);
+        foreach (var (binding, arrow) in candidates)
+        {
+            int function = get_symbol(arrow.Function.symbol, c).function;
+            if (incoming[function] != 1 || names.Contains(arrow.Function.symbol) ||
+                !names[binding].All(reference => incoming[reference] == 1 &&
+                    N(Parents.at(reference)).left == reference && arrow.Calls.Contains(Parents.at(reference)))) continue;
+            uncalledArrowBodies.Add(function);
+            PlainClasses.ErasedFunctions.Add(arrow.Function.symbol);
+        }
+    }
+
     void ValidateConstructorReadIntrinsics(Compiler c)
     {
         if (!c.HasPendingArrayTests && !ByteRecordKeyCalls.Any(call => get_node(get_node(call, c).left, c).object_keys_proof)) return;
         // A computed read may expose Array or Object through an inherited
-        // constructor. Validate the final typed read plans before emission.
+        // constructor. Validate all retained bodies against the final typed read plans.
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        int[] incoming = null;
         for (int id = 1; id <= c.node_store.count(); id++)
-            if (get_node(id, c) is { kind: NodeKind.Index or NodeKind.ChainIndex, object_keys_proof: true } &&
-                !ByteRecordReads.Contains(id) && !PlainClasses.TupleMapReads.Contains(id))
+        {
+            if (N(id) is not { kind: NodeKind.Index or NodeKind.ChainIndex, object_keys_proof: true } ||
+                ByteRecordReads.Contains(id) || PlainClasses.TupleMapReads.Contains(id)) continue;
+            if (!InsideOmittedBody(id))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A computed read could expose a constructor used by a builtin test.");
+        }
+
+        bool InsideOmittedBody(int id)
+        {
+            if (uncalledArrowBodies.Count == 0) return false;
+            incoming ??= MlirPlainClasses.RecordIncomingEdges(c);
+            for (int parent = Parents.at(id); parent != 0; id = parent, parent = Parents.at(parent))
+            {
+                if (incoming[id] != 1 || incoming[parent] != 1) return false;
+                var enclosing = N(parent);
+                if (enclosing.kind == NodeKind.Function) return enclosing.left == id && uncalledArrowBodies.Contains(parent);
+                if (enclosing.kind == NodeKind.FunctionValue) return false;
+            }
+            return false;
+        }
     }
 
     Dictionary<int, ByteRecordPlan> FindByteRecords(Compiler c, ILookup<int, int> names, ILookup<int, int> functionValues,
