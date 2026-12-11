@@ -344,13 +344,22 @@ internal sealed partial class MlirCapturePlan
             if (use.children == id && (IsArrayBufferViewTest(use, c) || MlirPlainClasses.IsCertifiedArrayTest(use, c)))
                 continue;
             bool directArgument = use.kind is NodeKind.Call or NodeKind.Construct && use.left != id && calls.Contains(parent);
+            bool localAssignment = use.kind == NodeKind.Assign && use.right == id &&
+                N(use.left).kind == NodeKind.Name && PlainAssignment(use, c);
+            if (byteRecordReads.Contains(id) && use.kind == NodeKind.Variable && use.left == id &&
+                !byteRecordSnapshotReads.Contains(id))
+            {
+                // Check the actual initializer even if a different assignment
+                // already caused the worklist to bind this local.
+                if (!use.constant || !names[use.symbol].All(read => GuardArrayRead(read, storage))) return;
+            }
             if (byteRecordReads.Contains(id) && use.kind != NodeKind.Variable && !GuardArrayRead(id, storage))
             {
                 // A key from the record's own snapshot still names a byte view.
                 if (!byteRecordSnapshotReads.Contains(id)) return;
                 if (use.right == id && PlainAssignment(use, c) && PlanByteRecordWrite(parent, storage)) continue;
                 if (use.kind == NodeKind.Array && PlanTupleElement(id)) continue;
-                if (!directArgument) return;
+                if (!directArgument && !localAssignment) return;
             }
             if (copySources.Contains(id)) continue;
             if (use.right == id && PlainClasses.ArrayFields.TryGetValue(parent, out var classField) &&
@@ -412,9 +421,9 @@ internal sealed partial class MlirCapturePlan
                 }
                 else if (!Bind(use.symbol, storage)) return;
             }
-            else if (use.kind == NodeKind.Assign && use.right == id && N(use.left) is { kind: NodeKind.Name } target &&
-                PlainAssignment(use, c))
+            else if (localAssignment)
             {
+                var target = N(use.left);
                 var bound = Bindings.TryGetValue(target.symbol, out var binding) && binding.IsParameter
                     ? BindParameterInFunction(target.symbol, storage)
                     : Bind(target.symbol, storage);
@@ -1371,12 +1380,7 @@ internal sealed partial class MlirCapturePlan
             if (!bindings.TryAdd(symbol, storage)) return bindings[symbol] == storage;
             foreach (int use in names[symbol]) LinkArrayValue(storage, id, use);
             bool borrow = CanBorrowCapturedReference(symbol);
-            if (!binding.IsParameter && byteRecordReads.Contains(binding.Source.left))
-            {
-                if (!binding.Storage.constant) return false;
-                return names[symbol].All(read => GuardArrayRead(read, storage) && Queue(read, storage));
-            }
-            if (!binding.IsParameter && PlainProperty(binding.Source.left))
+            if (!binding.IsParameter && !byteRecordReads.Contains(binding.Source.left) && PlainProperty(binding.Source.left))
                 return BindNullableLocal(id, binding, storage);
             if (!binding.IsParameter && optionalWindows.ContainsKey(binding.Source.left))
             {

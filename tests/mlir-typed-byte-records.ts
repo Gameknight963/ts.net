@@ -235,3 +235,14 @@ for (const name in manifest) {
     console.log(name, size, view[0]);
 }
 console.log(bytes[1]);
+
+function showSelected(entries: Record<string, Uint8Array>): void {
+    for (const name in entries) {
+        let view = entries[name];
+        if (view.length > 1) view = view.subarray(1);
+        else view = entries[name];
+        console.log(name, view.length, view[0]);
+    }
+}
+
+showSelected(indexedFiles);
