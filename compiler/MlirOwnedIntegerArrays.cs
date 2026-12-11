@@ -240,6 +240,7 @@ internal sealed partial class MlirCapturePlan
         var nullableLocals = new HashSet<int>();
         var guardedLocals = new HashSet<int>();
         var guardedInitializers = new Dictionary<int, string>();
+        var stringOrByteViews = new Dictionary<int, int>();
         var missingLiterals = new Dictionary<int, string>();
         var guardedReads = new Dictionary<int, string>();
         var projections = new Dictionary<int, string>();
@@ -569,6 +570,11 @@ internal sealed partial class MlirCapturePlan
         NullableOwnedArrayLocals.UnionWith(guardedLocals);
         foreach (var (id, storage) in guardedInitializers)
             GuardedOwnedArrayInitializers.Add(id, viewValues.Contains(id) ? ViewStorageForArray(storage) ?? storage : storage);
+        foreach (var (symbol, initializer) in stringOrByteViews)
+        {
+            StringOrByteViewLocals.Add(symbol);
+            StringOrByteViewInitializers.Add(initializer);
+        }
         foreach (var (id, storage) in missingLiterals) MissingOwnedArrayLiterals.Add(id, storage);
         foreach (var (id, storage) in guardedReads) GuardedOwnedArrayReads.Add(id, storage);
         foreach (var (id, storage) in projections) OptionalOwnedArrayProjections.Add(id, storage);
@@ -1403,13 +1409,19 @@ internal sealed partial class MlirCapturePlan
                 {
                     if (!BindingPrecedes(id, reference, incoming, c)) return false;
                     if (MlirPlainClasses.IsTruthRead(reference, c, Parents, incoming)) continue;
-                    if (!Queue(reference, storage)) return false;
                     guardedReadsOfLocal.Add(reference);
                 }
                 // Only truth tests may observe the absent arm. Uses that can
                 // observe the array itself must run after a successful test.
                 if (!ReadsHaveValue(id, false, guardedReadsOfLocal, [], c, incoming, presenceOnTrue: GuardedPresence))
-                    return false;
+                {
+                    if (storage != Uint8ArrayStorage) return false;
+                    guardedInitializers.Remove(binding.Source.left);
+                    bindings.Remove(symbol);
+                    stringOrByteViews.Add(symbol, binding.Source.left);
+                    return true;
+                }
+                if (!guardedReadsOfLocal.All(reference => Queue(reference, storage))) return false;
                 guardedLocals.Add(symbol);
                 return true;
 

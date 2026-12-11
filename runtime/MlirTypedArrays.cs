@@ -55,7 +55,7 @@ public static partial class Js
         return values.Length;
     }
 
-    static void CheckOwnedArrayProperty<T>(T[] values, string property)
+    internal static void CheckOwnedArrayProperty<T>(T[] values, string property)
     {
         if (OwnedArrayPresent(values)) return;
         string receiver = values == null ? "undefined" : "null";

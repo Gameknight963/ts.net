@@ -26,6 +26,11 @@ internal sealed partial class MlirFrontend
 
         Value CompareWithMissingLiteral(Node comparison, int literal, Value operand)
         {
+            if (operand.Type == StringOrByteViewStorage && N(literal).kind == NodeKind.Undefined)
+            {
+                var equal = CompareStringOrByteView(operand, new("", "void", Missing: true), comparison);
+                return owner.Op(comparison) == "===" ? equal : Not(equal);
+            }
             if (operand is { Type: "void", Missing: true })
                 return Boolean(owner.Op(comparison) is "==" or "===");
             if (N(literal).kind == NodeKind.Undefined ? Paired(operand.Type) : operand.Type is "f64" or "i1")

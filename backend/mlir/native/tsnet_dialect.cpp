@@ -41,7 +41,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addTypes<ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType, ClrNumberExecutorType>();
     addTypes<ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrNumberArrayDelegateType, ClrStringArrayListType>();
     addTypes<Uint8ArrayType, Uint32ArrayType, NumericArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringOrRegExpType, PrimitiveValueType, StringArrayType>();
-    addTypes<Uint16ArrayType, Int32ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType>();
+    addTypes<Uint16ArrayType, Int32ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, StringOrByteViewType, TextDecoderType, ErrorType>();
     addOperations<StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
     addOperations<TryCatchOp, LeaveProtectedOp>();
     addOperations<ErrorNewOp, ErrorBaseOp>();
@@ -303,6 +303,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     if (tag == "regexp_array") return RegExpArrayType::get(getContext());
     if (tag == "regexp_match") return RegExpMatchType::get(getContext());
     if (tag == "string_or_regexp") return StringOrRegExpType::get(getContext());
+    if (tag == "string_or_byte_view") return StringOrByteViewType::get(getContext());
     if (tag == "primitive_value") return PrimitiveValueType::get(getContext());
     if (tag == "number") return NumberType::get(getContext());
     if (tag == "optional_boolean") return OptionalBooleanType::get(getContext());
@@ -355,7 +356,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
                 mlir::isa<NumberType, StringType, OptionalBooleanType, OptionalStringType, ClrNumberResolverType,
                     RegExpType, RegExpArrayType, ClrDelegateType, ClrRecordType, ClrRecordListType, ClrListType,
                     StringArrayType, NumberStringArrayType, Uint8ArrayType, Uint16ArrayType, Int32ArrayType,
-                    ByteViewType, Uint16ViewType, PrimitiveValueType, ErrorType>(value);
+                    ByteViewType, Uint16ViewType, StringOrByteViewType, PrimitiveValueType, ErrorType>(value);
         })) {
             parser.emitError(parser.getNameLoc(), "CLR record requires supported named fields");
             return {};
@@ -392,6 +393,7 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
     if (mlir::isa<RegExpArrayType>(type)) { printer << "regexp_array"; return; }
     if (mlir::isa<RegExpMatchType>(type)) { printer << "regexp_match"; return; }
     if (mlir::isa<StringOrRegExpType>(type)) { printer << "string_or_regexp"; return; }
+    if (mlir::isa<StringOrByteViewType>(type)) { printer << "string_or_byte_view"; return; }
     if (mlir::isa<PrimitiveValueType>(type)) { printer << "primitive_value"; return; }
     if (mlir::isa<NumberType>(type)) { printer << "number"; return; }
     if (mlir::isa<OptionalBooleanType>(type)) { printer << "optional_boolean"; return; }
@@ -855,7 +857,7 @@ mlir::LogicalResult LocalOp::verify() {
         return emitOpError("requires the default memory space or a typed array byref slot");
     if (!element.isF64() && !element.isSignlessInteger(1) &&
         !mlir::isa<StringType, ValueType, Uint8ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrRecordType, ClrRecordListType, ClrRecordMapType, ClrOrderedRecordMapType,
-            ClrListType, ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
+            StringOrByteViewType, ClrListType, ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
             ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrStringArrayListType>(element))
         return emitOpError("requires a supported local element type");
     if (!getOperation()->getAttrs().empty()) return emitOpError("does not support attributes");

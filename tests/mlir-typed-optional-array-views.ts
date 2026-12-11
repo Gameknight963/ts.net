@@ -55,3 +55,26 @@ describeLabel("");
 describeLabel("-");
 describeLabel("π");
 console.log(encoded, guardedTail(0), guardedTail(2), guardedTail(4));
+
+function inspectLabelValue(label?: string): void {
+    const data = label && encodeLabel(label);
+    console.log(typeof data, data === undefined, data === "", !!data);
+    console.log(typeof (data && data.length));
+    if (data !== undefined) console.log(data.length);
+}
+
+inspectLabelValue();
+inspectLabelValue("");
+inspectLabelValue("-");
+inspectLabelValue("π");
+console.log(encoded);
+
+function inspectTail(label?: string): void {
+    const tail = label && bytes.subarray(bytes.length);
+    console.log(typeof tail, tail === "", !!tail);
+    if (tail) console.log(tail.length);
+}
+
+inspectTail();
+inspectTail("");
+inspectTail("present");

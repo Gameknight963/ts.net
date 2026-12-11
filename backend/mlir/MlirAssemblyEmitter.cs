@@ -30,7 +30,7 @@ internal static partial class MlirAssemblyEmitter
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, ClrRecordMap, ClrOrderedRecordMap, ClrList,
         ClrRecordSelf, ClrRecordSelfList, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList, ClrStringArrayList,
-        ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, StringArray, NumberStringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, PrimitiveValue, Void }
+        ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, StringArray, NumberStringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, StringOrByteView, PrimitiveValue, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, RecordLayout? Layout = null,
         DelegateSignature? Signature = null, ListElement? List = null)
     {
@@ -98,6 +98,7 @@ internal static partial class MlirAssemblyEmitter
         "regexp_array" => new(Kind.RegExpArray),
         "regexp_match" => new(Kind.RegExpMatch),
         "string_or_regexp" => new(Kind.StringOrRegExp),
+        "string_or_byte_view" => new(Kind.StringOrByteView),
         "primitive_value" => new(Kind.PrimitiveValue),
         "clr_delegate" when !t.Inputs.IsDefault && t.Inputs.Length <= 16 && !t.Outputs.IsDefault && t.Outputs.Length <= 1 =>
             new(Kind.ClrDelegate, Signature: new(t.Inputs.Select(UnborrowedType).ToArray(),
@@ -150,7 +151,7 @@ internal static partial class MlirAssemblyEmitter
         var element = Type(type.Element);
         if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrDelegate or
             Kind.ClrNumberDelegateList or Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList or
-            Kind.ClrNumberArrayPromise or Kind.ByteReadBuffer or Kind.ByteRecord or Kind.ByteView or Kind.Uint16View or Kind.TextDecoder or Kind.Error or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array or Kind.NumericArray or Kind.StringArray or Kind.NumberStringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch))
+            Kind.ClrNumberArrayPromise or Kind.ByteReadBuffer or Kind.ByteRecord or Kind.ByteView or Kind.Uint16View or Kind.StringOrByteView or Kind.TextDecoder or Kind.Error or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array or Kind.NumericArray or Kind.StringArray or Kind.NumberStringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch))
             throw Unsupported("Unsupported memref element type");
         return new(Kind.Array, type.Shape[0], element.Kind, element.Layout, element.Signature, element.List);
     }
@@ -299,7 +300,7 @@ internal static partial class MlirAssemblyEmitter
                 arrayReferences.Add(element, reference = plan.ByReference(IlType(new(element))));
             return reference;
         }
-        int byteRecord = 0, byteView = 0, uint16View = 0, arraySegment = 0, textDecoder = 0, errorType = 0;
+        int byteRecord = 0, byteView = 0, uint16View = 0, stringOrByteView = 0, arraySegment = 0, textDecoder = 0, errorType = 0;
         int BaseErrorType() => errorType != 0 ? errorType : errorType = plan.Ref("Tsnet.Runtime", "", "TypedError");
         int ViewType(int element) => plan.GenericType(arraySegment != 0 ? arraySegment :
             arraySegment = plan.Ref("System.Runtime", "System", "ArraySegment`1", valueType: true), element);
@@ -341,8 +342,10 @@ internal static partial class MlirAssemblyEmitter
             Kind.RegExpArray => regexpArray != 0 ? regexpArray : regexpArray = plan.Ref("Tsnet.Runtime", "", "TypedRegExpArray"),
             Kind.RegExpMatch => regexpMatch != 0 ? regexpMatch : regexpMatch = plan.Ref("Tsnet.Runtime", "", "TypedRegExpMatch", valueType: true),
             Kind.StringOrRegExp => stringOrRegExp != 0 ? stringOrRegExp : stringOrRegExp = plan.Ref("Tsnet.Runtime", "", "StringOrRegExp", valueType: true),
+            Kind.StringOrByteView => stringOrByteView != 0 ? stringOrByteView : stringOrByteView = plan.Ref("Tsnet.Runtime", "", "StringOrByteView", valueType: true),
             Kind.PrimitiveValue => primitiveValue != 0 ? primitiveValue : primitiveValue = plan.Ref("Tsnet.Runtime", "", "PrimitiveValue", valueType: true),
             Kind.Array when storage.Element == Kind.ByteReadBuffer => plan.ArrayType(-13),
+            Kind.Array when storage.Element == Kind.StringOrByteView => plan.ArrayType(IlType(new(storage.Element))),
             Kind.Array when storage.Element is Kind.ByteRecord or Kind.ByteView or Kind.Uint16View or Kind.TextDecoder or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array =>
                 plan.ArrayType(IlType(new(storage.Element))),
             Kind.Array when storage.Element is Kind.NumericArray or Kind.StringArray or Kind.NumberStringArray => plan.ArrayType(IlType(new(storage.Element))),

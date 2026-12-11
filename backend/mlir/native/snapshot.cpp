@@ -76,6 +76,7 @@ Object type(mlir::Type t) {
     if (mlir::isa<tsnet::RegExpArrayType>(t)) return Object{{"kind", "regexp_array"}};
     if (mlir::isa<tsnet::RegExpMatchType>(t)) return Object{{"kind", "regexp_match"}};
     if (mlir::isa<tsnet::StringOrRegExpType>(t)) return Object{{"kind", "string_or_regexp"}};
+    if (mlir::isa<tsnet::StringOrByteViewType>(t)) return Object{{"kind", "string_or_byte_view"}};
     if (mlir::isa<tsnet::PrimitiveValueType>(t)) return Object{{"kind", "primitive_value"}};
     if (mlir::isa<tsnet::NumberType>(t)) return Object{{"kind", "number"}};
     if (mlir::isa<tsnet::OptionalBooleanType>(t)) return Object{{"kind", "optional_boolean"}};

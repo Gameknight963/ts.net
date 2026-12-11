@@ -260,6 +260,13 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(StringOrRegExpType)
     static constexpr llvm::StringLiteral name = "tsnet.string_or_regexp";
 };
+class StringOrByteViewType : public mlir::Type::TypeBase<StringOrByteViewType, mlir::Type,
+    mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(StringOrByteViewType)
+    static constexpr llvm::StringLiteral name = "tsnet.string_or_byte_view";
+};
 class PrimitiveValueType : public mlir::Type::TypeBase<PrimitiveValueType, mlir::Type, mlir::TypeStorage> {
 public:
     using Base::Base;

@@ -99,7 +99,7 @@ internal static partial class MlirAssemblyEmitter
         if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "byte_record" or "byte_view" or "uint16_view" or "text_decoder" or "uint16_array" or "int32_array" or "uint32_array" or "numeric_array" or
             "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" or
             "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or "clr_string_array_list" or
-            "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "regexp" or "regexp_array" or "regexp_match" or "string_or_regexp" or "primitive_value" or "string_array" or "number_string_array" or "optional_string" ||
+            "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "regexp" or "regexp_array" or "regexp_match" or "string_or_regexp" or "string_or_byte_view" or "primitive_value" or "string_array" or "number_string_array" or "optional_string" ||
             type.Kind == "opaque" && Text(type.NamespaceHex) == "poc" && Text(type.DataHex) == "string")
             return;
         throw Disabled(function, source, $"storage type '{type.Kind}'");
@@ -107,6 +107,18 @@ internal static partial class MlirAssemblyEmitter
 
     static bool IsTypedExternal(Function function, MlirExternalBinding binding)
     {
+        if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "StringOrByteView" })
+            return binding.Method switch
+            {
+                "FromString" => Signature(Kind.StringOrByteView, Kind.OptionalString),
+                "FromBytes" => Signature(Kind.StringOrByteView, Kind.ByteView),
+                "TypeOf" => Signature(Kind.String, Kind.StringOrByteView),
+                "IsTruthy" => Signature(Kind.Boolean, Kind.StringOrByteView),
+                "EqualsString" => Signature(Kind.Boolean, Kind.StringOrByteView, Kind.OptionalString),
+                "Length" => Signature(Kind.Double, Kind.StringOrByteView),
+                "ShortCircuitValue" => Signature(Kind.PrimitiveValue, Kind.StringOrByteView),
+                _ => false
+            };
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "PrimitiveValue" })
             return binding.Method switch
             {

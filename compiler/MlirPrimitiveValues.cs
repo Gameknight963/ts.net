@@ -148,7 +148,8 @@ internal sealed partial class MlirFrontend
     void DeclarePrimitiveValues()
     {
         if (!captures.ClosedScalarParameters.ContainsValue(PrimitiveValueStorage) &&
-            captures.NumberStringArrayLiterals.Count == 0 && captures.PrimitiveLocals.Count == 0) return;
+            captures.NumberStringArrayLiterals.Count == 0 && captures.PrimitiveLocals.Count == 0 &&
+            captures.StringOrByteViewInitializers.Count == 0) return;
         module.AppendLine("""
           func.func private @__tsnet_primitive_undefined() -> !tsnet.primitive_value
           func.func private @__tsnet_primitive_null() -> !tsnet.primitive_value

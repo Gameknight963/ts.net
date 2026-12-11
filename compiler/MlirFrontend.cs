@@ -193,6 +193,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         DeclareStringArrays();
         DeclareNumberStringArrays();
         DeclarePrimitiveValues();
+        DeclareStringOrByteViews();
         module.AppendLine("  func.func private @__tsnet_check_numeric_array_length(f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_debugger()");
         module.AppendLine("  func.func private @__tsnet_box_number(%value: f64) -> !tsnet.value");
@@ -504,6 +505,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.ProjectedCallbackBindings.Contains(node.symbol)) return "i1";
         if (captures.TypedCallbackBindings.TryGetValue(node.symbol, out var callback)) return CallbackType(callback);
         if (captures.FixedViewArrayBindings.TryGetValue(node.symbol, out var viewArray)) return viewArray.Storage;
+        if (captures.StringOrByteViewLocals.Contains(node.symbol)) return StringOrByteViewStorage;
         if (captures.TypedArrayBindings.TryGetValue(node.symbol, out var arrayType)) return arrayType;
         if (captures.NumericCollectionBindings.TryGetValue(node.symbol, out string collection)) return collection;
         if (captures.Uint8ArrayParameters.Contains(node.symbol)) return MlirCapturePlan.Uint8ArrayStorage;
@@ -898,6 +900,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         BindStringArrays(bindings);
         BindNumberStringArrays(bindings);
         BindPrimitiveValues(bindings);
+        BindStringOrByteViews(bindings);
         BindTypedStringMethods(bindings);
         BindTypedRegExp(bindings);
         BindOwnedArrayHelpers(bindings);
@@ -1073,6 +1076,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             var receiver = capturedReceiver ?? Expression(node.left);
             if (IsTypedArray(receiver.Type)) return TypedArrayReference(receiver, node);
+            if (receiver.Type == StringOrByteViewStorage && node.kind == NodeKind.Property &&
+                node.fourth == 0 && owner.Text(node.name) == "length") return new(receiver, default, false);
             receiver = Convert(receiver, "!tsnet.value", node);
             if (node.fourth != 0)
             {
@@ -1124,6 +1129,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value PropertyRead(Reference reference, Node node)
         {
             if (IsTypedArray(reference.Receiver.Type)) return TypedArrayRead(reference, node);
+            if (reference.Receiver.Type == StringOrByteViewStorage)
+                return Call("__tsnet_text_or_bytes_length", "f64", reference.Receiver);
             string storage = owner.StorageType(node);
             if (!reference.Private && storage == "f64")
             {
@@ -1646,6 +1653,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         void PropertyStore(Reference reference, Value value, Node node)
         {
+            if (reference.Receiver.Type == StringOrByteViewStorage)
+                throw RejectTyped(node, "The string or byte array length is read-only");
             if (IsTypedArray(reference.Receiver.Type))
             {
                 TypedArrayWrite(reference, value, node);
@@ -1734,6 +1743,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value StrictEqual(Value left, Value right, Node node)
         {
+            if (left.Type == StringOrByteViewStorage) return CompareStringOrByteView(left, right, node);
+            if (right.Type == StringOrByteViewStorage) return CompareStringOrByteView(right, left, node);
             if (left.Type == PrimitiveValueStorage || right.Type == PrimitiveValueStorage)
                 return Call("__tsnet_primitive_strict_equal", "i1", PackPrimitive(left, node), PackPrimitive(right, node));
             if (IsErrorStorage(left.Type) && IsErrorStorage(right.Type))
@@ -1794,6 +1805,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             => value.Defined == null ? result : Instruction($"arith.andi {value.Defined}, {result.Name} : i1", "i1");
         Value Truthy(Value value, Node node)
         {
+            if (value.Type == StringOrByteViewStorage) return Call("__tsnet_text_or_bytes_truthy", "i1", value);
             if (value.Type == PrimitiveValueStorage) return Call("__tsnet_primitive_truthy", "i1", value);
             if (value.Type.StartsWith("!tsnet.clr_delegate<", StringComparison.Ordinal))
                 return Instruction($"\"tsnet.clr_delegate_present\"({value.Name}) : ({value.Type}) -> i1", "i1");
@@ -2897,6 +2909,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return MissingOwnedArray(missingArray, explicitNull: N(id).kind == NodeKind.Null);
             if (owner.captures.OptionalOwnedArrayProjections.TryGetValue(id, out string projectedArray))
                 return OptionalOwnedArrayProjection(N(id), projectedArray);
+            if (owner.captures.StringOrByteViewInitializers.Contains(id))
+                return StringOrByteViewInitializer(N(id));
             if (owner.captures.GuardedOwnedArrayInitializers.TryGetValue(id, out string guardedArray))
                 return GuardedOwnedArrayInitializer(N(id), guardedArray);
             if (owner.captures.TextEncoderInitializers.Contains(id)) return Boolean(true);
@@ -2967,6 +2981,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.TypeOf:
                 {
                     var value = Expression(n.left);
+                    if (value.Type == StringOrByteViewStorage)
+                        return Call("__tsnet_text_or_bytes_typeof", "!tsnet.string", value);
                     if (value.Type == PrimitiveValueStorage)
                         return Call("__tsnet_primitive_typeof", "!tsnet.string", value);
                     if (value.Type == MlirCapturePlan.StringOrRegExpStorage)
@@ -3190,6 +3206,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         var value = Expression(n.left);
                         if (value.Addition != null) value = Convert(value, "!tsnet.value", n);
                         var condition = Truthy(value, n);
+                        if (op == "&&" && value.Type == StringOrByteViewStorage)
+                            return ShortCircuitStringOrByteView(value, condition, n);
                         if (owner.captures.PlainClasses.RecordScalarShortCircuits.Contains(id))
                             return Merge(condition, () => Expression(n.right), () => MissingScalarRecordProperty(n.right), n);
                         return op == "&&" ? Merge(condition, () => Expression(n.right), () => value, n)
