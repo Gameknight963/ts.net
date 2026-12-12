@@ -1,5 +1,43 @@
 export {};
 
+function checkedText(labelText: string) {
+    const width: number = labelText.length;
+    return { code(index: number): number { return labelText.charCodeAt(index) + width; } };
+}
+
+function delayedText(labelText: string, check: boolean) {
+    const width: number = check ? labelText.length : 0;
+    return {
+        size(): number { return width; },
+        code(): number { return labelText.charCodeAt(0) + width; },
+    };
+}
+
+function mutableText(labelText: string) {
+    const width: number = labelText.length;
+    return {
+        update(next: string): void { labelText = next; },
+        code(): number { return labelText.charCodeAt(0) + width; },
+    };
+}
+
+const labels: string[] = ["label"];
+console.log(checkedText(labels[0]).code(1));
+try { checkedText(labels[1]); }
+catch { console.log("checked at creation"); }
+
+const delayed = delayedText(labels[1], false);
+console.log(delayed.size());
+try { delayed.code(); }
+catch { console.log("checked at use"); }
+
+const mutable = mutableText(labels[0]);
+mutable.update("next");
+console.log(mutable.code());
+mutable.update(labels[1]);
+try { mutable.code(); }
+catch { console.log("checked after assignment"); }
+
 function edit(initial: string, suffix: string = "?") {
     let source: string = initial;
     const editor = {

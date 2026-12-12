@@ -6,7 +6,8 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirPlainClasses
 {
     internal sealed record ClosureObject(int? Self, Dictionary<int, Field> State, Field[] Layout,
-        ClosureInitializer[] Initializers = null, int DelegateTarget = 0, bool ListReceiver = false);
+        ClosureInitializer[] Initializers = null, int DelegateTarget = 0, bool ListReceiver = false,
+        HashSet<int> CheckedStringCaptures = null);
     internal sealed record ClosureInitializer(Field Field, bool IsSelector);
     internal sealed record ClosureMethodChoice(Field Selector, Node WhenTrue, Node WhenFalse);
     internal sealed record MixedArrayCaptureReaders(HashSet<int> Methods, HashSet<int> Visitors);
@@ -363,6 +364,7 @@ internal sealed partial class MlirPlainClasses
             var rowFields = new Dictionary<int, int[]>();
             var mixedFields = new Dictionary<int, int>();
             var sharedMixedCaptures = new Dictionary<int, MixedArrayCaptureReaders>();
+            HashSet<int> checkedStrings = null;
             foreach (int id in parameters.Concat(stateDeclarations))
             {
                 var binding = N(id);
@@ -371,6 +373,12 @@ internal sealed partial class MlirPlainClasses
                 if (references.Length == 0 || hasExecutablePrelude && !references.Any(read => methodIds.Contains(Owner(read))))
                     continue;
                 string storage = ScalarStorage(id);
+                if (storage == "!tsnet.optional_string" && captures.Declarations[id].IsParameter &&
+                    CheckedStringParameter(binding.symbol))
+                {
+                    storage = "!tsnet.string";
+                    (checkedStrings ??= []).Add(binding.symbol);
+                }
                 if (storage == null && CapturedRowLiterals(binding, methodIds) is {} literals)
                 {
                     storage = MlirCapturePlan.StringArrayStorage;
@@ -482,7 +490,8 @@ internal sealed partial class MlirPlainClasses
                     state[symbol] = capture with { Name = ReserveCaptureField(capture.Name) };
                 }
             var layout = state.Values.Concat(initializers.Select(initializer => initializer.Field)).ToArray();
-            var closure = new ClosureObject(self, state, layout, initializers.Count == 0 ? null : initializers.ToArray());
+            var closure = new ClosureObject(self, state, layout, initializers.Count == 0 ? null : initializers.ToArray(),
+                CheckedStringCaptures: checkedStrings);
             ClosureObjects.Add(objectId, closure);
             if (self is int bindingSymbol)
             {
@@ -561,6 +570,19 @@ internal sealed partial class MlirPlainClasses
                 int field = source_text(start, bytes.Length, c);
                 fieldNames.Add(field);
                 return field;
+            }
+
+            bool CheckedStringParameter(int symbol)
+            {
+                if (hasExecutablePrelude || !names[symbol].All(read => incoming[read] == 1 &&
+                    ReadOnlyUse(read, c, captures.Parents, stopAtOuterProperty: true))) return false;
+
+                // A direct length initializer must have checked the receiver by
+                // the time the returned object's captured fields are stored.
+                return stateDeclarations.Any(id => N(N(id).left) is
+                    { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } member &&
+                    N(member.left) is { kind: NodeKind.Name } receiver && receiver.symbol == symbol &&
+                    is_text(member.name, "length", c));
             }
 
             bool IsMixedCapture(int id, Node binding) =>

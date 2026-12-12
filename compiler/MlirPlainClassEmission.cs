@@ -54,7 +54,10 @@ internal sealed partial class MlirFrontend
             foreach (var (symbol, field) in closure.State)
             {
                 var binding = Binding(symbol);
-                WriteClrField(instance, field, field.SharedCell ? ReadLocalArrowCell(binding) : Read(binding), node);
+                var value = field.SharedCell ? ReadLocalArrowCell(binding) : Read(binding);
+                if (closure.CheckedStringCaptures?.Contains(symbol) == true && value.Defined != null)
+                    value = Call("__tsnet_require_string", "!tsnet.string", value with { Defined = null }, Defined(value));
+                WriteClrField(instance, field, value, node);
             }
             return closure.DelegateTarget == 0
                 ? instance : CreateTypedCallback(owner.functions[closure.DelegateTarget], instance);
