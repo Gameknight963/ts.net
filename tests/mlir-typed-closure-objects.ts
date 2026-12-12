@@ -38,6 +38,33 @@ mutable.update(labels[1]);
 try { mutable.code(); }
 catch { console.log("checked after assignment"); }
 
+function numericState(input: string) {
+    const inputLength: number = input.length;
+    let position: number = 0, previous: number = 0;
+    let maybePosition: number = 0, maybePrevious: number = 0;
+    let ratio: number = -0;
+    return {
+        step(): void { previous = position; position++; },
+        set(value: number): void { maybePosition = value; maybePrevious = maybePosition; },
+        snapshot(): number { return inputLength + position * 10 + previous; },
+        missing(): boolean { return maybePrevious === undefined; },
+        reciprocal(): number { return 1 / ratio; },
+        invalidate(): void { ratio = 0 / 0; },
+    };
+}
+
+const numbers: number[] = [5];
+const state = numericState("sample");
+state.step();
+state.step();
+console.log(state.snapshot(), state.reciprocal());
+state.set(numbers[0]);
+console.log(state.missing());
+state.set(numbers[1]);
+console.log(state.missing());
+state.invalidate();
+console.log(state.reciprocal());
+
 function edit(initial: string, suffix: string = "?") {
     let source: string = initial;
     const editor = {

@@ -91,6 +91,11 @@ internal sealed partial class MlirPlainClasses
             return consumer is { kind: NodeKind.Assign } && consumer.left == id &&
                 is_text(get_token(consumer.token, c).text, "=", c);
         }
+
+        Node DirectLengthReceiver(int id) => N(id) is
+            { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } member &&
+            is_text(member.name, "length", c) ? N(member.left) : default;
+
         bool PlainParameter(int id) => OrdinaryForwardingParameter(N(id) with { left = 0 });
         bool PushCall(int id, out Node call)
         {
@@ -414,6 +419,7 @@ internal sealed partial class MlirPlainClasses
             if (hasExecutablePrelude && sharedMixedCaptures.Count == 0) return;
             if (exposedArrays.Values.Any(symbol => !mixedFields.ContainsKey(symbol))) return;
             if (state.Count == 0 && initializers.Count == 0) return;
+            if (!hasExecutablePrelude) SelectDefinedNumberCaptures();
 
             var uses = new Queue<int>(directCalls ?? []);
             if (directCalls == null)
@@ -579,10 +585,56 @@ internal sealed partial class MlirPlainClasses
 
                 // A direct length initializer must have checked the receiver by
                 // the time the returned object's captured fields are stored.
-                return stateDeclarations.Any(id => N(N(id).left) is
-                    { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } member &&
-                    N(member.left) is { kind: NodeKind.Name } receiver && receiver.symbol == symbol &&
-                    is_text(member.name, "length", c));
+                return stateDeclarations.Any(id => DirectLengthReceiver(N(id).left) is { kind: NodeKind.Name } receiver &&
+                    receiver.symbol == symbol);
+            }
+
+            void SelectDefinedNumberCaptures()
+            {
+                var present = new HashSet<int>();
+                foreach (int id in stateDeclarations)
+                {
+                    var binding = N(id);
+                    if (state.GetValueOrDefault(binding.symbol)?.Storage != "!tsnet.number" ||
+                        !DefinedNumber(binding.left, null) || names[binding.symbol].Any(read =>
+                            incoming[read] != 1 || Owner(read) == factoryId && !captures.BindingPrecedes(id, read, incoming, c)))
+                        continue;
+                    present.Add(binding.symbol);
+                }
+
+                // Initialized fields may copy each other. Excluding an unsafe
+                // source must also exclude any field that copies from it.
+                while (present.RemoveWhere(symbol => names[symbol].Any(read => !PreservesNumber(read))) != 0) { }
+                foreach (int symbol in present) state[symbol] = state[symbol] with { Storage = "f64" };
+
+                bool PreservesNumber(int read)
+                {
+                    if (ReadOnlyUse(read, c, captures.Parents, stopAtOuterProperty: true)) return true;
+                    int parent = Parent(read);
+                    var write = N(parent);
+                    if (write.left != read || write.third != 0 || write.fourth != 0 || write.children != 0 ||
+                        incoming[parent] != 1 || N(Parent(parent)).kind == NodeKind.Binding || !methodIds.Contains(Owner(read)))
+                        return false;
+                    int op = get_token(write.token, c).text;
+                    return write.kind switch
+                    {
+                        NodeKind.Update => is_text(op, "++", c) || is_text(op, "--", c),
+                        NodeKind.Assign => (MlirCapturePlan.PlainAssignment(write, c) ||
+                            NumericFieldAssignments.Any(assignment => is_text(op, assignment, c))) &&
+                            DefinedNumber(write.right, present),
+                        _ => false
+                    };
+                }
+
+                bool DefinedNumber(int expression, HashSet<int> fields)
+                {
+                    int budget = 64;
+                    return scalar_numeric_expression(expression, id =>
+                        N(id) is { kind: NodeKind.Name } name && fields?.Contains(name.symbol) == true ||
+                        DirectLengthReceiver(id) is { kind: NodeKind.Name } receiver &&
+                        parameters.Any(parameter => N(parameter) is var p && p.symbol == receiver.symbol &&
+                            p.type != 0 && get_type(p.type, c).kind == TypeKind.String), c, ref budget);
+                }
             }
 
             bool IsMixedCapture(int id, Node binding) =>
