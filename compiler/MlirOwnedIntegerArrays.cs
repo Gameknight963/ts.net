@@ -664,6 +664,10 @@ internal sealed partial class MlirCapturePlan
                 if (node.kind != NodeKind.Name || declarations[node.symbol].Count() != 1 ||
                     Captured.Contains(node.symbol)) return false;
                 var (declaration, binding) = declarations[node.symbol].Single();
+                if (binding.Source.kind == NodeKind.Binding && patternBindings.TryGetValue(node.symbol, out var pattern))
+                    return Parents.at(declaration) == pattern.Pattern && pattern.Storage == Uint8ArrayStorage &&
+                        BindingPrecedes(pattern.Pattern, id, incoming, c) && pattern.Producers.Length != 0 &&
+                        pattern.Producers.All(producer => PresentListValue(producer, budget));
                 if (!binding.IsParameter)
                     return binding.Scope > 0 && binding.Source is { constant: true, left: not 0 } local &&
                         BindingPrecedes(declaration, id, incoming, c) && PresentListValue(local.left, budget);
