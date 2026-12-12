@@ -6,7 +6,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirPlainClasses
 {
     internal sealed record TupleMap(int Creation, int[] Bindings, int[] Reads, int[] Writes, int[] Iterations,
-        (int Name, int Value)[] Initializers, TupleResult Values);
+        (int Name, int Value)[] Initializers, TupleResult Values, int[] Aliases, (int Read, int Index)[] Projections);
     internal sealed record TupleMapLayout(Field[] Fields, bool Ordered);
 
     internal readonly List<TupleMap> TupleMapCandidates = [];
@@ -64,12 +64,14 @@ internal sealed partial class MlirPlainClasses
             var patterns = new List<int>();
             var literals = new List<(int Expression, int[] Elements)>();
             var initializers = new List<(int Name, int Value)>();
+            var aliases = new HashSet<int>();
+            var projections = new List<(int Read, int Index)>();
             if (incoming[creation] != 1 || TupleObject(creation) && !AddInitializers() ||
                 !(declarationId == 0 ? ForwardArgument(captures.Parents.at(creation), creation) : AddBinding(declarationId)) ||
                 reads.Count == 0 && iterations.Count == 0 || literals.Count == 0 ||
                 !keySources.IsSubsetOf(iterations) || !callArguments.All(UsesSameMap)) continue;
             TupleMapCandidates.Add(new(creation, bindings.ToArray(), reads.ToArray(), writes.ToArray(), iterations.ToArray(),
-                initializers.ToArray(), new(patterns.ToArray(), literals.ToArray())));
+                initializers.ToArray(), new(patterns.ToArray(), literals.ToArray()), aliases.ToArray(), projections.ToArray()));
 
             bool AddInitializers()
             {
@@ -130,9 +132,38 @@ internal sealed partial class MlirPlainClasses
                     literals.Add((source, elements));
                     return true;
                 }
-                if (!CanDestructureRecord(operation, access, parent, c, captures, objectPattern: false)) return false;
+                if (CanDestructureRecord(operation, access, parent, c, captures, objectPattern: false))
+                    patterns.Add(operation);
+                else if (!EnumeratedKey(access, use) ||
+                    !(parent.kind == NodeKind.Variable ? AddAlias(operation, access) : AddProjection(access)))
+                    return false;
                 reads.Add(access);
-                patterns.Add(operation);
+                return true;
+            }
+
+            bool AddAlias(int id, int initializer)
+            {
+                if (incoming[id] != 1 || !captures.Declarations.TryGetValue(id, out var lexical) ||
+                    lexical.Scope <= 0 || lexical.IsVar || lexical.IsParameter ||
+                    lexical.Source is not { kind: NodeKind.Variable, constant: true } local ||
+                    local.left != initializer || captures.Captured.Contains(local.symbol) ||
+                    declarations[local.symbol].Count() != 1 || !names[local.symbol].Any())
+                    return false;
+                return aliases.Add(local.symbol) && names[local.symbol].All(read =>
+                    captures.BindingPrecedes(id, read, incoming, c) && AddProjection(read));
+            }
+
+            bool AddProjection(int receiver)
+            {
+                int id = captures.Parents.at(receiver);
+                if (incoming[receiver] != 1 || id == 0 || incoming[id] != 1 ||
+                    N(id) is not { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } index ||
+                    index.left != receiver || incoming[index.right] != 1 ||
+                    N(index.right) is not { kind: NodeKind.Number, token: not 0 } key ||
+                    !ReadOnlyUse(id, c, captures.Parents, stopAtOuterProperty: true)) return false;
+                double value = number(get_token(key.token, c).text, c);
+                if (!(value >= 0 && value < int.MaxValue) || value != Math.Truncate(value)) return false;
+                projections.Add((id, (int)value));
                 return true;
             }
 

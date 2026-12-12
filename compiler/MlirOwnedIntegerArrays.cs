@@ -989,7 +989,14 @@ internal sealed partial class MlirCapturePlan
                 if (column.Bindings.Any(binding => patternBindings.ContainsKey(binding.Symbol) || bindings.ContainsKey(binding.Symbol) ||
                     names[binding.Symbol].Any(read => values.TryGetValue(read, out string known) && known != storage ||
                         required.TryGetValue(read, out string expected) && expected != storage))) continue;
+                if (column.Reads.Any(read => values.TryGetValue(read, out string known) && known != storage ||
+                    required.TryGetValue(read, out string expected) && expected != storage)) continue;
                 queuedTupleColumns.Add(column);
+                foreach (int read in column.Reads)
+                {
+                    Queue(read, storage);
+                    foreach (int producer in column.Producers) LinkArrayValue(storage, producer, read);
+                }
                 foreach (var (pattern, symbol) in column.Bindings)
                 {
                     patternBindings.Add(symbol, (pattern, storage, column.Producers));

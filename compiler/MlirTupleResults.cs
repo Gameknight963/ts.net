@@ -78,13 +78,16 @@ internal sealed partial class MlirPlainClasses
                     !captures.InDeadByteRecordArm(tuple.Expression, c, incoming)).ToArray() };
             if (map.Bindings.Any(symbol => captures.StaticBindings.ContainsKey(symbol) ||
                 LocalInstances.ContainsKey(symbol)) || values.Returns.Length == 0 ||
-                Select(values, allowNested: true) is not {} layout) continue;
+                map.Aliases.Any(symbol => captures.StaticBindings.ContainsKey(symbol) ||
+                    LocalInstances.ContainsKey(symbol)) ||
+                Select(values, allowNested: true, map) is not {} layout) continue;
             var mapLayout = new TupleMapLayout(layout, map.Iterations.Length != 0);
             TupleMapCreations.Add(map.Creation, mapLayout);
             if (map.Initializers.Length != 0) TupleMapInitializers.Add(map.Creation, map.Initializers);
             TupleMapReads.UnionWith(map.Reads);
             TupleMapWrites.UnionWith(map.Writes);
             TupleMapIterations.UnionWith(map.Iterations);
+            foreach (int symbol in map.Aliases) LocalInstances.Add(symbol, layout);
             foreach (int symbol in map.Bindings)
             {
                 TupleMaps.Add(symbol, mapLayout);
@@ -98,7 +101,7 @@ internal sealed partial class MlirPlainClasses
         if (typedTupleRecords.Keys.Any(id => !storedRecords.Contains(id)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A record stored in a tuple needs a matching typed layout.");
 
-        Field[] Select(TupleResult tuple, bool allowNested)
+        Field[] Select(TupleResult tuple, bool allowNested, TupleMap map = null)
         {
             if (tuple.Patterns.Any(RecordPatterns.ContainsKey)) return null;
             var literals = new Dictionary<int, Field[]>();
@@ -127,6 +130,20 @@ internal sealed partial class MlirPlainClasses
                 bindings.Add(pattern, fields);
             }
             if (bindings.Count != tuple.Patterns.Length) return null;
+            if (map != null)
+                foreach (var (read, index) in map.Projections)
+                {
+                    if (index >= layout.Length || Reads.ContainsKey(read) ||
+                        !nestedReads.TryAdd(read, layout[index])) return null;
+                    if (layout[index].Nested is not {} nested) continue;
+                    int member = captures.Parents.at(read);
+                    if (member == 0 || incoming[member] != 1 || N(member).left != read ||
+                        Reads.ContainsKey(member) || !ReadOnlyUse(member, c, captures.Parents)) return null;
+                    int name = RecordReadName(N(member), c);
+                    var field = nested.FirstOrDefault(field => field.Name == name);
+                    if (field == null || field.Nested != null || RecordArrayField(field) ||
+                        !nestedReads.TryAdd(member, field)) return null;
+                }
 
             foreach (var (literal, fields) in literals) TupleLiterals.Add(literal, fields);
             foreach (var field in nestedFields)
@@ -184,7 +201,7 @@ internal sealed partial class MlirPlainClasses
 
 internal sealed partial class MlirCapturePlan
 {
-    sealed record OwnedTupleColumn(int[] Producers, (int Pattern, int Symbol)[] Bindings, bool AllowsViews);
+    sealed record OwnedTupleColumn(int[] Producers, (int Pattern, int Symbol)[] Bindings, bool AllowsViews, int[] Reads);
 
     Dictionary<int, OwnedTupleColumn> FindOwnedTupleColumns(Compiler c, ILookup<int, int> names,
         ILookup<int, int> functionValues, ILookup<int, int> returns,
@@ -196,10 +213,11 @@ internal sealed partial class MlirCapturePlan
             var expressions = MlirPlainClasses.RecordReturnExpressions(site.Function, c, this, returns, incoming);
             if (MlirPlainClasses.FindTupleResult(c, this, site, expressions, incoming) is {} tuple) AddColumns(tuple);
         }
-        foreach (var map in PlainClasses.TupleMapCandidates) AddColumns(map.Values, allowsViews: true);
+        foreach (var map in PlainClasses.TupleMapCandidates) AddColumns(map.Values, allowsViews: true, map.Projections);
         return columns;
 
-        void AddColumns(MlirPlainClasses.TupleResult tuple, bool allowsViews = false)
+        void AddColumns(MlirPlainClasses.TupleResult tuple, bool allowsViews = false,
+            (int Read, int Index)[] projections = null)
         {
             int count = tuple.Returns[0].Elements.Length;
             var bindings = Enumerable.Range(0, count).Select(_ => new List<(int Pattern, int Symbol)>()).ToArray();
@@ -208,7 +226,8 @@ internal sealed partial class MlirCapturePlan
             {
                 var producers = new int[tuple.Returns.Length];
                 for (int result = 0; result < producers.Length; result++) producers[result] = tuple.Returns[result].Elements[index];
-                var column = new OwnedTupleColumn(producers, bindings[index].ToArray(), allowsViews);
+                var reads = projections?.Where(projection => projection.Index == index).Select(projection => projection.Read).ToArray() ?? [];
+                var column = new OwnedTupleColumn(producers, bindings[index].ToArray(), allowsViews, reads);
                 foreach (int producer in producers) columns.Add(producer, column);
             }
 
