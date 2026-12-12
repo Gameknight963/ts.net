@@ -81,10 +81,16 @@ internal sealed partial class MlirPlainClasses
                 map.Aliases.Any(symbol => captures.StaticBindings.ContainsKey(symbol) ||
                     LocalInstances.ContainsKey(symbol)) ||
                 Select(values, allowNested: true, map) is not {} layout) continue;
-            var tag = map.BareEntries.Length == 0 ? null : layout[^1];
-            var mapLayout = new TupleMapLayout(layout, map.Iterations.Length != 0, tag);
+            var tag = map.HasUntupledEntries ? layout[2] : null;
+            var directory = map.Directories.Count != 0 ? layout[^1] : null;
+            var mapLayout = new TupleMapLayout(layout, map.Iterations.Length != 0, tag, directory);
             TupleMapCreations.Add(map.Creation, mapLayout);
             if (map.Initializers.Length != 0) TupleMapInitializers.Add(map.Creation, map.Initializers);
+            foreach (var (creation, entries) in map.Directories)
+            {
+                TupleMapCreations.Add(creation, mapLayout);
+                TupleMapInitializers.Add(creation, entries);
+            }
             TupleMapReads.UnionWith(map.Reads);
             TupleMapWrites.UnionWith(map.Writes);
             TupleMapIterations.UnionWith(map.Iterations);
@@ -93,6 +99,8 @@ internal sealed partial class MlirPlainClasses
             else
                 foreach (int symbol in map.Aliases) TupleMapTags.Add(symbol, tag);
             foreach (int read in map.PayloadReads) TupleMapPayloadReads.Add(read, layout[0]);
+            foreach (int read in map.DirectoryReads) TupleMapDirectoryReads.Add(read, directory);
+            RecordAssertions.UnionWith(map.DirectoryAssertions);
             foreach (var (assignment, operand) in map.Unwraps) TupleMapUnwraps.Add(assignment, operand);
             foreach (int symbol in map.Bindings)
             {
@@ -107,7 +115,8 @@ internal sealed partial class MlirPlainClasses
         if (typedTupleRecords.Keys.Any(id => !storedRecords.Contains(id)) ||
             typedTupleProjections.Keys.Any(id => !Reads.ContainsKey(id)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A record stored in a tuple needs a matching typed layout.");
-        if (TupleMapCandidates.Any(map => map.ViewBranches.Length != 0 && !TupleMapCreations.ContainsKey(map.Creation)))
+        if (TupleMapCandidates.Any(map => (map.ViewBranches.Length != 0 || map.Directories.Count != 0) &&
+            !TupleMapCreations.ContainsKey(map.Creation)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A tuple map guard needs a proven map layout.");
 
         Field[] Select(TupleResult tuple, bool allowNested, TupleMap map = null)
@@ -160,21 +169,28 @@ internal sealed partial class MlirPlainClasses
                 }
 
             Field tag = null;
-            if (map != null && (map.BareEntries.Length != 0 || map.Unwraps.Length != 0))
+            Field directory = null;
+            if (map != null && (map.HasUntupledEntries || map.Unwraps.Length != 0))
             {
                 if (layout[0].Storage is not (MlirCapturePlan.Uint8ArrayStorage or MlirCapturePlan.ByteViewStorage) ||
                     map.BareEntries.Any(id => captures.OwnedArrayTupleElements.GetValueOrDefault(id) != layout[0].Storage ||
                         !captures.PresentTupleMapPayloads.Contains(id)) ||
                     tuple.Returns.Any(entry => !captures.PresentTupleMapPayloads.Contains(entry.Elements[0])))
                     return null;
-                if (map.BareEntries.Length != 0)
+                if (map.HasUntupledEntries)
                 {
                     tag = new(TupleSlotName(layout.Length), 0, "i1", Optional: true);
                     layout = [.. layout, tag];
                 }
+                if (map.Directories.Count != 0)
+                {
+                    if (map.Iterations.Length == 0 || map.Unwraps.Length == 0) return null;
+                    directory = new(TupleSlotName(layout.Length), 0, SelfOrderedMapField, Optional: true);
+                    layout = [.. layout, directory];
+                }
             }
             foreach (var (literal, fields) in literals)
-                TupleLiterals.Add(literal, tag == null ? fields : [.. fields, tag]);
+                TupleLiterals.Add(literal, directory != null ? [.. fields, tag, directory] : tag == null ? fields : [.. fields, tag]);
             foreach (var field in nestedFields)
             {
                 if (N(field.Initializer).kind == NodeKind.Object)

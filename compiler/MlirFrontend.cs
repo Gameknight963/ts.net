@@ -2975,6 +2975,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 case NodeKind.Undefined:
                     if (n.left != 0) Expression(n.left);
+            if (owner.captures.PlainClasses.TupleMapDirectoryReads.TryGetValue(id, out var directory))
+                return ReadClrField(Read(N(id)), directory);
                     if (owner.captures.PlainClasses.MissingRecords.TryGetValue(id, out var missingRecord))
                         return MissingRecord(owner.PlainClassType(missingRecord));
                     return Undefined();
