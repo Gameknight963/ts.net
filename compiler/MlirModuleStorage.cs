@@ -4,19 +4,43 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
-    internal static IEnumerable<int> ModuleVariableDeclarations(int first, Compiler c)
+    internal static IEnumerable<int> ModuleVariableDeclarations(int first, Compiler c) =>
+        ModuleStatements(first, c).Where(id => get_node(id, c).kind == NodeKind.Variable);
+
+    static IEnumerable<int> ModuleStatements(int first, Compiler c)
     {
         for (int id = first; id != 0; id = get_node(id, c).next)
         {
             var node = get_node(id, c);
             if (node.kind == NodeKind.Block && node.name == 0)
             {
-                foreach (int child in ModuleVariableDeclarations(node.children, c)) yield return child;
+                foreach (int child in ModuleStatements(node.children, c)) yield return child;
             }
-            else if (node.kind == NodeKind.Variable) yield return id;
+            else yield return id;
         }
     }
 
+    internal bool ModuleBindingPrecedes(int declaration, int read, int[] incoming, Compiler c)
+    {
+        // A module and a group of declarators can each be wrapped in a synthetic block.
+        var enclosing = new HashSet<int>();
+        for (int id = read; id != 0; id = Parents.at(id))
+        {
+            int parent = Parents.at(id);
+            if (incoming[id] != (parent == 0 ? 0 : 1) ||
+                get_node(id, c).kind is NodeKind.Function or NodeKind.FunctionValue or
+                    NodeKind.ClassField or NodeKind.ClassStatic or NodeKind.ClassValue)
+                return false;
+            enclosing.Add(id);
+        }
+        bool initialized = false;
+        foreach (int statement in ModuleStatements(c.statements, c))
+        {
+            if (enclosing.Contains(statement)) return initialized;
+            initialized |= statement == declaration;
+        }
+        return false;
+    }
     void PlanStaticBindings(Compiler compiler)
     {
         Node N(int id) => get_node(id, compiler);

@@ -957,41 +957,11 @@ internal sealed partial class MlirCapturePlan
                 return !binding.IsParameter && !binding.IsVar &&
                     binding.Source is { kind: NodeKind.Variable, constant: true, left: not 0 } local &&
                     (BindingPrecedes(declaration, id, incoming, c) ||
-                        binding.Scope == 0 && ModuleByteBindingPrecedes(declaration, id)) &&
+                        binding.Scope == 0 && module.Contains(declaration) && ModuleBindingPrecedes(declaration, id, incoming, c)) &&
                     PresentByteValue(local.left, budget - 1);
             }
             return windowCalls.TryGetValue(id, out var window) && ExactByteWindow(window, incoming, c) &&
                 PresentByteValue(window.Source, budget - 1);
-        }
-
-        bool ModuleByteBindingPrecedes(int declaration, int read)
-        {
-            if (!module.Contains(declaration) || incoming[declaration] > 1) return false;
-            int block = Parents.at(declaration);
-            if (block != 0)
-            {
-                // The top-level statement list is not counted as a syntax edge.
-                if (N(block) is not { kind: NodeKind.Block, name: 0 } || Parents.at(block) != 0 ||
-                    incoming[block] != 0) return false;
-                int statement = c.statements;
-                while (statement != 0 && statement != block) statement = N(statement).next;
-                if (statement == 0) return false;
-            }
-            for (int parent = Parents.at(read); parent != block; parent = Parents.at(read))
-            {
-                if (parent == 0 || incoming[read] != 1 || N(parent).kind is NodeKind.Function or NodeKind.FunctionValue or
-                    NodeKind.ClassField or NodeKind.ClassStatic or NodeKind.ClassValue) return false;
-                read = parent;
-            }
-            int edges = block == 0 ? 0 : 1;
-            if (incoming[declaration] != edges || incoming[read] != edges) return false;
-            bool initialized = false;
-            for (int statement = block == 0 ? c.statements : N(block).children; statement != 0; statement = N(statement).next)
-            {
-                if (statement == read) return initialized;
-                initialized |= statement == declaration;
-            }
-            return false;
         }
 
         bool QueueTupleBindings()

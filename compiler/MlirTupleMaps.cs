@@ -8,11 +8,12 @@ internal sealed partial class MlirPlainClasses
     internal sealed record TupleMap(int Creation, int[] Bindings, int[] Reads, int[] Writes, int[] Iterations,
         (int Name, int Value)[] Initializers, TupleResult Values, int[] Aliases, (int Read, int Index)[] Projections,
         int[] BareEntries, int[] PayloadReads, (int Assignment, int Operand)[] Unwraps, int[] ViewBranches,
-        Dictionary<int, (int Name, int Value)[]> Directories, int[] DirectoryReads, int[] DirectoryAssertions)
+        Dictionary<int, (int Name, int Value)[]> Directories, HashSet<int> DirectoryValues,
+        int[] DirectoryReads, int[] DirectoryAssertions)
     {
         internal bool HasUntupledEntries => BareEntries.Length != 0 || Directories.Count != 0;
         internal IEnumerable<int> PayloadProducers => Values.Returns.Select(tuple => tuple.Elements[0])
-            .Where(id => !Directories.ContainsKey(id)).Concat(BareEntries);
+            .Where(id => !DirectoryValues.Contains(id)).Concat(BareEntries);
     }
     internal sealed record TupleMapLayout(Field[] Fields, bool Ordered, Field Tag = null, Field Directory = null);
 
@@ -28,6 +29,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field> TupleMapTags = [];
     internal readonly Dictionary<int, Field> TupleMapPayloadReads = [];
     internal readonly Dictionary<int, Field> TupleMapDirectoryReads = [];
+    internal readonly HashSet<int> TupleMapDirectoryValues = [];
     internal readonly HashSet<int> TupleMapBareElements = [];
     internal readonly HashSet<int> TupleMapUnwrapOperands = [];
     internal readonly Dictionary<int, int> TupleMapUnwraps = [];
@@ -35,25 +37,44 @@ internal sealed partial class MlirPlainClasses
     internal void PlanTupleMaps(Compiler c, MlirCapturePlan captures)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
-        bool EmptyObject(Node node) => node is
-            { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false };
-        bool TupleObject(int id, int budget = 32) => budget != 0 && N(id) is
-            { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: not 0, constant: false } node &&
-            CallbackNodes(c, node.children).Any(child => N(child) is { kind: NodeKind.Property, left: not 0 } property &&
+        var declarations = captures.Declarations.ToLookup(pair => pair.Value.Storage.symbol);
+        var tupleObjects = new Dictionary<(int Creation, int Budget), bool>();
+        bool DirectoryLiteral(int id) => N(id) is
+            { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false };
+        int DirectoryDeclaration(int id)
+        {
+            if (N(id) is not { kind: NodeKind.Name, symbol: not 0 } name || declarations[name.symbol].Count() != 1)
+                return 0;
+            var (declaration, binding) = declarations[name.symbol].Single();
+            return binding is { IsVar: false, IsParameter: false, Source: { kind: NodeKind.Variable, constant: true, left: not 0 } } &&
+                DirectoryLiteral(binding.Source.left) ? declaration : 0;
+        }
+
+        bool TupleObject(int id, int budget = 32)
+        {
+            if (budget == 0) return false;
+            int declaration = DirectoryDeclaration(id);
+            if (declaration != 0) id = captures.Declarations[declaration].Source.left;
+            if (!DirectoryLiteral(id)) return false;
+            if (tupleObjects.TryGetValue((id, budget), out bool cached)) return cached;
+            bool hasTuple = CallbackNodes(c, N(id).children).Any(child =>
+                N(child) is { kind: NodeKind.Property, left: not 0 } property &&
                 (N(property.left).kind is NodeKind.Array or NodeKind.Assert || TupleObject(property.left, budget - 1)));
+            tupleObjects.Add((id, budget), hasTuple);
+            return hasTuple;
+        }
         var ids = Enumerable.Range(1, c.node_store.count());
         int[] incoming = null;
         var bindingsWithLiterals = captures.Declarations.Select(pair =>
             (Binding: pair.Key, Creation: pair.Value.Source.left, NullPrototype: NullPrototypeCall(pair.Value.Source.left)))
-            .Where(candidate => candidate.NullPrototype != 0 || EmptyObject(N(candidate.Creation)) ||
-                TupleObject(candidate.Creation));
+            .Where(candidate => candidate.NullPrototype != 0 || DirectoryLiteral(candidate.Creation) &&
+                (N(candidate.Creation).children == 0 || TupleObject(candidate.Creation)));
         var literalArguments = ids.Where(id => N(id).kind == NodeKind.Object &&
             N(captures.Parents.at(id)) is { kind: NodeKind.Call } call && call.left != id && TupleObject(id))
             .Select(id => (Binding: 0, Creation: id, NullPrototype: 0));
         var candidates = bindingsWithLiterals.Concat(literalArguments).ToArray();
         if (candidates.Length == 0) return;
         incoming ??= RecordIncomingEdges(c);
-        var declarations = captures.Declarations.ToLookup(pair => pair.Value.Storage.symbol);
         var names = ids.Where(id => N(id).kind == NodeKind.Name)
             .ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
@@ -91,6 +112,9 @@ internal sealed partial class MlirPlainClasses
             var projections = new List<(int Read, int Index)>();
             var bareEntries = new List<int>();
             var directories = new Dictionary<int, (int Name, int Value)[]>();
+            var directoryValues = new HashSet<int>();
+            var directorySymbols = new HashSet<int>();
+            var collectingDirectories = new HashSet<int>();
             var directoryReads = new HashSet<int>();
             var directoryAssertions = new HashSet<int>();
             var directoryArguments = new HashSet<int>();
@@ -111,12 +135,14 @@ internal sealed partial class MlirPlainClasses
                 literals[0].Elements.Length != 2)) return false;
             if (directories.Count != 0 && (iterations.Count == 0 || unwraps.Count == 0) ||
                 hasDirectoryTuples && directoryReads.Count == 0) return false;
+            if (directorySymbols.Any(symbol => !names[symbol].All(directoryValues.Contains))) return false;
+            bindings.UnionWith(directorySymbols);
             TupleMapBareElements.UnionWith(bareEntries);
             TupleMapUnwrapOperands.UnionWith(unwraps.Select(unwrap => unwrap.Operand));
             TupleMapCandidates.Add(new(creation, bindings.ToArray(), reads.ToArray(), writes.ToArray(), iterations.ToArray(),
                 initializers.ToArray(), new(patterns.ToArray(), literals.ToArray()), aliases.ToArray(), projections.ToArray(),
                 bareEntries.ToArray(), payloadReads.ToArray(), unwraps.ToArray(), assumedViewBranches.ToArray(),
-                directories, directoryReads.ToArray(), directoryAssertions.ToArray()));
+                directories, directoryValues, directoryReads.ToArray(), directoryAssertions.ToArray()));
             return true;
 
             bool HasUntupledEntries() => bareEntries.Count != 0 || directories.Count != 0;
@@ -135,14 +161,14 @@ internal sealed partial class MlirPlainClasses
                     if (TupleLiteralElements(property.left, c, incoming) is {} elements)
                     {
                         if (literals.Count != 0 && literals[0].Elements.Length != elements.Length) return false;
-                        if (includeDirectoryTuples && IsDirectoryLiteral(elements[0]))
+                        if (includeDirectoryTuples && (DirectoryLiteral(elements[0]) || DirectoryDeclaration(elements[0]) != 0))
                         {
                             hasDirectoryTuples = true;
                             if (elements.Length != 2 || !AddDirectory(elements[0], budget - 1)) return false;
                         }
                         literals.Add((property.left, elements));
                     }
-                    else if (IsDirectoryLiteral(property.left))
+                    else if (DirectoryLiteral(property.left) || DirectoryDeclaration(property.left) != 0)
                     {
                         if (!AddDirectory(property.left, budget - 1)) return false;
                     }
@@ -152,13 +178,39 @@ internal sealed partial class MlirPlainClasses
                 return true;
             }
 
-            bool IsDirectoryLiteral(int id) => N(id) is
-                { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false };
-
             bool AddDirectory(int id, int budget)
             {
+                int origin = id;
+                int declaration = DirectoryDeclaration(id);
+                if (declaration != 0)
+                {
+                    var binding = captures.Declarations[declaration];
+                    if (binding.Scope == 0 ? !module.Contains(declaration) ||
+                        !captures.ModuleBindingPrecedes(declaration, id, incoming, c) :
+                        captures.Captured.Contains(binding.Storage.symbol) || !LocalDirectoryPrecedes(declaration, id)) return false;
+                    origin = binding.Source.left;
+                    if (incoming[origin] != 1) return false;
+                    directorySymbols.Add(binding.Storage.symbol);
+                }
+                directoryValues.Add(id);
+                if (directories.ContainsKey(origin)) return true;
+                if (origin == creation || !collectingDirectories.Add(origin)) return false;
                 var children = new List<(int Name, int Value)>();
-                return AddInitializers(id, children, budget) && directories.TryAdd(id, children.ToArray());
+                if (!AddInitializers(origin, children, budget)) return false;
+                collectingDirectories.Remove(origin);
+                directories.Add(origin, children.ToArray());
+                return true;
+            }
+
+            bool LocalDirectoryPrecedes(int declaration, int id)
+            {
+                if (!captures.BindingPrecedes(declaration, id, incoming, c)) return false;
+                int block = captures.Parents.at(declaration);
+                int outer = MlirCapturePlan.IsDeclaratorGroup(block, incoming, c) ? captures.Parents.at(block) : block;
+                for (int parent = captures.Parents.at(id); parent != block && parent != outer; parent = captures.Parents.at(parent))
+                    if (parent == 0 || N(parent).kind is NodeKind.Function or NodeKind.FunctionValue or
+                        NodeKind.ClassField or NodeKind.ClassStatic or NodeKind.ClassValue) return false;
+                return true;
             }
 
             bool AddBinding(int binding)
@@ -636,7 +688,7 @@ internal sealed partial class MlirFrontend
                 {
                     var key = Literal(name);
                     Value entry;
-                    bool directory = layout.Directory != null && owner.captures.PlainClasses.TupleMapCreations.ContainsKey(value);
+                    bool directory = layout.Directory != null && owner.captures.PlainClasses.TupleMapDirectoryValues.Contains(value);
                     if (layout.Tag == null) entry = Expression(value);
                     else if (directory || owner.captures.PlainClasses.TupleMapBareElements.Contains(value))
                     {

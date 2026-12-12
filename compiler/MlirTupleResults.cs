@@ -76,7 +76,8 @@ internal sealed partial class MlirPlainClasses
             if (captures.ByteRecordBranches.Count != 0)
                 values = values with { Returns = values.Returns.Where(tuple =>
                     !captures.InDeadByteRecordArm(tuple.Expression, c, incoming)).ToArray() };
-            if (map.Bindings.Any(symbol => captures.StaticBindings.ContainsKey(symbol) ||
+            if (TupleMapCreations.ContainsKey(map.Creation) || map.Directories.Keys.Any(TupleMapCreations.ContainsKey) ||
+                map.Bindings.Any(symbol => TupleMaps.ContainsKey(symbol) || captures.StaticBindings.ContainsKey(symbol) ||
                 LocalInstances.ContainsKey(symbol)) || values.Returns.Length == 0 ||
                 map.Aliases.Any(symbol => captures.StaticBindings.ContainsKey(symbol) ||
                     LocalInstances.ContainsKey(symbol)) ||
@@ -91,6 +92,7 @@ internal sealed partial class MlirPlainClasses
                 TupleMapCreations.Add(creation, mapLayout);
                 TupleMapInitializers.Add(creation, entries);
             }
+            TupleMapDirectoryValues.UnionWith(map.DirectoryValues);
             TupleMapReads.UnionWith(map.Reads);
             TupleMapWrites.UnionWith(map.Writes);
             TupleMapIterations.UnionWith(map.Iterations);
@@ -128,7 +130,7 @@ internal sealed partial class MlirPlainClasses
             Field[] layout = null;
             foreach (var (id, elements) in tuple.Returns)
             {
-                bool wrapsDirectory = map?.Directories.ContainsKey(elements[0]) == true;
+                bool wrapsDirectory = map?.DirectoryValues.Contains(elements[0]) == true;
                 if (wrapsDirectory && payloadStorage is not (MlirCapturePlan.Uint8ArrayStorage or MlirCapturePlan.ByteViewStorage))
                     return null;
                 var fields = TupleFields(elements, allowNested, wrapsDirectory ? payloadStorage : null);
@@ -180,7 +182,7 @@ internal sealed partial class MlirPlainClasses
                 if (layout[0].Storage is not (MlirCapturePlan.Uint8ArrayStorage or MlirCapturePlan.ByteViewStorage) ||
                     map.BareEntries.Any(id => captures.OwnedArrayTupleElements.GetValueOrDefault(id) != layout[0].Storage ||
                         !captures.PresentTupleMapPayloads.Contains(id)) ||
-                    tuple.Returns.Any(entry => !map.Directories.ContainsKey(entry.Elements[0]) &&
+                    tuple.Returns.Any(entry => !map.DirectoryValues.Contains(entry.Elements[0]) &&
                         !captures.PresentTupleMapPayloads.Contains(entry.Elements[0])))
                     return null;
                 if (map.HasUntupledEntries)
