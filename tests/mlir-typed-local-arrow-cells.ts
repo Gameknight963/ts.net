@@ -202,3 +202,30 @@ function makeEntries(text: string): Entry[] {
 const parsedEntries = makeEntries("first\nsecond\nx");
 console.log(parsedEntries.length, parsedEntries[0].position, parsedEntries[1].width, parsedEntries[2].width);
 console.log(parsedEntries[0] === parsedEntries[1], parsedEntries[0] === parsedEntries[0]);
+
+interface Header { title?: string; line: number }
+
+function readHeaders(text: string, first: number): Header[] {
+    const lines = text.split(/\n/);
+    const headers: Header[] = [];
+    let line = first;
+    function readTitle(header: Header): void {
+        header.title = lines[line++];
+        header.line = line;
+    }
+    function append(before: boolean): void {
+        const header: Header = { title: "initial", line: -1 };
+        const alias = header;
+        if (before) readTitle(alias);
+        headers.push(header);
+        if (!before) readTitle(alias);
+    }
+    append(true);
+    append(false);
+    return headers;
+}
+
+const headers = readHeaders("alpha\nbeta\n", 1);
+console.log(headers[0].title, headers[0].line, headers[1].title === "", headers[1].line);
+const missingTitles = readHeaders("alpha", 2);
+console.log(missingTitles[0].title === undefined, missingTitles[1].title === undefined);

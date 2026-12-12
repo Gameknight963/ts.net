@@ -1616,8 +1616,11 @@ internal sealed partial class MlirPlainClasses
                     !InitializerOverwritten(binding, field.Name))))) continue;
             foreach (int name in primitiveFields) optionalFields.Add(name, new(name, 0, primitiveField));
             bool conflictingScalars = false;
+            // Writes to ordinary list items are checked against the inferred field layout below.
             if (literals.Length != 0 && component.All(binding => binding.Patterns.Count == 0) &&
-                (assignments.Length == 0 || component.All(binding => binding.List == null)))
+                (assignments.Length == 0 || component.All(binding => binding.List == null) ||
+                    literals.All(literal => !PrototypeCreations.ContainsKey(literal.Key) &&
+                        N(literal.Key) is { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false })))
             {
                 var stringFields = literals.SelectMany(literal => literal.Value)
                     .Where(field => field.Storage is "!tsnet.string" or "!tsnet.optional_string")
