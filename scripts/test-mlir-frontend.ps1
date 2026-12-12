@@ -423,6 +423,7 @@ try {
         'mlir-typed-record-list-factories','mlir-typed-record-list-factories-missing',
         'mlir-typed-record-list-byte-fields','mlir-typed-record-list-byte-fields-missing','mlir-typed-snapshot-record-list',
         'mlir-typed-record-list-optional-numbers',
+        'mlir-typed-local-byte-view-captures',
         'mlir-typed-optional-array-lengths','mlir-typed-optional-array-lengths-null',
         'mlir-typed-optional-byte-records','mlir-typed-optional-byte-records-escape',
         'mlir-typed-byte-record-fields','mlir-typed-byte-record-fields-escape',
@@ -862,6 +863,14 @@ try {
             if($typedOutput -notmatch 'tsnet.clr_record_list<[^\r\n]+!tsnet.number' -or
                 $typedOutput -notmatch 'func.call @printHeader_f\d+[^\r\n]+!tsnet.clr_record<'){
                 throw 'Expected an optional number field in the typed list layout and helper call'
+            }
+        }
+        if($fixture -eq 'mlir-typed-local-byte-view-captures'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func.func @at_f\d+\([^\r\n]+: !tsnet.byte_view' -or
+                $typedOutput -notmatch 'func.call @at_f\d+\([^\r\n]+!tsnet.byte_view' -or
+                $typedOutput -match 'func.call @__tsnet_frame_|tsnet.make_function'){
+                throw 'Expected the local function to receive a typed view directly'
             }
         }
         if($fixture -eq 'mlir-typed-empty-tuple-record-copies'){

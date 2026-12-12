@@ -349,7 +349,12 @@ internal sealed partial class MlirCapturePlan
                     localArrowCellCandidates.TryAdd(symbol,
                         new(get_symbol(symbol, c).name, 0, "!tsnet.clr_record", Nested: layout));
 
-        bool HasIntegerArray(Node node) => OwnedIntegerStorage(TypedArrayBindings.GetValueOrDefault(node.symbol));
+        bool HasIntegerArray(Node node)
+        {
+            string storage = TypedArrayBindings.GetValueOrDefault(node.symbol);
+            return OwnedIntegerStorage(storage) ||
+                ArrayViewStorage(storage) && !localArrowReferenceCandidates.Contains(node.symbol);
+        }
         bool UsesDirectValue(int symbol) => LocalRecordCaptures.Contains(symbol) ||
             OmittedParameters.Contains(symbol) || LocalCallbackCaptures.Contains(symbol) || HasScalarArray(symbol);
         bool HasScalarArray(int symbol) =>
