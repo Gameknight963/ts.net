@@ -2936,7 +2936,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (TryNumberStringArrayOperation(id, N(id), discardResult, out var numberStringArray)) return numberStringArray;
             if (owner.captures.PlainClasses.TupleMapCreations.TryGetValue(id, out var tupleMapFields))
                 return CreateTupleMap(id, tupleMapFields);
+                bool typedCoercion = owner.NoDynamic && Paired(left.Type) && Paired(right.Type) &&
+                    left.Addition == null && right.Addition == null;
             if (owner.captures.PlainClasses.TupleMapReads.Contains(id)) return ReadTupleMap(N(id));
+                    : typedCoercion ? CompareCoercedScalars(left, right)
             if (owner.captures.PlainClasses.TupleMapPayloadReads.TryGetValue(id, out var payload))
                 return ReadClrField(Read(N(id)), payload);
             if (owner.captures.PlainClasses.TupleMapUnwraps.TryGetValue(id, out int operand))

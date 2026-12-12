@@ -96,15 +96,58 @@ internal sealed partial class MlirFrontend
         Value DateTimestamp(Node node)
         {
             if (node.children == 0) return Call("__tsnet_date_now", "f64");
-            if (MlirCapturePlan.IsExplicitUndefined(node.children, C)) return Constant(double.NaN);
-            var input = Expression(node.children);
-            if (input.Type == "f64") return Call("__tsnet_clip_date", "f64", NumericValue(input, node));
-            if (input.Type == "!tsnet.string")
-                return input.Defined == null ? Parsed() :
-                    Merge(Defined(input), Parsed, () => Constant(double.NaN), node);
-            throw RejectTyped(node, "A numeric Date conversion requires a typed number or string");
+            return DateInput(node.children);
 
-            Value Parsed() => Call("__tsnet_parse_date", "f64", input with { Defined = null });
+            Value DateInput(int id)
+            {
+                id = Unwrap(id);
+                var logical = N(id);
+                if (logical.kind == NodeKind.Undefined)
+                {
+                    if (logical.left != 0) DiscardExpression(logical.left);
+                    return Constant(double.NaN);
+                }
+                if (logical.kind == NodeKind.Null) return Constant(0);
+                if (!IsLogicalExpression(id)) return ConvertInput(Expression(id));
+
+                int leftId = Unwrap(logical.left);
+                if (N(leftId).kind is NodeKind.Null or NodeKind.Undefined)
+                {
+                    var missingDate = DateInput(leftId);
+                    return owner.Op(logical) == "||" ? DateInput(logical.right) : missingDate;
+                }
+                var left = Expression(leftId);
+                var test = Truthy(left, logical);
+                var prior = initialized;
+                initialized = new(prior);
+                try
+                {
+                    return owner.Op(logical) == "||" ?
+                        Merge(test, () => ConvertInput(left), () => DateInput(logical.right), logical) :
+                        Merge(test, () => DateInput(logical.right), () => ConvertInput(left), logical);
+                }
+                finally { initialized = prior; }
+            }
+
+            int Unwrap(int id)
+            {
+                while (N(id) is { kind: NodeKind.Assert, left: not 0, type: not 0 } assertion && owner.Op(assertion) == "as" &&
+                    get_type(assertion.type, C).kind is TypeKind.Any or TypeKind.Unknown)
+                    id = assertion.left;
+                return id;
+            }
+
+            Value ConvertInput(Value input)
+            {
+                if (input.Type == "i1") input = BooleanNumber(input);
+                if (input.Type == "f64") return Call("__tsnet_clip_date", "f64", NumericValue(input, node));
+                if (input.Type == "!tsnet.string")
+                    return input.Defined == null ? Parsed() :
+                        Merge(Defined(input), Parsed, () => Constant(double.NaN), node);
+                throw RejectTyped(node, "A numeric Date conversion requires a typed primitive");
+
+                Value Parsed() => Call("__tsnet_parse_date", "f64", input with { Defined = null });
+            }
         }
 
         Value DateTimestampField(int receiver, int part)

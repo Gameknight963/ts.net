@@ -282,5 +282,20 @@ internal sealed partial class MlirFrontend
                 "i1", primitive);
             return owner.Op(node) == "!==" ? Not(equal) : equal;
         }
+
+        Value CompareCoercedScalars(Value left, Value right)
+        {
+            var lhs = NumberPayload(left);
+            var rhs = NumberPayload(right);
+            var equal = Instruction($"arith.cmpf oeq, {lhs.Name}, {rhs.Name} : f64", "i1");
+            return PresenceEqual(equal, left, right);
+
+            Value NumberPayload(Value value) => value.Type switch
+            {
+                "!tsnet.string" => Call("__tsnet_parse_number", "f64", Pack(value)),
+                "i1" => BooleanNumber(value),
+                _ => value
+            };
+        }
     }
 }

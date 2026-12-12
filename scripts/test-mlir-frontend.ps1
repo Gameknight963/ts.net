@@ -444,7 +444,7 @@ try {
         'mlir-typed-mixed-primitive-flags','mlir-typed-mixed-primitive-flags-addition',
         'mlir-typed-local-byte-view-captures',
         'mlir-typed-numeric-short-circuits',
-        'mlir-typed-local-date-getters',
+        'mlir-typed-local-date-getters','mlir-typed-date-inputs',
         'mlir-typed-optional-array-lengths','mlir-typed-optional-array-lengths-null',
         'mlir-typed-optional-byte-records','mlir-typed-optional-byte-records-escape',
         'mlir-typed-byte-record-fields','mlir-typed-byte-record-fields-escape',
@@ -910,6 +910,17 @@ try {
         }
         if($fixture -eq 'mlir-typed-empty-tuple-record-copies'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+        if($fixture -eq 'mlir-typed-date-inputs'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func.call @__tsnet_parse_date\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_parse_number\(' -or
+                $typedOutput -match 'func.call @__tsnet_(construct|loose_equal)'){
+                throw 'Expected typed Date input and scalar equality'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --no-dynamic --no-optimize $source "$directory/NoOptimize.dll"
+            if($LASTEXITCODE){throw "Unoptimized compilation failed: $fixture"}
+            $assemblies+= 'NoOptimize'
+        }
             if($typedOutput -match 'func.func @merge_f\d+\(' -or
                 $typedOutput -notmatch '!tsnet.clr_record<\{\}>' -or
                 $typedOutput -notmatch 'func.call @headerSize_f\d+[^\r\n]+!tsnet.clr_record<'){
