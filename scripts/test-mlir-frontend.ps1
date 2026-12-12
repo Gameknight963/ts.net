@@ -439,6 +439,7 @@ try {
         'mlir-typed-chained-record-copies','mlir-typed-chained-record-copies-missing',
         'mlir-typed-tuple-map-list-bytes',
         'mlir-typed-tuple-map-overlay-named-base',
+        'mlir-typed-tuple-map-overlay-empty-rebind',
         'mlir-typed-mixed-primitive-flags','mlir-typed-mixed-primitive-flags-addition',
         'mlir-typed-local-byte-view-captures',
         'mlir-typed-numeric-short-circuits',
@@ -1031,7 +1032,7 @@ try {
             if($LASTEXITCODE){throw "Unoptimized compilation failed: $fixture"}
             $assemblies+= 'NoOptimize'
         }
-        if($fixture -in @('mlir-typed-byte-view-prefix','mlir-typed-tuple-map-reads','mlir-typed-mixed-tuple-map','mlir-typed-tuple-map-unwrap','mlir-typed-tuple-map-overlay','mlir-typed-tuple-map-overlay-defaults','mlir-typed-record-reassignment-sequence','mlir-typed-chained-record-copies','mlir-typed-tuple-map-list-bytes','mlir-typed-tuple-map-overlay-named-base')){
+        if($fixture -in @('mlir-typed-byte-view-prefix','mlir-typed-tuple-map-reads','mlir-typed-mixed-tuple-map','mlir-typed-tuple-map-unwrap','mlir-typed-tuple-map-overlay','mlir-typed-tuple-map-overlay-defaults','mlir-typed-record-reassignment-sequence','mlir-typed-chained-record-copies','mlir-typed-tuple-map-list-bytes','mlir-typed-tuple-map-overlay-named-base','mlir-typed-tuple-map-overlay-empty-rebind')){
             if($fixture -eq 'mlir-typed-tuple-map-list-bytes' -and
                 [IO.File]::ReadAllText("$directory/selected.mlir") -notmatch 'call @__tsnet_set_byte_view'){
                 throw 'Expected a typed copy from the byte view stored in the list'

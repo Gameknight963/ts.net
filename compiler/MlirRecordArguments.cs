@@ -104,6 +104,7 @@ internal sealed partial class MlirPlainClasses
         internal bool StoredInTuple;
         internal bool HasDeletionHint;
         internal bool Unsupported;
+        internal bool HasOtherValueInput;
     }
 
     sealed record RecursiveListUse(int Field, int Assertion, RecordBinding Elements, bool ArrayTest);
@@ -540,6 +541,7 @@ internal sealed partial class MlirPlainClasses
             if (Origin(id) is { } input)
             {
                 Connect(binding, input);
+                binding.HasOtherValueInput |= node.kind != NodeKind.Name;
                 if (node.kind == NodeKind.Index && !tupleRecordProjections.ContainsKey(id) &&
                     (input.RecursiveListElements || binding.Lexical is { IsParameter: false } ||
                         directRecordParameters.Contains(binding) || directRecordResults.Contains(binding)))
@@ -568,7 +570,8 @@ internal sealed partial class MlirPlainClasses
             }
             else if ((directRecordParameters.Contains(binding) ||
                 binding.Lexical is { IsParameter: false, Scope: > 0 }) &&
-                AddLinkedInput(binding, id)) return;
+                AddLinkedInput(binding, id))
+                binding.HasOtherValueInput = true;
             else if (LiteralFields(id, c, leafStorage: value =>
                 binding.Lexical is { IsParameter: false, Scope: > 0, Source.constant: true } local &&
                 local.Source.left == id && N(value) is { kind: NodeKind.Object, left: 0, right: 0, third: 0,
@@ -620,6 +623,7 @@ internal sealed partial class MlirPlainClasses
                 // The left record can be missing, but either result of the default expression is a record.
                 optional.GuardReferences.Add(node.left);
                 Connect(binding, source);
+                binding.HasOtherValueInput = true;
                 AddInput(binding, node.right, budget - 1);
             }
             else if (IsMissing(node))
@@ -1303,7 +1307,49 @@ internal sealed partial class MlirPlainClasses
         var copiedInputs = copySources.Where(entry => entry.Value != null).ToLookup(entry => entry.Value, entry => entry.Key);
         var tupleOverlays = captures.RecordCopyCalls.Values.Where(copy => copy.TupleOverrides)
             .Select(copy => copy.TupleInput).ToHashSet();
+        var baseInputs = captures.RecordCopyCalls.Values.Where(copy => copy.BaseInput != 0)
+            .Select(copy => copy.BaseInput).ToHashSet();
+        var emptyBaseInputs = new HashSet<int>();
         var copySourceFields = new Dictionary<int, (Field[] Fields, bool ExactOwnKeys)>();
+        if (baseInputs.Count != 0)
+        {
+            var uncheckedInputs = callbackRecords.Values.SelectMany(records => records)
+                .Concat(borrowedConstructorLayouts.Keys).ToHashSet();
+            var emptyRecords = new Dictionary<RecordBinding, bool>();
+            foreach (int input in baseInputs)
+                if (copySources.TryGetValue(input, out var binding) && binding != null && ProveEmptyBase(binding, 64))
+                {
+                    emptyBaseInputs.Add(input);
+                    copySourceFields.Add(input, ([], true));
+                }
+
+            bool ProveEmptyBase(RecordBinding binding, int budget)
+            {
+                if (budget == 0 || binding.Lexical is not { Scope: > 0, Source.kind: NodeKind.Variable } lexical ||
+                    binding.Unsupported || binding.HasOtherValueInput || binding.HasMissingInput ||
+                    binding.MayReceiveMissingRecord || binding.HasDefault || uncheckedInputs.Contains(binding))
+                    return false;
+                int symbol = lexical.Source.symbol;
+                if (tupleRecordAliases.ContainsKey(symbol) || iterationBindings.Contains(symbol) ||
+                    captures.Captured.Contains(symbol)) return false;
+                if (lexical.IsParameter)
+                {
+                    int owner = ReturnOwner(declarations[symbol].Single().Key);
+                    if (ConstructorRecordParameters.Contains(symbol) || Constructors.Contains(N(owner).symbol) ||
+                        !ProveOptionalRecordPresence(binding)) return false;
+                }
+                if (!emptyRecords.TryAdd(binding, false)) return emptyRecords[binding];
+                // The shared layout may also hold the nonempty result of
+                // this copy. Follow only values that reach the base itself.
+                var inputs = binding.ValueInputs.Where(source => source != binding).ToArray();
+                bool empty = (inputs.Length != 0 || binding.Literals.Count != 0) &&
+                    binding.Literals.Keys.All(id => N(id) is { kind: NodeKind.Object, left: 0, right: 0, third: 0,
+                        fourth: 0, children: 0, constant: false }) &&
+                    inputs.All(input => ProveEmptyBase(input, budget - 1));
+                emptyRecords[binding] = empty;
+                return empty;
+            }
+        }
         var copiedFields = new Dictionary<int, Field[]>();
         foreach (var component in LayoutOrder())
         {
@@ -1697,7 +1743,8 @@ internal sealed partial class MlirPlainClasses
                 bool exactOwnKeys = copiedKeysExact && fieldsToCopy.Length == own.Count &&
                     literals.All(literal => literal.Value.Select(field => field.Name).ToHashSet().SetEquals(own));
                 foreach (int input in sourceInputs)
-                    if (!tupleOverlays.Contains(input) || exactOwnKeys) copySourceFields.Add(input, (fieldsToCopy, exactOwnKeys));
+                    if (!emptyBaseInputs.Contains(input) && (!tupleOverlays.Contains(input) || exactOwnKeys))
+                        copySourceFields.Add(input, (fieldsToCopy, exactOwnKeys));
             }
             if (copies != null)
                 foreach (var (argument, fieldsFromSource) in copies) copiedFields.Add(argument, fieldsFromSource);
@@ -1751,7 +1798,7 @@ internal sealed partial class MlirPlainClasses
                 foreach (int initializer in components[index].SelectMany(binding => binding.Literals.Keys))
                     if (captures.RecordCopyCalls.TryGetValue(initializer, out var copy))
                         foreach (int argument in copy.Inputs)
-                            if (copySources.TryGetValue(argument, out var input) && input != null &&
+                            if (!emptyBaseInputs.Contains(argument) && copySources.TryGetValue(argument, out var input) && input != null &&
                                 componentIds.TryGetValue(input, out int source) && sources.Add(source))
                                 dependents[source].Add(index);
                 waiting[index] = sources.Count;
