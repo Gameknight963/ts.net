@@ -404,6 +404,81 @@ void simplifyFreshRecordArguments(ModuleOp module) {
     }
 }
 
+// An append-only list can publish a number field as always present when
+// every appended record initializes it and neither the records nor the list
+// can be mutated through an alias. Keep the field read (and its receiver check).
+void simplifyListFieldPresence(tsnet::ClrListNewOp list, DominanceInfo &dominance) {
+    SmallVector<tsnet::ClrListAppendOp> appends;
+    SmallVector<tsnet::ClrRecordReadOp> reads;
+    for (auto &use : list->getResult(0).getUses()) {
+        auto *op = use.getOwner();
+        if (use.getOperandNumber() != 0 || op->getParentRegion() != list->getParentRegion()) return;
+        if (auto append = dyn_cast<tsnet::ClrListAppendOp>(op)) {
+            appends.push_back(append);
+        } else if (auto row = dyn_cast<tsnet::ClrListReadOp>(op)) {
+            for (auto &rowUse : row->getResult(0).getUses()) {
+                if (isa<tsnet::ClrRecordEqualOp>(rowUse.getOwner())) continue;
+                auto read = dyn_cast<tsnet::ClrRecordReadOp>(rowUse.getOwner());
+                if (!read || rowUse.getOperandNumber() != 0) return;
+                if (isa<tsnet::NumberType>(read->getResult(0).getType())) reads.push_back(read);
+            }
+        } else if (!isa<tsnet::ClrListCountOp>(op)) {
+            return;
+        }
+    }
+    if (appends.empty() || reads.empty()) return;
+
+    llvm::SmallDenseSet<StringAttr, 4> present;
+    bool first = true;
+    for (auto append : appends) {
+        Value row = append->getOperand(1);
+        auto allocation = row.getDefiningOp<tsnet::ClrRecordNewOp>();
+        if (!allocation || allocation->getParentRegion() != list->getParentRegion()) return;
+
+        llvm::SmallDenseSet<StringAttr, 4> initialized, mayBeAbsent;
+        for (auto &use : row.getUses()) {
+            auto *op = use.getOwner();
+            if (op == append.getOperation() || isa<tsnet::ClrRecordEqualOp>(op)) continue;
+            if (use.getOperandNumber() != 0) return;
+            if (isa<tsnet::ClrRecordReadOp>(op)) continue;
+            auto write = dyn_cast<tsnet::ClrRecordWriteOp>(op);
+            if (!write || op->getParentRegion() != list->getParentRegion()) return;
+            Value value = write->getOperand(1);
+            if (!isa<tsnet::NumberType>(value.getType())) continue;
+
+            auto field = write->getAttrOfType<StringAttr>("field");
+            auto pack = value.getDefiningOp<tsnet::NumberPackOp>();
+            if (!pack || !matchPattern(pack->getOperand(1), m_One()))
+                mayBeAbsent.insert(field);
+            else if (dominance.properlyDominates(op, append.getOperation()))
+                initialized.insert(field);
+        }
+        for (auto field : mayBeAbsent) initialized.erase(field);
+        if (first) {
+            present = std::move(initialized);
+            first = false;
+        } else {
+            SmallVector<StringAttr> lost;
+            for (auto field : present)
+                if (!initialized.contains(field)) lost.push_back(field);
+            for (auto field : lost) present.erase(field);
+        }
+        if (present.empty()) return;
+    }
+    for (auto read : reads) {
+        if (!present.contains(read->getAttrOfType<StringAttr>("field"))) continue;
+        SmallVector<tsnet::NumberDefinedOp> projections;
+        for (auto *user : read->getResult(0).getUsers())
+            if (auto projection = dyn_cast<tsnet::NumberDefinedOp>(user)) projections.push_back(projection);
+        for (auto projection : projections) {
+            OpBuilder builder(projection);
+            projection->getResult(0).replaceAllUsesWith(
+                builder.create<arith::ConstantIntOp>(projection.getLoc(), 1, 1));
+            projection.erase();
+        }
+    }
+}
+
 struct ScalarRecords final : PassWrapper<ScalarRecords, OperationPass<ModuleOp>> {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ScalarRecords)
     StringRef getArgument() const override { return "tsnet-scalar-records"; }
@@ -415,9 +490,10 @@ struct ScalarRecords final : PassWrapper<ScalarRecords, OperationPass<ModuleOp>>
 
     void runOnOperation() override {
         simplifyFreshRecordArguments(getOperation());
+        DominanceInfo dominance;
+        getOperation().walk([&](tsnet::ClrListNewOp list) { simplifyListFieldPresence(list, dominance); });
         SmallVector<tsnet::ClrRecordNewOp> allocations;
         getOperation().walk([&](tsnet::ClrRecordNewOp allocation) { allocations.push_back(allocation); });
-        DominanceInfo dominance;
         SmallVector<PromotableAllocationOpInterface> slots;
         for (auto allocation : allocations) {
             promoteRecordFields(allocation, dominance, slots);

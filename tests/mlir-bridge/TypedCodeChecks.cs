@@ -42,6 +42,7 @@ static class TypedCodeChecks
         CheckRecursiveRecords(session);
         CheckFreshRecordFields(session);
         CheckFreshRecordArguments(session);
+        CheckRecordListFieldPresence(session);
         CheckTypedInlining(session);
         CheckRecursiveInlining(session);
         CheckProjectedByteStores(session);
@@ -495,6 +496,58 @@ static class TypedCodeChecks
                 throw new InvalidOperationException("Keeping the repeated helper separate changed the result");
         }
         finally { context.Unload(); }
+    }
+
+    static void CheckRecordListFieldPresence(MlirSession session)
+    {
+        const string record = "!tsnet.clr_record<{offset = !tsnet.number}>";
+        const string list = "!tsnet.clr_record_list<{offset = !tsnet.number}>";
+        const string write = $$"""
+            "tsnet.clr_record_write"(ROW, %number) {field = "offset"} : ({{record}}, !tsnet.number) -> ()
+            """;
+        string source = $$"""
+            func.func @run(%index: i32, %value: f64, %write: i1) -> i1 {
+              %list = "tsnet.clr_list_new"() : () -> {{list}}
+              %first = "tsnet.clr_record_new"() : () -> {{record}}
+              %second = "tsnet.clr_record_new"() : () -> {{record}}
+              %true = arith.constant true
+              %number = "tsnet.number_pack"(%value, %true) : (f64, i1) -> !tsnet.number
+              {{write.Replace("ROW", "%first", StringComparison.Ordinal)}}
+              cf.cond_br %write, ^write, ^skip
+            ^write:
+              CONDITIONAL_WRITE
+              cf.br ^join
+            ^skip:
+              cf.br ^join
+            ^join:
+              ALWAYS_WRITE
+              "tsnet.clr_list_append"(%list, %first) : ({{list}}, {{record}}) -> ()
+              "tsnet.clr_list_append"(%list, %second) : ({{list}}, {{record}}) -> ()
+              %row = "tsnet.clr_list_read"(%list, %index) {null_on_missing = true} : ({{list}}, i32) -> {{record}}
+              ROW_WRITE
+              %field = "tsnet.clr_record_read"(%row) {field = "offset"} : ({{record}}) -> !tsnet.number
+              %defined = "tsnet.number_defined"(%field) : (!tsnet.number) -> i1
+              return %defined : i1
+            }
+            """;
+        string Write(string row) => write.Replace("ROW", row, StringComparison.Ordinal);
+        var cases = new[]
+        {
+            (Always: Write("%second"), Conditional: "", Mutation: "", Fold: true),
+            (Always: "", Conditional: Write("%second"), Mutation: "", Fold: false),
+            (Always: "", Conditional: "", Mutation: "", Fold: false),
+            (Always: Write("%second"), Conditional: "", Mutation: Write("%row"), Fold: false),
+        };
+        foreach (var (always, conditional, mutation, fold) in cases)
+        {
+            string fixture = source.Replace("ALWAYS_WRITE", always, StringComparison.Ordinal)
+                .Replace("CONDITIONAL_WRITE", conditional, StringComparison.Ordinal)
+                .Replace("ROW_WRITE", mutation, StringComparison.Ordinal);
+            string result = session.Optimize(fixture, "builtin.module(tsnet-scalar-records,canonicalize)");
+            if (result.Contains("\"tsnet.number_defined\"", StringComparison.Ordinal) == fold ||
+                !result.Contains("\"tsnet.clr_record_read\"", StringComparison.Ordinal))
+                throw new InvalidOperationException("A list field presence check was folded without preserving its read or proving every row");
+        }
     }
 
     static void CheckFreshRecordArguments(MlirSession session)

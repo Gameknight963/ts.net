@@ -14,7 +14,7 @@ public sealed class MlirSession : IDisposable
     // including the canonicalizer run internally by the inliner.
     // Byte-read guards use the original unpack/pack structure to prove key and presence.
     const string InlinePass = "inline{default-pipeline=\"canonicalize{top-down=false}\"}";
-    const string AfterInlining = ",sroa,mem2reg,sccp,canonicalize{top-down=false},cse,tsnet-guard-loop-reads,tsnet-guard-loop-stores,tsnet-forward-byte-copies,tsnet-byte-prefixes,tsnet-guard-byte-reads,tsnet-regexp-match-views,tsnet-integer-results,tsnet-const-capture-arguments,tsnet-increment-number-indices,tsnet-scalar-spreads,tsnet-scalar-records,tsnet-remove-scalar-repacks,tsnet-move-number-indices,canonicalize{top-down=false},cse,tsnet-prove-byte-indices,tsnet-narrow-integer-carries,tsnet-string-scans,canonicalize{top-down=false},symbol-dce";
+    const string AfterInlining = ",sroa,mem2reg,sccp,canonicalize{top-down=false},cse,tsnet-guard-loop-reads,tsnet-guard-loop-stores,tsnet-forward-byte-copies,tsnet-byte-prefixes,tsnet-guard-byte-reads,tsnet-regexp-match-views,tsnet-integer-results,tsnet-const-capture-arguments,tsnet-increment-number-indices,tsnet-scalar-spreads,tsnet-scalar-records,sccp,tsnet-remove-scalar-repacks,tsnet-move-number-indices,canonicalize{top-down=false},cse,tsnet-prove-byte-indices,tsnet-narrow-integer-carries,tsnet-string-scans,canonicalize{top-down=false},symbol-dce";
     const string TypedCleanup = ",tsnet-drop-unused-string-proofs)";
     public const string DefaultPipeline = "builtin.module(" + InlinePass + AfterInlining + ")";
     public const string TypedDefaultPipeline = "builtin.module(tsnet-inline-typed" + AfterInlining + TypedCleanup;

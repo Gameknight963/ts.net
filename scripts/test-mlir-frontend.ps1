@@ -422,7 +422,7 @@ try {
     foreach($fixture in @('mlir-typed-stop-flow','mlir-typed-stop-flow-intercept','mlir-typed-module-byte-records',
         'mlir-typed-record-list-factories','mlir-typed-record-list-factories-missing',
         'mlir-typed-record-list-byte-fields','mlir-typed-record-list-byte-fields-missing','mlir-typed-snapshot-record-list',
-        'mlir-typed-record-list-optional-numbers',
+        'mlir-typed-record-list-optional-numbers','mlir-typed-record-list-offsets',
         'mlir-typed-local-byte-view-captures',
         'mlir-typed-numeric-short-circuits',
         'mlir-typed-local-date-getters',
