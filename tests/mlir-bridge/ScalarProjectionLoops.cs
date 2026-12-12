@@ -74,6 +74,7 @@ static class ScalarProjectionLoops
             finally { context.Unload(); }
         }
         CheckIntegerCarries(session);
+        CheckCoercedCarry(session);
         Console.WriteLine("PASS loop-varying scalar payloads and presence flags under empty, SCCP-only and default pipelines");
     }
 
@@ -101,5 +102,65 @@ static class ScalarProjectionLoops
             if (!mixed.Contains("call @__tsnet_int32"))
                 throw new Exception($"Expected the floating path to preserve {initial}");
         }
+    }
+
+    static void CheckCoercedCarry(MlirSession session)
+    {
+        const string source = """
+            module {
+              func.func private @__tsnet_int32(f64) -> i32
+              func.func @loop(%choose: i1, %present: i1, %seed: f64, %count: i32) -> !tsnet.number {
+                %true = arith.constant true
+                %zero = arith.constant 0 : i32
+                %one = arith.constant 1 : i32
+                %alternate = arith.constant 7.25 : f64
+                %nan = arith.constant 0x7FF8000000000000 : f64
+                cf.cond_br %choose, ^head(%seed, %present, %zero : f64, i1, i32), ^head(%alternate, %true, %zero : f64, i1, i32)
+              ^head(%value: f64, %flag: i1, %i: i32):
+                %more = arith.cmpi slt, %i, %count : i32
+                cf.cond_br %more, ^body, ^done
+              ^body:
+                %number = arith.select %flag, %value, %nan : f64
+                %bits = call @__tsnet_int32(%number) : (f64) -> i32
+                %add = arith.addi %bits, %one : i32
+                %next = arith.sitofp %add : i32 to f64
+                %advance = arith.addi %i, %one : i32
+                cf.br ^head(%next, %true, %advance : f64, i1, i32)
+              ^done:
+                %result = "tsnet.number_pack"(%value, %flag) : (f64, i1) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+            }
+            """;
+        const string pipeline = "builtin.module(tsnet-narrow-integer-carries{coerce-seeds=true})";
+        string lowered = session.Optimize(source, pipeline);
+        int block = lowered.IndexOf("\n  ^bb1(", StringComparison.Ordinal);
+        if (block < 0 || lowered[block..].Contains("call @__tsnet_int32", StringComparison.Ordinal))
+            throw new Exception("Expected integer coercion only before the loop");
+        string mixed = session.Optimize(source.Replace("0x7FF8000000000000", "9.0"), pipeline);
+        if (mixed.IndexOf("call @__tsnet_int32", StringComparison.Ordinal) <= mixed.IndexOf("\n  ^bb1(", StringComparison.Ordinal))
+            throw new Exception("An observable missing-value fallback must keep the original call");
+
+        var context = new AssemblyLoadContext("optional integer carry", isCollectible: true);
+        try {
+            Func<bool, bool, double, int, double?> Loop(string name, MlirExternalBinding binding, bool typed)
+            {
+                var bindings = new Dictionary<string, MlirExternalBinding> { ["__tsnet_int32"] = binding };
+                var image = session.CompileAssembly(source, name, bindings, pipeline: MlirSession.TypedDefaultPipeline, noDynamic: typed);
+                var method = context.LoadFromStream(new MemoryStream(image)).GetType("Program", true)!.GetMethod("loop")!;
+                return method.CreateDelegate<Func<bool, bool, double, int, double?>>();
+            }
+            var regular = Loop("Carry", new("Tsnet.Runtime", "", "Js", "ToInt32"), typed: true);
+            double? empty = regular(true, true, -0.0, 0);
+            if (empty is not double zero || !double.IsNegative(zero) || regular(true, false, 12.5, 0) != null ||
+                regular(false, false, 0, 0) != 7.25 || regular(false, false, 0, 2) != 9 ||
+                regular(true, false, 12.5, 2) != 2 || regular(true, true, -1.5, 2) != 1 ||
+                regular(true, true, 4294967297.0, 2) != 3)
+                throw new Exception("The integer carry changed an incoming value or a zero-trip result");
+            var remapped = Loop("RemappedCarry", new("System.Runtime", "System", "Math", "Sign"), typed: false);
+            if (remapped(true, false, 4, 0) != null || remapped(true, true, 4, 2) != 2)
+                throw new Exception("The caller's conversion must execute only inside the loop");
+        }
+        finally { context.Unload(); }
     }
 }

@@ -105,9 +105,12 @@ public sealed class MlirSession : IDisposable
         bool scanAny = stringScans && RuntimeBinding("__tsnet_scan_any_code_unit", "MlirScanAnyCodeUnit");
         string scanPass = !stringScans && !stringGuards ? "," :
             $",tsnet-string-scans{{allow-scans={Flag(stringScans)} allow-any={Flag(scanAny)} fold-guards={Flag(stringGuards)}}},";
+        string integerCarries = RuntimeBinding("__tsnet_int32", "ToInt32")
+            ? ",tsnet-narrow-integer-carries{coerce-seeds=true}," : ",";
         static string Flag(bool enabled) => enabled ? "true" : "false";
         MlirModuleSnapshot OptimizeForBindings(string passes) => OptimizeSnapshot(source,
-            passes.Replace(",tsnet-string-scans,", scanPass, StringComparison.Ordinal), allowUnregisteredDialects);
+            passes.Replace(",tsnet-string-scans,", scanPass, StringComparison.Ordinal)
+                .Replace(",tsnet-narrow-integer-carries,", integerCarries, StringComparison.Ordinal), allowUnregisteredDialects);
 
         if (pipeline != TypedDefaultPipeline) return Emit(OptimizeForBindings(pipeline));
         var module = OptimizeForBindings(TypedBoundedInliningPipeline);

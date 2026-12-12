@@ -3,6 +3,7 @@
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/BuiltinOps.h"
+#include "mlir/IR/Dominance.h"
 #include "mlir/IR/SymbolTable.h"
 #include "mlir/IR/Matchers.h"
 #include "mlir/Pass/Pass.h"
@@ -63,6 +64,7 @@ struct RemoveScalarRepacks final : PassWrapper<RemoveScalarRepacks, OperationPas
 struct IncomingValue {
     Operation *branch;
     unsigned operand;
+    unsigned successor;
     Value value() const { return branch->getOperand(operand); }
 };
 
@@ -80,7 +82,7 @@ SmallVector<IncomingValue> incomingValues(BlockArgument argument) {
             auto operands = branch.getSuccessorOperands(i);
             unsigned index = argument.getArgNumber();
             if (index >= operands.size() || operands.isOperandProduced(index)) return {};
-            inputs.push_back({operation, operands.getOperandIndex(index)});
+            inputs.push_back({operation, operands.getOperandIndex(index), i});
         }
     }
     return inputs;
@@ -170,8 +172,78 @@ void narrowIntegerCarry(BlockArgument argument, func::FuncOp toInt32) {
     }
 }
 
+void carryCoercedInteger(BlockArgument argument, func::FuncOp toInt32, DominanceInfo &dominance) {
+    if (!argument.getType().isF64()) return;
+    Block *header = argument.getOwner();
+    BlockArgument flag;
+    SmallVector<func::CallOp> conversions;
+    for (auto &use : argument.getUses()) {
+        auto select = dyn_cast<arith::SelectOp>(use.getOwner());
+        if (!select || use.getOperandNumber() != 1) continue;
+        auto condition = dyn_cast<BlockArgument>(select.getCondition());
+        FloatAttr missing;
+        if (!condition || condition.getOwner() != header || (flag && flag != condition) ||
+            !matchPattern(select.getFalseValue(), m_Constant(&missing)) || !missing.getValue().isNaN()) continue;
+        for (auto *user : select.getResult().getUsers()) {
+            auto convert = dyn_cast<func::CallOp>(user);
+            if (convert && convert.getCallee() == toInt32.getSymName()) {
+                flag = condition;
+                conversions.push_back(convert);
+            }
+        }
+    }
+    if (conversions.empty() || !dominance.isReachableFromEntry(header)) return;
+
+    struct Edge { IncomingValue input; Value payload, present, integer; };
+    SmallVector<Edge> edges;
+    bool seed = false, backedge = false;
+    for (auto input : incomingValues(argument)) {
+        Block *predecessor = input.branch->getBlock();
+        if (!dominance.isReachableFromEntry(predecessor)) return;
+        auto operands = cast<BranchOpInterface>(input.branch).getSuccessorOperands(input.successor);
+        unsigned index = flag.getArgNumber();
+        if (index >= operands.size() || operands.isOperandProduced(index)) return;
+        Value payload = input.value(), present = input.branch->getOperand(operands.getOperandIndex(index));
+        Value integer;
+        if (dominance.dominates(header, predecessor)) {
+            auto projection = payload.getDefiningOp<arith::SIToFPOp>();
+            IntegerAttr defined;
+            if (!projection || !projection.getIn().getType().isSignlessInteger(32) ||
+                !matchPattern(present, m_Constant(&defined)) || !defined.getValue().isOne()) return;
+            integer = projection.getIn();
+            backedge = true;
+        } else seed = true;
+        edges.push_back({input, payload, present, integer});
+    }
+    if (!seed || !backedge) return;
+
+    // Keep the original number and its presence for nonbitwise uses, including
+    // the result of a loop that never enters its body.
+    OpBuilder builder(header->getParentOp()->getContext());
+    auto carry = header->addArgument(builder.getI32Type(), argument.getLoc());
+    for (const auto &edge : edges) {
+        auto *branch = edge.input.branch;
+        Value integer = edge.integer;
+        if (!integer) {
+            builder.setInsertionPoint(branch);
+            auto loc = branch->getLoc();
+            Value nan = builder.create<arith::ConstantOp>(loc, builder.getF64FloatAttr(std::numeric_limits<double>::quiet_NaN()));
+            Value number = builder.create<arith::SelectOp>(loc, edge.present, edge.payload, nan);
+            integer = builder.create<func::CallOp>(loc, toInt32, ValueRange{number}).getResult(0);
+        }
+        cast<BranchOpInterface>(branch).getSuccessorOperands(edge.input.successor).append(ValueRange{integer});
+    }
+    for (auto convert : conversions) {
+        convert.getResult(0).replaceAllUsesWith(carry);
+        convert.erase();
+    }
+}
+
 struct NarrowIntegerCarries final : PassWrapper<NarrowIntegerCarries, OperationPass<ModuleOp>> {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(NarrowIntegerCarries)
+    NarrowIntegerCarries() = default;
+    NarrowIntegerCarries(const NarrowIntegerCarries &other) : PassWrapper(other) {}
+    Option<bool> coerceSeeds{*this, "coerce-seeds", llvm::cl::desc("Allow hoisting the pure runtime coercion"), llvm::cl::init(false)};
     StringRef getArgument() const override { return "tsnet-narrow-integer-carries"; }
     StringRef getDescription() const override { return "Keep exact signed integers across branch edges"; }
 
@@ -181,10 +253,18 @@ struct NarrowIntegerCarries final : PassWrapper<NarrowIntegerCarries, OperationP
         if (!toInt32 || !toInt32.isExternal() || !toInt32.isPrivate() || toInt32.getNumArguments() != 1 ||
             toInt32.getNumResults() != 1 || !toInt32.getArgumentTypes()[0].isF64() ||
             !toInt32.getResultTypes()[0].isSignlessInteger(32)) return;
-        for (auto function : module.getOps<func::FuncOp>())
-            for (auto &block : function.getBody())
-                if (!block.isEntryBlock())
-                    for (auto argument : block.getArguments()) narrowIntegerCarry(argument, toInt32);
+        for (auto function : module.getOps<func::FuncOp>()) {
+            DominanceInfo dominance(function);
+            for (auto &block : function.getBody()) {
+                if (block.isEntryBlock()) continue;
+                unsigned count = block.getNumArguments();
+                for (unsigned i = 0; i < count; ++i) {
+                    auto argument = block.getArgument(i);
+                    narrowIntegerCarry(argument, toInt32);
+                    if (coerceSeeds) carryCoercedInteger(argument, toInt32, dominance);
+                }
+            }
+        }
     }
 };
 
