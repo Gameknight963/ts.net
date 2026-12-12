@@ -272,7 +272,7 @@ struct ForwardByteCopies final : PassWrapper<ForwardByteCopies, OperationPass<Mo
 };
 
 struct PrefixImports {
-    func::FuncOp read, frameRead, prefix, framePrefix, typedRead, typedPrefix;
+    func::FuncOp read, frameRead, prefix, framePrefix, typedRead, typedPrefix, viewRead, viewPrefix;
 };
 
 bool readEquality(Value condition, Value first, Value second) {
@@ -300,7 +300,8 @@ bool readEquality(Value condition, Value first, Value second) {
 }
 
 bool tryPrefixLoop(CFGLoop &loop, DominanceInfo &dominance, const PrefixImports &imports, func::FuncOp read) {
-    bool typed = read == imports.typedRead;
+    bool view = read == imports.viewRead;
+    bool typed = view || read == imports.typedRead;
     Block *header = loop.getHeader();
     if (loop.getNumBlocks() != 4 || header->getNumArguments() != 1) return false;
     Value count = header->getArgument(0);
@@ -338,7 +339,8 @@ bool tryPrefixLoop(CFGLoop &loop, DominanceInfo &dominance, const PrefixImports 
     if (!entryBlock) return false;
     if (llvm::any_of(*entryBlock, [&](Operation &op) {
         auto call = dyn_cast<func::CallOp>(op);
-        return calls(call, imports.prefix) || calls(call, imports.framePrefix) || calls(call, imports.typedPrefix);
+        return calls(call, imports.prefix) || calls(call, imports.framePrefix) ||
+            calls(call, imports.typedPrefix) || calls(call, imports.viewPrefix);
     })) return false;
     auto entry = dyn_cast<BranchOpInterface>(entryBlock->getTerminator());
     if (!entry) return false;
@@ -389,7 +391,8 @@ bool tryPrefixLoop(CFGLoop &loop, DominanceInfo &dominance, const PrefixImports 
 
     llvm::SmallVector<Value> inputs;
     if (!receiverOperands(loads[0].getOperand(0), loads[1].getOperand(0), frameReads, invariant, inputs)) return false;
-    auto probe = typed ? imports.typedPrefix : frameReads.empty() ? imports.prefix : imports.framePrefix;
+    auto probe = view ? imports.viewPrefix : typed ? imports.typedPrefix :
+        frameReads.empty() ? imports.prefix : imports.framePrefix;
     if (!probe) return false;
 
     for (auto &use : count.getUses())
@@ -445,6 +448,7 @@ struct BytePrefixes final : PassWrapper<BytePrefixes, OperationPass<ModuleOp>> {
         auto *context = &getContext();
         auto value = tsnet::ValueType::get(context);
         auto byteArray = tsnet::Uint8ArrayType::get(context);
+        auto byteView = tsnet::ByteViewType::get(context);
         auto number = tsnet::NumberType::get(context);
         auto i32 = IntegerType::get(context, 32);
         auto f64 = Float64Type::get(context);
@@ -454,10 +458,14 @@ struct BytePrefixes final : PassWrapper<BytePrefixes, OperationPass<ModuleOp>> {
             external(module, "__tsnet_byte_prefix", {value, f64, f64, f64}, {i32}),
             external(module, "__tsnet_frame_byte_prefix", {value, i32, i32, f64, f64, f64}, {i32}),
             external(module, "__tsnet_uint8_read", {byteArray, f64}, {number}),
-            external(module, "__tsnet_typed_byte_prefix", {byteArray, f64, f64, f64}, {i32})
+            external(module, "__tsnet_typed_byte_prefix", {byteArray, f64, f64, f64}, {i32}),
+            external(module, "__tsnet_read_byte_view", {byteView, f64}, {number}),
+            external(module, "__tsnet_byte_view_prefix", {byteView, f64, f64, f64}, {i32})
         };
-        for (auto read : {imports.read, imports.typedRead}) {
-            if (!read || !(read == imports.typedRead ? imports.typedPrefix : imports.prefix)) continue;
+        for (auto [read, prefix] : {std::pair{imports.read, imports.prefix},
+                                   std::pair{imports.typedRead, imports.typedPrefix},
+                                   std::pair{imports.viewRead, imports.viewPrefix}}) {
+            if (!read || !prefix) continue;
             versionByteLoops(module, read, [&](CFGLoop &loop, DominanceInfo &dominance) {
                 return tryPrefixLoop(loop, dominance, imports, read);
             });

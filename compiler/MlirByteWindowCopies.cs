@@ -123,6 +123,7 @@ internal sealed partial class MlirFrontend
             {
                 module.AppendLine($"  func.func private @__tsnet_read_byte_view_bits({storage}, f64) -> i32");
                 module.AppendLine($"  func.func private @__tsnet_read_byte_view_bits_at({storage}, i32) -> i32");
+                module.AppendLine($"  func.func private @__tsnet_byte_view_prefix({storage}, f64, f64, f64) -> i32");
                 module.AppendLine($"  func.func private @__tsnet_copy_byte_view({storage}, !tsnet.number, !tsnet.number) -> {raw}");
                 module.AppendLine($"  func.func private @__tsnet_set_byte_view({storage}, {storage}, !tsnet.number, !tsnet.number, !tsnet.number)");
             }
@@ -140,6 +141,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_read_byte_view", new("Tsnet.Runtime", "", "Js", "MlirReadByteView"));
         bindings.Add("__tsnet_read_byte_view_bits", new("Tsnet.Runtime", "", "Js", "MlirReadByteViewBits"));
         bindings.Add("__tsnet_read_byte_view_bits_at", new("Tsnet.Runtime", "", "Js", "MlirReadByteViewBitsAt"));
+        bindings.Add("__tsnet_byte_view_prefix", new("Tsnet.Runtime", "", "Js", "MlirByteViewPrefix"));
         bindings.Add("__tsnet_write_byte_view", new("Tsnet.Runtime", "", "Js", "MlirWriteByteView"));
         bindings.Add("__tsnet_copy_byte_view", new("Tsnet.Runtime", "", "Js", "MlirCopyByteView"));
         bindings.Add("__tsnet_set_byte_view", new("Tsnet.Runtime", "", "Js", "MlirSetByteView"));

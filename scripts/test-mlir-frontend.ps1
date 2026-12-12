@@ -428,7 +428,7 @@ try {
         'mlir-typed-short-circuited-byte-lengths',
         'mlir-typed-comment-arguments','mlir-typed-comment-arguments-mixed',
         'mlir-typed-truthy-byte-lengths',
-        'mlir-typed-guarded-byte-copy','mlir-typed-guarded-byte-copy-rebound',
+        'mlir-typed-guarded-byte-copy','mlir-typed-guarded-byte-copy-rebound','mlir-typed-byte-view-prefix',
         'mlir-typed-tuple-map-literals','mlir-typed-tuple-map-literals-prototype',
         'mlir-typed-mixed-primitive-flags','mlir-typed-mixed-primitive-flags-addition',
         'mlir-typed-local-byte-view-captures',
@@ -1018,6 +1018,11 @@ try {
                  [regex]::Matches($typedOutput, '"tsnet.clr_record_map_write"').Count -ne 3)){
                 throw 'Expected the literal entries to initialize the typed ordered map'
             }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --no-dynamic --no-optimize $source "$directory/NoOptimize.dll"
+            if($LASTEXITCODE){throw "Unoptimized compilation failed: $fixture"}
+            $assemblies+= 'NoOptimize'
+        }
+        if($fixture -eq 'mlir-typed-byte-view-prefix'){
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --no-dynamic --no-optimize $source "$directory/NoOptimize.dll"
             if($LASTEXITCODE){throw "Unoptimized compilation failed: $fixture"}
             $assemblies+= 'NoOptimize'
