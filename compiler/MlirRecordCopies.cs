@@ -30,7 +30,9 @@ internal sealed partial class MlirCapturePlan
             tuplePatterns.Contains(Parents.at(entry.Key)) && !Captured.Contains(entry.Value.Storage.symbol))
             .ToLookup(entry => entry.Value.Storage.symbol, entry => Parents.at(entry.Key));
 
-        foreach (var (function, calls, arguments) in MlirPlainClasses.FindRootCallSites(c, this, names, functions, incoming))
+        var sites = MlirPlainClasses.FindRootCallSites(c, this, names, functions, incoming).ToArray();
+        Dictionary<int, int[]> omittedDefaults = null;
+        foreach (var (function, calls, arguments) in sites)
         {
             if (RecordCopyFunctions.Contains(function.symbol) || ModuleFunctionAliasCalls.ContainsKey(function.symbol) ||
                 ModuleArrowBindings.TryGetValue(function.symbol, out int binding) && !c.ModuleLocalArrowBindings.Contains(binding) ||
@@ -45,8 +47,94 @@ internal sealed partial class MlirCapturePlan
             var copies = live.Select(index => afterBranchProofs ? CopyFromLiterals(arguments[index]) :
                 recordCopyCandidates.GetValueOrDefault(calls[index])).ToArray();
             if (copies.Any(copy => copy == null)) continue;
+            foreach (var copy in copies)
+                if (copy.TupleOverrides && N(copy.Inputs[0]) is { kind: NodeKind.Name } source &&
+                    omittedDefaults?.ContainsKey(source.symbol) == true)
+                    UseOmittedDefaults(source.symbol);
             RecordCopyFunctions.Add(function.symbol);
             for (int i = 0; i < live.Length; i++) RecordCopyCalls.Add(calls[live[i]], copies[i]);
+        }
+
+        Dictionary<int, int[]> ProveOmittedDefaults()
+        {
+            var proven = new Dictionary<int, int[]>();
+            // In non-strict functions, arguments can alias the formal parameters.
+            if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "arguments", c))) return proven;
+            var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
+            var candidates = new Dictionary<int, (int Owner, int[] Inputs)>();
+            foreach (var group in sites.GroupBy(site => site.Function.symbol))
+            {
+                if (group.Count() != 1) continue;
+                var site = group.Single();
+                int owner = get_symbol(site.Function.symbol, c).function;
+                int position = 0;
+                foreach (int id in MlirPlainClasses.CallbackNodes(c, site.Function.children))
+                {
+                    int index = position++;
+                    var parameter = N(id);
+                    int symbol = parameter.symbol;
+                    if (parameter.type == 0 || !OrdinaryForwardingParameter(parameter) ||
+                        get_type(parameter.type, c).kind is not (TypeKind.Shape or TypeKind.Any or TypeKind.Unknown) ||
+                        Captured.Contains(symbol) || declarations[symbol].Count() != 1 ||
+                        !names[symbol].All(read => incoming[read] == 1 && MlirPlainClasses.ReadOnlyUse(read, c, Parents)))
+                        continue;
+                    var actuals = site.Arguments.Select(args => args[index]).ToArray();
+                    if (actuals.Any(actual => actual == 0 ? !parameter.constant : incoming[actual] != 1 ||
+                        !(IsExplicitUndefined(actual, c) || N(actual).kind == NodeKind.Name))) continue;
+                    candidates.Add(symbol, (owner, actuals));
+                }
+            }
+
+            var dependencies = new Dictionary<int, int[]>();
+            foreach (var (symbol, candidate) in candidates)
+            {
+                var sources = new List<int>();
+                foreach (int input in candidate.Inputs)
+                {
+                    if (input == 0 || IsExplicitUndefined(input, c)) sources.Add(0);
+                    else
+                    {
+                        int source = N(input).symbol;
+                        if (!candidates.TryGetValue(source, out var forwarded) || !InsideOwner(input, forwarded.Owner))
+                        {
+                            sources.Clear();
+                            break;
+                        }
+                        // An unchanged self-call contributes no new input. Some
+                        // other call must still establish an undefined value.
+                        if (source != symbol) sources.Add(source);
+                    }
+                }
+                if (sources.Count != 0) dependencies.Add(symbol, sources.Distinct().ToArray());
+            }
+
+            bool changed;
+            do
+            {
+                changed = false;
+                foreach (var (symbol, sources) in dependencies)
+                    if (!proven.ContainsKey(symbol) && sources.All(source => source == 0 || proven.ContainsKey(source)))
+                    {
+                        proven.Add(symbol, sources.Where(source => source != 0).ToArray());
+                        changed = true;
+                    }
+            } while (changed);
+            return proven;
+        }
+
+        bool InsideOwner(int input, int owner)
+        {
+            int enclosing = Parents.at(input);
+            while (enclosing != 0 && N(enclosing).kind != NodeKind.Function)
+                enclosing = Parents.at(enclosing);
+            return enclosing == owner;
+        }
+
+        void UseOmittedDefaults(int symbol)
+        {
+            if (!OmittedParameters.Add(symbol)) return;
+            ClosedScalarParameters.TryAdd(symbol, "i1");
+            foreach (int dependency in omittedDefaults[symbol]) UseOmittedDefaults(dependency);
         }
 
         bool CopiesTwoRecords(Node function)
@@ -113,7 +201,9 @@ internal sealed partial class MlirCapturePlan
                 var literal = N(argument);
                 if (incoming[argument] != 1) return null;
                 if (tupleInput == arguments[1] &&
-                    (argument == tupleInput || IsMissingOwnedArrayValue(argument, c))) continue;
+                    (argument == tupleInput || IsMissingOwnedArrayValue(argument, c) ||
+                        argument == arguments[0] && literal.kind == NodeKind.Name &&
+                        (omittedDefaults ??= ProveOmittedDefaults()).ContainsKey(literal.symbol))) continue;
                 if (tupleInput == 0 && argument == arguments[0] && literal.kind == NodeKind.Name &&
                     tupleBindings[literal.symbol].Count() == 1 &&
                     BindingPrecedes(tupleBindings[literal.symbol].Single(), argument, incoming, c))

@@ -170,6 +170,7 @@ internal sealed partial class MlirPlainClasses
             bool capturedConstLocal = !source.IsParameter && node.constant && source.Scope > 0 &&
                 captures.Captured.Contains(node.symbol);
             if (!CouldBeRecord(source.Storage) || node.kind != NodeKind.Variable || captures.RegExpBindings.Contains(node.symbol) ||
+                captures.OmittedParameters.Contains(node.symbol) ||
                 captures.TypedArrayBindings.ContainsKey(node.symbol) || captures.ByteRecordBindings.Contains(node.symbol) ||
                 captures.TypedCallbackBindings.ContainsKey(node.symbol) || rowOwners.Contains(node.symbol) ||
                 source.Scope == 0 && !flatModule.Contains(id) ||
