@@ -643,7 +643,8 @@ internal sealed partial class MlirCapturePlan
             {
                 if (budget == 0 || incoming[id] != 1 || values.GetValueOrDefault(id) != Uint8ArrayStorage) return false;
                 if (!present.TryAdd(id, false)) return present[id];
-                bool proven = PresentByteValue(id, budget) || FollowValue(id, budget - 1);
+                bool proven = byteCopies.ContainsKey(id) || byteConversions.ContainsKey(id) ||
+                    PresentByteValue(id, budget) || FollowValue(id, budget - 1);
                 present[id] = proven;
                 return proven;
             }

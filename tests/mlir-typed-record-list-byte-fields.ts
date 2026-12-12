@@ -39,6 +39,28 @@ function copyTupleEntry(index: number): void {
     console.log(entry.id, output[1], output[2], output[3]);
 }
 
+function windowBytes(bytes: Uint8Array): Uint8Array {
+    return new Uint8Array(bytes.subarray(1));
+}
+
+function copyAllocatedEntry(index: number): void {
+    const source = new Uint8Array([11, 22, 33]);
+    const words = new Uint16Array([256, 513]);
+    const entries: Entry[] = [];
+    entries.push({ bytes: windowBytes(source), id: 1 });
+    entries.push({ bytes: new Uint8Array(words), id: 2 });
+    entries.push({ bytes: windowBytes(new Uint8Array(1)), id: 3 });
+    source[1] = 80;
+    words[1] = 90;
+    const entry = entries[index];
+    const output = new Uint8Array(4);
+    output.set(entry.bytes, 1);
+    console.log(entry.id, entry.bytes.length, output[1], output[2]);
+}
+
+copyAllocatedEntry(0);
+copyAllocatedEntry(1);
+copyAllocatedEntry(2);
 copyTupleEntry(0);
 copyTupleEntry(1);
 copyEntry(0);
