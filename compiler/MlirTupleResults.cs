@@ -122,17 +122,22 @@ internal sealed partial class MlirPlainClasses
         Field[] Select(TupleResult tuple, bool allowNested, TupleMap map = null)
         {
             if (tuple.Patterns.Any(RecordPatterns.ContainsKey)) return null;
-            var literals = new Dictionary<int, Field[]>();
+            var literals = new Dictionary<int, (Field[] Fields, int Directory)>();
+            string payloadStorage = map is { Directories.Count: > 0 }
+                ? captures.OwnedArrayTupleElements.GetValueOrDefault(map.PayloadProducers.FirstOrDefault()) : null;
             Field[] layout = null;
             foreach (var (id, elements) in tuple.Returns)
             {
-                var fields = TupleFields(elements, allowNested);
+                bool wrapsDirectory = map?.Directories.ContainsKey(elements[0]) == true;
+                if (wrapsDirectory && payloadStorage is not (MlirCapturePlan.Uint8ArrayStorage or MlirCapturePlan.ByteViewStorage))
+                    return null;
+                var fields = TupleFields(elements, allowNested, wrapsDirectory ? payloadStorage : null);
                 if (fields == null || layout != null && !SameFieldLayout(fields, layout)) break;
                 layout ??= fields;
-                literals.Add(id, fields);
+                literals.Add(id, (fields, wrapsDirectory ? elements[0] : 0));
             }
             if (literals.Count != tuple.Returns.Length) return null;
-            var nestedFields = literals.Values.SelectMany(fields => fields)
+            var nestedFields = literals.Values.SelectMany(literal => literal.Fields)
                 .Where(field => field.Nested != null).ToArray();
             if (nestedFields.Any(field => N(field.Initializer).kind == NodeKind.Object &&
                 RecordLiterals.TryGetValue(field.Initializer, out var existing) &&
@@ -175,7 +180,8 @@ internal sealed partial class MlirPlainClasses
                 if (layout[0].Storage is not (MlirCapturePlan.Uint8ArrayStorage or MlirCapturePlan.ByteViewStorage) ||
                     map.BareEntries.Any(id => captures.OwnedArrayTupleElements.GetValueOrDefault(id) != layout[0].Storage ||
                         !captures.PresentTupleMapPayloads.Contains(id)) ||
-                    tuple.Returns.Any(entry => !captures.PresentTupleMapPayloads.Contains(entry.Elements[0])))
+                    tuple.Returns.Any(entry => !map.Directories.ContainsKey(entry.Elements[0]) &&
+                        !captures.PresentTupleMapPayloads.Contains(entry.Elements[0])))
                     return null;
                 if (map.HasUntupledEntries)
                 {
@@ -189,8 +195,12 @@ internal sealed partial class MlirPlainClasses
                     layout = [.. layout, directory];
                 }
             }
-            foreach (var (literal, fields) in literals)
-                TupleLiterals.Add(literal, directory != null ? [.. fields, tag, directory] : tag == null ? fields : [.. fields, tag]);
+            foreach (var (literal, (fields, child)) in literals)
+            {
+                if (child != 0)
+                    TupleLiterals.Add(literal, [directory with { Initializer = child }, .. fields, tag]);
+                else TupleLiterals.Add(literal, directory != null ? [.. fields, tag, directory] : tag == null ? fields : [.. fields, tag]);
+            }
             foreach (var field in nestedFields)
             {
                 if (N(field.Initializer).kind == NodeKind.Object)
@@ -203,11 +213,17 @@ internal sealed partial class MlirPlainClasses
             return layout;
         }
 
-        Field[] TupleFields(int[] elements, bool allowNested)
+        Field[] TupleFields(int[] elements, bool allowNested, string omittedPayload)
         {
             var fields = new List<Field>();
-            foreach (int id in elements)
+            for (int index = 0; index < elements.Length; index++)
             {
+                if (index == 0 && omittedPayload != null)
+                {
+                    fields.Add(new(TupleSlotName(0), 0, omittedPayload, Optional: true));
+                    continue;
+                }
+                int id = elements[index];
                 var value = N(id);
                 string storage = captures.OwnedArrayTupleElements.GetValueOrDefault(id) ?? (value.type == 0 ? null : get_type(value.type, c).kind switch
                 {
@@ -267,26 +283,21 @@ internal sealed partial class MlirCapturePlan
             if (MlirPlainClasses.FindTupleResult(c, this, site, expressions, incoming) is {} tuple) AddColumns(tuple);
         }
         foreach (var map in PlainClasses.TupleMapCandidates)
-            AddColumns(map.Values, allowsViews: true, map.Projections, map.BareEntries, map.PayloadReads);
+            AddColumns(map.Values, map);
         return columns;
 
-        void AddColumns(MlirPlainClasses.TupleResult tuple, bool allowsViews = false,
-            (int Read, int Index)[] projections = null, int[] bareEntries = null, int[] payloadReads = null)
+        void AddColumns(MlirPlainClasses.TupleResult tuple, MlirPlainClasses.TupleMap map = null)
         {
             int count = tuple.Returns[0].Elements.Length;
             var bindings = Enumerable.Range(0, count).Select(_ => new List<(int Pattern, int Symbol)>()).ToArray();
             if (!tuple.Patterns.All(MatchPattern)) return;
             for (int index = 0; index < count; index++)
             {
-                var producers = new int[tuple.Returns.Length];
-                for (int result = 0; result < producers.Length; result++) producers[result] = tuple.Returns[result].Elements[index];
-                var reads = projections?.Where(projection => projection.Index == index).Select(projection => projection.Read).ToArray() ?? [];
-                if (index == 0 && bareEntries != null)
-                {
-                    producers = [.. producers, .. bareEntries];
-                    reads = [.. reads, .. payloadReads];
-                }
-                var column = new OwnedTupleColumn(producers, bindings[index].ToArray(), allowsViews, reads);
+                int[] producers = index == 0 && map != null ? map.PayloadProducers.ToArray() :
+                    tuple.Returns.Select(result => result.Elements[index]).ToArray();
+                var reads = map?.Projections.Where(projection => projection.Index == index).Select(projection => projection.Read).ToArray() ?? [];
+                if (index == 0 && map != null) reads = [.. reads, .. map.PayloadReads];
+                var column = new OwnedTupleColumn(producers, bindings[index].ToArray(), map != null, reads);
                 foreach (int producer in producers) columns.Add(producer, column);
             }
 

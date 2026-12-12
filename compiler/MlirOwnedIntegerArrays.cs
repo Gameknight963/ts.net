@@ -680,11 +680,8 @@ internal sealed partial class MlirCapturePlan
                         PresentByteListInitializers.Add(id);
                 }
             foreach (var map in PlainClasses.TupleMapCandidates)
-                if (map.BareEntries.Length != 0 || map.Unwraps.Length != 0)
-                {
-                    var producers = map.BareEntries.Concat(map.Values.Returns.Select(tuple => tuple.Elements[0]));
-                    PresentTupleMapPayloads.UnionWith(producers.Where(id => PresentListValue(id, budget: 16)));
-                }
+                if (map.HasUntupledEntries || map.Unwraps.Length != 0)
+                    PresentTupleMapPayloads.UnionWith(map.PayloadProducers.Where(id => PresentListValue(id, budget: 16)));
 
             bool PresentListValue(int id, int budget)
             {
