@@ -112,6 +112,7 @@ internal static partial class MlirAssemblyEmitter
             {
                 "FromString" => Signature(Kind.StringOrByteView, Kind.OptionalString),
                 "FromBytes" => Signature(Kind.StringOrByteView, Kind.ByteView),
+                "AsBytes" => Signature(Kind.ByteView, Kind.StringOrByteView),
                 "TypeOf" => Signature(Kind.String, Kind.StringOrByteView),
                 "IsTruthy" => Signature(Kind.Boolean, Kind.StringOrByteView),
                 "EqualsString" => Signature(Kind.Boolean, Kind.StringOrByteView, Kind.OptionalString),

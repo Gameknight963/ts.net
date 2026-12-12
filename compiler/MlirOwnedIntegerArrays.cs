@@ -525,8 +525,36 @@ internal sealed partial class MlirCapturePlan
             }
             else if (!IsFixedViewElement(id) && !OwnedArrayUse(id, c, allowRecordField: true)) return;
         }
-        if (!BindArrayPresenceParameters() || tupleElements.Any(id => !queuedTupleColumns.Contains(tupleColumns[id])) ||
-            required.Any(entry => values.GetValueOrDefault(entry.Key) != entry.Value) ||
+        if (!BindArrayPresenceParameters()) return;
+        var deferredSources = new HashSet<int>();
+        foreach (var (copy, transfer) in byteSets.ToArray())
+        {
+            int source = transfer.Window.Source;
+            if (transfer.Window.Subarray != 0 || values.ContainsKey(source) || N(source) is not { kind: NodeKind.Name } name ||
+                declarations[name.symbol].Count() != 1) continue;
+            var (declaration, binding) = declarations[name.symbol].Single();
+            if (!binding.IsParameter || !CanUseOptionalArray(binding.Source) ||
+                !functions.ContainsKey(N(FunctionOwner(declaration)).symbol)) continue;
+            foreach (int read in names[name.symbol])
+            {
+                int length = Parents.at(read);
+                if (N(length).left != read || ByteLengthSource(length, c, incoming) != name.symbol) continue;
+                int snapshot = Parents.at(length);
+                if (!Declarations.TryGetValue(snapshot, out var local) ||
+                    local is not { IsParameter: false, IsVar: false, Scope: > 0, Source:
+                        { kind: NodeKind.Variable, constant: true, left: not 0 } initializer } ||
+                    initializer.left != length || Captured.Contains(initializer.symbol) ||
+                    !BindingPrecedes(snapshot, copy, incoming, c) ||
+                    !InsideTruthyArm(copy, initializer.symbol, c, incoming)) continue;
+                // The byte-array worklist could not prove this source. Defer just
+                // this requirement until the closed union parameter ABI is known.
+                byteSets[copy] = transfer with { LengthGuard = initializer.symbol };
+                deferredSources.Add(source);
+                break;
+            }
+        }
+        if (tupleElements.Any(id => !queuedTupleColumns.Contains(tupleColumns[id])) ||
+            required.Any(entry => values.GetValueOrDefault(entry.Key) != entry.Value && !deferredSources.Contains(entry.Key)) ||
             aliases.Any(alias => alias.Conversions.Any(site => !byteConversions.ContainsKey(site)))) return;
         var viewRecordFields = LinkGuardedRecordFields();
         viewRecordFields.UnionWith(requiredByteListFields.Keys);

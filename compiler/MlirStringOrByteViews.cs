@@ -9,7 +9,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> StringOrByteViewLocals = [];
     internal readonly HashSet<int> StringOrByteViewInitializers = [];
     internal readonly HashSet<int> ByteLengthNumberFallbacks = [];
-    readonly HashSet<int> byteLengthLocals = [];
+    readonly Dictionary<int, int> byteLengthSources = [];
     internal readonly HashSet<(int Argument, int Parameter)> ByteLengthNumberArguments = [];
 
     internal bool IsStringOrByteView(int id, Compiler c) =>
@@ -100,20 +100,14 @@ internal sealed partial class MlirCapturePlan
 
         foreach (var (initializer, entry) in aliases)
         {
-            if (N(initializer) is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } test ||
-                !is_text(get_token(test.token, c).text, "&&", c) ||
-                incoming[test.left] != 1 || incoming[test.right] != 1 ||
-                N(test.left) is not { kind: NodeKind.Name } source ||
-                !StableUnion(source.symbol) ||
-                N(test.right) is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } length ||
-                !is_text(length.name, "length", c) || incoming[length.left] != 1 ||
-                N(length.left) is not { kind: NodeKind.Name } receiver || receiver.symbol != source.symbol) continue;
+            int source = ByteLengthSource(initializer, c, incoming);
+            if (source == 0 || !StableUnion(source)) continue;
             int symbol = entry.Value.Storage.symbol;
             var reads = names[symbol];
             if (!reads.All(read => BindingPrecedes(entry.Key, read, incoming, c) &&
                     MlirPlainClasses.ReadOnlyUse(read, c, Parents))) continue;
             PrimitiveLocals.Add(symbol);
-            byteLengthLocals.Add(symbol);
+            byteLengthSources.TryAdd(symbol, source);
             foreach (int read in reads)
             {
                 if (InsideTruthyArm(read, symbol, c, incoming))
@@ -125,6 +119,22 @@ internal sealed partial class MlirCapturePlan
                     ByteLengthNumberFallbacks.Add(parent);
             }
         }
+    }
+
+    static int ByteLengthSource(int initializer, Compiler c, int[] incoming)
+    {
+        if (incoming[initializer] != 1 ||
+            get_node(initializer, c) is not
+                { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } test ||
+            !is_text(get_token(test.token, c).text, "&&", c) ||
+            incoming[test.left] != 1 || incoming[test.right] != 1 ||
+            get_node(test.left, c) is not { kind: NodeKind.Name } source ||
+            get_node(test.right, c) is not
+                { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } length ||
+            !is_text(length.name, "length", c) || incoming[length.left] != 1 ||
+            get_node(length.left, c) is not { kind: NodeKind.Name } receiver || receiver.symbol != source.symbol)
+            return 0;
+        return source.symbol;
     }
 
     // The immediate branch controls the observation. In particular, a do
@@ -151,7 +161,7 @@ internal sealed partial class MlirCapturePlan
 
     void PlanByteLengthNumberArguments(Compiler c)
     {
-        if (byteLengthLocals.Count == 0) return;
+        if (byteLengthSources.Count == 0) return;
         Node N(int id) => get_node(id, c);
         var ids = Enumerable.Range(1, c.node_store.count());
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
@@ -170,7 +180,7 @@ internal sealed partial class MlirCapturePlan
                 if (!OrdinaryForwardingParameter(parameter) || parameter.type == 0 ||
                     get_type(parameter.type, c).kind != TypeKind.Number || Captured.Contains(symbol)) continue;
                 var lengths = arguments.Select(site => site[index]).Where(input => input != 0 && incoming[input] == 1 &&
-                    N(input) is { kind: NodeKind.Name } length && byteLengthLocals.Contains(length.symbol)).ToArray();
+                    N(input) is { kind: NodeKind.Name } length && byteLengthSources.ContainsKey(length.symbol)).ToArray();
                 if (lengths.Length == 0 || !names[symbol].All(read => ObservesOnlyNumbers(read, symbol))) continue;
                 foreach (int length in lengths) ByteLengthNumberArguments.Add((length, symbol));
             }
@@ -201,6 +211,7 @@ internal sealed partial class MlirFrontend
         module.AppendLine("""
           func.func private @__tsnet_text_or_bytes_from_text(!tsnet.optional_string) -> !tsnet.string_or_byte_view
           func.func private @__tsnet_text_or_bytes_from_view(!tsnet.byte_view) -> !tsnet.string_or_byte_view
+          func.func private @__tsnet_text_or_bytes_as_view(!tsnet.string_or_byte_view) -> !tsnet.byte_view
           func.func private @__tsnet_text_or_bytes_truthy(!tsnet.string_or_byte_view) -> i1
           func.func private @__tsnet_text_or_bytes_typeof(!tsnet.string_or_byte_view) -> !tsnet.string
           func.func private @__tsnet_text_or_bytes_equals_text(!tsnet.string_or_byte_view, !tsnet.optional_string) -> i1
@@ -213,7 +224,7 @@ internal sealed partial class MlirFrontend
     {
         foreach (var (name, method) in new (string, string)[]
         {
-            ("from_text", "FromString"), ("from_view", "FromBytes"),
+            ("from_text", "FromString"), ("from_view", "FromBytes"), ("as_view", "AsBytes"),
             ("truthy", "IsTruthy"), ("typeof", "TypeOf"), ("equals_text", "EqualsString"),
             ("length", "Length"), ("short_circuit", "ShortCircuitValue")
         })

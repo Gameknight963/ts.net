@@ -6,11 +6,23 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal readonly record struct ByteWindow(int Source, int Start, int End, int Subarray = 0);
-    internal readonly record struct ByteSet(int Target, ByteWindow Window, int Offset);
+    internal readonly record struct ByteSet(int Target, ByteWindow Window, int Offset, int LengthGuard = 0);
     internal readonly Dictionary<int, ByteWindow> OwnedByteCopies = [];
     internal readonly record struct ArrayView(ByteWindow Window, string Storage);
     internal readonly Dictionary<int, ArrayView> OwnedArrayViews = [];
     internal readonly Dictionary<int, ByteSet> OwnedByteSets = [];
+
+    void ValidateGuardedByteSets(Compiler c)
+    {
+        foreach (var transfer in OwnedByteSets.Values)
+        {
+            if (transfer.LengthGuard == 0) continue;
+            int source = get_node(transfer.Window.Source, c).symbol;
+            if (!IsStringOrByteViewParameter(source) ||
+                byteLengthSources.GetValueOrDefault(transfer.LengthGuard) != source)
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A guarded byte copy needs a proven byte-view source.");
+        }
+    }
 
     static ByteWindow? ByteWindowArgument(int id, Compiler c)
     {
@@ -185,6 +197,12 @@ internal sealed partial class MlirFrontend
             var target = Expression(transfer.Target);
             var window = transfer.Window;
             var source = Expression(window.Source);
+            if (transfer.LengthGuard != 0)
+            {
+                if (source.Type != StringOrByteViewStorage)
+                    throw RejectTyped(node, "The guarded byte copy needs a typed view source");
+                source = Call("__tsnet_text_or_bytes_as_view", ByteViewStorage, source);
+            }
             var start = Pack(OptionalNumberOperand(window.Start, node));
             var end = Pack(OptionalNumberOperand(window.End, node));
             var offset = Pack(OptionalNumberOperand(transfer.Offset, node));

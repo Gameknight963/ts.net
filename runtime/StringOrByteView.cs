@@ -13,6 +13,7 @@ public readonly struct StringOrByteView
 
     public static StringOrByteView FromString(string text) => new(text, default);
     public static StringOrByteView FromBytes(ArraySegment<byte> bytes) => new(null, bytes);
+    public static ArraySegment<byte> AsBytes(StringOrByteView value) => value.bytes;
     public static bool IsTruthy(StringOrByteView value) =>
         !string.IsNullOrEmpty(value.text) || Js.MlirByteViewPresent(value.bytes);
     public static string TypeOf(StringOrByteView value) =>
