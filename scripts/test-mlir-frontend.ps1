@@ -421,7 +421,7 @@ try {
     }
     foreach($fixture in @('mlir-typed-stop-flow','mlir-typed-stop-flow-intercept','mlir-typed-module-byte-records',
         'mlir-typed-record-list-factories','mlir-typed-record-list-factories-missing',
-        'mlir-typed-record-list-byte-fields','mlir-typed-record-list-byte-fields-missing',
+        'mlir-typed-record-list-byte-fields','mlir-typed-record-list-byte-fields-missing','mlir-typed-snapshot-record-list',
         'mlir-typed-optional-array-lengths','mlir-typed-optional-array-lengths-null',
         'mlir-typed-optional-byte-records','mlir-typed-optional-byte-records-escape',
         'mlir-typed-byte-record-fields','mlir-typed-byte-record-fields-escape',
@@ -849,7 +849,7 @@ try {
                 throw 'Expected a direct call returning a typed record and a typed list append'
             }
         }
-        if($fixture -eq 'mlir-typed-record-list-byte-fields'){
+        if($fixture -in @('mlir-typed-record-list-byte-fields','mlir-typed-snapshot-record-list')){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func.call @__tsnet_set_byte_view\(' -or
                 $typedOutput -notmatch 'tsnet.clr_record_list<[^\r\n]+!tsnet.byte_view'){

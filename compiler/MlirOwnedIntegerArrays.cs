@@ -629,6 +629,9 @@ internal sealed partial class MlirCapturePlan
             OwnedArrayRecordFields.Add(id, viewValues.Contains(id) ? ViewStorageForArray(storage) : storage);
         if (requiredByteListFields.Count != 0)
         {
+            // Branch plans already prove that every write supplies a present byte array.
+            var presentSnapshots = activeByteRecords.Where(record => record.Branches.Count != 0)
+                .SelectMany(record => record.SnapshotReads).ToHashSet();
             var present = new Dictionary<int, bool>();
             foreach (var (read, index) in requiredByteListFields) RequiredByteListFields.Add(read, index);
             foreach (var (id, storage) in values)
@@ -643,7 +646,7 @@ internal sealed partial class MlirCapturePlan
             {
                 if (budget == 0 || incoming[id] != 1 || values.GetValueOrDefault(id) != Uint8ArrayStorage) return false;
                 if (!present.TryAdd(id, false)) return present[id];
-                bool proven = byteCopies.ContainsKey(id) || byteConversions.ContainsKey(id) ||
+                bool proven = byteCopies.ContainsKey(id) || byteConversions.ContainsKey(id) || presentSnapshots.Contains(id) ||
                     PresentByteValue(id, budget) || FollowValue(id, budget - 1);
                 present[id] = proven;
                 return proven;
@@ -670,8 +673,12 @@ internal sealed partial class MlirCapturePlan
                         BindingPrecedes(pattern.Pattern, id, incoming, c) && pattern.Producers.Length != 0 &&
                         pattern.Producers.All(producer => PresentListValue(producer, budget));
                 if (!binding.IsParameter)
-                    return binding.Scope > 0 && binding.Source is { constant: true, left: not 0 } local &&
-                        BindingPrecedes(declaration, id, incoming, c) && PresentListValue(local.left, budget);
+                    return binding.Scope > 0 && !binding.IsVar && binding.Source is { left: not 0 } local &&
+                        BindingPrecedes(declaration, id, incoming, c) &&
+                        (local.constant || local.kind == NodeKind.Variable && presentSnapshots.Contains(local.left) && names[node.symbol].All(read =>
+                            MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true) ||
+                            InDeadByteRecordArm(read, byteRecordBranches, c, incoming))) &&
+                        PresentListValue(local.left, budget);
                 if (optional.ContainsKey(node.symbol) ||
                     !functions.TryGetValue(N(FunctionOwner(declaration)).symbol, out var group)) return false;
                 int position = 0;
