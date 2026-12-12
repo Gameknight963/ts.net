@@ -21,3 +21,11 @@ function writeFlags(flag?: boolean): number {
 }
 
 console.log(writeFlags(true), writeFlags(false), writeFlags());
+
+function keyValues(key: string): number {
+    console.log(+key, -key, ~key);
+    return 1 / +key;
+}
+
+console.log(keyValues("0x10"), keyValues("-0.5"), keyValues("invalid"));
+console.log(1 / +"-0", 1 / +"  ");

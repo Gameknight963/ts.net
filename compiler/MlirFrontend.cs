@@ -3191,6 +3191,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             ? bits : ArithmeticOperand(n.left, op, unary: true);
                         if (owner.NoDynamic && value.Type == "i1")
                             value = BooleanNumber(value);
+                        if (owner.NoDynamic && value is { Type: "!tsnet.string", Addition: null })
+                            value = Call("__tsnet_parse_number", "f64", Pack(value));
                         if (value.Type != "f64")
                         {
                             value = Convert(value, "!tsnet.value", n);
