@@ -29,6 +29,13 @@ internal sealed partial class MlirCapturePlan
     readonly Dictionary<int, MlirPlainClasses.Field> localArrowCellCandidates = [];
     readonly HashSet<int> localArrowReferenceCandidates = [];
     readonly Dictionary<int, ScalarArrayCapture> localArrowScalarArrayCandidates = [];
+    readonly Dictionary<int, MlirPlainClasses.RootCallSites> localRecordReturns = [];
+
+    internal IEnumerable<MlirPlainClasses.RootCallSites> LocalRecordReturnCandidates =>
+        localArrowCandidates.Values.Select(arrow => arrow.Sites);
+
+    internal void RequireLocalRecordReturnCalls(MlirPlainClasses.RootCallSites sites) =>
+        localRecordReturns.Add(sites.Function.symbol, sites);
 
     internal bool CapturedOnlyByLocalArrows(int symbol) => localArrowReaders.ContainsKey(symbol);
     internal bool IsLocalArrowReader(int symbol, int function) =>
@@ -342,7 +349,8 @@ internal sealed partial class MlirCapturePlan
     {
         if (afterRecordArguments && !LocalRecordCaptures.Overlaps(Captured) &&
             !OmittedParameters.Overlaps(Captured) && !LocalCallbackCaptures.Overlaps(Captured) &&
-            localArrowGroups.Count == 0 && !localArrowScalarArrayCandidates.Keys.Any(Captured.Contains)) return;
+            localArrowGroups.Count == 0 && localRecordReturns.Count == 0 &&
+            !localArrowScalarArrayCandidates.Keys.Any(Captured.Contains)) return;
 
         if (afterRecordArguments)
             foreach (int symbol in LocalRecordCaptures.Where(Captured.Contains))
@@ -434,6 +442,11 @@ internal sealed partial class MlirCapturePlan
         foreach (var sites in ModuleArrows.Values.Concat(ImmediateArrows.Values)
             .Concat(LocalArrowFunctions.Values.Select(arrow => arrow.Sites)))
             MarkVoidDirectArrow(sites, c);
+        if (afterRecordArguments && localRecordReturns.Values.Any(sites =>
+            !LocalArrowFunctions.ContainsKey(sites.Function.symbol) ||
+            sites.Calls.Any(call => LocalArrowCalls.GetValueOrDefault(call)?.Sites.Function.symbol != sites.Function.symbol)))
+            throw new MlirTypedRejectionException(
+                "Dynamic code is disabled. A record returned by a local function needs typed calls.");
     }
 
     void MarkVoidDirectArrow(MlirPlainClasses.RootCallSites sites, Compiler c)

@@ -42,3 +42,12 @@ function returnSplitReader(text: string): () => string {
 }
 
 console.log(returnSplitReader("alpha,beta")());
+
+function readByteRecord(): number {
+    const bytes = new Uint8Array([3, 5]);
+    function asRecord(): { value: number } { return { value: bytes[0] }; }
+    function take(): number { return asRecord().value; }
+    return take();
+}
+
+console.log(readByteRecord());

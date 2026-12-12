@@ -177,3 +177,25 @@ function readSplitAlias(text: string): void {
 }
 
 readSplitAlias("first,second");
+
+interface Entry { position: number; width: number }
+
+function makeEntries(text: string): Entry[] {
+    const lines = text.split(/\n/);
+    const entries: Entry[] = [];
+    let position = 0;
+    function readEntry(): Entry {
+        const entry = { position, width: lines[position].length };
+        position++;
+        return entry;
+    }
+    function append(): void { entries.push(readEntry()); }
+    entries.push(readEntry());
+    append();
+    append();
+    return entries;
+}
+
+const parsedEntries = makeEntries("first\nsecond\nx");
+console.log(parsedEntries.length, parsedEntries[0].position, parsedEntries[1].width, parsedEntries[2].width);
+console.log(parsedEntries[0] === parsedEntries[1], parsedEntries[0] === parsedEntries[0]);
