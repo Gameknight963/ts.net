@@ -60,6 +60,18 @@ public readonly struct PrimitiveValue
             _ => true
         };
 
+    public static bool LooseEquals(PrimitiveValue left, PrimitiveValue right)
+    {
+        if (left.tag == right.tag) return StrictEquals(left, right);
+        bool leftNullish = left.tag is Tag.Null or Tag.Undefined;
+        bool rightNullish = right.tag is Tag.Null or Tag.Undefined;
+        if (leftNullish || rightNullish) return leftNullish && rightNullish;
+        return EqualityNumber(left) == EqualityNumber(right);
+
+        static double EqualityNumber(PrimitiveValue value) =>
+            value.tag == Tag.String ? Js.MlirParseNumber(value.text) : value.number;
+    }
+
     public static bool IsTruthy(PrimitiveValue value) => value.tag switch
     {
         Tag.Number => value.number != 0 && !double.IsNaN(value.number),

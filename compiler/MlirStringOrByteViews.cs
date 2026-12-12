@@ -8,6 +8,7 @@ internal sealed partial class MlirCapturePlan
     internal const string StringOrByteViewStorage = "!tsnet.string_or_byte_view";
     internal readonly HashSet<int> StringOrByteViewLocals = [];
     internal readonly HashSet<int> StringOrByteViewInitializers = [];
+    internal readonly HashSet<int> ByteLengthNumberFallbacks = [];
 
     internal bool IsStringOrByteView(int id, Compiler c) =>
         get_node(id, c) is { kind: NodeKind.Name } name && StringOrByteViewLocals.Contains(name.symbol) ||
@@ -47,6 +48,32 @@ internal sealed partial class MlirCapturePlan
             StringOrByteViewLocals.Add(symbol);
             foreach (int read in reads)
                 if (aliases.ContainsKey(read)) pending.Enqueue(read);
+        }
+
+        foreach (var (initializer, entry) in aliases)
+        {
+            if (N(initializer) is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } test ||
+                !is_text(get_token(test.token, c).text, "&&", c) ||
+                incoming[test.left] != 1 || incoming[test.right] != 1 ||
+                N(test.left) is not { kind: NodeKind.Name } source ||
+                !StringOrByteViewLocals.Contains(source.symbol) ||
+                !Bindings.TryGetValue(source.symbol, out var binding) || !binding.Source.constant ||
+                N(test.right) is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } length ||
+                !is_text(length.name, "length", c) || incoming[length.left] != 1 ||
+                N(length.left) is not { kind: NodeKind.Name } receiver || receiver.symbol != source.symbol) continue;
+            int symbol = entry.Value.Storage.symbol;
+            var reads = names[symbol];
+            if (!reads.All(read => BindingPrecedes(entry.Key, read, incoming, c) &&
+                    MlirPlainClasses.ReadOnlyUse(read, c, Parents))) continue;
+            PrimitiveLocals.Add(symbol);
+            foreach (int read in reads)
+            {
+                int parent = Parents.at(read);
+                if (incoming[parent] == 1 && N(parent) is { kind: NodeKind.Binary, right: not 0 } fallback &&
+                    fallback.left == read && is_text(get_token(fallback.token, c).text, "||", c) &&
+                    N(fallback.right) is { type: not 0 } alternative && get_type(alternative.type, c).kind == TypeKind.Number)
+                    ByteLengthNumberFallbacks.Add(parent);
+            }
         }
     }
 }
@@ -115,6 +142,19 @@ internal sealed partial class MlirFrontend
             {
                 return Merge(condition, () => PrimitiveArgument(node.right),
                     () => Call("__tsnet_text_or_bytes_short_circuit", PrimitiveValueStorage, value), node);
+            }
+            finally { initialized = prior; }
+        }
+
+        Value ByteLengthNumberFallback(Value length, Value condition, Node node)
+        {
+            var prior = initialized;
+            initialized = new(prior);
+            try
+            {
+                // The only truthy arm of a guarded byte length is a number.
+                return Merge(condition, () => Call("__tsnet_primitive_as_number", "f64", length),
+                    () => Expect(Expression(node.right), "f64", node), node);
             }
             finally { initialized = prior; }
         }

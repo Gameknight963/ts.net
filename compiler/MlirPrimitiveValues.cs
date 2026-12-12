@@ -165,6 +165,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_primitive_is_undefined(!tsnet.primitive_value) -> i1
           func.func private @__tsnet_primitive_truthy(!tsnet.primitive_value) -> i1
           func.func private @__tsnet_primitive_strict_equal(!tsnet.primitive_value, !tsnet.primitive_value) -> i1
+          func.func private @__tsnet_primitive_loose_equal(!tsnet.primitive_value, !tsnet.primitive_value) -> i1
         """);
         if (captures.PrimitiveIndexLocals.Count != 0)
             module.AppendLine("""
@@ -182,7 +183,7 @@ internal sealed partial class MlirFrontend
             ("boolean", "Boolean"), ("typeof", "TypeOf"),
             ("as_number", "AsNumber"), ("as_string", "AsString"), ("as_boolean", "AsBoolean"),
             ("is_null", "IsNull"), ("is_undefined", "IsUndefined"), ("truthy", "IsTruthy"),
-            ("strict_equal", "StrictEquals")
+            ("strict_equal", "StrictEquals"), ("loose_equal", "LooseEquals")
         })
             bindings.Add($"__tsnet_primitive_{name}", new("Tsnet.Runtime", "", "PrimitiveValue", method));
         bindings.Add("__tsnet_primitive_nonstring_number", new("Tsnet.Runtime", "", "PrimitiveValue", "NonStringNumber"));

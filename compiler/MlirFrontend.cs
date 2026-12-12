@@ -487,6 +487,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.ErrorBindings.Contains(node.symbol)) return ErrorLayoutType(captures.ErrorBindingOrigins.GetValueOrDefault(node.symbol));
         if (captures.RegexCallbackScalars.TryGetValue(node.symbol, out string callbackScalar)) return callbackScalar;
         if (captures.NumericArrayLocals.Contains(node.symbol)) return "f64";
+        if (node is { kind: NodeKind.Variable, constant: true } &&
+            captures.ByteLengthNumberFallbacks.Contains(node.left)) return "f64";
         if (captures.OptionalOwnedArrayLengthBindings.Contains(node.symbol)) return "f64";
         if (captures.TextEncoderBindings.Contains(node.symbol)) return "i1";
         if (captures.TextDecoderBindings.Contains(node.symbol)) return TextDecoderStorage;
@@ -2888,7 +2890,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (op is "==" or "===" or "!=" or "!==")
             {
                 bool scalarPair = left.Type == right.Type && left.Type is "f64" or "i1" or "!tsnet.string";
+                bool primitivePair = left.Type == PrimitiveValueStorage && (right.Type == PrimitiveValueStorage || Paired(right.Type)) ||
+                    right.Type == PrimitiveValueStorage && Paired(left.Type);
                 var equal = op is "===" or "!==" || scalarPair ? StrictEqual(left, right, n)
+                    : primitivePair ? Call("__tsnet_primitive_loose_equal", "i1", PackPrimitive(left, n), PackPrimitive(right, n))
                     : Call("__tsnet_loose_equal", "i1", Convert(left, "!tsnet.value", n), Convert(right, "!tsnet.value", n));
                 return op is "!=" or "!==" ? Not(equal) : equal;
             }
@@ -3244,6 +3249,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         var condition = Truthy(value, n);
                         if (op == "&&" && value.Type == StringOrByteViewStorage)
                             return ShortCircuitStringOrByteView(value, condition, n);
+                        if (owner.captures.ByteLengthNumberFallbacks.Contains(id))
+                            return ByteLengthNumberFallback(value, condition, n);
                         if (owner.captures.PlainClasses.RecordScalarShortCircuits.Contains(id))
                             return Merge(condition, () => Expression(n.right), () => MissingScalarRecordProperty(n.right), n);
                         if (!numericLogicalResult)

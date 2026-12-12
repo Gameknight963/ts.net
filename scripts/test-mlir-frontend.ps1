@@ -424,6 +424,7 @@ try {
         'mlir-typed-record-list-byte-fields','mlir-typed-record-list-byte-fields-missing','mlir-typed-snapshot-record-list',
         'mlir-typed-record-list-optional-numbers','mlir-typed-record-list-offsets',
         'mlir-typed-record-list-comment-values','mlir-typed-record-list-comment-mutation',
+        'mlir-typed-short-circuited-byte-lengths',
         'mlir-typed-local-byte-view-captures',
         'mlir-typed-numeric-short-circuits',
         'mlir-typed-local-date-getters',
@@ -974,9 +975,16 @@ try {
             }
             $assemblies+= 'Default'
         }
-        if($fixture -eq 'mlir-typed-record-list-comment-values'){
-            if([IO.File]::ReadAllText("$directory/selected.mlir") -notmatch '!tsnet.clr_record_list<\{[^\r\n]+ = !tsnet.string_or_byte_view\}>'){
+        if($fixture -in @('mlir-typed-record-list-comment-values','mlir-typed-short-circuited-byte-lengths')){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($fixture -eq 'mlir-typed-record-list-comment-values' -and
+                $typedOutput -notmatch '!tsnet.clr_record_list<\{[^\r\n]+ = !tsnet.string_or_byte_view\}>'){
                 throw 'Expected a typed comment field in the record list'
+            }
+            if($fixture -eq 'mlir-typed-short-circuited-byte-lengths' -and
+                ($typedOutput -notmatch 'call @__tsnet_primitive_loose_equal' -or
+                 $typedOutput -notmatch 'call @__tsnet_primitive_as_number')){
+                throw 'Expected a typed length comparison and numeric fallback'
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --no-dynamic --no-optimize $source "$directory/NoOptimize.dll"
             if($LASTEXITCODE){throw "Unoptimized compilation failed: $fixture"}
