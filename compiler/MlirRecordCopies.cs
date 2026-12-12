@@ -5,9 +5,10 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
-    internal sealed record RecordCopy(int[] Inputs, int TupleInput, int[] OutputProperties)
+    internal sealed record RecordCopy(int[] Inputs, int TupleInput, int[] OutputProperties, int BaseInput)
     {
         internal bool TupleOverrides => TupleInput != 0 && Inputs[1] == TupleInput;
+        internal bool IsRecordInput(int id) => id != 0 && (id == TupleInput || id == BaseInput);
     }
     internal readonly Dictionary<int, RecordCopy> RecordCopyCalls = [];
     internal readonly HashSet<int> RecordCopyFunctions = [];
@@ -194,6 +195,7 @@ internal sealed partial class MlirCapturePlan
         RecordCopy CopyFromLiterals(int[] arguments)
         {
             var output = new Dictionary<int, int>();
+            int baseInput = 0;
             int tupleInput = tupleProjections.Contains(arguments[1]) && N(arguments[1]).type != 0 &&
                 get_type(N(arguments[1]).type, c).kind is TypeKind.Shape or TypeKind.Any ? arguments[1] : 0;
             foreach (int argument in arguments)
@@ -204,6 +206,13 @@ internal sealed partial class MlirCapturePlan
                     (argument == tupleInput || IsMissingOwnedArrayValue(argument, c) ||
                         argument == arguments[0] && literal.kind == NodeKind.Name &&
                         (omittedDefaults ??= ProveOmittedDefaults()).ContainsKey(literal.symbol))) continue;
+                if (tupleInput == arguments[1] && argument == arguments[0] &&
+                    literal is { kind: NodeKind.Name, type: not 0 } &&
+                    get_type(literal.type, c).kind is TypeKind.Shape or TypeKind.Any)
+                {
+                    baseInput = argument;
+                    continue;
+                }
                 if (tupleInput == 0 && argument == arguments[0] && literal.kind == NodeKind.Name &&
                     tupleBindings[literal.symbol].Count() == 1 &&
                     BindingPrecedes(tupleBindings[literal.symbol].Single(), argument, incoming, c))
@@ -224,7 +233,7 @@ internal sealed partial class MlirCapturePlan
                     output[property.name] = id;
                 }
             }
-            return new(arguments, tupleInput, output.Values.ToArray());
+            return new(arguments, tupleInput, output.Values.ToArray(), baseInput);
         }
     }
 
