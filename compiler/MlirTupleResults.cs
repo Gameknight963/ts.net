@@ -91,10 +91,9 @@ internal sealed partial class MlirPlainClasses
             foreach (int symbol in map.Aliases) LocalInstances.Add(symbol, layout);
             if (tag == null) TupleMapAliases.UnionWith(map.Aliases);
             else
-            {
                 foreach (int symbol in map.Aliases) TupleMapTags.Add(symbol, tag);
-                foreach (int read in map.PayloadReads) TupleMapPayloadReads.Add(read, layout[0]);
-            }
+            foreach (int read in map.PayloadReads) TupleMapPayloadReads.Add(read, layout[0]);
+            foreach (var (assignment, operand) in map.Unwraps) TupleMapUnwraps.Add(assignment, operand);
             foreach (int symbol in map.Bindings)
             {
                 TupleMaps.Add(symbol, mapLayout);
@@ -153,15 +152,18 @@ internal sealed partial class MlirPlainClasses
                 }
 
             Field tag = null;
-            if (map?.BareEntries.Length > 0)
+            if (map != null && (map.BareEntries.Length != 0 || map.Unwraps.Length != 0))
             {
                 if (layout[0].Storage is not (MlirCapturePlan.Uint8ArrayStorage or MlirCapturePlan.ByteViewStorage) ||
                     map.BareEntries.Any(id => captures.OwnedArrayTupleElements.GetValueOrDefault(id) != layout[0].Storage ||
-                        !captures.PresentMixedTuplePayloads.Contains(id)) ||
-                    tuple.Returns.Any(entry => !captures.PresentMixedTuplePayloads.Contains(entry.Elements[0])))
+                        !captures.PresentTupleMapPayloads.Contains(id)) ||
+                    tuple.Returns.Any(entry => !captures.PresentTupleMapPayloads.Contains(entry.Elements[0])))
                     return null;
-                tag = new(TupleSlotName(layout.Length), 0, "i1", Optional: true);
-                layout = [.. layout, tag];
+                if (map.BareEntries.Length != 0)
+                {
+                    tag = new(TupleSlotName(layout.Length), 0, "i1", Optional: true);
+                    layout = [.. layout, tag];
+                }
             }
             foreach (var (literal, fields) in literals)
                 TupleLiterals.Add(literal, tag == null ? fields : [.. fields, tag]);
@@ -251,7 +253,7 @@ internal sealed partial class MlirCapturePlan
                 var producers = new int[tuple.Returns.Length];
                 for (int result = 0; result < producers.Length; result++) producers[result] = tuple.Returns[result].Elements[index];
                 var reads = projections?.Where(projection => projection.Index == index).Select(projection => projection.Read).ToArray() ?? [];
-                if (index == 0 && bareEntries?.Length > 0)
+                if (index == 0 && bareEntries != null)
                 {
                     producers = [.. producers, .. bareEntries];
                     reads = [.. reads, .. payloadReads];

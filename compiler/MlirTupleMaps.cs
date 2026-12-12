@@ -7,7 +7,7 @@ internal sealed partial class MlirPlainClasses
 {
     internal sealed record TupleMap(int Creation, int[] Bindings, int[] Reads, int[] Writes, int[] Iterations,
         (int Name, int Value)[] Initializers, TupleResult Values, int[] Aliases, (int Read, int Index)[] Projections,
-        int[] BareEntries, int[] PayloadReads);
+        int[] BareEntries, int[] PayloadReads, (int Assignment, int Operand)[] Unwraps);
     internal sealed record TupleMapLayout(Field[] Fields, bool Ordered, Field Tag = null);
 
     internal readonly List<TupleMap> TupleMapCandidates = [];
@@ -22,6 +22,8 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field> TupleMapTags = [];
     internal readonly Dictionary<int, Field> TupleMapPayloadReads = [];
     internal readonly HashSet<int> TupleMapBareElements = [];
+    internal readonly HashSet<int> TupleMapUnwrapOperands = [];
+    internal readonly Dictionary<int, int> TupleMapUnwraps = [];
 
     internal void PlanTupleMaps(Compiler c, MlirCapturePlan captures)
     {
@@ -74,6 +76,7 @@ internal sealed partial class MlirPlainClasses
             var projections = new List<(int Read, int Index)>();
             var bareEntries = new List<int>();
             var payloadReads = new HashSet<int>();
+            var unwraps = new List<(int Assignment, int Operand)>();
             if (incoming[creation] != 1 || TupleObject(creation) && !AddInitializers() ||
                 !(declarationId == 0 ? ForwardArgument(captures.Parents.at(creation), creation) : AddBinding(declarationId)) ||
                 reads.Count == 0 && iterations.Count == 0 || literals.Count == 0 ||
@@ -81,9 +84,10 @@ internal sealed partial class MlirPlainClasses
             if (bareEntries.Count != 0 && (patterns.Count != 0 || writes.Count != 0 ||
                 literals[0].Elements.Length != 2)) continue;
             TupleMapBareElements.UnionWith(bareEntries);
+            TupleMapUnwrapOperands.UnionWith(unwraps.Select(unwrap => unwrap.Operand));
             TupleMapCandidates.Add(new(creation, bindings.ToArray(), reads.ToArray(), writes.ToArray(), iterations.ToArray(),
                 initializers.ToArray(), new(patterns.ToArray(), literals.ToArray()), aliases.ToArray(), projections.ToArray(),
-                bareEntries.ToArray(), payloadReads.ToArray()));
+                bareEntries.ToArray(), payloadReads.ToArray(), unwraps.ToArray()));
 
             bool AddInitializers()
             {
@@ -162,12 +166,84 @@ internal sealed partial class MlirPlainClasses
             {
                 if (incoming[id] != 1 || !captures.Declarations.TryGetValue(id, out var lexical) ||
                     lexical.Scope <= 0 || lexical.IsVar || lexical.IsParameter ||
-                    lexical.Source is not { kind: NodeKind.Variable, constant: true } local ||
+                    lexical.Source is not { kind: NodeKind.Variable } local ||
                     local.left != initializer || captures.Captured.Contains(local.symbol) ||
                     declarations[local.symbol].Count() != 1 || !names[local.symbol].Any())
                     return false;
-                return aliases.Add(local.symbol) && names[local.symbol].All(read =>
-                    captures.BindingPrecedes(id, read, incoming, c) && UseTuple(read));
+                if (!aliases.Add(local.symbol)) return false;
+                var references = names[local.symbol];
+                if (local.constant)
+                    return references.All(read => captures.BindingPrecedes(id, read, incoming, c) && UseTuple(read));
+                var targets = references.Where(read => N(captures.Parents.at(read)) is { kind: NodeKind.Assign } assignment &&
+                    assignment.left == read).ToArray();
+                if (targets.Length != 1 || !FindUnwrap(id, local.symbol, targets[0], out int branch, out int operand))
+                    return false;
+                unwraps.Add((captures.Parents.at(targets[0]), operand));
+                return references.All(read => captures.BindingPrecedes(id, read, incoming, c) &&
+                    (read == targets[0] || (captures.BindingPrecedes(branch, read, incoming, c) ?
+                        UsePayload(read) : UseTuple(read))));
+            }
+
+            bool FindUnwrap(int declaration, int symbol, int target, out int branchId, out int operand)
+            {
+                branchId = 0;
+                int assignment = captures.Parents.at(target);
+                var write = N(assignment);
+                operand = write.right;
+                if (!MlirCapturePlan.PlainAssignment(write, c) || incoming[assignment] != 1 || incoming[target] != 1)
+                    return false;
+                while (N(operand) is { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0,
+                    children: 0, type: not 0 } assertion &&
+                    get_type(assertion.type, c).kind is TypeKind.Array or TypeKind.Shape or TypeKind.Any or TypeKind.Unknown &&
+                    is_text(get_token(assertion.token, c).text, "as", c))
+                {
+                    if (incoming[operand] != 1) return false;
+                    operand = assertion.left;
+                }
+                int receiver = N(operand).left;
+                if (N(receiver) is not { kind: NodeKind.Name } name || name.symbol != symbol ||
+                    TupleIndex(operand, receiver) != 0) return false;
+
+                int expression = assignment;
+                int statement = captures.Parents.at(expression);
+                while (N(statement) is { kind: NodeKind.Sequence, left: not 0, right: not 0, third: 0,
+                    fourth: 0, children: 0 } sequence && sequence.right == expression)
+                {
+                    if (incoming[statement] != 1) return false;
+                    expression = statement;
+                    statement = captures.Parents.at(statement);
+                }
+                if (N(statement) is not { kind: NodeKind.Expression, next: 0 } final ||
+                    final.left != expression || incoming[statement] != 1) return false;
+                int arm = captures.Parents.at(statement);
+                if (N(arm).kind == NodeKind.Block && incoming[arm] == 1)
+                    statement = arm;
+
+                branchId = captures.Parents.at(statement);
+                var branch = N(branchId);
+                if (branch is not { kind: NodeKind.If, name: 0, left: not 0 } ||
+                    branch.right != statement || incoming[branchId] != 1) return false;
+                var test = N(branch.left);
+                if (!IsCertifiedArrayTest(test, c) || incoming[branch.left] != 1 || incoming[test.children] != 1 ||
+                    N(test.children) is not { kind: NodeKind.Name } argument || argument.symbol != symbol) return false;
+                int block = captures.Parents.at(declaration);
+                // A loop must reinitialize the entry each time it tests it.
+                if (captures.Parents.at(branchId) != block)
+                {
+                    if (!MlirCapturePlan.IsDeclaratorGroup(block, incoming, c)) return false;
+                    block = captures.Parents.at(block);
+                }
+                return captures.Parents.at(branchId) == block &&
+                    captures.BindingPrecedes(declaration, branchId, incoming, c);
+            }
+
+            bool UsePayload(int receiver)
+            {
+                int id = captures.Parents.at(receiver);
+                if (id == 0 || incoming[id] != 1 || incoming[receiver] != 1) return false;
+                var use = N(id);
+                return (use.kind == NodeKind.Array || use.kind == NodeKind.Call && use.left != receiver ||
+                    captures.OwnedArrayUse(receiver, c)) && payloadReads.Add(receiver);
             }
 
             bool UseTuple(int receiver)
@@ -188,8 +264,7 @@ internal sealed partial class MlirPlainClasses
                     if (!IsCertifiedArrayTest(test, c) || incoming[branch.left] != 1 || incoming[test.children] != 1 ||
                         N(test.children) is not { kind: NodeKind.Name } argument || argument.symbol != symbol) continue;
                     if (child == branch.right) return AddProjection(receiver);
-                    return (use.kind is NodeKind.Index or NodeKind.Property) && use.left == receiver &&
-                        captures.OwnedArrayUse(receiver, c) && payloadReads.Add(receiver);
+                    return UsePayload(receiver);
                 }
                 return false;
             }
@@ -197,15 +272,20 @@ internal sealed partial class MlirPlainClasses
             bool AddProjection(int receiver)
             {
                 int id = captures.Parents.at(receiver);
+                if (TupleIndex(id, receiver) is not {} index) return false;
+                projections.Add((id, index));
+                return true;
+            }
+
+            int? TupleIndex(int id, int receiver)
+            {
                 if (incoming[receiver] != 1 || id == 0 || incoming[id] != 1 ||
                     N(id) is not { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } index ||
                     index.left != receiver || incoming[index.right] != 1 ||
                     N(index.right) is not { kind: NodeKind.Number, token: not 0 } key ||
-                    !ReadOnlyUse(id, c, captures.Parents, stopAtOuterProperty: true)) return false;
+                    !ReadOnlyUse(id, c, captures.Parents, stopAtOuterProperty: true)) return null;
                 double value = number(get_token(key.token, c).text, c);
-                if (!(value >= 0 && value < int.MaxValue) || value != Math.Truncate(value)) return false;
-                projections.Add((id, (int)value));
-                return true;
+                return value >= 0 && value < int.MaxValue && value == Math.Truncate(value) ? (int)value : null;
             }
 
             bool ForwardArgument(int call, int argument)

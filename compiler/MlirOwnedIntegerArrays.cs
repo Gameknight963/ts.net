@@ -28,7 +28,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, string> OwnedArrayRecordFields = [];
     internal readonly Dictionary<int, int> RequiredByteListFields = [];
     internal readonly HashSet<int> PresentByteListInitializers = [];
-    internal readonly HashSet<int> PresentMixedTuplePayloads = [];
+    internal readonly HashSet<int> PresentTupleMapPayloads = [];
     internal readonly Dictionary<int, string> ClassArrayFieldStorage = [];
     internal readonly Dictionary<int, string> PayloadArrayViewStorage = [];
     internal readonly HashSet<int> OwnedArrayAssertions = [];
@@ -358,6 +358,7 @@ internal sealed partial class MlirCapturePlan
             string storage = values[id];
             int parent = Parents.at(id);
             var use = N(parent);
+            if (PlainClasses.TupleMapUnwrapOperands.Contains(id)) continue;
             if (use.kind == NodeKind.Property && use.left == id &&
                 PlainClasses.TupleMapBareElements.Contains(id) && PlanTupleElement(id)) continue;
             if (use.children == id && (IsArrayBufferViewTest(use, c) || MlirPlainClasses.IsCertifiedArrayTest(use, c)))
@@ -659,7 +660,8 @@ internal sealed partial class MlirCapturePlan
                     OptionalOwnedArrayLengthBindings.Add(local.symbol);
         foreach (var (id, storage) in recordFields)
             OwnedArrayRecordFields.Add(id, viewValues.Contains(id) ? ViewStorageForArray(storage) : storage);
-        if (requiredByteListFields.Count != 0 || PlainClasses.TupleMapBareElements.Count != 0)
+        if (requiredByteListFields.Count != 0 || PlainClasses.TupleMapBareElements.Count != 0 ||
+            PlainClasses.TupleMapUnwrapOperands.Count != 0)
         {
             // Branch plans already prove that every write supplies a present byte array.
             var presentSnapshots = activeByteRecords.Where(record => record.Branches.Count != 0)
@@ -675,10 +677,10 @@ internal sealed partial class MlirCapturePlan
                         PresentByteListInitializers.Add(id);
                 }
             foreach (var map in PlainClasses.TupleMapCandidates)
-                if (map.BareEntries.Length != 0)
+                if (map.BareEntries.Length != 0 || map.Unwraps.Length != 0)
                 {
                     var producers = map.BareEntries.Concat(map.Values.Returns.Select(tuple => tuple.Elements[0]));
-                    PresentMixedTuplePayloads.UnionWith(producers.Where(id => PresentListValue(id, budget: 16)));
+                    PresentTupleMapPayloads.UnionWith(producers.Where(id => PresentListValue(id, budget: 16)));
                 }
 
             bool PresentListValue(int id, int budget)
@@ -1913,14 +1915,14 @@ internal sealed partial class MlirFrontend
                 return Boolean(false);
             }
             var value = Expression(call.children);
+            if (MlirCapturePlan.OwnedIntegerStorage(value.Type) || MlirCapturePlan.ArrayViewStorage(value.Type))
+                return testForView ? OwnedArrayPresent(value) : Boolean(false);
             if (!testForView && argument.kind == NodeKind.Name &&
                 owner.captures.PlainClasses.TupleMapTags.TryGetValue(argument.symbol, out var tag))
                 return ReadClrField(value, tag);
             if (!testForView && (owner.captures.PlainClasses.TupleMapReads.Contains(call.children) ||
                 argument.kind == NodeKind.Name && owner.captures.PlainClasses.TupleMapAliases.Contains(argument.symbol)))
                 return Boolean(true);
-            if (MlirCapturePlan.OwnedIntegerStorage(value.Type) || MlirCapturePlan.ArrayViewStorage(value.Type))
-                return testForView ? OwnedArrayPresent(value) : Boolean(false);
             if (testForView && (value.Type is "f64" or "i1" or "!tsnet.string" or "void" or
                 NumericArrayStorage or StringArrayStorage or RegExpArrayStorage or ByteRecordStorage or
                 MlirCapturePlan.PrimitiveValueStorage || value.Type.StartsWith("!tsnet.clr_record", StringComparison.Ordinal)))

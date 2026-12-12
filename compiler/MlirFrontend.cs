@@ -2939,6 +2939,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (owner.captures.PlainClasses.TupleMapReads.Contains(id)) return ReadTupleMap(N(id));
             if (owner.captures.PlainClasses.TupleMapPayloadReads.TryGetValue(id, out var payload))
                 return ReadClrField(Read(N(id)), payload);
+            if (owner.captures.PlainClasses.TupleMapUnwraps.TryGetValue(id, out int operand))
+                return Expression(operand);
             if (owner.captures.PlainClasses.TupleMapWrites.Contains(id)) return WriteTupleMap(N(id));
             if (owner.captures.ProjectedCallbackReads.Contains(id)) return Expression(N(id).left);
             if (owner.captures.ProjectedCallbackOptionValues.TryGetValue(id, out var option))
