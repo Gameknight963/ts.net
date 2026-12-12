@@ -44,7 +44,11 @@ function numericState(input: string) {
     let maybePosition: number = 0, maybePrevious: number = 0;
     let ratio: number = -0;
     return {
-        step(): void { previous = position; position++; },
+        step(skip: boolean) {
+            if (skip) return;
+            previous = position;
+            position++;
+        },
         resetPosition(value: number): void { position = value; },
         set(value: number): void { maybePosition = value; maybePrevious = maybePosition; },
         snapshot(): number { return inputLength + position * 10 + previous; },
@@ -56,8 +60,9 @@ function numericState(input: string) {
 
 const numbers: number[] = [5];
 const state = numericState("sample");
-state.step();
-state.step();
+state.step(true);
+state.step(false);
+state.step(false);
 console.log(state.snapshot(), state.reciprocal());
 state.set(numbers[0]);
 console.log(state.missing());

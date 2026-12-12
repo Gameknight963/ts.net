@@ -501,6 +501,9 @@ internal sealed partial class MlirPlainClasses
                 foreach (int sibling in edges[methodId])
                     if (live.Add(sibling)) reachable.Enqueue(sibling);
             var liveSiblingCalls = siblingCalls.Where(entry => live.Contains(Owner(entry.Key))).ToArray();
+            var directCallsByMethod = calls.Concat(liveSiblingCalls).ToLookup(call => call.Value, call => call.Key);
+            var conditionalMethods = conditionalCalls.Values.SelectMany(choice =>
+                new[] { choice.WhenTrue.symbol, choice.WhenFalse.symbol }).ToHashSet();
 
             if (!hasExecutablePrelude) SelectDefinedNumberCaptures(live);
 
@@ -533,8 +536,14 @@ internal sealed partial class MlirPlainClasses
                 Methods.Add(method.symbol);
                 ClosureMethods.Add(method.symbol, closure);
                 ClosedClosureObjectMethods.Add(method.symbol);
+                var directSites = directCallsByMethod[method.symbol];
+                if (!conditionalMethods.Contains(method.symbol) && directCallsByMethod.Contains(method.symbol) &&
+                    get_type(method.type, c).kind is TypeKind.Void or TypeKind.Any &&
+                    MlirCapturePlan.HasOnlyBareReturns(method.left, c) &&
+                    directSites.All(call => IsDiscardedExpression(call, c, captures, incoming)))
+                    VoidFunctions.Add(method.symbol);
                 captures.SelectStringDefaults(c, method,
-                    calls.Concat(liveSiblingCalls).Where(call => call.Value == method.symbol).Select(call => call.Key)
+                    directSites
                         .Concat(conditionalCalls.Where(call => call.Value.WhenTrue.symbol == method.symbol ||
                             call.Value.WhenFalse.symbol == method.symbol).Select(call => call.Key)).ToArray(), names);
                 if (selfReturns.Contains(methodId)) RecordResults.Add(method.symbol, layout);
