@@ -47,6 +47,7 @@ static class TypedCodeChecks
         CheckRecursiveInlining(session);
         CheckProjectedByteStores(session);
         CheckStringScanBindings(session);
+        CheckOptionalStringGuard(session);
         Console.WriteLine("PASS typed emission and rejection of dynamic storage, runtime calls, and entry points");
 
         void Reject(string source, MlirExternalBinding? externalBinding = null, bool runtimeEntry = false)
@@ -141,6 +142,69 @@ static class TypedCodeChecks
                 ^joined(%either: i1):
                 cf.cond_br %either, ^done, ^advance
                 """);
+    }
+
+    static void CheckOptionalStringGuard(MlirSession session)
+    {
+        const string source = """
+            module {
+              func.func private @__tsnet_require_string(!tsnet.string, i1) -> !tsnet.string
+              func.func private @__tsnet_require_nullable_string(!tsnet.optional_string) -> !tsnet.string
+              func.func @require(%input: !tsnet.optional_string, %other: !tsnet.optional_string) -> !tsnet.string {
+                %payload = "tsnet.string_payload"(%input) : (!tsnet.optional_string) -> !tsnet.string
+                %defined = "tsnet.string_defined"(%input) : (!tsnet.optional_string) -> i1
+                %result = func.call @__tsnet_require_string(%payload, %defined) : (!tsnet.string, i1) -> !tsnet.string
+                return %result : !tsnet.string
+              }
+            }
+            """;
+        const string original = "MlirRequireString", fused = "MlirRequireNullableString";
+        var bindings = new Dictionary<string, MlirExternalBinding>
+        {
+            ["__tsnet_require_string"] = new("Tsnet.Runtime", "", "Js", original),
+            ["__tsnet_require_nullable_string"] = new("Tsnet.Runtime", "", "Js", fused),
+        };
+        byte[] Compile(string input, string pipeline = MlirSession.TypedDefaultPipeline, bool typed = true) =>
+            session.CompileAssembly(input, "OptionalStringGuard", bindings, pipeline: pipeline, noDynamic: typed);
+        static HashSet<string> References(byte[] image)
+        {
+            using var pe = new PEReader(new MemoryStream(image));
+            var metadata = pe.GetMetadataReader();
+            return metadata.MemberReferences.Select(handle => metadata.GetString(metadata.GetMemberReference(handle).Name)).ToHashSet();
+        }
+        var image = Compile(source);
+        var optimized = References(image);
+        if (!optimized.Contains(fused) || optimized.Overlaps([original, "MlirNullableStringPayload", "MlirNullableStringDefined"]))
+            throw new InvalidOperationException("A required optional string should use one runtime call");
+        var raw = References(Compile(source, "builtin.module()"));
+        if (!raw.Contains(original) || raw.Contains(fused))
+            throw new InvalidOperationException("The raw pipeline must preserve the two-argument guard");
+        string mixed = source.Replace("string_defined\"(%input)", "string_defined\"(%other)");
+        var mixedImage = Compile(mixed);
+        var mixedRefs = References(mixedImage);
+        if (!mixedRefs.Contains(original) || mixedRefs.Contains(fused))
+            throw new InvalidOperationException("Projections from different strings must retain the original guard");
+
+        var context = new AssemblyLoadContext("OptionalStringGuard", isCollectible: true);
+        try
+        {
+            var require = context.LoadFromStream(new MemoryStream(image)).GetType("Program", true)!
+                .GetMethod("require")!.CreateDelegate<Func<string?, string?, string>>();
+            if (require("text", null) != "text" || require("", null) != "")
+                throw new InvalidOperationException("The fused guard changed a defined string");
+            try
+            {
+                require(null, "text");
+                throw new Exception("The fused guard accepted a missing string");
+            }
+            catch (InvalidOperationException error) when (error.Message == "Cannot read property of undefined") { }
+        }
+        finally { context.Unload(); }
+
+        bindings["__tsnet_require_string"] = new("CustomAssembly", "", "Custom", "CustomRequireString");
+        var remapped = References(Compile(source, MlirSession.DefaultPipeline, typed: false));
+        if (!remapped.Contains("CustomRequireString") || remapped.Contains(fused))
+            throw new InvalidOperationException("The guard must preserve a caller-provided runtime binding");
     }
 
     static void CheckProjectedByteStores(MlirSession session)

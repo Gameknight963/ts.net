@@ -47,6 +47,10 @@ public static partial class Js
         throw new InvalidOperationException("Cannot read property of undefined");
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static string MlirRequireNullableString(string value) => value ??
+        throw new InvalidOperationException("Cannot read property of undefined");
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int MlirStringDispatchLength(string value) => value?.Length ?? -1;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

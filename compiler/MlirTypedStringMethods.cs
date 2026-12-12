@@ -17,6 +17,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_upper_text(!tsnet.string) -> !tsnet.string
           func.func private @__tsnet_slice_text(!tsnet.string, !tsnet.number, !tsnet.number) -> !tsnet.string
           func.func private @__tsnet_substring_text(!tsnet.string, !tsnet.number, !tsnet.number) -> !tsnet.string
+          func.func private @__tsnet_require_nullable_string(!tsnet.optional_string) -> !tsnet.string
           func.func private @__tsnet_read_char_code(!tsnet.string, !tsnet.number) -> f64
           func.func private @__tsnet_scan_code_unit(!tsnet.string, f64, f64) -> f64
           func.func private @__tsnet_scan_any_code_unit(!tsnet.string, f64, f64, f64, f64) -> f64
@@ -50,6 +51,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_upper_text", new("Tsnet.Runtime", "", "Js", "MlirUpperText"));
         bindings.Add("__tsnet_slice_text", new("Tsnet.Runtime", "", "Js", "MlirSliceText"));
         bindings.Add("__tsnet_substring_text", new("Tsnet.Runtime", "", "Js", "MlirSubstringText"));
+        bindings.Add("__tsnet_require_nullable_string", new("Tsnet.Runtime", "", "Js", "MlirRequireNullableString"));
         bindings.Add("__tsnet_read_char_code", new("Tsnet.Runtime", "", "Js", "MlirReadCharCode"));
         bindings.Add("__tsnet_scan_code_unit", new("Tsnet.Runtime", "", "Js", "MlirScanCodeUnit"));
         bindings.Add("__tsnet_scan_any_code_unit", new("Tsnet.Runtime", "", "Js", "MlirScanAnyCodeUnit"));

@@ -97,11 +97,15 @@ public sealed class MlirSession : IDisposable
         // A caller of the managed bridge can bind the same external symbol to
         // different code. The built-in pipelines may only combine these calls
         // when the assembly will use the corresponding runtime methods.
-        bool stringScans = RuntimeBinding("__tsnet_require_string", "MlirRequireString") &&
+        bool requireString = RuntimeBinding("__tsnet_require_string", "MlirRequireString");
+        bool stringScans = requireString &&
             RuntimeBinding("__tsnet_read_char_code", "MlirReadCharCode") &&
             RuntimeBinding("__tsnet_scan_code_unit", "MlirScanCodeUnit");
-        string scanPass = !stringScans ? "," : RuntimeBinding("__tsnet_scan_any_code_unit", "MlirScanAnyCodeUnit")
-            ? ",tsnet-string-scans," : ",tsnet-string-scans{allow-any=false},";
+        bool stringGuards = requireString && RuntimeBinding("__tsnet_require_nullable_string", "MlirRequireNullableString");
+        bool scanAny = stringScans && RuntimeBinding("__tsnet_scan_any_code_unit", "MlirScanAnyCodeUnit");
+        string scanPass = !stringScans && !stringGuards ? "," :
+            $",tsnet-string-scans{{allow-scans={Flag(stringScans)} allow-any={Flag(scanAny)} fold-guards={Flag(stringGuards)}}},";
+        static string Flag(bool enabled) => enabled ? "true" : "false";
         MlirModuleSnapshot OptimizeForBindings(string passes) => OptimizeSnapshot(source,
             passes.Replace(",tsnet-string-scans,", scanPass, StringComparison.Ordinal), allowUnregisteredDialects);
 

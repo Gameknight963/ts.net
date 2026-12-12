@@ -259,7 +259,9 @@ struct StringScans final : PassWrapper<StringScans, OperationPass<ModuleOp>> {
     StringScans() = default;
     StringScans(const StringScans &other) : PassWrapper(other) {}
 
+    Option<bool> allowScans{*this, "allow-scans", llvm::cl::desc("Enable code-unit scans"), llvm::cl::init(true)};
     Option<bool> allowAny{*this, "allow-any", llvm::cl::desc("Enable scans with multiple code units"), llvm::cl::init(true)};
+    Option<bool> foldGuards{*this, "fold-guards", llvm::cl::desc("Combine optional string projections at a runtime guard"), llvm::cl::init(false)};
     StringRef getArgument() const override { return "tsnet-string-scans"; }
     StringRef getDescription() const override { return "Use a span search for effect-free code-unit scans"; }
 
@@ -274,17 +276,33 @@ struct StringScans final : PassWrapper<StringScans, OperationPass<ModuleOp>> {
             external(module, "__tsnet_scan_code_unit", {string, f64, f64}, {f64}),
             allowAny ? external(module, "__tsnet_scan_any_code_unit", {string, f64, f64, f64, f64}, {f64}) : func::FuncOp{},
         };
-        if (!imports.readCharCode || !imports.scan) return;
-        for (auto function : module.getOps<func::FuncOp>()) {
-            if (function.isExternal() || function.getBody().hasOneBlock()) continue;
-            bool changed;
-            do {
-                DominanceInfo dominance(function);
-                changed = llvm::any_of(function.getBody(), [&](Block &block) {
-                    return rewriteScan(block, dominance, imports);
-                });
-            } while (changed);
+        if (allowScans && imports.readCharCode && imports.scan) {
+            for (auto function : module.getOps<func::FuncOp>()) {
+                if (function.isExternal() || function.getBody().hasOneBlock()) continue;
+                bool changed;
+                do {
+                    DominanceInfo dominance(function);
+                    changed = llvm::any_of(function.getBody(), [&](Block &block) {
+                        return rewriteScan(block, dominance, imports);
+                    });
+                } while (changed);
+            }
         }
+        // Scan recognition still needs to see the original two-argument guard.
+        if (!foldGuards || !imports.requireString) return;
+        auto requireNullable = external(module, "__tsnet_require_nullable_string",
+            {tsnet::OptionalStringType::get(context)}, {string});
+        if (!requireNullable) return;
+        module.walk([&](func::CallOp call) {
+            if (!calls(call, imports.requireString)) return;
+            auto payload = call.getOperand(0).getDefiningOp<tsnet::StringPayloadOp>();
+            auto defined = call.getOperand(1).getDefiningOp<tsnet::StringDefinedOp>();
+            if (!payload || !defined || payload->getOperand(0) != defined->getOperand(0)) return;
+            OpBuilder builder(call);
+            auto checked = builder.create<func::CallOp>(call.getLoc(), requireNullable, ValueRange{payload->getOperand(0)});
+            call.getResult(0).replaceAllUsesWith(checked.getResult(0));
+            call.erase();
+        });
     }
 };
 } // namespace
