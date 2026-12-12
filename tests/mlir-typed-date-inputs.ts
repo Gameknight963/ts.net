@@ -26,3 +26,17 @@ function fromBoolean(options: { value?: boolean }): number {
 
 console.log(fromBoolean({ value: false }), fromBoolean({ value: true }), fromBoolean({}));
 console.log(+(new Date(void fallback() as any) as unknown as number));
+
+function conditionalStamp(options: { mtime?: string }): number {
+    return +(new Date(options.mtime == null ? fallback() : options.mtime) as unknown as number);
+}
+
+console.log(conditionalStamp({ mtime: "2024-01-01T00:00:00Z" }));
+console.log(conditionalStamp({ mtime: "" }));
+console.log(conditionalStamp({}));
+
+function hasTime(options: { mtime?: string }): boolean {
+    return null != options.mtime;
+}
+
+console.log(hasTime({ mtime: "" }), hasTime({}));

@@ -108,6 +108,9 @@ internal sealed partial class MlirFrontend
                     return Constant(double.NaN);
                 }
                 if (logical.kind == NodeKind.Null) return Constant(0);
+                if (logical.kind == NodeKind.Conditional)
+                    return DateBranch(Condition(logical.left), () => DateInput(logical.right),
+                        () => DateInput(logical.third), logical);
                 if (!IsLogicalExpression(id)) return ConvertInput(Expression(id));
 
                 int leftId = Unwrap(logical.left);
@@ -118,15 +121,22 @@ internal sealed partial class MlirFrontend
                 }
                 var left = Expression(leftId);
                 var test = Truthy(left, logical);
+                return owner.Op(logical) == "||" ?
+                    DateBranch(test, () => ConvertInput(left), () => DateInput(logical.right), logical) :
+                    DateBranch(test, () => DateInput(logical.right), () => ConvertInput(left), logical);
+            }
+
+            Value DateBranch(Value test, Func<Value> whenTrue, Func<Value> whenFalse, Node source)
+            {
                 var prior = initialized;
-                initialized = new(prior);
-                try
+                return Merge(test, () => Emit(whenTrue), () => Emit(whenFalse), source);
+
+                Value Emit(Func<Value> arm)
                 {
-                    return owner.Op(logical) == "||" ?
-                        Merge(test, () => ConvertInput(left), () => DateInput(logical.right), logical) :
-                        Merge(test, () => DateInput(logical.right), () => ConvertInput(left), logical);
+                    initialized = new(prior);
+                    try { return arm(); }
+                    finally { initialized = prior; }
                 }
-                finally { initialized = prior; }
             }
 
             int Unwrap(int id)

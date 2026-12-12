@@ -26,16 +26,18 @@ internal sealed partial class MlirFrontend
 
         Value CompareWithMissingLiteral(Node comparison, int literal, Value operand)
         {
+            string op = owner.Op(comparison);
             if (operand.Type == StringOrByteViewStorage && N(literal).kind == NodeKind.Undefined)
             {
                 var equal = CompareStringOrByteView(operand, new("", "void", Missing: true), comparison);
-                return owner.Op(comparison) == "===" ? equal : Not(equal);
+                return op == "===" ? equal : Not(equal);
             }
             if (operand is { Type: "void", Missing: true })
-                return Boolean(owner.Op(comparison) is "==" or "===");
-            if (N(literal).kind == NodeKind.Undefined ? Paired(operand.Type) : operand.Type is "f64" or "i1")
-                return owner.Op(comparison) is "==" or "===" ? Not(Defined(operand)) : Defined(operand);
-            var missing = operand.Type == PrimitiveValueStorage && owner.Op(comparison) is ("===" or "!==")
+                return Boolean(op is "==" or "===");
+            bool looseStringNull = owner.NoDynamic && operand.Type == "!tsnet.string" && op is "==" or "!=";
+            if (looseStringNull || (N(literal).kind == NodeKind.Undefined ? Paired(operand.Type) : operand.Type is "f64" or "i1"))
+                return op is "==" or "===" ? Not(Defined(operand)) : Defined(operand);
+            var missing = operand.Type == PrimitiveValueStorage && op is ("===" or "!==")
                 ? PrimitiveArgument(literal) : ExpressionCore(literal);
             return comparison.left == literal
                 ? BinaryValues(comparison, missing, operand) : BinaryValues(comparison, operand, missing);
