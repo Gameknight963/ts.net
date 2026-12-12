@@ -23,3 +23,20 @@ print(0);
 print(1);
 print(2);
 print(3);
+
+type FileTime = { offset: number; modified?: Date | number };
+
+function printTimestamp(header: FileTime): void {
+    console.log(header.offset, header.modified == null ? 17 : header.modified,
+        header.modified != null ? header.modified : 18);
+}
+
+function printFileTime(index: number): void {
+    const headers: FileTime[] = [];
+    headers.push({ offset: 5 }, { offset: 7 });
+    const header = headers[index];
+    printTimestamp(header);
+}
+
+printFileTime(0);
+printFileTime(1);

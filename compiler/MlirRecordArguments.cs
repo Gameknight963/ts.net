@@ -1221,6 +1221,26 @@ internal sealed partial class MlirPlainClasses
                 is_text(token, "===", c) || is_text(token, "!==", c);
         }
 
+        bool HasNumericNullishFallback(int id)
+        {
+            int test = captures.Parents.at(id);
+            var comparison = N(test);
+            if (incoming[test] != 1 || comparison.kind != NodeKind.Binary) return false;
+            int other = comparison.left == id ? comparison.right : comparison.right == id ? comparison.left : 0;
+            if (other == 0 || N(other).kind != NodeKind.Null && !MlirCapturePlan.IsExplicitUndefined(other, c)) return false;
+            int token = get_token(comparison.token, c).text;
+            bool equal = is_text(token, "==", c);
+            if (!equal && !is_text(token, "!=", c)) return false;
+            var choice = N(captures.Parents.at(test));
+            if (choice.kind != NodeKind.Conditional || choice.left != test ||
+                OptionalScalarStorage(N(equal ? choice.right : choice.third)) != "!tsnet.number") return false;
+            var read = N(id);
+            var otherRead = N(equal ? choice.third : choice.right);
+            return read.kind == NodeKind.Property && otherRead.kind == NodeKind.Property && read.name == otherRead.name &&
+                N(read.left) is { kind: NodeKind.Name } receiver &&
+                N(otherRead.left) is { kind: NodeKind.Name } otherReceiver && receiver.symbol == otherReceiver.symbol;
+        }
+
         bool HasStringFallback(int id, HashSet<int> shortCircuits)
         {
             int parent = captures.Parents.at(id);
@@ -1483,7 +1503,7 @@ internal sealed partial class MlirPlainClasses
                         storage = "!tsnet.optional_string";
                     // The comparison supplies a representation for a missing field.
                     // Every supplied value still has to match the selected layout.
-                    if (!write && storage == null && (numberFields.Contains(name) || ComparedWithNumber(id)))
+                    if (!write && storage == null && (numberFields.Contains(name) || ComparedWithNumber(id) || HasNumericNullishFallback(id)))
                         storage = "!tsnet.number";
                     if (storage == null || name == 0 || arrayFields.ContainsKey(name) || InheritedObjectProperty(name, c) ||
                         !mayWriteMissingString &&
