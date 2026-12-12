@@ -490,6 +490,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.OptionalOwnedArrayLengthBindings.Contains(node.symbol)) return "f64";
         if (captures.TextEncoderBindings.Contains(node.symbol)) return "i1";
         if (captures.TextDecoderBindings.Contains(node.symbol)) return TextDecoderStorage;
+        if (captures.DateTimestampBindings.Contains(node.symbol)) return "f64";
         if (captures.RegExpMatchBindings.Contains(node.symbol)) return MlirCapturePlan.RegExpMatchStorage;
         if (captures.StringOrRegExpParameters.Contains(node.symbol)) return MlirCapturePlan.StringOrRegExpStorage;
         if (captures.RegExpBindings.Contains(node.symbol) || node.kind == NodeKind.Function && captures.RegExpReturns.Contains(node.symbol))
@@ -3099,6 +3100,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return ConstructTypedError(id, n);
                 case NodeKind.Construct:
                 {
+                    if (owner.captures.DateTimestampConstructions.Contains(id)) return DateTimestamp(n);
                     if (N(n.left) is { kind: NodeKind.Name } constructor &&
                         owner.captures.OwnedArrayConstructorAliases.Contains(constructor.symbol))
                         Line($"\"tsnet.static_check\"() {{slot = \"{constructor.symbol}\"}} : () -> ()");
@@ -3308,6 +3310,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.DateTimestampCalls.TryGetValue(id, out var date))
+                        return DateTimestampField(date.Receiver, date.Part);
                     if (owner.captures.RecordCopyCalls.ContainsKey(id))
                     {
                         var copyTarget = N(n.left);

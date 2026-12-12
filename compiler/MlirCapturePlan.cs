@@ -261,6 +261,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanTypedArrays(c);
             result.PlanTextDecoders(c);
             result.PlanTextEncoders(c);
+            result.PlanClosedDates(c);
             result.FindLocalArrows(c);
             result.FindFixedViewArrays(c);
             result.PlanStringDefaults(c);

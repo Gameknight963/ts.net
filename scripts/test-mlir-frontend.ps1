@@ -425,6 +425,7 @@ try {
         'mlir-typed-record-list-optional-numbers',
         'mlir-typed-local-byte-view-captures',
         'mlir-typed-numeric-short-circuits',
+        'mlir-typed-local-date-getters',
         'mlir-typed-optional-array-lengths','mlir-typed-optional-array-lengths-null',
         'mlir-typed-optional-byte-records','mlir-typed-optional-byte-records-escape',
         'mlir-typed-byte-record-fields','mlir-typed-byte-record-fields-escape',
@@ -879,6 +880,13 @@ try {
             if($typedOutput -match 'func.call @__tsnet_(box_|numeric_binary)' -or
                 $typedOutput -notmatch 'func.call @__tsnet_write_uint8_array\('){
                 throw 'Expected direct numeric lowering at bitwise and typed-array operations'
+            }
+        }
+        if($fixture -eq 'mlir-typed-local-date-getters'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func.call @__tsnet_local_date_field\(' -or
+                $typedOutput -match 'func.call @__tsnet_(builtin|construct|call_method)'){
+                throw 'Expected direct timestamp construction and typed Date getters'
             }
         }
         if($fixture -eq 'mlir-typed-empty-tuple-record-copies'){
