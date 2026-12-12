@@ -81,14 +81,20 @@ internal sealed partial class MlirPlainClasses
                 map.Aliases.Any(symbol => captures.StaticBindings.ContainsKey(symbol) ||
                     LocalInstances.ContainsKey(symbol)) ||
                 Select(values, allowNested: true, map) is not {} layout) continue;
-            var mapLayout = new TupleMapLayout(layout, map.Iterations.Length != 0);
+            var tag = map.BareEntries.Length == 0 ? null : layout[^1];
+            var mapLayout = new TupleMapLayout(layout, map.Iterations.Length != 0, tag);
             TupleMapCreations.Add(map.Creation, mapLayout);
             if (map.Initializers.Length != 0) TupleMapInitializers.Add(map.Creation, map.Initializers);
             TupleMapReads.UnionWith(map.Reads);
             TupleMapWrites.UnionWith(map.Writes);
             TupleMapIterations.UnionWith(map.Iterations);
-            TupleMapAliases.UnionWith(map.Aliases);
             foreach (int symbol in map.Aliases) LocalInstances.Add(symbol, layout);
+            if (tag == null) TupleMapAliases.UnionWith(map.Aliases);
+            else
+            {
+                foreach (int symbol in map.Aliases) TupleMapTags.Add(symbol, tag);
+                foreach (int read in map.PayloadReads) TupleMapPayloadReads.Add(read, layout[0]);
+            }
             foreach (int symbol in map.Bindings)
             {
                 TupleMaps.Add(symbol, mapLayout);
@@ -146,7 +152,19 @@ internal sealed partial class MlirPlainClasses
                         !nestedReads.TryAdd(member, field)) return null;
                 }
 
-            foreach (var (literal, fields) in literals) TupleLiterals.Add(literal, fields);
+            Field tag = null;
+            if (map?.BareEntries.Length > 0)
+            {
+                if (layout[0].Storage is not (MlirCapturePlan.Uint8ArrayStorage or MlirCapturePlan.ByteViewStorage) ||
+                    map.BareEntries.Any(id => captures.OwnedArrayTupleElements.GetValueOrDefault(id) != layout[0].Storage ||
+                        !captures.PresentMixedTuplePayloads.Contains(id)) ||
+                    tuple.Returns.Any(entry => !captures.PresentMixedTuplePayloads.Contains(entry.Elements[0])))
+                    return null;
+                tag = new(TupleSlotName(layout.Length), 0, "i1", Optional: true);
+                layout = [.. layout, tag];
+            }
+            foreach (var (literal, fields) in literals)
+                TupleLiterals.Add(literal, tag == null ? fields : [.. fields, tag]);
             foreach (var field in nestedFields)
                 if (N(field.Initializer).kind == NodeKind.Object)
                     RecordLiterals.TryAdd(field.Initializer, field.Nested);
@@ -185,17 +203,21 @@ internal sealed partial class MlirPlainClasses
                         nested = record;
                 }
                 if (storage == null && nested == null) return null;
-                int index = fields.Count;
-                if (index == slotNames.Count)
-                {
-                    var bytes = Encoding.UTF8.GetBytes("Item" + (index + 1).ToString(CultureInfo.InvariantCulture));
-                    int start = c.source.length();
-                    c.source.append(bytes);
-                    slotNames.Add(source_text(start, bytes.Length, c));
-                }
-                fields.Add(new(slotNames[index], id, storage, nested));
+                fields.Add(new(TupleSlotName(fields.Count), id, storage, nested));
             }
             return fields.ToArray();
+        }
+
+        int TupleSlotName(int index)
+        {
+            if (index == slotNames.Count)
+            {
+                var bytes = Encoding.UTF8.GetBytes("Item" + (index + 1).ToString(CultureInfo.InvariantCulture));
+                int start = c.source.length();
+                c.source.append(bytes);
+                slotNames.Add(source_text(start, bytes.Length, c));
+            }
+            return slotNames[index];
         }
     }
 }
@@ -214,11 +236,12 @@ internal sealed partial class MlirCapturePlan
             var expressions = MlirPlainClasses.RecordReturnExpressions(site.Function, c, this, returns, incoming);
             if (MlirPlainClasses.FindTupleResult(c, this, site, expressions, incoming) is {} tuple) AddColumns(tuple);
         }
-        foreach (var map in PlainClasses.TupleMapCandidates) AddColumns(map.Values, allowsViews: true, map.Projections);
+        foreach (var map in PlainClasses.TupleMapCandidates)
+            AddColumns(map.Values, allowsViews: true, map.Projections, map.BareEntries, map.PayloadReads);
         return columns;
 
         void AddColumns(MlirPlainClasses.TupleResult tuple, bool allowsViews = false,
-            (int Read, int Index)[] projections = null)
+            (int Read, int Index)[] projections = null, int[] bareEntries = null, int[] payloadReads = null)
         {
             int count = tuple.Returns[0].Elements.Length;
             var bindings = Enumerable.Range(0, count).Select(_ => new List<(int Pattern, int Symbol)>()).ToArray();
@@ -228,6 +251,11 @@ internal sealed partial class MlirCapturePlan
                 var producers = new int[tuple.Returns.Length];
                 for (int result = 0; result < producers.Length; result++) producers[result] = tuple.Returns[result].Elements[index];
                 var reads = projections?.Where(projection => projection.Index == index).Select(projection => projection.Read).ToArray() ?? [];
+                if (index == 0 && bareEntries?.Length > 0)
+                {
+                    producers = [.. producers, .. bareEntries];
+                    reads = [.. reads, .. payloadReads];
+                }
                 var column = new OwnedTupleColumn(producers, bindings[index].ToArray(), allowsViews, reads);
                 foreach (int producer in producers) columns.Add(producer, column);
             }
