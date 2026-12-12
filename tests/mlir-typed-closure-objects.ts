@@ -45,6 +45,7 @@ function numericState(input: string) {
     let ratio: number = -0;
     return {
         step(): void { previous = position; position++; },
+        resetPosition(value: number): void { position = value; },
         set(value: number): void { maybePosition = value; maybePrevious = maybePosition; },
         snapshot(): number { return inputLength + position * 10 + previous; },
         missing(): boolean { return maybePrevious === undefined; },

@@ -63,6 +63,7 @@ internal sealed partial class MlirPlainClasses
             return id;
         }
         var returns = nodes.Where(id => N(id).kind == NodeKind.Return).ToLookup(Owner);
+        var nestedFunctions = functionValues.SelectMany(group => group).ToLookup(Owner);
         int FunctionId(Node fn) => get_symbol(fn.symbol, c).function;
         bool Declaration(int id) => N(id) is { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } n &&
             captures.Declarations.TryGetValue(id, out var binding) && !binding.IsVar && !binding.IsParameter &&
@@ -419,7 +420,6 @@ internal sealed partial class MlirPlainClasses
             if (hasExecutablePrelude && sharedMixedCaptures.Count == 0) return;
             if (exposedArrays.Values.Any(symbol => !mixedFields.ContainsKey(symbol))) return;
             if (state.Count == 0 && initializers.Count == 0) return;
-            if (!hasExecutablePrelude) SelectDefinedNumberCaptures();
 
             var uses = new Queue<int>(directCalls ?? []);
             if (directCalls == null)
@@ -484,8 +484,25 @@ internal sealed partial class MlirPlainClasses
             }
             bool callsMethods = calls.Count != 0 || conditionalCalls.Count != 0;
             if (!callsMethods && (exposedReads.Count == 0 ||
-                    functionValues.SelectMany(group => group).Any(id => methodIds.Contains(Owner(id)))) ||
+                    methodIds.Any(nestedFunctions.Contains)) ||
                 comparisons.Any(id => !values.Contains(N(id).left) || !values.Contains(N(id).right))) return;
+
+            var live = new HashSet<int>(calls.Values.Select(MethodId));
+            foreach (var choice in conditionalCalls.Values)
+            {
+                live.Add(FunctionId(choice.WhenTrue));
+                live.Add(FunctionId(choice.WhenFalse));
+            }
+            // Nested function bodies have their own emission plans.
+            live.UnionWith(methodIds.Where(nestedFunctions.Contains));
+            var edges = siblingCalls.ToLookup(entry => Owner(entry.Key), entry => MethodId(entry.Value));
+            var reachable = new Queue<int>(live);
+            while (reachable.TryDequeue(out int methodId))
+                foreach (int sibling in edges[methodId])
+                    if (live.Add(sibling)) reachable.Enqueue(sibling);
+            var liveSiblingCalls = siblingCalls.Where(entry => live.Contains(Owner(entry.Key))).ToArray();
+
+            if (!hasExecutablePrelude) SelectDefinedNumberCaptures(live);
 
             var fieldNames = initializers.Select(initializer => initializer.Field.Name).Concat(exposedArrays.Keys).ToHashSet();
             int nextPrivateField = 0;
@@ -508,7 +525,7 @@ internal sealed partial class MlirPlainClasses
             foreach (int methodId in methodIds)
             {
                 var method = N(methodId);
-                if (!callsMethods)
+                if (!live.Contains(methodId))
                 {
                     ErasedFunctions.Add(method.symbol);
                     continue;
@@ -517,7 +534,7 @@ internal sealed partial class MlirPlainClasses
                 ClosureMethods.Add(method.symbol, closure);
                 ClosedClosureObjectMethods.Add(method.symbol);
                 captures.SelectStringDefaults(c, method,
-                    calls.Concat(siblingCalls).Where(call => call.Value == method.symbol).Select(call => call.Key)
+                    calls.Concat(liveSiblingCalls).Where(call => call.Value == method.symbol).Select(call => call.Key)
                         .Concat(conditionalCalls.Where(call => call.Value.WhenTrue.symbol == method.symbol ||
                             call.Value.WhenFalse.symbol == method.symbol).Select(call => call.Key)).ToArray(), names);
                 if (selfReturns.Contains(methodId)) RecordResults.Add(method.symbol, layout);
@@ -525,8 +542,7 @@ internal sealed partial class MlirPlainClasses
             foreach (var (symbol, moduleBinding) in aliases)
                 (moduleBinding ? Instances : LocalInstances).Add(symbol, layout);
             foreach (var (call, method) in calls) Calls.Add(call, method);
-            if (callsMethods)
-                foreach (var (call, method) in siblingCalls) SiblingClosureCalls.Add(call, method);
+            foreach (var (call, method) in liveSiblingCalls) SiblingClosureCalls.Add(call, method);
             foreach (var (call, choice) in conditionalCalls) ConditionalClosureCalls.Add(call, choice);
             foreach (var (read, field) in exposedReads)
             {
@@ -589,7 +605,9 @@ internal sealed partial class MlirPlainClasses
                     receiver.symbol == symbol);
             }
 
-            void SelectDefinedNumberCaptures()
+            int MethodId(int symbol) => get_symbol(symbol, c).function;
+
+            void SelectDefinedNumberCaptures(HashSet<int> liveMethods)
             {
                 var present = new HashSet<int>();
                 foreach (int id in stateDeclarations)
@@ -609,11 +627,13 @@ internal sealed partial class MlirPlainClasses
 
                 bool PreservesNumber(int read)
                 {
+                    int reader = Owner(read);
+                    if (methodIds.Contains(reader) && !liveMethods.Contains(reader)) return true;
                     if (ReadOnlyUse(read, c, captures.Parents, stopAtOuterProperty: true)) return true;
                     int parent = Parent(read);
                     var write = N(parent);
                     if (write.left != read || write.third != 0 || write.fourth != 0 || write.children != 0 ||
-                        incoming[parent] != 1 || N(Parent(parent)).kind == NodeKind.Binding || !methodIds.Contains(Owner(read)))
+                        incoming[parent] != 1 || N(Parent(parent)).kind == NodeKind.Binding || !liveMethods.Contains(reader))
                         return false;
                     int op = get_token(write.token, c).text;
                     return write.kind switch
