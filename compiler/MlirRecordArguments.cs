@@ -217,6 +217,7 @@ internal sealed partial class MlirPlainClasses
             .SelectMany(tuple => tuple.Elements).Where(id => N(id).kind == NodeKind.Name).ToHashSet();
         var tupleRecords = new Dictionary<int, RecordBinding>();
         var tupleRecordAliases = new Dictionary<int, int>();
+        var tupleRecordProjections = new Dictionary<int, RecordBinding>();
         var visitorReaders = new Dictionary<int, HashSet<int>>();
         var visitorHelpersByBody = captures.ProvisionalVisitorHelpers.Values
             .ToDictionary(helper => get_symbol(helper.Arrow.Sites.Function.symbol, c).function);
@@ -320,7 +321,7 @@ internal sealed partial class MlirPlainClasses
             return node.kind switch
             {
                 NodeKind.Name => bindings.GetValueOrDefault(node.symbol),
-                NodeKind.Index => elementOrigins.GetValueOrDefault(id),
+                NodeKind.Index => tupleRecordProjections.GetValueOrDefault(id) ?? elementOrigins.GetValueOrDefault(id),
                 NodeKind.Property when ExposedClosureRecordReads.TryGetValue(id, out int source) =>
                     bindings.GetValueOrDefault(source),
                 _ => resultCalls.GetValueOrDefault(id)
@@ -538,7 +539,7 @@ internal sealed partial class MlirPlainClasses
             if (Origin(id) is { } input)
             {
                 Connect(binding, input);
-                if (node.kind == NodeKind.Index &&
+                if (node.kind == NodeKind.Index && !tupleRecordProjections.ContainsKey(id) &&
                     (input.RecursiveListElements || binding.Lexical is { IsParameter: false } ||
                         directRecordParameters.Contains(binding) || directRecordResults.Contains(binding)))
                 {
@@ -714,7 +715,7 @@ internal sealed partial class MlirPlainClasses
         var directCalls = FindRootCallSites(c, captures, names, functionValues, incoming)
             .Concat(captures.ProvisionalVisitorHelpers.Values.Select(helper => helper.Arrow.Sites))
             .Where(site => !captures.IsUncalledPrivateArrow(site.Function, c)).ToArray();
-        RegisterTupleRecordAliases();
+        RegisterTupleRecordInputs();
         var recordCalls = directCalls.AsEnumerable();
         bool HasScalarDefault(Node parameter) => OrdinaryDefaultParameter(parameter) && parameter.type != 0 &&
             get_type(parameter.type, c).kind is TypeKind.Boolean or TypeKind.Number;
@@ -888,6 +889,7 @@ internal sealed partial class MlirPlainClasses
         foreach (int read in ExposedClosureRecordReads.Keys)
             if (Origin(read) is {} source) AddUse(source, read);
         foreach (var (index, list) in elementOrigins) AddUse(list, index);
+        foreach (var (projection, record) in tupleRecordProjections) AddUse(record, projection);
 
         bool PresentListItem(int id, int budget = 64)
         {
@@ -1880,12 +1882,15 @@ internal sealed partial class MlirPlainClasses
         foreach (var (input, binding) in tupleRecords)
             if (valid.TryGetValue(binding, out var root) && layouts.TryGetValue(root, out var layout))
                 typedTupleRecords.Add(input, layout);
-        SelectTupleResults(c, captures, directCalls, RecordReturns, names, declarations, incoming, typedTupleRecords);
+        var typedTupleProjections = tupleRecordProjections.Where(entry => HasLayout(entry.Value))
+            .ToDictionary(entry => entry.Key, entry => layouts[valid[entry.Value]]);
+        SelectTupleResults(c, captures, directCalls, RecordReturns, names, declarations, incoming,
+            typedTupleRecords, typedTupleProjections);
         if (AuditedTupleRecordBindings.Any(entry =>
             !RecordPatterns.TryGetValue(entry.Value, out var fields) || !fields.Any(field => field.Symbol == entry.Key)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A forwarded tuple record needs a proven tuple layout.");
 
-        void RegisterTupleRecordAliases()
+        void RegisterTupleRecordInputs()
         {
             if (TupleMapCandidates.Count == 0) return;
             var directArguments = directCalls.SelectMany(site => site.Arguments).SelectMany(arguments => arguments).ToHashSet();
@@ -1896,6 +1901,27 @@ internal sealed partial class MlirPlainClasses
                 var tuples = map.Values.Returns.Where(tuple =>
                     !captures.InDeadByteRecordArm(tuple.Expression, c, incoming)).ToArray();
                 if (tuples.Length == 0) continue;
+                foreach (var column in map.Projections.Where(projection => directArguments.Contains(projection.Read) &&
+                    CouldBeRecord(N(projection.Read)) && projection.Index < tuples[0].Elements.Length)
+                    .GroupBy(projection => projection.Index))
+                {
+                    var producers = tuples.Select(tuple => tuple.Elements[column.Key]).ToArray();
+                    if (producers.Any(id => incoming[id] != 1 ||
+                        !(N(id).kind == NodeKind.Object && !tupleRecords.ContainsKey(id) ||
+                          N(id).kind == NodeKind.Name && Origin(id) != null)) ||
+                        column.Any(projection => tupleRecordProjections.ContainsKey(projection.Read))) continue;
+                    var record = new RecordBinding { StoredInTuple = true };
+                    foreach (int producer in producers)
+                    {
+                        if (N(producer).kind == NodeKind.Name) Connect(record, Origin(producer));
+                        else
+                        {
+                            tupleRecords.Add(producer, record);
+                            AddInput(record, producer);
+                        }
+                    }
+                    foreach (var (read, _) in column) tupleRecordProjections.Add(read, record);
+                }
                 foreach (int pattern in map.Values.Patterns)
                 {
                     int slot = 0;
