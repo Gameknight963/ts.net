@@ -1,6 +1,6 @@
 export {};
 
-type Options = { level?: number };
+type Options = { level?: number; note?: string; stamp?: number };
 type Entries = Record<string, [Uint8Array, Options]>;
 
 const merge = <A, B>(left: A, right: B): A & B => {
@@ -25,10 +25,10 @@ function printFiles(options?: Options): void {
     for (const name in entries) {
         const [bytes, fileOptions] = entries[name];
         const header = merge(fileOptions, { stamp: 9 });
-        console.log(name, bytes[0], headerSize(header));
+        console.log(name, bytes[0], headerSize(header), header.note || "-");
     }
 }
 
 printFiles();
 printFiles({ level: undefined });
-printFiles({ level: 2 });
+printFiles({ level: 2, note: "archive", stamp: 99 });

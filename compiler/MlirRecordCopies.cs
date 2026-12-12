@@ -5,7 +5,7 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
-    internal sealed record RecordCopy(int[] Inputs, int EmptyInput, int[] OutputProperties);
+    internal sealed record RecordCopy(int[] Inputs, int TupleInput, int[] OutputProperties);
     internal readonly Dictionary<int, RecordCopy> RecordCopyCalls = [];
     internal readonly HashSet<int> RecordCopyFunctions = [];
     readonly Dictionary<int, RecordCopy> recordCopyCandidates = [];
@@ -101,7 +101,7 @@ internal sealed partial class MlirCapturePlan
         RecordCopy CopyFromLiterals(int[] arguments)
         {
             var output = new Dictionary<int, int>();
-            int emptyInput = 0;
+            int tupleInput = 0;
             foreach (int argument in arguments)
             {
                 var literal = N(argument);
@@ -109,7 +109,7 @@ internal sealed partial class MlirCapturePlan
                     tupleBindings[literal.symbol].Count() == 1 &&
                     BindingPrecedes(tupleBindings[literal.symbol].Single(), argument, incoming, c))
                 {
-                    emptyInput = argument;
+                    tupleInput = argument;
                     continue;
                 }
                 if (incoming[argument] != 1 || literal is not
@@ -125,7 +125,7 @@ internal sealed partial class MlirCapturePlan
                     output[property.name] = id;
                 }
             }
-            return new(arguments, emptyInput, output.Values.ToArray());
+            return new(arguments, tupleInput, output.Values.ToArray());
         }
     }
 
