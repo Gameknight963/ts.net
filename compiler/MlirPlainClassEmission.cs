@@ -262,7 +262,8 @@ internal sealed partial class MlirFrontend
                     {
                         var source = Expression(step.SpreadSource);
                         foreach (var field in step.SpreadFields)
-                            WriteClrField(instance, field, ReadClrField(source, field), node);
+                            WriteClrField(instance, fields.First(target => target.Name == field.Name),
+                                ReadClrField(source, field), node);
                     }
                 }
             }

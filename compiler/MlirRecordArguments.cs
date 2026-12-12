@@ -1274,7 +1274,6 @@ internal sealed partial class MlirPlainClasses
             return fields;
         }
 
-        var visited = new HashSet<RecordBinding>();
         var valid = new Dictionary<RecordBinding, RecordBinding>();
         var layouts = new Dictionary<RecordBinding, Field[]>();
         var projectedLiterals = new Dictionary<int, Field[]>();
@@ -1304,16 +1303,11 @@ internal sealed partial class MlirPlainClasses
         var copiedInputs = copySources.Where(entry => entry.Value != null).ToLookup(entry => entry.Value, entry => entry.Key);
         var tupleOverlays = captures.RecordCopyCalls.Values.Where(copy => copy.TupleOverrides)
             .Select(copy => copy.TupleInput).ToHashSet();
-        var copySourceFields = new Dictionary<int, Field[]>();
+        var copySourceFields = new Dictionary<int, (Field[] Fields, bool ExactOwnKeys)>();
         var copiedFields = new Dictionary<int, Field[]>();
-        foreach (var root in copySources.Values.Where(binding => binding != null)
-                     .Concat(bindings.Values).Concat(results.Values).Concat(listOrigins).Concat(recursiveElements.Values))
+        foreach (var component in LayoutOrder())
         {
-            if (!visited.Add(root)) continue;
-            var component = new List<RecordBinding> { root };
-            for (int i = 0; i < component.Count; i++)
-                foreach (var other in component[i].Connected)
-                    if (visited.Add(other)) component.Add(other);
+            var root = component[0];
             if (component.Any(binding => binding.Unsupported)) continue;
             bool storedInTuple = component.Any(binding => binding.StoredInTuple);
             if (storedInTuple && component.Any(binding => binding.HasMissingInput || binding.MayReceiveMissingRecord))
@@ -1354,15 +1348,14 @@ internal sealed partial class MlirPlainClasses
             var sourceInputs = component.SelectMany(binding => copiedInputs[binding]).ToArray();
             if (sourceInputs.Length != 0 &&
                 (literals.Length == 0 || nullable.Count != 0 || assignments.Length != 0 ||
-                 literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) || N(literal.Key) is not
-                     { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false }) ||
-                 component.Any(binding => binding.Deletes.Count != 0 || binding.HasDeletionHint) ||
-                 literals.SelectMany(literal => literal.Value).Any(field => InheritedObjectProperty(field.Name, c) ||
-                     field.Storage is not ("!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string" or "!tsnet.optional_string") &&
-                     !(field.Storage == missingField && MlirCapturePlan.IsExplicitUndefined(field.Initializer, c))))) continue;
+                 literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) ||
+                     !captures.RecordCopyCalls.ContainsKey(literal.Key) && N(literal.Key) is not
+                         { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false }) ||
+                 component.Any(binding => binding.Deletes.Count != 0 || binding.HasDeletionHint))) continue;
 
             Dictionary<int, Field[]> copies = null;
             bool hasCopyLayout = true;
+            bool copiedKeysExact = true;
             for (int index = 0; index < literals.Length; index++)
             {
                 var (literal, fieldsFromLiteral) = literals[index];
@@ -1372,10 +1365,11 @@ internal sealed partial class MlirPlainClasses
                     hasCopyLayout = false;
                     break;
                 }
+                copiedKeysExact &= fromTuple.ExactOwnKeys;
                 // Only the last source contributes a value for overlapping keys.
                 // Ordered initialization still evaluates overwritten expressions.
-                var fieldsToCopy = copy.TupleOverrides ? fromTuple :
-                    fromTuple.Where(field => fieldsFromLiteral.All(other => other.Name != field.Name)).ToArray();
+                var fieldsToCopy = copy.TupleOverrides ? fromTuple.Fields :
+                    fromTuple.Fields.Where(field => fieldsFromLiteral.All(other => other.Name != field.Name)).ToArray();
                 if (copy.TupleOverrides)
                     fieldsFromLiteral = fieldsFromLiteral.Where(field =>
                         fieldsToCopy.All(other => other.Name != field.Name)).ToArray();
@@ -1384,6 +1378,10 @@ internal sealed partial class MlirPlainClasses
                     fieldsToCopy.Select(field => field with { Initializer = 0 }).Concat(fieldsFromLiteral).ToArray());
             }
             if (!hasCopyLayout) continue;
+            if (sourceInputs.Length != 0 &&
+                literals.SelectMany(literal => literal.Value).Any(field => InheritedObjectProperty(field.Name, c) ||
+                    field.Storage is not ("f64" or "i1" or "!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string" or "!tsnet.optional_string") &&
+                    !(field.Storage == missingField && MlirCapturePlan.IsExplicitUndefined(field.Initializer, c)))) continue;
             if (borrowedConstructorLayouts.TryGetValue(root, out var borrowed))
             {
                 // The caller already owns this object. The receiving constructor
@@ -1521,14 +1519,16 @@ internal sealed partial class MlirPlainClasses
                 if (sourceInputs.Length != 0)
                     foreach (var group in literals.SelectMany(literal => literal.Value).GroupBy(field => field.Name))
                     {
-                        if (group.Count() == literals.Length && group.All(field => field.Storage != missingField)) continue;
-                        string storage = group.FirstOrDefault(field => field.Storage != missingField)?.Storage;
+                        string firstStorage = group.First().Storage;
+                        if (group.Count() == literals.Length && firstStorage != missingField &&
+                            group.All(field => field.Storage == firstStorage)) continue;
+                        string storage = OptionalCopyStorage(group.FirstOrDefault(field => field.Storage != missingField)?.Storage);
                         if (storage is "!tsnet.number" or "!tsnet.optional_boolean" &&
-                            group.All(field => field.Storage == storage || field.Storage == missingField))
+                            group.All(field => CopyStorageFits(field.Storage, storage) || field.Storage == missingField))
                             optionalFields.TryAdd(group.Key, new(group.Key, 0, storage));
                     }
                 var numberFields = literals.SelectMany(literal => literal.Value)
-                    .Where(field => field.Storage == "!tsnet.number").Select(field => field.Name).ToHashSet();
+                    .Where(field => field.Storage is "f64" or "!tsnet.number").Select(field => field.Name).ToHashSet();
                 var shortCircuits = component.SelectMany(binding => binding.ScalarShortCircuits).ToHashSet();
                 foreach (int id in reads.Concat(assignments))
                 {
@@ -1601,7 +1601,7 @@ internal sealed partial class MlirPlainClasses
             if (literals.Any(literal => literal.Value.Count(field => !optionalFields.ContainsKey(field.Name)) != requiredCount ||
                 literal.Value.Any(field => field.Storage is not (missingField or emptyObjectInitializer) &&
                     (!fields.TryGetValue(field.Name, out var expected) ||
-                     field.Storage != expected.Storage &&
+                      field.Storage != expected.Storage && !(field.Initializer == 0 && CopyStorageFits(field.Storage, expected.Storage)) &&
                      (field.Storage != "!tsnet.string" || expected.Storage != "!tsnet.optional_string") &&
                      (expected.Storage != primitiveField ||
                          field.Storage is not ("!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string" or "!tsnet.optional_string")) &&
@@ -1672,17 +1672,17 @@ internal sealed partial class MlirPlainClasses
                         : field).ToArray();
             }
             if (copies != null && copies.Values.SelectMany(fields => fields).Any(source =>
-                layout.All(field => field.Name != source.Name || field.Storage != source.Storage))) continue;
+                layout.All(field => field.Name != source.Name || !CopyStorageFits(source.Storage, field.Storage)))) continue;
             if (sourceInputs.Length != 0)
             {
                 // Probe-only fields such as an always-absent option are not
                 // own properties of any source literal.
                 var own = literals.SelectMany(literal => literal.Value).Select(field => field.Name).ToHashSet();
                 var fieldsToCopy = layout.Where(field => own.Contains(field.Name)).ToArray();
-                bool exactOwnKeys = fieldsToCopy.Length == own.Count &&
+                bool exactOwnKeys = copiedKeysExact && fieldsToCopy.Length == own.Count &&
                     literals.All(literal => literal.Value.Select(field => field.Name).ToHashSet().SetEquals(own));
                 foreach (int input in sourceInputs)
-                    if (!tupleOverlays.Contains(input) || exactOwnKeys) copySourceFields.Add(input, fieldsToCopy);
+                    if (!tupleOverlays.Contains(input) || exactOwnKeys) copySourceFields.Add(input, (fieldsToCopy, exactOwnKeys));
             }
             if (copies != null)
                 foreach (var (literal, fieldsFromSource) in copies) copiedFields.Add(literal, fieldsFromSource);
@@ -1693,6 +1693,63 @@ internal sealed partial class MlirPlainClasses
             foreach (int id in reads)
                 if (arrayFields.ContainsKey(RecordReadName(N(id), c)) && IsTruthRead(id)) arrayTruthReads.Add(id);
             foreach (var binding in component) valid.Add(binding, root);
+        }
+
+        static bool CopyStorageFits(string source, string destination) =>
+            source == destination || destination != null && OptionalCopyStorage(source) == destination;
+
+        static string OptionalCopyStorage(string storage) => storage switch
+        {
+            "f64" or "!tsnet.number" => "!tsnet.number",
+            "i1" or "!tsnet.optional_boolean" => "!tsnet.optional_boolean",
+            "!tsnet.string" or "!tsnet.optional_string" => "!tsnet.optional_string",
+            _ => null
+        };
+
+        IEnumerable<List<RecordBinding>> LayoutOrder()
+        {
+            var components = new List<List<RecordBinding>>();
+            var componentIds = new Dictionary<RecordBinding, int>();
+            foreach (var root in copySources.Values.Where(binding => binding != null)
+                         .Concat(bindings.Values).Concat(results.Values).Concat(listOrigins).Concat(recursiveElements.Values))
+            {
+                int index = components.Count;
+                if (!componentIds.TryAdd(root, index)) continue;
+                var component = new List<RecordBinding> { root };
+                for (int i = 0; i < component.Count; i++)
+                    foreach (var other in component[i].Connected)
+                        if (componentIds.TryAdd(other, index)) component.Add(other);
+                components.Add(component);
+            }
+            if (copySources.Count == 0)
+            {
+                foreach (var component in components) yield return component;
+                yield break;
+            }
+
+            var dependents = Enumerable.Range(0, components.Count).Select(_ => new List<int>()).ToArray();
+            var waiting = new int[components.Count];
+            var ready = new PriorityQueue<int, int>();
+            for (int index = 0; index < components.Count; index++)
+            {
+                var sources = new HashSet<int>();
+                foreach (int initializer in components[index].SelectMany(binding => binding.Literals.Keys))
+                    if (captures.RecordCopyCalls.TryGetValue(initializer, out var copy) &&
+                        copySources.TryGetValue(copy.TupleInput, out var input) && input != null &&
+                        componentIds.TryGetValue(input, out int source) && sources.Add(source))
+                        dependents[source].Add(index);
+                waiting[index] = sources.Count;
+                if (waiting[index] == 0) ready.Enqueue(index, index);
+            }
+
+            // Cyclic copies have no proven source layout. Leave them to
+            // the same rejection check as other unresolved copy inputs.
+            while (ready.TryDequeue(out int index, out _))
+            {
+                yield return components[index];
+                foreach (int dependent in dependents[index])
+                    if (--waiting[dependent] == 0) ready.Enqueue(dependent, dependent);
+            }
         }
 
         // These layouts can differ, but a call or holder needs all of its layouts.
