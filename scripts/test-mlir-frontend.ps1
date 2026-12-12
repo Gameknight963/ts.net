@@ -401,6 +401,7 @@ try {
         ambient_value='declare function f():unknown; console.log(f());'
         self_default='function f(value:any=value):any{return value;} console.log(f());'
         later_default='function f(a=b,b=1):number{return a+b;} console.log(f());'
+        observed_byte_length=([IO.File]::ReadAllText((Join-Path $root 'tests/mlir-typed-truthy-byte-lengths-observed.ts')))
     }
     foreach($case in $rejections.GetEnumerator()) {
         $source=Join-Path $destination "$($case.Key).ts"
@@ -426,6 +427,7 @@ try {
         'mlir-typed-record-list-comment-values','mlir-typed-record-list-comment-mutation',
         'mlir-typed-short-circuited-byte-lengths',
         'mlir-typed-comment-arguments','mlir-typed-comment-arguments-mixed',
+        'mlir-typed-truthy-byte-lengths',
         'mlir-typed-local-byte-view-captures',
         'mlir-typed-numeric-short-circuits',
         'mlir-typed-local-date-getters',
@@ -976,7 +978,7 @@ try {
             }
             $assemblies+= 'Default'
         }
-        if($fixture -in @('mlir-typed-record-list-comment-values','mlir-typed-short-circuited-byte-lengths','mlir-typed-comment-arguments')){
+        if($fixture -in @('mlir-typed-record-list-comment-values','mlir-typed-short-circuited-byte-lengths','mlir-typed-comment-arguments','mlir-typed-truthy-byte-lengths')){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($fixture -eq 'mlir-typed-record-list-comment-values' -and
                 $typedOutput -notmatch '!tsnet.clr_record_list<\{[^\r\n]+ = !tsnet.string_or_byte_view\}>'){
@@ -991,6 +993,11 @@ try {
                 ($typedOutput -notmatch '@inspect_f\d+\(%a\d+: !tsnet.string_or_byte_view\)' -or
                  $typedOutput -notmatch '@inspectArrow_f\d+\(%a\d+: !tsnet.string_or_byte_view\)')){
                 throw 'Expected typed comment parameters in both callees'
+            }
+            if($fixture -eq 'mlir-typed-truthy-byte-lengths' -and
+                ($typedOutput -notmatch 'call @__tsnet_primitive_as_number' -or
+                 $typedOutput -notmatch '@sumBytes_f\d+\(%a\d+: !tsnet.number\)')){
+                throw 'Expected a numeric projection and a numeric parameter'
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --no-dynamic --no-optimize $source "$directory/NoOptimize.dll"
             if($LASTEXITCODE){throw "Unoptimized compilation failed: $fixture"}

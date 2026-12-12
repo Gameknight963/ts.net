@@ -3250,7 +3250,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         if (op == "&&" && value.Type == StringOrByteViewStorage)
                             return ShortCircuitStringOrByteView(value, condition, n);
                         if (owner.captures.ByteLengthNumberFallbacks.Contains(id))
-                            return ByteLengthNumberFallback(value, condition, n);
+                            return ByteLengthNumberFallback(value, condition, n, n.right);
                         if (owner.captures.PlainClasses.RecordScalarShortCircuits.Contains(id))
                             return Merge(condition, () => Expression(n.right), () => MissingScalarRecordProperty(n.right), n);
                         if (!numericLogicalResult)
@@ -3719,6 +3719,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return PrimitiveArgument(id);
             if (owner.captures.IsStringOrByteViewParameter(parameter.symbol))
                 return StringOrByteViewArgument(id);
+            if (owner.captures.ByteLengthNumberArguments.Contains((id, parameter.symbol)) &&
+                owner.StorageType(parameter) == "f64")
+                return ByteLengthNumberArgument(id);
             if (owner.captures.ProjectedCallbackArguments.Contains(parameter.symbol))
                 return id == 0 ? CallbackOption(default, owner.ParameterType(parameter)) : Expression(id);
             if (owner.captures.OmittedParameters.Contains(parameter.symbol) &&

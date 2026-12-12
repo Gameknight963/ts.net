@@ -9,6 +9,8 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> StringOrByteViewLocals = [];
     internal readonly HashSet<int> StringOrByteViewInitializers = [];
     internal readonly HashSet<int> ByteLengthNumberFallbacks = [];
+    readonly HashSet<int> byteLengthLocals = [];
+    internal readonly HashSet<(int Argument, int Parameter)> ByteLengthNumberArguments = [];
 
     internal bool IsStringOrByteView(int id, Compiler c) =>
         get_node(id, c) is { kind: NodeKind.Name } name &&
@@ -111,14 +113,80 @@ internal sealed partial class MlirCapturePlan
             if (!reads.All(read => BindingPrecedes(entry.Key, read, incoming, c) &&
                     MlirPlainClasses.ReadOnlyUse(read, c, Parents))) continue;
             PrimitiveLocals.Add(symbol);
+            byteLengthLocals.Add(symbol);
             foreach (int read in reads)
             {
+                if (InsideTruthyArm(read, symbol, c, incoming))
+                    PrimitiveReads.TryAdd(read, (TypeKind.Number, false));
                 int parent = Parents.at(read);
                 if (incoming[parent] == 1 && N(parent) is { kind: NodeKind.Binary, right: not 0 } fallback &&
                     fallback.left == read && is_text(get_token(fallback.token, c).text, "||", c) &&
                     N(fallback.right) is { type: not 0 } alternative && get_type(alternative.type, c).kind == TypeKind.Number)
                     ByteLengthNumberFallbacks.Add(parent);
             }
+        }
+    }
+
+    // The immediate branch controls the observation. In particular, a do
+    // loop may enter its body before testing the value.
+    bool InsideTruthyArm(int read, int symbol, Compiler c, int[] incoming)
+    {
+        for (int child = read, parent = Parents.at(read); parent != 0; child = parent, parent = Parents.at(parent))
+        {
+            if (incoming[child] != 1 || incoming[parent] != 1) return false;
+            var node = get_node(parent, c);
+            if (node.kind == NodeKind.Function) return false;
+            int test = node.kind switch
+            {
+                NodeKind.If or NodeKind.While or NodeKind.Conditional when node.right == child => node.left,
+                NodeKind.For when node.fourth == child => node.right,
+                NodeKind.Binary when node.right == child && is_text(get_token(node.token, c).text, "&&", c) => node.left,
+                _ => 0
+            };
+            if (test != 0 && incoming[test] == 1 &&
+                get_node(test, c) is { kind: NodeKind.Name } name && name.symbol == symbol) return true;
+        }
+        return false;
+    }
+
+    void PlanByteLengthNumberArguments(Compiler c)
+    {
+        if (byteLengthLocals.Count == 0) return;
+        Node N(int id) => get_node(id, c);
+        var ids = Enumerable.Range(1, c.node_store.count());
+        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        var values = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        foreach (var (function, _, arguments) in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming))
+        {
+            if (function is not { left: not 0, right: 0, fourth: 0, internal_continuation: false }) continue;
+            int position = 0;
+            foreach (int id in MlirPlainClasses.CallbackNodes(c, function.children))
+            {
+                var parameter = N(id);
+                int index = position++;
+                int symbol = parameter.symbol;
+                if (!OrdinaryForwardingParameter(parameter) || parameter.type == 0 ||
+                    get_type(parameter.type, c).kind != TypeKind.Number || Captured.Contains(symbol)) continue;
+                var lengths = arguments.Select(site => site[index]).Where(input => input != 0 && incoming[input] == 1 &&
+                    N(input) is { kind: NodeKind.Name } length && byteLengthLocals.Contains(length.symbol)).ToArray();
+                if (lengths.Length == 0 || !names[symbol].All(read => ObservesOnlyNumbers(read, symbol))) continue;
+                foreach (int length in lengths) ByteLengthNumberArguments.Add((length, symbol));
+            }
+        }
+
+        bool ObservesOnlyNumbers(int read, int symbol)
+        {
+            if (incoming[read] != 1) return false;
+            if (MlirPlainClasses.IsTruthRead(read, c, Parents, incoming)) return true;
+            if (!InsideTruthyArm(read, symbol, c, incoming)) return false;
+            var use = N(Parents.at(read));
+            // Each subsequent write must preserve numeric storage, even if
+            // it makes the value falsy before another read in the same arm.
+            if (use.kind == NodeKind.Assign && use.left == read)
+                return is_text(get_token(use.token, c).text, ">>>=", c);
+            return MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true);
         }
     }
 }
@@ -195,7 +263,7 @@ internal sealed partial class MlirFrontend
             finally { initialized = prior; }
         }
 
-        Value ByteLengthNumberFallback(Value length, Value condition, Node node)
+        Value ByteLengthNumberFallback(Value length, Value condition, Node node, int fallback)
         {
             var prior = initialized;
             initialized = new(prior);
@@ -203,9 +271,19 @@ internal sealed partial class MlirFrontend
             {
                 // The only truthy arm of a guarded byte length is a number.
                 return Merge(condition, () => Call("__tsnet_primitive_as_number", "f64", length),
-                    () => Expect(Expression(node.right), "f64", node), node);
+                    () => fallback == 0 ? Constant(0) : Expect(Expression(fallback), "f64", node), node);
             }
             finally { initialized = prior; }
+        }
+
+        Value ByteLengthNumberArgument(int id)
+        {
+            var node = N(id);
+            var value = Expression(id);
+            if (value.Type == "f64") return value;
+            if (value.Type != PrimitiveValueStorage)
+                throw RejectTyped(node, "The byte length argument needs a typed number or primitive");
+            return ByteLengthNumberFallback(value, Truthy(value, node), node, fallback: 0);
         }
     }
 }
