@@ -12,6 +12,32 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> PrimitiveIndexLocals = [];
     internal readonly HashSet<int> PrimitiveNumericComparisonReads = [];
 
+    internal bool IsPackedPrimitive(int id, Compiler c, int budget = 16)
+    {
+        if (id == 0 || budget == 0 || ByteLengthNumberFallbacks.Contains(id)) return false;
+        var node = get_node(id, c);
+        if (node.kind == NodeKind.Name)
+            return PrimitiveLocals.Contains(node.symbol) ||
+                ClosedScalarParameters.GetValueOrDefault(node.symbol) == PrimitiveValueStorage;
+        if (PlainClasses.Reads.GetValueOrDefault(id)?.Storage == PrimitiveValueStorage) return true;
+        if (node is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 }) return false;
+        int op = get_token(node.token, c).text;
+        bool and = is_text(op, "&&", c);
+        if (!and && !is_text(op, "||", c)) return false;
+        return (and && IsStringOrByteView(node.left, c) || IsPackedPrimitive(node.left, c, budget - 1)) &&
+            CanPackPrimitive(node.right, c, budget - 1) ||
+            IsPackedPrimitive(node.right, c, budget - 1) && CanPackPrimitive(node.left, c, budget - 1);
+    }
+
+    bool CanPackPrimitive(int id, Compiler c, int budget = 16)
+    {
+        if (id == 0) return true;
+        var node = get_node(id, c);
+        return node.kind is NodeKind.Undefined or NodeKind.Null ||
+            node.type != 0 && get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String ||
+            IsPackedPrimitive(id, c, budget);
+    }
+
     void PlanPrimitiveLocals(Compiler c)
     {
         var fields = PlainClasses.Reads.Where(read => read.Value.Storage == PrimitiveValueStorage)
@@ -159,6 +185,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_primitive_boolean(!tsnet.optional_boolean) -> !tsnet.primitive_value
           func.func private @__tsnet_primitive_typeof(!tsnet.primitive_value) -> !tsnet.string
           func.func private @__tsnet_primitive_as_number(!tsnet.primitive_value) -> f64
+          func.func private @__tsnet_primitive_to_number(!tsnet.primitive_value) -> f64
           func.func private @__tsnet_primitive_as_string(!tsnet.primitive_value) -> !tsnet.string
           func.func private @__tsnet_primitive_as_boolean(!tsnet.primitive_value) -> i1
           func.func private @__tsnet_primitive_is_null(!tsnet.primitive_value) -> i1
@@ -181,7 +208,7 @@ internal sealed partial class MlirFrontend
         {
             ("undefined", "Undefined"), ("null", "Null"), ("number", "Number"), ("string", "String"),
             ("boolean", "Boolean"), ("typeof", "TypeOf"),
-            ("as_number", "AsNumber"), ("as_string", "AsString"), ("as_boolean", "AsBoolean"),
+            ("as_number", "AsNumber"), ("to_number", "ToNumber"), ("as_string", "AsString"), ("as_boolean", "AsBoolean"),
             ("is_null", "IsNull"), ("is_undefined", "IsUndefined"), ("truthy", "IsTruthy"),
             ("strict_equal", "StrictEquals"), ("loose_equal", "LooseEquals")
         })

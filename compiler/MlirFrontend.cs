@@ -1718,6 +1718,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value Expect(Value value, string type, Node node)
         {
+            if (value.Type == PrimitiveValueStorage && value.Type != type)
+                throw RejectTyped(node, $"The mixed primitive needs a supported conversion to {type}");
             if (value.Type != type) throw Error(node, "Expected " + type + "; unsupported conversion or condition");
             return value;
         }
@@ -1866,6 +1868,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         static string Join(Value first, Value second)
         {
+            if (first.Type == PrimitiveValueStorage && Paired(second.Type) && second.Addition == null ||
+                second.Type == PrimitiveValueStorage && Paired(first.Type) && first.Addition == null)
+                return PrimitiveValueStorage;
             if (MlirCapturePlan.ViewStorageForArray(first.Type) is {} firstView && firstView == second.Type) return second.Type;
             if (MlirCapturePlan.ViewStorageForArray(second.Type) is {} secondView && secondView == first.Type) return first.Type;
             if (Paired(first.Type) && second.Missing) return first.Type;
@@ -1881,10 +1886,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             Mark(no); var second = whenFalse(); Jump(noEdge);
             string resultType = Join(first, second);
             bool missing = first.Missing && second.Missing;
-            Mark(yesEdge); first = Convert(first, resultType, node);
+            Mark(yesEdge); first = JoinValue(first);
+            Value JoinValue(Value value) => resultType == PrimitiveValueStorage
+                ? PackPrimitive(value, node) : Convert(value, resultType, node);
             string Arguments(Value v) => Paired(v.Type) ? $"{v.Name}, {Defined(v).Name} : {v.Type}, i1" : $"{v.Name} : {v.Type}";
             Line($"cf.br ^{done}({Arguments(first)})");
-            Mark(noEdge); second = Convert(second, resultType, node);
+            Mark(noEdge); second = JoinValue(second);
             Line($"cf.br ^{done}({Arguments(second)})");
             var result = new Value("%v" + nextValue++, first.Type, Missing: missing);
             if (Paired(result.Type)) result = result with { Defined = "%v" + nextValue++ };
@@ -2724,6 +2731,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
 
         Value CoerceLogicalNumber(Value value, Node node)
         {
+            if (value.Type == PrimitiveValueStorage) return Call("__tsnet_primitive_to_number", "f64", value);
             if (value.Type == "i1") value = BooleanNumber(value);
             return value.Type == "f64" ? NumericValue(value, node) : value;
         }

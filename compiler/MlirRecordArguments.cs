@@ -554,7 +554,8 @@ internal sealed partial class MlirPlainClasses
                 foreach (int argument in copy.Inputs)
                 {
                     if (argument == copy.EmptyInput || N(argument).children == 0) continue;
-                    var source = LiteralFields(argument, c, leafStorage: LiteralFieldStorage);
+                    var source = LiteralFields(argument, c, leafStorage: LiteralFieldStorage,
+                        packedPrimitive: value => captures.IsPackedPrimitive(value, c));
                     if (source == null || source.Any(field => field.Storage is SelfRecordField or SelfListField))
                     {
                         binding.Unsupported = true;
@@ -571,7 +572,8 @@ internal sealed partial class MlirPlainClasses
                 binding.Lexical is { IsParameter: false, Scope: > 0, Source.constant: true } local &&
                 local.Source.left == id && N(value) is { kind: NodeKind.Object, left: 0, right: 0, third: 0,
                     fourth: 0, children: 0, constant: false }
-                    ? emptyObjectInitializer : LiteralFieldStorage(value), allowDeletionHint: true) is { } fields &&
+                    ? emptyObjectInitializer : LiteralFieldStorage(value), allowDeletionHint: true,
+                packedPrimitive: value => captures.IsPackedPrimitive(value, c)) is { } fields &&
                 !RecordLiterals.ContainsKey(id))
             {
                 var links = fields.Where(field => field.Storage == SelfRecordField).ToArray();
@@ -1722,7 +1724,8 @@ internal sealed partial class MlirPlainClasses
                 {
                     if (field.Storage == emptyObjectInitializer) return null;
                     string storage = layout.First(item => item.Name == field.Name).Storage;
-                    if (field.Storage == primitiveField) PrimitiveRecordInputs.Add(field.Initializer);
+                    if (field.Storage == primitiveField && !captures.IsPackedPrimitive(field.Initializer, c))
+                        PrimitiveRecordInputs.Add(field.Initializer);
                     if (storage == primitiveField) return field with { Storage = storage };
                     if (storage == "f64" || storage == "!tsnet.optional_string" && field.Storage == "!tsnet.string" ||
                         MlirCapturePlan.ViewStorageForArray(field.Storage) == storage)

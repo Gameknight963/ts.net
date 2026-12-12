@@ -30,6 +30,8 @@ public readonly struct PrimitiveValue
     };
 
     public static double AsNumber(PrimitiveValue value) => value.number;
+    public static double ToNumber(PrimitiveValue value) => value.tag == Tag.String
+        ? Js.MlirParseNumber(value.text) : NonStringNumber(value);
     public static string AsString(PrimitiveValue value) => value.text;
     public static bool AsBoolean(PrimitiveValue value) => value.number != 0;
     public static bool IsNull(PrimitiveValue value) => value.tag == Tag.Null;
@@ -66,10 +68,7 @@ public readonly struct PrimitiveValue
         bool leftNullish = left.tag is Tag.Null or Tag.Undefined;
         bool rightNullish = right.tag is Tag.Null or Tag.Undefined;
         if (leftNullish || rightNullish) return leftNullish && rightNullish;
-        return EqualityNumber(left) == EqualityNumber(right);
-
-        static double EqualityNumber(PrimitiveValue value) =>
-            value.tag == Tag.String ? Js.MlirParseNumber(value.text) : value.number;
+        return ToNumber(left) == ToNumber(right);
     }
 
     public static bool IsTruthy(PrimitiveValue value) => value.tag switch

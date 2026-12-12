@@ -20,7 +20,7 @@ internal sealed partial class MlirCapturePlan
     internal bool IsStringOrByteViewParameter(int symbol) =>
         ClosedScalarParameters.GetValueOrDefault(symbol) == StringOrByteViewStorage;
 
-    void PlanStringOrByteViewParameters(Compiler c)
+    void PlanMixedPrimitiveParameters(Compiler c)
     {
         if (StringOrByteViewLocals.Count == 0) return;
         Node N(int id) => get_node(id, c);
@@ -30,7 +30,7 @@ internal sealed partial class MlirCapturePlan
         var values = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
-        var selected = new List<int>();
+        var selected = new List<(int Symbol, string Storage)>();
         foreach (var (function, _, arguments) in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming,
                      canOmit: OrdinaryForwardingParameter))
         {
@@ -52,10 +52,13 @@ internal sealed partial class MlirCapturePlan
                 bool UnionInput(int input) => input != 0 && incoming[input] == 1 && IsStringOrByteView(input, c);
                 if (inputs.Any(UnionInput) &&
                     inputs.All(input => UnionInput(input) || IsMissingOwnedArrayArgument(input, c)))
-                    selected.Add(symbol);
+                    selected.Add((symbol, StringOrByteViewStorage));
+                else if (inputs.Any(input => IsPackedPrimitive(input, c)) &&
+                    inputs.All(input => (input == 0 || incoming[input] == 1) && CanPackPrimitive(input, c)))
+                    selected.Add((symbol, PrimitiveValueStorage));
             }
         }
-        foreach (int symbol in selected) ClosedScalarParameters.TryAdd(symbol, StringOrByteViewStorage);
+        foreach (var (symbol, storage) in selected) ClosedScalarParameters.TryAdd(symbol, storage);
         if (selected.Count != 0) PlanStringOrByteViewAliases(c);
     }
 
@@ -118,6 +121,13 @@ internal sealed partial class MlirCapturePlan
                     N(fallback.right) is { type: not 0 } alternative && get_type(alternative.type, c).kind == TypeKind.Number)
                     ByteLengthNumberFallbacks.Add(parent);
             }
+        }
+        foreach (var (initializer, entry) in aliases)
+        {
+            if (!IsPackedPrimitive(initializer, c)) continue;
+            int symbol = entry.Value.Storage.symbol;
+            if (names[symbol].All(read => BindingPrecedes(entry.Key, read, incoming, c) &&
+                    MlirPlainClasses.ReadOnlyUse(read, c, Parents))) PrimitiveLocals.Add(symbol);
         }
     }
 
