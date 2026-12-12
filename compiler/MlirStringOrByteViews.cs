@@ -11,8 +11,51 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> ByteLengthNumberFallbacks = [];
 
     internal bool IsStringOrByteView(int id, Compiler c) =>
-        get_node(id, c) is { kind: NodeKind.Name } name && StringOrByteViewLocals.Contains(name.symbol) ||
+        get_node(id, c) is { kind: NodeKind.Name } name &&
+        (StringOrByteViewLocals.Contains(name.symbol) || IsStringOrByteViewParameter(name.symbol)) ||
         PlainClasses.Reads.GetValueOrDefault(id)?.Storage == StringOrByteViewStorage;
+
+    internal bool IsStringOrByteViewParameter(int symbol) =>
+        ClosedScalarParameters.GetValueOrDefault(symbol) == StringOrByteViewStorage;
+
+    void PlanStringOrByteViewParameters(Compiler c)
+    {
+        if (StringOrByteViewLocals.Count == 0) return;
+        Node N(int id) => get_node(id, c);
+        var ids = Enumerable.Range(1, c.node_store.count());
+        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        var values = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
+        var selected = new List<int>();
+        foreach (var (function, _, arguments) in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming,
+                     canOmit: OrdinaryForwardingParameter))
+        {
+            int position = 0;
+            foreach (int id in MlirPlainClasses.CallbackNodes(c, function.children))
+            {
+                var parameter = N(id);
+                int index = position++;
+                int symbol = parameter.symbol;
+                if (!OrdinaryForwardingParameter(parameter) || declarations[symbol].Count() != 1 ||
+                    Captured.Contains(symbol) || BindingAlreadyTyped(symbol) || ClosedScalarParameters.ContainsKey(symbol) ||
+                    StringOrRegExpParameters.Contains(symbol) || RegExpBindings.Contains(symbol) ||
+                    StringDefaultParameters.Contains(symbol) || StringFallbackParameters.Contains(symbol) ||
+                    Uint8ArrayParameters.Contains(symbol) || ErrorBindings.Contains(symbol) ||
+                    !names[symbol].All(read => incoming[read] == 1 &&
+                        MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true))) continue;
+
+                var inputs = arguments.Select(site => site[index]);
+                bool UnionInput(int input) => input != 0 && incoming[input] == 1 && IsStringOrByteView(input, c);
+                if (inputs.Any(UnionInput) &&
+                    inputs.All(input => UnionInput(input) || IsMissingOwnedArrayArgument(input, c)))
+                    selected.Add(symbol);
+            }
+        }
+        foreach (int symbol in selected) ClosedScalarParameters.TryAdd(symbol, StringOrByteViewStorage);
+        if (selected.Count != 0) PlanStringOrByteViewAliases(c);
+    }
 
     void PlanStringOrByteViewAliases(Compiler c)
     {
@@ -26,6 +69,9 @@ internal sealed partial class MlirCapturePlan
             .Where(group => group.Count() == 1).Select(group => group.Single());
         var aliases = new Dictionary<int, KeyValuePair<int, MlirLexicalBinding>>();
         var pending = new Queue<int>();
+        bool StableUnion(int symbol) => IsStringOrByteViewParameter(symbol) ||
+            StringOrByteViewLocals.Contains(symbol) &&
+            Bindings.TryGetValue(symbol, out var binding) && binding.Source.constant;
         // Seed copies from proved values, then follow aliases without inferring
         // storage from annotations. Field reads become seeds after layout selection.
         foreach (var entry in unique)
@@ -56,8 +102,7 @@ internal sealed partial class MlirCapturePlan
                 !is_text(get_token(test.token, c).text, "&&", c) ||
                 incoming[test.left] != 1 || incoming[test.right] != 1 ||
                 N(test.left) is not { kind: NodeKind.Name } source ||
-                !StringOrByteViewLocals.Contains(source.symbol) ||
-                !Bindings.TryGetValue(source.symbol, out var binding) || !binding.Source.constant ||
+                !StableUnion(source.symbol) ||
                 N(test.right) is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } length ||
                 !is_text(length.name, "length", c) || incoming[length.left] != 1 ||
                 N(length.left) is not { kind: NodeKind.Name } receiver || receiver.symbol != source.symbol) continue;
@@ -109,6 +154,10 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
+        Value StringOrByteViewArgument(int id) => MlirCapturePlan.IsMissingOwnedArrayArgument(id, C)
+            ? Call("__tsnet_text_or_bytes_from_text", StringOrByteViewStorage, Pack(StringOperand(0)))
+            : Expression(id);
+
         Value StringOrByteViewInitializer(Node node)
         {
             var text = Expression(node.left);

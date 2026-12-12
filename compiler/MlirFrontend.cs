@@ -3717,6 +3717,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             if (IsPrimitiveParameter(parameter.symbol))
                 return PrimitiveArgument(id);
+            if (owner.captures.IsStringOrByteViewParameter(parameter.symbol))
+                return StringOrByteViewArgument(id);
             if (owner.captures.ProjectedCallbackArguments.Contains(parameter.symbol))
                 return id == 0 ? CallbackOption(default, owner.ParameterType(parameter)) : Expression(id);
             if (owner.captures.OmittedParameters.Contains(parameter.symbol) &&
