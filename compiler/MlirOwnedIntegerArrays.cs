@@ -666,6 +666,9 @@ internal sealed partial class MlirCapturePlan
             // Branch plans already prove that every write supplies a present byte array.
             var presentSnapshots = activeByteRecords.Where(record => record.Branches.Count != 0)
                 .SelectMany(record => record.SnapshotReads).ToHashSet();
+            var tupleProjectionSources = queuedTupleColumns
+                .SelectMany(column => column.Reads.Select(read => (Read: read, column.Producers)))
+                .ToLookup(projection => projection.Read, projection => projection.Producers);
             var present = new Dictionary<int, bool>();
             foreach (var (read, index) in requiredByteListFields) RequiredByteListFields.Add(read, index);
             if (requiredByteListFields.Count != 0)
@@ -695,6 +698,9 @@ internal sealed partial class MlirCapturePlan
 
             bool FollowValue(int id, int budget)
             {
+                if (tupleProjectionSources.Contains(id))
+                    return tupleProjectionSources[id].All(producers =>
+                        producers.Length != 0 && producers.All(producer => PresentListValue(producer, budget)));
                 if (arrayViews.TryGetValue(id, out var window)) return PresentListValue(window.Window.Source, budget);
                 var node = N(id);
                 if (node.kind == NodeKind.Conditional)
