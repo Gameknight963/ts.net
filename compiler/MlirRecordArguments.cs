@@ -671,7 +671,8 @@ internal sealed partial class MlirPlainClasses
         string LiteralFieldStorage(int id) =>
             incoming[id] == 1 && MlirCapturePlan.IsMissingOwnedArrayValue(id, c)
                 ? missingField
-                : (byteRecordFieldInitializers.Contains(id) ? MlirCapturePlan.ByteRecordStorage : null) ??
+                : (captures.IsStringOrByteView(id, c) ? MlirCapturePlan.StringOrByteViewStorage : null) ??
+                  (byteRecordFieldInitializers.Contains(id) ? MlirCapturePlan.ByteRecordStorage : null) ??
                   captures.OwnedArrayValueStorage(id, c) ??
                   OptionalStringStorage(id, c) ??
                   PrimitiveParameterFieldStorage(id) ??

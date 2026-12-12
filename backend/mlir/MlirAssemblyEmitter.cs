@@ -1510,7 +1510,7 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.ClrDelegate => DelegateType(Result().Signature!),
                                 Kind.ByteReadBuffer => plan.ArrayType(-20),
                                 Kind.Error => IlType(new(Kind.Error, Layout: Result().Layout)),
-                                Kind.ByteRecord or Kind.ByteView or Kind.Uint16View or Kind.TextDecoder or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array => IlType(new(Result().Element)),
+                                Kind.ByteRecord or Kind.ByteView or Kind.Uint16View or Kind.StringOrByteView or Kind.TextDecoder or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array => IlType(new(Result().Element)),
                                 Kind.NumericArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch => IlType(new(Result().Element)),
                                 Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberArrayPromise => IlType(new(Result().Element)),
                                 Kind.ClrNumberResolver => NumberResolver(),
@@ -1568,7 +1568,7 @@ internal static partial class MlirAssemblyEmitter
                             }
                             Load(array); Load(index); Ins(0xb7);
                             if (store) Load(op.Operands[0]);
-                            if (element.Kind is Kind.RegExpMatch or Kind.ByteView or Kind.Uint16View)
+                            if (element.Kind is Kind.RegExpMatch or Kind.ByteView or Kind.Uint16View or Kind.StringOrByteView)
                             {
                                 Ins(store ? 0xa4 : 0xa3, IlType(element));
                                 break;

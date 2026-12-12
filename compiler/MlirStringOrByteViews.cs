@@ -1,16 +1,59 @@
 using Tsnet.Mlir;
+using static Tsnet.Compiler.CompilerFunctions;
 
 namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
+    internal const string StringOrByteViewStorage = "!tsnet.string_or_byte_view";
     internal readonly HashSet<int> StringOrByteViewLocals = [];
     internal readonly HashSet<int> StringOrByteViewInitializers = [];
+
+    internal bool IsStringOrByteView(int id, Compiler c) =>
+        get_node(id, c) is { kind: NodeKind.Name } name && StringOrByteViewLocals.Contains(name.symbol) ||
+        PlainClasses.Reads.GetValueOrDefault(id)?.Storage == StringOrByteViewStorage;
+
+    void PlanStringOrByteViewAliases(Compiler c)
+    {
+        if (StringOrByteViewLocals.Count == 0) return;
+        Node N(int id) => get_node(id, c);
+        var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
+            .ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var unique = Declarations.GroupBy(entry => entry.Value.Storage.symbol)
+            .Where(group => group.Count() == 1).Select(group => group.Single());
+        var aliases = new Dictionary<int, KeyValuePair<int, MlirLexicalBinding>>();
+        var pending = new Queue<int>();
+        // Seed copies from proved values, then follow aliases without inferring
+        // storage from annotations. Field reads become seeds after layout selection.
+        foreach (var entry in unique)
+        {
+            var binding = entry.Value;
+            if (binding is not { IsParameter: false, IsVar: false, Scope: > 0 } ||
+                binding.Source is not { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } local ||
+                incoming[local.left] != 1 || Captured.Contains(local.symbol) || BindingAlreadyTyped(local.symbol) ||
+                StringOrByteViewLocals.Contains(local.symbol)) continue;
+            aliases.Add(local.left, entry);
+            if (IsStringOrByteView(local.left, c)) pending.Enqueue(local.left);
+        }
+        while (pending.TryDequeue(out int source))
+        {
+            if (!aliases.Remove(source, out var entry)) continue;
+            int symbol = entry.Value.Storage.symbol;
+            var reads = names[symbol];
+            if (!reads.All(read => BindingPrecedes(entry.Key, read, incoming, c) &&
+                    MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true))) continue;
+            StringOrByteViewLocals.Add(symbol);
+            foreach (int read in reads)
+                if (aliases.ContainsKey(read)) pending.Enqueue(read);
+        }
+    }
 }
 
 internal sealed partial class MlirFrontend
 {
-    const string StringOrByteViewStorage = "!tsnet.string_or_byte_view";
+    const string StringOrByteViewStorage = MlirCapturePlan.StringOrByteViewStorage;
 
     void DeclareStringOrByteViews()
     {

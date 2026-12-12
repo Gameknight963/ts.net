@@ -271,6 +271,7 @@ internal sealed partial class MlirCapturePlan
             // Close class uses before proving the storage of array fields and delegate arguments.
             result.PlainClasses.Select(c, result, ownedArrayLayoutsOnly: true);
             result.PlanOwnedIntegerArrays(c);
+            result.PlanStringOrByteViewAliases(c);
             result.PlanRecordCopies(c, afterBranchProofs: true);
             result.ValidateTextDecoders(c);
             result.ValidateArrayCallbacks(c);
@@ -301,6 +302,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanTypedMicrotasks(c);
             result.PlanUncalledPrivateArrows(c);
             result.PlainClasses.SelectRecordArguments(c, result);
+            result.PlanStringOrByteViewAliases(c);
             result.ValidateRecordCopies(c);
             result.ValidateConstructorReadIntrinsics(c);
             if (result.PlainClasses.PayloadConstructorArguments.Count != 0)
