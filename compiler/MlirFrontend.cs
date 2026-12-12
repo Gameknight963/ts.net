@@ -545,7 +545,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     string PlainClassFields(MlirPlainClasses.Field[] fields) =>
         "{" +
         string.Join(", ", fields.Where(f => f.MethodSymbol == 0).OrderBy(f => f.Name)
-            .Select(f => $"\"{LiteralBytes(f.Name)}\" = {ClrFieldType(f)}")) + "}";
+            .SelectMany(PlainClassFieldDeclarations)) + "}";
     static bool Paired(string type) => type is "f64" or "i1" or "!tsnet.string";
     static string Abi(string type) => type switch {
         "f64" => "!tsnet.number", "i1" => "!tsnet.optional_boolean", "!tsnet.string" => "!tsnet.optional_string", _ => type

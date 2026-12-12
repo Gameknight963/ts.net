@@ -16,6 +16,12 @@ internal sealed partial class MlirFrontend
 
     static string FixedRecordArrayType(int count, string element) => $"memref<{count}x{element}>";
 
+    IEnumerable<string> PlainClassFieldDeclarations(MlirPlainClasses.Field field)
+    {
+        yield return $"\"{LiteralBytes(field.Name)}\" = {ClrFieldType(field)}";
+        if (field.OwnKeyFlag != 0) yield return $"\"{LiteralBytes(field.OwnKeyFlag)}\" = i1";
+    }
+
     string ClrFieldType(MlirPlainClasses.Field field) =>
         field.ArraySlot != 0 ? captures.ClassArrayFieldStorage[field.ArraySlot] :
         field.StoredClosure != 0 ? PlainClassType(captures.PlainClasses.ClosureMethods[field.StoredClosure].Layout) :
@@ -256,14 +262,28 @@ internal sealed partial class MlirFrontend
             {
                 foreach (var step in ordered)
                 {
-                    if (step.Discard != 0) DiscardExpression(step.Discard);
+                    if (step.SetOwnKeyFlag != 0)
+                        WriteClrField(instance, new(step.SetOwnKeyFlag, 0, "i1"), Boolean(true), node);
+                    else if (step.Discard != 0) DiscardExpression(step.Discard);
                     else if (step.SpreadSource == 0) Initialize(step.Field);
                     else
                     {
                         var source = Expression(step.SpreadSource);
                         foreach (var field in step.SpreadFields)
+                        {
+                            string after = null;
+                            if (field.OwnKeyFlag != 0)
+                            {
+                                var present = ReadClrField(source, new(field.OwnKeyFlag, 0, "i1"));
+                                string copy = Label();
+                                after = Label();
+                                Line($"cf.cond_br {present.Name}, ^{copy}, ^{after}");
+                                Mark(copy);
+                            }
                             WriteClrField(instance, fields.First(target => target.Name == field.Name),
                                 ReadClrField(source, field), node);
+                            if (after != null) { Jump(after); Mark(after); }
+                        }
                     }
                 }
             }

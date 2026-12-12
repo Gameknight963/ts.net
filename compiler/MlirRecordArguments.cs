@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using Tsnet.Mlir;
 using static Tsnet.Compiler.CompilerFunctions;
 
@@ -1310,6 +1312,7 @@ internal sealed partial class MlirPlainClasses
         var baseInputs = captures.RecordCopyCalls.Values.Where(copy => copy.BaseInput != 0)
             .Select(copy => copy.BaseInput).ToHashSet();
         var copySourceFields = new Dictionary<int, (Field[] Fields, bool ExactOwnKeys)>();
+        var ownKeyFlagNames = new Dictionary<string, int>();
         var provenBaseFields = new Dictionary<int, (Field[] Fields, bool ExactOwnKeys)>();
         var sharedBaseInputs = new HashSet<int>();
         if (baseInputs.Count != 0)
@@ -1446,9 +1449,9 @@ internal sealed partial class MlirPlainClasses
                 // Ordered initialization still evaluates overwritten expressions.
                 var fieldsToCopy = copy.TupleOverrides ? fromTuple.Fields :
                     fromTuple.Fields.Where(field => fieldsFromLiteral.All(other => other.Name != field.Name)).ToArray();
+                bool Overwrites(Field other) => fieldsToCopy.Any(field => field.Name == other.Name && field.OwnKeyFlag == 0);
                 if (copy.TupleOverrides)
-                    fieldsFromLiteral = fieldsFromLiteral.Where(field =>
-                        fieldsToCopy.All(other => other.Name != field.Name)).ToArray();
+                    fieldsFromLiteral = fieldsFromLiteral.Where(field => !Overwrites(field)).ToArray();
                 Field[] baseFields = [];
                 if (copy.BaseInput != 0)
                 {
@@ -1459,14 +1462,24 @@ internal sealed partial class MlirPlainClasses
                         break;
                     }
                     copiedKeysExact &= fromBase.ExactOwnKeys;
-                    baseFields = fromBase.Fields.Where(field =>
-                        fieldsToCopy.All(other => other.Name != field.Name)).ToArray();
+                    baseFields = fromBase.Fields.Where(field => !Overwrites(field)).ToArray();
                     (copies ??= []).Add(copy.BaseInput, baseFields);
                 }
                 (copies ??= []).Add(copy.TupleInput, fieldsToCopy);
-                literals[index] = KeyValuePair.Create(literal,
-                    baseFields.Concat(fieldsToCopy).Select(field => field with { Initializer = 0 })
-                        .Concat(fieldsFromLiteral).ToArray());
+                var merged = baseFields.Concat(fieldsToCopy)
+                    .Select(field => field with { Initializer = 0, OwnKeyFlag = 0 }).Concat(fieldsFromLiteral);
+                var mergedFields = new Dictionary<int, Field>();
+                foreach (var field in merged)
+                {
+                    if (mergedFields.TryAdd(field.Name, field)) continue;
+                    var previous = mergedFields[field.Name];
+                    string storage = CopyStorageFits(previous.Storage, field.Storage) ? field.Storage :
+                        CopyStorageFits(field.Storage, previous.Storage) ? previous.Storage : null;
+                    if (storage == null) { hasCopyLayout = false; break; }
+                    mergedFields[field.Name] = field with { Storage = storage };
+                }
+                if (!hasCopyLayout) break;
+                literals[index] = KeyValuePair.Create(literal, mergedFields.Values.ToArray());
             }
             if (!hasCopyLayout) continue;
             if (sourceInputs.Length != 0 &&
@@ -1775,6 +1788,19 @@ internal sealed partial class MlirPlainClasses
                 var fieldsToCopy = layout.Where(field => own.Contains(field.Name)).ToArray();
                 bool exactOwnKeys = copiedKeysExact && fieldsToCopy.Length == own.Count &&
                     literals.All(literal => literal.Value.Select(field => field.Name).ToHashSet().SetEquals(own));
+                // Only audited scalar literal sources get presence flags. A copy result can
+                // still provide the left-hand defaults, with no need to observe its key set.
+                bool canTrackOwnKeys = !exactOwnKeys && copies == null && fieldsToCopy.Length == own.Count &&
+                    sourceInputs.Any(tupleOverlays.Contains);
+                if (canTrackOwnKeys)
+                {
+                    var reservedNames = layout.Select(field => field.Name).ToArray();
+                    fieldsToCopy = fieldsToCopy.Select(field => literals.All(literal =>
+                        literal.Value.Any(item => item.Name == field.Name)) ? field :
+                        field with { OwnKeyFlag = NewOwnKeyFlag(field.Name, reservedNames) }).ToArray();
+                    var flagged = fieldsToCopy.Where(field => field.OwnKeyFlag != 0).ToDictionary(field => field.Name);
+                    layout = layout.Select(field => flagged.GetValueOrDefault(field.Name, field)).ToArray();
+                }
                 foreach (int input in sourceInputs)
                     if (sharedBaseInputs.Contains(input))
                     {
@@ -1782,7 +1808,7 @@ internal sealed partial class MlirPlainClasses
                         copySourceFields.Add(input, (proof.Fields.Select(source => layout.First(field => field.Name == source.Name)).ToArray(),
                             proof.ExactOwnKeys));
                     }
-                    else if (!copySourceFields.ContainsKey(input) && (!tupleOverlays.Contains(input) || exactOwnKeys))
+                    else if (!copySourceFields.ContainsKey(input) && (!tupleOverlays.Contains(input) || exactOwnKeys || canTrackOwnKeys))
                         copySourceFields.Add(input, (fieldsToCopy, exactOwnKeys));
             }
             if (copies != null)
@@ -1809,6 +1835,25 @@ internal sealed partial class MlirPlainClasses
             "!tsnet.string" or "!tsnet.optional_string" => "!tsnet.optional_string",
             _ => null
         };
+
+        int NewOwnKeyFlag(int field, int[] reservedNames)
+        {
+            int index = 0;
+            string name;
+            do
+            {
+                name = "__tsnet_own_" + field.ToString(CultureInfo.InvariantCulture) +
+                    "_" + (index++).ToString(CultureInfo.InvariantCulture);
+            }
+            while (reservedNames.Any(fieldName => is_text(fieldName, name, c)));
+            if (ownKeyFlagNames.TryGetValue(name, out int existing)) return existing;
+            var bytes = Encoding.UTF8.GetBytes(name);
+            int start = c.source.length();
+            c.source.append(bytes);
+            int flag = source_text(start, bytes.Length, c);
+            ownKeyFlagNames.Add(name, flag);
+            return flag;
+        }
 
         IEnumerable<List<RecordBinding>> LayoutOrder()
         {
@@ -1985,11 +2030,14 @@ internal sealed partial class MlirPlainClasses
                     }
                     RecordInitializers.Add(literal, steps.ToArray());
                 }
-                else if (sourceOrder.Length == layout.Length) RecordLiterals.Add(literal, sourceOrder);
+                else if (sourceOrder.Length == layout.Length && layout.All(field => field.OwnKeyFlag == 0))
+                    RecordLiterals.Add(literal, sourceOrder);
                 else
                 {
                     RecordLiterals.Add(literal, layout);
-                    RecordInitializers.Add(literal, sourceOrder.Select(field => new LiteralInitializer(field)).ToArray());
+                    var flags = layout.Where(field => field.OwnKeyFlag != 0 && sourceFields.Any(source => source.Name == field.Name))
+                        .Select(field => new LiteralInitializer(null, SetOwnKeyFlag: field.OwnKeyFlag));
+                    RecordInitializers.Add(literal, sourceOrder.Select(field => new LiteralInitializer(field)).Concat(flags).ToArray());
                 }
             }
             foreach (int missing in binding.Missing) MissingRecords.TryAdd(missing, layout);

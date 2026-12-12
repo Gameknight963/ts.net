@@ -6,7 +6,8 @@ internal sealed partial class MlirPlainClasses
 {
     internal sealed record Field(int Name, int Initializer, string Storage, Field[] Nested = null, int FactoryParameter = 0,
         int MethodSymbol = 0, Node CallbackSignature = default, int StoredClosure = 0, Field[] RowLayout = null,
-        bool SharedCell = false, int ArraySlot = 0, bool Optional = false, int PayloadSlot = 0, int RecordSnapshot = 0);
+        bool SharedCell = false, int ArraySlot = 0, bool Optional = false, int PayloadSlot = 0, int RecordSnapshot = 0,
+        int OwnKeyFlag = 0);
     internal sealed record Assignment(int Field, int Argument);
     internal sealed record Construction(int ClassSymbol, Field[] Fields, Assignment[] Assignments, int Body = 0,
         int CallbackFirstOptions = 0);

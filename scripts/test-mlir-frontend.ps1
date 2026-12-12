@@ -439,7 +439,7 @@ try {
         'mlir-typed-chained-record-copies','mlir-typed-chained-record-copies-missing',
         'mlir-typed-tuple-map-list-bytes',
         'mlir-typed-tuple-map-overlay-named-base',
-        'mlir-typed-tuple-map-overlay-empty-rebind','mlir-typed-tuple-map-overlay-shared-base',
+        'mlir-typed-tuple-map-overlay-empty-rebind','mlir-typed-tuple-map-overlay-shared-base','mlir-typed-tuple-map-overlay-variable-keys',
         'mlir-typed-tuple-map-flat-recursion','mlir-typed-tuple-map-nested-recursion','mlir-typed-tuple-map-view-override',
         'mlir-typed-mixed-primitive-flags','mlir-typed-mixed-primitive-flags-addition',
         'mlir-typed-local-byte-view-captures',
@@ -1033,7 +1033,7 @@ try {
             if($LASTEXITCODE){throw "Unoptimized compilation failed: $fixture"}
             $assemblies+= 'NoOptimize'
         }
-        if($fixture -in @('mlir-typed-byte-view-prefix','mlir-typed-tuple-map-reads','mlir-typed-mixed-tuple-map','mlir-typed-tuple-map-unwrap','mlir-typed-tuple-map-overlay','mlir-typed-tuple-map-overlay-defaults','mlir-typed-record-reassignment-sequence','mlir-typed-chained-record-copies','mlir-typed-tuple-map-list-bytes','mlir-typed-tuple-map-overlay-named-base','mlir-typed-tuple-map-overlay-empty-rebind','mlir-typed-tuple-map-overlay-shared-base','mlir-typed-tuple-map-flat-recursion')){
+        if($fixture -in @('mlir-typed-byte-view-prefix','mlir-typed-tuple-map-reads','mlir-typed-mixed-tuple-map','mlir-typed-tuple-map-unwrap','mlir-typed-tuple-map-overlay','mlir-typed-tuple-map-overlay-defaults','mlir-typed-record-reassignment-sequence','mlir-typed-chained-record-copies','mlir-typed-tuple-map-list-bytes','mlir-typed-tuple-map-overlay-named-base','mlir-typed-tuple-map-overlay-empty-rebind','mlir-typed-tuple-map-overlay-shared-base','mlir-typed-tuple-map-overlay-variable-keys','mlir-typed-tuple-map-flat-recursion')){
             if($fixture -eq 'mlir-typed-tuple-map-flat-recursion' -and
                 [regex]::Matches([IO.File]::ReadAllText("$directory/selected.mlir"), 'func.call @flatten_f\d+\(').Count -ne 1){
                 throw 'Expected one entry call and no recursive call for the proved flat input'

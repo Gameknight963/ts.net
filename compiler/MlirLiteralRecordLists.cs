@@ -6,7 +6,7 @@ internal sealed partial class MlirPlainClasses
 {
     internal readonly Dictionary<int, Field[]> RecordLiterals = [];
     internal readonly record struct LiteralInitializer(Field Field, int SpreadSource = 0,
-        Field[] SpreadFields = null, int Discard = 0);
+        Field[] SpreadFields = null, int Discard = 0, int SetOwnKeyFlag = 0);
     internal readonly Dictionary<int, LiteralInitializer[]> RecordInitializers = [];
     internal readonly HashSet<int> NullableListReads = [];
     internal readonly HashSet<int> ModuleLists = [];
@@ -55,7 +55,8 @@ internal sealed partial class MlirPlainClasses
     static bool SameField(Field field, Field other) =>
         field.Name == other.Name && field.Storage == other.Storage && field.MethodSymbol == other.MethodSymbol &&
         field.StoredClosure == other.StoredClosure && field.ArraySlot == other.ArraySlot &&
-        field.RecordSnapshot == other.RecordSnapshot && (field.Nested == null ? other.Nested == null :
+        field.RecordSnapshot == other.RecordSnapshot && field.OwnKeyFlag == other.OwnKeyFlag &&
+        (field.Nested == null ? other.Nested == null :
             other.Nested != null && SameFieldLayout(field.Nested, other.Nested)) &&
         (field.RowLayout == null ? other.RowLayout == null :
             other.RowLayout != null && SameFieldLayout(field.RowLayout, other.RowLayout));
