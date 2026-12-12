@@ -1543,7 +1543,7 @@ internal sealed partial class MlirCapturePlan
                 {
                     if (IsMissingOwnedArrayValue(use.right, c))
                     {
-                        if (!DiscardedAssignment(parent) || incoming[use.right] != 1 ||
+                        if (!DiscardedAssignment(parent, c, incoming) || incoming[use.right] != 1 ||
                             !missingLiterals.TryAdd(use.right, storage)) return false;
                         clears.Add(parent);
                     }
@@ -1568,7 +1568,7 @@ internal sealed partial class MlirCapturePlan
                 // The same absence marker can be stored back to a closed
                 // record. Any other value use has to prove presence.
                 if (use.right != reference || !PlainAssignment(use, c) || !PlainProperty(use.left) ||
-                    !DiscardedAssignment(parent)) reads.Add(reference);
+                    !DiscardedAssignment(parent, c, incoming)) reads.Add(reference);
             }
             return ReadsHaveValue(declaration, false, reads, writes, c, incoming, presenceOnTrue: Presence, clears: clears,
                 guardRead: reference => GuardArrayRead(reference, storage));
@@ -1578,17 +1578,6 @@ internal sealed partial class MlirCapturePlan
                 var node = N(id);
                 if (IsNegation(node)) return !Presence(node.left);
                 return node.kind == NodeKind.Name && node.symbol == symbol ? true : null;
-            }
-
-            bool DiscardedAssignment(int id)
-            {
-                for (int parent = Parents.at(id); parent != 0; id = parent, parent = Parents.at(parent))
-                {
-                    var use = N(parent);
-                    if (use.kind == NodeKind.Expression) return use.left == id;
-                    if (incoming[parent] != 1 || !PlainSequence(use) || use.left != id && use.right != id) return false;
-                }
-                return false;
             }
         }
 

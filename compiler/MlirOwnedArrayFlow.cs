@@ -191,6 +191,17 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
+    internal bool DiscardedAssignment(int id, Compiler c, int[] incoming)
+    {
+        for (int parent = Parents.at(id); parent != 0; id = parent, parent = Parents.at(parent))
+        {
+            var use = get_node(parent, c);
+            if (use.kind == NodeKind.Expression) return use.left == id;
+            if (incoming[parent] != 1 || !PlainSequence(use) || use.left != id && use.right != id) return false;
+        }
+        return false;
+    }
+
     static bool PlainSequence(Node node) => node is
         { kind: NodeKind.Sequence, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 };
 }

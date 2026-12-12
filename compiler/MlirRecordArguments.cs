@@ -863,9 +863,8 @@ internal sealed partial class MlirPlainClasses
                 int id = captures.Parents.at(reference);
                 var write = N(id);
                 if (write.left != reference || !MlirCapturePlan.PlainAssignment(write, c)) continue;
-                var statement = N(captures.Parents.at(id));
-                if (incoming[reference] != 1 || incoming[id] != 1 || statement is not { kind: NodeKind.Expression } ||
-                    statement.left != id || !consumed.Add(reference))
+                if (incoming[reference] != 1 || incoming[id] != 1 ||
+                    !captures.DiscardedAssignment(id, c, incoming) || !consumed.Add(reference))
                 {
                     binding.Unsupported = true;
                     break;
