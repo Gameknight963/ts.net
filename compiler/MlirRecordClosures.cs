@@ -10,7 +10,8 @@ internal sealed partial class MlirCapturePlan
 
     sealed record RecordClosure(Node Factory, Node Function, int Creation,
         int[] State, int[] Bindings, int[] Calls, int[] StoredValues,
-        Dictionary<int, LocalArrow> DirectFunctions, int[] DeferredArguments, Dictionary<int, int> Origins);
+        Dictionary<int, LocalArrow> DirectFunctions, int[] DeferredArguments, Dictionary<int, int> Origins,
+        int[] SelfCalls);
 
     sealed record InactiveWrapper(int[] Creations, int[] Bindings, int[] Calls);
 
@@ -55,7 +56,8 @@ internal sealed partial class MlirCapturePlan
                 PlainClasses.RecordResults.ContainsKey(factory.symbol) || declarations.Contains(factory.symbol)) continue;
             int factoryId = get_symbol(factory.symbol, c).function;
             bool lifted = liftedFactories?.Contains(factory.symbol) == true;
-            var statements = List(body.children).ToArray();
+            var statements = List(body.children).SelectMany(id =>
+                mutableScalars && IsDeclaratorGroup(id, incoming, c) ? List(N(id).children) : [id]).ToArray();
             if (statements.Length == 0 || !statements.Take(statements.Length - 1).All(id =>
                 LocalDeclaration(id) && (mutableScalars || N(id).constant))) continue;
             var exit = N(statements[^1]);
@@ -102,11 +104,19 @@ internal sealed partial class MlirCapturePlan
                     entry.Value.Scope != 0 && !Inside(entry.Key, value.left)))) continue;
             var parameters = List(function.children).Select(N).ToArray();
             if (mutableScalars && (TypedClosures.ContainsKey(function.symbol) ||
-                    function.type == 0 || ScalarClosureStorage(function, c) == null ||
-                    !is_text(get_token(value.token, c).text, "arrow function", c)) ||
+                    function.type == 0 || ScalarClosureStorage(function, c) == null) ||
                 parameters.Any(p => !OrdinaryForwardingParameter(p) || p.type == 0 ||
                     ScalarClosureStorage(p, c) == null && (!mutableScalars || !ReadOnlyRowParameter(p)) &&
                     (conditional.Otherwise.symbol == 0 || get_type(p.type, c).kind != TypeKind.Any))) continue;
+
+            var selfCalls = new List<int>();
+            if (mutableScalars && !is_text(get_token(value.token, c).text, "arrow function", c))
+            {
+                if (!function.constant || function.third == 0 ||
+                    !is_text(get_token(N(function.third).token, c).text, "function prototype", c) ||
+                    !names[function.symbol].All(DirectSelfCall)) continue;
+            }
+            else if (function.third != 0 || names.Contains(function.symbol)) continue;
 
             int[] state = absentClosures != null ? [] : List(factory.children).Concat(statements.Take(statements.Length - 1))
                 .Where(id => Captured.Contains(N(id).symbol)).ToArray();
@@ -229,7 +239,7 @@ internal sealed partial class MlirCapturePlan
             {
                 closures.Add(function.symbol, new(factory, function, creation,
                     state, bindings.ToArray(), calls.ToArray(), storedValues.ToArray(), directFunctions,
-                    deferredArguments.ToArray(), origins));
+                    deferredArguments.ToArray(), origins, selfCalls.ToArray()));
                 if (conditional.Otherwise.symbol != 0) conditionalClosures.Add(function.symbol, conditional);
                 if (absentClosures != null) absentClosures.Add(function.symbol, absent);
                 if (fromParent.Length != 0) wrapperCaptures.Add(function.symbol, fromParent);
@@ -247,12 +257,24 @@ internal sealed partial class MlirCapturePlan
                     bool allowWrite = mutableScalars && !parameter && !binding.constant && scope == value.left;
                     if (incoming[read] != 1 || WritesBinding(read, allowWrite)) return false;
                     if (scope == value.left || otherwiseId != 0 && scope == otherwiseId) usedByClosure = true;
-                    else if (scope != factoryId || !parameter && !Follows(id, read)) return false;
+                    else if (scope != factoryId || !parameter &&
+                        !(mutableScalars ? BindingPrecedes(id, read, incoming, c) : Follows(id, read))) return false;
                 }
                 return usedByClosure;
             }
 
             bool ReadBy(int declaration, int function) => names[N(declaration).symbol].Any(read => Owner(read) == function);
+
+            bool DirectSelfCall(int read)
+            {
+                if (!DirectConsumer(read) || Owner(read) != value.left ||
+                    !InsideFunctionBody(read, value.left, incoming, c)) return false;
+                var arguments = List(N(Parent(read)).children).ToArray();
+                if (arguments.Length != parameters.Length || arguments.Any(id => N(id).kind == NodeKind.Spread))
+                    return false;
+                selfCalls.Add(Parent(read));
+                return true;
+            }
 
             bool DirectConsumer(int read)
             {
@@ -364,11 +386,12 @@ internal sealed partial class MlirCapturePlan
             function = default;
             if (N(creation) is not { kind: NodeKind.FunctionValue, left: not 0, right: 0, third: 0, fourth: 0,
                     children: 0, constant: false } value || incoming[creation] != 1 ||
-                functionValues[value.symbol].Count() != 1 || names.Contains(value.symbol) ||
+                functionValues[value.symbol].Count() != 1 || !mutableScalars && names.Contains(value.symbol) ||
                 value.left != get_symbol(value.symbol, c).function || Parent(value.left) != creation) return false;
             function = N(value.left);
-            return function is { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0,
+            return function is { kind: NodeKind.Function, left: not 0, right: 0, fourth: 0,
                 internal_continuation: false } && function.symbol == value.symbol &&
+                (mutableScalars || function.third == 0) &&
                 !PlainClasses.Methods.Contains(function.symbol);
         }
 
@@ -1472,10 +1495,17 @@ internal sealed partial class MlirCapturePlan
         bool HasCapturedLocal(int statement)
         {
             for (; statement != 0; statement = N(statement).next)
-                if (N(statement) is { kind: NodeKind.Variable, constant: false } local &&
-                    Captured.Contains(local.symbol)) return true;
+            {
+                var node = N(statement);
+                if (IsCapturedLocal(node)) return true;
+                if (node is not { kind: NodeKind.Block, name: 0 }) continue;
+                for (int child = node.children; child != 0; child = N(child).next)
+                    if (IsCapturedLocal(N(child))) return true;
+            }
             return false;
         }
+        bool IsCapturedLocal(Node node) => node is { kind: NodeKind.Variable, constant: false } &&
+            Captured.Contains(node.symbol);
         var nested = Declarations.Where(entry => entry.Value is { Scope: > 0, IsParameter: false, IsVar: false,
                 Source: { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } source } &&
             N(source.left) is { kind: NodeKind.FunctionValue, left: not 0 } value && HasMutableState(N(value.left))).ToArray();
@@ -1599,5 +1629,6 @@ internal sealed partial class MlirCapturePlan
             Captured.Remove(symbol);
         }
         foreach (int call in closure.Calls) RecordClosureCalls.Add(call, closure.Function.symbol);
+        foreach (int call in closure.SelfCalls) PlainClasses.SiblingClosureCalls.Add(call, closure.Function.symbol);
     }
 }

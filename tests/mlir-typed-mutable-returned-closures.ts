@@ -30,3 +30,23 @@ function run(seed: number): number {
 }
 
 console.log(run(0), run(2));
+
+function makeStepper(seed: number): (advance: number) => number | undefined {
+    let position = seed, end = position + 2, first = true;
+    return function step(advance: number): number | undefined {
+        if (first) {
+            first = false;
+            return step(advance + 1);
+        }
+        position += advance;
+        return position <= end ? position : undefined;
+    };
+}
+
+function testSteppers(): void {
+    const left = makeStepper(3);
+    const right = makeStepper(10);
+    console.log(left(0), right(1), left(1), left(1), right(1));
+}
+
+testSteppers();
