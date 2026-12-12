@@ -37,7 +37,8 @@ internal static partial class MlirAssemblyEmitter
         {
             if (records.TryGetValue((layout, baseError), out var existing)) return existing;
             // Recursive fields use the owner's token once it has been defined.
-            var fieldTypes = layout.Fields.Select(field => field.Storage.Kind is Kind.ClrRecordSelf or Kind.ClrRecordSelfList
+            var fieldTypes = layout.Fields.Select(field => field.Storage.Kind is
+                Kind.ClrRecordSelf or Kind.ClrRecordSelfList or Kind.ClrRecordSelfOrderedMap
                 ? 0 : fieldType(field.Storage)).ToArray();
             int type = plan.DefineType("__record" + records.Count, baseError == 0 ? objectType : baseError, flags: 0x100);
             int[] parameters = baseError == 0 ? [] : [-4, -2];
@@ -64,6 +65,7 @@ internal static partial class MlirAssemblyEmitter
                 {
                     Kind.ClrRecordSelf => type,
                     Kind.ClrRecordSelfList => List(type).Type,
+                    Kind.ClrRecordSelfOrderedMap => Map(type, ordered: true).Type,
                     _ => fieldTypes[i]
                 };
                 int token = plan.Field(type, fieldType, name, flags: 0x06);
@@ -71,6 +73,7 @@ internal static partial class MlirAssemblyEmitter
                 {
                     Kind.ClrRecordSelf => new(Kind.ClrRecord, Layout: layout),
                     Kind.ClrRecordSelfList => new(Kind.ClrRecordList, Layout: layout),
+                    Kind.ClrRecordSelfOrderedMap => new(Kind.ClrOrderedRecordMap, Layout: layout),
                     _ => storage
                 };
                 fields.Add(name, (token, storage));
@@ -123,9 +126,10 @@ internal static partial class MlirAssemblyEmitter
             return plan.GenericType(genericOrderedMap, [-4, elementType]);
         }
 
-        internal MapType Map(RecordLayout layout, bool ordered)
+        internal MapType Map(RecordLayout layout, bool ordered) => Map(Record(layout).Type, ordered);
+
+        MapType Map(int elementType, bool ordered)
         {
-            int elementType = Record(layout).Type;
             if (maps.TryGetValue((elementType, ordered), out var existing)) return existing;
             int type;
             if (ordered) type = OrderedMapType(elementType);

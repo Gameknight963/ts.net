@@ -39,6 +39,7 @@ public static class ObjectRecords
         CheckPlainRecord(session);
         CheckTypedRecordList(session);
         CheckRecursiveRecordList(session);
+        CheckRecursiveRecordMap(session);
         CheckTypedCaptureMethods(session);
         foreach (string pipeline in new[] { "builtin.module()", MlirSession.DefaultPipeline }) {
             void CheckModule(string function, bool specialized, Action<Func<int, string, object>> check, bool fake = false)
@@ -140,6 +141,81 @@ public static class ObjectRecords
                     ReferenceEquals(parent.GetValue(entries[0]), root), "Recursive records lost child or parent identity");
             }
             finally { context.Unload(); }
+        }
+    }
+
+    static void CheckRecursiveRecordMap(MlirSession session)
+    {
+        const string fields = "{children = \"self_ordered_map\", value = f64}";
+        const string record = "!tsnet.clr_record<" + fields + ">";
+        const string map = "!tsnet.clr_ordered_record_map<" + fields + ">";
+        const string source = $$"""
+            module {
+              func.func @new_entry() -> {{record}} {
+                %entry = "tsnet.clr_record_new"() : () -> {{record}}
+                return %entry : {{record}}
+              }
+              func.func @share_children(%one: {{record}}, %two: {{record}}) {
+                %children = "tsnet.clr_record_map_new"() : () -> {{map}}
+                "tsnet.clr_record_write"(%one, %children) {field = "children"} : ({{record}}, {{map}}) -> ()
+                "tsnet.clr_record_write"(%two, %children) {field = "children"} : ({{record}}, {{map}}) -> ()
+                return
+              }
+              func.func @insert(%owner: {{record}}, %key: !tsnet.string, %child: {{record}}) {
+                %children = "tsnet.clr_record_read"(%owner) {field = "children"} : ({{record}}) -> {{map}}
+                "tsnet.clr_record_map_write"(%children, %key, %child) : ({{map}}, !tsnet.string, {{record}}) -> ()
+                return
+              }
+              func.func @read(%owner: {{record}}, %key: !tsnet.string) -> {{record}} {
+                %children = "tsnet.clr_record_read"(%owner) {field = "children"} : ({{record}}) -> {{map}}
+                %child = "tsnet.clr_record_map_read"(%children, %key) : ({{map}}, !tsnet.string) -> {{record}}
+                return %child : {{record}}
+              }
+              func.func @keys(%owner: {{record}}) -> !tsnet.string_array {
+                %children = "tsnet.clr_record_read"(%owner) {field = "children"} : ({{record}}) -> {{map}}
+                %keys = "tsnet.clr_record_map_keys"(%children) : ({{map}}) -> !tsnet.string_array
+                return %keys : !tsnet.string_array
+              }
+            }
+            """;
+        foreach (string pipeline in new[] { "builtin.module()", MlirSession.DefaultPipeline })
+        {
+            var context = new AssemblyLoadContext("RecursiveRecordMap", true);
+            try
+            {
+                var bytes = session.CompileAssembly(source, "RecursiveRecordMap", pipeline: pipeline, noDynamic: true);
+                var program = context.LoadFromStream(new MemoryStream(bytes)).GetType("Program", true)!;
+                var newEntry = program.GetMethod("new_entry")!;
+                var children = newEntry.ReturnType.GetField("children")!;
+                Require(children.FieldType == typeof(OrderedDictionary<,>).MakeGenericType(typeof(string), newEntry.ReturnType),
+                    "Recursive record map lost its CLR element type");
+                var one = newEntry.Invoke(null, null)!;
+                var two = newEntry.Invoke(null, null)!;
+                var leaf = newEntry.Invoke(null, null)!;
+                Require(children.GetValue(leaf) == null, "An unset child map must be null");
+                program.GetMethod("share_children")!.Invoke(null, [one, two]);
+                var insert = program.GetMethod("insert")!;
+                foreach (string key in new[] { "z", "3", "1", "a" }) insert.Invoke(null, [one, key, leaf]);
+                insert.Invoke(null, [two, "z", two]);
+                var read = program.GetMethod("read")!;
+                Require(ReferenceEquals(read.Invoke(null, [one, "z"]), two) &&
+                    ReferenceEquals(read.Invoke(null, [two, "a"]), leaf) && read.Invoke(null, [two, "missing"]) == null,
+                    "Recursive record map changed shared map identity or missing keys");
+                var keys = (TypedStringArray)program.GetMethod("keys")!.Invoke(null, [two])!;
+                Require(Enumerable.Range(0, 4).Select(index => TypedStringArray.At(keys, index))
+                    .SequenceEqual(new[] { "1", "3", "z", "a" }) && TypedStringArray.At(keys, 4) == null,
+                    "Recursive record map did not preserve TypeScript key enumeration order");
+            }
+            finally { context.Unload(); }
+        }
+        foreach (string wrongMap in new[] { "!tsnet.clr_record_map<" + fields + ">", "!tsnet.clr_ordered_record_map<{other = f64}>" })
+        {
+            try
+            {
+                session.OptimizeSnapshot(source.Replace(map, wrongMap));
+                throw new Exception("Accepted an incompatible recursive map field");
+            }
+            catch (MlirException) { }
         }
     }
 

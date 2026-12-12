@@ -28,7 +28,7 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ClrArrayReference, ByteReadBuffer, ByteRecord, ByteView, Uint16View, TextDecoder, String, Value, Number, OptionalBoolean, OptionalString,
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, ClrRecordMap, ClrOrderedRecordMap, ClrList,
-        ClrRecordSelf, ClrRecordSelfList, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error,
+        ClrRecordSelf, ClrRecordSelfList, ClrRecordSelfOrderedMap, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList, ClrStringArrayList,
         ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, StringArray, NumberStringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, StringOrByteView, PrimitiveValue, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, RecordLayout? Layout = null,
@@ -122,6 +122,7 @@ internal static partial class MlirAssemblyEmitter
                 {
                     "clr_record_self" => new Storage(Kind.ClrRecordSelf),
                     "clr_record_self_list" => new Storage(Kind.ClrRecordSelfList),
+                    "clr_record_self_ordered_map" => new Storage(Kind.ClrRecordSelfOrderedMap),
                     _ => UnborrowedType(field.Type)
                 })))),
         "index" => new(Kind.Index),

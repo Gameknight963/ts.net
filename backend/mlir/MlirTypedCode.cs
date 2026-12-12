@@ -81,7 +81,7 @@ internal static partial class MlirAssemblyEmitter
         if (type.Kind is "clr_record" or "clr_record_list" or "clr_record_map" or "clr_ordered_record_map")
         {
             foreach (var field in type.Fields)
-                if (field.Type.Kind is not ("clr_record_self" or "clr_record_self_list"))
+                if (field.Type.Kind is not ("clr_record_self" or "clr_record_self_list" or "clr_record_self_ordered_map"))
                     CheckType(field.Type, function, source);
             return;
         }

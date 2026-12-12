@@ -348,7 +348,8 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
         if (!llvm::all_of(fields, [](mlir::NamedAttribute field) {
             if (field.getName().strref().empty() || field.getName().strref().contains('\0')) return false;
             if (auto marker = mlir::dyn_cast<mlir::StringAttr>(field.getValue()))
-                return marker.getValue() == "self" || marker.getValue() == "self_list";
+                return marker.getValue() == "self" || marker.getValue() == "self_list" ||
+                    marker.getValue() == "self_ordered_map";
             auto type = mlir::dyn_cast<mlir::TypeAttr>(field.getValue());
             if (!type) return false;
             auto value = type.getValue();
@@ -452,6 +453,8 @@ mlir::Type clrFieldType(mlir::Operation *operation) {
         if (marker.getValue() == "self") return record;
         if (record && marker.getValue() == "self_list")
             return ClrRecordListType::get(record.getContext(), fields);
+        if (record && marker.getValue() == "self_ordered_map")
+            return ClrOrderedRecordMapType::get(record.getContext(), fields);
     }
     auto field = fields.getAs<mlir::TypeAttr>(name.getValue());
     return field ? field.getValue() : mlir::Type{};

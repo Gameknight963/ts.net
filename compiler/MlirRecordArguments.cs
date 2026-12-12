@@ -9,6 +9,7 @@ internal sealed partial class MlirPlainClasses
 {
     internal const string SelfRecordField = "\"self\"";
     internal const string SelfListField = "\"self_list\"";
+    internal const string SelfOrderedMapField = "\"self_ordered_map\"";
     internal readonly Dictionary<int, Field[]> RecordResults = [];
     internal readonly Dictionary<int, Field[]> MissingRecords = [];
     internal readonly HashSet<int> RecordComparisons = [];

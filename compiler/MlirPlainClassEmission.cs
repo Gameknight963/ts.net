@@ -86,6 +86,7 @@ internal sealed partial class MlirFrontend
         {
             MlirPlainClasses.SelfRecordField => receiver.Type,
             MlirPlainClasses.SelfListField => "!tsnet.clr_record_list" + receiver.Type["!tsnet.clr_record".Length..],
+            MlirPlainClasses.SelfOrderedMapField => "!tsnet.clr_ordered_record_map" + receiver.Type["!tsnet.clr_record".Length..],
             _ => owner.ClrFieldType(field)
         };
 

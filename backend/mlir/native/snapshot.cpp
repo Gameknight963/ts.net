@@ -49,8 +49,11 @@ Object clrRecordType(mlir::DictionaryAttr fields, const char *kind) {
     Array entries;
     for (auto field : fields) {
         auto marker = mlir::dyn_cast<mlir::StringAttr>(field.getValue());
+        const char *markerKind = "clr_record_self";
+        if (marker && marker.getValue() == "self_list") markerKind = "clr_record_self_list";
+        if (marker && marker.getValue() == "self_ordered_map") markerKind = "clr_record_self_ordered_map";
         entries.push_back(Object{{"nameHex", hex(field.getName().strref())},
-            {"type", marker ? Object{{"kind", marker.getValue() == "self_list" ? "clr_record_self_list" : "clr_record_self"}} :
+            {"type", marker ? Object{{"kind", markerKind}} :
                 type(mlir::cast<mlir::TypeAttr>(field.getValue()).getValue())}});
     }
     return Object{{"kind", kind}, {"fields", std::move(entries)}};
