@@ -5,7 +5,10 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
-    internal sealed record RecordCopy(int[] Inputs, int TupleInput, int[] OutputProperties);
+    internal sealed record RecordCopy(int[] Inputs, int TupleInput, int[] OutputProperties)
+    {
+        internal bool TupleOverrides => TupleInput != 0 && Inputs[1] == TupleInput;
+    }
     internal readonly Dictionary<int, RecordCopy> RecordCopyCalls = [];
     internal readonly HashSet<int> RecordCopyFunctions = [];
     readonly Dictionary<int, RecordCopy> recordCopyCandidates = [];
@@ -21,6 +24,8 @@ internal sealed partial class MlirCapturePlan
         var functions = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var tuplePatterns = PlainClasses.TupleMapCandidates.SelectMany(map => map.Values.Patterns).ToHashSet();
+        var tupleProjections = PlainClasses.TupleMapCandidates.SelectMany(map => map.Projections)
+            .Select(projection => projection.Read).ToHashSet();
         var tupleBindings = Declarations.Where(entry => entry.Value is { Scope: > 0, IsVar: false, IsParameter: false, Source.kind: NodeKind.Binding } &&
             tuplePatterns.Contains(Parents.at(entry.Key)) && !Captured.Contains(entry.Value.Storage.symbol))
             .ToLookup(entry => entry.Value.Storage.symbol, entry => Parents.at(entry.Key));
@@ -101,18 +106,22 @@ internal sealed partial class MlirCapturePlan
         RecordCopy CopyFromLiterals(int[] arguments)
         {
             var output = new Dictionary<int, int>();
-            int tupleInput = 0;
+            int tupleInput = tupleProjections.Contains(arguments[1]) && N(arguments[1]).type != 0 &&
+                get_type(N(arguments[1]).type, c).kind is TypeKind.Shape or TypeKind.Any ? arguments[1] : 0;
             foreach (int argument in arguments)
             {
                 var literal = N(argument);
-                if (argument == arguments[0] && incoming[argument] == 1 && literal.kind == NodeKind.Name &&
+                if (incoming[argument] != 1) return null;
+                if (tupleInput == arguments[1] &&
+                    (argument == tupleInput || IsMissingOwnedArrayValue(argument, c))) continue;
+                if (tupleInput == 0 && argument == arguments[0] && literal.kind == NodeKind.Name &&
                     tupleBindings[literal.symbol].Count() == 1 &&
                     BindingPrecedes(tupleBindings[literal.symbol].Single(), argument, incoming, c))
                 {
                     tupleInput = argument;
                     continue;
                 }
-                if (incoming[argument] != 1 || literal is not
+                if (literal is not
                     { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false }) return null;
                 var own = new HashSet<int>();
                 foreach (int id in MlirPlainClasses.CallbackNodes(c, literal.children))

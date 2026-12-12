@@ -105,11 +105,11 @@ internal sealed partial class MlirCapturePlan
             incoming ??= MlirPlainClasses.RecordIncomingEdges(c);
             for (int parent = Parents.at(id); parent != 0; id = parent, parent = Parents.at(parent))
             {
-                if (incoming[id] != 1 || incoming[parent] != 1) return false;
+                if (incoming[id] != 1) return false;
                 var enclosing = N(parent);
-                if (enclosing.kind == NodeKind.Function) return enclosing.left == id &&
+                if (enclosing.kind == NodeKind.Function) return incoming[parent] <= 1 && enclosing.left == id &&
                     (uncalledArrowBodies.Contains(parent) || RecordCopyFunctions.Contains(enclosing.symbol));
-                if (enclosing.kind == NodeKind.FunctionValue) return false;
+                if (incoming[parent] != 1 || enclosing.kind == NodeKind.FunctionValue) return false;
             }
             return false;
         }
@@ -640,7 +640,11 @@ internal sealed partial class MlirCapturePlan
                 if (incoming[holder] != 1) return null;
                 var literal = N(holder);
                 IEnumerable<int> properties;
-                if (recordCopyCandidates.TryGetValue(holder, out var copy)) properties = copy.OutputProperties;
+                if (recordCopyCandidates.TryGetValue(holder, out var copy))
+                {
+                    if (copy.TupleOverrides) return null;
+                    properties = copy.OutputProperties;
+                }
                 else if (PlainObject(literal)) properties = MlirPlainClasses.CallbackNodes(c, literal.children);
                 else return null;
                 bool found = false;

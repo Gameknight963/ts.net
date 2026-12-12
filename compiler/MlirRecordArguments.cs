@@ -1301,6 +1301,9 @@ internal sealed partial class MlirPlainClasses
         bool HasMissingInputOtherThanTrackedReturn(RecordBinding binding) => binding.HasMissingInput &&
             (!directRecordResults.Contains(binding) || binding.HasUntrackedMissingInput);
         var copySources = tupleCopyInputs.ToDictionary(input => input, input => Origin(input));
+        var copiedInputs = copySources.Where(entry => entry.Value != null).ToLookup(entry => entry.Value, entry => entry.Key);
+        var tupleOverlays = captures.RecordCopyCalls.Values.Where(copy => copy.TupleOverrides)
+            .Select(copy => copy.TupleInput).ToHashSet();
         var copySourceFields = new Dictionary<int, Field[]>();
         var copiedFields = new Dictionary<int, Field[]>();
         foreach (var root in copySources.Values.Where(binding => binding != null)
@@ -1348,9 +1351,7 @@ internal sealed partial class MlirPlainClasses
             var literals = component.SelectMany(binding => binding.Literals).ToArray();
             var reads = component.SelectMany(binding => binding.Reads).ToArray();
             var assignments = component.SelectMany(binding => binding.Assignments).ToArray();
-            var sourceInputs = component.Where(binding => binding.Lexical != null &&
-                tupleRecordAliases.ContainsKey(binding.Lexical.Storage.symbol))
-                .SelectMany(binding => names[binding.Lexical.Storage.symbol]).Where(tupleCopyInputs.Contains).ToArray();
+            var sourceInputs = component.SelectMany(binding => copiedInputs[binding]).ToArray();
             if (sourceInputs.Length != 0 &&
                 (literals.Length == 0 || nullable.Count != 0 || assignments.Length != 0 ||
                  literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) || N(literal.Key) is not
@@ -1371,9 +1372,13 @@ internal sealed partial class MlirPlainClasses
                     hasCopyLayout = false;
                     break;
                 }
-                // Values from the second argument always win. The first source
-                // is still evaluated, even when every one of its fields is replaced.
-                var fieldsToCopy = fromTuple.Where(field => fieldsFromLiteral.All(other => other.Name != field.Name)).ToArray();
+                // Only the last source contributes a value for overlapping keys.
+                // Ordered initialization still evaluates overwritten expressions.
+                var fieldsToCopy = copy.TupleOverrides ? fromTuple :
+                    fromTuple.Where(field => fieldsFromLiteral.All(other => other.Name != field.Name)).ToArray();
+                if (copy.TupleOverrides)
+                    fieldsFromLiteral = fieldsFromLiteral.Where(field =>
+                        fieldsToCopy.All(other => other.Name != field.Name)).ToArray();
                 (copies ??= []).Add(literal, fieldsToCopy);
                 literals[index] = KeyValuePair.Create(literal,
                     fieldsToCopy.Select(field => field with { Initializer = 0 }).Concat(fieldsFromLiteral).ToArray());
@@ -1674,7 +1679,10 @@ internal sealed partial class MlirPlainClasses
                 // own properties of any source literal.
                 var own = literals.SelectMany(literal => literal.Value).Select(field => field.Name).ToHashSet();
                 var fieldsToCopy = layout.Where(field => own.Contains(field.Name)).ToArray();
-                foreach (int input in sourceInputs) copySourceFields.Add(input, fieldsToCopy);
+                bool exactOwnKeys = fieldsToCopy.Length == own.Count &&
+                    literals.All(literal => literal.Value.Select(field => field.Name).ToHashSet().SetEquals(own));
+                foreach (int input in sourceInputs)
+                    if (!tupleOverlays.Contains(input) || exactOwnKeys) copySourceFields.Add(input, fieldsToCopy);
             }
             if (copies != null)
                 foreach (var (literal, fieldsFromSource) in copies) copiedFields.Add(literal, fieldsFromSource);
