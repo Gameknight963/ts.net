@@ -720,7 +720,6 @@ internal sealed partial class MlirPlainClasses
         }
 
         var argumentInputs = new List<(RecordBinding Binding, int Syntax)>();
-        var localResultSites = new Dictionary<int, RootCallSites>();
         var directCalls = FindRootCallSites(c, captures, names, functionValues, incoming)
             .Concat(captures.ProvisionalVisitorHelpers.Values.Select(helper => helper.Arrow.Sites))
             .Where(site => !captures.IsUncalledPrivateArrow(site.Function, c)).ToArray();
@@ -740,10 +739,18 @@ internal sealed partial class MlirPlainClasses
                     canOmit: OrdinaryDefaultParameter, supportsDefault: OrdinaryDefaultParameter)
                 .Where(site => SupportsDefaults(site.Function)))
                 .DistinctBy(site => site.Function.symbol);
-        recordCalls = recordCalls.Concat(ClosedConstructorCallSites(c, parameter =>
-            ConstructorRecordParameters.Contains(N(parameter).symbol)));
-        foreach (var callSites in recordCalls.Where(site =>
-            !captures.IsUncalledPrivateArrow(site.Function, c) && !captures.RecordCopyFunctions.Contains(site.Function.symbol)))
+        var otherRecordSites = recordCalls.Concat(ClosedConstructorCallSites(c, parameter =>
+            ConstructorRecordParameters.Contains(N(parameter).symbol)))
+            .Where(site => !captures.IsUncalledPrivateArrow(site.Function, c) &&
+                !captures.RecordCopyFunctions.Contains(site.Function.symbol)).ToArray();
+        var otherRecordFunctions = otherRecordSites.Select(site => site.Function.symbol).ToHashSet();
+        var localRecordSites = captures.LocalRecordCallCandidates.Where(site =>
+        {
+            int symbol = site.Function.symbol;
+            return !otherRecordFunctions.Contains(symbol) && !Methods.Contains(symbol) && !ErasedFunctions.Contains(symbol) &&
+                !captures.TypedCallbackTargets.Contains(symbol) && !captures.RecordCopyFunctions.Contains(symbol);
+        }).ToArray();
+        foreach (var callSites in otherRecordSites.Concat(localRecordSites))
         {
             var (function, _, sites) = callSites;
             RegisterRecordResult(callSites);
@@ -783,31 +790,20 @@ internal sealed partial class MlirPlainClasses
                 }
             }
         }
-        foreach (var sites in captures.LocalRecordReturnCandidates)
-        {
-            int symbol = sites.Function.symbol;
-            if (Methods.Contains(symbol) || ErasedFunctions.Contains(symbol) ||
-                captures.TypedCallbackTargets.Contains(symbol) ||
-                captures.RecordCopyFunctions.Contains(symbol) || results.ContainsKey(symbol) ||
-                !RegisterRecordResult(sites)) continue;
-            localResultSites.Add(symbol, sites);
-        }
-
-        bool RegisterRecordResult(RootCallSites sites)
+        void RegisterRecordResult(RootCallSites sites)
         {
             var function = sites.Function;
             int symbol = function.symbol;
             if (Constructors.Contains(symbol) || !CouldBeRecord(function) || captures.RegExpReturns.Contains(symbol) ||
                 captures.OwnedArrayReturns.ContainsKey(symbol) || captures.ByteRecordReturns.Contains(symbol) ||
-                RecordResults.ContainsKey(symbol) || rowResults.Contains(symbol)) return false;
+                RecordResults.ContainsKey(symbol) || rowResults.Contains(symbol)) return;
             var expressions = RecordReturns(function);
-            if (expressions.Length == 0) return false;
+            if (expressions.Length == 0) return;
             var result = new RecordBinding(result: symbol, allReturnsPresent: expressions.Length > 1);
             results.Add(symbol, result);
             directRecordResults.Add(result);
             foreach (int expression in expressions) returned.Add((result, expression));
             foreach (int call in sites.Calls) resultCalls.Add(call, result);
-            return true;
         }
 
         var callbacks = FindCallbacks(c, captures, names, functionValues, incoming, flatModule, directCalls);
@@ -1970,12 +1966,7 @@ internal sealed partial class MlirPlainClasses
         {
             if (!layouts.TryGetValue(root, out var layout)) continue;
             if (binding.List is { } list) SelectRecordList(list, layout, captures, c);
-            else if (binding.Result != 0)
-            {
-                RecordResults.Add(binding.Result, layout);
-                if (localResultSites.TryGetValue(binding.Result, out var sites))
-                    captures.RequireLocalRecordReturnCalls(sites);
-            }
+            else if (binding.Result != 0) RecordResults.Add(binding.Result, layout);
             else if (binding.Lexical is { Scope: 0 })
             {
                 int symbol = binding.Lexical.Storage.symbol;
@@ -2080,6 +2071,12 @@ internal sealed partial class MlirPlainClasses
             RecordComparisons.UnionWith(binding.Comparisons);
             RecordScalarShortCircuits.UnionWith(binding.ScalarShortCircuits);
         }
+
+        foreach (var sites in localRecordSites)
+            if (results.TryGetValue(sites.Function.symbol, out var result) && HasLayout(result) ||
+                Nodes(sites.Function.children).Select(N).Any(parameter =>
+                    bindings.TryGetValue(parameter.symbol, out var binding) && HasLayout(binding)))
+                captures.RequireLocalRecordCalls(sites);
 
         foreach (var (literal, binding) in recursiveLiterals)
             if (HasLayout(binding)) ListLiterals.Add(literal, layouts[valid[binding]]);

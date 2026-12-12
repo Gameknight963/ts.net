@@ -51,3 +51,16 @@ function readByteRecord(): number {
 }
 
 console.log(readByteRecord());
+
+function fillByteRecord(): number {
+    const bytes = new Uint8Array([3, 5]);
+    function fill(record: { value: number }): void { record.value = bytes[0]; }
+    function take(): number {
+        const record = { value: 0 };
+        fill(record);
+        return record.value;
+    }
+    return take();
+}
+
+console.log(fillByteRecord());

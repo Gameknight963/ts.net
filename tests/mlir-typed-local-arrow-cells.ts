@@ -184,9 +184,12 @@ function makeEntries(text: string): Entry[] {
     const lines = text.split(/\n/);
     const entries: Entry[] = [];
     let position = 0;
+    function fillEntry(entry: Entry): void {
+        entry.width = lines[position++].length;
+    }
     function readEntry(): Entry {
-        const entry = { position, width: lines[position].length };
-        position++;
+        const entry = { position, width: 0 };
+        fillEntry(entry);
         return entry;
     }
     function append(): void { entries.push(readEntry()); }

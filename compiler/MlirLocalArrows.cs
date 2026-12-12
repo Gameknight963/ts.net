@@ -29,13 +29,13 @@ internal sealed partial class MlirCapturePlan
     readonly Dictionary<int, MlirPlainClasses.Field> localArrowCellCandidates = [];
     readonly HashSet<int> localArrowReferenceCandidates = [];
     readonly Dictionary<int, ScalarArrayCapture> localArrowScalarArrayCandidates = [];
-    readonly Dictionary<int, MlirPlainClasses.RootCallSites> localRecordReturns = [];
+    readonly Dictionary<int, MlirPlainClasses.RootCallSites> localRecordCalls = [];
 
-    internal IEnumerable<MlirPlainClasses.RootCallSites> LocalRecordReturnCandidates =>
+    internal IEnumerable<MlirPlainClasses.RootCallSites> LocalRecordCallCandidates =>
         localArrowCandidates.Values.Select(arrow => arrow.Sites);
 
-    internal void RequireLocalRecordReturnCalls(MlirPlainClasses.RootCallSites sites) =>
-        localRecordReturns.Add(sites.Function.symbol, sites);
+    internal void RequireLocalRecordCalls(MlirPlainClasses.RootCallSites sites) =>
+        localRecordCalls.Add(sites.Function.symbol, sites);
 
     internal bool CapturedOnlyByLocalArrows(int symbol) => localArrowReaders.ContainsKey(symbol);
     internal bool IsLocalArrowReader(int symbol, int function) =>
@@ -349,7 +349,7 @@ internal sealed partial class MlirCapturePlan
     {
         if (afterRecordArguments && !LocalRecordCaptures.Overlaps(Captured) &&
             !OmittedParameters.Overlaps(Captured) && !LocalCallbackCaptures.Overlaps(Captured) &&
-            localArrowGroups.Count == 0 && localRecordReturns.Count == 0 &&
+            localArrowGroups.Count == 0 && localRecordCalls.Count == 0 &&
             !localArrowScalarArrayCandidates.Keys.Any(Captured.Contains)) return;
 
         if (afterRecordArguments)
@@ -442,11 +442,11 @@ internal sealed partial class MlirCapturePlan
         foreach (var sites in ModuleArrows.Values.Concat(ImmediateArrows.Values)
             .Concat(LocalArrowFunctions.Values.Select(arrow => arrow.Sites)))
             MarkVoidDirectArrow(sites, c);
-        if (afterRecordArguments && localRecordReturns.Values.Any(sites =>
+        if (afterRecordArguments && localRecordCalls.Values.Any(sites =>
             !LocalArrowFunctions.ContainsKey(sites.Function.symbol) ||
             sites.Calls.Any(call => LocalArrowCalls.GetValueOrDefault(call)?.Sites.Function.symbol != sites.Function.symbol)))
             throw new MlirTypedRejectionException(
-                "Dynamic code is disabled. A record returned by a local function needs typed calls.");
+                "Dynamic code is disabled. Passing records through a local function needs typed calls.");
     }
 
     void MarkVoidDirectArrow(MlirPlainClasses.RootCallSites sites, Compiler c)
