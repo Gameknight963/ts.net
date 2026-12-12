@@ -1438,7 +1438,8 @@ internal sealed partial class MlirPlainClasses
                     !InitializerOverwritten(binding, field.Name))))) continue;
             foreach (int name in primitiveFields) optionalFields.Add(name, new(name, 0, primitiveField));
             bool conflictingScalars = false;
-            if (literals.Length != 0 && component.All(binding => binding.List == null && binding.Patterns.Count == 0))
+            if (literals.Length != 0 && component.All(binding => binding.Patterns.Count == 0) &&
+                (assignments.Length == 0 || component.All(binding => binding.List == null)))
             {
                 var stringFields = literals.SelectMany(literal => literal.Value)
                     .Where(field => field.Storage is "!tsnet.string" or "!tsnet.optional_string")
