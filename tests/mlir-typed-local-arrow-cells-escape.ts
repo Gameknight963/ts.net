@@ -34,3 +34,11 @@ function passRange(range: { offset: number } | undefined): number {
 }
 
 console.log(passRange(undefined), countWithRange({ offset: 8 }));
+
+function returnSplitReader(text: string): () => string {
+    const fields = text.split(",");
+    const next = (): string => fields[0];
+    return next;
+}
+
+console.log(returnSplitReader("alpha,beta")());

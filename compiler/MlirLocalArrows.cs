@@ -8,7 +8,7 @@ internal sealed partial class MlirCapturePlan
     internal sealed record LocalArrow(MlirPlainClasses.RootCallSites Sites, Node[] Captures, bool UsesVisitorState = false);
     internal sealed record VisitorHelper(LocalArrow Arrow, HashSet<int> Callers);
     sealed record LocalFunctionCandidate(int Declaration, int Owner, int Body, MlirPlainClasses.RootCallSites Sites);
-    readonly record struct ScalarArrayCapture(int Literal, TypeKind Element, bool Mixed = false)
+    readonly record struct ScalarArrayCapture(int Initializer, TypeKind Element, bool Mixed = false)
     {
         internal string Storage => Mixed ? NumberStringArrayStorage :
             Element == TypeKind.Number ? NumericArrayStorage : StringArrayStorage;
@@ -229,7 +229,8 @@ internal sealed partial class MlirCapturePlan
             var element = ScalarArrayElement(outer, c);
             if (c.NumberStringArrayLiteralHints.Contains(id) && IsNumberStringArrayLiteral(source.left, c))
                 localArrowScalarArrayCandidates.Add(outer.symbol, new(source.left, element, Mixed: true));
-            else if (element is TypeKind.Number or TypeKind.String && ScalarArrayLiteral(source.left, element, c))
+            else if ((element is TypeKind.Number or TypeKind.String && ScalarArrayLiteral(source.left, element, c)) ||
+                element == TypeKind.String && IsTypedStringArrayExpression(source.left, c, requirePresent: true))
                 localArrowScalarArrayCandidates.Add(outer.symbol, new(source.left, element));
         }
 
@@ -363,12 +364,12 @@ internal sealed partial class MlirCapturePlan
             (!TypedArrayBindings.TryGetValue(symbol, out string storage) || storage == candidate.Storage) &&
             !PlainClasses.LocalInstances.ContainsKey(symbol) && !PlainClasses.Lists.ContainsKey(symbol) &&
             !NullableStringRowBindings.Contains(symbol) &&
-            !PlainClasses.ListLiterals.ContainsKey(candidate.Literal) &&
-            !PlainClasses.TupleLiterals.ContainsKey(candidate.Literal) &&
-            !PlainClasses.RecordLiterals.ContainsKey(candidate.Literal) &&
-            (candidate.Storage == NumericArrayStorage || !NumericArrayLiterals.Contains(candidate.Literal)) &&
-            (candidate.Storage == StringArrayStorage || !StringArrayLiterals.Contains(candidate.Literal)) &&
-            (candidate.Mixed || !NumberStringArrayLiterals.Contains(candidate.Literal));
+            !PlainClasses.ListLiterals.ContainsKey(candidate.Initializer) &&
+            !PlainClasses.TupleLiterals.ContainsKey(candidate.Initializer) &&
+            !PlainClasses.RecordLiterals.ContainsKey(candidate.Initializer) &&
+            (candidate.Storage == NumericArrayStorage || !NumericArrayLiterals.Contains(candidate.Initializer)) &&
+            (candidate.Storage == StringArrayStorage || !StringArrayLiterals.Contains(candidate.Initializer)) &&
+            (candidate.Mixed || !NumberStringArrayLiterals.Contains(candidate.Initializer));
         bool HasRecord(Node node) => LocalRecordCaptures.Contains(node.symbol) &&
             !TypedArrayBindings.ContainsKey(node.symbol) &&
             (!PlainClasses.NullableRecordBindings.Contains(node.symbol) ||
@@ -424,8 +425,8 @@ internal sealed partial class MlirCapturePlan
             if (HasScalarArray(symbol))
             {
                 var array = localArrowScalarArrayCandidates[symbol];
-                if (array.Mixed) NumberStringArrayLiterals.Add(array.Literal);
-                else SelectScalarArrayLiteral(array.Literal, array.Element, c);
+                if (array.Mixed) NumberStringArrayLiterals.Add(array.Initializer);
+                else SelectScalarArrayLiteral(array.Initializer, array.Element, c);
                 TypedArrayBindings.TryAdd(symbol, array.Storage);
             }
             Captured.Remove(symbol);

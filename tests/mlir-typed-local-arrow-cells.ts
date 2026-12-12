@@ -154,3 +154,26 @@ function walk(seed: number, depth: number): number {
 }
 
 console.log(walk(20, 4), walk(20, 5));
+
+function readSplitLines(text: string): void {
+    const lines = text.split(/\n/);
+    let index = 0;
+    function consume(): string { return lines[index++]; }
+    function changeFirstAndRead(): string {
+        lines[0] = "changed";
+        return consume();
+    }
+    console.log(changeFirstAndRead(), lines[0], consume(), index);
+}
+
+readSplitLines("one\ntwo\n");
+
+function readSplitAlias(text: string): void {
+    const source = text.split(",");
+    const fields = source;
+    const replace = (): void => { fields[1] = "updated"; };
+    replace();
+    console.log(source[1]);
+}
+
+readSplitAlias("first,second");
