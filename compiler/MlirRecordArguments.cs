@@ -1341,11 +1341,9 @@ internal sealed partial class MlirPlainClasses
                     bool required = group.Count() == rows.Count;
                     exact &= required;
                     string storage = first.Storage;
-                    if (!required || group.Any(field => field.Storage != storage))
-                    {
-                        storage = OptionalCopyStorage(storage);
-                        if (storage == null || group.Any(field => !CopyStorageFits(field.Storage, storage))) return null;
-                    }
+                    foreach (var field in group) storage = JoinCopyStorage(storage, field.Storage);
+                    if (!required && storage != primitiveField) storage = OptionalCopyStorage(storage);
+                    if (storage == null) return null;
                     fields.Add(first with { Storage = storage, Initializer = 0 });
                 }
                 return (fields.ToArray(), exact);
@@ -1374,7 +1372,7 @@ internal sealed partial class MlirPlainClasses
                         !binding.Literals.All(literal => N(literal.Key) is { kind: NodeKind.Object, left: 0,
                             right: 0, third: 0, fourth: 0, constant: false } &&
                             literal.Value.Select(field => field.Name).Distinct().Count() == literal.Value.Length &&
-                            literal.Value.All(field => !InheritedObjectProperty(field.Name, c) && OptionalCopyStorage(field.Storage) != null)) ||
+                            literal.Value.All(field => !InheritedObjectProperty(field.Name, c) && CopyScalar(field.Storage))) ||
                         !inputs.All(input => Collect(input, budget - 1))) return false;
                     rows.AddRange(binding.Literals.Values);
                     active.Remove(binding);
@@ -1474,8 +1472,7 @@ internal sealed partial class MlirPlainClasses
                 {
                     if (mergedFields.TryAdd(field.Name, field)) continue;
                     var previous = mergedFields[field.Name];
-                    string storage = CopyStorageFits(previous.Storage, field.Storage) ? field.Storage :
-                        CopyStorageFits(field.Storage, previous.Storage) ? previous.Storage : null;
+                    string storage = JoinCopyStorage(previous.Storage, field.Storage);
                     if (storage == null) { hasCopyLayout = false; break; }
                     mergedFields[field.Name] = field with { Storage = storage };
                 }
@@ -1485,7 +1482,7 @@ internal sealed partial class MlirPlainClasses
             if (!hasCopyLayout) continue;
             if (sourceInputs.Length != 0 &&
                 literals.SelectMany(literal => literal.Value).Any(field => InheritedObjectProperty(field.Name, c) ||
-                    field.Storage is not ("f64" or "i1" or "!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string" or "!tsnet.optional_string") &&
+                    !CopyScalar(field.Storage) &&
                     !(field.Storage == missingField && MlirCapturePlan.IsExplicitUndefined(field.Initializer, c)))) continue;
             if (borrowedConstructorLayouts.TryGetValue(root, out var borrowed))
             {
@@ -1592,6 +1589,12 @@ internal sealed partial class MlirPlainClasses
             foreach (int name in selfListFields) optionalFields.Add(name, new(name, 0, SelfListField));
             var primitiveFields = literals.SelectMany(literal => literal.Value)
                 .Where(field => field.Storage == primitiveField).Select(field => field.Name).ToHashSet();
+            if (copies != null || sourceInputs.Length != 0)
+                foreach (var group in literals.SelectMany(literal => literal.Value).Where(field => field.Storage != missingField)
+                    .GroupBy(field => field.Name))
+                    if (group.All(field => CopyScalar(field.Storage)) &&
+                        group.Select(field => OptionalCopyStorage(field.Storage)).Distinct().Count() > 1)
+                        primitiveFields.Add(group.Key);
             primitiveFields.UnionWith(assignments.Where(id => PrimitiveVisitorFieldWrite(N(id)))
                 .Select(id => N(N(id).left).name));
             if (primitiveFields.Any(name => InheritedObjectProperty(name, c) || optionalFields.ContainsKey(name))) continue;
@@ -1709,8 +1712,7 @@ internal sealed partial class MlirPlainClasses
                     (!fields.TryGetValue(field.Name, out var expected) ||
                       field.Storage != expected.Storage && !(field.Initializer == 0 && CopyStorageFits(field.Storage, expected.Storage)) &&
                      (field.Storage != "!tsnet.string" || expected.Storage != "!tsnet.optional_string") &&
-                     (expected.Storage != primitiveField ||
-                         field.Storage is not ("!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string" or "!tsnet.optional_string")) &&
+                     (expected.Storage != primitiveField || !CopyScalar(field.Storage)) &&
                      (!arrayFields.ContainsKey(field.Name) && !requiredByteFields.Contains(field.Name) ||
                          MlirCapturePlan.ViewStorageForArray(field.Storage) != expected.Storage)))))
                 continue;
@@ -1827,7 +1829,18 @@ internal sealed partial class MlirPlainClasses
         }
 
         static bool CopyStorageFits(string source, string destination) =>
-            source == destination || destination != null && OptionalCopyStorage(source) == destination;
+            source == destination || destination != null && OptionalCopyStorage(source) == destination ||
+            destination == primitiveField && CopyScalar(source);
+
+        static bool CopyScalar(string storage) => storage == primitiveField || OptionalCopyStorage(storage) != null;
+
+        static string JoinCopyStorage(string first, string second)
+        {
+            if (first == null || second == null) return null;
+            if (CopyStorageFits(first, second)) return second;
+            if (CopyStorageFits(second, first)) return first;
+            return CopyScalar(first) && CopyScalar(second) ? primitiveField : null;
+        }
 
         static string OptionalCopyStorage(string storage) => storage switch
         {

@@ -69,6 +69,7 @@ internal sealed partial class MlirFrontend
         module.AppendLine("  func.func private @__tsnet_date_now() -> f64");
         module.AppendLine("  func.func private @__tsnet_clip_date(f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_parse_date(!tsnet.string) -> f64");
+        module.AppendLine("  func.func private @__tsnet_date_from_primitive(!tsnet.primitive_value) -> f64");
         if (captures.DateTimestampCalls.Count != 0)
             module.AppendLine("  func.func private @__tsnet_local_date_field(f64, i32) -> f64");
     }
@@ -78,6 +79,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_date_now", new("Tsnet.Runtime", "", "Js", "MlirDateNow"));
         bindings.Add("__tsnet_clip_date", new("Tsnet.Runtime", "", "Js", "MlirClipDate"));
         bindings.Add("__tsnet_parse_date", new("Tsnet.Runtime", "", "Js", "MlirParseDate"));
+        bindings.Add("__tsnet_date_from_primitive", new("Tsnet.Runtime", "", "Js", "MlirDateFromPrimitive"));
         bindings.Add("__tsnet_local_date_field", new("Tsnet.Runtime", "", "Js", "MlirLocalDateField"));
     }
 
@@ -151,6 +153,7 @@ internal sealed partial class MlirFrontend
             {
                 if (input.Type == "i1") input = BooleanNumber(input);
                 if (input.Type == "f64") return Call("__tsnet_clip_date", "f64", NumericValue(input, node));
+                if (input.Type == PrimitiveValueStorage) return Call("__tsnet_date_from_primitive", "f64", input);
                 if (input.Type == "!tsnet.string")
                     return input.Defined == null ? Parsed() :
                         Merge(Defined(input), Parsed, () => Constant(double.NaN), node);

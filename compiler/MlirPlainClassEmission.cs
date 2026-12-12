@@ -356,6 +356,7 @@ internal sealed partial class MlirFrontend
                 "!tsnet.number" => Pack(Convert(value, "f64", node)),
                 "!tsnet.optional_boolean" => Pack(Convert(value, "i1", node)),
                 "!tsnet.optional_string" => Pack(Convert(value, "!tsnet.string", node)),
+                PrimitiveValueStorage => PackPrimitive(value, node),
                 "!tsnet.string" when value.Defined != null => ProveString(value, Defined(value)),
                 ByteViewStorage or Uint16ViewStorage => field.ArraySlot == 0
                     ? AsOptionalArrayView(value, storage, node) : AsArrayView(value, storage, node),

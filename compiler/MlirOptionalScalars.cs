@@ -37,7 +37,7 @@ internal sealed partial class MlirFrontend
             bool looseStringNull = owner.NoDynamic && operand.Type == "!tsnet.string" && op is "==" or "!=";
             if (looseStringNull || (N(literal).kind == NodeKind.Undefined ? Paired(operand.Type) : operand.Type is "f64" or "i1"))
                 return op is "==" or "===" ? Not(Defined(operand)) : Defined(operand);
-            var missing = operand.Type == PrimitiveValueStorage && op is ("===" or "!==")
+            var missing = operand.Type == PrimitiveValueStorage
                 ? PrimitiveArgument(literal) : ExpressionCore(literal);
             return comparison.left == literal
                 ? BinaryValues(comparison, missing, operand) : BinaryValues(comparison, operand, missing);

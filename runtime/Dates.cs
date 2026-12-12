@@ -16,6 +16,8 @@ public static partial class Js
     public static double MlirDateNow() => DateNow();
     public static double MlirClipDate(double value) => ClipDate(value);
     public static double MlirParseDate(string text) => ParseDate(text);
+    public static double MlirDateFromPrimitive(PrimitiveValue value) => value.Kind == PrimitiveValue.Tag.String
+        ? ParseDate(PrimitiveValue.AsString(value)) : ClipDate(PrimitiveValue.NonStringNumber(value));
     static JsDate RequireDate(object receiver) => receiver as JsDate ?? throw new InvalidOperationException("Date method requires a date");
     static DateTimeOffset NativeDate(JsDate date) => NativeDate(date.Timestamp);
     static DateTimeOffset NativeDate(double timestamp)

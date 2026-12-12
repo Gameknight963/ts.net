@@ -357,6 +357,7 @@ internal static partial class MlirAssemblyEmitter
             "MlirLocalDateField" => Signature(Kind.Double, Kind.Double, Kind.Int32),
             "MlirClipDate" => Signature(Kind.Double, Kind.Double),
             "MlirParseDate" => Signature(Kind.Double, Kind.String),
+            "MlirDateFromPrimitive" => Signature(Kind.Double, Kind.PrimitiveValue),
             "MlirReadByteNumber" => Signature(Kind.Number, Kind.ByteReadBuffer, Kind.Double),
             "MlirTryTypedForwardByteCopy" => Signature(Kind.Boolean, Kind.ByteReadBuffer, Kind.Double, Kind.Boolean, Kind.Double, Kind.Double),
             "MlirTypedBytePrefix" => Signature(Kind.Int32, Kind.ByteReadBuffer, Kind.Double, Kind.Double, Kind.Double),

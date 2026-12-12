@@ -439,7 +439,7 @@ try {
         'mlir-typed-chained-record-copies','mlir-typed-chained-record-copies-missing',
         'mlir-typed-tuple-map-list-bytes',
         'mlir-typed-tuple-map-overlay-named-base',
-        'mlir-typed-tuple-map-overlay-empty-rebind','mlir-typed-tuple-map-overlay-shared-base','mlir-typed-tuple-map-overlay-variable-keys',
+        'mlir-typed-tuple-map-overlay-empty-rebind','mlir-typed-tuple-map-overlay-shared-base','mlir-typed-tuple-map-overlay-variable-keys','mlir-typed-tuple-map-overlay-mixed-values',
         'mlir-typed-tuple-map-flat-recursion','mlir-typed-tuple-map-nested-directories','mlir-typed-tuple-map-directory-options','mlir-typed-tuple-map-shared-directory','mlir-typed-tuple-map-nested-recursion','mlir-typed-tuple-map-directory-options-observe','mlir-typed-tuple-map-shared-directory-mutation','mlir-typed-tuple-map-view-override',
         'mlir-typed-mixed-primitive-flags','mlir-typed-mixed-primitive-flags-addition',
         'mlir-typed-local-byte-view-captures',
@@ -1044,7 +1044,14 @@ try {
             if($LASTEXITCODE){throw "Unoptimized compilation failed: $fixture"}
             $assemblies+= 'NoOptimize'
         }
-        if($fixture -in @('mlir-typed-byte-view-prefix','mlir-typed-tuple-map-reads','mlir-typed-mixed-tuple-map','mlir-typed-tuple-map-unwrap','mlir-typed-tuple-map-overlay','mlir-typed-tuple-map-overlay-defaults','mlir-typed-record-reassignment-sequence','mlir-typed-chained-record-copies','mlir-typed-tuple-map-list-bytes','mlir-typed-tuple-map-overlay-named-base','mlir-typed-tuple-map-overlay-empty-rebind','mlir-typed-tuple-map-overlay-shared-base','mlir-typed-tuple-map-overlay-variable-keys','mlir-typed-tuple-map-flat-recursion','mlir-typed-tuple-map-nested-directories','mlir-typed-tuple-map-directory-options','mlir-typed-tuple-map-shared-directory')){
+        if($fixture -in @('mlir-typed-byte-view-prefix','mlir-typed-tuple-map-reads','mlir-typed-mixed-tuple-map','mlir-typed-tuple-map-unwrap','mlir-typed-tuple-map-overlay','mlir-typed-tuple-map-overlay-defaults','mlir-typed-record-reassignment-sequence','mlir-typed-chained-record-copies','mlir-typed-tuple-map-list-bytes','mlir-typed-tuple-map-overlay-named-base','mlir-typed-tuple-map-overlay-empty-rebind','mlir-typed-tuple-map-overlay-shared-base','mlir-typed-tuple-map-overlay-variable-keys','mlir-typed-tuple-map-overlay-mixed-values','mlir-typed-tuple-map-flat-recursion','mlir-typed-tuple-map-nested-directories','mlir-typed-tuple-map-directory-options','mlir-typed-tuple-map-shared-directory')){
+            if($fixture -eq 'mlir-typed-tuple-map-overlay-mixed-values'){
+                $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+                if($typedOutput -notmatch '= !tsnet.primitive_value' -or
+                    $typedOutput -notmatch 'func.call @__tsnet_date_from_primitive\('){
+                    throw 'Expected the mixed option field and Date conversion to stay typed'
+                }
+            }
             if($fixture -eq 'mlir-typed-tuple-map-shared-directory' -and
                 [regex]::Matches([IO.File]::ReadAllText("$directory/selected.mlir"), '"tsnet.clr_record_map_new"').Count -ne 2){
                 throw 'Expected one map for the shared directory and one for the root'
