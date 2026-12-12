@@ -1598,13 +1598,19 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             return result;
         }
-        Value PropertyWrite(Node node)
+        Value PropertyWrite(Node node, bool discardResult)
         {
             var target = N(node.left); var reference = PropertyReference(target);
             string op = owner.Op(node);
             Value value;
             if (node.kind == NodeKind.Assign && op == "=")
-                value = reference.Receiver.Type == StringArrayStorage ? StringOperand(node.right) : Expression(node.right);
+            {
+                string receiver = reference.Receiver.Type;
+                value = reference.Numeric && discardResult && owner.NoDynamic && IsLogicalExpression(node.right) &&
+                    (receiver == Uint32ArrayStorage || MlirCapturePlan.OwnedIntegerStorage(receiver) || MlirCapturePlan.ArrayViewStorage(receiver))
+                    ? NumericLogicalOperand(node.right)
+                    : receiver == StringArrayStorage ? StringOperand(node.right) : Expression(node.right);
+            }
             else
             {
                 var old = PropertyRead(reference, target);
@@ -2698,6 +2704,27 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         static bool IsNumericOperator(string op) =>
             op is "-" or "*" or "/" or "%" or "**" or "&" or "|" or "^" or "<<" or ">>" or ">>>";
 
+        bool IsLogicalExpression(int id) => N(id) is { kind: NodeKind.Binary } node && owner.Op(node) is "&&" or "||";
+
+        Value NumericLogicalOperand(int id, bool coerce = true)
+        {
+            var node = N(id);
+            if (node.kind == NodeKind.Null) return Constant(0);
+            if (node.kind == NodeKind.Undefined)
+            {
+                if (node.left != 0) DiscardExpression(node.left);
+                return Constant(double.NaN);
+            }
+            var value = IsLogicalExpression(id) ? ExpressionCore(id, numericLogicalResult: true) : Expression(id);
+            return coerce ? CoerceLogicalNumber(value, node) : value;
+        }
+
+        Value CoerceLogicalNumber(Value value, Node node)
+        {
+            if (value.Type == "i1") value = BooleanNumber(value);
+            return value.Type == "f64" ? NumericValue(value, node) : value;
+        }
+
         Value ArithmeticOperand(int id, string op, bool unary = false)
         {
             // Numeric operators can coerce a boolean even when TypeScript needed
@@ -2706,6 +2733,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             bool numeric = unary || IsNumericOperator(op);
             bool addition = !unary && op == "+";
             if (!numeric && !addition && op is not ("<" or "<=" or ">" or ">=")) return Expression(id);
+            if (numeric && owner.NoDynamic && IsLogicalExpression(id)) return NumericLogicalOperand(id);
             var assertion = N(id);
             bool assertedNumber = assertion.kind == NodeKind.Assert && owner.Op(assertion) == "as" &&
                 get_type(assertion.type, C).kind == TypeKind.Number;
@@ -2829,6 +2857,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 Value value;
                 if (op is ("&" or "|" or "^" or "<<" or ">>" or ">>>") && TryReadBitwiseArrayOperand(node, out var bits))
                     value = bits;
+                else if (owner.NoDynamic && IsNumericOperator(op) && IsLogicalExpression(current))
+                    value = NumericLogicalOperand(current);
                 else if (node.kind is NodeKind.Assert or NodeKind.Construct)
                     value = ArithmeticOperand(current, op);
                 else value = ExpressionCore(current);
@@ -2886,7 +2916,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             };
             return Instruction($"arith.cmpf {predicate}, {left.Name}, {right.Name} : f64", "i1");
         }
-        Value ExpressionCore(int id, bool discardResult = false)
+        Value ExpressionCore(int id, bool discardResult = false, bool numericLogicalResult = false)
         {
             if (TryEmitInactiveWrapper(id, N(id), out var inactiveWrapper)) return inactiveWrapper;
             if (TryNumberStringArrayOperation(id, N(id), discardResult, out var numberStringArray)) return numberStringArray;
@@ -3205,15 +3235,25 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         if (owner.captures.OptionalOwnedArrayLengths.Contains(id)) return OptionalOwnedArrayLength(n);
                         if (owner.captures.PlainClasses.ArrayBitwiseShortCircuits.Contains(id))
                             return Merge(Condition(n.left), () => Expect(Expression(n.right), "f64", n), () => Constant(0), n);
-                        var value = Expression(n.left);
+                        var value = numericLogicalResult ? NumericLogicalOperand(n.left, coerce: false) : Expression(n.left);
                         if (value.Addition != null) value = Convert(value, "!tsnet.value", n);
                         var condition = Truthy(value, n);
                         if (op == "&&" && value.Type == StringOrByteViewStorage)
                             return ShortCircuitStringOrByteView(value, condition, n);
                         if (owner.captures.PlainClasses.RecordScalarShortCircuits.Contains(id))
                             return Merge(condition, () => Expression(n.right), () => MissingScalarRecordProperty(n.right), n);
-                        return op == "&&" ? Merge(condition, () => Expression(n.right), () => value, n)
-                            : Merge(condition, () => value, () => Expression(n.right), n);
+                        if (!numericLogicalResult)
+                            return op == "&&" ? Merge(condition, () => Expression(n.right), () => value, n)
+                                : Merge(condition, () => value, () => Expression(n.right), n);
+                        var prior = initialized;
+                        initialized = new(prior);
+                        try
+                        {
+                            Value Left() => CoerceLogicalNumber(value, n);
+                            return op == "&&" ? Merge(condition, () => NumericLogicalOperand(n.right), Left, n)
+                                : Merge(condition, Left, () => NumericLogicalOperand(n.right), n);
+                        }
+                        finally { initialized = prior; }
                     }
                     throw new InvalidOperationException("Eager binary expression bypassed its work stack");
                 }
@@ -3229,7 +3269,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.Writes.TryGetValue(id, out var writtenField))
                         return AssignClrField(n, writtenField);
                     var target = N(n.left);
-                    if (target.kind is NodeKind.Property or NodeKind.Index) return PropertyWrite(n);
+                    if (target.kind is NodeKind.Property or NodeKind.Index) return PropertyWrite(n, discardResult);
                     if (target.kind != NodeKind.Name) throw Error(n, "Unsupported assignment target");
                     if (IsPromiseExecutor && owner.captures.NumberPromiseExecutors[function.Value.symbol] == target.symbol)
                         return AssignPromiseResolver(n);

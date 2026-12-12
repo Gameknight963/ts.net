@@ -424,6 +424,7 @@ try {
         'mlir-typed-record-list-byte-fields','mlir-typed-record-list-byte-fields-missing','mlir-typed-snapshot-record-list',
         'mlir-typed-record-list-optional-numbers',
         'mlir-typed-local-byte-view-captures',
+        'mlir-typed-numeric-short-circuits',
         'mlir-typed-optional-array-lengths','mlir-typed-optional-array-lengths-null',
         'mlir-typed-optional-byte-records','mlir-typed-optional-byte-records-escape',
         'mlir-typed-byte-record-fields','mlir-typed-byte-record-fields-escape',
@@ -871,6 +872,13 @@ try {
                 $typedOutput -notmatch 'func.call @at_f\d+\([^\r\n]+!tsnet.byte_view' -or
                 $typedOutput -match 'func.call @__tsnet_frame_|tsnet.make_function'){
                 throw 'Expected the local function to receive a typed view directly'
+            }
+        }
+        if($fixture -eq 'mlir-typed-numeric-short-circuits'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -match 'func.call @__tsnet_(box_|numeric_binary)' -or
+                $typedOutput -notmatch 'func.call @__tsnet_write_uint8_array\('){
+                throw 'Expected direct numeric lowering at bitwise and typed-array operations'
             }
         }
         if($fixture -eq 'mlir-typed-empty-tuple-record-copies'){
