@@ -17,6 +17,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> TupleMapReads = [];
     internal readonly HashSet<int> TupleMapWrites = [];
     internal readonly HashSet<int> TupleMapIterations = [];
+    internal readonly HashSet<int> TupleMapAliases = [];
 
     internal void PlanTupleMaps(Compiler c, MlirCapturePlan captures)
     {
@@ -135,7 +136,7 @@ internal sealed partial class MlirPlainClasses
                 if (CanDestructureRecord(operation, access, parent, c, captures, objectPattern: false))
                     patterns.Add(operation);
                 else if (!EnumeratedKey(access, use) ||
-                    !(parent.kind == NodeKind.Variable ? AddAlias(operation, access) : AddProjection(access)))
+                    !(parent.kind == NodeKind.Variable ? AddAlias(operation, access) : UseTuple(access)))
                     return false;
                 reads.Add(access);
                 return true;
@@ -150,7 +151,15 @@ internal sealed partial class MlirPlainClasses
                     declarations[local.symbol].Count() != 1 || !names[local.symbol].Any())
                     return false;
                 return aliases.Add(local.symbol) && names[local.symbol].All(read =>
-                    captures.BindingPrecedes(id, read, incoming, c) && AddProjection(read));
+                    captures.BindingPrecedes(id, read, incoming, c) && UseTuple(read));
+            }
+
+            bool UseTuple(int receiver)
+            {
+                int id = captures.Parents.at(receiver);
+                var use = N(id);
+                if (id == 0 || incoming[id] != 1 || incoming[receiver] != 1) return false;
+                return use.children == receiver && IsCertifiedArrayTest(use, c) || AddProjection(receiver);
             }
 
             bool AddProjection(int receiver)

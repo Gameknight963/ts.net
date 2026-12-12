@@ -87,6 +87,7 @@ internal sealed partial class MlirPlainClasses
             TupleMapReads.UnionWith(map.Reads);
             TupleMapWrites.UnionWith(map.Writes);
             TupleMapIterations.UnionWith(map.Iterations);
+            TupleMapAliases.UnionWith(map.Aliases);
             foreach (int symbol in map.Aliases) LocalInstances.Add(symbol, layout);
             foreach (int symbol in map.Bindings)
             {

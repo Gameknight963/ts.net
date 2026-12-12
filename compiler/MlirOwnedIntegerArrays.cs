@@ -1902,6 +1902,9 @@ internal sealed partial class MlirFrontend
                 return Boolean(false);
             }
             var value = Expression(call.children);
+            if (!testForView && (owner.captures.PlainClasses.TupleMapReads.Contains(call.children) ||
+                argument.kind == NodeKind.Name && owner.captures.PlainClasses.TupleMapAliases.Contains(argument.symbol)))
+                return Boolean(true);
             if (MlirCapturePlan.OwnedIntegerStorage(value.Type) || MlirCapturePlan.ArrayViewStorage(value.Type))
                 return testForView ? OwnedArrayPresent(value) : Boolean(false);
             if (testForView && (value.Type is "f64" or "i1" or "!tsnet.string" or "void" or

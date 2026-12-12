@@ -1025,8 +1025,8 @@ try {
         }
         if($fixture -in @('mlir-typed-byte-view-prefix','mlir-typed-tuple-map-reads')){
             if($fixture -eq 'mlir-typed-tuple-map-reads' -and
-                [regex]::Matches([IO.File]::ReadAllText("$directory/selected.mlir"), '"tsnet.clr_record_map_read"').Count -ne 2){
-                throw 'Expected one lookup for the alias and one for the direct read'
+                [regex]::Matches([IO.File]::ReadAllText("$directory/selected.mlir"), '"tsnet.clr_record_map_read"').Count -ne 3){
+                throw 'Expected one lookup for the alias and one each for the direct test and read'
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --no-dynamic --no-optimize $source "$directory/NoOptimize.dll"
             if($LASTEXITCODE){throw "Unoptimized compilation failed: $fixture"}

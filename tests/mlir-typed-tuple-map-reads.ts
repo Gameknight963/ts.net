@@ -6,7 +6,7 @@ function print(entries: Entries): void {
     for (const key in entries) {
         const entry = entries[key];
         entry[0][0] += 1;
-        console.log(key, entry[0][0], entry[1].level, entries[key][0][1]);
+        console.log(key, Array.isArray(entry), Array.isArray(entries[key]), entry[0][0], entry[1].level, entries[key][0][1]);
     }
 }
 
