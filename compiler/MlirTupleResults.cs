@@ -107,6 +107,8 @@ internal sealed partial class MlirPlainClasses
         if (typedTupleRecords.Keys.Any(id => !storedRecords.Contains(id)) ||
             typedTupleProjections.Keys.Any(id => !Reads.ContainsKey(id)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A record stored in a tuple needs a matching typed layout.");
+        if (TupleMapCandidates.Any(map => map.ViewBranches.Length != 0 && !TupleMapCreations.ContainsKey(map.Creation)))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A tuple map guard needs a proven map layout.");
 
         Field[] Select(TupleResult tuple, bool allowNested, TupleMap map = null)
         {
