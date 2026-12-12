@@ -1,6 +1,7 @@
 #include "tsnet_dialect.h"
 #include "inline_typed.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/IR/Dominance.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/SymbolTable.h"
 #include "mlir/Pass/Pass.h"
@@ -173,6 +174,34 @@ void keepRepeatedBodies(const CallCounts &counts, const DirectCalls &calls,
     }
 }
 
+void keepVoidLoops(ModuleOp module, const CallCounts &counts, const DirectCalls &calls,
+                   const llvm::DenseMap<Operation *, Operation *> &callers,
+                   llvm::DenseSet<Operation *> &kept) {
+    for (auto function : module.getOps<func::FuncOp>()) {
+        if (!function.isPrivate() || function.isExternal() || function.getFunctionType().getNumResults() != 0 ||
+            counts.lookup(function) != 1 || kept.contains(function)) continue;
+        auto *caller = callers.lookup(function);
+        unsigned size = 0;
+        if (!caller->walk([&](Operation *) {
+                return ++size >= largeBody / 2 ? WalkResult::interrupt() : WalkResult::advance();
+            }).wasInterrupted()) continue;
+
+        bool hasTsnetOperation = false;
+        if (function.walk([&](Operation *op) {
+                hasTsnetOperation |= isa_and_nonnull<tsnet::Dialect>(op->getDialect());
+                return isa<tsnet::ProvenStringOp, tsnet::ProvenNumberOp>(op)
+                    ? WalkResult::interrupt() : WalkResult::advance();
+            }).wasInterrupted() || !hasTsnetOperation || callsBackInto(function, caller, calls)) continue;
+        DominanceInfo dominance(function);
+        bool hasLoop = llvm::any_of(function.getBody(), [&](Block &block) {
+            return llvm::any_of(block.getSuccessors(), [&](Block *next) { return dominance.dominates(next, &block); });
+        });
+        // One call per loop invocation lets the CLR optimize the loop even
+        // when the surrounding method would be too large for the JIT.
+        if (hasLoop) kept.insert(function);
+    }
+}
+
 bool keepWithinExpansionBudget(ModuleOp module, const CallCounts &counts, const DirectCalls &calls,
                                llvm::DenseSet<Operation *> &kept) {
     constexpr unsigned budget = largeBody * 4;
@@ -304,6 +333,7 @@ struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
         keepIndependentBodies(counts, callers, singleUse, kept);
         keepRepeatedBodies(counts, calls, shared, kept);
         keepWrappersAroundLargeBodies(counts, calls, callers, singleUse, kept);
+        keepVoidLoops(module, counts, calls, callers, kept);
         bool budgetApplied = inliningThreshold.getValue() != -1U && keepWithinExpansionBudget(module, counts, calls, kept);
 
         std::string keptNames;
