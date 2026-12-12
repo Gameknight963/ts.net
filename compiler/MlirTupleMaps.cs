@@ -5,12 +5,14 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
-    internal sealed record TupleMap(int Creation, int[] Bindings, int[] Reads, int[] Writes, int[] Iterations, TupleResult Values);
+    internal sealed record TupleMap(int Creation, int[] Bindings, int[] Reads, int[] Writes, int[] Iterations,
+        (int Name, int Value)[] Initializers, TupleResult Values);
     internal sealed record TupleMapLayout(Field[] Fields, bool Ordered);
 
     internal readonly List<TupleMap> TupleMapCandidates = [];
     internal readonly Dictionary<int, TupleMapLayout> TupleMaps = [];
     internal readonly Dictionary<int, TupleMapLayout> TupleMapCreations = [];
+    internal readonly Dictionary<int, (int Name, int Value)[]> TupleMapInitializers = [];
     internal readonly HashSet<int> ModuleTupleMaps = [];
     internal readonly HashSet<int> TupleMapReads = [];
     internal readonly HashSet<int> TupleMapWrites = [];
@@ -21,14 +23,23 @@ internal sealed partial class MlirPlainClasses
         Node N(int id) => id == 0 ? default : get_node(id, c);
         bool EmptyObject(Node node) => node is
             { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false };
+        bool TupleObject(int id) => N(id) is
+            { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: not 0, constant: false } node &&
+            N(node.children) is { kind: NodeKind.Property, left: not 0 } property &&
+            N(property.left).kind is NodeKind.Array or NodeKind.Assert;
+        var ids = Enumerable.Range(1, c.node_store.count());
         int[] incoming = null;
-        var candidates = captures.Declarations.Select(pair =>
-            (pair.Key, Declaration: pair.Value, NullPrototype: NullPrototypeCall(pair.Value.Source.left)))
-            .Where(candidate => candidate.NullPrototype != 0 || EmptyObject(N(candidate.Declaration.Source.left))).ToArray();
+        var bindingsWithLiterals = captures.Declarations.Select(pair =>
+            (Binding: pair.Key, Creation: pair.Value.Source.left, NullPrototype: NullPrototypeCall(pair.Value.Source.left)))
+            .Where(candidate => candidate.NullPrototype != 0 || EmptyObject(N(candidate.Creation)) ||
+                TupleObject(candidate.Creation));
+        var literalArguments = ids.Where(id => TupleObject(id) && N(captures.Parents.at(id)) is { kind: NodeKind.Call } call &&
+            call.left != id).Select(id => (Binding: 0, Creation: id, NullPrototype: 0));
+        var candidates = bindingsWithLiterals.Concat(literalArguments).ToArray();
         if (candidates.Length == 0) return;
         incoming ??= RecordIncomingEdges(c);
         var declarations = captures.Declarations.ToLookup(pair => pair.Value.Storage.symbol);
-        var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
+        var names = ids.Where(id => N(id).kind == NodeKind.Name)
             .ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var module = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
@@ -41,7 +52,7 @@ internal sealed partial class MlirPlainClasses
         if (nullCreations.Count != 0 && Enumerable.Range(1, c.node_store.count()).Any(ExposesObject))
             nullCreations.Clear();
 
-        foreach (var (id, declaration, nullPrototype) in candidates)
+        foreach (var (declarationId, creation, nullPrototype) in candidates)
         {
             if (nullPrototype != 0 && !nullCreations.Contains(nullPrototype)) continue;
             var bindings = new HashSet<int>();
@@ -52,11 +63,30 @@ internal sealed partial class MlirPlainClasses
             var callArguments = new HashSet<int>();
             var patterns = new List<int>();
             var literals = new List<(int Expression, int[] Elements)>();
-            int creation = declaration.Source.left;
-            if (incoming[creation] != 1 || !AddBinding(id) || reads.Count == 0 && iterations.Count == 0 || writes.Count == 0 ||
+            var initializers = new List<(int Name, int Value)>();
+            if (incoming[creation] != 1 || TupleObject(creation) && !AddInitializers() ||
+                !(declarationId == 0 ? ForwardArgument(captures.Parents.at(creation), creation) : AddBinding(declarationId)) ||
+                reads.Count == 0 && iterations.Count == 0 || literals.Count == 0 ||
                 !keySources.IsSubsetOf(iterations) || !callArguments.All(UsesSameMap)) continue;
             TupleMapCandidates.Add(new(creation, bindings.ToArray(), reads.ToArray(), writes.ToArray(), iterations.ToArray(),
-                new(patterns.ToArray(), literals.ToArray())));
+                initializers.ToArray(), new(patterns.ToArray(), literals.ToArray())));
+
+            bool AddInitializers()
+            {
+                var keys = new HashSet<int>();
+                foreach (int id in CallbackNodes(c, N(creation).children))
+                {
+                    if (incoming[id] != 1 || N(id) is not
+                        { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0, fourth: 0,
+                            children: 0, constant: false } property ||
+                        InheritedObjectProperty(property.name, c) || !keys.Add(property.name) ||
+                        TupleLiteralElements(property.left, c, incoming) is not {} elements ||
+                        literals.Count != 0 && literals[0].Elements.Length != elements.Length) return false;
+                    initializers.Add((property.name, property.left));
+                    literals.Add((property.left, elements));
+                }
+                return true;
+            }
 
             bool AddBinding(int binding)
             {
@@ -124,7 +154,7 @@ internal sealed partial class MlirPlainClasses
             }
 
             bool UsesSameMap(int argument) => argument != 0 && incoming[argument] == 1 &&
-                N(argument) is { kind: NodeKind.Name } name && bindings.Contains(name.symbol);
+                (argument == creation || N(argument) is { kind: NodeKind.Name } name && bindings.Contains(name.symbol));
 
             bool EnumeratedKey(int access, Node use)
             {
@@ -283,10 +313,14 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
-        Value CreateTupleMap(MlirPlainClasses.TupleMapLayout layout)
+        Value CreateTupleMap(int creation, MlirPlainClasses.TupleMapLayout layout)
         {
             string type = owner.TupleMapType(layout);
-            return Instruction($"\"tsnet.clr_record_map_new\"() : () -> {type}", type);
+            var map = Instruction($"\"tsnet.clr_record_map_new\"() : () -> {type}", type);
+            if (owner.captures.PlainClasses.TupleMapInitializers.TryGetValue(creation, out var initializers))
+                foreach (var (name, value) in initializers)
+                    WriteTupleMapEntry(map, Literal(name), Expression(value));
+            return map;
         }
 
         Value TupleMapKeys(Value map) =>
@@ -315,8 +349,11 @@ internal sealed partial class MlirFrontend
             var map = Expression(access.left);
             var key = TupleMapKey(access);
             var tuple = Expression(assignment.right);
-            Line($"\"tsnet.clr_record_map_write\"({map.Name}, {key.Name}, {tuple.Name}) : ({map.Type}, {key.Type}, {tuple.Type}) -> ()");
+            WriteTupleMapEntry(map, key, tuple);
             return tuple;
         }
+
+        void WriteTupleMapEntry(Value map, Value key, Value tuple) =>
+            Line($"\"tsnet.clr_record_map_write\"({map.Name}, {key.Name}, {tuple.Name}) : ({map.Type}, {key.Type}, {tuple.Type}) -> ()");
     }
 }

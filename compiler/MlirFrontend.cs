@@ -2935,7 +2935,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (TryEmitInactiveWrapper(id, N(id), out var inactiveWrapper)) return inactiveWrapper;
             if (TryNumberStringArrayOperation(id, N(id), discardResult, out var numberStringArray)) return numberStringArray;
             if (owner.captures.PlainClasses.TupleMapCreations.TryGetValue(id, out var tupleMapFields))
-                return CreateTupleMap(tupleMapFields);
+                return CreateTupleMap(id, tupleMapFields);
             if (owner.captures.PlainClasses.TupleMapReads.Contains(id)) return ReadTupleMap(N(id));
             if (owner.captures.PlainClasses.TupleMapWrites.Contains(id)) return WriteTupleMap(N(id));
             if (owner.captures.ProjectedCallbackReads.Contains(id)) return Expression(N(id).left);

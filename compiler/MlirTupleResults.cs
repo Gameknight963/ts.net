@@ -81,6 +81,7 @@ internal sealed partial class MlirPlainClasses
                 Select(values, allowNested: true) is not {} layout) continue;
             var mapLayout = new TupleMapLayout(layout, map.Iterations.Length != 0);
             TupleMapCreations.Add(map.Creation, mapLayout);
+            if (map.Initializers.Length != 0) TupleMapInitializers.Add(map.Creation, map.Initializers);
             TupleMapReads.UnionWith(map.Reads);
             TupleMapWrites.UnionWith(map.Writes);
             TupleMapIterations.UnionWith(map.Iterations);
