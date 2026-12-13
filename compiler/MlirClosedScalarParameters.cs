@@ -82,6 +82,13 @@ internal sealed partial class MlirCapturePlan
                 string storage = ScalarArgument(arguments[0][position]);
                 if (storage != null && arguments.All(site => ScalarArgument(site[position]) == storage))
                     ClosedScalarParameters.TryAdd(symbol, storage);
+                else if (storage == null && !BindingAlreadyTyped(symbol) &&
+                    !PlainClasses.Lists.ContainsKey(symbol) && !RegExpBindings.Contains(symbol) &&
+                    !StringOrRegExpParameters.Contains(symbol) && !IsStringOrByteViewParameter(symbol) &&
+                    !ErrorBindings.Contains(symbol) && !StringDefaultParameters.Contains(symbol) &&
+                    !StringFallbackParameters.Contains(symbol) &&
+                    arguments.All(site => StringArgument(site[position])))
+                    ClosedScalarParameters.TryAdd(symbol, "!tsnet.string");
             }
         }
 
