@@ -21,6 +21,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, RegExpMember> RegExpReads = [];
     internal readonly HashSet<int> RegExpWrites = [];
     internal readonly HashSet<int> RegExpTests = [];
+    internal readonly HashSet<int> RegExpTruthMatches = [];
     internal readonly HashSet<int> RegExpExecs = [];
     internal readonly HashSet<int> RegExpMatchBindings = [];
     internal readonly HashSet<int> RegExpMatchAssertions = [];
@@ -129,6 +130,7 @@ internal sealed partial class MlirCapturePlan
         var selectedCallbacks = new HashSet<MlirPlainClasses.CallbackGroup>();
         var reads = new Dictionary<int, RegExpMember>();
         var tests = new HashSet<int>();
+        var truthMatches = new HashSet<int>();
         var execs = new HashSet<int>();
         var writes = new HashSet<int>();
         var pending = new Queue<int>(origins);
@@ -260,6 +262,7 @@ internal sealed partial class MlirCapturePlan
             if (BooleanUse(id)) continue;
             if (use.kind == NodeKind.Call && use.left != id)
             {
+                if (TruthOnlyStringMatch(parent, id)) { truthMatches.Add(parent); continue; }
                 if (StringPatternArgument(use, id)) { needsPresent.Add(id); continue; }
                 if (!BindArgument(parent, id)) return;
                 continue;
@@ -333,6 +336,7 @@ internal sealed partial class MlirCapturePlan
         RegExpConstructions.UnionWith(origins);
         foreach (var (id, member) in reads) RegExpReads.Add(id, member);
         RegExpTests.UnionWith(tests);
+        RegExpTruthMatches.UnionWith(truthMatches);
         RegExpExecs.UnionWith(execs);
         RegExpWrites.UnionWith(writes);
         foreach (var (id, layout) in recordLiterals) PlainClasses.RecordLiterals.Add(id, layout);
@@ -557,6 +561,23 @@ internal sealed partial class MlirCapturePlan
             int invocation = Parent(argument);
             return !PlainClasses.Calls.ContainsKey(invocation) && !recordMethodCalls.ContainsKey(invocation) &&
                 RequireMatchCapture(method.left);
+        }
+
+        bool TruthOnlyStringMatch(int id, int argument)
+        {
+            var call = N(id);
+            int receiver = MethodReceiver(call, "match", c);
+            if (receiver == 0 || incoming[id] != 1 || call.children != argument || N(argument).next != 0 ||
+                !StringArgument(receiver) || !Constructor(argument) || !BooleanUse(id, uniquePath: true))
+                return false;
+            int pattern = N(argument).children;
+            if (pattern == 0 || N(pattern).kind != NodeKind.String) return false;
+            int flags = N(pattern).next;
+            if (flags == 0) return true;
+            if (N(flags).kind != NodeKind.String) return false;
+            int text = get_token(N(flags).token, c).text;
+            return Enumerable.Range(0, text_size(text, c))
+                .All(index => text_byte(text, index, c) is not ((byte)'g' or (byte)'y'));
         }
 
         bool RequireMatchCapture(int id)
@@ -1097,12 +1118,16 @@ internal sealed partial class MlirCapturePlan
             return true;
         }
 
-        bool BooleanUse(int id)
+        bool BooleanUse(int id, bool uniquePath = false)
         {
             for (int parent = Parent(id); parent != 0; id = parent, parent = Parent(parent))
             {
                 var node = N(parent);
-                if (node.kind == NodeKind.Binary && (Op(node, "&&") || Op(node, "||"))) continue;
+                if (node.kind == NodeKind.Binary && (Op(node, "&&") || Op(node, "||")))
+                {
+                    if (uniquePath && incoming[parent] != 1) return false;
+                    continue;
+                }
                 return node.left == id && (node.kind is NodeKind.If or NodeKind.While or NodeKind.Do or NodeKind.Conditional ||
                     node.kind == NodeKind.Unary && Op(node, "!")) ||
                     node.right == id && node.kind == NodeKind.For;
