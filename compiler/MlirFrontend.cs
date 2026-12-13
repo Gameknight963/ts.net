@@ -533,7 +533,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.PlainClasses.LocalInstances.TryGetValue(node.symbol, out fields)) return PlainClassType(fields);
         if (captures.PlainClasses.NestedRowBindings.TryGetValue(node.symbol, out fields)) return NestedRowType(fields);
         if (captures.PlainClasses.Lists.TryGetValue(node.symbol, out fields)) return RecordCollectionType(node.symbol, fields);
-        if (captures.ClosedScalarParameters.TryGetValue(node.symbol, out string closedScalar)) return closedScalar;
+        if (captures.ClosedScalarParameters.TryGetValue(node.symbol, out string closedScalar) ||
+            captures.ClosedScalarLocals.TryGetValue(node.symbol, out closedScalar)) return closedScalar;
         if (captures.CallbackBooleanLocals.Contains(node.symbol)) return "i1";
         if (node.kind == NodeKind.Function && captures.ClosedScalarReturns.TryGetValue(node.symbol, out string closedReturn))
             return closedReturn;
@@ -566,6 +567,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool IsStringReceiver(Node node) =>
         captures.StringDefaultParameters.Contains(node.symbol) || captures.PlainClasses.RecordStringLocals.Contains(node.symbol) ||
         captures.ClosedScalarParameters.GetValueOrDefault(node.symbol) == "!tsnet.string" ||
+        captures.ClosedScalarLocals.GetValueOrDefault(node.symbol) == "!tsnet.string" ||
         captures.RegexCallbackScalars.GetValueOrDefault(node.symbol) == "!tsnet.string" ||
         node.type != 0 && get_type(node.type, compiler).kind == TypeKind.String;
     int ReceiverSymbol(Node function) => function.fourth == 0 ? 0 : get_node(function.fourth, compiler).symbol;

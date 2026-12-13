@@ -5,6 +5,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal readonly Dictionary<int, string> ClosedScalarReturns = [];
+    internal readonly Dictionary<int, string> ClosedScalarLocals = [];
     internal readonly HashSet<int> PrimitiveReturnCalls = [];
     internal readonly HashSet<int> FalseOrStringReturnCalls = [];
     internal readonly HashSet<int> FalseOrStringReturnFunctions = [];
@@ -155,6 +156,26 @@ internal sealed partial class MlirCapturePlan
                 changed = true;
             }
         } while (changed);
+
+        if (scalarCalls.Count != 0 && !names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c)))
+        {
+            var declarationCounts = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
+            foreach (var (id, binding) in Declarations)
+            {
+                var local = binding.Source;
+                int symbol = local.symbol;
+                if (binding.Scope <= 0 || binding.IsParameter || binding.IsVar ||
+                    local is not { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0, type: not 0 } ||
+                    get_type(local.type, c).kind is not (TypeKind.Any or TypeKind.Unknown) ||
+                    !scalarCalls.TryGetValue(local.left, out string storage) || incoming[local.left] != 1 ||
+                    declarationCounts[symbol].Count() != 1 || Captured.Contains(symbol) || LocalArrowCells.ContainsKey(symbol) ||
+                    BindingAlreadyTyped(symbol) || PlainClasses.Lists.ContainsKey(symbol) || RegExpBindings.Contains(symbol) ||
+                    ErrorBindings.Contains(symbol) || StringOrByteViewLocals.Contains(symbol) ||
+                    !names[symbol].All(read => incoming[read] == 1 && BindingPrecedes(id, read, incoming, c) &&
+                        MlirPlainClasses.ReadOnlyUse(read, c, Parents))) continue;
+                ClosedScalarLocals.Add(symbol, storage);
+            }
+        }
 
         string ResultStorage(int id, Dictionary<int, string> parameters)
         {

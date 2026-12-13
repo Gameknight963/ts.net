@@ -27,10 +27,11 @@ internal sealed partial class MlirCapturePlan
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
         var omittedInputs = new Dictionary<int, int[]>();
+        var forwardedClassInputs = new Dictionary<int, int[]>();
         var parameterOwners = new Dictionary<int, int>();
         var callSites = MlirPlainClasses.FindRootCallSites(c, this, names, functions, incoming)
             .Concat(PlainClasses.ClosedClassCallSites(c, this, names, incoming));
-        foreach (var (function, _, arguments) in callSites)
+        foreach (var (function, calls, arguments) in callSites)
         {
             if (arguments.Length == 0) continue;
             int position = 0;
@@ -84,13 +85,18 @@ internal sealed partial class MlirCapturePlan
                 string storage = ScalarArgument(arguments[0][position]);
                 if (storage != null && arguments.All(site => ScalarArgument(site[position]) == storage))
                     ClosedScalarParameters.TryAdd(symbol, storage);
-                else if (storage == null && !BindingAlreadyTyped(symbol) &&
+                else if (!BindingAlreadyTyped(symbol) &&
                     !PlainClasses.Lists.ContainsKey(symbol) && !RegExpBindings.Contains(symbol) &&
                     !StringOrRegExpParameters.Contains(symbol) && !IsStringOrByteViewParameter(symbol) &&
                     !ErrorBindings.Contains(symbol) && !StringDefaultParameters.Contains(symbol) &&
-                    !StringFallbackParameters.Contains(symbol) &&
-                    arguments.All(site => StringArgument(site[position])))
-                    ClosedScalarParameters.TryAdd(symbol, "!tsnet.string");
+                    !StringFallbackParameters.Contains(symbol))
+                {
+                    if (storage == null && arguments.All(site => StringArgument(site[position])))
+                        ClosedScalarParameters.TryAdd(symbol, "!tsnet.string");
+                    else if (calls.Length != 0 && PlainClasses.ClassMethodCalls.Contains(calls[0]) &&
+                        !ProjectedCallbackArguments.Contains(symbol))
+                        forwardedClassInputs.Add(symbol, arguments.Select(site => site[position]).ToArray());
+                }
             }
         }
 
@@ -105,6 +111,19 @@ internal sealed partial class MlirCapturePlan
                 if (OmittedParameters.Contains(parameter) || !inputs.All(AbsentInput)) continue;
                 OmittedParameters.Add(parameter);
                 ClosedScalarParameters.Add(parameter, "i1");
+                found = true;
+            }
+        } while (found);
+
+        do
+        {
+            found = false;
+            foreach (var (parameter, inputs) in forwardedClassInputs)
+            {
+                if (ClosedScalarParameters.ContainsKey(parameter)) continue;
+                string storage = ClassScalarArgument(inputs[0]);
+                if (storage == null || !inputs.All(input => ClassScalarArgument(input) == storage)) continue;
+                ClosedScalarParameters.Add(parameter, storage);
                 found = true;
             }
         } while (found);
@@ -135,6 +154,24 @@ internal sealed partial class MlirCapturePlan
 
         bool StringArgument(int id) => id != 0 && incoming[id] == 1 && N(id).type != 0 &&
             get_type(N(id).type, c).kind == TypeKind.String;
+
+        string ClassScalarArgument(int id)
+        {
+            if (id == 0 || incoming[id] != 1) return null;
+            var name = N(id);
+            if (name.kind == NodeKind.Name && (EmptyOptionParameters.Contains(name.symbol) ||
+                IsOmittedOptionBinding(name.symbol) || ProjectedCallbackArguments.Contains(name.symbol)))
+                return null;
+            if (name.kind == NodeKind.Name &&
+                declarations[name.symbol].Count() == 1 && declarations[name.symbol].Single().IsParameter &&
+                !BindingAlreadyTyped(name.symbol) &&
+                !PlainClasses.Lists.ContainsKey(name.symbol) && !RegExpBindings.Contains(name.symbol) &&
+                !StringOrRegExpParameters.Contains(name.symbol) && !IsStringOrByteViewParameter(name.symbol) &&
+                !ErrorBindings.Contains(name.symbol) && ClosedScalarParameters.GetValueOrDefault(name.symbol) is
+                    "f64" or "i1" or "!tsnet.string")
+                return ClosedScalarParameters[name.symbol];
+            return ScalarArgument(id) ?? (StringArgument(id) ? "!tsnet.string" : null);
+        }
 
         bool AbsentInput(int id)
         {

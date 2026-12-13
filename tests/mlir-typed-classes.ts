@@ -810,3 +810,19 @@ const scalarResult = new StringResult();
 const absentString = new Array<string>(1);
 console.log(scalarResult.forward("text"), scalarResult.forward(absentString[0]),
     scalarResult.passthrough(""));
+
+class ForwardedScalarBase<T> {
+    cast(value: T): T { return value as unknown as T; }
+    text(value: T): string {
+        const converted = this.cast(value);
+        return (converted as unknown as string).toUpperCase();
+    }
+    missing(value: T): boolean {
+        const converted = this.cast(value);
+        return converted === undefined;
+    }
+}
+class ForwardedString extends ForwardedScalarBase<string> {}
+const forwardedString = new ForwardedString();
+const holes = new Array<string>(1);
+console.log(forwardedString.text("abc"), forwardedString.missing(holes[0]), forwardedString.missing(""));
