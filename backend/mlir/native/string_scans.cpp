@@ -8,7 +8,9 @@
 #include "mlir/IR/Matchers.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "mlir/Pass/Pass.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include <algorithm>
 #include <iterator>
 
 namespace {
@@ -39,6 +41,172 @@ bool calls(func::CallOp call, func::FuncOp function) {
 bool constantBoolean(Value value, bool expected) {
     IntegerAttr literal;
     return matchPattern(value, m_Constant(&literal)) && literal.getValue() == unsigned(expected);
+}
+
+func::CallOp removableTrim(Value value, func::FuncOp trim, Block *block) {
+    auto call = value.getDefiningOp<func::CallOp>();
+    if (!calls(call, trim) || call->getBlock() != block || !value.hasOneUse()) return {};
+    // These operations produce non-null CLR strings even when the original
+    // value was missing. Keep separate receiver checks where they already run.
+    Value input = call.getOperand(0);
+    if (!input.getDefiningOp<tsnet::StringPayloadOp>() && !input.getDefiningOp<tsnet::StringConstantOp>())
+        return {};
+    return call;
+}
+
+struct EqualityInput {
+    BlockArgument text, defined;
+    tsnet::StringPackOp pack;
+    tsnet::StringPayloadOp payload;
+};
+
+EqualityInput joinedInput(Value value, Block *join) {
+    auto payload = value.getDefiningOp<tsnet::StringPayloadOp>();
+    if (!payload) {
+        auto text = dyn_cast<BlockArgument>(value);
+        return text && text.getOwner() == join && text.hasOneUse() ? EqualityInput{text, {}, {}, {}} : EqualityInput{};
+    }
+    auto pack = payload->getOperand(0).getDefiningOp<tsnet::StringPackOp>();
+    if (!pack || pack->getBlock() != join || payload->getBlock() != join ||
+        !value.hasOneUse() || !pack->getResult(0).hasOneUse()) return {};
+    auto text = dyn_cast<BlockArgument>(pack->getOperand(0));
+    auto defined = dyn_cast<BlockArgument>(pack->getOperand(1));
+    if (!text || !defined || text.getOwner() != join || defined.getOwner() != join || !text.hasOneUse())
+        return {};
+    return {text, defined, pack, payload};
+}
+
+Value edgePayload(OpBuilder &builder, Location loc, const EqualityInput &input, ArrayRef<Value> values) {
+    Value text = values[input.text.getArgNumber()];
+    if (!input.defined) return text;
+    Value defined = values[input.defined.getArgNumber()];
+    if (constantBoolean(defined, true)) return text;
+    OperationState pack(loc, tsnet::StringPackOp::getOperationName());
+    pack.addOperands({text, defined});
+    pack.addTypes(tsnet::OptionalStringType::get(builder.getContext()));
+    OperationState payload(loc, tsnet::StringPayloadOp::getOperationName());
+    payload.addOperands(builder.create(pack)->getResult(0));
+    payload.addTypes(text.getType());
+    return builder.create(payload)->getResult(0);
+}
+
+bool foldJoinedTrimEquality(tsnet::StringEqualOp equal, func::FuncOp trim, func::FuncOp compare) {
+    Block *join = equal->getBlock();
+    if (join->isEntryBlock()) return false;
+    EqualityInput left = joinedInput(equal->getOperand(0), join);
+    EqualityInput right = joinedInput(equal->getOperand(1), join);
+    if (!left.text || !right.text || left.text == right.text) return false;
+    for (Operation &op : *join) {
+        if (&op == equal.getOperation()) break;
+        if (!isa<tsnet::StringPackOp, tsnet::StringPayloadOp, arith::ConstantOp>(op)) return false;
+    }
+
+    struct Edge {
+        Operation *branch;
+        unsigned successor;
+        SmallVector<Value> values;
+        func::CallOp leftTrim, rightTrim;
+    };
+    SmallVector<Edge> edges;
+    llvm::SmallPtrSet<Operation *, 4> seen;
+    bool hasTrim = false;
+    for (Block *predecessor : join->getPredecessors()) {
+        Operation *branch = predecessor->getTerminator();
+        if (!seen.insert(branch).second) continue;
+        if (join == predecessor || !isa<cf::BranchOp, cf::CondBranchOp>(branch)) return false;
+        for (unsigned successor = 0; successor < branch->getNumSuccessors(); ++successor) {
+            if (branch->getSuccessor(successor) != join) continue;
+            auto operands = cast<BranchOpInterface>(branch).getSuccessorOperands(successor);
+            Edge edge{branch, successor, llvm::to_vector(operands.getForwardedOperands()), {}, {}};
+            auto findTrim = [&](const EqualityInput &input) -> func::CallOp {
+                if (input.defined && !constantBoolean(edge.values[input.defined.getArgNumber()], true)) return {};
+                return removableTrim(edge.values[input.text.getArgNumber()], trim, predecessor);
+            };
+            if (isa<cf::BranchOp>(branch)) {
+                auto a = findTrim(left), b = findTrim(right);
+                if (a && b) {
+                    edge.leftTrim = a;
+                    edge.rightTrim = b;
+                    hasTrim = true;
+                }
+            }
+            edges.push_back(std::move(edge));
+        }
+    }
+    if (!hasTrim || edges.size() < 2) return false;
+
+    unsigned first = std::min(left.text.getArgNumber(), right.text.getArgNumber());
+    unsigned second = std::max(left.text.getArgNumber(), right.text.getArgNumber());
+    Location loc = equal.getLoc();
+    auto result = join->addArgument(equal->getResult(0).getType(), loc);
+    for (auto &edge : edges) {
+        OpBuilder builder(edge.branch);
+        Block *split = nullptr;
+        if (isa<cf::CondBranchOp>(edge.branch)) {
+            // Do not compare on the conditional branch's untaken edge.
+            split = builder.createBlock(join);
+            builder.setInsertionPointToEnd(split);
+        }
+        Value matched;
+        if (edge.leftTrim) {
+            matched = builder.create<func::CallOp>(loc, compare,
+                ValueRange{edge.leftTrim.getOperand(0), edge.rightTrim.getOperand(0)}).getResult(0);
+        } else {
+            Value a = edgePayload(builder, loc, left, edge.values);
+            Value b = edgePayload(builder, loc, right, edge.values);
+            OperationState state(loc, tsnet::StringEqualOp::getOperationName());
+            state.addOperands({a, b});
+            state.addTypes(result.getType());
+            matched = builder.create(state)->getResult(0);
+        }
+        edge.values.erase(edge.values.begin() + second);
+        edge.values.erase(edge.values.begin() + first);
+        edge.values.push_back(matched);
+        auto forwarded = cast<BranchOpInterface>(edge.branch).getSuccessorOperands(edge.successor)
+            .getMutableForwardedOperands();
+        if (split) {
+            builder.create<cf::BranchOp>(loc, join, edge.values);
+            forwarded.clear();
+            edge.branch->setSuccessor(split, edge.successor);
+        } else forwarded.assign(edge.values);
+        if (edge.leftTrim) {
+            edge.leftTrim.erase();
+            edge.rightTrim.erase();
+        }
+    }
+    equal->getResult(0).replaceAllUsesWith(result);
+    equal.erase();
+    for (auto input : {left, right}) {
+        if (!input.pack) continue;
+        input.payload.erase();
+        input.pack.erase();
+    }
+    join->eraseArgument(second);
+    join->eraseArgument(first);
+    return true;
+}
+
+void foldTrimmedEquality(ModuleOp module, Type string, Type boolean) {
+    auto trim = external(module, "__tsnet_trim_text", {string}, {string});
+    auto compare = external(module, "__tsnet_trimmed_text_equals", {string, string}, {boolean});
+    if (!trim || !compare) return;
+    SmallVector<tsnet::StringEqualOp> equalities;
+    for (auto function : module.getOps<func::FuncOp>())
+        function.walk([&](tsnet::StringEqualOp equal) { equalities.push_back(equal); });
+    for (auto equal : equalities) {
+        auto left = removableTrim(equal->getOperand(0), trim, equal->getBlock());
+        auto right = removableTrim(equal->getOperand(1), trim, equal->getBlock());
+        if (!left || !right) {
+            foldJoinedTrimEquality(equal, trim, compare);
+            continue;
+        }
+        OpBuilder builder(equal);
+        auto result = builder.create<func::CallOp>(equal.getLoc(), compare, ValueRange{left.getOperand(0), right.getOperand(0)});
+        equal->getResult(0).replaceAllUsesWith(result.getResult(0));
+        equal.erase();
+        left.erase();
+        right.erase();
+    }
 }
 
 bool onlyOperations(Block *block, ArrayRef<Operation *> allowed) {
@@ -262,6 +430,7 @@ struct StringScans final : PassWrapper<StringScans, OperationPass<ModuleOp>> {
     Option<bool> allowScans{*this, "allow-scans", llvm::cl::desc("Enable code-unit scans"), llvm::cl::init(true)};
     Option<bool> allowAny{*this, "allow-any", llvm::cl::desc("Enable scans with multiple code units"), llvm::cl::init(true)};
     Option<bool> foldGuards{*this, "fold-guards", llvm::cl::desc("Combine optional string projections at a runtime guard"), llvm::cl::init(false)};
+    Option<bool> foldTrimEquality{*this, "fold-trim-equality", llvm::cl::desc("Compare trimmed ranges without creating strings"), llvm::cl::init(false)};
     StringRef getArgument() const override { return "tsnet-string-scans"; }
     StringRef getDescription() const override { return "Use a span search for effect-free code-unit scans"; }
 
@@ -288,6 +457,7 @@ struct StringScans final : PassWrapper<StringScans, OperationPass<ModuleOp>> {
                 } while (changed);
             }
         }
+        if (foldTrimEquality) foldTrimmedEquality(module, string, i1);
         // Scan recognition still needs to see the original two-argument guard.
         if (!foldGuards || !imports.requireString) return;
         auto requireNullable = external(module, "__tsnet_require_nullable_string",

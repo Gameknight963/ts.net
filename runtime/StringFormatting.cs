@@ -20,12 +20,25 @@ public static partial class Js
     public static string MlirTrimStartText(string text) => TrimText(text, StringFormattingKind.TrimStart);
     public static string MlirTrimEndText(string text) => TrimText(text, StringFormattingKind.TrimEnd);
 
+    public static bool MlirTrimmedTextEquals(string left, string right)
+    {
+        var (leftStart, leftLength) = TrimBounds(left, StringFormattingKind.Trim);
+        var (rightStart, rightLength) = TrimBounds(right, StringFormattingKind.Trim);
+        return left.AsSpan(leftStart, leftLength).SequenceEqual(right.AsSpan(rightStart, rightLength));
+    }
+
     static string TrimText(string text, StringFormattingKind kind)
+    {
+        var (start, length) = TrimBounds(text, kind);
+        return text.Substring(start, length);
+    }
+
+    static (int Start, int Length) TrimBounds(string text, StringFormattingKind kind)
     {
         int first = 0, end = text.Length;
         if (kind != StringFormattingKind.TrimEnd) while (first < end && TrimWhitespace(text[first])) first++;
         if (kind != StringFormattingKind.TrimStart) while (end > first && TrimWhitespace(text[end - 1])) end--;
-        return text.Substring(first, end - first);
+        return (first, end - first);
     }
 
     static string RepeatText(string text, double count)

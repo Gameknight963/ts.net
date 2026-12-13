@@ -149,6 +149,23 @@ console.log("\u039f\u03a3\u0301".toLowerCase() === "\u03bf\u03c2\u0301");
 console.log("\u0130".toLowerCase() === "i\u0307", "i".toUpperCase() === "I");
 // @ts-expect-error Arguments are evaluated even though trim takes none.
 console.log(" padded ".trim(void echo("discarded trim argument")));
+
+function compareTrimmed(left: string, right: string, trim: boolean): boolean {
+    if (trim) {
+        left = left.trim();
+        right = right.trim();
+    }
+    return left === right;
+}
+
+console.log(compareTrimmed("\ufeffa\u00a0", " a\t", true), compareTrimmed(" a", "a ", false));
+console.log(compareTrimmed("\u0085a ", "a", true), compareTrimmed(" \t", "", true));
+
+function compareAndReturnTrimmed(left: string, right: string): string {
+    const trimmed = left.trim();
+    return trimmed === right.trim() ? trimmed : "different";
+}
+console.log(compareAndReturnTrimmed(" hello ", "\thello "), compareAndReturnTrimmed("a ", "b "));
 try {
     // @ts-expect-error A missing receiver fails before evaluating the argument.
     console.log(missingString[0].toUpperCase(echo("unreachable casing argument")));

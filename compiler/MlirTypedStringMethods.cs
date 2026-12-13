@@ -11,6 +11,7 @@ internal sealed partial class MlirFrontend
         module.AppendLine("""
           func.func private @__tsnet_repeat_text(!tsnet.string, !tsnet.number) -> !tsnet.string
           func.func private @__tsnet_trim_text(!tsnet.string) -> !tsnet.string
+          func.func private @__tsnet_trimmed_text_equals(!tsnet.string, !tsnet.string) -> i1
           func.func private @__tsnet_trim_start_text(!tsnet.string) -> !tsnet.string
           func.func private @__tsnet_trim_end_text(!tsnet.string) -> !tsnet.string
           func.func private @__tsnet_lower_text(!tsnet.string) -> !tsnet.string
@@ -49,6 +50,7 @@ internal sealed partial class MlirFrontend
     {
         bindings.Add("__tsnet_repeat_text", new("Tsnet.Runtime", "", "Js", "MlirRepeatText"));
         bindings.Add("__tsnet_trim_text", new("Tsnet.Runtime", "", "Js", "MlirTrimText"));
+        bindings.Add("__tsnet_trimmed_text_equals", new("Tsnet.Runtime", "", "Js", "MlirTrimmedTextEquals"));
         bindings.Add("__tsnet_trim_start_text", new("Tsnet.Runtime", "", "Js", "MlirTrimStartText"));
         bindings.Add("__tsnet_trim_end_text", new("Tsnet.Runtime", "", "Js", "MlirTrimEndText"));
         bindings.Add("__tsnet_lower_text", new("Tsnet.Runtime", "", "Js", "MlirLowerText"));
