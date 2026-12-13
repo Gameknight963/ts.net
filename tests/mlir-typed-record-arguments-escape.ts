@@ -331,3 +331,15 @@ function checkNullableRecord(missing: boolean): string {
 }
 
 console.log(checkNullableRecord(true), checkNullableRecord(false));
+
+interface ObservedIndexedParent { position: number; child?: { size: number }; }
+function readObservedChild(child: { size: number } | undefined): number {
+    return child ? child.size : -1;
+}
+function observedIndexedChild(key: number): number {
+    const parents: ObservedIndexedParent[] = [{ position: 0, child: { size: 4 } }];
+    parents[2] = { position: 2, child: { size: 8 } };
+    console.log(Object.keys(parents).join(","));
+    return readObservedChild(parents[key].child);
+}
+console.log(observedIndexedChild(2));

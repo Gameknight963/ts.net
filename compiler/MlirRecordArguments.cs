@@ -193,6 +193,13 @@ internal sealed partial class MlirPlainClasses
             .Where(entry => entry.Value.Scope > 0 && CouldBeRecord(entry.Value.Storage))
             .Select(entry => LinkedPropertyRead(entry.Value.Source.left))
             .Where(read => read != 0).Select(read => RecordReadName(N(read), c)).ToHashSet();
+        foreach (int index in literalLists.SelectMany(list => list.Indices))
+        {
+            var read = N(captures.Parents.at(index));
+            int name = RecordReadName(read, c);
+            if (read.left == index && name != 0 && CouldBeRecord(read))
+                projectedRecordNames.Add(name);
+        }
         HashSet<int> nestedRecordNames = null;
         foreach (var group in declarations)
         {
@@ -231,7 +238,7 @@ internal sealed partial class MlirPlainClasses
         }
         bool CanProjectRecord(int input, Node storage)
         {
-            int read = LinkedPropertyRead(input);
+            int read = LinkedPropertyRead(input, allowIndexedReceiver: true);
             if (read == 0) return false;
             if (Shape(storage)) return true;
             return NestedRecordNames().Contains(RecordReadName(N(read), c));
@@ -928,7 +935,7 @@ internal sealed partial class MlirPlainClasses
             }
         }
 
-        int LinkedPropertyRead(int input)
+        int LinkedPropertyRead(int input, bool allowIndexedReceiver = false)
         {
             if (input == 0) return 0;
             int read = input;
@@ -939,16 +946,23 @@ internal sealed partial class MlirPlainClasses
                 read = access.left;
                 access = N(read);
             }
-            return RecordReadName(access, c) != 0 && N(access.left).kind == NodeKind.Name ? read : 0;
+            if (RecordReadName(access, c) == 0) return 0;
+            var receiver = N(access.left);
+            return receiver.kind == NodeKind.Name || allowIndexedReceiver && receiver.kind == NodeKind.Index ? read : 0;
         }
 
         bool AddLinkedInput(RecordBinding destination, int input)
         {
-            int read = LinkedPropertyRead(input);
+            int read = LinkedPropertyRead(input, allowIndexedReceiver: true);
             if (read == 0) return false;
             var access = N(read);
-            if (Origin(access.left) is not {} receiver || !RegisterLinkedRead(read, input, receiver)) return false;
-            if (NestedRecordNames().Contains(RecordReadName(access, c)))
+            int source = access.left;
+            bool indexed = N(source).kind == NodeKind.Index;
+            bool nested = NestedRecordNames().Contains(RecordReadName(access, c));
+            var receiver = indexed ? elementOrigins.GetValueOrDefault(source) : Origin(source);
+            if (receiver == null || indexed && !nested || !RegisterLinkedRead(read, input, receiver)) return false;
+            if (indexed) listAliasInputs.Add(source);
+            if (nested)
                 pendingRecordReads.Add((receiver, read, destination));
             else Connect(destination, receiver);
             destination.MayReceiveMissingRecord = true;
@@ -1397,7 +1411,10 @@ internal sealed partial class MlirPlainClasses
         foreach (var (owner, read, destination) in pendingRecordReads)
         {
             if (recordReads.Contains(read)) continue;
-            if (destination.Lexical is not { IsParameter: false } local || Shape(local.Storage))
+            int source = N(read).left;
+            bool indexed = N(source).kind == NodeKind.Index;
+            if (!indexed &&
+                (destination.Lexical is not { IsParameter: false } local || Shape(local.Storage)))
             {
                 Connect(destination, owner);
                 continue;
@@ -1406,7 +1423,8 @@ internal sealed partial class MlirPlainClasses
             owner.Reads.Remove(read);
             if (linkedInputs.Remove(read, out int input)) consumed.Remove(input);
             consumed.Remove(read);
-            consumed.Remove(N(read).left);
+            consumed.Remove(source);
+            if (indexed) listAliasInputs.Remove(source);
         }
 
         bool InferMissingNestedField(RecordBinding owner, int read, RecordBinding destination)

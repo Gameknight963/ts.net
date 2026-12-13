@@ -1217,6 +1217,36 @@ function checkSparsePath(index: number, limit: number): string {
 
 console.log(checkSparsePath(0, 5), checkSparsePath(2, 5), checkSparsePath(3, 5), checkSparsePath(-1, 5));
 
+interface IndexedChild { size: number; }
+interface IndexedParent { position: number; child?: IndexedChild; }
+
+function indexedParentKey(key: number): number {
+    console.log("index", key);
+    return key;
+}
+
+function indexedParentOffset(): number {
+    console.log("offset");
+    return 1;
+}
+
+class IndexedParentReader {
+    read(child: IndexedChild | undefined, offset: number): number {
+        return child ? child.size + offset : -1;
+    }
+
+    run(key: number): number {
+        const parents: IndexedParent[] = [{ position: 0, child: { size: 7 } }];
+        parents[2] = { position: 2, child: undefined };
+        parents[10] = parents[0];
+        return this.read(parents[indexedParentKey(key)].child, indexedParentOffset());
+    }
+}
+
+const indexedParentReader = new IndexedParentReader();
+console.log(indexedParentReader.run(0), indexedParentReader.run(2), indexedParentReader.run(10));
+try { indexedParentReader.run(5); } catch { console.log("missing indexed parent"); }
+
 function capturedOptionsRecord(): void {
     const change = (count: number): void => { options.count = count; };
     const options = { count: 0 };
