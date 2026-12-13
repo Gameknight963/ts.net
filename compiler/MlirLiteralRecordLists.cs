@@ -24,6 +24,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> OptionalRecordListResults = [];
     internal readonly HashSet<int> UndefinedRecordListReturns = [];
     internal readonly HashSet<int> NullableRecordListValues = [];
+    internal readonly HashSet<int> MissingScheduledListArguments = [];
     internal readonly HashSet<int> PresentRecordListChoices = [];
     internal readonly Dictionary<int, Node> RecordSortComparators = [];
     internal sealed record RecordSort(Node Comparator, int[] Reads, int Capture);
@@ -36,6 +37,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly HashSet<int> NullableValues = [];
         internal readonly HashSet<int> PresentChoices = [];
         internal readonly HashSet<int> ScheduledParameters = [];
+        internal readonly Dictionary<int, int> MissingScheduledArguments = [];
     }
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, HashSet<int> Copies,
@@ -806,7 +808,16 @@ internal sealed partial class MlirPlainClasses
                     !captures.Declarations.TryGetValue(parameterId, out var declaration) || !declaration.IsParameter ||
                     !AddListBinding(symbol, false, scheduledParameter)) return false;
                 if (scheduledParameter) flow.ScheduledParameters.Add(symbol);
-                requiredArguments.Add(symbol, target.Sites.Arguments.Select(arguments => arguments[position]).ToArray());
+                var arguments = target.Sites.Arguments.Select(arguments => arguments[position]).ToArray();
+                if (captures.ScheduledListCallbackSites.ContainsKey(target.Sites.Function.symbol))
+                {
+                    foreach (int argument in arguments)
+                        if (incoming[argument] == 1 && MlirCapturePlan.PureCallbackUndefined(argument, c))
+                            flow.MissingScheduledArguments.Add(argument, symbol);
+                    if (flow.MissingScheduledArguments.Count != 0)
+                        arguments = arguments.Where(argument => !flow.MissingScheduledArguments.ContainsKey(argument)).ToArray();
+                }
+                requiredArguments.Add(symbol, arguments);
                 TrackLocalCall(target.Sites);
                 // Record all writes now so a use of the parameter cannot be
                 // rejected before the flow reaches the assigned value.
@@ -883,8 +894,15 @@ internal sealed partial class MlirPlainClasses
             bool ValidateNullableUses()
             {
                 // Follow absence from the calls that can actually return it.
-                if (flow.OptionalResults.Count == 0) return true;
+                if (flow.OptionalResults.Count == 0 && flow.MissingScheduledArguments.Count == 0) return true;
                 var values = new Queue<int>(flow.OptionalResults.SelectMany(symbol => ListCallSites()[symbol].Calls));
+                foreach (int parameter in flow.MissingScheduledArguments.Values.Distinct())
+                    foreach (int read in names[parameter])
+                    {
+                        var write = N(Parent(read));
+                        if (!captures.InDeadBranch(read, c, incoming) &&
+                            (write.left != read || !MlirCapturePlan.PlainAssignment(write, c))) values.Enqueue(read);
+                    }
                 while (values.TryDequeue(out int reference))
                 {
                     if (!flow.NullableValues.Add(reference)) continue;
@@ -1219,6 +1237,7 @@ internal sealed partial class MlirPlainClasses
             OptionalRecordListResults.UnionWith(flow.OptionalResults);
             UndefinedRecordListReturns.UnionWith(flow.UndefinedReturns);
             NullableRecordListValues.UnionWith(flow.NullableValues);
+            MissingScheduledListArguments.UnionWith(flow.MissingScheduledArguments.Keys);
             PresentRecordListChoices.UnionWith(flow.PresentChoices);
             foreach (var sites in flow.LocalCalls.Values) captures.RequireLocalRecordCalls(sites);
             foreach (var (symbol, moduleAlias) in flow.Bindings)

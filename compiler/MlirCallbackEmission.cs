@@ -121,8 +121,9 @@ internal sealed partial class MlirFrontend
             var inputs = new Value[parameters.Length];
             int argument = call.children;
             for (int i = 0; i < inputs.Length; i++, argument = N(argument).next)
-                inputs[i] = IsPrimitiveParameter(parameters[i].symbol)
-                    ? PrimitiveArgument(argument) : Expression(argument);
+                inputs[i] = direct && owner.captures.PlainClasses.MissingScheduledListArguments.Contains(argument)
+                    ? MissingRecord(owner.StorageType(parameters[i]))
+                    : IsPrimitiveParameter(parameters[i].symbol) ? PrimitiveArgument(argument) : Expression(argument);
             EvaluateIgnoredArguments(argument);
             string result = owner.AbiType(target);
             for (int i = 0; i < inputs.Length; i++)

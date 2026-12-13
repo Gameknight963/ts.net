@@ -19,7 +19,7 @@ internal sealed partial class MlirCapturePlan
     internal bool HasScheduledCallbackDefault(Node parameter) => parameter.left != 0 &&
         scheduledCallbackDefaults.GetValueOrDefault(parameter.symbol) == parameter.left;
 
-    static bool PureCallbackUndefined(int id, Compiler c) => IsExplicitUndefined(id, c) &&
+    internal static bool PureCallbackUndefined(int id, Compiler c) => IsExplicitUndefined(id, c) &&
         get_node(id, c) is { right: 0, third: 0, fourth: 0, children: 0 };
 
     void PlanScheduledListCallbacks(Compiler c, ScheduledRoutes routes,
@@ -183,7 +183,7 @@ internal sealed partial class MlirCapturePlan
                     target.symbol != 0 && target.symbol != function.symbol) return false;
                 var formal = N(function.children);
                 if (formal.next != 0 || !OrdinaryForwardingParameter(formal) ||
-                    formal.type == 0 || get_type(formal.type, c).kind != TypeKind.Array) return false;
+                    formal.type == 0 || get_type(formal.type, c).kind is not (TypeKind.Array or TypeKind.Any)) return false;
                 target = function;
                 leaves.TryAdd(actual, function);
                 return true;

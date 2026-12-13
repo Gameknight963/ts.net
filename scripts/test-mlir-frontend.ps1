@@ -500,6 +500,7 @@ try {
         'mlir-scheduled-record-parameters','mlir-scheduled-record-parameters-escape',
         'mlir-scheduled-list-callback','mlir-scheduled-list-callback-effect','mlir-scheduled-list-callback-multiple',
         'mlir-scheduled-list-callback-late-guard',
+        'mlir-scheduled-optional-callback-list','mlir-scheduled-optional-callback-list-effect',
         'mlir-forwarded-list-callback','mlir-forwarded-list-callback-multiple','mlir-forwarded-list-callback-alias-tdz','mlir-forwarded-list-callback-write-effect',
         'mlir-forwarded-list-callback-default-effect',
         'mlir-typed-string-array-predicates','mlir-typed-string-array-predicates-escape',
@@ -546,6 +547,7 @@ try {
                 'mlir-scheduled-record-parameters-escape',
                 'mlir-scheduled-list-callback-effect','mlir-scheduled-list-callback-multiple',
                 'mlir-scheduled-list-callback-late-guard',
+                'mlir-scheduled-optional-callback-list-effect',
                 'mlir-forwarded-list-callback-multiple','mlir-forwarded-list-callback-alias-tdz','mlir-forwarded-list-callback-write-effect',
                 'mlir-forwarded-list-callback-default-effect',
                 'mlir-typed-empty-string-array-mixed',
@@ -590,7 +592,7 @@ try {
                 throw 'Default and typed-only compilation must emit the same forwarded callback calls'
             }
         }
-        if($fixture -in @('mlir-scheduled-list-callback','mlir-recursive-timer-callback')){
+        if($fixture -in @('mlir-scheduled-list-callback','mlir-recursive-timer-callback','mlir-scheduled-optional-callback-list')){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func\.func @run_f\d+\([^\r\n]*: i1\) -> !tsnet\.clr_record_list' -or
                 $typedOutput -notmatch 'func\.call @function__f\d+\([^\r\n]*\) : \(!tsnet\.clr_record_list[^\r\n]*-> \(\)' -or
@@ -600,6 +602,10 @@ try {
             if($fixture -eq 'mlir-recursive-timer-callback' -and
                 [regex]::Matches($typedOutput,'func\.call @next_f\d+\(').Count -ne 2){
                 throw 'Expected direct timer entry and re-entry calls'
+            }
+            if($fixture -eq 'mlir-scheduled-optional-callback-list' -and
+                $typedOutput -notmatch '(%v\d+) = "tsnet\.clr_record_missing"\(\) : \(\) -> !tsnet\.clr_record_list[^\r\n]*\r?\n\s*func\.call @function__f\d+\(\1\)'){
+                throw 'Expected a direct callback with a missing CLR list argument'
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
