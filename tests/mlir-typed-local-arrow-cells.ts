@@ -372,3 +372,8 @@ class ScheduledSettingsReader {
 
 const scheduledSettingsReader = new ScheduledSettingsReader();
 console.log(scheduledSettingsReader.run(3), scheduledSettingsReader.run(5, {}));
+
+function forwardExplicitSettings(settings?: WorkerSettings): number {
+    return scheduledSettingsReader.run(7, settings);
+}
+console.log(forwardExplicitSettings({}));

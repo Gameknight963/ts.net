@@ -10,7 +10,7 @@ internal sealed partial class MlirCapturePlan
     readonly Dictionary<int, bool> emptyOptionBranches = [];
     readonly HashSet<int> emptyOptionGuardReads = [];
 
-    sealed record OptionPlan(int[] Actuals, bool DefaultsToEmpty)
+    sealed record OptionPlan(int[] Actuals, bool DefaultsToEmpty, bool OptionalWithoutDefault)
     {
         internal readonly HashSet<int> Links = [];
         internal readonly HashSet<int> SuppliedFields = [];
@@ -32,6 +32,7 @@ internal sealed partial class MlirCapturePlan
         bool EmptyDefault(Node p) => EmptyOptionDefault(p, c);
         bool Candidate(Node parameter) => classMethods
             ? MlirPlainClasses.DefaultMethodOptions(parameter, c) ||
+                MlirPlainClasses.OptionalRecordCandidate(parameter, c) ||
                 parameter.type != 0 && !parameter.constant && OrdinaryForwardingParameter(parameter) &&
                     get_type(parameter.type, c).kind is TypeKind.Shape or TypeKind.Any
             : EmptyDefault(parameter);
@@ -58,11 +59,12 @@ internal sealed partial class MlirCapturePlan
                 var parameter = N(id);
                 int symbol = parameter.symbol;
                 bool hasDefault = EmptyDefault(parameter);
+                bool optional = classMethods && MlirPlainClasses.OptionalRecordCandidate(parameter, c);
                 if (Candidate(parameter) && (!hasDefault || incoming[parameter.left] == 1) &&
                     (!Captured.Contains(symbol) || classMethods) &&
                     declarations[symbol].Count() == 1)
-                    plans.TryAdd(symbol, new(calls.Select(call => call[position]).ToArray(), hasDefault));
-                if (classMethods && MlirPlainClasses.OptionalRecordCandidate(parameter, c) &&
+                    plans.TryAdd(symbol, new(calls.Select(call => call[position]).ToArray(), hasDefault, optional));
+                if (optional &&
                     !Captured.Contains(symbol) && declarations[symbol].Count() == 1 &&
                     calls.All(call => MlirCapturePlan.IsMissingOwnedArrayArgument(call[position], c)) &&
                     names[symbol].All(read => incoming[read] == 1 && MlirPlainClasses.ReadOnlyUse(read, c, Parents)))
@@ -110,7 +112,8 @@ internal sealed partial class MlirCapturePlan
             if (component.Any(member => plans[member].Invalid) ||
                 !component.Any(member => plans[member].HasEntry)) continue;
             var supplied = component.SelectMany(member => plans[member].SuppliedFields).ToHashSet();
-            if (supplied.Count != 0 && component.Any(Captured.Contains)) continue;
+            if (supplied.Count != 0 && component.Any(member => Captured.Contains(member) || plans[member].OptionalWithoutDefault))
+                continue;
             var branches = new Dictionary<int, bool>();
             var guardReads = new HashSet<int>();
             if (supplied.Count == 0)
