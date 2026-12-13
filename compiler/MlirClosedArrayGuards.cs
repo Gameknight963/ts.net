@@ -31,6 +31,7 @@ internal sealed partial class MlirCapturePlan
                 N(value.left) is { kind: NodeKind.Function } function && function.symbol == value.symbol)
             .Select(value => N(value).left).ToHashSet();
         var shapes = new Dictionary<int, bool>();
+        ILookup<int, int> functionReturns = null;
         var candidates = new List<(int Function, int Position, int Parameter, int[] Branches, int[] GuardReads)>();
 
         foreach (var (symbol, function) in RootFunctions)
@@ -121,6 +122,7 @@ internal sealed partial class MlirCapturePlan
             var node = N(id);
             if (node.kind == NodeKind.Object) return false;
             if (node.kind == NodeKind.Array) return true;
+            if (node.kind == NodeKind.Call) return ReturnShape(id, node, remaining);
             if (node.kind != NodeKind.Name) return null;
             if (shapes.TryGetValue(node.symbol, out bool shape)) return shape;
             var entries = declarations[node.symbol];
@@ -131,6 +133,23 @@ internal sealed partial class MlirCapturePlan
                 (BindingPrecedes(declaration, id, incoming, c) || binding.Scope == 0 && ModuleBindingPrecedes(declaration, id)) &&
                 names[node.symbol].All(read => MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true))
                 ? Shape(source.left, remaining - 1) : null;
+        }
+
+        bool? ReturnShape(int id, Node call, int remaining)
+        {
+            var callee = N(call.left);
+            if (callee is not { kind: NodeKind.Name, symbol: not 0 } || values.Contains(callee.symbol) ||
+                !RootFunctions.TryGetValue(callee.symbol, out var function) || function.right != 0 ||
+                function.fourth != 0 || function.internal_continuation || declarations.Contains(callee.symbol) ||
+                MlirPlainClasses.OrdinaryCallSites(c, this, callee.symbol, function, names, incoming) is not {} sites ||
+                !sites.Calls.Contains(id)) return null;
+
+            functionReturns ??= ids.Where(statement => N(statement).kind == NodeKind.Return).ToLookup(EnclosingFunction);
+            var exits = MlirPlainClasses.RecordReturnExpressions(function, c, this, functionReturns, incoming);
+            if (exits.Length == 0) return null;
+            // Only branches proved in earlier steps can remove a producer's return.
+            bool? first = Shape(exits[0], remaining - 1);
+            return first != null && exits.Skip(1).All(exit => Shape(exit, remaining - 1) == first) ? first : null;
         }
 
         bool ModuleBindingPrecedes(int declaration, int read)

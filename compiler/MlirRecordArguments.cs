@@ -623,7 +623,8 @@ internal sealed partial class MlirPlainClasses
             else if (Origin(id) is { } input)
             {
                 Connect(binding, input);
-                binding.HasOtherValueInput |= node.kind != NodeKind.Name;
+                binding.HasOtherValueInput |= node.kind != NodeKind.Name &&
+                    !(resultCalls.ContainsKey(id) && directRecordResults.Contains(input));
                 if (node.kind == NodeKind.Index && !tupleRecordProjections.ContainsKey(id) &&
                     (input.RecursiveListElements || binding.Lexical is { IsParameter: false } ||
                         directRecordParameters.Contains(binding) || directRecordResults.Contains(binding)))
@@ -2399,6 +2400,8 @@ internal sealed partial class MlirPlainClasses
 
         if (mappedListHolders.Count != mappedListFields.Count)
             throw new MlirTypedRejectionException("Dynamic code is disabled. A mapped list must initialize a typed record field.");
+        ILookup<RecordBinding, MappedListHolder> holdersByOwner = null;
+        var completeSpreadSources = new HashSet<(RecordBinding, Field[])>();
         foreach (var (id, holder) in mappedListHolders)
         {
             if (!HasLayout(holder.Owner))
@@ -2418,10 +2421,13 @@ internal sealed partial class MlirPlainClasses
 
         bool CompleteSpreadSource(RecordBinding source, Field[] layout, HashSet<RecordBinding> active)
         {
+            if (completeSpreadSources.Contains((source, layout))) return true;
             if (!HasLayout(source) || nullableBindings.Contains(source) || source.HasMissingInput ||
                 source.Optional != null || source.HasDeletionHint || source.Deletes.Count != 0 ||
                 source.HasOtherValueInput || source.Rebindings.Count != 0 || !active.Add(source)) return false;
-            bool complete = (source.Literals.Count != 0 || source.ValueInputs.Count != 0) &&
+            holdersByOwner ??= mappedListHolders.Values.ToLookup(holder => holder.Owner);
+            var holders = holdersByOwner[source];
+            bool complete = (source.Literals.Count != 0 || source.ValueInputs.Count != 0 || holders.Any()) &&
                 source.Literals.All(literal =>
                 {
                     // The ordinary record analysis may have dropped unobserved own undefined fields.
@@ -2430,8 +2436,10 @@ internal sealed partial class MlirPlainClasses
                         fields.Length == layout.Length &&
                         layout.All(field => fields.Any(item => item.Name == field.Name && item.Storage != missingField));
                 }) &&
-                source.ValueInputs.All(input => CompleteSpreadSource(input, layout, active));
+                source.ValueInputs.All(input => CompleteSpreadSource(input, layout, active)) &&
+                holders.All(holder => CompleteSpreadSource(holder.Source, layout, active));
             active.Remove(source);
+            if (complete) completeSpreadSources.Add((source, layout));
             return complete;
         }
 
