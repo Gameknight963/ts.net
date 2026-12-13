@@ -36,3 +36,27 @@ try {
 }
 const capturedText: string = "captured";
 console.log(measureCaptured());
+
+function index(value: number): number {
+    console.log("index", value);
+    return value;
+}
+function forward(value: string | Entry, offset: number): number {
+    if (typeof value === "string") return value.length + offset;
+    return value.size + offset;
+}
+function useCaptured(): number {
+    return forward(captured, index(1));
+}
+function useMissing(): number {
+    return forward(missing, index(2));
+}
+try { console.log(useCaptured()); }
+catch { console.log("before initialization"); }
+const items: Entry[] = [{ size: 9 }];
+const captured: Entry = items[index(0)];
+const missing: Entry = items[index(5)];
+console.log(forward("abc", 4));
+console.log(useCaptured(), useCaptured());
+try { console.log(useMissing()); }
+catch { console.log("missing record"); }

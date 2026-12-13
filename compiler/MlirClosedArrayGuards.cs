@@ -14,6 +14,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> ClosedRecordParameters = [];
     internal readonly Dictionary<int, SingletonListNormalization> SingletonListParameters = [];
     readonly HashSet<int> requiredRecordListShapeReads = [];
+    readonly HashSet<int> requiredModuleRecordShapes = [];
     readonly HashSet<int> deadInlineFunctions = [];
     readonly Dictionary<int, bool> closedShapeBranches = [];
 
@@ -41,6 +42,7 @@ internal sealed partial class MlirCapturePlan
             .Select(value => N(value).left).ToHashSet();
         var shapes = new Dictionary<int, ClosedShape>();
         var candidateRecordListReads = new HashSet<int>();
+        var candidateModuleRecords = new HashSet<int>();
         HashSet<int> moduleDeclarations = null;
         ILookup<int, int> functionReturns = null;
         HashSet<int> functionsUsingArguments = null;
@@ -75,6 +77,7 @@ internal sealed partial class MlirCapturePlan
                 foreach (var shape in possibleShapes)
                 {
                     candidateRecordListReads.Clear();
+                    candidateModuleRecords.Clear();
                     var outcomes = candidate.Guards.ToDictionary(guard => guard.Statement,
                         guard => (guard.Matches == shape) != guard.Negated);
                     var singleton = shape == ClosedShape.RecordOrMissing && candidate.Guards.Length == 1
@@ -87,6 +90,7 @@ internal sealed partial class MlirCapturePlan
                     if (shape == ClosedShape.RecordOrMissing && singleton.Assignment == 0)
                         ClosedRecordParameters.Add(candidate.Parameter);
                     requiredRecordListShapeReads.UnionWith(candidateRecordListReads);
+                    requiredModuleRecordShapes.UnionWith(candidateModuleRecords);
                     foreach (var (statement, taken) in outcomes) closedShapeBranches.Add(statement, taken);
                     FoldedShapeGuardReads.UnionWith(candidate.Guards.Select(guard => guard.Argument));
                     changed = true;
@@ -221,11 +225,16 @@ internal sealed partial class MlirCapturePlan
                 if (!sameFunction)
                 {
                     // The caller still evaluates the module read and checks initialization.
-                    return binding.Scope == 0 && source is { kind: NodeKind.Variable, fourth: 0 } &&
-                        binding.Storage.type != 0 && get_type(binding.Storage.type, c).kind == TypeKind.String &&
-                        N(source.left).kind == NodeKind.String &&
-                        (moduleDeclarations ??= ModuleVariableDeclarations(c.statements, c).ToHashSet()).Contains(declaration)
-                        ? ClosedShape.String : null;
+                    if (binding.Scope != 0 || source is not { kind: NodeKind.Variable, fourth: 0 } ||
+                        !(moduleDeclarations ??= ModuleVariableDeclarations(c.statements, c).ToHashSet()).Contains(declaration))
+                        return null;
+                    var initializer = N(source.left);
+                    if (initializer.kind == NodeKind.String && binding.Storage.type != 0 &&
+                        get_type(binding.Storage.type, c).kind == TypeKind.String) return ClosedShape.String;
+                    if (initializer.kind != NodeKind.Index || Shape(source.left, remaining - 1) != ClosedShape.RecordOrMissing)
+                        return null;
+                    candidateModuleRecords.Add(node.symbol);
+                    return ClosedShape.RecordOrMissing;
                 }
                 return BindingPrecedes(declaration, id, incoming, c) || binding.Scope == 0 && ModuleBindingPrecedes(declaration, id)
                     ? Shape(source.left, remaining - 1) : null;
@@ -351,6 +360,9 @@ internal sealed partial class MlirCapturePlan
 
     void ValidateArrayGuardRecordReads(Compiler c)
     {
+        if (requiredModuleRecordShapes.Any(symbol => !PlainClasses.Instances.ContainsKey(symbol)))
+            throw new MlirTypedRejectionException(
+                "Dynamic code is disabled. An array guard needs a proven module record binding.");
         if (requiredRecordListShapeReads.Any(id => !PlainClasses.ListReads.ContainsKey(id) ||
             get_node(get_node(id, c).left, c).kind == NodeKind.Name && !PlainClasses.NullableListReads.Contains(id)))
             throw new MlirTypedRejectionException(
