@@ -6,12 +6,15 @@ import (
 	"strings"
 )
 
+const nativeScalarFlags = checker.TypeFlagsStringLike | checker.TypeFlagsNumberLike | checker.TypeFlagsBooleanLike |
+	checker.TypeFlagsESSymbolLike | checker.TypeFlagsBigIntLike
+
 func (b *irBuilder) nativeStorageType(t *checker.Type, seen map[*checker.Type]bool) bool {
 	if t == nil || seen[t] {
 		return false
 	}
 	seen[t] = true
-	if t.Flags()&(checker.TypeFlagsStringLike|checker.TypeFlagsNumberLike|checker.TypeFlagsBooleanLike|checker.TypeFlagsESSymbolLike|checker.TypeFlagsBigIntLike) != 0 {
+	if t.Flags()&nativeScalarFlags != 0 {
 		return true
 	}
 	if t.Flags()&checker.TypeFlagsTypeParameter != 0 {
@@ -80,6 +83,21 @@ func (b *irBuilder) prepareNativeShapeViews(files []*ast.SourceFile, unusedDecla
 			return
 		}
 		if target.Flags()&checker.TypeFlagsUnion != 0 {
+			if source.Flags()&nativeScalarFlags != 0 {
+				// A known primitive only inhabits compatible arms. Keep all
+				// arms for references, where extra runtime properties can
+				// make a different shape visible after narrowing.
+				matched := false
+				for _, part := range target.Types() {
+					if b.c.IsTypeAssignableTo(source, part) {
+						targets(source, part)
+						matched = true
+					}
+				}
+				if matched {
+					return
+				}
+			}
 			for _, part := range target.Types() {
 				targets(source, part)
 			}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/microsoft/typescript-go/internal/ast"
@@ -28,4 +29,35 @@ const discarded = { effect: read(new Date(42)) };`
 			t.Fatal("retained initializer lost the native shape")
 		}
 	})
+}
+
+func TestNativeShapeViewsUseCompatibleUnionMembers(t *testing.T) {
+	const declarations = `
+interface Entry { hunks: number[] }
+interface TextView { length: number }
+interface LabeledClock { getTime(): number; label: string }
+declare function read(input: string | Entry | TextView | Date | LabeledClock): void;
+`
+	shapes := []string{"Entry", "TextView", "LabeledClock"}
+	for _, test := range []struct {
+		name    string
+		body    string
+		general []string
+	}{
+		{"string", `read("patch");`, []string{"TextView"}},
+		{"reference", `const clock: Date = Object.assign(new Date(), { label: "clock" }); read(clock);`, shapes},
+		{"unmatched scalar", "// @ts-expect-error\nread(42);", shapes},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			withReflectionProgram(t, declarations+test.body, func(b *irBuilder, file *ast.SourceFile) {
+				b.prepareNativeShapeViews([]*ast.SourceFile{file}, nil)
+				for _, name := range shapes {
+					shape := b.c.GetDeclaredTypeOfSymbol(file.Locals[name])
+					if got, want := b.nativeShapeViews[shape], slices.Contains(test.general, name); got != want {
+						t.Errorf("native shape for %s = %v, want %v", name, got, want)
+					}
+				}
+			})
+		})
+	}
 }
