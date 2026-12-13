@@ -1188,6 +1188,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (node.kind is NodeKind.Property or NodeKind.Index || BuiltinMember(node.kind) != null)
             {
                 var reference = BuiltinMember(node.kind) != null ? BuiltinReference(node) : PropertyReference(node);
+                if (owner.NoDynamic && reference.Receiver.Type != "!tsnet.value")
+                    throw RejectTyped(node, "This callable reference needs the compatibility path");
                 return (ReferenceTarget(reference), reference.Receiver);
             }
             return (Convert(Expression(id), "!tsnet.value", node), Undefined());
