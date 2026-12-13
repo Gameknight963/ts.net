@@ -144,3 +144,18 @@ function namedHunk(line: string): Hunk {
 }
 
 console.log(namedHunk("name").lines[0]);
+
+function countUpdates(): void {
+    const record = { count: 2 };
+    function operand(counter: { count: number }): number {
+        counter.count = 100;
+        return 4;
+    }
+    const sum = (record.count += operand(record));
+    const previous = record.count++;
+    const next = --record.count;
+    record.count <<= 2;
+    console.log(sum, previous, next, record.count);
+}
+
+countUpdates();

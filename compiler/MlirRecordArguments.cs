@@ -1126,9 +1126,9 @@ internal sealed partial class MlirPlainClasses
                 access.left == reference)
             {
                 int parent = captures.Parents.at(id);
-                if (parent != 0 && incoming[parent] == 1 &&
-                    N(parent) is { kind: NodeKind.Assign, right: not 0, third: 0, fourth: 0, children: 0 } write &&
-                    write.left == id && is_text(get_token(write.token, c).text, "=", c))
+                var write = N(parent);
+                if (parent != 0 && incoming[parent] == 1 && write.left == id &&
+                    (MlirCapturePlan.PlainAssignment(write, c) || NumericRecordFieldUpdate(write)))
                 {
                     binding.Assignments.Add(parent);
                     return;
@@ -1181,6 +1181,8 @@ internal sealed partial class MlirPlainClasses
         bool ScalarAssignmentFits(Node write, Dictionary<int, Field> fields)
         {
             if (!fields.TryGetValue(N(write.left).name, out var field)) return false;
+            if (NumericRecordFieldUpdate(write))
+                return field.Storage is "f64" or "!tsnet.number";
             var value = N(write.right);
             return field.Storage switch
             {
@@ -1194,13 +1196,26 @@ internal sealed partial class MlirPlainClasses
             };
         }
 
+        bool NumericRecordFieldUpdate(Node write)
+        {
+            if (write is not { left: not 0, third: 0, fourth: 0, children: 0 }) return false;
+            int op = get_token(write.token, c).text;
+            return write.kind switch
+            {
+                NodeKind.Update => write.right == 0 && (is_text(op, "++", c) || is_text(op, "--", c)),
+                NodeKind.Assign => write.right != 0 && OptionalScalarStorage(N(write.right)) == "!tsnet.number" &&
+                    NumericFieldAssignments.Any(assignment => is_text(op, assignment, c)),
+                _ => false
+            };
+        }
+
         bool CanWriteOptionalString(int id) => MlirCapturePlan.IsExplicitUndefined(id, c) ||
             N(id).kind is not (NodeKind.Assert or NodeKind.Null) && OptionalStringStorage(id, c) != null;
 
         bool InitializerOverwritten(RecordBinding binding, int name)
         {
             int symbol = binding.Lexical.Storage.symbol;
-            var writes = binding.Assignments.ToHashSet();
+            var writes = binding.Assignments.Where(id => MlirCapturePlan.PlainAssignment(N(id), c)).ToHashSet();
             var stores = writes.Where(id => N(N(id).left).name == name).Select(id => captures.Parents.at(id))
                 .Where(statement => N(statement) is { kind: NodeKind.Expression } expression &&
                     writes.Contains(expression.left) && incoming[statement] == 1 &&
@@ -1219,6 +1234,7 @@ internal sealed partial class MlirPlainClasses
 
         bool PrimitiveVisitorFieldWrite(Node write)
         {
+            if (!MlirCapturePlan.PlainAssignment(write, c)) return false;
             var member = N(write.left);
             var value = N(write.right);
             if (member.type == 0 || get_type(member.type, c).kind is not (TypeKind.Any or TypeKind.Unknown) ||
@@ -1519,6 +1535,9 @@ internal sealed partial class MlirPlainClasses
             var literals = component.SelectMany(binding => binding.Literals).ToArray();
             var reads = component.SelectMany(binding => binding.Reads).ToArray();
             var assignments = component.SelectMany(binding => binding.Assignments).ToArray();
+            if (assignments.Any(id => NumericRecordFieldUpdate(N(id))) &&
+                literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) ||
+                    N(literal.Key).kind != NodeKind.Object)) continue;
             var sourceInputs = component.SelectMany(binding => copiedInputs[binding]).ToArray();
             if (sourceInputs.Length != 0 &&
                 (literals.Length == 0 || nullable.Count != 0 || assignments.Length != 0 ||
@@ -1755,6 +1774,7 @@ internal sealed partial class MlirPlainClasses
                 {
                     var use = N(id);
                     bool write = use.kind == NodeKind.Assign;
+                    if (write && !MlirCapturePlan.PlainAssignment(use, c)) continue;
                     int name = write ? N(use.left).name : RecordReadName(use, c);
                     if (primitiveFields.Contains(name)) continue;
                     string storage = OptionalScalarStorage(write ? N(use.right) : use);
