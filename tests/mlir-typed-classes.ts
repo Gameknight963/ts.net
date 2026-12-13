@@ -778,3 +778,22 @@ class EmptyOptionMatcher extends EmptyOptionBase {
     override empty(options: MatchOptions): boolean { return super.empty(options); }
 }
 console.log(new EmptyOptionMatcher().empty({}));
+
+class GenericArrayFilter<T> {
+    clean(values: T[]): T[] {
+        const result: T[] = [];
+        for (let index = 0; index < values.length; ++index) {
+            if (values[index]) result.push(values[index]);
+        }
+        return result;
+    }
+}
+class SparseStringFilter extends GenericArrayFilter<string | undefined> {
+    input(): (string | undefined)[] { return [, "a", undefined, "", , "b"]; }
+    run(): string { return this.clean(this.input()).join(","); }
+}
+const arrayFilter = new SparseStringFilter();
+const sparseInput: (string | undefined)[] = [, "", "a", undefined, , "b"];
+const filtered = arrayFilter.clean(sparseInput);
+filtered[0] = "new";
+console.log(arrayFilter.run(), filtered.join(","), sparseInput.join(","), sparseInput.length);

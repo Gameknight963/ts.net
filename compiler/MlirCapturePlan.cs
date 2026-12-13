@@ -305,7 +305,8 @@ internal sealed partial class MlirCapturePlan
             result.FinalizeReturnedClosures();
             result.PlainClasses.Select(c, result);
             result.PlanOptionProperties(c, classMethods: true);
-            if (result.PlainClasses.FixedFunctionFieldReferences.Keys.Any(symbol => HasStringArrayElements(result.RootFunctions[symbol], c)))
+            if (result.PlainClasses.HasClassArrayMethods ||
+                result.PlainClasses.FixedFunctionFieldReferences.Keys.Any(symbol => HasStringArrayElements(result.RootFunctions[symbol], c)))
                 result.PlanTypedArrays(c);
             result.PlainClasses.SelectFunctionConstructors(c, result);
             result.PlainClasses.SelectPrototypeRecords(c, result);

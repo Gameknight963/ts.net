@@ -235,7 +235,8 @@ internal sealed partial class MlirCapturePlan
     {
         PlanFilledStringMaps(compiler);
         var aliases = new Dictionary<int, List<(int Symbol, string RequiredStorage)>>();
-        var pendingInitializers = new List<(int Symbol, int Expression)>();
+        var pendingInitializers = new List<(int Symbol, int Expression, bool DeclaredStrings)>();
+        var pendingEmptyArrays = new List<(int Declaration, int Symbol, int Literal)>();
         var uninitializedLocals = new List<(int Symbol, int Declaration)>();
         var typed = new Queue<int>();
         Node N(int id) => get_node(id, compiler);
@@ -325,26 +326,39 @@ internal sealed partial class MlirCapturePlan
                 ? get_type(type.element, compiler).kind : TypeKind.Any;
             bool numeric = requiredStorage != StringArrayStorage && element == TypeKind.Number;
             bool strings = requiredStorage != NumericArrayStorage && element == TypeKind.String;
+            bool inferStrings = requiredStorage != NumericArrayStorage && PlainClasses.HasClassArrayMethods &&
+                type.kind == TypeKind.Array && element == TypeKind.Any;
             string storage = numeric ? NumericArrayStorage : StringArrayStorage;
             if (requiredStorage == null && binding.Scope > 0 && declaration.constant &&
                 element == TypeKind.Any && initializer is { kind: NodeKind.Array, children: 0 } &&
-                Incoming()[expression] == 1 && InferEmptyStringArray(declarationId, declaration.symbol))
+                Incoming()[expression] == 1)
             {
-                StringArrayLiterals.Add(expression);
-                Record(declaration.symbol, StringArrayStorage);
-                continue;
+                if (InferEmptyStringArray(declarationId, declaration.symbol))
+                {
+                    StringArrayLiterals.Add(expression);
+                    Record(declaration.symbol, StringArrayStorage);
+                    continue;
+                }
+                if (PlainClasses.HasClassArrayMethods)
+                    pendingEmptyArrays.Add((declarationId, declaration.symbol, expression));
             }
-            if (strings && IsTypedStringArrayExpression(expression, compiler))
+            if ((strings || inferStrings) && IsTypedStringArrayExpression(expression, compiler, requirePresent: inferStrings))
             {
                 Record(declaration.symbol, storage);
                 continue;
             }
-            if (strings && initializer.kind is NodeKind.Call or NodeKind.Conditional)
-                pendingInitializers.Add((declaration.symbol, expression));
+            if ((strings || inferStrings) && initializer.kind is NodeKind.Call or NodeKind.Conditional)
+                pendingInitializers.Add((declaration.symbol, expression, strings));
             // The owned-array pass proves the source before the emitter accepts this call.
             if (numeric && ArrayFromSource(initializer, compiler) != 0)
             {
                 Record(declaration.symbol, storage);
+                continue;
+            }
+            if (inferStrings && HasStringArrayLiteralEvidence(expression))
+            {
+                StringArrayLiterals.Add(expression);
+                Record(declaration.symbol, StringArrayStorage);
                 continue;
             }
             if (SelectScalarArrayLiteral(expression, numeric || strings ? element : TypeKind.Any, compiler))
@@ -389,8 +403,13 @@ internal sealed partial class MlirCapturePlan
             Uint32Constructions.TryAdd(declaration.left, length);
             Record(declaration.symbol, Uint32ArrayStorage);
         }
+        if (PlainClasses.HasClassArrayMethods)
+            foreach (int source in aliases.Keys)
+                if (TypedArrayBindings.ContainsKey(source) && !NullableStringRowBindings.Contains(source))
+                    typed.Enqueue(source);
         PropagateAliases();
-        bool canReturnStrings = RootFunctions.Values.Any(function => HasStringArrayElements(function, compiler)) ||
+        bool canReturnStrings = PlainClasses.HasClassArrayMethods ||
+            RootFunctions.Values.Any(function => HasStringArrayElements(function, compiler)) ||
             ModuleArrows.Values.Any(arrow => HasStringArrayElements(arrow.Function, compiler)) ||
             ImmediateArrows.Values.Any(arrow => HasStringArrayElements(arrow.Function, compiler));
         if (!canReturnStrings && pendingInitializers.Count == 0 && uninitializedLocals.Count == 0) return;
@@ -402,21 +421,28 @@ internal sealed partial class MlirCapturePlan
         foreach (var (symbol, declaration) in uninitializedLocals)
             if (OptionalLocalWrites(symbol, declaration) is { Length: > 0 } writes)
                 optionalLocals.Add((symbol, writes));
-        var pending = new List<(MlirPlainClasses.RootCallSites Sites, int[] Exits)>();
+        var classSites = PlainClasses.HasClassArrayMethods
+            ? PlainClasses.ClosedClassCallSites(compiler, this, names, incoming).ToArray() : [];
+        var pending = new List<(MlirPlainClasses.RootCallSites Sites, int[] Exits, bool DeclaredStrings)>();
         if (canReturnStrings)
         {
             var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
             var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(ReturnOwner);
             foreach (var sites in MlirPlainClasses.FindRootCallSites(compiler, this, names, functionValues, incoming,
-                includeFixedFunctionFields: true))
+                includeFixedFunctionFields: true).Concat(classSites))
             {
                 var function = sites.Function;
-                if (!HasStringArrayElements(function, compiler) || OwnedArrayReturns.ContainsKey(function.symbol) ||
+                bool declaredStrings = HasStringArrayElements(function, compiler);
+                bool genericClassArray = sites.Calls.Length != 0 && PlainClasses.ClassMethodCalls.Contains(sites.Calls[0]) &&
+                    function.type != 0 && get_type(function.type, compiler) is { kind: TypeKind.Array, element: not 0 } array &&
+                    get_type(array.element, compiler).kind == TypeKind.Any;
+                if ((!declaredStrings && !genericClassArray) || OwnedArrayReturns.ContainsKey(function.symbol) ||
+                    PlainClasses.ListResults.ContainsKey(function.symbol) ||
                     !MlirPlainClasses.AlwaysReturnsOrThrows(function.left, compiler)) continue;
                 int owner = get_symbol(function.symbol, compiler).function;
                 var exits = returns[owner].ToArray();
                 if (exits.Length == 0 || exits.Any(exit => !OrdinaryReturn(exit, owner))) continue;
-                pending.Add((sites, exits.Select(exit => N(exit).left).ToArray()));
+                pending.Add((sites, exits.Select(exit => N(exit).left).ToArray(), declaredStrings));
             }
         }
 
@@ -424,10 +450,29 @@ internal sealed partial class MlirCapturePlan
         do
         {
             changed = false;
+            if (classSites.Length != 0)
+            {
+                var parameters = FindLocalArrayParameters(compiler, classSites, inferStrings: true, names: names, incoming: incoming);
+                PublishArrayParameters(parameters);
+                foreach (int symbol in parameters.Keys) typed.Enqueue(symbol);
+                PropagateAliases();
+                changed = parameters.Count != 0;
+            }
+            for (int i = pendingEmptyArrays.Count - 1; i >= 0; i--)
+            {
+                var (declaration, symbol, literal) = pendingEmptyArrays[i];
+                if (!InferEmptyStringArray(declaration, symbol)) continue;
+                StringArrayLiterals.Add(literal);
+                Record(symbol, StringArrayStorage);
+                PropagateAliases();
+                pendingEmptyArrays.RemoveAt(i);
+                changed = true;
+            }
             for (int i = pendingInitializers.Count - 1; i >= 0; i--)
             {
-                var (symbol, expression) = pendingInitializers[i];
-                if (!SelectStringArrayValues([expression])) continue;
+                var (symbol, expression, declaredStrings) = pendingInitializers[i];
+                if (declaredStrings ? !SelectStringArrayValues([expression]) :
+                    !IsTypedStringArrayExpression(expression, compiler, requirePresent: true)) continue;
                 Record(symbol, StringArrayStorage);
                 PropagateAliases();
                 pendingInitializers.RemoveAt(i);
@@ -435,7 +480,9 @@ internal sealed partial class MlirCapturePlan
             }
             for (int i = pending.Count - 1; i >= 0; i--)
             {
-                var (sites, exits) = pending[i];
+                var (sites, exits, declaredStrings) = pending[i];
+                if (!declaredStrings && !exits.All(exit => IsTypedStringArrayExpression(exit, compiler, requirePresent: true) ||
+                    HasStringArrayLiteralEvidence(exit))) continue;
                 if (!SelectStringArrayValues(exits)) continue;
                 OwnedArrayReturns.Add(sites.Function.symbol, StringArrayStorage);
                 stringArrayCalls.UnionWith(sites.Calls);
@@ -579,13 +626,25 @@ internal sealed partial class MlirCapturePlan
                 {
                     var value = N(argument);
                     if (value.kind == NodeKind.Undefined) continue;
-                    if (value.kind == NodeKind.Spread || value.type == 0 || get_type(value.type, compiler).kind != TypeKind.String)
+                    if (value.kind == NodeKind.Spread || !IsStringElement(value))
                         return false;
                     hasStringPush = true;
                 }
             }
             return hasStringPush;
         }
+
+        bool IsStringElement(Node value) =>
+            value.type != 0 && get_type(value.type, compiler).kind == TypeKind.String ||
+            PlainClasses.HasClassArrayMethods &&
+            value is { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+            N(value.right).type != 0 && get_type(N(value.right).type, compiler).kind == TypeKind.Number &&
+            IsTypedStringArrayExpression(value.left, compiler);
+
+        bool HasStringArrayLiteralEvidence(int id) =>
+            N(id) is { kind: NodeKind.Array, children: not 0 } literal && Incoming()[id] == 1 &&
+            ScalarArrayLiteral(id, TypeKind.String, compiler) &&
+            MlirPlainClasses.CallbackNodes(compiler, literal.children).Any(item => N(item).kind != NodeKind.Undefined);
     }
 }
 
@@ -758,7 +817,7 @@ internal sealed partial class MlirFrontend
             }
             if (reference.Receiver.Type == StringArrayStorage)
             {
-                Effect("__tsnet_write_string_array", reference.Receiver, Pack(reference.Key), Pack(Convert(value, "!tsnet.string", node)));
+                Effect("__tsnet_write_string_array", reference.Receiver, Pack(reference.Key), Pack(StringArrayElement(value, node)));
                 return;
             }
             var scalar = Convert(value, "f64", node);
@@ -898,9 +957,9 @@ internal sealed partial class MlirFrontend
             {
                 var node = N(argument);
                 if (node.kind == NodeKind.Spread) throw RejectTyped(node, "Spread array arguments require the compatibility path");
-                var value = strings && method == "push" ? StringOperand(argument) : Expression(argument);
+                var value = strings && method == "push" ? StringArrayElement(argument) : Expression(argument);
                 if (method == "push" || method == "copyWithin" && values.Count < 3)
-                    values.Add(Pack(Convert(value, strings ? "!tsnet.string" : "f64", node)));
+                    values.Add(Pack(strings ? value : Convert(value, "f64", node)));
             }
 
             if (method == "pop")
@@ -935,6 +994,16 @@ internal sealed partial class MlirFrontend
             }
             return true;
         }
+
+        Value StringArrayElement(Value value, Node node)
+        {
+            if (value.Type != "!tsnet.string" && !value.Missing && value.Addition == null)
+                throw RejectTyped(node, "This string array write requires the compatibility path");
+            return Convert(value, "!tsnet.string", node);
+        }
+
+        Value StringArrayElement(int id) => N(id) is { kind: NodeKind.Undefined }
+            ? StringOperand(id) : StringArrayElement(Expression(id), N(id));
 
         Value CreateNumericArray(Value length) => Call("__tsnet_new_numeric_array", NumericArrayStorage, Pack(length));
 

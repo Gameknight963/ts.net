@@ -454,3 +454,19 @@ const inheritedOptionChecker = new InheritedOptionChecker();
 Object.defineProperty(Object.prototype, "compare", { value: (): boolean => true, configurable: true });
 try { console.log(inheritedOptionChecker.check({})); }
 finally { Reflect.deleteProperty(Object.prototype, "compare"); }
+
+class MixedArrayBase<T> {
+    echo(values: T[]): T[] { return values; }
+}
+class MixedArrayCollection extends MixedArrayBase<string | number> {}
+const mixedArrayCollection = new MixedArrayCollection();
+console.log(mixedArrayCollection.echo(["a"]).join(","), mixedArrayCollection.echo([7]).join(","));
+
+class GenericArrayAppender<T> {
+    append(values: T[]): T[] {
+        values.push(7 as unknown as T);
+        return values;
+    }
+}
+class StringAppender extends GenericArrayAppender<string> {}
+console.log(new StringAppender().append(["a"]).join(","));

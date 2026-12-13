@@ -58,6 +58,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field> Writes = [];
     internal readonly Dictionary<int, int> Calls = [];
     internal readonly HashSet<int> ClassMethodCalls = [];
+    internal bool HasClassArrayMethods { get; private set; }
     internal readonly Dictionary<int, int> SuperReceivers = [];
     internal readonly Dictionary<int, int> InstanceGetterReads = [];
     internal readonly Dictionary<int, int[]> FixedFunctionFieldReferences = [];
@@ -658,7 +659,8 @@ internal sealed partial class MlirPlainClasses
                         !scalar || fn.right != 0 || fn.internal_continuation) return;
                     instanceGetters.Add(functionId);
                 }
-                if (!scalar)
+                if (resultKind == TypeKind.Array && (fn.right != 0 || fn.internal_continuation)) return;
+                if (!scalar && resultKind != TypeKind.Array)
                 {
                     // The frontend also uses Any for TypeScript's void annotation.
                     if (resultKind is not (TypeKind.Void or TypeKind.Any) || fn.right != 0 || fn.internal_continuation) return;
@@ -1629,6 +1631,8 @@ internal sealed partial class MlirPlainClasses
                 int functionId = get_symbol(method, c).function;
                 if (instanceGetters.Contains(functionId)) continue;
                 var function = N(functionId);
+                HasClassArrayMethods |= get_type(function.type, c).kind == TypeKind.Array ||
+                    List(function.children).Any(id => get_type(N(id).type, c).kind == TypeKind.Array);
                 if (function.fourth == 0 || N(function.fourth).next != 0) continue;
                 var body = N(function.left);
                 var statement = body.kind == NodeKind.Block && body.children != 0 ? N(body.children) : body;

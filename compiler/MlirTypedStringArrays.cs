@@ -127,7 +127,7 @@ internal sealed partial class MlirFrontend
             for (int item = node.children; item != 0; item = N(item).next, index++)
             {
                 if (N(item) is { kind: NodeKind.Undefined, constant: true }) continue;
-                Effect("__tsnet_write_string_array", array, Pack(Constant(index)), Pack(StringOperand(item)));
+                Effect("__tsnet_write_string_array", array, Pack(Constant(index)), Pack(StringArrayElement(item)));
             }
             return array;
         }
@@ -140,7 +140,7 @@ internal sealed partial class MlirFrontend
                 return NewStringArray(Convert(Expression(node.children), "f64", first));
 
             var values = new List<Value>();
-            for (int item = node.children; item != 0; item = N(item).next) values.Add(Pack(StringOperand(item)));
+            for (int item = node.children; item != 0; item = N(item).next) values.Add(Pack(StringArrayElement(item)));
             var array = NewStringArray(Constant(values.Count));
             for (int index = 0; index < values.Count; index++)
                 Effect("__tsnet_write_string_array", array, Pack(Constant(index)), values[index]);

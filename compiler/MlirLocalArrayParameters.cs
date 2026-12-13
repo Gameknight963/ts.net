@@ -23,7 +23,8 @@ internal sealed partial class MlirCapturePlan
 
     static bool ScalarArrayLiteral(int id, TypeKind element, Compiler c, bool constantItems = false)
     {
-        if (get_node(id, c) is not { kind: NodeKind.Array } literal) return false;
+        if (get_node(id, c) is not { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0, constant: false } literal)
+            return false;
         foreach (int item in MlirPlainClasses.CallbackNodes(c, literal.children))
         {
             var value = get_node(item, c);
@@ -38,20 +39,25 @@ internal sealed partial class MlirCapturePlan
 
     void PlanLocalArrayParameters(Compiler c)
     {
-        foreach (var (symbol, plan) in FindLocalArrayParameters(c, LocalArrowFunctions.Values))
+        PublishArrayParameters(FindLocalArrayParameters(c, LocalArrowFunctions.Values.Select(arrow => arrow.Sites)));
+        if (RequiredLocalStringArrays.Any(symbol => TypedArrayBindings.GetValueOrDefault(symbol) != StringArrayStorage))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A returned record needs a proven string array parameter.");
+    }
+
+    void PublishArrayParameters(Dictionary<int, LocalArrayParameter> plans)
+    {
+        foreach (var (symbol, plan) in plans)
         {
             TypedArrayBindings.Add(symbol, plan.Storage);
             (plan.Element == TypeKind.Number ? NumericArrayLiterals : StringArrayLiterals).UnionWith(plan.Literals);
             if (plan.HasDefault) LocalArrayDefaults.Add(symbol);
         }
-        if (RequiredLocalStringArrays.Any(symbol => TypedArrayBindings.GetValueOrDefault(symbol) != StringArrayStorage))
-            throw new MlirTypedRejectionException("Dynamic code is disabled. A returned record needs a proven string array parameter.");
     }
 
     void PlanProvisionalLocalStringArrays(Compiler c)
     {
         PlanReadOnlyStringArguments(c);
-        foreach (var (symbol, plan) in FindLocalArrayParameters(c, localArrowCandidates.Values))
+        foreach (var (symbol, plan) in FindLocalArrayParameters(c, localArrowCandidates.Values.Select(arrow => arrow.Sites)))
             if (plan.Storage == StringArrayStorage) ProvisionalLocalStringArrays.Add(symbol);
     }
 
@@ -131,16 +137,18 @@ internal sealed partial class MlirCapturePlan
             if (readOnlyStringParameters.ContainsKey(symbol)) readOnlyStringArguments.Add(argument, symbol);
     }
 
-    Dictionary<int, LocalArrayParameter> FindLocalArrayParameters(Compiler c, IEnumerable<LocalArrow> functions)
+    Dictionary<int, LocalArrayParameter> FindLocalArrayParameters(Compiler c,
+        IEnumerable<MlirPlainClasses.RootCallSites> functions, bool inferStrings = false,
+        ILookup<int, int> names = null, int[] incoming = null)
     {
-        var candidates = functions.SelectMany(arrow =>
-            MlirPlainClasses.CallbackNodes(c, arrow.Sites.Function.children)
-                .Select((id, position) => (Id: id, Element: LocalArrayElement(id, c), Position: position, arrow.Sites.Arguments)))
+        var candidates = functions.SelectMany(sites =>
+            MlirPlainClasses.CallbackNodes(c, sites.Function.children)
+                .Select((id, position) => (Id: id, Element: Element(id), Position: position, sites.Arguments)))
             .Where(candidate => candidate.Element is TypeKind.Number or TypeKind.String).ToArray();
         if (candidates.Length == 0) return [];
-        var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
+        names ??= Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
             .ToLookup(id => N(id).symbol);
-        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        incoming ??= MlirPlainClasses.RecordIncomingEdges(c);
         var formals = candidates.ToDictionary(candidate => N(candidate.Id).symbol, candidate => candidate.Element);
         var plans = new Dictionary<int, LocalArrayParameter>();
         foreach (var (id, element, position, arguments) in candidates)
@@ -199,6 +207,12 @@ internal sealed partial class MlirCapturePlan
         return plans;
 
         Node N(int id) => get_node(id, c);
+        TypeKind Element(int id)
+        {
+            var element = LocalArrayElement(id, c);
+            return inferStrings && element == TypeKind.Any && get_type(N(id).type, c) is
+                { kind: TypeKind.Array, element: not 0 } ? TypeKind.String : element;
+        }
     }
 
     static TypeKind LocalArrayElement(int id, Compiler c) => c.ScalarArrayParameterHints.TryGetValue(id, out var hint)
