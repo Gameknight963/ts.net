@@ -748,3 +748,33 @@ console.log(optionComparers[0].equal(" A ", "a", { ignoreCase: true }),
     optionComparers[0].equal(" A ", "a", { ignoreCase: false }));
 try { optionComparers[1].equal(argumentEffect(), "a", { ignoreCase: true }); }
 catch { console.log("missing comparer"); }
+
+interface MatchOptions { ignoreCase?: boolean; strict?: boolean; compare?: () => boolean; }
+class AbsentOptionBase {
+    same(left: string, right: string, options: MatchOptions): boolean {
+        if (options.compare) return options.compare();
+        return options.ignoreCase ? left.toLowerCase() === right.toLowerCase() :
+            left === right && !options.strict;
+    }
+}
+class AbsentOptionMatcher extends AbsentOptionBase {
+    override same(left: string, right: string, options: MatchOptions): boolean {
+        return super.same(left.trim(), right.trim(), options);
+    }
+}
+function optionEffect(): boolean {
+    console.log("option value");
+    return true;
+}
+const absentOptionMatcher = new AbsentOptionMatcher();
+console.log(absentOptionMatcher.same(" A ", "a", { ignoreCase: optionEffect() }),
+    absentOptionMatcher.same(" a ", "a", { strict: true }),
+    absentOptionMatcher.same(" a ", "a", {}));
+
+class EmptyOptionBase {
+    empty(options: MatchOptions): boolean { return options.compare ? options.compare() : true; }
+}
+class EmptyOptionMatcher extends EmptyOptionBase {
+    override empty(options: MatchOptions): boolean { return super.empty(options); }
+}
+console.log(new EmptyOptionMatcher().empty({}));

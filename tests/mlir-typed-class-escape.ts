@@ -440,3 +440,17 @@ class MixedValueComparer extends MixedValueBase<string | number> {
     }
 }
 console.log(new MixedValueComparer().check());
+
+interface InheritedCompareOptions { compare?: () => boolean; }
+class InheritedOptionBase {
+    check(options: InheritedCompareOptions): boolean {
+        return options.compare ? options.compare() : false;
+    }
+}
+class InheritedOptionChecker extends InheritedOptionBase {
+    override check(options: InheritedCompareOptions): boolean { return super.check(options); }
+}
+const inheritedOptionChecker = new InheritedOptionChecker();
+Object.defineProperty(Object.prototype, "compare", { value: (): boolean => true, configurable: true });
+try { console.log(inheritedOptionChecker.check({})); }
+finally { Reflect.deleteProperty(Object.prototype, "compare"); }

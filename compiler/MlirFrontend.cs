@@ -2352,6 +2352,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value Read(Node node)
         {
             if (owner.captures.IsOmittedOptionBinding(node.symbol)) return Undefined();
+            if (owner.captures.EmptyOptionParameters.Contains(node.symbol))
+                throw RejectTyped(node, "An empty options object needs a runtime value here");
             if (ClosureMethod is { } closure)
             {
                 var receiver = ClosureReceiver(closure);
@@ -3329,6 +3331,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Conditional:
                     if (owner.captures.AbsentCallbackChoices.Contains(id)) return Expression(n.third);
+                    if (OmittedOptionCondition(n.left) is bool presentOption)
+                        return Expression(presentOption ? n.right : n.third);
                     return Merge(Condition(n.left), () => Expression(n.right), () => Expression(n.third), n);
                 case NodeKind.Assign: case NodeKind.Update:
                 {

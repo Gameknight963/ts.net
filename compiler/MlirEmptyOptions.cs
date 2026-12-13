@@ -23,29 +23,36 @@ internal sealed partial class MlirCapturePlan
     static bool EmptyOptionDefault(Node parameter, Compiler c) =>
         MlirPlainClasses.OrdinaryDefaultParameter(parameter) && EmptyOptionObject(get_node(parameter.left, c));
 
-    void PlanOptionProperties(Compiler c)
+    void PlanOptionProperties(Compiler c, bool classMethods = false)
     {
         Node N(int id) => get_node(id, c);
         bool EmptyObject(int id) => id != 0 && EmptyOptionObject(N(id));
         bool EmptyDefault(Node p) => EmptyOptionDefault(p, c);
-        if (!Declarations.Values.Any(binding => binding.IsParameter && EmptyDefault(binding.Source))) return;
+        bool Candidate(Node parameter) => classMethods
+            ? parameter.type != 0 && !parameter.constant && OrdinaryForwardingParameter(parameter) &&
+                get_type(parameter.type, c).kind is TypeKind.Shape or TypeKind.Any
+            : EmptyDefault(parameter);
+        if (classMethods && PlainClasses.ClassMethodCalls.Count == 0 ||
+            !Declarations.Values.Any(binding => binding.IsParameter && Candidate(binding.Source))) return;
 
         var ids = Enumerable.Range(1, c.node_store.count());
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
-        var values = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
         var plans = new Dictionary<int, OptionPlan>();
-        foreach (var (function, _, calls) in MlirPlainClasses.FindRootCallSites(c, this, names,
-            values, incoming, canOmit: EmptyDefault, supportsDefault: EmptyDefault))
+        var sites = classMethods ? PlainClasses.ClosedClassCallSites(c, this, names, incoming) :
+            MlirPlainClasses.FindRootCallSites(c, this, names,
+                ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol), incoming,
+                canOmit: EmptyDefault, supportsDefault: EmptyDefault);
+        foreach (var (function, _, calls) in sites)
         {
             int position = 0;
             foreach (int id in MlirPlainClasses.CallbackNodes(c, function.children))
             {
                 var parameter = N(id);
                 int symbol = parameter.symbol;
-                if (EmptyDefault(parameter) && incoming[parameter.left] == 1 &&
+                if (Candidate(parameter) && (classMethods || incoming[parameter.left] == 1) &&
                     !Captured.Contains(symbol) && declarations[symbol].Count() == 1)
                     plans.TryAdd(symbol, new(calls.Select(call => call[position]).ToArray()));
                 position++;
@@ -56,8 +63,8 @@ internal sealed partial class MlirCapturePlan
         foreach (var (symbol, plan) in plans)
             foreach (int argument in plan.Actuals)
             {
-                if (argument == 0 || incoming[argument] == 1 &&
-                    (EmptyObject(argument) || IsExplicitUndefined(argument, c)))
+                if ((!classMethods && argument == 0) || incoming[argument] == 1 &&
+                    (EmptyObject(argument) || !classMethods && IsExplicitUndefined(argument, c)))
                     plan.HasEntry = true;
                 else if (incoming[argument] == 1 && MlirPlainClasses.LiteralFields(argument, c) is {} fields)
                 {
