@@ -28,3 +28,25 @@ class ObserveCapturedOptions {
     }
 }
 console.log(new ObserveCapturedOptions().run({}), new ObserveCapturedOptions().run({ limit: 4 }));
+
+class OptionalSettingsReceiver {
+    withDefault(options: { limit?: number } = {}): number {
+        return options.limit ?? 7;
+    }
+    required(options: { limit?: number }): number {
+        return options.limit ?? 7;
+    }
+}
+const optionalSettingsReceiver = new OptionalSettingsReceiver();
+function forwardMixedSettings(options?: { limit?: number }): number {
+    return optionalSettingsReceiver.withDefault(options);
+}
+function forwardReassignedSettings(options?: { limit?: number }): number {
+    options = { limit: 11 };
+    return optionalSettingsReceiver.withDefault(options);
+}
+function forwardRequiredSettings(options?: { limit?: number }): number {
+    return optionalSettingsReceiver.required(options!);
+}
+console.log(forwardMixedSettings(), forwardMixedSettings({ limit: 9 }), forwardReassignedSettings());
+try { forwardRequiredSettings(); } catch { console.log("missing required settings"); }

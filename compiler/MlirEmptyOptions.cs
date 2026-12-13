@@ -42,6 +42,7 @@ internal sealed partial class MlirCapturePlan
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
         var plans = new Dictionary<int, OptionPlan>();
+        var alwaysOmitted = new HashSet<int>();
         var roots = MlirPlainClasses.FindRootCallSites(c, this, names,
             ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol), incoming,
             canOmit: EmptyDefault, supportsDefault: EmptyDefault, includeFixedFunctionFields: classMethods);
@@ -58,6 +59,11 @@ internal sealed partial class MlirCapturePlan
                     (!Captured.Contains(symbol) || classMethods && CapturedOnlyByLocalArrows(symbol)) &&
                     declarations[symbol].Count() == 1)
                     plans.TryAdd(symbol, new(calls.Select(call => call[position]).ToArray(), hasDefault));
+                if (classMethods && MlirPlainClasses.OptionalRecordCandidate(parameter, c) &&
+                    !Captured.Contains(symbol) && declarations[symbol].Count() == 1 &&
+                    calls.All(call => MlirCapturePlan.IsMissingOwnedArrayArgument(call[position], c)) &&
+                    names[symbol].All(read => incoming[read] == 1 && MlirPlainClasses.ReadOnlyUse(read, c, Parents)))
+                    alwaysOmitted.Add(symbol);
                 position++;
             }
         }
@@ -67,7 +73,9 @@ internal sealed partial class MlirCapturePlan
             foreach (int argument in plan.Actuals)
             {
                 if (plan.DefaultsToEmpty && argument == 0 || incoming[argument] == 1 &&
-                    (EmptyObject(argument) || plan.DefaultsToEmpty && IsExplicitUndefined(argument, c)))
+                    (EmptyObject(argument) || plan.DefaultsToEmpty &&
+                        (IsExplicitUndefined(argument, c) ||
+                         N(argument) is { kind: NodeKind.Name } omitted && alwaysOmitted.Contains(omitted.symbol))))
                     plan.HasEntry = true;
                 else if (incoming[argument] == 1 && MlirPlainClasses.LiteralFields(argument, c) is {} fields)
                 {

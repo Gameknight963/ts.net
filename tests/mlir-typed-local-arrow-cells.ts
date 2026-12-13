@@ -315,3 +315,15 @@ class EmptySettingsReader {
 
 const emptySettingsReader = new EmptySettingsReader();
 console.log(emptySettingsReader.run({}, true), emptySettingsReader.run({}, false));
+
+class DefaultSettingsReader {
+    read(settings: CapturedSettings = {}): number {
+        return settings.step ?? 7;
+    }
+}
+
+const defaultSettingsReader = new DefaultSettingsReader();
+function forwardOmittedSettings(settings?: CapturedSettings): number {
+    return defaultSettingsReader.read(settings);
+}
+console.log(forwardOmittedSettings(), forwardOmittedSettings(undefined));
