@@ -9,6 +9,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> EmptyOptionArguments = [];
     readonly Dictionary<int, bool> optionBranches = [];
     readonly HashSet<int> optionGuardReads = [];
+    readonly List<ScheduledEmptyOptions> scheduledEmptyOptions = [];
 
     sealed record OptionPlan(int[] Actuals, bool DefaultsToEmpty, bool OptionalWithoutDefault)
     {
@@ -19,6 +20,8 @@ internal sealed partial class MlirCapturePlan
         internal bool HasEntry;
         internal bool HasMissingEntry;
     }
+
+    sealed record ScheduledEmptyOptions((int Symbol, OptionPlan Plan)[] Parameters, int[] Captures, int[] Guards);
 
     static bool EmptyOptionObject(Node node) => node is
         { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false };
@@ -45,7 +48,7 @@ internal sealed partial class MlirCapturePlan
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         bool? exposesPrototype = null;
-        var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
+        var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var plans = new Dictionary<int, OptionPlan>();
         var alwaysOmitted = new HashSet<int>();
         var roots = MlirPlainClasses.FindRootCallSites(c, this, names,
@@ -138,17 +141,21 @@ internal sealed partial class MlirCapturePlan
                 optionBranches[statement] = taken;
             // Branch facts depend on the inputs and uses. Erasing their
             // storage also requires a typed plan for every capturing reader.
-            bool erase = supplied.Count == 0 &&
-                component.All(member => !Captured.Contains(member) || CapturedOnlyByLocalArrows(member));
-            if (supplied.Count == 0 && !erase) continue;
-            optionGuardReads.UnionWith(guardReads);
-            foreach (int member in component)
+            if (supplied.Count == 0)
             {
-                var plan = plans[member];
-                AbsentOptionReads.UnionWith(plan.Reads.Where(read => !HasSuppliedField(N(read).name)));
-                if (!erase) continue;
-                EmptyOptionParameters.Add(member);
-                EmptyOptionArguments.UnionWith(plan.Actuals);
+                var parameters = component.Select(member => (member, plans[member])).ToArray();
+                if (component.All(member => !Captured.Contains(member) || CapturedOnlyByLocalArrows(member)))
+                    SelectEmptyOptions(parameters, guardReads);
+                else
+                    scheduledEmptyOptions.Add(new(parameters,
+                        component.Where(Captured.Contains).Select(member => declarations[member].Single().Key).ToArray(),
+                        guardReads.ToArray()));
+            }
+            else
+            {
+                optionGuardReads.UnionWith(guardReads);
+                foreach (int member in component)
+                    AbsentOptionReads.UnionWith(plans[member].Reads.Where(read => !HasSuppliedField(N(read).name)));
             }
 
             bool HasSuppliedField(int name) => supplied.Contains(name) || supplied.Any(field => same(field, name, c));
@@ -216,6 +223,44 @@ internal sealed partial class MlirCapturePlan
                 !plans.ContainsKey(N(test.left).symbol) ||
                 N(literal).kind != NodeKind.String) return default;
             return (id, test.left, is_text(get_token(N(literal).token, c).text, "object", c) != negated, 0);
+        }
+    }
+
+    void SelectEmptyOptions(IEnumerable<(int Symbol, OptionPlan Plan)> parameters, IEnumerable<int> guards)
+    {
+        optionGuardReads.UnionWith(guards);
+        foreach (var (symbol, plan) in parameters)
+        {
+            AbsentOptionReads.UnionWith(plan.Reads);
+            EmptyOptionParameters.Add(symbol);
+            EmptyOptionArguments.UnionWith(plan.Actuals);
+        }
+    }
+
+    void FinishScheduledEmptyOptions(Compiler c, ScheduledRoutes routes,
+        IReadOnlyDictionary<int, RecursiveImmediateCall> immediate,
+        IReadOnlyDictionary<int, (int Binding, MlirPlainClasses.RootCallSites Sites)> helpers)
+    {
+        if (scheduledEmptyOptions.Count == 0) return;
+        var names = routes.References.ToLookup(id => get_node(id, c).symbol);
+        foreach (var (parameters, captures, guards) in scheduledEmptyOptions)
+        {
+            if (parameters.Any(parameter => BindingAlreadyTyped(parameter.Symbol) ||
+                    IsOmittedOptionBinding(parameter.Symbol) || ClosedScalarParameters.ContainsKey(parameter.Symbol)) ||
+                !captures.All(ScheduledCapture)) continue;
+            SelectEmptyOptions(parameters, guards);
+            FoldedShapeGuardReads.UnionWith(guards);
+            foreach (int declaration in captures) Captured.Remove(Declarations[declaration].Storage.symbol);
+        }
+
+        bool ScheduledCapture(int declaration)
+        {
+            var binding = Declarations[declaration];
+            int symbol = binding.Storage.symbol;
+            int host = scalar_owner(declaration, Parents, c);
+            return host != 0 && Captured.Contains(symbol) &&
+                FindScheduledCaptureReaders(c, routes, immediate, helpers, names[symbol],
+                    host, declaration, isParameter: true) is { Count: > 0 };
         }
     }
 

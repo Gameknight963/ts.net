@@ -254,6 +254,7 @@ internal sealed partial class MlirCapturePlan
             ScheduledLocalHelpers.Add(symbol);
             Captured.Remove(binding);
         }
+        FinishScheduledEmptyOptions(c, routes, immediate, helpers);
         var names = references.Where(id => Captured.Contains(N(id).symbol) && !ElidedScheduledCallbackReads.Contains(id))
             .ToLookup(id => N(id).symbol);
         foreach (var (symbol, host) in scheduledCallbackPresence)
