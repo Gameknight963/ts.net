@@ -489,3 +489,13 @@ class GetterRecordResult {
     }
 }
 console.log(new GetterRecordResult().result().count);
+
+class NullOptionalRecordMethod {
+    read(previous?: { count: number }): number {
+        if (previous === null) return -1;
+        return previous ? previous.count : 0;
+    }
+}
+const nullOptionalRecordMethod = new NullOptionalRecordMethod();
+console.log(nullOptionalRecordMethod.read(), nullOptionalRecordMethod.read({ count: 2 }),
+    nullOptionalRecordMethod.read(null as unknown as { count: number }));

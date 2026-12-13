@@ -874,3 +874,17 @@ const thirdMethodRecord = recordResultReader.result(3, true);
 firstMethodRecord.count = 6;
 console.log(firstMethodRecord.count, secondMethodRecord.count, thirdMethodRecord.count,
     firstMethodRecord.equal, secondMethodRecord.equal, firstMethodRecord === thirdMethodRecord);
+
+class OptionalRecordBase {
+    count(previous?: { count: number }): number {
+        if (previous) return previous.count + 1;
+        return 1;
+    }
+}
+class OptionalRecordDerived extends OptionalRecordBase {
+    countEmpty(): number { return super.count(); }
+}
+const optionalRecordReader = new OptionalRecordDerived();
+const previousMethodRecord = { count: 10 };
+console.log(optionalRecordReader.countEmpty(), optionalRecordReader.count(previousMethodRecord),
+    optionalRecordReader.count(undefined));

@@ -51,7 +51,8 @@ internal sealed partial class MlirPlainClasses
 
     internal static bool MethodArgumentsFit(Node[] parameters, int supplied, Compiler c) =>
         supplied <= parameters.Length && parameters.Skip(supplied)
-            .All(parameter => CanOmitMethodParameter(parameter, c) || DefaultMethodOptions(parameter, c));
+            .All(parameter => CanOmitMethodParameter(parameter, c) || OptionalRecordCandidate(parameter, c) ||
+                DefaultMethodOptions(parameter, c));
     internal readonly HashSet<int> ConstructorRoutingStatements = [];
     internal readonly HashSet<int> ConstructorRoutingNames = [];
     internal readonly HashSet<int> ConstructorEmptyOptions = [];
@@ -677,7 +678,8 @@ internal sealed partial class MlirPlainClasses
                 }
                 if (List(firstParameter).Select(N).Any(param => param.kind != NodeKind.Variable ||
                     param.right != 0 || param.third != 0 ||
-                    (param.left != 0 || param.constant && !CanOmitMethodParameter(param, c)) && !DefaultMethodOptions(param, c)))
+                    (param.left != 0 || param.constant && !CanOmitMethodParameter(param, c) &&
+                        !OptionalRecordCandidate(param, c)) && !DefaultMethodOptions(param, c)))
                     return;
                 if (property.fourth == 0)
                 {
