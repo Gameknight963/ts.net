@@ -33,7 +33,15 @@ internal sealed partial class MlirCapturePlan
         member is RegExpMatchMember.Capture or RegExpMatchMember.Input;
 
     internal bool IsCaptureFreeRegExp(int id, Compiler c,
-        ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations)
+        ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations) =>
+        RegExpCapturesAreKnown(id, c, declarations, wholeMatchCapture: false);
+
+    internal bool HasOnlyParticipatingSplitCaptures(int id, Compiler c,
+        ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations) =>
+        RegExpCapturesAreKnown(id, c, declarations, wholeMatchCapture: true);
+
+    bool RegExpCapturesAreKnown(int id, Compiler c,
+        ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, bool wholeMatchCapture)
     {
         // Resolve only immutable references to the exact literal, not
         // arbitrary expressions with the same record layout.
@@ -46,8 +54,18 @@ internal sealed partial class MlirCapturePlan
                 var pattern = get_node(node.children, c);
                 if (pattern.kind != NodeKind.String) return false;
                 int text = get_token(pattern.token, c).text;
-                for (int i = 0; i < text_size(text, c); i++)
-                    if (text_byte(text, i, c) == '(') return false;
+                int end = text_size(text, c);
+                bool wrapsMatch = wholeMatchCapture && end >= 2 && text_byte(text, 0, c) == '(' &&
+                    text_byte(text, 1, c) != '?' && text_byte(text, end - 1, c) == ')';
+                if (wrapsMatch)
+                {
+                    int suffix = end - 2;
+                    while (suffix >= 0 && text_byte(text, suffix, c) == '\\') suffix--;
+                    if ((end - 2 - suffix) % 2 != 0) return false;
+                    end--;
+                }
+                for (int i = wrapsMatch ? 1 : 0; i < end; i++)
+                    if (text_byte(text, i, c) == '(' || wrapsMatch && text_byte(text, i, c) == ')') return false;
                 return true;
             }
             if (PlainClasses.Reads.TryGetValue(id, out var field) && field.Storage == RegExpStorage)

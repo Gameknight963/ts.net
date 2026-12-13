@@ -488,6 +488,7 @@ try {
         'mlir-typed-local-arrows-options-escape',
         'mlir-typed-local-receiver','mlir-typed-local-receiver-escape',
         'mlir-typed-empty-string-array','mlir-typed-empty-string-array-mixed',
+        'mlir-typed-bounded-split','mlir-typed-bounded-split-optional-capture','mlir-typed-bounded-split-shrink',
         'mlir-typed-string-array-predicates','mlir-typed-string-array-predicates-escape',
         'mlir-typed-record-copies','mlir-typed-record-copies-prototype',
         'mlir-typed-tuple-record-forwarding','mlir-typed-tuple-record-forwarding-missing','mlir-typed-tuple-record-arrays',
@@ -523,6 +524,7 @@ try {
                 'mlir-typed-nested-predicate-other-field',
                 'mlir-typed-local-receiver-escape',
                 'mlir-typed-empty-string-array-mixed',
+                'mlir-typed-bounded-split-optional-capture','mlir-typed-bounded-split-shrink',
                 'mlir-typed-singleton-list-parameter-reassigned',
                 'mlir-typed-regexp-match-result','mlir-typed-regexp-match-override',
                 'mlir-typed-mapped-field-predicates-sparse',
@@ -1272,6 +1274,20 @@ try {
                 $typedOutput -notmatch 'tsnet.clr_record_write' -or
                 $typedOutput -match 'tsnet.make_function|tsnet.clr_delegate|func.call @__tsnet_(frame_|function_)'){
                 throw 'Expected local arrows to share typed fields through direct calls'
+            }
+        }
+        if($fixture -eq 'mlir-typed-bounded-split'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $tokenizer=[regex]::Match($typedOutput,'(?ms)^  func.func (?:private )?@tokenize_f\d+\(.*?^  \}').Value
+            if($tokenizer -notmatch 'func.call @__tsnet_split_regexp\(' -or
+                $tokenizer -notmatch 'func.call @__tsnet_concat\(' -or
+                $tokenizer -notmatch 'func.call @__tsnet_write_string_array\(' -or
+                $tokenizer -match 'tsnet.proven_string|func.call @__tsnet_(array|index_get|index_set|add)\('){
+                throw 'Expected typed concatenation for the bounded split read'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation must emit the same bounded split reads'
             }
         }
         if($fixture -eq 'mlir-typed-empty-string-array'){

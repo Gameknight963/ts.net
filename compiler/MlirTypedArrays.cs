@@ -620,9 +620,11 @@ internal sealed partial class MlirFrontend
                     ? Call("__tsnet_regexp_array_read", MlirCapturePlan.RegExpStorage, reference.Receiver, Pack(reference.Key))
                     : Call("__tsnet_regexp_array_length", "f64", reference.Receiver);
             if (reference.Receiver.Type == StringArrayStorage)
-                return reference.Numeric
-                    ? Unpack(Call("__tsnet_read_string_array", "!tsnet.optional_string", reference.Receiver, Pack(reference.Key)))
-                    : Call("__tsnet_string_array_length", "f64", reference.Receiver);
+            {
+                if (!reference.Numeric) return Call("__tsnet_string_array_length", "f64", reference.Receiver);
+                var element = Unpack(Call("__tsnet_read_string_array", "!tsnet.optional_string", reference.Receiver, Pack(reference.Key)));
+                return owner.captures.BoundedStringArrayReads.Contains(node.left) ? element with { Defined = null } : element;
+            }
             if (reference.Receiver.Type == NumericArrayStorage)
                 return reference.Numeric
                     ? Unpack(Call("__tsnet_read_numeric_array", "!tsnet.number", reference.Receiver, Pack(reference.Key)))

@@ -169,7 +169,7 @@ internal sealed partial class MlirPlainClasses
             if (arguments.Length == 0) return true;
             if (arguments.Length > 2 || arguments.Any(argument => N(argument).kind == NodeKind.Spread)) return false;
             return N(arguments[0]).kind is NodeKind.String or NodeKind.Undefined ||
-                captures.IsCaptureFreeRegExp(arguments[0], c, declarations);
+                captures.HasOnlyParticipatingSplitCaptures(arguments[0], c, declarations);
         }
 
         IEnumerable<int> Arguments(int id)
@@ -260,8 +260,38 @@ internal sealed partial class MlirPlainClasses
             if (N(Parent(body)) is { kind: NodeKind.Block } block && block.children == body) body = Parent(body);
             int loopId = Parent(body);
             var loop = N(loopId);
-            if (loop.kind != NodeKind.For || loop.fourth != body) return false;
-            var key = N(N(index).right);
+            if (loop.kind != NodeKind.For || loop.fourth != body || !BoundedLoopIndex(array, N(index).right, loopId))
+                return false;
+
+            // A read in the RHS cannot shrink the receiver between the length
+            // test and the store. All aliases were excluded by ClosedLocal.
+            return names[array].Where(id => Inside(id, write.right)).All(ReadArrayElementOrLength);
+        }
+
+        internal bool IsBoundedDenseRead(int id)
+        {
+            var index = N(id);
+            if (index is not { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                N(index.left) is not { kind: NodeKind.Name, symbol: not 0 } array ||
+                captures.TypedArrayBindings.GetValueOrDefault(array.symbol) != MlirCapturePlan.StringArrayStorage ||
+                !ReadOnly(id)) return false;
+            for (int child = id; child != 0 && incoming[child] == 1; child = Parent(child))
+            {
+                int parent = Parent(child);
+                var node = N(parent);
+                if (node.kind == NodeKind.Function) return false;
+                if (node.kind == NodeKind.For && node.fourth == child)
+                    return incoming[parent] == 1 && BoundedLoopIndex(array.symbol, index.right, parent) &&
+                        names[array.symbol].Where(reference => Inside(reference, child)).All(ReadArrayElementOrLength) &&
+                        IsDenseSource(index.left);
+            }
+            return false;
+        }
+
+        bool BoundedLoopIndex(int array, int keyId, int loopId)
+        {
+            var loop = N(loopId);
+            var key = N(keyId);
             if (key.kind != NodeKind.Name || declarations[key.symbol].Count() != 1 ||
                 captures.Captured.Contains(key.symbol)) return false;
             var (declaration, counter) = declarations[key.symbol].Single();
@@ -277,17 +307,15 @@ internal sealed partial class MlirPlainClasses
                 !Name(condition.left, key.symbol) || !OrdinaryMember(bound) || !is_text(bound.name, "length", c) ||
                 !Name(bound.left, array) || step.kind != NodeKind.Update ||
                 !is_text(get_token(step.token, c).text, "++", c) || !Name(step.left, key.symbol)) return false;
-            if (names[key.symbol].Any(id => id != step.left && !ReadOnly(id))) return false;
+            return names[key.symbol].All(id => id == step.left || ReadOnly(id));
+        }
 
-            // A read in the RHS cannot shrink the receiver between the length
-            // test and the store. All aliases were excluded by ClosedLocal.
-            return names[array].Where(id => Inside(id, write.right)).All(id =>
-            {
-                int member = Parent(id);
-                var node = N(member);
-                return node.left == id && (node.kind == NodeKind.Index && ReadOnly(member) ||
-                    OrdinaryMember(node) && is_text(node.name, "length", c) && ReadOnly(member));
-            });
+        bool ReadArrayElementOrLength(int id)
+        {
+            int member = Parent(id);
+            var node = N(member);
+            return node.left == id && (node.kind == NodeKind.Index ||
+                OrdinaryMember(node) && is_text(node.name, "length", c)) && ReadOnly(member);
         }
 
         bool Name(int id, int symbol) => N(id) is { kind: NodeKind.Name } node && node.symbol == symbol;
@@ -297,6 +325,43 @@ internal sealed partial class MlirPlainClasses
             for (; id != 0; id = Parent(id))
                 if (id == ancestor) return true;
             return false;
+        }
+    }
+}
+
+internal sealed partial class MlirCapturePlan
+{
+    internal readonly HashSet<int> BoundedStringArrayReads = [];
+    internal readonly HashSet<int> DefinedStringReadLocals = [];
+
+    void PlanBoundedStringArrayReads(Compiler c)
+    {
+        if (!TypedArrayBindings.ContainsValue(StringArrayStorage)) return;
+        var ids = Enumerable.Range(1, c.node_store.count());
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        var reads = ids.Where(id => N(id) is { kind: NodeKind.Index, left: not 0 } read &&
+            N(read.left).kind == NodeKind.Name &&
+            TypedArrayBindings.GetValueOrDefault(N(read.left).symbol) == StringArrayStorage).ToArray();
+        if (reads.Length == 0) return;
+        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var proof = new MlirPlainClasses.DenseStringArrayProof(c, this, names, declarations, incoming);
+        foreach (int id in reads)
+        {
+            if (!proof.IsBoundedDenseRead(id)) continue;
+            BoundedStringArrayReads.Add(N(id).left);
+            int parent = Parents.at(id);
+            var local = N(parent);
+            if (local is not { kind: NodeKind.Variable, constant: true, symbol: not 0, type: not 0 } ||
+                local.left != id || get_type(local.type, c).kind != TypeKind.String ||
+                !Declarations.TryGetValue(parent, out var binding) || binding.Scope <= 0 ||
+                binding.IsParameter || binding.IsVar || Captured.Contains(local.symbol) ||
+                declarations[local.symbol].Count() != 1) continue;
+            if (names[local.symbol].All(read => incoming[read] == 1 && BindingPrecedes(parent, read, incoming, c) &&
+                MlirPlainClasses.ReadOnlyUse(read, c, Parents)))
+                DefinedStringReadLocals.Add(local.symbol);
         }
     }
 }

@@ -2405,7 +2405,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             CheckSwitchBinding(node.symbol);
             string type = owner.StorageType(slots[node.symbol]);
             var value = Instruction($"memref.load %s{node.symbol}[%zero_index] : memref<1x{type}>", type);
-            if (Paired(type) && !definedLoopLocals.Contains(node.symbol))
+            if (Paired(type) && !definedLoopLocals.Contains(node.symbol) && !owner.captures.DefinedStringReadLocals.Contains(node.symbol))
                 value = value with { Defined = Instruction($"memref.load %d{node.symbol}[%zero_index] : memref<1xi1>", "i1").Name };
             return value;
         }
