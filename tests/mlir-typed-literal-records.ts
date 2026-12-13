@@ -65,3 +65,28 @@ function assembleRows(): AssembledRow[] {
 
 const assembled = assembleRows();
 console.log(assembled.length, assembled[0].label, assembled[0].score, assembled[1].score === undefined);
+
+interface Title { text: string; width: number }
+
+function parseTitles(input: string, start: number): Title[] {
+    const words = input.split("|");
+    const titles: Partial<Title>[] = [];
+    let index = start;
+    function fillTitle(title: Partial<Title>): void {
+        title.text = words[index++];
+        title.width = title.text.length + title.text.trim().length + (title.text[0] === "t" ? 1 : 0);
+    }
+    const title: Partial<Title> = {};
+    fillTitle(title);
+    titles.push(title);
+    return titles as Title[];
+}
+
+const titles = parseTitles(" first |two|", 1);
+console.log(titles[0].text, titles[0].width);
+console.log(parseTitles(" first |two|", 2)[0].width);
+try {
+    console.log(parseTitles("one", 1)[0].width);
+} catch {
+    console.log("missing title");
+}

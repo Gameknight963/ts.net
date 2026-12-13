@@ -3650,8 +3650,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return ClrListCount(Expression(n.left));
                     if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var field))
                         return ReadRecordProperty(id, n, field);
-                    if (owner.Text(n.name) == "length" && n.fourth == 0 &&
-                        (owner.IsStringReceiver(N(n.left)) || IsProjectedPrimitiveString(n.left)))
+                    if (owner.Text(n.name) == "length" && n.fourth == 0 && HasTypedStringReceiver(n.left))
                     {
                         var value = Expression(n.left);
                         return value.Type == "!tsnet.string" ? StringLength(value)
