@@ -203,14 +203,18 @@ internal sealed partial class MlirCapturePlan
             ScheduledLocalHelpers.Add(symbol);
             Captured.Remove(binding);
         }
-        var names = references.Where(id => Captured.Contains(N(id).symbol)).ToLookup(id => N(id).symbol);
+        var names = references.Where(id => Captured.Contains(N(id).symbol) && !ElidedScheduledCallbackReads.Contains(id))
+            .ToLookup(id => N(id).symbol);
+        foreach (var (symbol, host) in scheduledCallbackPresence)
+            if (names[symbol].All(read => Owner(read) == host)) Captured.Remove(symbol);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var states = new Dictionary<int, (Dictionary<int, MlirPlainClasses.Field> Fields, HashSet<int> Targets)>();
         var arrayLiterals = new Dictionary<int, int>();
         foreach (var reads in names)
         {
             int symbol = reads.Key;
-            if (declarations[symbol].Count() != 1 || BindingAlreadyTyped(symbol) ||
+            bool projectedPresence = scheduledCallbackPresence.ContainsKey(symbol);
+            if (declarations[symbol].Count() != 1 || (!projectedPresence && BindingAlreadyTyped(symbol)) ||
                 LocalArrowCells.ContainsKey(symbol) || LocalArrowArrayReferences.Contains(symbol) ||
                 VisitorStateFields.ContainsKey(symbol) || IsOmittedOptionBinding(symbol) ||
                 EmptyOptionParameters.Contains(symbol) || ClosedScalarParameters.GetValueOrDefault(symbol) == PrimitiveValueStorage ||
@@ -221,7 +225,7 @@ internal sealed partial class MlirCapturePlan
             int hostSymbol = function.symbol;
             if (hostSymbol == 0 || function.internal_continuation || VisitorStates.ContainsKey(hostSymbol) || binding.IsVar ||
                 binding.Storage.name == 0) continue;
-            string storage = ScalarClosureStorage(binding.Storage, c);
+            string storage = projectedPresence ? "i1" : ScalarClosureStorage(binding.Storage, c);
             MlirPlainClasses.Field[] rowLayout = null;
             int arrayLiteral = 0;
             if (PlainClasses.PendingScheduledRecordLists.Contains(symbol))

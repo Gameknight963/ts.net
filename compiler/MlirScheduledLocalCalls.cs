@@ -92,7 +92,7 @@ internal sealed partial class MlirCapturePlan
         return selected;
     }
 
-    void PlanScheduledRecordCallCandidates(Compiler c)
+    void PlanScheduledCallCandidates(Compiler c)
     {
         if (ScheduledCallRoutes(c) is not {} routes) return;
         var immediate = FindRecursiveImmediateCalls(c, routes.Incoming, routes.References, routes.Schedulers);
@@ -106,6 +106,7 @@ internal sealed partial class MlirCapturePlan
             scheduledRecordCallCandidates.Add(symbol, sites);
             calls.UnionWith(sites.Calls);
         }
+        PlanScheduledListCallbacks(c, routes);
     }
 
     internal bool IsScheduledLocalCall(int symbol) =>

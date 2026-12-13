@@ -266,7 +266,8 @@ internal sealed partial class MlirPlainClasses
 
         Dictionary<int, RootCallSites> ListCallSites() =>
             listCallSites ??= DirectCalls().Values.Concat(ClosedClassCallSites(c, captures, names, incoming))
-                .Concat(LocalCalls().Values).ToDictionary(site => site.Function.symbol);
+                .Concat(LocalCalls().Values).Concat(captures.ScheduledListCallbackSites.Values)
+                .ToDictionary(site => site.Function.symbol);
 
         bool ReadOnly(int id) => ReadOnlyUse(id, c, captures.Parents);
 

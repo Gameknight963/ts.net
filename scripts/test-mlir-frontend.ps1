@@ -498,6 +498,8 @@ try {
         'mlir-scheduled-sparse-records','mlir-scheduled-sparse-records-escape','mlir-scheduled-sparse-records-tdz',
         'mlir-scheduled-record-results','mlir-scheduled-record-results-escape',
         'mlir-scheduled-record-parameters','mlir-scheduled-record-parameters-escape',
+        'mlir-scheduled-list-callback','mlir-scheduled-list-callback-effect','mlir-scheduled-list-callback-multiple',
+        'mlir-scheduled-list-callback-late-guard',
         'mlir-typed-string-array-predicates','mlir-typed-string-array-predicates-escape',
         'mlir-typed-record-copies','mlir-typed-record-copies-prototype',
         'mlir-typed-tuple-record-forwarding','mlir-typed-tuple-record-forwarding-missing','mlir-typed-tuple-record-arrays',
@@ -540,6 +542,8 @@ try {
                 'mlir-scheduled-sparse-records-escape','mlir-scheduled-sparse-records-tdz',
                 'mlir-scheduled-record-results-escape',
                 'mlir-scheduled-record-parameters-escape',
+                'mlir-scheduled-list-callback-effect','mlir-scheduled-list-callback-multiple',
+                'mlir-scheduled-list-callback-late-guard',
                 'mlir-typed-empty-string-array-mixed',
                 'mlir-typed-bounded-split-optional-capture','mlir-typed-bounded-split-shrink',
                 'mlir-typed-singleton-list-parameter-reassigned',
@@ -568,6 +572,18 @@ try {
         }
         dotnet compiler/bin/Release/net10.0/tsnetc.dll @options --emit-mlir "$directory/selected.mlir" $source "$directory/App.dll"
         if($LASTEXITCODE){throw "Typed or compatibility compilation failed: $fixture"}
+        if($fixture -eq 'mlir-scheduled-list-callback'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.func @run_f\d+\([^\r\n]*: i1\) -> !tsnet\.clr_record_list' -or
+                $typedOutput -notmatch 'func\.call @function__f\d+\([^\r\n]*\) : \(!tsnet\.clr_record_list[^\r\n]*-> \(\)' -or
+                $typedOutput -match 'tsnet\.clr_delegate_call|func\.call @__tsnet_(frame_|call_)'){
+                throw 'Expected an optional callback presence test and direct typed record-list call'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation must emit the same scheduled list callback'
+            }
+        }
         if($fixture -eq 'mlir-scheduled-record-parameters'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func\.func (private )?@done_f\d+\([^\r\n]*: !tsnet\.clr_record_list' -or
