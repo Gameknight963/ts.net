@@ -12,7 +12,7 @@ internal sealed partial class MlirCallbackOptionsLowering
         if (MlirCapturePlan.MayExposeObjectPrototype(c)) return null;
         Node N(int id) => id == 0 ? default : get_node(id, c);
         var parameters = formals.Values.ToLookup(formal => N(formal.Declaration).symbol);
-        var definitions = captures.Declarations.Values.ToLookup(binding => binding.Storage.symbol);
+        var definitions = captures.Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var uses = formals.Values.SelectMany(formal => formal.Actuals.Where(actual => actual != 0)
             .Select(actual => (actual, formal))).ToLookup(entry => entry.actual, entry => entry.formal);
         foreach (var plan in plans)
@@ -28,6 +28,7 @@ internal sealed partial class MlirCallbackOptionsLowering
         MlirCallbackOptionsLowering TryPlan(Routing plan, int key)
         {
             var lanes = new Dictionary<int, ObjectOptionInput[]>();
+            var localOptions = new HashSet<int>();
             var queue = new Queue<int>();
             var routingFunction = get_symbol(formals[plan.Parameter].Function, c).function;
             bool hasObjectCallback = false;
@@ -71,7 +72,7 @@ internal sealed partial class MlirCallbackOptionsLowering
                         inputs[i] = new(0, 0, actual, true);
                     else if (!MlirCapturePlan.PureCallbackUndefined(actual, c))
                     {
-                        if (!InspectLiteral(actual, out inputs[i])) return null;
+                        if (!InspectObjectInput(actual, out inputs[i])) return null;
                         hasObjectCallback |= inputs[i].Property != 0;
                     }
                 }
@@ -81,6 +82,7 @@ internal sealed partial class MlirCallbackOptionsLowering
             var forwards = lanes.Keys.SelectMany(id => formals[id].Actuals).ToHashSet();
             foreach (int id in lanes.Keys.Where(id => id != plan.Parameter))
                 if (!names[N(id).symbol].All(forwards.Contains)) return null;
+            if (localOptions.Any(symbol => !names[symbol].All(forwards.Contains))) return null;
 
             // The removed property must be observable only in the routing block.
             // Follow the original object through proven direct calls.
@@ -171,23 +173,17 @@ internal sealed partial class MlirCallbackOptionsLowering
                         added[i] = c.node_store.add(callback with { next = 0 });
                         if (input.BareCallback)
                             value = new() { kind = NodeKind.Object, token = value.token, type = N(id).type };
-                        else if (input.Property != 0)
-                        {
-                            int previous = 0;
-                            for (int property = value.children; property != input.Property; property = N(property).next)
-                                previous = property;
-                            int next = N(input.Property).next;
-                            if (previous == 0) value.children = next;
-                            else c.node_store.put(previous, N(previous) with { next = next });
-                            c.node_store.put(input.Property, default);
-                            c.node_store.put(input.Callback, default);
-                        }
                         c.node_store.put(actual, value with { next = added[i] });
                     }
                     int index = Array.FindIndex(affected, witness => witness.Declaration == id);
                     affected[index] = formal with { Actuals = actuals };
                     lowering.addedWitnesses.Add(new(formal.Function, callbackParameters[id], formal.Calls, added));
                 }
+                // All call sites must copy the callback before a shared literal
+                // loses the field. Keep the literal in its original initializer.
+                foreach (var input in lanes.Values.SelectMany(inputs => inputs)
+                    .Where(input => input.Property != 0).DistinctBy(input => input.Property))
+                    RemoveCallbackProperty(input.Property, input.Callback);
                 // The first local and its routing branch now have no body.
                 int body = N(routingFunction).left;
                 c.node_store.put(body, N(body) with { children = N(plan.Branch).next });
@@ -212,10 +208,43 @@ internal sealed partial class MlirCallbackOptionsLowering
 
             void Clear(int id) => c.node_store.put(id, new() { kind = NodeKind.Block, token = N(id).token });
 
+            void RemoveCallbackProperty(int property, int callback)
+            {
+                int literal = captures.Parents.at(property);
+                int previous = 0;
+                for (int id = N(literal).children; id != property; id = N(id).next) previous = id;
+                int next = N(property).next;
+                if (previous == 0) c.node_store.put(literal, N(literal) with { children = next });
+                else c.node_store.put(previous, N(previous) with { next = next });
+                Clear(property);
+                Clear(callback);
+            }
+
             bool RootCallback(int id) => N(id) is { kind: NodeKind.Name, symbol: not 0,
                     left: 0, right: 0, third: 0, fourth: 0, children: 0 } value &&
                 captures.RootFunctions.ContainsKey(value.symbol) && !captures.WrittenFunctions.Contains(value.symbol) &&
                 !definitions.Contains(value.symbol);
+
+            bool InspectObjectInput(int id, out ObjectOptionInput input)
+            {
+                if (N(id).kind != NodeKind.Name) return InspectLiteral(id, out input);
+                input = default;
+                var name = N(id);
+                if (name is not { symbol: not 0, left: 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                    definitions[name.symbol].Count() != 1) return false;
+                var (declaration, binding) = definitions[name.symbol].Single();
+                if (binding.IsParameter || binding.IsVar || binding.Source is not
+                    { kind: NodeKind.Variable, constant: true, left: not 0,
+                        right: 0, third: 0, fourth: 0, children: 0 } local ||
+                    incoming[local.left] != 1 || captures.Parents.at(local.left) != declaration) return false;
+                bool initialized = binding.Scope == 0
+                    ? captures.ModuleBindingPrecedes(declaration, id, incoming, c)
+                    : scalar_owner(declaration, captures.Parents, c) == scalar_owner(id, captures.Parents, c) &&
+                        captures.BindingPrecedes(declaration, id, incoming, c);
+                if (!initialized || !InspectLiteral(local.left, out input)) return false;
+                localOptions.Add(name.symbol);
+                return true;
+            }
 
             bool InspectLiteral(int id, out ObjectOptionInput input)
             {

@@ -556,7 +556,6 @@ try {
                 'mlir-scheduled-array-reassignment','mlir-scheduled-array-parameters-escape',
                 'mlir-scheduled-receiver-escape',
                 'mlir-scheduled-empty-options-escape',
-                'mlir-local-empty-options-mutation',
                 'mlir-scheduled-sparse-records-escape','mlir-scheduled-sparse-records-tdz',
                 'mlir-scheduled-record-results-escape',
                 'mlir-scheduled-record-parameters-escape',

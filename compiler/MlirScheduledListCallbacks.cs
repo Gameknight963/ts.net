@@ -220,7 +220,7 @@ internal sealed partial class MlirCapturePlan
                     Follow(value.symbol);
                     return true;
                 }
-                if (Owner(actual) != 0 || ScheduledListCallbackSites.ContainsKey(value.symbol) ||
+                if (ScheduledListCallbackSites.ContainsKey(value.symbol) ||
                     TypedCallbackTargets.Contains(value.symbol)) return false;
                 Node function;
                 if (value.kind == NodeKind.Name)
@@ -238,7 +238,7 @@ internal sealed partial class MlirCapturePlan
                 }
                 else
                 {
-                    if (value is not { kind: NodeKind.FunctionValue, symbol: not 0, left: not 0,
+                    if (Owner(actual) != 0 || value is not { kind: NodeKind.FunctionValue, symbol: not 0, left: not 0,
                             right: 0, third: 0, fourth: 0, children: 0, constant: false } ||
                         names.Contains(value.symbol) || values[value.symbol].Count() != 1 ||
                         Parents.at(value.left) != actual || get_symbol(value.symbol, c).function != value.left) return false;

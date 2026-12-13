@@ -52,9 +52,22 @@ function report(rows: Row[]): void {
     console.log("callback", rows[0].count);
 }
 
-start(-2, { callback: report, offset: (console.log("option initialized"), 20) });
+const shared = { callback: report, offset: (console.log("module option initialized"), 20) };
+start(-2, shared);
+start(-4, shared);
+const callbackOnly = { callback: report };
+start(-5, callbackOnly);
+start(-6, { callback: report, offset: 30 });
 start(-3, report);
 const result = start(10, { offset: 5 });
 if (result) console.log("sync", result[0].count);
 start(11);
+
+function startLocal(): void {
+    const options = { callback: report, offset: (console.log("local option initialized"), 40) };
+    start(-7, options);
+    start(-8, options);
+}
+
+startLocal();
 console.log("scheduled");

@@ -78,22 +78,28 @@ internal sealed partial class MlirCapturePlan
             }
         }
 
-        // A local literal connects all the formals that receive it. An
-        // unclassified use of the local prevents erasing the whole component.
+        // A named literal connects all the formals that receive it. An
+        // unclassified use prevents folding properties of the component.
         foreach (int argument in plans.Values.SelectMany(plan => plan.Actuals).ToArray())
         {
             if (argument == 0 || N(argument) is not { kind: NodeKind.Name, symbol: not 0 } name ||
                 plans.ContainsKey(name.symbol) || Captured.Contains(name.symbol) ||
                 BindingAlreadyTyped(name.symbol) || declarations[name.symbol].Count() != 1) continue;
             var (declaration, binding) = declarations[name.symbol].Single();
-            if (binding.Scope <= 0 || binding.IsParameter || binding.IsVar ||
+            if (binding.IsParameter || binding.IsVar ||
                 binding.Source is not { kind: NodeKind.Variable, constant: true, left: not 0,
                     right: 0, third: 0, fourth: 0, children: 0 } local ||
-                incoming[local.left] != 1 || Parents.at(local.left) != declaration || !EmptyObject(local.left)) continue;
+                incoming[local.left] != 1 || Parents.at(local.left) != declaration) continue;
+            var fields = EmptyObject(local.left) ? [] : MlirPlainClasses.LiteralFields(local.left, c);
+            if (fields == null) continue;
             int owner = scalar_owner(declaration, Parents, c);
-            if (owner == 0 || !names[name.symbol].All(read => scalar_owner(read, Parents, c) == owner &&
+            if (!names[name.symbol].All(read => binding.Scope == 0
+                ? ModuleBindingPrecedes(declaration, read, incoming, c)
+                : owner != 0 && scalar_owner(read, Parents, c) == owner &&
                     BindingPrecedes(declaration, read, incoming, c))) continue;
-            plans.Add(name.symbol, new([], false, false, IsLocal: true) { HasEntry = true });
+            var plan = new OptionPlan([], false, false, IsLocal: true) { HasEntry = true };
+            plan.SuppliedFields.UnionWith(fields.Select(field => field.Name));
+            plans.Add(name.symbol, plan);
         }
 
         var guards = ids.Select(FindGuard).Where(guard => guard.Read != 0)
