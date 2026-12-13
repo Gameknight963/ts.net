@@ -30,6 +30,12 @@ internal sealed class Store<T>
     public T get(int id) => items[id - 1];
     public ref T at_mut(int id) => ref CollectionsMarshal.AsSpan(items)[id - 1];
     public void put(int id, T value) => items[id - 1] = value;
+    public Store<T> Copy()
+    {
+        var copy = new Store<T>();
+        copy.items.AddRange(items);
+        return copy;
+    }
 }
 internal sealed class Source
 {

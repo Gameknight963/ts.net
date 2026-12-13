@@ -7,8 +7,10 @@ using static CompilerFunctions;
 
 // Straight lowering only. Mutable bindings are entry-block allocas; MLIR's
 // existing promotion passes construct SSA and optimize them.
-internal sealed partial class MlirFrontend(Compiler compiler, bool generalStrings = false, bool noDynamic = false)
+internal sealed partial class MlirFrontend(Compiler compiler, bool generalStrings = false, bool noDynamic = false,
+    IReadOnlyDictionary<int, int> recordListPatterns = null)
 {
+    IReadOnlyDictionary<int, int> RecordListPatterns => recordListPatterns;
     Compiler Source => compiler;
     bool GeneralStrings => generalStrings;
     bool NoDynamic => noDynamic;
@@ -921,9 +923,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         bindings.Add("__tsnet_uint8_read_index", new("Tsnet.Runtime", "", "Js", "MlirReadByteNumberAtLong"));
         bindings.Add("__tsnet_uint8_read_int_index", new("Tsnet.Runtime", "", "Js", "MlirReadByteOrZeroAtLong"));
         string assemblyName = Path.GetFileNameWithoutExtension(path);
-        (string Source, byte[] Assembly) CompileCandidate(bool typed, bool general = false, string reason = null)
+        (string Source, byte[] Assembly) CompileCandidate(bool typed, bool general = false, string reason = null,
+            IReadOnlyDictionary<int, int> patterns = null)
         {
-            string lowered = new MlirFrontend(compiler, generalStrings: general, noDynamic: typed).Lower();
+            string lowered = new MlirFrontend(compiler, generalStrings: general, noDynamic: typed,
+                recordListPatterns: patterns).Lower();
             if (reason != null)
                 lowered = "// General string storage fallback: " + reason.Replace('\r', ' ').Replace('\n', ' ') + "\n" + lowered;
             string candidatePipeline = typed && pipeline == MlirSession.DefaultPipeline
@@ -936,7 +940,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         byte[] assembly;
         try
         {
-            (source, assembly) = CompileCandidate(typed: true);
+            try { (source, assembly) = CompileCandidate(typed: true); }
+            catch (MlirTypedRejectionException)
+            {
+                using var patterns = RecordListPatternLowering.TryCreate(compiler);
+                if (patterns == null) throw;
+                (source, assembly) = CompileCandidate(typed: true, patterns: patterns.Indexes);
+            }
         }
         catch (Exception error) when (!noDynamic && error is MlirTypedRejectionException or MlirStringRepresentationException)
         {
@@ -3170,6 +3180,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.StringArrayLiterals.Contains(id)) return StringArrayLiteral(n);
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
                 case NodeKind.Index:
+                    if (owner.RecordListPatterns?.TryGetValue(id, out int position) == true)
+                        return ReadRecordListPattern(id, n, position);
                     if (owner.captures.FixedViewArrayReads.TryGetValue(id, out var viewRead))
                         return ReadFixedViewArray(n, viewRead.Element);
                     if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var recordField))
