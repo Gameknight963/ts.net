@@ -3593,6 +3593,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         var value = Convert(n.children == 0 ? Undefined() : Expression(n.children), "f64", n);
                         return Call("__tsnet_fill_numeric_array", NumericArrayStorage, array, Pack(value));
                     }
+                    if (owner.captures.PlainClasses.StaticMethodCalls.TryGetValue(id, out var staticMethod))
+                    {
+                        Line($"\"tsnet.static_check\"() {{slot = \"{staticMethod.ClassSymbol}\"}} : () -> ()");
+                        return EmitDirectCall(n, owner.functions[staticMethod.MethodSymbol], discardResult);
+                    }
                     if (owner.captures.PlainClasses.Calls.TryGetValue(id, out int typedMethod))
                     {
                         var targetMethod = owner.functions[typedMethod];

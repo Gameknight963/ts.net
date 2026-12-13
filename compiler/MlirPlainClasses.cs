@@ -71,6 +71,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Node[]> ArrayCallbackCalls = [];
     internal readonly Dictionary<int, ArrayField> ArrayFields = [];
     internal readonly Dictionary<int, (int ClassSymbol, int GetterSymbol)> StaticGetterReads = [];
+    internal readonly Dictionary<int, (int ClassSymbol, int MethodSymbol)> StaticMethodCalls = [];
     internal readonly HashSet<int> StaticGettersNeedingReturnTypes = [];
 
     internal static bool ReadOnlyUse(int id, Compiler c, Vector<int> parents, bool stopAtOuterProperty = false)
@@ -622,6 +623,7 @@ internal sealed partial class MlirPlainClasses
             var privateMethods = new Dictionary<int, int>();
             var voidFunctions = new HashSet<int>();
             var staticGetters = new Dictionary<int, int>();
+            var staticMethods = new Dictionary<int, int>();
             var gettersNeedingTypes = new HashSet<int>();
             var methodReceivers = new Dictionary<int, int>();
             var baseMethods = new Dictionary<int, int>();
@@ -648,8 +650,17 @@ internal sealed partial class MlirPlainClasses
                 if (property.constant)
                 {
                     if (returningFactory != 0 || hasEval || property.right != 0 || property.fourth != 0 ||
-                        property.symbol != 0 || !Marker(property.third, "accessor") || !N(property.third).constant ||
-                        fn.children != 0 || fn.fourth != 0 || fn.right != 0 || fn.internal_continuation ||
+                        property.symbol != 0 || fn.fourth != 0 || fn.right != 0 || fn.internal_continuation ||
+                        staticGetters.ContainsKey(property.name) || staticMethods.ContainsKey(property.name)) return;
+                    if (property.third == 0)
+                    {
+                        if (baseDefinition != null || !scalar || !List(fn.children).Select(N).All(parameter =>
+                            OrdinaryForwardingParameter(parameter) && !parameter.constant && parameter.type != 0 &&
+                            get_type(parameter.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String)) return;
+                        staticMethods.Add(property.name, functionId);
+                        continue;
+                    }
+                    if (!Marker(property.third, "accessor") || !N(property.third).constant || fn.children != 0 ||
                         !staticGetters.TryAdd(property.name, fn.symbol)) return;
                     if (!scalar)
                     {
@@ -702,7 +713,8 @@ internal sealed partial class MlirPlainClasses
                     !Marker(property.fourth, "1") || !privateMethods.TryAdd(property.symbol, functionId)) return;
             }
             if (!brands.SetEquals(privateMethods.Keys)) return;
-            if (staticGetters.Count != 0 && names[inner.symbol].Any(read => read != staticRead && read != resultRead))
+            if ((staticGetters.Count != 0 || staticMethods.Count != 0) &&
+                names[inner.symbol].Any(read => read != staticRead && read != resultRead))
                 return;
             if (constructorRecordFields.Count > 1 && !ShareRecordResetLayouts()) return;
 
@@ -795,6 +807,7 @@ internal sealed partial class MlirPlainClasses
             var callbackFirstConstructions = new HashSet<int>();
             var boundConstructions = new HashSet<int>();
             var staticReads = new Dictionary<int, (int ClassSymbol, int GetterSymbol)>();
+            var staticCalls = new Dictionary<int, (int ClassSymbol, int MethodSymbol)>();
             foreach (int classSite in classSites.Keys)
             foreach (int reference in names[N(classSite).symbol])
             {
@@ -802,11 +815,24 @@ internal sealed partial class MlirPlainClasses
                 if (useId == 0 || incoming[reference] != 1 || incoming[useId] != 1) return;
                 var use = N(useId);
                 if (use is { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } &&
-                    use.left == reference && staticGetters.TryGetValue(use.name, out int getter) &&
-                    ReadOnly(useId))
+                    use.left == reference)
                 {
-                    staticReads.Add(useId, (N(classSite).symbol, getter));
-                    continue;
+                    if (staticGetters.TryGetValue(use.name, out int getter) && ReadOnly(useId))
+                    {
+                        staticReads.Add(useId, (N(classSite).symbol, getter));
+                        continue;
+                    }
+                    if (staticMethods.TryGetValue(use.name, out int method))
+                    {
+                        int callId = Parent(useId);
+                        var invocation = N(callId);
+                        if (callId == 0 || incoming[callId] != 1 ||
+                            invocation is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } ||
+                            invocation.left != useId || List(invocation.children).Count() != List(N(method).children).Count() ||
+                            List(invocation.children).Any(argument => N(argument).kind == NodeKind.Spread)) return;
+                        staticCalls.Add(callId, (N(classSite).symbol, N(method).symbol));
+                        continue;
+                    }
                 }
                 int instanceId = Parent(useId);
                 if (use.kind != NodeKind.Construct || use.left != reference ||
@@ -1437,7 +1463,7 @@ internal sealed partial class MlirPlainClasses
                 }
                 return true;
             }
-            if (constructions.Count == 0 && lists.Count == 0 && staticReads.Count == 0) return;
+            if (constructions.Count == 0 && lists.Count == 0 && staticReads.Count == 0 && staticCalls.Count == 0) return;
             foreach (int construction in constructions)
                 if (!boundConstructions.Contains(construction) && !listItems.Contains(construction) &&
                     !Use(construction, false)) return;
@@ -1628,6 +1654,7 @@ internal sealed partial class MlirPlainClasses
                 Constructions.Add(construction, new(classSymbol, layout, initialAssignments, constructorBody,
                     callbackFirstConstructions.Contains(construction) ? routing.Value.EmptyOptions : 0));
             foreach (var (read, target) in staticReads) StaticGetterReads.Add(read, target);
+            foreach (var (callId, target) in staticCalls) StaticMethodCalls.Add(callId, target);
             StaticGettersNeedingReturnTypes.UnionWith(gettersNeedingTypes);
             foreach (int symbol in instanceSymbols) Instances.Add(symbol, layout);
             foreach (int symbol in localInstances) LocalInstances.Add(symbol, layout);
