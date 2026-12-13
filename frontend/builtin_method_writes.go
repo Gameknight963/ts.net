@@ -56,6 +56,11 @@ func builtinNamespaceMayChange(n *ast.Node) bool {
 func (b *irBuilder) prepareBuiltinMethodWrites(files []*ast.SourceFile) {
 	var visit func(*ast.Node)
 	visit = func(n *ast.Node) {
+		// Type references cannot change a runtime builtin. A class base or
+		// value instantiation can have type arguments and still be evaluated.
+		if ast.IsTypeNode(n) && (n.Kind != ast.KindExpressionWithTypeArguments || ast.IsPartOfTypeNode(n)) {
+			return
+		}
 		if n.Kind == ast.KindIdentifier && (n.Text() == "Number" || n.Text() == "Object" || n.Text() == "Array" || n.Text() == "console" || n.Text() == "performance") && b.isBuiltinIdentifier(n) && builtinNamespaceMayChange(n) {
 			switch n.Text() {
 			case "Number":
