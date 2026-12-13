@@ -1147,7 +1147,15 @@ internal sealed partial class MlirPlainClasses
         foreach (var origin in listOrigins)
             foreach (int item in origin.List.DeferredItems)
             {
-                if (!PresentListItem(item)) origin.Unsupported = true;
+                if (origin.List.Normalization.Input == item)
+                {
+                    // The list has an element even if the incoming record is undefined.
+                    // The layout must agree with the parameter, but the list itself is present.
+                    if (Origin(item) is { Lexical.IsParameter: true } input && consumed.Add(item))
+                        Connect(origin, input);
+                    else origin.Unsupported = true;
+                }
+                else if (!PresentListItem(item)) origin.Unsupported = true;
                 else AddInput(origin, item);
             }
         foreach (var binding in bindings.Values)
@@ -1168,7 +1176,8 @@ internal sealed partial class MlirPlainClasses
             if (binding.Lexical.Source.constant) continue;
             foreach (int reference in names[symbol])
             {
-                if (captures.InDeadBranch(reference, c, incoming)) continue;
+                if (captures.SingletonListParameters.GetValueOrDefault(symbol).Target == reference ||
+                    captures.InDeadBranch(reference, c, incoming)) continue;
                 int id = captures.Parents.at(reference);
                 var write = N(id);
                 if (write.left != reference || !MlirCapturePlan.PlainAssignment(write, c)) continue;
@@ -1326,6 +1335,7 @@ internal sealed partial class MlirPlainClasses
         void AddUse(RecordBinding binding, int reference)
         {
             if (consumed.Contains(reference) || recordCopyInputs.Contains(reference) ||
+                N(reference) is { kind: NodeKind.Name } normalization && captures.SingletonListParameters.ContainsKey(normalization.symbol) ||
                 captures.FoldedShapeGuardReads.Contains(reference) || captures.InDeadBranch(reference, c, incoming)) return;
             int id = captures.Parents.at(reference);
             var access = id != 0 ? N(id) : default;
@@ -2551,7 +2561,10 @@ internal sealed partial class MlirPlainClasses
                 SelectRecordList(list, layout, captures, c);
                 if (list.Predicates != null)
                     foreach (var (call, predicate) in list.Predicates)
+                    {
+                        if (list.Normalization.Assignment != 0) NullableRecordBindings.Add(predicate.Item);
                         PublishPredicateTree(call, predicate, root, layout);
+                    }
             }
             else if (binding.Result != 0) RecordResults.Add(binding.Result, layout);
             else if (binding.Lexical is { Scope: 0 })

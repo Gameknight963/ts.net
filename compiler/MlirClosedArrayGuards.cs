@@ -7,9 +7,11 @@ internal sealed partial class MlirCapturePlan
 {
     enum ClosedShape { RecordOrMissing, Array, String }
     readonly record struct ShapeGuard(int Statement, int Argument, ClosedShape Matches, bool Negated = false, int InnerTest = 0);
+    internal readonly record struct SingletonListNormalization(int Assignment, int Literal, int Input, int Target);
 
     internal readonly HashSet<int> FoldedShapeGuardReads = [];
     internal readonly HashSet<int> ClosedArrayParameters = [];
+    internal readonly Dictionary<int, SingletonListNormalization> SingletonListParameters = [];
     readonly HashSet<int> requiredRecordListShapeReads = [];
     readonly HashSet<int> deadInlineFunctions = [];
     readonly Dictionary<int, bool> closedShapeBranches = [];
@@ -67,15 +69,18 @@ internal sealed partial class MlirCapturePlan
             changed = false;
             foreach (var candidate in candidates)
             {
-                if (shapes.ContainsKey(candidate.Parameter)) continue;
+                if (shapes.ContainsKey(candidate.Parameter) || SingletonListParameters.ContainsKey(candidate.Parameter)) continue;
                 foreach (var shape in possibleShapes)
                 {
                     candidateRecordListReads.Clear();
                     var outcomes = candidate.Guards.ToDictionary(guard => guard.Statement,
                         guard => (guard.Matches == shape) != guard.Negated);
-                    if (!ClosedCallsAgree(shape, candidate.Function, candidate.Position, candidate.Parameter, outcomes))
+                    var singleton = shape == ClosedShape.RecordOrMissing && candidate.Guards.Length == 1
+                        ? SingletonNormalization(candidate.Function, candidate.Parameter, candidate.Guards[0]) : default;
+                    if (!ClosedCallsAgree(shape, candidate.Function, candidate.Position, candidate.Parameter, outcomes, singleton.Target))
                         continue;
-                    shapes.Add(candidate.Parameter, shape);
+                    if (singleton.Assignment != 0) SingletonListParameters.Add(candidate.Parameter, singleton);
+                    else shapes.Add(candidate.Parameter, shape);
                     if (shape == ClosedShape.Array) ClosedArrayParameters.Add(candidate.Parameter);
                     requiredRecordListShapeReads.UnionWith(candidateRecordListReads);
                     foreach (var (statement, taken) in outcomes) closedShapeBranches.Add(statement, taken);
@@ -127,9 +132,9 @@ internal sealed partial class MlirCapturePlan
         }
 
         bool ClosedCallsAgree(ClosedShape shape, int function, int position, int parameter,
-            IReadOnlyDictionary<int, bool> outcomes)
+            IReadOnlyDictionary<int, bool> outcomes, int normalizationTarget)
         {
-            if (names[parameter].Any(reference => !IsDead(reference, outcomes) &&
+            if (names[parameter].Any(reference => reference != normalizationTarget && !IsDead(reference, outcomes) &&
                 (incoming[reference] != 1 || !MlirPlainClasses.ReadOnlyUse(reference, c, Parents, stopAtOuterProperty: true))))
                 return false;
             bool hasEntry = false;
@@ -147,6 +152,40 @@ internal sealed partial class MlirCapturePlan
                 hasEntry = true;
             }
             return hasEntry;
+        }
+
+        SingletonListNormalization SingletonNormalization(int function, int parameter, ShapeGuard guard)
+        {
+            if (guard.Matches != ClosedShape.Array || !guard.Negated || guard.InnerTest == 0) return default;
+            int owner = get_symbol(function, c).function;
+            var body = N(N(owner).left);
+            var statement = N(guard.Statement);
+            if (body.kind != NodeKind.Block || body.children != guard.Statement || statement.right == 0 || statement.third != 0)
+                return default;
+            int arm = statement.right;
+            if (N(arm).kind == NodeKind.Block)
+            {
+                if (incoming[arm] != 1) return default;
+                arm = N(arm).children;
+            }
+            if (arm == 0 || incoming[arm] != 1 ||
+                N(arm) is not { kind: NodeKind.Expression, left: not 0, right: 0, third: 0, fourth: 0, children: 0, next: 0 } write ||
+                incoming[write.left] != 1 || !PlainAssignment(N(write.left), c))
+                return default;
+            var assignment = N(write.left);
+            var literal = N(assignment.right);
+            if (incoming[assignment.left] != 1 || incoming[assignment.right] != 1 ||
+                N(assignment.left) is not { kind: NodeKind.Name } target || target.symbol != parameter ||
+                literal is not { kind: NodeKind.Array, children: not 0, left: 0, right: 0, third: 0, fourth: 0, constant: false } ||
+                incoming[literal.children] != 1 || N(literal.children) is not
+                    { kind: NodeKind.Name, next: 0, left: 0, right: 0, third: 0, fourth: 0, children: 0 } item || item.symbol != parameter)
+                return default;
+            functionsUsingArguments ??= ids.Where(id => N(id).kind == NodeKind.Arguments).Select(EnclosingFunction).ToHashSet();
+            if (functionsUsingArguments.Contains(owner) || names[parameter].Any(reference =>
+                reference != guard.Argument && reference != assignment.left && reference != literal.children &&
+                (EnclosingFunction(reference) != owner || !BindingPrecedes(guard.Statement, reference, incoming, c))))
+                return default;
+            return new(write.left, assignment.right, literal.children, assignment.left);
         }
 
         ClosedShape? Shape(int id, int remaining)

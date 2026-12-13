@@ -3330,6 +3330,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return Merge(Condition(n.left), () => Expression(n.right), () => Expression(n.third), n);
                 case NodeKind.Assign: case NodeKind.Update:
                 {
+                    if (owner.captures.PlainClasses.SingletonListWrites.Contains(id))
+                    {
+                        var list = Expression(n.right);
+                        packedValues.Add(N(n.left).symbol, list);
+                        return list;
+                    }
                     if (owner.captures.PlainClasses.RecordListWrites.TryGetValue(id, out int? offset))
                         return WriteClrList(n, offset);
                     if (owner.captures.RegExpWrites.Contains(id)) return WriteTypedRegExp(n);
