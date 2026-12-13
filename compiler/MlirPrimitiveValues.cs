@@ -150,8 +150,8 @@ internal sealed partial class MlirPlainClasses
             if (incoming[child] != 1 || incoming[ancestor] != 1) return false;
             var branch = get_node(ancestor, c);
             if (branch.kind == NodeKind.Function) break;
-            if (branch.kind is not (NodeKind.If or NodeKind.Conditional) || branch.left == 0 ||
-                child != branch.right && child != branch.third || incoming[branch.left] != 1) continue;
+            if (branch.left == 0 || incoming[branch.left] != 1 ||
+                GuardOutcome(branch, child, c) is not bool whenTrue) continue;
             var test = get_node(branch.left, c);
             if (test is not { kind: NodeKind.Binary, left: not 0, right: not 0 } ||
                 incoming[test.left] != 1 || incoming[test.right] != 1) continue;
@@ -159,7 +159,7 @@ internal sealed partial class MlirPlainClasses
             if (get_node(name, c) is not { kind: NodeKind.Name } binding || binding.symbol != symbol ||
                 !FalseComparison(test, name, c)) continue;
             int op = get_token(test.token, c).text;
-            if (is_text(op, child == branch.right ? "!==" : "===", c)) return true;
+            if (is_text(op, whenTrue ? "!==" : "===", c)) return true;
         }
         return false;
     }
@@ -177,6 +177,22 @@ internal sealed partial class MlirPlainClasses
         (callee.array_is_array_proof || callee.array_is_array_pending) &&
         get_node(call.children, c) is { kind: not NodeKind.Spread, next: 0 };
 
+    static bool? GuardOutcome(Node branch, int child, Compiler c)
+    {
+        if (branch.kind is NodeKind.If or NodeKind.Conditional)
+        {
+            if (child == branch.right) return true;
+            if (child == branch.third) return false;
+        }
+        if (branch.kind == NodeKind.Binary && child == branch.right)
+        {
+            int op = get_token(branch.token, c).text;
+            if (is_text(op, "&&", c)) return true;
+            if (is_text(op, "||", c)) return false;
+        }
+        return null;
+    }
+
     internal static TypeKind? TypeOfGuardedRead(int read, int symbol, Compiler c, Vector<int> parents, int[] incoming,
         bool numberOrString = false)
     {
@@ -186,15 +202,15 @@ internal sealed partial class MlirPlainClasses
             if (incoming[child] != 1 || incoming[ancestor] != 1) return null;
             var branch = N(ancestor);
             if (branch.kind == NodeKind.Function) break;
-            if (branch.kind is not (NodeKind.If or NodeKind.Conditional) ||
-                child != branch.right && child != branch.third || branch.left == 0 || incoming[branch.left] != 1) continue;
+            if (branch.left == 0 || incoming[branch.left] != 1 ||
+                GuardOutcome(branch, child, c) is not bool whenTrue) continue;
             var test = N(branch.left);
             if (test is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
                 incoming[test.left] != 1 || incoming[test.right] != 1) continue;
             int op = get_token(test.token, c).text;
-            bool matches = child == branch.right ? is_text(op, "===", c) : is_text(op, "!==", c);
+            bool matches = is_text(op, whenTrue ? "===" : "!==", c);
             if (!matches && (!numberOrString ||
-                !(child == branch.right ? is_text(op, "!==", c) : is_text(op, "===", c)))) continue;
+                !is_text(op, whenTrue ? "!==" : "===", c))) continue;
             var left = N(test.left);
             var right = N(test.right);
             if (right.kind == NodeKind.TypeOf) (left, right) = (right, left);
