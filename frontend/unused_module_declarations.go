@@ -84,6 +84,10 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 		if !ast.IsExternalModule(file) {
 			return nil, nil
 		}
+		var objectEffects func(*ast.Node, *[]*ast.Node) bool
+		if file != entry {
+			objectEffects = b.moduleObjectEffects(file)
+		}
 		for _, statement := range file.Statements.Nodes {
 			if statement.Kind == ast.KindExportAssignment && statement.AsExportAssignment().IsExportEquals {
 				return nil, nil
@@ -101,8 +105,8 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 			var effects []*ast.Node
 			if declaration == nil {
 				if binding := singleModuleConst(statement); binding != nil {
-					if init := binding.Initializer(); init != nil && init.Kind == ast.KindObjectLiteralExpression &&
-						b.unusedObjectEffects(init, &effects) {
+					if init := b.unwrapDiscardedObject(binding.Initializer()); init != nil &&
+						init.Kind == ast.KindObjectLiteralExpression && objectEffects(init, &effects) {
 						declaration = binding
 					}
 				}
@@ -322,37 +326,6 @@ func singleModuleConst(statement *ast.Node) *ast.Node {
 		return nil
 	}
 	return declarations[0]
-}
-
-func (b *irBuilder) unusedObjectEffects(node *ast.Node, effects *[]*ast.Node) bool {
-	if b.moduleLiteralHasNoEffects(node) || functionExpression(node) {
-		return true
-	}
-	if node.Kind == ast.KindObjectLiteralExpression {
-		for _, property := range node.AsObjectLiteralExpression().Properties.Nodes {
-			if property.Kind != ast.KindPropertyAssignment || ast.IsComputedPropertyName(property.Name()) {
-				return false
-			}
-			name, known := b.literalPropertyName(property.Name())
-			if !known || name == "__proto__" || !b.unusedObjectEffects(property.Initializer(), effects) {
-				return false
-			}
-		}
-		return true
-	}
-	// A class initializer can observe its property-inferred name while running.
-	for expression := node; ; expression = expression.Expression() {
-		switch expression.Kind {
-		case ast.KindParenthesizedExpression, ast.KindAsExpression, ast.KindTypeAssertionExpression,
-			ast.KindSatisfiesExpression, ast.KindNonNullExpression:
-			continue
-		case ast.KindClassExpression:
-			return false
-		}
-		break
-	}
-	*effects = append(*effects, node)
-	return true
 }
 
 func uniqueModuleImplementation(implementation *ast.Node, declarations []*ast.Node) bool {
