@@ -8,6 +8,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> LocalArrayDefaults = [];
     internal readonly HashSet<int> ProvisionalLocalStringArrays = [];
     internal readonly HashSet<int> RequiredLocalStringArrays = [];
+    readonly HashSet<int> capturedScalarArrayParameters = [];
     readonly Dictionary<int, int> readOnlyStringArguments = [];
     readonly Dictionary<int, (MlirPlainClasses.RootCallSites Sites, HashSet<int> Forwarded)> readOnlyStringParameters = [];
     sealed record LocalArrayParameter(string Storage, TypeKind Element, HashSet<int> Literals,
@@ -49,6 +50,7 @@ internal sealed partial class MlirCapturePlan
         foreach (var (symbol, plan) in plans)
         {
             TypedArrayBindings.Add(symbol, plan.Storage);
+            if (Captured.Contains(symbol)) capturedScalarArrayParameters.Add(symbol);
             (plan.Element == TypeKind.Number ? NumericArrayLiterals : StringArrayLiterals).UnionWith(plan.Literals);
             if (plan.HasDefault) LocalArrayDefaults.Add(symbol);
         }
@@ -139,7 +141,7 @@ internal sealed partial class MlirCapturePlan
 
     Dictionary<int, LocalArrayParameter> FindLocalArrayParameters(Compiler c,
         IEnumerable<MlirPlainClasses.RootCallSites> functions, bool inferStrings = false,
-        ILookup<int, int> names = null, int[] incoming = null)
+        bool allowCaptured = false, ILookup<int, int> names = null, int[] incoming = null)
     {
         var candidates = functions.SelectMany(sites =>
             MlirPlainClasses.CallbackNodes(c, sites.Function.children)
@@ -156,7 +158,9 @@ internal sealed partial class MlirCapturePlan
             var parameter = N(id);
             int symbol = parameter.symbol;
             string storage = element == TypeKind.Number ? NumericArrayStorage : StringArrayStorage;
-            if (Captured.Contains(symbol) || TypedArrayBindings.ContainsKey(symbol) ||
+            bool unsupportedCapture = Captured.Contains(symbol) && (!allowCaptured ||
+                !CapturedOnlyByLocalArrows(symbol) || !OrdinaryForwardingParameter(parameter));
+            if (unsupportedCapture || TypedArrayBindings.ContainsKey(symbol) ||
                 PlainClasses.LocalInstances.ContainsKey(symbol) || PlainClasses.Lists.ContainsKey(symbol) ||
                 LocalArrowCells.ContainsKey(symbol) ||
                 !names[symbol].All(read => incoming[read] == 1 &&

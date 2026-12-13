@@ -452,7 +452,8 @@ internal sealed partial class MlirCapturePlan
             changed = false;
             if (classSites.Length != 0)
             {
-                var parameters = FindLocalArrayParameters(compiler, classSites, inferStrings: true, names: names, incoming: incoming);
+                var parameters = FindLocalArrayParameters(compiler, classSites, inferStrings: true,
+                    allowCaptured: true, names: names, incoming: incoming);
                 PublishArrayParameters(parameters);
                 foreach (int symbol in parameters.Keys) typed.Enqueue(symbol);
                 PropagateAliases();

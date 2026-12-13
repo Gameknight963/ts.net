@@ -246,3 +246,42 @@ function runStaggeredWorker(early: boolean): number {
 }
 
 console.log(runStaggeredWorker(true), runStaggeredWorker(false), runStaggeredWorker(true));
+
+class TokenComparison<T> {
+    compare(oldTokens: T[], newTokens: T[], early: boolean): number {
+        let matches = 0;
+        const finish = (): number => matches;
+        if (early) return finish();
+
+        let index = 0;
+        const advance = (): number => {
+            if (oldTokens[index] === newTokens[index]) matches++;
+            index++;
+            return finish();
+        };
+        while (index < oldTokens.length && index < newTokens.length) advance();
+        return finish();
+    }
+}
+
+class LineTokenComparison extends TokenComparison<string> {}
+const tokenComparison = new LineTokenComparison();
+console.log(tokenComparison.compare(["a", "b"], ["a", "c"], false),
+    tokenComparison.compare(["a"], ["a"], true), tokenComparison.compare([], [], false));
+
+class IndexedArrayWrites {
+    change(values: string[], replacement: string): string {
+        const write = (): void => { values[0] = replacement; };
+        write();
+        return values[0];
+    }
+
+    sum(values: number[]): number {
+        const read = (index: number): number => values[index];
+        return read(0) + read(1);
+    }
+}
+
+const indexedArrayWrites = new IndexedArrayWrites();
+const originalRows = ["old"];
+console.log(indexedArrayWrites.change(originalRows, "new"), originalRows[0], indexedArrayWrites.sum([2, 5]));

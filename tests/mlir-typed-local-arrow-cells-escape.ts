@@ -64,3 +64,16 @@ function fillByteRecord(): number {
 }
 
 console.log(fillByteRecord());
+
+class ReboundMethodArray {
+    score(values: string[]): string {
+        const read = (): string => values[0];
+        const replace = (): void => { values = ["second"]; };
+        const first = read();
+        replace();
+        return first + " " + read();
+    }
+}
+
+const initialValues = ["first"];
+console.log(new ReboundMethodArray().score(initialValues), initialValues[0]);

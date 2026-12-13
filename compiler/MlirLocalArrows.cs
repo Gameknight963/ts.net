@@ -401,7 +401,7 @@ internal sealed partial class MlirCapturePlan
         if (afterRecordArguments && !LocalRecordCaptures.Overlaps(Captured) &&
             !OmittedParameters.Overlaps(Captured) && !LocalCallbackCaptures.Overlaps(Captured) &&
             localArrowGroups.Count == 0 && localRecordCalls.Count == 0 &&
-            !localArrowScalarArrayCandidates.Keys.Any(Captured.Contains) &&
+            !localArrowScalarArrayCandidates.Keys.Any(Captured.Contains) && !capturedScalarArrayParameters.Overlaps(Captured) &&
             !localArrowReaders.Keys.Any(symbol => Captured.Contains(symbol) && HasReceiver(symbol))) return;
 
         if (afterRecordArguments)
@@ -420,7 +420,8 @@ internal sealed partial class MlirCapturePlan
             Bindings.TryGetValue(symbol, out var receiver) && receiver.IsParameter &&
             !PlainClasses.Constructors.Contains(get_node(receiver.Scope, c).symbol);
         bool UsesDirectValue(int symbol) => HasReceiver(symbol) || LocalRecordCaptures.Contains(symbol) ||
-            OmittedParameters.Contains(symbol) || LocalCallbackCaptures.Contains(symbol) || HasScalarArray(symbol);
+            OmittedParameters.Contains(symbol) || LocalCallbackCaptures.Contains(symbol) || HasScalarArray(symbol) ||
+            capturedScalarArrayParameters.Contains(symbol);
         bool HasScalarArray(int symbol) =>
             localArrowScalarArrayCandidates.TryGetValue(symbol, out var candidate) &&
             localArrowReaders.ContainsKey(symbol) &&
@@ -443,7 +444,8 @@ internal sealed partial class MlirCapturePlan
             (!LocalArrowFunctions.TryGetValue(arrow.Sites.Function.symbol, out var selected) || ReferenceEquals(selected, arrow)) &&
             arrow.Captures.All(node => get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String ||
                 HasIntegerArray(node) || HasRecord(node) || HasReceiver(node.symbol) || OmittedParameters.Contains(node.symbol) ||
-                LocalCallbackCaptures.Contains(node.symbol) || HasScalarArray(node.symbol)) &&
+                LocalCallbackCaptures.Contains(node.symbol) || HasScalarArray(node.symbol) ||
+                capturedScalarArrayParameters.Contains(node.symbol)) &&
             arrow.Captures.Count(HasIntegerArray) <= 1)
             .Select(arrow => arrow.Sites.Function.symbol).ToHashSet();
         // One rejected arrow can invalidate other arrows through their shared cells.
