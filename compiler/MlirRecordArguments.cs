@@ -10,7 +10,7 @@ internal sealed partial class MlirPlainClasses
     internal const string SelfRecordField = "\"self\"";
     internal const string SelfListField = "\"self_list\"";
     const string NestedListField = "!tsnet.clr_record_list";
-    const string NestedRecordField = "!tsnet.clr_record";
+    internal const string NestedRecordField = "!tsnet.clr_record";
     internal const string SelfOrderedMapField = "\"self_ordered_map\"";
     internal readonly Dictionary<int, Field[]> RecordResults = [];
     internal readonly Dictionary<int, Field[]> MissingRecords = [];
@@ -361,6 +361,7 @@ internal sealed partial class MlirPlainClasses
         var recursiveLiterals = new Dictionary<int, RecordBinding>();
         var nestedElements = new Dictionary<(RecordBinding Owner, int Name), RecordBinding>();
         var nestedRecords = new Dictionary<(RecordBinding Owner, int Name), RecordBinding>();
+        var nestedRecordWrites = new Dictionary<int, RecordBinding>();
         var pendingRecordReads = new List<(RecordBinding Owner, int Read, RecordBinding Destination)>();
         var recordReads = new HashSet<int>();
         var selfListProjections = new HashSet<(RecordBinding Owner, int Name)>();
@@ -746,14 +747,16 @@ internal sealed partial class MlirPlainClasses
                 binding.Lexical is { IsParameter: false, Scope: > 0, Source.constant: true } local &&
                 local.Source.left == id && N(value) is { kind: NodeKind.Object, left: 0, right: 0, third: 0,
                     fourth: 0, children: 0, constant: false }
-                    ? emptyObjectInitializer : LiteralFieldStorage(value), allowDeletionHint: true,
+                    ? emptyObjectInitializer : NestedSelfFieldReceiver(binding, value) != null
+                        ? SelfRecordField : LiteralFieldStorage(value), allowDeletionHint: true,
                 packedPrimitive: value => captures.IsPackedPrimitive(value, c)) is { } fields &&
                 !RecordLiterals.ContainsKey(id))
             {
                 foreach (var field in fields.Where(field => field.Storage == SelfRecordField))
                 {
                     int initializer = field.Initializer;
-                    var receiver = Origin(initializer) ?? SelfFieldReceiver(initializer);
+                    var nestedReceiver = NestedSelfFieldReceiver(binding, initializer);
+                    var receiver = nestedReceiver ?? Origin(initializer) ?? SelfFieldReceiver(initializer);
                     // A rebinding can read the old value of the local.
                     if (incoming[initializer] != 1 || receiver == null || consumed.Contains(initializer) ||
                         receiver == binding && !rebindsLocal)
@@ -767,7 +770,8 @@ internal sealed partial class MlirPlainClasses
                         binding.Unsupported = true;
                         return;
                     }
-                    Connect(binding, receiver);
+                    if (nestedReceiver != null) recordReads.Add(initializer);
+                    else Connect(binding, receiver);
                 }
                 foreach (var field in fields.Where(field => field.Storage == NestedRecordField))
                 {
@@ -950,6 +954,16 @@ internal sealed partial class MlirPlainClasses
                 LinkedPropertyRead(id) != id) return null;
             int member = captures.Parents.at(id);
             return member != 0 && access.name == N(member).name ? Origin(access.left) : null;
+        }
+
+        RecordBinding NestedSelfFieldReceiver(RecordBinding destination, int id)
+        {
+            if (!destination.NestedRecord || LinkedPropertyRead(id) != id) return null;
+            var access = N(id);
+            var receiver = Origin(access.left);
+            return receiver != null &&
+                FindFieldThroughAliases(receiver, RecordReadName(access, c), nestedRecords) == destination
+                ? receiver : null;
         }
 
         static bool IsMissing(Node node) => node.kind == NodeKind.Undefined &&
@@ -1351,6 +1365,21 @@ internal sealed partial class MlirPlainClasses
             consumed.Remove(read);
             consumed.Remove(N(read).left);
         }
+
+        if (nestedRecords.Count != 0)
+            foreach (int id in ids)
+            {
+                var write = N(id);
+                if (!MlirCapturePlan.PlainAssignment(write, c) || incoming[id] != 1 ||
+                    N(write.left) is not { kind: NodeKind.Property, left: not 0 } field ||
+                    RecordReadName(field, c) == 0 || incoming[write.left] != 1 || incoming[field.left] != 1 ||
+                    Origin(field.left) is not {} receiver || captures.InDeadBranch(id, c, incoming) ||
+                    FindFieldThroughAliases(receiver, field.name, nestedRecords) is not {} child) continue;
+
+                nestedRecordWrites.Add(id, child);
+                if (!MlirCapturePlan.IsExplicitUndefined(write.right, c))
+                    AddInput(child, write.right);
+            }
 
         // A literal can reach a nested field through an alias or parameter.
         // Finish these inputs before checking all reads of their elements.
@@ -2092,7 +2121,9 @@ internal sealed partial class MlirPlainClasses
                         literals.Any(literal => literal.Value.Any(field => field.Name == child.Key &&
                             field.Storage != NestedRecordField && !(field.Storage == missingField &&
                                 MlirCapturePlan.IsExplicitUndefined(field.Initializer, c)))) ||
-                        assignments.Any(write => N(N(write).left).name == child.Key) ||
+                        assignments.Any(write => N(N(write).left).name == child.Key &&
+                            (!nestedRecordWrites.TryGetValue(write, out var target) ||
+                             valid.GetValueOrDefault(target) != childRoot)) ||
                         !optionalFields.TryAdd(child.Key, new(child.Key, 0, NestedRecordField, layouts[childRoot]))))
                     continue;
             }
@@ -2329,7 +2360,10 @@ internal sealed partial class MlirPlainClasses
             if (assignments.Length != 0 &&
                 (component.Any(binding => binding.List != null && binding.Assignments.Count != 0 ||
                      UnsupportedMissingWrite(binding)) ||
-                 assignments.Any(id => Writes.ContainsKey(id) || !nestedListWrites.Contains(id) && !captures.OwnedArrayRecordFields.ContainsKey(id) &&
+                 assignments.Any(id => Writes.ContainsKey(id) || !nestedListWrites.Contains(id) &&
+                     !(nestedRecordWrites.ContainsKey(id) &&
+                       fields.GetValueOrDefault(N(N(id).left).name)?.Storage == NestedRecordField) &&
+                     !captures.OwnedArrayRecordFields.ContainsKey(id) &&
                      !ScalarAssignmentFits(N(id), fields)))) continue;
             if (component.Any(binding => binding.Patterns.Count != 0))
             {

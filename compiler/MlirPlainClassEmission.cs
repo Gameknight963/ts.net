@@ -402,7 +402,9 @@ internal sealed partial class MlirFrontend
             }
 
             Value value;
-            if (field.Storage is "!tsnet.number" or "!tsnet.optional_boolean" && MlirCapturePlan.IsExplicitUndefined(node.right, C))
+            if (field.Storage == MlirPlainClasses.NestedRecordField && MlirCapturePlan.IsExplicitUndefined(node.right, C))
+                value = MissingRecord(MemberStorage(receiver, field));
+            else if (field.Storage is "!tsnet.number" or "!tsnet.optional_boolean" && MlirCapturePlan.IsExplicitUndefined(node.right, C))
                 value = (field.Storage == "!tsnet.number" ? Constant(0) : Boolean(false)) with { Defined = Boolean(false).Name };
             else if (field.Storage == PrimitiveValueStorage)
                 value = PrimitiveArgument(node.right);

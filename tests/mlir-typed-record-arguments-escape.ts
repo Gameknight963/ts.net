@@ -240,3 +240,16 @@ function callBeforeRecordInitialization(): void {
     console.log(read());
 }
 callBeforeRecordInitialization();
+
+interface NullablePartPointer { index: number; part: { size: number } | null | undefined; }
+function inspectNullablePart(pointer: NullablePartPointer): void {
+    const part = pointer.part;
+    console.log(part === null, part === undefined, part ? part.size : 0);
+}
+function clearPartWithNull(pointer: NullablePartPointer): void {
+    pointer.part = null;
+}
+const nullablePartPointer: NullablePartPointer = { index: 0, part: { size: 3 } };
+inspectNullablePart(nullablePartPointer);
+clearPartWithNull(nullablePartPointer);
+inspectNullablePart(nullablePartPointer);

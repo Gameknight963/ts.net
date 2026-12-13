@@ -1213,6 +1213,27 @@ function capturedOptionsRecord(): void {
 }
 capturedOptionsRecord();
 
+interface ReplaceablePart { size: number; previous?: ReplaceablePart; }
+interface ReplaceablePointer { index: number; part?: ReplaceablePart; }
+function replacePart(pointer: ReplaceablePointer, nextSize: number): void {
+    pointer.part = { size: nextSize, previous: pointer.part };
+}
+function clearPart(pointer: ReplaceablePointer): void {
+    pointer.part = undefined;
+}
+function partSize(pointer: ReplaceablePointer): number {
+    const part = pointer.part;
+    return part ? part.size : 0;
+}
+const originalPart: ReplaceablePart = { size: 2 };
+const partPointer: ReplaceablePointer = { index: 0, part: originalPart };
+const partPointerAlias = partPointer;
+replacePart(partPointer, 5);
+originalPart.size = 7;
+console.log(partSize(partPointerAlias), partPointerAlias.part!.previous!.size);
+clearPart(partPointerAlias);
+console.log(partSize(partPointer));
+
 interface TextRecord { label?: string }
 
 function updateLabel(label: string, clear: boolean): string {
