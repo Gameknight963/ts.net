@@ -26,6 +26,11 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> NullableRecordListValues = [];
     internal readonly HashSet<int> MissingScheduledListArguments = [];
     internal readonly HashSet<int> PresentRecordListChoices = [];
+    internal readonly HashSet<int> CompletionListChoices = [];
+    internal readonly HashSet<int> CompletionListResults = [];
+    internal readonly HashSet<int> CompletionListBindings = [];
+    internal readonly HashSet<int> CompletionListProjections = [];
+    internal readonly Dictionary<int, (int Value, bool Equal)> ListTrueComparisons = [];
     internal readonly Dictionary<int, Node> RecordSortComparators = [];
     internal sealed record RecordSort(Node Comparator, int[] Reads, int Capture);
     sealed record RecordListFlow(HashSet<int> Results, Dictionary<int, bool> Bindings,
@@ -36,6 +41,11 @@ internal sealed partial class MlirPlainClasses
         internal readonly HashSet<int> UndefinedReturns = [];
         internal readonly HashSet<int> NullableValues = [];
         internal readonly HashSet<int> PresentChoices = [];
+        internal readonly HashSet<int> CompletionChoices = [];
+        internal readonly HashSet<int> CompletionResults = [];
+        internal readonly HashSet<int> CompletionBindings = [];
+        internal readonly HashSet<int> CompletionProjections = [];
+        internal readonly Dictionary<int, (int Value, bool Equal)> TrueComparisons = [];
         internal readonly HashSet<int> ScheduledParameters = [];
         internal readonly Dictionary<int, int> MissingScheduledArguments = [];
     }
@@ -542,6 +552,11 @@ internal sealed partial class MlirPlainClasses
                 if (id == 0 || incoming[reference] != 1 || incoming[id] != 1) return;
                 var member = N(id);
                 if (IsTruthRead(reference, c, captures.Parents, incoming)) continue;
+                if (TrueComparison(id) is {} test && test.Value == reference)
+                {
+                    flow.TrueComparisons.Add(id, test);
+                    continue;
+                }
                 if (member is { kind: NodeKind.ForOf, constant: true, left: not 0, third: 0,
                         fourth: not 0, children: 0 } && member.right == reference && nullableItem == 0)
                 {
@@ -673,7 +688,7 @@ internal sealed partial class MlirPlainClasses
                 .Any(values => values.Any(value => !checkedValues.Contains(value))))
                 return;
             flow.Results.UnionWith(requiredReturns.Keys);
-            if (!ValidateNullableUses()) return;
+            if (!ValidateNullableUses() || !ValidateCompletionUses()) return;
             if (copyMaps.Count != 0 && (replacements.Count != 0 || deferredItems.Count != 0 ||
                 records.Keys.Any(PrototypeCreations.ContainsKey))) return;
             if (predicates.Count != 0 && (flow.HasDefault || replacements.Count != 0 ||
@@ -909,10 +924,17 @@ internal sealed partial class MlirPlainClasses
                     int id = Parent(reference);
                     var consumer = N(id);
                     if (IsTruthRead(reference, c, captures.Parents, incoming)) continue;
+                    if (flow.TrueComparisons.ContainsKey(id)) continue;
                     if (iterations.Contains(id) && consumer.right == reference) continue;
                     if (consumer.left == reference)
                     {
                         if (consumer.kind == NodeKind.Expression || indices.Contains(id) || lengths.Contains(id)) continue;
+                        if (flow.PresentChoices.Contains(id) && TrueLiteral(consumer.right))
+                        {
+                            // The fallback replaces undefined with true. Its result is not nullable here.
+                            flow.CompletionChoices.Add(id);
+                            continue;
+                        }
                         if (flow.Assertions.Contains(id))
                         {
                             values.Enqueue(id);
@@ -944,6 +966,87 @@ internal sealed partial class MlirPlainClasses
                 }
                 return true;
             }
+
+            bool ValidateCompletionUses()
+            {
+                // A read that accepted a list may still be invalid on the true alternative.
+                var values = new Queue<int>(flow.CompletionChoices);
+                var seen = new HashSet<int>();
+                while (values.TryDequeue(out int reference))
+                {
+                    if (!seen.Add(reference) || captures.InDeadBranch(reference, c, incoming)) continue;
+                    if (!checkedValues.Contains(reference)) return false;
+                    int id = Parent(reference);
+                    var consumer = N(id);
+                    if (IsTruthRead(reference, c, captures.Parents, incoming) ||
+                        flow.TrueComparisons.ContainsKey(id)) continue;
+                    if (consumer.left != reference) return false;
+                    if (consumer.kind == NodeKind.Expression) continue;
+                    if (flow.PresentChoices.Contains(id) && TrueLiteral(consumer.right))
+                    {
+                        if (flow.CompletionChoices.Add(id)) values.Enqueue(id);
+                        continue;
+                    }
+                    if (consumer.kind == NodeKind.Return)
+                    {
+                        int symbol = N(FunctionOwner(id)).symbol;
+                        if (!requiredReturns.ContainsKey(symbol)) return false;
+                        if (flow.CompletionResults.Add(symbol))
+                            foreach (int call in ListCallSites()[symbol].Calls) values.Enqueue(call);
+                        continue;
+                    }
+                    if (consumer.kind == NodeKind.Variable &&
+                        flow.Bindings.TryGetValue(consumer.symbol, out bool moduleAlias))
+                    {
+                        if (moduleAlias || !consumer.constant || captures.Captured.Contains(consumer.symbol)) return false;
+                        if (flow.CompletionBindings.Add(consumer.symbol))
+                            foreach (int read in names[consumer.symbol])
+                            {
+                                if (captures.InDeadBranch(read, c, incoming)) continue;
+                                if (FunctionOwner(read) != FunctionOwner(id) ||
+                                    !captures.BindingPrecedes(id, read, incoming, c)) return false;
+                                values.Enqueue(read);
+                            }
+                        continue;
+                    }
+                    if ((!indices.Contains(id) && !lengths.Contains(id) && !flow.Assertions.Contains(id)) ||
+                        N(reference) is not { kind: NodeKind.Name } name ||
+                        !flow.CompletionBindings.Contains(name.symbol) || !ExcludesTrue(reference, name.symbol)) return false;
+                    flow.CompletionProjections.Add(reference);
+                }
+                return true;
+            }
+
+            bool ExcludesTrue(int reference, int symbol)
+            {
+                for (int child = reference, parent = Parent(child); parent != 0; child = parent, parent = Parent(child))
+                {
+                    if (incoming[parent] != 1 || N(parent).kind == NodeKind.Function) return false;
+                    var branch = N(parent);
+                    if (branch.kind == NodeKind.If && TrueComparison(branch.left) is {} test &&
+                        N(test.Value) is { kind: NodeKind.Name } name && name.symbol == symbol &&
+                        (test.Equal ? branch.third : branch.right) == child) return true;
+                }
+                return false;
+            }
+
+            (int Value, bool Equal)? TrueComparison(int id)
+            {
+                if (id == 0 || incoming[id] != 1 || N(id) is not
+                    { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } comparison)
+                    return null;
+                int op = get_token(comparison.token, c).text;
+                bool equal = is_text(op, "===", c);
+                if (!equal && !is_text(op, "!==", c)) return null;
+                if (incoming[comparison.left] != 1 || incoming[comparison.right] != 1) return null;
+                if (TrueLiteral(comparison.right)) return (comparison.left, equal);
+                if (TrueLiteral(comparison.left)) return (comparison.right, equal);
+                return null;
+            }
+
+            bool TrueLiteral(int id) => N(id) is
+                { kind: NodeKind.Boolean, left: 0, right: 0, third: 0, fourth: 0, children: 0 } literal &&
+                is_text(get_token(literal.token, c).text, "true", c);
 
             bool Standalone(int expression) => expression != 0 && incoming[expression] == 1 &&
                 N(Parent(expression)) is { kind: NodeKind.Expression } statement && statement.left == expression;
@@ -1238,7 +1341,12 @@ internal sealed partial class MlirPlainClasses
             UndefinedRecordListReturns.UnionWith(flow.UndefinedReturns);
             NullableRecordListValues.UnionWith(flow.NullableValues);
             MissingScheduledListArguments.UnionWith(flow.MissingScheduledArguments.Keys);
-            PresentRecordListChoices.UnionWith(flow.PresentChoices);
+            PresentRecordListChoices.UnionWith(flow.PresentChoices.Except(flow.CompletionChoices));
+            CompletionListChoices.UnionWith(flow.CompletionChoices);
+            CompletionListResults.UnionWith(flow.CompletionResults);
+            CompletionListBindings.UnionWith(flow.CompletionBindings);
+            CompletionListProjections.UnionWith(flow.CompletionProjections);
+            foreach (var (comparison, test) in flow.TrueComparisons) ListTrueComparisons.TryAdd(comparison, test);
             foreach (var sites in flow.LocalCalls.Values) captures.RequireLocalRecordCalls(sites);
             foreach (var (symbol, moduleAlias) in flow.Bindings)
             {

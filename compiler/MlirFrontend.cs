@@ -509,7 +509,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             captures.PlainClasses.RecordStringLocals.Contains(node.symbol))
             return "!tsnet.string";
         if (node.kind == NodeKind.Function && captures.PlainClasses.ListResults.TryGetValue(node.symbol, out var list))
-            return PlainClassType(list, list: true);
+            return captures.PlainClasses.CompletionListResults.Contains(node.symbol)
+                ? ListCompletionType(PlainClassType(list, list: true)) : PlainClassType(list, list: true);
         if (node.kind == NodeKind.Function && captures.PlainClasses.RecordResults.TryGetValue(node.symbol, out var record))
             return PlainClassType(record);
         if (node.kind == NodeKind.Function && captures.OwnedArrayReturns.TryGetValue(node.symbol, out var arrayResult))
@@ -534,7 +535,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.PlainClasses.Receivers.TryGetValue(node.symbol, out var fields)) return PlainClassType(fields);
         if (captures.PlainClasses.LocalInstances.TryGetValue(node.symbol, out fields)) return PlainClassType(fields);
         if (captures.PlainClasses.NestedRowBindings.TryGetValue(node.symbol, out fields)) return NestedRowType(fields);
-        if (captures.PlainClasses.Lists.TryGetValue(node.symbol, out fields)) return RecordCollectionType(node.symbol, fields);
+        if (captures.PlainClasses.Lists.TryGetValue(node.symbol, out fields))
+            return captures.PlainClasses.CompletionListBindings.Contains(node.symbol)
+                ? ListCompletionType(PlainClassType(fields, list: true)) : RecordCollectionType(node.symbol, fields);
         if (captures.ClosedScalarParameters.TryGetValue(node.symbol, out string closedScalar) ||
             captures.ClosedScalarLocals.TryGetValue(node.symbol, out closedScalar)) return closedScalar;
         if (captures.CallbackBooleanLocals.Contains(node.symbol)) return "i1";
@@ -1822,6 +1825,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         () => Call("__tsnet_box_number", "!tsnet.value", Constant(double.NaN)), addition.Source);
             }
             if (value.Type == type) return value;
+            if (IsListCompletionType(type) && value.Type == CompletionListType(type))
+                return PackListCompletion(value, Boolean(false));
             if (type == ErrorStorage && IsErrorStorage(value.Type)) return AsBaseError(value, node);
             if (MlirCapturePlan.ViewStorageForArray(value.Type) is {} view && view == type) return AsArrayView(value, type, node);
             if (Paired(type) && value.Missing)
@@ -1858,6 +1863,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             => value.Defined == null ? result : Instruction($"arith.andi {value.Defined}, {result.Name} : i1", "i1");
         Value Truthy(Value value, Node node)
         {
+            if (IsListCompletionType(value.Type)) return ListCompletionTruthy(value);
             if (value.Type == StringOrByteViewStorage) return Call("__tsnet_text_or_bytes_truthy", "i1", value);
             if (value.Type == PrimitiveValueStorage) return Call("__tsnet_primitive_truthy", "i1", value);
             if (value.Type.StartsWith("!tsnet.clr_delegate<", StringComparison.Ordinal))
@@ -2891,6 +2897,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         bool EagerBinary(Node node, int id) => node.kind == NodeKind.Binary && owner.Op(node) is not ("&&" or "||") &&
             !owner.captures.ScheduledCallbackTypeTests.ContainsKey(id) &&
+            !owner.captures.PlainClasses.ListTrueComparisons.ContainsKey(id) &&
             !owner.captures.OwnedArrayPresenceComparisons.ContainsKey(id) &&
             !owner.captures.PlainClasses.RecordComparisons.Contains(id) &&
             !owner.captures.PrimitiveMissingComparisons.Contains(id) &&
@@ -2982,6 +2989,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value ExpressionCore(int id, bool discardResult = false, bool numericLogicalResult = false)
         {
+            if (owner.captures.PlainClasses.CompletionListProjections.Contains(id)) return CompletionList(Read(N(id)));
+            if (owner.captures.PlainClasses.ListTrueComparisons.TryGetValue(id, out var listComparison))
+                return CompareListToTrue(listComparison.Value, listComparison.Equal);
+            if (owner.captures.PlainClasses.CompletionListChoices.Contains(id)) return ListCompletionChoice(N(id).left);
             if (TryEmitInactiveWrapper(id, N(id), out var inactiveWrapper)) return inactiveWrapper;
             if (TryNumberStringArrayOperation(id, N(id), discardResult, out var numberStringArray)) return numberStringArray;
             if (owner.captures.PlainClasses.TupleMapCreations.TryGetValue(id, out var tupleMapFields))

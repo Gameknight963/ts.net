@@ -501,6 +501,7 @@ try {
         'mlir-scheduled-list-callback','mlir-scheduled-list-callback-effect','mlir-scheduled-list-callback-multiple',
         'mlir-scheduled-list-callback-late-guard',
         'mlir-scheduled-optional-callback-list','mlir-scheduled-optional-callback-list-effect',
+        'mlir-record-list-completion','mlir-record-list-completion-other-guard',
         'mlir-forwarded-list-callback','mlir-forwarded-list-callback-multiple','mlir-forwarded-list-callback-alias-tdz','mlir-forwarded-list-callback-write-effect',
         'mlir-forwarded-list-callback-default-effect',
         'mlir-typed-string-array-predicates','mlir-typed-string-array-predicates-escape',
@@ -548,6 +549,7 @@ try {
                 'mlir-scheduled-list-callback-effect','mlir-scheduled-list-callback-multiple',
                 'mlir-scheduled-list-callback-late-guard',
                 'mlir-scheduled-optional-callback-list-effect',
+                'mlir-record-list-completion-other-guard',
                 'mlir-forwarded-list-callback-multiple','mlir-forwarded-list-callback-alias-tdz','mlir-forwarded-list-callback-write-effect',
                 'mlir-forwarded-list-callback-default-effect',
                 'mlir-typed-empty-string-array-mixed',
@@ -590,6 +592,21 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation must emit the same forwarded callback calls'
+            }
+        }
+        if($fixture -eq 'mlir-record-list-completion'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.func @step_f\d+\([^\r\n]*\) -> !tsnet\.record_list_result' -or
+                $typedOutput -notmatch '"tsnet\.record_list_result_pack"' -or
+                $typedOutput -notmatch '"tsnet\.record_list_result_list"' -or
+                $typedOutput -notmatch '"tsnet\.record_list_result_flag"' -or
+                $typedOutput -notmatch 'func\.call @__tsnet_require_property_receiver' -or
+                $typedOutput -match 'func\.call @__tsnet_(frame_|call_|array\()'){
+                throw 'Expected a typed list completion result and a missing receiver check'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Both modes must emit the same typed list completion result'
             }
         }
         if($fixture -in @('mlir-scheduled-list-callback','mlir-recursive-timer-callback','mlir-scheduled-optional-callback-list')){
