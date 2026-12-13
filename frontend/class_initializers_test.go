@@ -51,6 +51,43 @@ export function run(): number { return 5; }
 // @ts-expect-error A runtime assignment can replace this function binding.
 tokenize = () => 9;
 `, importedParser, unusedImportedEntry, false, false},
+		{"regex construction", pureBase, `
+import Base from "./base.js";
+const chars = "abc";
+const pattern = new RegExp(` + "`[${chars}]+`" + `, "g");
+class Child extends Base {}
+export const singleton = new Child();
+export function parse(): number { return 5; }
+`, unusedEntry, false, true},
+		{"regex literal", pureBase, `
+import Base from "./base.js";
+const pattern = /x/;
+class Child extends Base {}
+export const singleton = new Child();
+export function parse(): number { return 5; }
+`, unusedEntry, false, true},
+		{"invalid regex", pureBase, `
+import Base from "./base.js";
+const pattern = new RegExp("[");
+class Child extends Base {}
+export const singleton = new Child();
+export function parse(): number { return 5; }
+`, unusedEntry, false, true},
+		{"shadowed regex constructor", pureBase, `
+import Base from "./base.js";
+class RegExp { constructor(value: string) { console.log(value); } }
+const pattern = new RegExp("x");
+class Child extends Base {}
+export const singleton = new Child();
+export function parse(): number { return 5; }
+`, unusedEntry, false, false},
+		{"regex template coercion", pureBase, `
+import Base from "./base.js";
+const pattern = new RegExp(` + "`${{ toString() { console.log('coerced'); return 'a'; } }}`" + `);
+class Child extends Base {}
+export const singleton = new Child();
+export function parse(): number { return 5; }
+`, unusedEntry, false, false},
 		{"base constructor", `export default class Base { constructor() { console.log("base"); } }`, pureLibrary, unusedEntry, false, false},
 		{"field initializer", pureBase, `
 import Base from "./base.js";
@@ -132,7 +169,13 @@ export function parse(): number { return 5; }
 							t.Errorf("class omitted = %t, want %t", omitted, test.omitted)
 						}
 					}
-					if binding := singleModuleConst(statement); binding != nil && binding.Name().Text() == "singleton" {
+					binding := singleModuleConst(statement)
+					if binding != nil && binding.Name().Text() == "pattern" {
+						if _, omitted := unused[statement]; omitted {
+							t.Error("regex initializer was removed")
+						}
+					}
+					if binding != nil && binding.Name().Text() == "singleton" {
 						singleton = true
 						if _, omitted := unused[statement]; omitted != test.omitted {
 							t.Errorf("singleton omitted = %t, want %t", omitted, test.omitted)

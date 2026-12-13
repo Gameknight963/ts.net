@@ -24,6 +24,7 @@ func (b *irBuilder) pristineClassInitializers(files []*ast.SourceFile, entry *as
 		if file == entry {
 			break
 		}
+		initializedStrings := map[*ast.Symbol]bool{}
 		for _, statement := range file.Statements.Nodes {
 			switch statement.Kind {
 			case ast.KindImportDeclaration, ast.KindExportDeclaration, ast.KindFunctionDeclaration,
@@ -67,7 +68,16 @@ func (b *irBuilder) pristineClassInitializers(files []*ast.SourceFile, entry *as
 					return removable
 				}
 				value := binding.Initializer()
+				if b.initializedString(value, initializedStrings) {
+					initializedStrings[b.moduleBinding(b.c.GetSymbolAtLocation(binding.Name()))] = true
+					continue
+				}
 				if b.moduleLiteralHasNoEffects(value) || functionExpression(value) {
+					continue
+				}
+				// Preserve the regex initializer, which can throw. If it finishes,
+				// it has not exposed a class binding or invoked user code.
+				if b.pristineRegExpInitializer(value, initializedStrings) {
 					continue
 				}
 				if value != nil && value.Kind == ast.KindNewExpression {
@@ -85,6 +95,55 @@ func (b *irBuilder) pristineClassInitializers(files []*ast.SourceFile, entry *as
 		}
 	}
 	return removable
+}
+
+func (b *irBuilder) initializedString(value *ast.Node, initialized map[*ast.Symbol]bool) bool {
+	if value == nil {
+		return false
+	}
+	switch value.Kind {
+	case ast.KindStringLiteral, ast.KindNoSubstitutionTemplateLiteral:
+		return true
+	case ast.KindIdentifier:
+		symbol := b.c.GetSymbolAtLocation(value)
+		return symbol != nil && symbol.Flags&ast.SymbolFlagsAlias == 0 && initialized[b.moduleBinding(symbol)]
+	case ast.KindParenthesizedExpression:
+		return b.initializedString(value.Expression(), initialized)
+	case ast.KindTemplateExpression:
+		for _, span := range value.AsTemplateExpression().TemplateSpans.Nodes {
+			if !b.initializedString(span.AsTemplateSpan().Expression, initialized) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func (b *irBuilder) pristineRegExpInitializer(value *ast.Node, initialized map[*ast.Symbol]bool) bool {
+	if value == nil {
+		return false
+	}
+	if value.Kind == ast.KindRegularExpressionLiteral {
+		return true
+	}
+	if value.Kind != ast.KindNewExpression {
+		return false
+	}
+	construction := value.AsNewExpression()
+	target := construction.Expression
+	if target.Kind != ast.KindIdentifier || target.Text() != "RegExp" || !b.isBuiltinIdentifier(target) {
+		return false
+	}
+	if construction.Arguments == nil {
+		return true
+	}
+	for _, argument := range construction.Arguments.Nodes {
+		if !b.initializedString(argument, initialized) {
+			return false
+		}
+	}
+	return true
 }
 
 func (b *irBuilder) defaultConstructionHasNoEffects(class *ast.Node, file *ast.SourceFile, order map[*ast.SourceFile]int) bool {
