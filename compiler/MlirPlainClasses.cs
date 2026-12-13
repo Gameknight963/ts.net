@@ -1247,6 +1247,7 @@ internal sealed partial class MlirPlainClasses
                 int source = receiver;
                 int propertyId = Parent(receiver);
                 if (propertyId == 0 || incoming[receiver] != 1 || incoming[propertyId] != 1) return false;
+                if (captures.WeakMapKeys.Contains(receiver)) return true;
                 var property = N(propertyId);
                 // The wrapper keeps the same checker type and cannot change
                 // the layout proved for the receiver underneath it.

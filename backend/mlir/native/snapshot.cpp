@@ -108,6 +108,7 @@ Object type(mlir::Type t) {
     if (auto map = mlir::dyn_cast<tsnet::ClrOrderedRecordMapType>(t)) return clrRecordType(map.getFields(), "clr_ordered_record_map");
     if (auto list = mlir::dyn_cast<tsnet::ClrRecordListType>(t)) return clrRecordType(list.getFields(), "clr_record_list");
     if (auto result = mlir::dyn_cast<tsnet::RecordListResultType>(t)) return clrRecordType(result.getFields(), "record_list_result");
+    if (auto map = mlir::dyn_cast<tsnet::ClrWeakMapType>(t)) return Object{{"kind", "clr_weak_map"}, {"element", type(map.getElementType())}};
     if (auto list = mlir::dyn_cast<tsnet::ClrListType>(t)) return Object{{"kind", "clr_list"}, {"element", type(list.getElementType())}};
     if (t.isF64()) return Object{{"kind", "f64"}};
     if (t.isIndex()) return Object{{"kind", "index"}};

@@ -1,0 +1,138 @@
+using static Tsnet.Compiler.CompilerFunctions;
+
+namespace Tsnet.Compiler;
+
+internal sealed partial class MlirCapturePlan
+{
+    internal readonly Dictionary<int, string> WeakMapBindings = [];
+    internal readonly Dictionary<int, string> WeakMapConstructions = [];
+    internal readonly Dictionary<int, (string Method, string ValueType)> WeakMapCalls = [];
+    internal readonly HashSet<int> WeakMapKeys = [];
+
+    void PlanWeakMaps(Compiler c)
+    {
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        bool Text(int id, string value) => is_text(id, value, c);
+        var nodes = Enumerable.Range(1, c.node_store.count());
+        var builtins = nodes.Where(id => N(id).kind == NodeKind.BuiltinNamespace &&
+            Text(get_token(N(id).token, c).text, "WeakMap")).ToArray();
+        if (builtins.Length == 0) return;
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var names = nodes.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => Text(N(id).name, "eval")) ||
+            nodes.Any(id => N(id).kind == NodeKind.BuiltinNamespace && Text(get_token(N(id).token, c).text, "globalThis")))
+            return;
+        // An exposed constructor or prototype can change method dispatch.
+        if (builtins.Any(id => incoming[id] != 1 || N(Parents.at(id)) is not
+                { kind: NodeKind.Construct, right: 0, third: 0, fourth: 0 } creation || creation.left != id))
+            return;
+
+        var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
+        var module = ModuleVariableDeclarations(c.statements, c).ToHashSet();
+        foreach (int builtin in builtins)
+        {
+            int creation = Parents.at(builtin), declaration = Parents.at(creation);
+            var source = N(declaration);
+            if (incoming[creation] != 1 || N(creation).children != 0 ||
+                source is not { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0, children: 0 } ||
+                source.left != creation || !Declarations.TryGetValue(declaration, out var binding) ||
+                binding.IsVar || binding.IsParameter || declarations[source.symbol].Count() != 1 ||
+                (binding.Scope == 0 ? !module.Contains(declaration) : Captured.Contains(source.symbol))) continue;
+
+            var calls = new Dictionary<int, string>();
+            var keys = new HashSet<int>();
+            string valueType = null;
+            if (!names[source.symbol].All(Use) || valueType == null) continue;
+            string type = $"!tsnet.clr_weak_map<{valueType}>";
+            WeakMapBindings.Add(source.symbol, type);
+            WeakMapConstructions.Add(creation, type);
+            foreach (var (call, method) in calls) WeakMapCalls.Add(call, (method, valueType));
+            WeakMapKeys.UnionWith(keys);
+
+            bool Use(int read)
+            {
+                for (int current = read; current != 0;)
+                {
+                    int parent = Parents.at(current);
+                    var member = N(parent);
+                    if (incoming[current] != 1) return false;
+                    if (member is { kind: NodeKind.Expression } && member.left == current) return current != read;
+                    if (member is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } ||
+                        member.left != current || incoming[parent] != 1) return false;
+                    int callId = Parents.at(parent);
+                    var call = N(callId);
+                    if (call is not { kind: NodeKind.Call, children: not 0, right: 0, third: 0, fourth: 0 } ||
+                        call.left != parent || incoming[callId] != 1) return false;
+                    var key = N(call.children);
+                    if (key.kind == NodeKind.Spread || incoming[call.children] != 1) return false;
+                    string method = Text(member.name, "set") ? "set" : Text(member.name, "get") ? "get" :
+                        Text(member.name, "has") ? "has" : Text(member.name, "delete") ? "delete" : null;
+                    if (method == null) return false;
+                    if (method == "set")
+                    {
+                        var value = N(key.next);
+                        if (key.next == 0 || value.next != 0 || value.kind == NodeKind.Spread) return false;
+                        if (value.kind != NodeKind.Undefined)
+                        {
+                            if (value.type == 0) return false;
+                            string storage = get_type(value.type, c).kind switch
+                            {
+                                TypeKind.Number => "!tsnet.number",
+                                TypeKind.Boolean => "!tsnet.optional_boolean",
+                                TypeKind.String => "!tsnet.optional_string",
+                                _ => null
+                            };
+                            if (storage == null || valueType != null && valueType != storage) return false;
+                            valueType = storage;
+                        }
+                    }
+                    else if (key.next != 0) return false;
+                    calls.Add(callId, method);
+                    keys.Add(call.children);
+                    if (method != "set") return true;
+                    current = callId;
+                }
+                return false;
+            }
+        }
+    }
+}
+
+internal sealed partial class MlirFrontend
+{
+    sealed partial class Body
+    {
+        Value EmitWeakMapCall(Node node, string method, string valueType)
+        {
+            var map = Expression(N(node.left).left);
+            var key = Expression(node.children);
+            if (!key.Type.StartsWith("!tsnet.clr_record<", StringComparison.Ordinal))
+                throw RejectTyped(node, "A WeakMap key needs a proven CLR object");
+            string operands = $"{map.Name}, {key.Name}";
+            string types = $"{map.Type}, {key.Type}";
+            if (method == "set")
+            {
+                int source = N(node.children).next;
+                var value = valueType switch
+                {
+                    "!tsnet.optional_string" => StringOperand(source),
+                    "!tsnet.number" => OptionalNumberOperand(source, node),
+                    "!tsnet.optional_boolean" => N(source).kind == NodeKind.Undefined
+                        ? MissingWeakMapBoolean(source) : Convert(Expression(source), "i1", node),
+                    _ => Convert(Expression(source), valueType, node)
+                };
+                value = Pack(value);
+                operands += $", {value.Name}";
+                types += $", {value.Type}";
+            }
+            string resultType = method == "set" ? map.Type : method == "get" ? valueType : "i1";
+            return Unpack(Instruction($"\"tsnet.clr_weak_map_call\"({operands}) {{method = \"{method}\"}} : ({types}) -> {resultType}", resultType));
+        }
+
+        Value MissingWeakMapBoolean(int source)
+        {
+            if (N(source).left != 0) DiscardExpression(N(source).left);
+            return Boolean(false) with { Defined = Boolean(false).Name };
+        }
+    }
+}

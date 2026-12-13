@@ -1,6 +1,23 @@
 using System;
 using System.Runtime.CompilerServices;
 
+public sealed class TypedWeakMap<T>
+{
+    sealed class Cell { internal T Value; }
+    readonly ConditionalWeakTable<object, Cell> entries = new();
+
+    public void Set(object key, T value)
+    {
+        if (key == null)
+            throw Js.MakeThrown(new JsCaughtError("TypeError", "Invalid value used as weak map key"));
+        entries.GetValue(key, static _ => new Cell()).Value = value;
+    }
+
+    public T Get(object key) => key != null && entries.TryGetValue(key, out var cell) ? cell.Value : default;
+    public bool Has(object key) => key != null && entries.TryGetValue(key, out _);
+    public bool Delete(object key) => key != null && entries.Remove(key);
+}
+
 public sealed class JsWeakCollection : JsDescriptorObject
 {
     sealed class Cell(object value) { internal object Value = value; }

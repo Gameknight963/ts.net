@@ -25,7 +25,7 @@ struct Inliner : mlir::DialectInlinerInterface {
             ErrorNewOp, ErrorBaseOp, ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
             ClrListAppendOp, ClrListReadOp, ClrListWriteOp, ClrListIndexOfOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp, ClrListReverseOp,
             RecordListResultPackOp, RecordListResultListOp, RecordListResultFlagOp,
-            ClrRecordMapNewOp, ClrRecordMapReadOp, ClrRecordMapWriteOp, ClrRecordMapKeysOp,
+            ClrRecordMapNewOp, ClrRecordMapReadOp, ClrRecordMapWriteOp, ClrRecordMapKeysOp, ClrWeakMapNewOp, ClrWeakMapCallOp,
             ClrDelegateOp, ClrDelegateCallOp, ClrDelegateNullOp, ClrDelegatePresentOp,
             ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp,
             StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>(op);
@@ -40,6 +40,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addTypes<ClrRecordType, ClrRecordListType, ClrListType, ClrRecordMapType, ClrNumericRecordMapType, ClrOrderedRecordMapType,
         ClrDelegateType, ClrNumberDelegateType, ClrNumberDelegateListType>();
     addTypes<RecordListResultType>();
+    addTypes<ClrWeakMapType>();
     addTypes<ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType, ClrNumberExecutorType>();
     addTypes<ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrNumberArrayDelegateType, ClrStringArrayListType>();
     addTypes<Uint8ArrayType, Uint32ArrayType, NumericArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringOrRegExpType, PrimitiveValueType, StringArrayType>();
@@ -52,6 +53,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addOperations<ClrDelegateOp, ClrDelegateCallOp, ClrDelegateNullOp, ClrDelegatePresentOp,
         ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp>();
     addOperations<ClrRecordMapNewOp, ClrRecordMapReadOp, ClrRecordMapWriteOp, ClrRecordMapKeysOp>();
+    addOperations<ClrWeakMapNewOp, ClrWeakMapCallOp>();
     addOperations<RecordListResultPackOp, RecordListResultListOp, RecordListResultFlagOp>();
     addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
         NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
@@ -334,6 +336,17 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     if (tag == "clr_string_array_list") return ClrStringArrayListType::get(getContext());
     if (tag == "clr_number_array_promise") return ClrNumberArrayPromiseType::get(getContext());
     if (tag == "clr_number_array_delegate") return ClrNumberArrayDelegateType::get(getContext());
+    if (tag == "clr_weak_map") {
+        mlir::Type element;
+        if (mlir::failed(parser.parseLess()) || mlir::failed(parser.parseType(element)) ||
+            mlir::failed(parser.parseGreater())) return {};
+        if (!mlir::isa<NumberType, OptionalBooleanType, OptionalStringType, ClrRecordType,
+                ClrRecordListType, ClrListType, StringArrayType>(element)) {
+            parser.emitError(parser.getNameLoc(), "CLR weak map requires an optional or reference value type");
+            return {};
+        }
+        return ClrWeakMapType::get(getContext(), element);
+    }
     if (tag == "clr_list") {
         mlir::Type element;
         if (mlir::failed(parser.parseLess()) || mlir::failed(parser.parseType(element)) ||
@@ -433,6 +446,9 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
     }
     if (auto map = mlir::dyn_cast<ClrOrderedRecordMapType>(type)) {
         printer << "clr_ordered_record_map<" << map.getFields() << '>'; return;
+    }
+    if (auto map = mlir::dyn_cast<ClrWeakMapType>(type)) {
+        printer << "clr_weak_map<" << map.getElementType() << '>'; return;
     }
     if (auto list = mlir::dyn_cast<ClrListType>(type)) {
         printer << "clr_list<" << list.getElementType() << '>'; return;
@@ -672,6 +688,31 @@ static bool recordMapKey(mlir::Type map, mlir::Type key) {
         : mlir::isa<StringType>(key);
 }
 
+mlir::LogicalResult ClrWeakMapNewOp::verify() {
+    auto *op = getOperation();
+    if (!op->getAttrs().empty() || !mlir::isa<ClrWeakMapType>(op->getResult(0).getType()))
+        return emitOpError("requires a CLR weak map result");
+    return mlir::success();
+}
+
+mlir::LogicalResult ClrWeakMapCallOp::verify() {
+    auto *op = getOperation();
+    auto method = op->getAttrOfType<mlir::StringAttr>("method");
+    if (!method || op->getAttrs().size() != 1 || op->getNumOperands() < 2 ||
+        !mlir::isa<ClrRecordType>(op->getOperand(1).getType()))
+        return emitOpError("requires a method, map and CLR object key");
+    auto map = mlir::dyn_cast<ClrWeakMapType>(op->getOperand(0).getType());
+    if (!map) return emitOpError("requires a CLR weak map receiver");
+    auto result = op->getResult(0).getType();
+    if (method.getValue() == "set" && op->getNumOperands() == 3 && result == map &&
+        op->getOperand(2).getType() == map.getElementType()) return mlir::success();
+    if (op->getNumOperands() == 2 &&
+        ((method.getValue() == "get" && result == map.getElementType()) ||
+         ((method.getValue() == "has" || method.getValue() == "delete") && result.isSignlessInteger(1))))
+        return mlir::success();
+    return emitOpError("weak map operation does not match its method and value type");
+}
+
 mlir::LogicalResult ClrRecordMapNewOp::verify() {
     auto *op = getOperation();
     if (!op->getAttrs().empty() || !recordMapElement(op->getResult(0).getType()))
@@ -909,7 +950,7 @@ mlir::LogicalResult LocalOp::verify() {
     if (!element.isF64() && !element.isSignlessInteger(1) &&
         !mlir::isa<StringType, ValueType, Uint8ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrRecordType, ClrRecordListType, ClrRecordMapType, ClrNumericRecordMapType, ClrOrderedRecordMapType,
             StringOrByteViewType, ClrListType, ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
-            ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrStringArrayListType, RecordListResultType>(element))
+            ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrStringArrayListType, RecordListResultType, ClrWeakMapType>(element))
         return emitOpError("requires a supported local element type");
     if (!getOperation()->getAttrs().empty()) return emitOpError("does not support attributes");
     return mlir::success();

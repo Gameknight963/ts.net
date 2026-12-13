@@ -521,6 +521,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.StringOrByteViewLocals.Contains(node.symbol)) return StringOrByteViewStorage;
         if (captures.TypedArrayBindings.TryGetValue(node.symbol, out var arrayType)) return arrayType;
         if (captures.NumericCollectionBindings.TryGetValue(node.symbol, out string collection)) return collection;
+        if (captures.WeakMapBindings.TryGetValue(node.symbol, out string weakMap)) return weakMap;
         if (captures.Uint8ArrayParameters.Contains(node.symbol)) return MlirCapturePlan.Uint8ArrayStorage;
         if (captures.ReturnedClosureBindings.TryGetValue(node.symbol, out int closure) ||
             node.kind == NodeKind.Function && captures.ReturnedClosureFactories.TryGetValue(node.symbol, out closure))
@@ -3223,6 +3224,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return ConvertOwnedArrayToBytes(conversion, n);
                     if (owner.captures.NumericCollectionConstructions.TryGetValue(id, out string collection))
                         return Call(TypedCollectionPrefix(collection) + (owner.captures.OrderedMapConstructions.Contains(id) ? "new_ordered" : "new"), collection);
+                    if (owner.captures.WeakMapConstructions.TryGetValue(id, out string weakMap))
+                        return Instruction($"\"tsnet.clr_weak_map_new\"() : () -> {weakMap}", weakMap);
                     if (owner.captures.NumberPromiseConstructors.Contains(id)) return NewTypedPromise(n);
                     if (owner.captures.PlainClasses.Constructions.TryGetValue(id, out var constructionPlan))
                         return ConstructPlainClass(n, constructionPlan, id == checkedClassConstruction);
@@ -3519,6 +3522,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return TypedCollectionVisit(n, visitor);
                     if (owner.captures.NumericCollectionCalls.TryGetValue(id, out var typedCollectionMethod))
                         return TypedCollectionCall(n, typedCollectionMethod);
+                    if (owner.captures.WeakMapCalls.TryGetValue(id, out var weakMap))
+                        return EmitWeakMapCall(n, weakMap.Method, weakMap.ValueType);
                     if (owner.captures.TypedCallbackCalls.TryGetValue(id, out var callback))
                         return InvokeTypedCallback(n, callback, owner.captures.DirectCallbackCalls.Contains(id),
                             owner.captures.ComparedCallbackCalls.Contains(id));

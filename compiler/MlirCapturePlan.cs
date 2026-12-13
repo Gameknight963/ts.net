@@ -286,6 +286,7 @@ internal sealed partial class MlirCapturePlan
         if (typedModuleStorage)
         {
             result.PlanDirectArrows(c);
+            result.PlanWeakMaps(c);
             result.PlanModuleFunctionAliases(c);
             result.PlanOptionProperties(c);
             result.PlanTypedArrays(c);

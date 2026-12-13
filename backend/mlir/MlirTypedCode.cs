@@ -66,6 +66,7 @@ internal static partial class MlirAssemblyEmitter
             "tsnet.clr_record_read" or "tsnet.clr_record_write" or "tsnet.error_new" or "tsnet.error_base" or
             "tsnet.record_list_result_pack" or "tsnet.record_list_result_list" or "tsnet.record_list_result_flag" or
             "tsnet.clr_record_map_new" or "tsnet.clr_record_map_read" or "tsnet.clr_record_map_write" or "tsnet.clr_record_map_keys" or
+            "tsnet.clr_weak_map_new" or "tsnet.clr_weak_map_call" or
             "tsnet.clr_list_new" or "tsnet.clr_list_append" or "tsnet.clr_list_read" or "tsnet.clr_list_write" or "tsnet.clr_list_index_of" or
             "tsnet.clr_list_count" or "tsnet.clr_list_copy" or "tsnet.clr_list_sort" or "tsnet.clr_list_reverse" or
             "tsnet.clr_number_delegate" or "tsnet.clr_number_delegate_call" or "tsnet.clr_number_resolve" or
@@ -75,7 +76,7 @@ internal static partial class MlirAssemblyEmitter
 
     static void CheckType(MlirType type, string function, MlirSourceLocation? source)
     {
-        if (type.Kind is "memref" or "clr_array_ref" or "clr_list" && type.Element is {} element)
+        if (type.Kind is "memref" or "clr_array_ref" or "clr_list" or "clr_weak_map" && type.Element is {} element)
         {
             CheckType(element, function, source);
             return;

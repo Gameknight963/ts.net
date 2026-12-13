@@ -71,6 +71,7 @@ internal sealed partial class MlirCapturePlan
                 RegExpBindings.Contains(node.symbol) ? RegExpStorage :
                 RegExpMatchBindings.Contains(node.symbol) ? RegExpMatchStorage :
                 NumericCollectionBindings.TryGetValue(node.symbol, out string collection) ? collection :
+                WeakMapBindings.TryGetValue(node.symbol, out string weakMap) ? weakMap :
                 ReturnedClosureBindings.TryGetValue(node.symbol, out int closure)
                 ? (TypedClosures[closure].ByteCaptureConstants != null ? Uint8ArrayStorage : UnaryClosureType) : kind switch
             {

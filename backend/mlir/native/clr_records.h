@@ -114,6 +114,14 @@ public:
     static constexpr llvm::StringLiteral name = "tsnet.clr_list";
     mlir::Type getElementType() const { return getImpl()->element; }
 };
+class ClrWeakMapType : public mlir::Type::TypeBase<ClrWeakMapType, mlir::Type, ClrListStorage,
+    mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrWeakMapType)
+    static constexpr llvm::StringLiteral name = "tsnet.clr_weak_map";
+    mlir::Type getElementType() const { return getImpl()->element; }
+};
 class ClrNumberDelegateType : public mlir::Type::TypeBase<ClrNumberDelegateType, mlir::Type, mlir::TypeStorage> {
 public:
     using Base::Base;
@@ -343,6 +351,22 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrListNewOp)
     static llvm::StringRef getOperationName() { return "tsnet.clr_list_new"; }
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { static const llvm::StringRef names[] = {"capacity"}; return names; }
+    mlir::LogicalResult verify();
+};
+class ClrWeakMapNewOp : public RecordOp<ClrWeakMapNewOp, mlir::OpTrait::ZeroOperands, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrWeakMapNewOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_weak_map_new"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
+class ClrWeakMapCallOp : public RecordOp<ClrWeakMapCallOp, mlir::OpTrait::VariadicOperands, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrWeakMapCallOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_weak_map_call"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { static const llvm::StringRef names[] = {"method"}; return names; }
     mlir::LogicalResult verify();
 };
 class ClrRecordMapNewOp : public RecordOp<ClrRecordMapNewOp, mlir::OpTrait::ZeroOperands, mlir::OpTrait::OneResult> {

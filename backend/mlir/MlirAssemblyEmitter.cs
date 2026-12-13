@@ -27,7 +27,7 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding BoxStringBinding = new("Tsnet.Runtime", "", "Js", "MlirBoxString");
     static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ClrArrayReference, ByteReadBuffer, ByteRecord, ByteView, Uint16View, TextDecoder, String, Value, Number, OptionalBoolean, OptionalString,
-        CollectionBlock, CollectionView, ClrRecord, ClrRecordList, RecordListResult, ClrRecordMap, ClrNumericRecordMap, ClrOrderedRecordMap, ClrList,
+        CollectionBlock, CollectionView, ClrRecord, ClrRecordList, RecordListResult, ClrRecordMap, ClrNumericRecordMap, ClrOrderedRecordMap, ClrList, ClrWeakMap,
         ClrRecordSelf, ClrRecordSelfList, ClrRecordSelfOrderedMap, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList, ClrStringArrayList,
         ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, StringArray, NumberStringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, StringOrByteView, PrimitiveValue, Void }
@@ -114,6 +114,7 @@ internal static partial class MlirAssemblyEmitter
         "clr_number_array_promise" => new(Kind.ClrNumberArrayPromise),
         "clr_number_array_delegate" => new(Kind.ClrNumberArrayDelegate),
         "clr_list" when t.Element is {} element => new(Kind.ClrList, List: new(UnborrowedType(element))),
+        "clr_weak_map" when t.Element is {} element => new(Kind.ClrWeakMap, List: new(UnborrowedType(element))),
         "clr_record" or "clr_record_list" or "record_list_result" or "clr_record_map" or "clr_numeric_record_map" or "clr_ordered_record_map" => new(t.Kind switch
             { "clr_record_list" => Kind.ClrRecordList, "record_list_result" => Kind.RecordListResult, "clr_record_map" => Kind.ClrRecordMap,
                 "clr_numeric_record_map" => Kind.ClrNumericRecordMap, "clr_ordered_record_map" => Kind.ClrOrderedRecordMap,
@@ -155,7 +156,7 @@ internal static partial class MlirAssemblyEmitter
             return new(Kind.Array, 1, element.Kind, element.Layout);
         if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrDelegate or
             Kind.ClrNumberDelegateList or Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList or
-            Kind.ClrNumberArrayPromise or Kind.ByteReadBuffer or Kind.ByteRecord or Kind.ByteView or Kind.Uint16View or Kind.StringOrByteView or Kind.TextDecoder or Kind.Error or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array or Kind.NumericArray or Kind.StringArray or Kind.NumberStringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch))
+            Kind.ClrNumberArrayPromise or Kind.ByteReadBuffer or Kind.ByteRecord or Kind.ByteView or Kind.Uint16View or Kind.StringOrByteView or Kind.TextDecoder or Kind.Error or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array or Kind.NumericArray or Kind.StringArray or Kind.NumberStringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch or Kind.ClrWeakMap))
             throw Unsupported("Unsupported memref element type");
         return new(Kind.Array, type.Shape[0], element.Kind, element.Layout, element.Signature, element.List);
     }
@@ -323,6 +324,16 @@ internal static partial class MlirAssemblyEmitter
             recordListResults.Add(layout, result);
             return result;
         }
+        int genericWeakMap = 0;
+        var weakMapTypes = new Dictionary<Storage, int>();
+        int WeakMapType(Storage storage)
+        {
+            if (weakMapTypes.TryGetValue(storage, out int type)) return type;
+            if (genericWeakMap == 0) genericWeakMap = plan.Ref("Tsnet.Runtime", "", "TypedWeakMap`1");
+            type = plan.GenericType(genericWeakMap, [IlType(storage.List!.Type)]);
+            weakMapTypes.Add(storage, type);
+            return type;
+        }
         int IlType(Storage storage) => storage.Kind switch
         {
             Kind.ClrArrayReference => ArrayReferenceType(storage.Element),
@@ -345,6 +356,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.ClrRecordList or Kind.ClrList or Kind.ClrNumberDelegateList or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList => ClrList(storage).Type,
             Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap =>
                 clrRecords.Map(storage.Layout!, storage.Kind).Type,
+            Kind.ClrWeakMap => WeakMapType(storage),
             Kind.Uint32Array => plan.ArrayType(-18),
             Kind.ByteView => byteView != 0 ? byteView : byteView = ViewType(-20),
             Kind.ByteRecord => byteRecord != 0 ? byteRecord : byteRecord = plan.Ref("Tsnet.Runtime", "", "TypedByteRecord"),
@@ -376,6 +388,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.Array when storage.Element == Kind.ClrRecord => plan.ArrayType(clrRecords.Record(storage.Layout!).Type),
             Kind.Array when storage.Element is Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap =>
                 plan.ArrayType(clrRecords.Map(storage.Layout!, storage.Element).Type),
+            Kind.Array when storage.Element == Kind.ClrWeakMap => plan.ArrayType(WeakMapType(new(Kind.ClrWeakMap, List: storage.List))),
             Kind.Array when storage.Element == Kind.Error => plan.ArrayType(IlType(new(Kind.Error, Layout: storage.Layout))),
             Kind.Array when storage.Element == Kind.ClrDelegate => plan.ArrayType(DelegateType(storage.Signature!)),
             Kind.Array when storage.Element is Kind.ClrRecordList or Kind.ClrList or Kind.ClrNumberDelegateList or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList =>
@@ -1534,6 +1547,7 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.ClrRecord => clrRecords.Record(Result().Layout!).Type,
                                 Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap =>
                                     clrRecords.Map(Result().Layout!, Result().Element).Type,
+                                Kind.ClrWeakMap => WeakMapType(new(Kind.ClrWeakMap, List: Result().List)),
                                 Kind.ClrRecordList or Kind.ClrList or Kind.ClrNumberDelegateList or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList =>
                                     ClrList(new(Result().Element, Layout: Result().Layout, List: Result().List)).Type,
                                 Kind.ClrDelegate => DelegateType(Result().Signature!),
@@ -1605,7 +1619,7 @@ internal static partial class MlirAssemblyEmitter
                             Ins(element.Kind switch
                             {
                                 Kind.Boolean => store ? 0x9c : 0x91,
-                                Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrNumberDelegateList or Kind.ClrDelegate or
+                                Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrWeakMap or Kind.ClrNumberDelegateList or Kind.ClrDelegate or
                                     Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList or Kind.ClrNumberArrayPromise or
                                     Kind.ByteReadBuffer or Kind.ByteRecord or Kind.TextDecoder or Kind.Error or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array or Kind.NumericArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray => store ? 0xa2 : 0x9a,
                                 _ => store ? 0xa1 : 0x99
@@ -1749,7 +1763,7 @@ internal static partial class MlirAssemblyEmitter
                             }
                             var type = read ? Result() : f.Values[op.Operands[0]].Type;
                             if (type.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.Number or Kind.OptionalBoolean or Kind.OptionalString or Kind.ByteReadBuffer or Kind.ByteRecord or Kind.ByteView or Kind.Uint16View or Kind.TextDecoder or Kind.Error or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array or Kind.NumericArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch or Kind.ClrNumberUnaryDelegate or Kind.ClrDelegate) &&
-                                type is not { Kind: Kind.Array, Element: Kind.ClrRecord, Length: >= 0 })
+                                type.Kind != Kind.ClrWeakMap && type is not { Kind: Kind.Array, Element: Kind.ClrRecord, Length: >= 0 })
                                 throw Unsupported("Unsupported static field type " + type.Kind);
                             if (!staticValues.TryGetValue(name, out var value))
                             {
@@ -1871,6 +1885,44 @@ internal static partial class MlirAssemblyEmitter
                                 Ins(0x20, (int)Bits(capacity));
                             }
                             Ins(0x73, sized ? list.SizedConstructor : list.Constructor);
+                            break;
+                        }
+                        case "tsnet.clr_weak_map_new":
+                        {
+                            Arity(0, 1);
+                            var map = Result();
+                            if (map.Kind != Kind.ClrWeakMap) throw Unsupported("Expected a CLR weak map");
+                            Ins(0x73, plan.Method(6, WeakMapType(map), ".ctor", -1, [], flags: 1));
+                            break;
+                        }
+                        case "tsnet.clr_weak_map_call":
+                        {
+                            var method = Text(Take("method").Hex);
+                            bool set = method == "set";
+                            Arity(set ? 3 : 2, 1);
+                            var map = f.Values[op.Operands[0]].Type;
+                            if (map is not { Kind: Kind.ClrWeakMap, List: { } value } ||
+                                f.Values[op.Operands[1]].Type.Kind != Kind.ClrRecord)
+                                throw Unsupported("Expected a CLR weak map and object key");
+                            int mapType = WeakMapType(map);
+                            int target = method switch
+                            {
+                                "set" => plan.Method(6, mapType, "Set", -1, [-5, -17], flags: 1),
+                                "get" => plan.Method(6, mapType, "Get", -17, [-5], flags: 1),
+                                "has" => plan.Method(6, mapType, "Has", -2, [-5], flags: 1),
+                                "delete" => plan.Method(6, mapType, "Delete", -2, [-5], flags: 1),
+                                _ => throw Unsupported("Unknown CLR weak map method")
+                            };
+                            Expect(op.Results[0].Id, set ? map : method == "get" ? value.Type : new(Kind.Boolean));
+                            Load(op.Operands[0]);
+                            Load(op.Operands[1]);
+                            if (set)
+                            {
+                                Expect(op.Operands[2], value.Type);
+                                Load(op.Operands[2]);
+                            }
+                            Ins(0x6f, target);
+                            if (set) Load(op.Operands[0]);
                             break;
                         }
                         case "tsnet.clr_record_map_new":
