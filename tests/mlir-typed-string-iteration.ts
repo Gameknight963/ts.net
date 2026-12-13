@@ -55,3 +55,33 @@ function wide(): number {
 
 console.log(grow(), shrink(), rows());
 console.log("wide array", wide());
+
+function appendStrings(): void {
+    const input: string[] = ["a", "b", "c"];
+    const output: string[] = ["prefix"];
+    const first: number = 1;
+    const end: number = 3;
+    for (let i: number = first; i < end; ++i) output.push(input[i]);
+    for (let i: number = 2; i < input.length; ++i) output.push(input[i]);
+    for (let i: number = 3; i < input.length; ++i) output.push(input[i]);
+    console.log(output.join("|"));
+
+    for (let i: number = 1; i < 5; ++i) input.push(input[i]);
+    console.log(input.join("|"));
+
+    input[0.5] = "half";
+    for (let i: number = 0.5; i < 2.5; ++i) output.push(input[i]);
+    const last: number = input.length - 1;
+    const beyond: number = input.length + 2;
+    for (let i: number = last; i < beyond; ++i) output.push(input[i]);
+    console.log(output.join("|"), output.length);
+
+    const sparse: string[] = ["near"];
+    sparse[10000] = "far";
+    for (let i: number = 9999; i < 10002; ++i) output.push(sparse[i]);
+    console.log(output.join("|"), output.length);
+    const wide: string[] = new Array<string>(10000);
+    for (let i: number = 0; i < 2; ++i) wide.push(input[i]);
+    console.log(wide.length, wide[10000], wide[10001]);
+}
+appendStrings();

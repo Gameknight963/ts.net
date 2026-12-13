@@ -183,4 +183,24 @@ public sealed class TypedStringArray
         elements.Length = index;
         return value;
     }
+
+    public static bool TryAppendRange(TypedStringArray destination, TypedStringArray source, double start, double end)
+    {
+        if (destination == null || source == null || ReferenceEquals(destination, source) ||
+            !(start >= 0 && end > start && end <= source.storage.Elements.Length) ||
+            start != Math.Truncate(start) || end != Math.Truncate(end)) return false;
+
+        ref var input = ref source.storage.Elements;
+        ref var output = ref destination.storage.Elements;
+        if (end > input.Dense.Length || output.Length > output.Dense.Length ||
+            ReferenceEquals(input.Dense, output.Dense)) return false;
+        int count = (int)(end - start);
+        long length = (long)output.Length + count;
+        if (length > Array.MaxLength) return false;
+        if (length > output.Dense.Length)
+            output.Reserve((int)Math.Min(Array.MaxLength, Math.Max(length, Math.Max(4, 2L * output.Dense.Length))));
+        input.Dense.AsSpan((int)start, count).CopyTo(output.Dense.AsSpan((int)output.Length));
+        output.Length = (uint)length;
+        return true;
+    }
 }

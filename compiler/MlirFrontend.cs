@@ -4064,7 +4064,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.For: case NodeKind.While: case NodeKind.Do:
                 {
-                    if (TryTypedClassListLoop(id, n) || TryScalarFunctionLoop(id, n) || TryCollectionMethodLoop(id, n) || TryGuardedAppendLoop(id, n) ||
+                    if (TryStringAppendLoop(id, n) || TryTypedClassListLoop(id, n) || TryScalarFunctionLoop(id, n) || TryCollectionMethodLoop(id, n) || TryGuardedAppendLoop(id, n) ||
                         TryPureArraySum(id, n) || TryClassArrayStringLoop(id, n) || TryClassArrayProjectionLoop(id, n)) break;
                     var outerEnvironment = (environment, environmentSlot);
                     bool capturedLoop = n.kind == NodeKind.For && EnterScope(id);

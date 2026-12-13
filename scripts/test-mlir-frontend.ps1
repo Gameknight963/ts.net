@@ -1221,6 +1221,10 @@ try {
         }
         if($fixture -eq 'mlir-typed-string-iteration'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func.call @__tsnet_try_append_string_range\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_push_string_array\('){
+                throw 'Expected a guarded string range append with the original loop as fallback'
+            }
             if($typedOutput -notmatch 'func.call @__tsnet_require_string_array_iterable\(' -or
                 $typedOutput -notmatch 'func.call @__tsnet_string_array_iteration_length\(' -or
                 $typedOutput -notmatch 'func.call @__tsnet_read_string_array_iteration\(' -or
