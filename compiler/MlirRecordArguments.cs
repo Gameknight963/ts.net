@@ -2429,13 +2429,14 @@ internal sealed partial class MlirPlainClasses
 
         DenseStringArrayProof stringDensity = null;
         ILookup<RecordBinding, RecordBinding> layoutComponents = null;
-        var densePredicateLayouts = new Dictionary<RecordBinding, bool>();
+        var densePredicateLayouts = new Dictionary<(RecordBinding Root, bool AllowMaps), bool>();
+        var requiredDenseMaps = new HashSet<int>();
         foreach (var (root, layout) in layouts)
             foreach (var field in DenseRecordStringFields(root, layout, requireDenseRows: true))
                 DenseStringArrayFieldReads.UnionWith(field.Reads);
 
         IEnumerable<(int Name, int[] Reads)> DenseRecordStringFields(RecordBinding root, Field[] layout,
-            bool requireDenseRows)
+            bool requireDenseRows, bool allowMaps = false)
         {
             if (!layout.Any(field => field.Storage == MlirCapturePlan.StringArrayStorage) ||
                 layout.Any(field => field.RowLayout != null || field.Storage is SelfRecordField or SelfListField))
@@ -2445,7 +2446,7 @@ internal sealed partial class MlirPlainClasses
             if (component.Any(binding => binding.List != null ||
                     binding.Patterns.Count != 0 || binding.StoredInTuple || binding.HasDeletionHint ||
                     copiedInputs[binding].Any()) ||
-                requireDenseRows && component.Any(binding => binding.RecursiveListElements) && !DensePredicateLayout(root))
+                requireDenseRows && component.Any(binding => binding.RecursiveListElements) && !DensePredicateLayout(root, allowMaps))
                 yield break;
             var literals = component.SelectMany(binding => binding.Literals).ToArray();
             if (literals.Length == 0 || literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) ||
@@ -2723,7 +2724,7 @@ internal sealed partial class MlirPlainClasses
                     else if (fieldPredicates.TryGetValue(operation, out var predicate))
                     {
                         if (nestedFields.GetValueOrDefault(use.Owner)?.ContainsKey(N(use.Field).name) != true ||
-                            !DensePredicateLayout(valid[use.Elements]))
+                            !DensePredicateLayout(valid[use.Elements], allowMaps: true))
                             throw new MlirTypedRejectionException("Dynamic code is disabled. A record predicate needs a dense list.");
                         var root = valid[use.Elements];
                         PublishPredicateTree(operation, predicate, root, layouts[root]);
@@ -2765,19 +2766,39 @@ internal sealed partial class MlirPlainClasses
             }
         }
 
-        bool DensePredicateLayout(RecordBinding root)
+        if (requiredDenseMaps.Any(call => !RecordMaps.TryGetValue(call, out var map) ||
+            map.Layout.Any(field => field.Storage == MlirCapturePlan.StringArrayStorage &&
+                !MapPreservesStringField(map.Map, field.Name))))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A mapped list used by a predicate needs a dense result.");
+
+        bool MapPreservesStringField(RecordMap map, int name)
         {
-            if (densePredicateLayouts.TryGetValue(root, out bool dense)) return dense;
+            if (map.Initializers == null) return false;
+            var source = map.Initializers.LastOrDefault(step => step.Field?.Name == name ||
+                step.SpreadFields?.Any(field => field.Name == name) == true);
+            if (source.Field is {} field)
+                return map.StringFieldMaps?.ContainsKey(field.Initializer) == true;
+            return source.SpreadSource != 0 && N(source.SpreadSource) is { kind: NodeKind.Name } row && row.symbol == map.CellParameter;
+        }
+
+        bool DensePredicateLayout(RecordBinding root, bool allowMaps)
+        {
+            var key = (root, allowMaps);
+            if (densePredicateLayouts.TryGetValue(key, out bool dense)) return dense;
             var literals = recursiveLiterals.Where(entry => valid.GetValueOrDefault(entry.Value) == root)
                 .Select(entry => entry.Key).ToHashSet();
+            int[] maps = fieldMaps.Where(entry => valid.GetValueOrDefault(entry.Value.Output) == root)
+                .Select(entry => entry.Key).ToArray();
+            layoutComponents ??= valid.ToLookup(entry => entry.Value, entry => entry.Key);
             dense = literals.Count != 0 &&
                 !nestedListWrites.Any(write => literals.Contains(N(write).right) && N(N(write).right).children != 0) &&
-                !fieldMaps.Values.Any(map => valid.GetValueOrDefault(map.Output) == root) &&
+                (maps.Length == 0 || allowMaps && layoutComponents[root].All(binding => binding.List == null)) &&
                 literals.All(literal => Nodes(N(literal).children).All(item => PresentListItem(item))) &&
                 recursiveUses.All(entry => valid.GetValueOrDefault(entry.Value.Elements) != root ||
                     MlirCapturePlan.MethodReceiver(N(entry.Key), "push", c) == 0 ||
                     Nodes(N(entry.Key).children).All(item => PresentListItem(item)));
-            densePredicateLayouts.Add(root, dense);
+            if (dense) requiredDenseMaps.UnionWith(maps);
+            densePredicateLayouts.Add(key, dense);
             return dense;
         }
 
@@ -2791,7 +2812,7 @@ internal sealed partial class MlirPlainClasses
                     throw new MlirTypedRejectionException("Dynamic code is disabled. A nested predicate needs a typed list field.");
                 if (child.Records == null)
                 {
-                    if (!DenseRecordStringFields(root, layout, requireDenseRows: true).Any(field => field.Name == name) ||
+                    if (!DenseRecordStringFields(root, layout, requireDenseRows: true, allowMaps: true).Any(field => field.Name == name) ||
                         !stringDensity.FieldReadPreservesDensity(child.Source))
                         throw new MlirTypedRejectionException("Dynamic code is disabled. A nested predicate needs a dense string field.");
                     DenseStringArrayFieldReads.Add(child.Source);
@@ -2800,7 +2821,7 @@ internal sealed partial class MlirPlainClasses
                 }
                 var elements = nestedFields.GetValueOrDefault(root)?.GetValueOrDefault(name);
                 if (field.RowLayout == null || elements == null || !HasLayout(elements) ||
-                    !SameFieldLayout(field.RowLayout, layouts[valid[elements]]) || !DensePredicateLayout(valid[elements]))
+                    !SameFieldLayout(field.RowLayout, layouts[valid[elements]]) || !DensePredicateLayout(valid[elements], allowMaps: true))
                     throw new MlirTypedRejectionException("Dynamic code is disabled. A nested predicate needs a dense record list field.");
                 RecursiveListFields.Add(child.Source);
                 PublishPredicateTree(child.Call, child.Records, valid[elements], field.RowLayout);
