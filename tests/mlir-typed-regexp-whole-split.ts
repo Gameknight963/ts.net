@@ -41,3 +41,23 @@ const anchors = "a\nb".split(/(^)/m);
 console.log(unicode.length, unicode[0], unicode[1], unicode[2]);
 console.log(folded.length, folded[0], folded[1], folded[2]);
 console.log(anchors.length, anchors[0], anchors[1], anchors[2]);
+
+const longerFirst = "zababaq".split(/(ab|a)/);
+const shorterFirst = "zababaq".split(/(a|ab)/);
+const earlierPosition = "zabq".split(/(b|ab)/);
+console.log(longerFirst.length, longerFirst[1], longerFirst[3], longerFirst[5]);
+console.log(shorterFirst.length, shorterFirst[1], shorterFirst[2], shorterFirst[3]);
+console.log(earlierPosition.length, earlierPosition[0], earlierPosition[1], earlierPosition[2]);
+
+const escaped = "a\tb|c\\d".split(/(\t|\||\\)/);
+const caseInsensitive = "zaBq".split(/(ab|a)/i);
+console.log(escaped.length, escaped[1], escaped[3], escaped[5], escaped[6]);
+console.log(caseInsensitive.length, caseInsensitive[1], caseInsensitive[2]);
+
+const sharedEnd = "a||aa|a";
+const endsFirst = sharedEnd.split(/(\||a\|)/);
+const endsSecond = sharedEnd.split(/(a\||\|)/);
+console.log(endsFirst.join(":"), endsSecond.join(":"));
+console.log(sharedEnd.split(/(\||a\|)/, 1).join(":"), sharedEnd.split(/(\||a\|)/, 2).join(":"));
+const sameCharacter = "zaa";
+console.log(sameCharacter.split(/(a|aa)/).join(":"), sameCharacter.split(/(aa|a)/).join(":"));

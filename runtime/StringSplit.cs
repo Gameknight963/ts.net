@@ -64,13 +64,16 @@ public static partial class Js
     }
 
     internal static TypedStringArray SplitTypedRegExp(string text, Regex engine, bool foldInput, bool unicode, double? limit,
-        bool wholeMatchCapture = false)
+        string wholeMatchPattern = null)
     {
         var result = TypedStringArray.Create(0);
         uint count = limit.HasValue ? unchecked((uint)ToInt32(limit.Value)) : uint.MaxValue;
-        if (wholeMatchCapture && !foldInput && !unicode && count != 0 && text.Length != 0 &&
+        if (wholeMatchPattern != null && !foldInput && !unicode && count != 0 && text.Length != 0 &&
             engine.MatchTimeout == Regex.InfiniteMatchTimeout)
-            SplitWholeMatchCapture(text, engine, count, result);
+        {
+            if (!TrySplitLiteralCapture(text, engine, wholeMatchPattern, count, result))
+                SplitWholeMatchCapture(text, engine, count, result);
+        }
         else
             SplitRegExpInto(text, engine, foldInput, unicode, count, new TypedSplitOutput(result));
         return result;

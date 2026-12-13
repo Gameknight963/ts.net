@@ -13,39 +13,41 @@ public static partial class Js
     static LiteralReplacePlan ParseLiteralReplacePlan(string source)
     {
         if (source.Length == 0 || source.Length > 128) return unsupportedLiteralReplace;
+        int offset = 0;
+        string first = ReadLiteralRegExpArm(source, ref offset);
+        if (first == null) return unsupportedLiteralReplace;
+        if (offset == source.Length) return new(first, null, Exact: true);
+
+        offset++;
+        string last = ReadLiteralRegExpArm(source, ref offset);
+        if (last == null || offset != source.Length) return unsupportedLiteralReplace;
+        // An earlier short alternative shadows a later longer one at every match.
+        if (last.StartsWith(first, StringComparison.Ordinal)) return new(first, null);
+        return first.StartsWith(last, StringComparison.Ordinal) ? new(last, first) : unsupportedLiteralReplace;
+    }
+
+    static string ReadLiteralRegExpArm(ReadOnlySpan<char> source, ref int offset)
+    {
         var literal = new StringBuilder();
-        string first = null;
-        for (int i = 0; i < source.Length; i++)
+        while (offset < source.Length && source[offset] != '|')
         {
-            char ch = source[i];
-            if (ch == '|')
-            {
-                if (first != null || literal.Length == 0) return unsupportedLiteralReplace;
-                first = literal.ToString();
-                literal.Clear();
-                continue;
-            }
+            char ch = source[offset++];
             if (ch == '\\')
             {
-                if (++i == source.Length) return unsupportedLiteralReplace;
+                if (offset == source.Length) return null;
                 const string escapedPunctuation = @"\^$.*+?()[]{}|/";
-                ch = source[i] switch
+                ch = source[offset++] switch
                 {
                     'r' => '\r', 'n' => '\n', 't' => '\t', 'f' => '\f', 'v' => '\v',
                     char escaped when escapedPunctuation.Contains(escaped) => escaped,
                     _ => '\0'
                 };
-                if (ch == '\0') return unsupportedLiteralReplace;
+                if (ch == '\0') return null;
             }
-            else if (ch < ' ' || ch > '~' || "^$.*+?()[]{}".Contains(ch)) return unsupportedLiteralReplace;
+            else if (ch < ' ' || ch > '~' || "^$.*+?()[]{}".Contains(ch)) return null;
             literal.Append(ch);
         }
-        if (literal.Length == 0) return unsupportedLiteralReplace;
-        string last = literal.ToString();
-        // An earlier short alternative shadows a later longer one at every match.
-        if (first == null || last.StartsWith(first, StringComparison.Ordinal))
-            return new(first ?? last, null, Exact: first == null);
-        return first.StartsWith(last, StringComparison.Ordinal) ? new(last, first) : unsupportedLiteralReplace;
+        return literal.Length == 0 ? null : literal.ToString();
     }
 
     static LiteralReplaceCache CacheLiteralReplacePlan(Regex engine, string source) =>
