@@ -115,3 +115,32 @@ function setPosition(pedantic: boolean): number {
 setPosition(true);
 setPosition(false);
 console.log(whitespace.spaces.lastIndex, whitespace.tabsAndSpaces.lastIndex);
+
+function showSplit(text: string, separator: RegExp, limit?: number): void {
+    const parts = text.split(separator, limit);
+    console.log(parts.length, parts[0], parts[1], parts[2], parts[3]);
+}
+
+showSplit("\na\n\n", /\n/);
+showSplit("", /\n/);
+showSplit("abc", /\n/);
+showSplit("\na\n\n", /\n/, 0);
+showSplit("\na\n\n", /\n/, 1);
+showSplit("\na\n\n", /\n/, -1);
+showSplit("\na\n\n", /\n/, 4294967296);
+showSplit("\na\n\n", /\n/, 4294967297);
+showSplit("aaaaa", /aa/);
+showSplit("a|b||", /\|/);
+showSplit("a\\b\\\\", /\\/);
+
+const splitStateful = /\n/gy;
+splitStateful.lastIndex = 3;
+showSplit("a\nb\n", splitStateful);
+console.log(splitStateful.lastIndex);
+
+showSplit("aAb", /a/i);
+showSplit("a\r\nb\r", /\r\n|\r/);
+showSplit("abxab", /ab|a/);
+showSplit("a1b2", /(\d)/);
+showSplit("ab", /(?=b)/);
+showSplit("\ud83d\ude00", /(?:)/u);

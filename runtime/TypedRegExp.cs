@@ -40,8 +40,12 @@ public sealed class TypedRegExp
     public static double? ReadLastIndex(TypedRegExp regex) => regex.lastIndex;
     public static void WriteLastIndex(TypedRegExp regex, double? value) => regex.lastIndex = value;
 
-    public static TypedStringArray Split(string text, TypedRegExp separator, double? limit) =>
-        Js.SplitTypedRegExp(text, separator.engine, separator.foldInput, separator.unicode, limit);
+    public static TypedStringArray Split(string text, TypedRegExp separator, double? limit)
+    {
+        if (!separator.foldInput && !separator.unicode && Js.ExactRegExpLiteral(separator.engine, separator.pattern) is string literal)
+            return TypedStringArray.Split(text, literal, limit);
+        return Js.SplitTypedRegExp(text, separator.engine, separator.foldInput, separator.unicode, limit);
+    }
 
     public static bool Test(TypedRegExp regex, string text)
     {

@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 public static partial class Js
 {
-    sealed record LiteralReplacePlan(string Required, string TakesPriority);
+    sealed record LiteralReplacePlan(string Required, string TakesPriority, bool Exact = false);
     sealed record LiteralReplaceCache(string Source, LiteralReplacePlan Plan);
     static readonly ConditionalWeakTable<Regex, LiteralReplaceCache> literalReplacePlans = new();
     static readonly LiteralReplacePlan unsupportedLiteralReplace = new(null, null);
@@ -44,12 +44,20 @@ public static partial class Js
         string last = literal.ToString();
         // An earlier short alternative shadows a later longer one at every match.
         if (first == null || last.StartsWith(first, StringComparison.Ordinal))
-            return new(first ?? last, null);
+            return new(first ?? last, null, Exact: first == null);
         return first.StartsWith(last, StringComparison.Ordinal) ? new(last, first) : unsupportedLiteralReplace;
     }
 
     static LiteralReplaceCache CacheLiteralReplacePlan(Regex engine, string source) =>
         literalReplacePlans.GetValue(engine, _ => new(source, ParseLiteralReplacePlan(source)));
+
+    internal static string ExactRegExpLiteral(Regex engine, string source)
+    {
+        if ((engine.Options & RegexOptions.IgnoreCase) != 0 || engine.MatchTimeout != Regex.InfiniteMatchTimeout)
+            return null;
+        var cached = literalReplacePlans.TryGetValue(engine, out var entry) ? entry : CacheLiteralReplacePlan(engine, source);
+        return cached.Source == source && cached.Plan.Exact ? cached.Plan.Required : null;
+    }
 
     static string TryLiteralReplace(string input, JsRegExp regex, string template)
     {
