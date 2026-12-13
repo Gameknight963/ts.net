@@ -11,13 +11,14 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, LiteralInitializer[]> RecordInitializers = [];
     internal readonly HashSet<int> NullableListReads = [];
     internal readonly HashSet<int> ModuleLists = [];
+    internal readonly HashSet<int> UninitializedRecordLists = [];
     internal readonly Dictionary<int, int> FixedRecordArrays = [];
     internal readonly HashSet<int> RecordListCopies = [];
     internal readonly Dictionary<int, int?> RecordListWrites = [];
     internal readonly Dictionary<int, Node> RecordSortComparators = [];
     internal sealed record RecordSort(Node Comparator, int[] Reads, int Capture);
     sealed record RecordListFlow(HashSet<int> Results, Dictionary<int, bool> Bindings,
-        HashSet<int> SuppliedLiterals, HashSet<int> Assertions, bool HasDefault);
+        HashSet<int> SuppliedLiterals, HashSet<int> Assertions, HashSet<int> Uninitialized, bool HasDefault);
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, HashSet<int> Copies,
         Dictionary<int, RecordSort> Sorts, List<int> DeferredItems, Dictionary<int, int?> Replacements,
@@ -303,9 +304,10 @@ internal sealed partial class MlirPlainClasses
             var sorts = new Dictionary<int, RecordSort>();
             var deferredItems = new List<int>();
             var replacements = new Dictionary<int, int?>();
-            var flow = new RecordListFlow([], [], [], [], defaultArguments != null);
+            var flow = new RecordListFlow([], [], [], [], [], defaultArguments != null);
             var requiredArguments = new Dictionary<int, int[]>();
             var requiredReturns = new Dictionary<int, int[]>();
+            var requiredStores = new Dictionary<int, int[]>();
             var checkedValues = new HashSet<int>();
 
             bool IncludeItems(int first)
@@ -363,6 +365,11 @@ internal sealed partial class MlirPlainClasses
                 if (member.third != 0 || member.fourth != 0) return;
                 if (member.left != reference)
                 {
+                    if (member.right == reference && MlirCapturePlan.PlainAssignment(member, c))
+                    {
+                        if (!AssignListLocal(id, member.left)) return;
+                        continue;
+                    }
                     if (member.kind != NodeKind.Call ||
                         !(flow.HasDefault && defaultArguments.Contains(reference)) && !PassListArgument(id, reference)) return;
                     continue;
@@ -444,7 +451,7 @@ internal sealed partial class MlirPlainClasses
                 else return;
             }
             // Every argument and every normal return must carry this layout.
-            if (requiredArguments.Values.Concat(requiredReturns.Values)
+            if (requiredArguments.Values.Concat(requiredReturns.Values).Concat(requiredStores.Values)
                 .Any(values => values.Any(value => !checkedValues.Contains(value))))
                 return;
             flow.Results.UnionWith(requiredReturns.Keys);
@@ -484,6 +491,47 @@ internal sealed partial class MlirPlainClasses
                 !captures.Captured.Contains(symbol) && !captures.StaticBindings.ContainsKey(symbol) &&
                 !captures.TypedArrayBindings.ContainsKey(symbol) && !Lists.ContainsKey(symbol) &&
                 !LocalInstances.ContainsKey(symbol) && flow.Bindings.TryAdd(symbol, moduleBinding);
+
+            bool AssignListLocal(int assignment, int destination)
+            {
+                if (N(destination) is not { kind: NodeKind.Name, symbol: not 0 } local ||
+                    incoming[destination] != 1 || !captures.DiscardedAssignment(assignment, c, incoming) ||
+                    declarations[local.symbol].Count() != 1) return false;
+                if (requiredStores.ContainsKey(local.symbol)) return true;
+                var (declaration, binding) = declarations[local.symbol].Single();
+                int owner = FunctionOwner(declaration);
+                if (owner == 0 || FunctionOwner(assignment) != owner ||
+                    binding is not { IsVar: false, IsParameter: false, Scope: > 0,
+                        Source: { kind: NodeKind.Variable, constant: false, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } source } ||
+                    !MlirCapturePlan.IsExplicitUndefined(source.left, c) || !AddListBinding(local.symbol, false))
+                    return false;
+                var writes = new HashSet<int>();
+                var reads = new HashSet<int>();
+                foreach (int use in names[local.symbol])
+                {
+                    if (captures.InDeadBranch(use, c, incoming)) continue;
+                    if (incoming[use] != 1 || FunctionOwner(use) != owner) return false;
+                    int parent = Parent(use);
+                    var node = N(parent);
+                    if (node.left == use && MlirCapturePlan.PlainAssignment(node, c))
+                    {
+                        if (incoming[parent] != 1 || !captures.DiscardedAssignment(parent, c, incoming)) return false;
+                        writes.Add(parent);
+                    }
+                    else
+                    {
+                        if (!ReadOnlyUse(use, c, captures.Parents, stopAtOuterProperty: true)) return false;
+                        reads.Add(use);
+                    }
+                }
+                if (!writes.Contains(assignment) ||
+                    !captures.ReadsHaveValue(declaration, false, reads, writes, c, incoming, followKnownBranches: true))
+                    return false;
+                requiredStores.Add(local.symbol, writes.Select(write => N(write).right).ToArray());
+                flow.Uninitialized.Add(local.symbol);
+                foreach (int use in reads) pending.Enqueue(use);
+                return true;
+            }
 
             bool IncludeSuppliedList(int actual)
             {
@@ -835,6 +883,7 @@ internal sealed partial class MlirPlainClasses
             if (flow.HasDefault) DefaultRecordParameters.Add(list.Symbol);
             foreach (int literal in flow.SuppliedLiterals) ListLiterals.Add(literal, layout);
             RecordAssertions.UnionWith(flow.Assertions);
+            UninitializedRecordLists.UnionWith(flow.Uninitialized);
             foreach (int function in flow.Results) ListResults.Add(function, layout);
             foreach (var (symbol, moduleAlias) in flow.Bindings)
             {

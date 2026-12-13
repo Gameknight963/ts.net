@@ -149,7 +149,7 @@ internal sealed partial class MlirPlainClasses
         var expressions = new List<int>();
         foreach (int statement in returns[owner])
         {
-            if (captures.InDeadClosedArrayBranch(statement, c, incoming)) continue;
+            if (captures.InDeadClosedShapeBranch(statement, c, incoming)) continue;
             var node = get_node(statement, c);
             if (node.left == 0 || incoming[statement] != 1) return [];
             for (int parent = captures.Parents.at(statement); parent != owner; parent = captures.Parents.at(parent))
@@ -1297,7 +1297,7 @@ internal sealed partial class MlirPlainClasses
         void AddUse(RecordBinding binding, int reference)
         {
             if (consumed.Contains(reference) || recordCopyInputs.Contains(reference) ||
-                captures.FoldedArrayGuardReads.Contains(reference) || captures.InDeadBranch(reference, c, incoming)) return;
+                captures.FoldedShapeGuardReads.Contains(reference) || captures.InDeadBranch(reference, c, incoming)) return;
             int id = captures.Parents.at(reference);
             var access = id != 0 ? N(id) : default;
             if (captures.AbsentOptionReads.Contains(id)) return;

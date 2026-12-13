@@ -5,19 +5,22 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
-    internal readonly HashSet<int> FoldedArrayGuardReads = [];
+    enum ClosedShape { RecordOrMissing, Array, String }
+    readonly record struct ShapeGuard(int Statement, int Argument, ClosedShape Matches, bool Negated = false);
+
+    internal readonly HashSet<int> FoldedShapeGuardReads = [];
     readonly HashSet<int> requiredRecordListShapeReads = [];
     readonly HashSet<int> deadInlineFunctions = [];
-    readonly Dictionary<int, bool> closedArrayBranches = [];
+    readonly Dictionary<int, bool> closedShapeBranches = [];
 
-    internal bool InDeadClosedArrayBranch(int id, Compiler c, int[] incoming) =>
-        InDeadBranch(id, closedArrayBranches, c, incoming);
+    internal bool InDeadClosedShapeBranch(int id, Compiler c, int[] incoming) =>
+        InDeadBranch(id, closedShapeBranches, c, incoming);
 
-    void PlanClosedArrayGuards(Compiler c)
+    void PlanClosedShapeGuards(Compiler c)
     {
         Node N(int id) => get_node(id, c);
         var ids = Enumerable.Range(1, c.node_store.count());
-        var tests = ids.Select(id => (Statement: id, Argument: GuardArgument(N(id))))
+        var tests = ids.Select(Guard)
             .Where(test => test.Argument != 0).ToLookup(test => N(test.Argument).symbol);
         if (tests.Count == 0) return;
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
@@ -32,11 +35,11 @@ internal sealed partial class MlirCapturePlan
                 incoming[value.left] == 1 && get_symbol(value.symbol, c).function == value.left &&
                 N(value.left) is { kind: NodeKind.Function } function && function.symbol == value.symbol)
             .Select(value => N(value).left).ToHashSet();
-        var shapes = new Dictionary<int, bool>();
+        var shapes = new Dictionary<int, ClosedShape>();
         var candidateRecordListReads = new HashSet<int>();
         ILookup<int, int> functionReturns = null;
         HashSet<int> functionsUsingArguments = null;
-        var candidates = new List<(int Function, int Position, int Parameter, int[] Branches, int[] GuardReads)>();
+        var candidates = new List<(int Function, int Position, int Parameter, ShapeGuard[] Guards)>();
 
         foreach (var (symbol, function) in RootFunctions)
         {
@@ -51,11 +54,11 @@ internal sealed partial class MlirCapturePlan
                     incoming[N(test.Statement).left] == 1 && incoming[test.Argument] == 1 &&
                     EnclosingFunction(test.Statement) == get_symbol(symbol, c).function).ToArray();
                 if (guards.Length != 0)
-                    candidates.Add((symbol, ordinal, parameter.symbol, guards.Select(test => test.Statement).ToArray(),
-                        guards.Select(test => test.Argument).ToArray()));
+                    candidates.Add((symbol, ordinal, parameter.symbol, guards));
             }
         }
 
+        var possibleShapes = Enum.GetValues<ClosedShape>();
         bool changed;
         do
         {
@@ -63,15 +66,17 @@ internal sealed partial class MlirCapturePlan
             foreach (var candidate in candidates)
             {
                 if (shapes.ContainsKey(candidate.Parameter)) continue;
-                foreach (bool isArray in new[] { false, true })
+                foreach (var shape in possibleShapes)
                 {
                     candidateRecordListReads.Clear();
-                    if (!ClosedCallsAgree(isArray, candidate.Function, candidate.Position, candidate.Parameter, candidate.Branches))
+                    var outcomes = candidate.Guards.ToDictionary(guard => guard.Statement,
+                        guard => (guard.Matches == shape) != guard.Negated);
+                    if (!ClosedCallsAgree(shape, candidate.Function, candidate.Position, candidate.Parameter, outcomes))
                         continue;
-                    shapes.Add(candidate.Parameter, isArray);
+                    shapes.Add(candidate.Parameter, shape);
                     requiredRecordListShapeReads.UnionWith(candidateRecordListReads);
-                    foreach (int statement in candidate.Branches) closedArrayBranches.Add(statement, isArray);
-                    FoldedArrayGuardReads.UnionWith(candidate.GuardReads);
+                    foreach (var (statement, taken) in outcomes) closedShapeBranches.Add(statement, taken);
+                    FoldedShapeGuardReads.UnionWith(candidate.Guards.Select(guard => guard.Argument));
                     changed = true;
                     break;
                 }
@@ -79,19 +84,33 @@ internal sealed partial class MlirCapturePlan
         } while (changed);
 
         foreach (int function in inlineFunctions)
-            if (IsDead(Parents.at(function), [], false))
+            if (IsDead(Parents.at(function)))
             {
                 deadInlineFunctions.Add(function);
                 PlainClasses.ErasedFunctions.Add(N(function).symbol);
             }
-        foreach (var (statement, outcome) in closedArrayBranches) KnownBranches.Add(statement, outcome);
+        foreach (var (statement, outcome) in closedShapeBranches) KnownBranches.Add(statement, outcome);
 
-        int GuardArgument(Node statement)
+        ShapeGuard Guard(int id)
         {
-            if (statement is not { kind: NodeKind.If, left: not 0 }) return 0;
-            var call = N(statement.left);
-            return MlirPlainClasses.IsCertifiedArrayTest(call, c) && N(call.left).array_is_array_proof &&
-                N(call.children) is { kind: NodeKind.Name, symbol: not 0 } ? call.children : 0;
+            if (N(id) is not { kind: NodeKind.If, left: not 0 } statement) return default;
+            var condition = N(statement.left);
+            if (MlirPlainClasses.IsCertifiedArrayTest(condition, c) && N(condition.left).array_is_array_proof &&
+                N(condition.children) is { kind: NodeKind.Name, symbol: not 0 })
+                return new(id, condition.children, ClosedShape.Array);
+            if (condition is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 })
+                return default;
+            int op = get_token(condition.token, c).text;
+            bool negated = is_text(op, "!==", c);
+            if (!negated && !is_text(op, "===", c)) return default;
+            var tested = N(condition.left);
+            var expected = N(condition.right);
+            if (expected.kind == NodeKind.TypeOf) (tested, expected) = (expected, tested);
+            if (tested is not { kind: NodeKind.TypeOf, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                N(tested.left) is not { kind: NodeKind.Name, symbol: not 0 } ||
+                expected.kind != NodeKind.String || !is_text(get_token(expected.token, c).text, "string", c))
+                return default;
+            return new(id, tested.left, ClosedShape.String, negated);
         }
 
         int EnclosingFunction(int id)
@@ -100,38 +119,40 @@ internal sealed partial class MlirCapturePlan
             return id;
         }
 
-        bool ClosedCallsAgree(bool isArray, int function, int position, int parameter, int[] branches)
+        bool ClosedCallsAgree(ClosedShape shape, int function, int position, int parameter,
+            IReadOnlyDictionary<int, bool> outcomes)
         {
-            if (names[parameter].Any(reference => !IsDead(reference, branches, isArray) &&
+            if (names[parameter].Any(reference => !IsDead(reference, outcomes) &&
                 (incoming[reference] != 1 || !MlirPlainClasses.ReadOnlyUse(reference, c, Parents, stopAtOuterProperty: true))))
                 return false;
             bool hasEntry = false;
             foreach (int name in names[function])
             {
-                if (IsDead(name, branches, isArray)) continue;
+                if (IsDead(name, outcomes)) continue;
                 int call = Parents.at(name);
                 if (incoming[name] != 1 || incoming[call] > 1 ||
                     N(call) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } invoke || invoke.left != name)
                     return false;
                 var arguments = MlirPlainClasses.CallbackNodes(c, invoke.children).ToArray();
                 if (position >= arguments.Length || arguments.Any(id => N(id).kind == NodeKind.Spread) ||
-                    Shape(arguments[position], 16) != isArray)
+                    Shape(arguments[position], 16) != shape)
                     return false;
                 hasEntry = true;
             }
             return hasEntry;
         }
 
-        bool? Shape(int id, int remaining)
+        ClosedShape? Shape(int id, int remaining)
         {
             if (id == 0 || remaining == 0 || incoming[id] != 1) return null;
             var node = N(id);
-            if (node.kind == NodeKind.Object) return false;
-            if (node.kind == NodeKind.Array) return true;
+            if (node.kind == NodeKind.Object) return ClosedShape.RecordOrMissing;
+            if (node.kind == NodeKind.Array) return ClosedShape.Array;
+            if (node.kind == NodeKind.String) return ClosedShape.String;
             if (node.kind == NodeKind.Call) return ReturnShape(id, node, remaining);
             if (node.kind == NodeKind.Index) return RecordListElementShape(id, node);
             if (node.kind != NodeKind.Name) return null;
-            if (shapes.TryGetValue(node.symbol, out bool shape)) return shape;
+            if (shapes.TryGetValue(node.symbol, out var shape)) return shape;
             var entries = declarations[node.symbol];
             if (entries.Count() != 1) return null;
             var (declaration, binding) = entries.Single();
@@ -143,7 +164,7 @@ internal sealed partial class MlirCapturePlan
             return OriginalShape(id, declaration, binding, remaining);
         }
 
-        bool? RecordListElementShape(int id, Node access)
+        ClosedShape? RecordListElementShape(int id, Node access)
         {
             if (access is not { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
                 N(access.left) is not { kind: NodeKind.Call, type: not 0 } call ||
@@ -155,17 +176,17 @@ internal sealed partial class MlirCapturePlan
                 return null;
             // List selection runs later and must certify this exact read.
             candidateRecordListReads.Add(id);
-            return false; // A typed row or a missing element is never an array.
+            return ClosedShape.RecordOrMissing;
         }
 
-        bool? OriginalShape(int read, int declaration, MlirLexicalBinding binding, int remaining)
+        ClosedShape? OriginalShape(int read, int declaration, MlirLexicalBinding binding, int remaining)
         {
             int owner = EnclosingFunction(declaration);
             if (owner == 0 || binding.Scope == 0) return null;
             var clears = new HashSet<int>();
             foreach (int use in names[binding.Storage.symbol])
             {
-                if (IsDead(use, [], false)) continue;
+                if (IsDead(use)) continue;
                 if (incoming[use] != 1 || EnclosingFunction(use) != owner) return null;
                 if (MlirPlainClasses.ReadOnlyUse(use, c, Parents, stopAtOuterProperty: true)) continue;
                 int assignment = Parents.at(use);
@@ -188,7 +209,7 @@ internal sealed partial class MlirCapturePlan
             var parameters = MlirPlainClasses.CallbackNodes(c, sites.Function.children).ToArray();
             int ordinal = Array.IndexOf(parameters, declaration);
             if (ordinal < 0) return null;
-            bool? first = Shape(sites.Arguments[0][ordinal], remaining - 1);
+            var first = Shape(sites.Arguments[0][ordinal], remaining - 1);
             return first != null && sites.Arguments.Skip(1).All(args => Shape(args[ordinal], remaining - 1) == first)
                 ? first : null;
         }
@@ -198,7 +219,7 @@ internal sealed partial class MlirCapturePlan
             function.right != 0 || function.fourth != 0 || function.internal_continuation || declarations.Contains(symbol)
                 ? null : MlirPlainClasses.OrdinaryCallSites(c, this, symbol, function, names, incoming);
 
-        bool? ReturnShape(int id, Node call, int remaining)
+        ClosedShape? ReturnShape(int id, Node call, int remaining)
         {
             var callee = N(call.left);
             if (callee.kind != NodeKind.Name || ClosedFunction(callee.symbol) is not {} sites ||
@@ -208,7 +229,7 @@ internal sealed partial class MlirCapturePlan
             var exits = MlirPlainClasses.RecordReturnExpressions(sites.Function, c, this, functionReturns, incoming);
             if (exits.Length == 0) return null;
             // Only branches proved in earlier steps can remove a producer's return.
-            bool? first = Shape(exits[0], remaining - 1);
+            var first = Shape(exits[0], remaining - 1);
             return first != null && exits.Skip(1).All(exit => Shape(exit, remaining - 1) == first) ? first : null;
         }
 
@@ -234,18 +255,15 @@ internal sealed partial class MlirCapturePlan
             return MlirPlainClasses.CallbackNodes(c, N(statement).next).Contains(read);
         }
 
-        bool IsDead(int id, int[] assumed, bool outcome)
+        bool IsDead(int id, IReadOnlyDictionary<int, bool> assumed = null)
         {
             for (int parent = Parents.at(id); parent != 0; id = parent, parent = Parents.at(parent))
             {
                 if (incoming[id] != 1 || incoming[parent] != 1) return false;
                 var node = N(parent);
                 if (node.kind == NodeKind.Function && !inlineFunctions.Contains(parent)) return false;
-                if (!closedArrayBranches.TryGetValue(parent, out bool taken))
-                {
-                    if (!assumed.Contains(parent)) continue;
-                    taken = outcome;
-                }
+                if (!closedShapeBranches.TryGetValue(parent, out bool taken) &&
+                    assumed?.TryGetValue(parent, out taken) != true) continue;
                 if (id == (taken ? node.third : node.right)) return true;
             }
             return false;

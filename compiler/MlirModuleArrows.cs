@@ -111,7 +111,7 @@ internal sealed partial class MlirCapturePlan
 
         foreach (int id in immediate)
         {
-            if (InDeadClosedArrayBranch(id, c, incoming)) continue;
+            if (InDeadClosedShapeBranch(id, c, incoming)) continue;
             var call = N(id);
             var value = N(call.left);
             if (incoming[id] > 1 || call is not { right: 0, third: 0, fourth: 0 } ||

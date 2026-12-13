@@ -174,7 +174,7 @@ internal sealed partial class MlirCapturePlan
             declarationOwners.TryAdd(node.symbol, moduleBinding ? 0 : asyncSource ? asyncScope.Owner : Function(id));
             if (!result.Bindings.ContainsKey(node.symbol) || parameter) result.Bindings[node.symbol] = binding;
         }
-        if (typedModuleStorage) result.PlanClosedArrayGuards(c);
+        if (typedModuleStorage) result.PlanClosedShapeGuards(c);
         var branchIncoming = result.KnownBranches.Count == 0 ? null : MlirPlainClasses.RecordIncomingEdges(c);
         // A loop's RHS can capture its TDZ binding even when the unused
         // iteration assignment disappears during suspension lowering. In that
