@@ -47,6 +47,24 @@ internal sealed partial class MlirCapturePlan
                         !destinations.TryAdd(actual, symbol)) ambiguous.Add(actual);
             }
         }
+        if (formals.Count == 0) return;
+        var hosts = formals.Values.Select(formal => formal.Host).ToHashSet();
+        var aliases = new Dictionary<int, (int Initializer, int Source)>();
+        foreach (var (id, binding) in Declarations)
+        {
+            if (binding.IsParameter || binding.IsVar || binding.Scope <= 0 ||
+                binding.Source is not { kind: NodeKind.Variable, constant: true, left: not 0,
+                    right: 0, third: 0, fourth: 0, children: 0 } alias ||
+                definitions[alias.symbol].Count() != 1 || Captured.Contains(alias.symbol) ||
+                BindingAlreadyTyped(alias.symbol) || IsOmittedOptionBinding(alias.symbol) ||
+                N(alias.left) is not { kind: NodeKind.Name, symbol: not 0 } source ||
+                incoming[id] != 1 || incoming[alias.left] != 1 || Parents.at(alias.left) != id) continue;
+            int host = Owner(id);
+            if (!hosts.Contains(host) || !InsideFunctionBody(id, host, incoming, c) ||
+                !names[alias.symbol].All(read => Owner(read) == host && BindingPrecedes(id, read, incoming, c))) continue;
+            aliases.Add(alias.symbol, (alias.left, source.symbol));
+        }
+        var aliasInitializers = aliases.ToDictionary(entry => entry.Value.Initializer, entry => entry.Key);
 
         foreach (int seed in formals.Keys)
         {
@@ -61,8 +79,7 @@ internal sealed partial class MlirCapturePlan
             bool absent = false, valid = true;
             while (valid && pending.TryDequeue(out int member))
             {
-                valid = !BindingAlreadyTyped(member) &&
-                    formals[member].Actuals.All(actual => AcceptActual(actual, member)) &&
+                valid = !BindingAlreadyTyped(member) && AcceptInputs(member) &&
                     names[member].All(read => AcceptRead(read, member));
             }
             if (!valid || !absent || target.symbol == 0 || calls.Count == 0) continue;
@@ -71,10 +88,10 @@ internal sealed partial class MlirCapturePlan
                 new(target, calls.ToArray(), calls.Select(call => new[] { N(call).children }).ToArray()));
             foreach (int member in members)
             {
-                var formal = formals[member];
+                ProjectedCallbackBindings.Add(member);
+                if (!formals.TryGetValue(member, out var formal)) continue;
                 scheduledCallbackPresence.Add(member, formal.Host);
                 ProjectedCallbackArguments.Add(member);
-                ProjectedCallbackBindings.Add(member);
                 foreach (int call in formal.Calls) scheduledCallbackCallOwners[call] = formal.Function;
             }
             foreach (var (argument, function) in leaves)
@@ -93,6 +110,16 @@ internal sealed partial class MlirCapturePlan
                 if (members.Add(symbol)) pending.Enqueue(symbol);
             }
 
+            bool AcceptInputs(int member)
+            {
+                if (formals.TryGetValue(member, out var formal))
+                    return formal.Actuals.All(actual => AcceptActual(actual, member));
+                int source = aliases[member].Source;
+                if (!formals.ContainsKey(source) && !aliases.ContainsKey(source)) return false;
+                Follow(source);
+                return true;
+            }
+
             bool AcceptActual(int actual, int destination)
             {
                 if (actual == 0) { absent = true; return true; }
@@ -105,7 +132,7 @@ internal sealed partial class MlirCapturePlan
                     return true;
                 }
                 var value = N(actual);
-                if (value.kind == NodeKind.Name && formals.ContainsKey(value.symbol))
+                if (value.kind == NodeKind.Name && (formals.ContainsKey(value.symbol) || aliases.ContainsKey(value.symbol)))
                 {
                     Follow(value.symbol);
                     return true;
@@ -132,6 +159,11 @@ internal sealed partial class MlirCapturePlan
             bool AcceptRead(int read, int symbol)
             {
                 if (ambiguous.Contains(read)) return false;
+                if (aliasInitializers.TryGetValue(read, out int alias))
+                {
+                    Follow(alias);
+                    return true;
+                }
                 if (destinations.TryGetValue(read, out int destination))
                 {
                     Follow(destination);
