@@ -2012,6 +2012,7 @@ internal sealed partial class MlirPlainClasses
             // Destructuring and prototype construction keep their separately
             // selected field storage.
             if (literals.Length != 0 && !patterns.ContainsKey(root) &&
+                !component.Any(binding => binding.List?.CopyMaps is { Count: > 0 }) &&
                 !literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key)))
             {
                 var writes = component.SelectMany(binding => binding.Assignments)
