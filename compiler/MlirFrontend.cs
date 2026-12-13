@@ -3533,7 +3533,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     }
                     if (owner.captures.RegExpExecs.Contains(id)) return MatchTypedRegExp(n, exec: true);
                     if (owner.captures.RegExpTests.Contains(id)) return MatchTypedRegExp(n, exec: false);
-                    if (owner.captures.RegExpTruthMatches.Contains(id)) return TestStringMatch(n);
+                    if (owner.captures.RegExpTruthMatches.Contains(id)) return MatchStringRegExp(n, exec: false);
+                    if (owner.captures.StringRegExpMatches.Contains(id)) return MatchStringRegExp(n, exec: true);
                     if (owner.captures.NumericCollectionVisits.TryGetValue(id, out var visitor))
                         return TypedCollectionVisit(n, visitor);
                     if (owner.captures.NumericCollectionCalls.TryGetValue(id, out var typedCollectionMethod))

@@ -163,14 +163,15 @@ internal sealed partial class MlirFrontend
                 : Call("__tsnet_regexp_test", "i1", receiver, text);
         }
 
-        Value TestStringMatch(Node node)
+        Value MatchStringRegExp(Node node, bool exec)
         {
             var member = N(node.left);
             var text = Convert(Expression(member.left), "!tsnet.string", member);
             if (text.Defined != null)
                 Effect("__tsnet_require_property_receiver", Defined(text), Literal(member.name));
             var regex = TrySharedRegExpOperand(node.children, out var literal) ? literal : Expression(node.children);
-            return Call("__tsnet_regexp_test", "i1", regex, text);
+            return exec ? Call("__tsnet_regexp_exec", MlirCapturePlan.RegExpMatchStorage, regex, text)
+                : Call("__tsnet_regexp_test", "i1", regex, text);
         }
 
         Value ReadTypedRegExpMatch(Node node, MlirCapturePlan.RegExpMatchMember member, bool captureLength = false)

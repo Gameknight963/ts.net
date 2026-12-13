@@ -24,6 +24,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> RegExpTests = [];
     internal readonly HashSet<int> RegExpTruthMatches = [];
     internal readonly HashSet<int> RegExpExecs = [];
+    internal readonly HashSet<int> StringRegExpMatches = [];
     internal readonly HashSet<int> RegExpMatchBindings = [];
     internal readonly HashSet<int> RegExpMatchAssertions = [];
     internal readonly Dictionary<int, int> RegExpNullComparisons = [];
@@ -46,45 +47,52 @@ internal sealed partial class MlirCapturePlan
     PatternCaptures KnownRegExpCaptures(int id, Compiler c,
         ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations)
     {
-        // Resolve only immutable references to the exact literal, not
-        // arbitrary expressions with the same record layout.
+        id = RegExpConstructionOrigin(id, c, declarations, PlainClasses.Reads,
+            PlainClasses.RecordLiterals, PlainClasses.RecordInitializers);
+        if (!RegExpConstructions.Contains(id)) return PatternCaptures.Unknown;
+        var pattern = get_node(get_node(id, c).children, c);
+        if (pattern.kind != NodeKind.String) return PatternCaptures.Unknown;
+        int text = get_token(pattern.token, c).text;
+        int end = text_size(text, c);
+        bool wrapsMatch = end >= 2 && text_byte(text, 0, c) == '(' &&
+            text_byte(text, 1, c) != '?' && text_byte(text, end - 1, c) == ')';
+        if (wrapsMatch)
+        {
+            int suffix = end - 2;
+            while (suffix >= 0 && text_byte(text, suffix, c) == '\\') suffix--;
+            if ((end - 2 - suffix) % 2 != 0) return PatternCaptures.Unknown;
+            end--;
+        }
+        for (int i = wrapsMatch ? 1 : 0; i < end; i++)
+            if (text_byte(text, i, c) == '(' || wrapsMatch && text_byte(text, i, c) == ')')
+                return PatternCaptures.Unknown;
+        return wrapsMatch ? PatternCaptures.WholeMatch : PatternCaptures.None;
+    }
+
+    static int RegExpConstructionOrigin(int id, Compiler c,
+        ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
+        Dictionary<int, MlirPlainClasses.Field> reads, Dictionary<int, MlirPlainClasses.Field[]> literals,
+        Dictionary<int, MlirPlainClasses.LiteralInitializer[]> initializers)
+    {
+        // A shared layout does not prove that two regex values have the same flags.
         var visited = new HashSet<int>();
         while (id != 0 && visited.Add(id))
         {
             var node = get_node(id, c);
-            if (RegExpConstructions.Contains(id))
-            {
-                var pattern = get_node(node.children, c);
-                if (pattern.kind != NodeKind.String) return PatternCaptures.Unknown;
-                int text = get_token(pattern.token, c).text;
-                int end = text_size(text, c);
-                bool wrapsMatch = end >= 2 && text_byte(text, 0, c) == '(' &&
-                    text_byte(text, 1, c) != '?' && text_byte(text, end - 1, c) == ')';
-                if (wrapsMatch)
-                {
-                    int suffix = end - 2;
-                    while (suffix >= 0 && text_byte(text, suffix, c) == '\\') suffix--;
-                    if ((end - 2 - suffix) % 2 != 0) return PatternCaptures.Unknown;
-                    end--;
-                }
-                for (int i = wrapsMatch ? 1 : 0; i < end; i++)
-                    if (text_byte(text, i, c) == '(' || wrapsMatch && text_byte(text, i, c) == ')')
-                        return PatternCaptures.Unknown;
-                return wrapsMatch ? PatternCaptures.WholeMatch : PatternCaptures.None;
-            }
-            if (PlainClasses.Reads.TryGetValue(id, out var field) && field.Storage == RegExpStorage)
+            if (node.kind == NodeKind.Construct) return id;
+            if (reads.TryGetValue(id, out var field) && field.Storage == RegExpStorage)
             {
                 int literal = ConstInitializer(get_node(node.left, c));
-                if (!PlainClasses.RecordLiterals.TryGetValue(literal, out var fields) ||
-                    PlainClasses.RecordInitializers.TryGetValue(literal, out var steps) &&
-                        steps.Any(step => step.SpreadSource != 0)) return PatternCaptures.Unknown;
+                if (!literals.TryGetValue(literal, out var fields) ||
+                    initializers.TryGetValue(literal, out var steps) &&
+                        steps.Any(step => step.SpreadSource != 0)) return 0;
                 var matching = fields.Where(candidate => candidate.Name == field.Name).ToArray();
-                if (matching.Length != 1) return PatternCaptures.Unknown;
+                if (matching.Length != 1) return 0;
                 id = matching[0].Initializer;
             }
             else id = ConstInitializer(node);
         }
-        return PatternCaptures.Unknown;
+        return 0;
 
         int ConstInitializer(Node reference)
         {
@@ -165,6 +173,7 @@ internal sealed partial class MlirCapturePlan
         var tests = new HashSet<int>();
         var truthMatches = new HashSet<int>();
         var execs = new HashSet<int>();
+        var stringMatches = new HashSet<int>();
         var writes = new HashSet<int>();
         var pending = new Queue<int>(origins);
         var recordWork = new Queue<int>();
@@ -296,6 +305,12 @@ internal sealed partial class MlirCapturePlan
             if (use.kind == NodeKind.Call && use.left != id)
             {
                 if (TruthOnlyStringMatch(parent, id)) { truthMatches.Add(parent); continue; }
+                if (TypedStringMatch(parent, id))
+                {
+                    stringMatches.Add(parent);
+                    needsPresent.Add(id);
+                    continue;
+                }
                 if (StringPatternArgument(use, id)) { needsPresent.Add(id); continue; }
                 if (!BindArgument(parent, id)) return;
                 continue;
@@ -371,6 +386,7 @@ internal sealed partial class MlirCapturePlan
         RegExpTests.UnionWith(tests);
         RegExpTruthMatches.UnionWith(truthMatches);
         RegExpExecs.UnionWith(execs);
+        StringRegExpMatches.UnionWith(stringMatches);
         RegExpWrites.UnionWith(writes);
         foreach (var (id, layout) in recordLiterals) PlainClasses.RecordLiterals.Add(id, layout);
         foreach (var (symbol, layout) in recordResults) PlainClasses.RecordResults.Add(symbol, layout);
@@ -605,7 +621,22 @@ internal sealed partial class MlirCapturePlan
                 return false;
             int pattern = N(argument).children;
             if (pattern == 0 || N(pattern).kind != NodeKind.String) return false;
-            int flags = N(pattern).next;
+            return HasNoGlobalOrStickyFlag(argument);
+        }
+
+        bool TypedStringMatch(int id, int argument)
+        {
+            var call = N(id);
+            if (call.children != argument || N(argument).next != 0 || incoming[id] != 1 ||
+                !StringArgument(MethodReceiver(call, "match", c))) return false;
+            int origin = RegExpConstructionOrigin(argument, c, declarations, recordReads, recordLiterals, recordInitializers);
+            // Global match returns an array of whole matches instead of a single match.
+            return origin != 0 && Constructor(origin) && HasNoGlobalOrStickyFlag(origin);
+        }
+
+        bool HasNoGlobalOrStickyFlag(int regex)
+        {
+            int flags = N(N(regex).children).next;
             if (flags == 0) return true;
             if (N(flags).kind != NodeKind.String) return false;
             int text = get_token(N(flags).token, c).text;
@@ -1078,7 +1109,7 @@ internal sealed partial class MlirCapturePlan
             var missingCaptures = new Dictionary<int, int>();
             var members = new Dictionary<int, RegExpMatchMember>();
             var stores = new Dictionary<int, int>();
-            var work = new Queue<int>(execs);
+            var work = new Queue<int>(execs.Concat(stringMatches));
             while (work.TryDequeue(out int id))
             {
                 if (!matchValues.Add(id)) continue;
