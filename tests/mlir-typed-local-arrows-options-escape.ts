@@ -50,6 +50,7 @@ function forwardRequiredSettings(options?: { limit?: number }): number {
 }
 console.log(forwardMixedSettings(), forwardMixedSettings({ limit: 9 }), forwardReassignedSettings());
 try { forwardRequiredSettings(); } catch { console.log("missing required settings"); }
+console.log(forwardRequiredSettings({}));
 
 type MembershipCallback = (value: number) => void;
 type MembershipOptions = { callback?: MembershipCallback };
@@ -104,3 +105,9 @@ const scheduledSettingsReader = new ScheduledSettingsReader();
 console.log(scheduledSettingsReader.run(3));
 console.log(scheduledSettingsReader.runWithEffect(5));
 console.log(scheduledSettingsReader.run(7, { callback: (value: number): void => console.log(value) }));
+
+function observeOptionalSettings(options?: { limit?: number }): number {
+    const offset = options ? 20 : 0;
+    return offset + optionalSettingsReceiver.withDefault(options);
+}
+console.log(observeOptionalSettings(), observeOptionalSettings({}), observeOptionalSettings({ limit: 9 }));

@@ -377,3 +377,4 @@ function forwardExplicitSettings(settings?: WorkerSettings): number {
     return scheduledSettingsReader.run(7, settings);
 }
 console.log(forwardExplicitSettings({}));
+console.log(forwardExplicitSettings(), forwardExplicitSettings(undefined));

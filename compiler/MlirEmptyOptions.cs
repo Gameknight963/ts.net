@@ -17,6 +17,7 @@ internal sealed partial class MlirCapturePlan
         internal readonly List<int> Reads = [];
         internal bool Invalid;
         internal bool HasEntry;
+        internal bool HasMissingEntry;
     }
 
     static bool EmptyOptionObject(Node node) => node is
@@ -75,7 +76,7 @@ internal sealed partial class MlirCapturePlan
 
         var guards = ids.Select(FindGuard).Where(guard => guard.Read != 0)
             .ToLookup(guard => N(guard.Read).symbol);
-        var forwards = new HashSet<int>();
+        var forwards = new Dictionary<int, int>();
         foreach (var (symbol, plan) in plans)
             foreach (int argument in plan.Actuals)
             {
@@ -89,12 +90,22 @@ internal sealed partial class MlirCapturePlan
                     plan.HasEntry = true;
                     plan.SuppliedFields.UnionWith(fields.Select(field => field.Name));
                 }
+                else if (plan.OptionalWithoutDefault &&
+                    (argument == 0 || incoming[argument] == 1 && IsExplicitUndefined(argument, c)))
+                {
+                    plan.HasEntry = true;
+                    plan.HasMissingEntry = true;
+                }
                 else if (incoming[argument] == 1 && N(argument) is { kind: NodeKind.Name } source &&
                     plans.TryGetValue(source.symbol, out var input))
                 {
                     plan.Links.Add(source.symbol);
                     input.Links.Add(symbol);
-                    forwards.Add(argument);
+                    if (!forwards.TryAdd(argument, symbol) && forwards[argument] != symbol)
+                    {
+                        plan.Invalid = true;
+                        plans[forwards[argument]].Invalid = true;
+                    }
                 }
                 else plan.Invalid = true;
             }
@@ -117,7 +128,7 @@ internal sealed partial class MlirCapturePlan
             var branches = new Dictionary<int, bool>();
             var guardReads = new HashSet<int>();
             if (supplied.Count == 0)
-                foreach (int member in component)
+                foreach (int member in component.Where(member => !plans[member].HasMissingEntry))
                     foreach (var guard in guards[member])
                     {
                         branches.Add(guard.Statement, guard.Taken);
@@ -141,9 +152,14 @@ internal sealed partial class MlirCapturePlan
 
             bool AuditReads(int symbol)
             {
+                // A missing value can share the empty-object representation
+                // only when every use immediately normalizes it with a default.
+                if (plans[symbol].HasMissingEntry)
+                    return names[symbol].All(reference => forwards.TryGetValue(reference, out int target) &&
+                        plans[target].DefaultsToEmpty);
                 foreach (int reference in names[symbol])
                 {
-                    if (forwards.Contains(reference) || guardReads.Contains(reference) ||
+                    if (forwards.ContainsKey(reference) || guardReads.Contains(reference) ||
                         InDeadBranch(reference, branches, c, incoming)) continue;
                     int read = Parents.at(reference);
                     if (read == 0 || incoming[reference] != 1 || incoming[read] != 1 ||
