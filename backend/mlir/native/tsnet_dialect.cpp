@@ -24,6 +24,7 @@ struct Inliner : mlir::DialectInlinerInterface {
             BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp, ProvenNumberOp,
             ErrorNewOp, ErrorBaseOp, ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
             ClrListAppendOp, ClrListReadOp, ClrListWriteOp, ClrListIndexOfOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp, ClrListReverseOp,
+            RecordListResultPackOp, RecordListResultListOp, RecordListResultFlagOp,
             ClrRecordMapNewOp, ClrRecordMapReadOp, ClrRecordMapWriteOp, ClrRecordMapKeysOp,
             ClrDelegateOp, ClrDelegateCallOp, ClrDelegateNullOp, ClrDelegatePresentOp,
             ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp,
@@ -38,6 +39,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType, CollectionViewType>();
     addTypes<ClrRecordType, ClrRecordListType, ClrListType, ClrRecordMapType, ClrNumericRecordMapType, ClrOrderedRecordMapType,
         ClrDelegateType, ClrNumberDelegateType, ClrNumberDelegateListType>();
+    addTypes<RecordListResultType>();
     addTypes<ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType, ClrNumberExecutorType>();
     addTypes<ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrNumberArrayDelegateType, ClrStringArrayListType>();
     addTypes<Uint8ArrayType, Uint32ArrayType, NumericArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringOrRegExpType, PrimitiveValueType, StringArrayType>();
@@ -50,6 +52,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addOperations<ClrDelegateOp, ClrDelegateCallOp, ClrDelegateNullOp, ClrDelegatePresentOp,
         ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp>();
     addOperations<ClrRecordMapNewOp, ClrRecordMapReadOp, ClrRecordMapWriteOp, ClrRecordMapKeysOp>();
+    addOperations<RecordListResultPackOp, RecordListResultListOp, RecordListResultFlagOp>();
     addOperations<TryOp, YieldOp, ThrowOp, MakeFunctionOp, MakeNumber0FunctionOp, MakeNumericCaptureOp, KnownClosureEnvironmentOp, InvokeNumber1Op, StringConstantOp, LocalOp, StringEqualOp, StringCompareOp, StringLengthOp, CollectionReadOp,
         NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
         BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp, ProvenNumberOp>();
@@ -341,7 +344,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
         }
         return ClrListType::get(getContext(), element);
     }
-    if (tag == "clr_record" || tag == "clr_record_list" || tag == "clr_record_map" ||
+    if (tag == "clr_record" || tag == "clr_record_list" || tag == "record_list_result" || tag == "clr_record_map" ||
         tag == "clr_ordered_record_map" || tag == "clr_numeric_record_map") {
         mlir::DictionaryAttr fields;
         if (mlir::failed(parser.parseLess()) || mlir::failed(parser.parseAttribute(fields)) ||
@@ -365,6 +368,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
             return {};
         }
         if (tag == "clr_record") return ClrRecordType::get(getContext(), fields);
+        if (tag == "record_list_result") return RecordListResultType::get(getContext(), fields);
         if (tag == "clr_record_map") return ClrRecordMapType::get(getContext(), fields);
         if (tag == "clr_numeric_record_map") return ClrNumericRecordMapType::get(getContext(), fields);
         if (tag == "clr_ordered_record_map") return ClrOrderedRecordMapType::get(getContext(), fields);
@@ -435,6 +439,9 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
     }
     if (auto list = mlir::dyn_cast<ClrRecordListType>(type)) {
         printer << "clr_record_list<" << list.getFields() << '>'; return;
+    }
+    if (auto result = mlir::dyn_cast<RecordListResultType>(type)) {
+        printer << "record_list_result<" << result.getFields() << '>'; return;
     }
     assert(mlir::isa<StringType>(type)); printer << "string";
 }
@@ -588,6 +595,28 @@ mlir::LogicalResult ClrRecordMissingOp::verify() {
     auto *op = getOperation();
     if (!op->getAttrs().empty() || !mlir::isa<ClrRecordType, ClrRecordListType, ClrListType, ByteRecordType>(op->getResult(0).getType()))
         return emitOpError("requires a CLR record or list result");
+    return mlir::success();
+}
+mlir::LogicalResult RecordListResultPackOp::verify() {
+    auto *op = getOperation();
+    auto result = mlir::dyn_cast<RecordListResultType>(op->getResult(0).getType());
+    if (!op->getAttrs().empty() || !result || result.getListType() != op->getOperand(0).getType() ||
+        !op->getOperand(1).getType().isSignlessInteger(1))
+        return emitOpError("requires a matching CLR record list and a boolean flag");
+    return mlir::success();
+}
+mlir::LogicalResult RecordListResultListOp::verify() {
+    auto *op = getOperation();
+    auto input = mlir::dyn_cast<RecordListResultType>(op->getOperand(0).getType());
+    if (!op->getAttrs().empty() || !input || input.getListType() != op->getResult(0).getType())
+        return emitOpError("requires a result with the same CLR record list layout");
+    return mlir::success();
+}
+mlir::LogicalResult RecordListResultFlagOp::verify() {
+    auto *op = getOperation();
+    if (!op->getAttrs().empty() || !mlir::isa<RecordListResultType>(op->getOperand(0).getType()) ||
+        !op->getResult(0).getType().isSignlessInteger(1))
+        return emitOpError("requires a CLR record list result and a boolean projection");
     return mlir::success();
 }
 mlir::LogicalResult ClrRecordEqualOp::verify() {
@@ -880,7 +909,7 @@ mlir::LogicalResult LocalOp::verify() {
     if (!element.isF64() && !element.isSignlessInteger(1) &&
         !mlir::isa<StringType, ValueType, Uint8ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrRecordType, ClrRecordListType, ClrRecordMapType, ClrNumericRecordMapType, ClrOrderedRecordMapType,
             StringOrByteViewType, ClrListType, ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
-            ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrStringArrayListType>(element))
+            ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrStringArrayListType, RecordListResultType>(element))
         return emitOpError("requires a supported local element type");
     if (!getOperation()->getAttrs().empty()) return emitOpError("does not support attributes");
     return mlir::success();

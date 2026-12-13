@@ -64,6 +64,7 @@ internal static partial class MlirAssemblyEmitter
             "tsnet.string_pack" or "tsnet.string_payload" or "tsnet.string_defined" or
             "tsnet.clr_record_new" or "tsnet.clr_record_missing" or "tsnet.clr_record_equal" or
             "tsnet.clr_record_read" or "tsnet.clr_record_write" or "tsnet.error_new" or "tsnet.error_base" or
+            "tsnet.record_list_result_pack" or "tsnet.record_list_result_list" or "tsnet.record_list_result_flag" or
             "tsnet.clr_record_map_new" or "tsnet.clr_record_map_read" or "tsnet.clr_record_map_write" or "tsnet.clr_record_map_keys" or
             "tsnet.clr_list_new" or "tsnet.clr_list_append" or "tsnet.clr_list_read" or "tsnet.clr_list_write" or "tsnet.clr_list_index_of" or
             "tsnet.clr_list_count" or "tsnet.clr_list_copy" or "tsnet.clr_list_sort" or "tsnet.clr_list_reverse" or
@@ -79,7 +80,7 @@ internal static partial class MlirAssemblyEmitter
             CheckType(element, function, source);
             return;
         }
-        if (type.Kind is "clr_record" or "clr_record_list" or "clr_record_map" or "clr_numeric_record_map" or "clr_ordered_record_map")
+        if (type.Kind is "clr_record" or "clr_record_list" or "record_list_result" or "clr_record_map" or "clr_numeric_record_map" or "clr_ordered_record_map")
         {
             foreach (var field in type.Fields)
                 if (field.Type.Kind is not ("clr_record_self" or "clr_record_self_list" or "clr_record_self_ordered_map"))

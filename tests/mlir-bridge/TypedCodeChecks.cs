@@ -43,6 +43,7 @@ static class TypedCodeChecks
         CheckFreshRecordFields(session);
         CheckFreshRecordArguments(session);
         CheckRecordListFieldPresence(session);
+        CheckRecordListResults(session);
         CheckTypedInlining(session);
         CheckRecursiveInlining(session);
         CheckProjectedByteStores(session);
@@ -64,6 +65,76 @@ static class TypedCodeChecks
             }
             throw new InvalidOperationException("A dynamic assembly passed typed-only validation");
         }
+    }
+
+    static void CheckRecordListResults(MlirSession session)
+    {
+        const string list = "!tsnet.clr_record_list<{count = !tsnet.number}>";
+        const string result = "!tsnet.record_list_result<{count = !tsnet.number}>";
+        const string raw = "builtin.module()";
+        string source = $$"""
+            module {
+              func.func @pack(%list: {{list}}, %present: i1, %flag: i1) -> {{result}} {
+                %missing = "tsnet.clr_record_missing"() : () -> {{list}}
+                %rows = arith.select %present, %list, %missing : {{list}}
+                %value = "tsnet.record_list_result_pack"(%rows, %flag) : ({{list}}, i1) -> {{result}}
+                return %value : {{result}}
+              }
+              func.func @observe(%present: i1, %flag: i1, %overwrite: i1) -> f64 {
+                %index = arith.constant 0 : index
+                %slot = "tsnet.local"() : () -> memref<1x{{result}}>
+                %list = "tsnet.clr_list_new"() : () -> {{list}}
+                %value = func.call @pack(%list, %present, %flag) : ({{list}}, i1, i1) -> {{result}}
+                memref.store %value, %slot[%index] : memref<1x{{result}}>
+                cf.cond_br %overwrite, ^clear, ^read
+              ^clear:
+                %false = arith.constant false
+                %missing = func.call @pack(%list, %false, %false) : ({{list}}, i1, i1) -> {{result}}
+                memref.store %missing, %slot[%index] : memref<1x{{result}}>
+                cf.br ^read
+              ^read:
+                %result = memref.load %slot[%index] : memref<1x{{result}}>
+                %rows = "tsnet.record_list_result_list"(%result) : ({{result}}) -> {{list}}
+                %complete = "tsnet.record_list_result_flag"(%result) : ({{result}}) -> i1
+                %same = "tsnet.clr_record_equal"(%rows, %list) : ({{list}}, {{list}}) -> i1
+                %null = "tsnet.clr_record_missing"() : () -> {{list}}
+                %absent = "tsnet.clr_record_equal"(%rows, %null) : ({{list}}, {{list}}) -> i1
+                %is_true = arith.andi %absent, %complete : i1
+                %zero = arith.constant 0.0 : f64
+                %one = arith.constant 1.0 : f64
+                %two = arith.constant 2.0 : f64
+                %done_tag = arith.select %is_true, %two, %zero : f64
+                %tag = arith.select %same, %one, %done_tag : f64
+                return %tag : f64
+              }
+            }
+            """;
+        foreach (string pipeline in new[] { raw, MlirSession.TypedDefaultPipeline })
+        {
+            byte[] image = session.CompileAssembly(source, "RecordListResults", pipeline: pipeline, noDynamic: true);
+            var context = new AssemblyLoadContext("record list result", isCollectible: true);
+            try
+            {
+                var program = context.LoadFromStream(new MemoryStream(image)).GetType("Program", throwOnError: true)!;
+                var observe = program.GetMethod("observe")!.CreateDelegate<Func<bool, bool, bool, double>>();
+                if (observe(false, false, false) != 0 || observe(false, true, false) != 2 ||
+                    observe(true, false, false) != 1 || observe(true, true, false) != 1 || observe(true, true, true) != 0)
+                    throw new InvalidOperationException("A mixed record list result changed its tag or list identity");
+            }
+            finally { context.Unload(); }
+        }
+
+        string wrongLayout = $$"""
+            module {
+              func.func @wrong(%list: {{list}}, %flag: i1) {
+                %value = "tsnet.record_list_result_pack"(%list, %flag) : ({{list}}, i1) -> !tsnet.record_list_result<{other = !tsnet.number}>
+                return
+              }
+            }
+            """;
+        try { session.Optimize(wrongLayout, raw); }
+        catch (MlirException error) when (error.Message.Contains("matching CLR record list", StringComparison.Ordinal)) { return; }
+        throw new InvalidOperationException("The native verifier accepted the wrong list layout");
     }
 
     static void CheckStringScanBindings(MlirSession session)

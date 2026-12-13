@@ -27,7 +27,7 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding BoxStringBinding = new("Tsnet.Runtime", "", "Js", "MlirBoxString");
     static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ClrArrayReference, ByteReadBuffer, ByteRecord, ByteView, Uint16View, TextDecoder, String, Value, Number, OptionalBoolean, OptionalString,
-        CollectionBlock, CollectionView, ClrRecord, ClrRecordList, ClrRecordMap, ClrNumericRecordMap, ClrOrderedRecordMap, ClrList,
+        CollectionBlock, CollectionView, ClrRecord, ClrRecordList, RecordListResult, ClrRecordMap, ClrNumericRecordMap, ClrOrderedRecordMap, ClrList,
         ClrRecordSelf, ClrRecordSelfList, ClrRecordSelfOrderedMap, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList, ClrStringArrayList,
         ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, StringArray, NumberStringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, StringOrByteView, PrimitiveValue, Void }
@@ -114,8 +114,8 @@ internal static partial class MlirAssemblyEmitter
         "clr_number_array_promise" => new(Kind.ClrNumberArrayPromise),
         "clr_number_array_delegate" => new(Kind.ClrNumberArrayDelegate),
         "clr_list" when t.Element is {} element => new(Kind.ClrList, List: new(UnborrowedType(element))),
-        "clr_record" or "clr_record_list" or "clr_record_map" or "clr_numeric_record_map" or "clr_ordered_record_map" => new(t.Kind switch
-            { "clr_record_list" => Kind.ClrRecordList, "clr_record_map" => Kind.ClrRecordMap,
+        "clr_record" or "clr_record_list" or "record_list_result" or "clr_record_map" or "clr_numeric_record_map" or "clr_ordered_record_map" => new(t.Kind switch
+            { "clr_record_list" => Kind.ClrRecordList, "record_list_result" => Kind.RecordListResult, "clr_record_map" => Kind.ClrRecordMap,
                 "clr_numeric_record_map" => Kind.ClrNumericRecordMap, "clr_ordered_record_map" => Kind.ClrOrderedRecordMap,
                 _ => Kind.ClrRecord },
             Layout: new RecordLayout(t.Fields.Select(field => (Text(field.NameHex),
@@ -151,6 +151,8 @@ internal static partial class MlirAssemblyEmitter
         if (type.Shape[0] == -1 && type.Element is { Kind: "integer", Width: 8, Signedness: "signless" })
             return new(Kind.ByteReadBuffer);
         var element = Type(type.Element);
+        if (element.Kind == Kind.RecordListResult && type.Shape[0] == 1)
+            return new(Kind.Array, 1, element.Kind, element.Layout);
         if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrDelegate or
             Kind.ClrNumberDelegateList or Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList or
             Kind.ClrNumberArrayPromise or Kind.ByteReadBuffer or Kind.ByteRecord or Kind.ByteView or Kind.Uint16View or Kind.StringOrByteView or Kind.TextDecoder or Kind.Error or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array or Kind.NumericArray or Kind.StringArray or Kind.NumberStringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch))
@@ -168,7 +170,7 @@ internal static partial class MlirAssemblyEmitter
             if (op.Results.Length != 1) continue;
             var result = op.Results[0];
             if (op.Name == "tsnet.local" && Type(result.Type) is
-                { Kind: Kind.Array, Length: 1, Element: Kind.Double or Kind.Boolean or Kind.String })
+                { Kind: Kind.Array, Length: 1, Element: Kind.Double or Kind.Boolean or Kind.String or Kind.RecordListResult })
                 slots.Add(result.Id);
             else if (op.Name == "arith.constant" && result.Type.Kind == "index" &&
                 op.Attributes is [{ NameHex: var name, Value: { Kind: "integer" } value }] &&
@@ -306,12 +308,28 @@ internal static partial class MlirAssemblyEmitter
         int BaseErrorType() => errorType != 0 ? errorType : errorType = plan.Ref("Tsnet.Runtime", "", "TypedError");
         int ViewType(int element) => plan.GenericType(arraySegment != 0 ? arraySegment :
             arraySegment = plan.Ref("System.Runtime", "System", "ArraySegment`1", valueType: true), element);
+        int keyValuePair = 0;
+        var recordListResults = new Dictionary<RecordLayout, (int Type, int Constructor, int List, int Flag)>();
+        (int Type, int Constructor, int List, int Flag) RecordListResult(RecordLayout layout)
+        {
+            if (recordListResults.TryGetValue(layout, out var result)) return result;
+            if (keyValuePair == 0)
+                keyValuePair = plan.Ref("System.Runtime", "System.Collections.Generic", "KeyValuePair`2", valueType: true);
+            int list = ClrList(new(Kind.ClrRecordList, Layout: layout)).Type;
+            int type = plan.GenericType(keyValuePair, [list, -2]);
+            result = (type, plan.Method(6, type, ".ctor", -1, [-17, -19], flags: 1),
+                plan.Method(6, type, "get_Key", -17, [], flags: 1),
+                plan.Method(6, type, "get_Value", -19, [], flags: 1));
+            recordListResults.Add(layout, result);
+            return result;
+        }
         int IlType(Storage storage) => storage.Kind switch
         {
             Kind.ClrArrayReference => ArrayReferenceType(storage.Element),
             Kind.CollectionBlock => collectionBlock != 0 ? collectionBlock : collectionBlock = plan.Ref("Tsnet.Runtime", "", "CollectionNumberBlock", valueType: true),
             Kind.CollectionView => collectionView != 0 ? collectionView : collectionView = plan.Ref("Tsnet.Runtime", "", "CollectionNumberView", valueType: true),
             Kind.ClrRecord => clrRecords.Record(storage.Layout!).Type,
+            Kind.RecordListResult => RecordListResult(storage.Layout!).Type,
             Kind.ClrDelegate => DelegateType(storage.Signature!),
             Kind.ClrNumberDelegate => NumberDelegate(),
             Kind.ClrNumberUnaryDelegate => unaryNumberDelegate != 0 ? unaryNumberDelegate :
@@ -996,7 +1014,10 @@ internal static partial class MlirAssemblyEmitter
                     f.Values.Add(value.Id, (storage, slot));
                     return;
                 }
-                f.Values.Add(value.Id, (storage, Local(scalarLocals.Contains(value.Id) ? new(storage.Element) : storage)));
+                bool scalar = scalarLocals.Contains(value.Id);
+                if (storage is { Kind: Kind.Array, Element: Kind.RecordListResult } && !scalar)
+                    throw Unsupported("A record list result slot must be a scalar local");
+                f.Values.Add(value.Id, (storage, Local(scalar ? new(storage.Element, Layout: storage.Layout) : storage)));
             }
             void Allocate(IEnumerable<MlirBlock> blocks)
             {
@@ -1487,7 +1508,12 @@ internal static partial class MlirAssemblyEmitter
                             if (scalarLocals.Contains(op.Results[0].Id))
                             {
                                 // Reset even when the allocation site runs repeatedly.
-                                if (Result().Element == Kind.Double) plan.Number(f.Method, 0);
+                                if (Result().Element == Kind.RecordListResult)
+                                {
+                                    Ins(0x14); Ins(0x16);
+                                    Ins(0x73, RecordListResult(Result().Layout!).Constructor);
+                                }
+                                else if (Result().Element == Kind.Double) plan.Number(f.Method, 0);
                                 else Ins(Result().Element == Kind.String ? 0x14 : 0x16);
                                 break;
                             }
@@ -1773,6 +1799,30 @@ internal static partial class MlirAssemblyEmitter
                             Load(op.Operands[0]);
                             Load(op.Operands[1]);
                             Ins(0xfe01);
+                            break;
+                        }
+                        case "tsnet.record_list_result_pack":
+                        {
+                            Arity(2, 1);
+                            if (Result() is not { Kind: Kind.RecordListResult, Layout: { } layout })
+                                throw Unsupported("Expected a CLR record list result");
+                            Expect(op.Operands[0], new(Kind.ClrRecordList, Layout: layout));
+                            Expect(op.Operands[1], new(Kind.Boolean));
+                            Load(op.Operands[0]); Load(op.Operands[1]);
+                            Ins(0x73, RecordListResult(layout).Constructor);
+                            break;
+                        }
+                        case "tsnet.record_list_result_list": case "tsnet.record_list_result_flag":
+                        {
+                            Arity(1, 1);
+                            var input = f.Values[op.Operands[0]];
+                            if (input.Type is not { Kind: Kind.RecordListResult, Layout: { } layout })
+                                throw Unsupported("Expected a CLR record list result operand");
+                            bool list = op.Name == "tsnet.record_list_result_list";
+                            Expect(op.Results[0].Id, list ? new(Kind.ClrRecordList, Layout: layout) : new(Kind.Boolean));
+                            var result = RecordListResult(layout);
+                            Ins(0xfe0d, input.Slot);
+                            Ins(0x28, list ? result.List : result.Flag);
                             break;
                         }
                         case "tsnet.error_new":

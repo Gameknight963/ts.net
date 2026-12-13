@@ -61,6 +61,15 @@ public:
     mlir::DictionaryAttr getFields() const { return getImpl()->fields; }
     ClrRecordType getElementType() const { return ClrRecordType::get(getContext(), getFields()); }
 };
+class RecordListResultType : public mlir::Type::TypeBase<RecordListResultType, mlir::Type, RecordStorage,
+    mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(RecordListResultType)
+    static constexpr llvm::StringLiteral name = "tsnet.record_list_result";
+    mlir::DictionaryAttr getFields() const { return getImpl()->fields; }
+    ClrRecordListType getListType() const { return ClrRecordListType::get(getContext(), getFields()); }
+};
 struct ClrListStorage final : mlir::TypeStorage {
     using KeyTy = mlir::Type;
     explicit ClrListStorage(KeyTy element) : element(element) {}
@@ -287,6 +296,30 @@ public:
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
     mlir::OpFoldResult fold(llvm::ArrayRef<mlir::Attribute> operands);
+};
+class RecordListResultPackOp : public RecordOp<RecordListResultPackOp, mlir::OpTrait::NOperands<2>::Impl, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(RecordListResultPackOp)
+    static llvm::StringRef getOperationName() { return "tsnet.record_list_result_pack"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
+class RecordListResultListOp : public RecordOp<RecordListResultListOp, mlir::OpTrait::OneOperand, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(RecordListResultListOp)
+    static llvm::StringRef getOperationName() { return "tsnet.record_list_result_list"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
+class RecordListResultFlagOp : public RecordOp<RecordListResultFlagOp, mlir::OpTrait::OneOperand, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(RecordListResultFlagOp)
+    static llvm::StringRef getOperationName() { return "tsnet.record_list_result_flag"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
 };
 class ClrRecordReadOp : public RecordOp<ClrRecordReadOp, mlir::OpTrait::OneOperand, mlir::OpTrait::OneResult> {
 public:
