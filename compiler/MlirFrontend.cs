@@ -482,6 +482,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
     string StorageType(Node node)
     {
+        if (captures.EmptyOptionParameters.Contains(node.symbol)) return "i1";
         if (captures.PlainClasses.TupleMaps.TryGetValue(node.symbol, out var tupleMap)) return TupleMapType(tupleMap);
         if (captures.ByteRecordBindings.Contains(node.symbol) ||
             node.kind == NodeKind.Function && captures.ByteRecordReturns.Contains(node.symbol)) return ByteRecordStorage;
@@ -493,7 +494,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             captures.ByteLengthNumberFallbacks.Contains(node.left)) return "f64";
         if (captures.OptionalOwnedArrayLengthBindings.Contains(node.symbol)) return "f64";
         if (captures.TextEncoderBindings.Contains(node.symbol)) return "i1";
-        if (captures.EmptyOptionParameters.Contains(node.symbol)) return "i1";
         if (captures.TextDecoderBindings.Contains(node.symbol)) return TextDecoderStorage;
         if (captures.DateTimestampBindings.Contains(node.symbol)) return "f64";
         if (captures.RegExpMatchBindings.Contains(node.symbol)) return MlirCapturePlan.RegExpMatchStorage;
@@ -2214,6 +2214,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 foreach (var p in owner.Parameters(fn))
                 {
+                    if (owner.captures.EmptyOptionParameters.Contains(p.symbol)) continue;
                     using var parameterSource = AtSource(p.left != 0 ? N(p.left) : p);
                     var argument = Unpack(new($"%a{p.symbol}", owner.ParameterType(p)));
                     if (owner.captures.RegexCallbackParameters.Contains(p.symbol))
@@ -2237,7 +2238,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         argument = Merge(missing, () => Expression(p.left), () => argument with { Defined = null }, p);
                     }
                     Store(p.symbol, argument, initialize: true); initialized.Add(p.symbol);
-                    if (owner.captures.EmptyOptionParameters.Contains(p.symbol)) continue;
                     if (p.right != 0) BindingPattern(p.right, Convert(argument, "!tsnet.value", p));
                 }
                 if (owner.captures.Enabled) EnterScope(-FunctionId, parameterFrame: Environment());
@@ -2916,7 +2916,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 bool scalarPair = left.Type == right.Type && left.Type is "f64" or "i1" or "!tsnet.string";
                 bool primitivePair = left.Type == PrimitiveValueStorage && (right.Type == PrimitiveValueStorage || Paired(right.Type)) ||
                     right.Type == PrimitiveValueStorage && Paired(left.Type);
+                bool typedCoercion = owner.NoDynamic && Paired(left.Type) && Paired(right.Type) &&
+                    left.Addition == null && right.Addition == null;
                 var equal = op is "===" or "!==" || scalarPair ? StrictEqual(left, right, n)
+                    : typedCoercion ? CompareCoercedScalars(left, right)
                     : primitivePair ? Call("__tsnet_primitive_loose_equal", "i1", PackPrimitive(left, n), PackPrimitive(right, n))
                     : Call("__tsnet_loose_equal", "i1", Convert(left, "!tsnet.value", n), Convert(right, "!tsnet.value", n));
                 return op is "!=" or "!==" ? Not(equal) : equal;
@@ -2952,12 +2955,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (TryNumberStringArrayOperation(id, N(id), discardResult, out var numberStringArray)) return numberStringArray;
             if (owner.captures.PlainClasses.TupleMapCreations.TryGetValue(id, out var tupleMapFields))
                 return CreateTupleMap(id, tupleMapFields);
-                bool typedCoercion = owner.NoDynamic && Paired(left.Type) && Paired(right.Type) &&
-                    left.Addition == null && right.Addition == null;
             if (owner.captures.PlainClasses.TupleMapReads.Contains(id)) return ReadTupleMap(N(id));
-                    : typedCoercion ? CompareCoercedScalars(left, right)
             if (owner.captures.PlainClasses.TupleMapPayloadReads.TryGetValue(id, out var payload))
                 return ReadClrField(Read(N(id)), payload);
+            if (owner.captures.PlainClasses.TupleMapDirectoryReads.TryGetValue(id, out var directory))
+                return ReadClrField(Read(N(id)), directory);
             if (owner.captures.PlainClasses.TupleMapUnwraps.TryGetValue(id, out int operand))
                 return Expression(operand);
             if (owner.captures.PlainClasses.TupleMapWrites.Contains(id)) return WriteTupleMap(N(id));
@@ -2994,8 +2996,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 case NodeKind.Undefined:
                     if (n.left != 0) Expression(n.left);
-            if (owner.captures.PlainClasses.TupleMapDirectoryReads.TryGetValue(id, out var directory))
-                return ReadClrField(Read(N(id)), directory);
                     if (owner.captures.PlainClasses.MissingRecords.TryGetValue(id, out var missingRecord))
                         return MissingRecord(owner.PlainClassType(missingRecord));
                     return Undefined();
@@ -3050,6 +3050,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return Instruction($"\"tsnet.string_constant\"() {{value = \"{owner.LiteralBytes(get_token(n.token, C).text)}\"}} : () -> !tsnet.string", "!tsnet.string");
                 case NodeKind.TypeOf:
                 {
+                    if (owner.captures.EmptyOptionReads.Contains(n.left)) return Text("undefined");
                     var value = Expression(n.left);
                     if (value.Type == StringOrByteViewStorage)
                         return Call("__tsnet_text_or_bytes_typeof", "!tsnet.string", value);
@@ -3086,7 +3087,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.FunctionValue:
                     return owner.captures.PlainClasses.ClosureObjects.TryGetValue(id, out var returnedState)
                         ? ConstructClosureObject(n, returnedState) : FunctionValue(n);
-                    if (owner.captures.EmptyOptionReads.Contains(n.left)) return Text("undefined");
                 case NodeKind.ResolveThis:
                     if (owner.captures.PlainClasses.Receivers.ContainsKey(N(n.left).symbol))
                         return Expression(n.left);
@@ -3211,6 +3211,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     Expression(n.left); return Expression(n.right);
                 case NodeKind.Nullish:
                 {
+                    if (owner.captures.EmptyOptionReads.Contains(n.left)) return Expression(n.right);
                     if (owner.captures.OwnedArrayFallbacks.Contains(id)) return OwnedArrayFallback(n);
                     var left = Expression(n.left);
                     if (left.Addition != null) left = Convert(left, "!tsnet.value", n);
@@ -3247,7 +3248,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return FromInt32(Instruction($"arith.xori {integer.Name}, {mask.Name} : i32", "i32"), false);
                     }
                     if (op == "!") return Not(Condition(n.left));
-                    if (owner.captures.EmptyOptionReads.Contains(n.left)) return Expression(n.right);
                     throw Error(n, "Unsupported unary operator " + op);
                 }
                 case NodeKind.Binary:
@@ -3277,6 +3277,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return CompareRecords(n, op == "!==");
                     if (op is "&&" or "||")
                     {
+                        if (op == "||" && owner.captures.EmptyOptionReads.Contains(n.left))
+                            return Expression(n.right);
                         if (owner.captures.OwnedArrayFallbacks.Contains(id)) return OwnedArrayFallback(n);
                         if (owner.captures.OptionalOwnedArrayLengths.Contains(id)) return OptionalOwnedArrayLength(n);
                         if (owner.captures.PlainClasses.ArrayBitwiseShortCircuits.Contains(id))
@@ -3313,8 +3315,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.RecordListWrites.TryGetValue(id, out int? offset))
                         return WriteClrList(n, offset);
                     if (owner.captures.RegExpWrites.Contains(id)) return WriteTypedRegExp(n);
-                        if (op == "||" && owner.captures.EmptyOptionReads.Contains(n.left))
-                            return Expression(n.right);
                     if (owner.captures.ErrorFieldWrites.TryGetValue(id, out var errorWrite)) return AssignClrField(n, errorWrite);
                     if (owner.captures.PlainClasses.Writes.TryGetValue(id, out var writtenField))
                         return AssignClrField(n, writtenField);
@@ -3460,6 +3460,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     }
                     if (owner.captures.NumericArrayConstructions.Contains(id)) return NumericArrayConstructor(n);
                     if (IsStringArrayConstruction(id, n)) return StringArrayConstructor(n);
+                    if (owner.captures.StringPredicates.TryGetValue(id, out var predicate))
+                        return EmitStringPredicate(predicate);
                     if (TryTypedArrayMethodCall(n, out var arrayResult)) return arrayResult;
                     if (TryTypedStringMethod(n, out var stringResult)) return stringResult;
                     if (TryTypedJsonStringify(n, out var jsonResult)) return jsonResult;
@@ -3496,8 +3498,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         }
                         return Unpack(Call(owner.FunctionName(targetMethod), owner.AbiType(targetMethod), arguments.ToArray()));
                     }
-                    if (owner.captures.StringPredicates.TryGetValue(id, out var predicate))
-                        return EmitStringPredicate(predicate);
                     if (collectionMethodCalls.TryGetValue(id, out var collectionMethod))
                         return CollectionMethodCall(n, collectionMethod.Kind, collectionMethod.Receiver);
                     var target = N(n.left);
@@ -3647,6 +3647,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         ? forwarded : EmitDirectCall(n, callee);
                 }
                 case NodeKind.Property:
+                    if (owner.captures.EmptyOptionReads.Contains(id)) return Undefined();
                     if (owner.captures.PlainClasses.StaticGetterReads.TryGetValue(id, out var getter))
                     {
                         Line($"\"tsnet.static_check\"() {{slot = \"{getter.ClassSymbol}\"}} : () -> ()");
@@ -3684,7 +3685,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return PropertyRead(PropertyReference(n), n);
                 default: throw Error(n, "Unsupported expression " + n.kind);
             }
-                    if (owner.captures.EmptyOptionReads.Contains(id)) return Undefined();
         }
         Value EmitDirectCall(Node n, Node callee, Value? closure = null)
         {
@@ -3757,6 +3757,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value DirectSourceArgument(int id, Node parameter)
         {
+            if (owner.captures.EmptyOptionParameters.Contains(parameter.symbol))
+            {
+                if (!owner.captures.EmptyOptionArguments.Contains(id))
+                    throw RejectTyped(parameter, "The direct call needs a proven empty options argument");
+                return Boolean(false);
+            }
             if (IsPrimitiveParameter(parameter.symbol))
                 return PrimitiveArgument(id);
             if (owner.captures.IsStringOrByteViewParameter(parameter.symbol))
@@ -3792,12 +3798,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 if (id != 0 && N(id).left != 0) DiscardExpression(N(id).left);
                 return Boolean(false) with { Defined = Boolean(false).Name };
-            }
-            if (owner.captures.EmptyOptionParameters.Contains(parameter.symbol))
-            {
-                if (!owner.captures.EmptyOptionArguments.Contains(id))
-                    throw RejectTyped(parameter, "The direct call needs a proven empty options argument");
-                return Boolean(false);
             }
             if ((id == 0 || N(id).kind == NodeKind.Undefined) &&
                 (owner.captures.StringDefaultParameters.Contains(parameter.symbol) ||
