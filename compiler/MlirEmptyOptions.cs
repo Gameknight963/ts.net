@@ -5,18 +5,19 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal readonly HashSet<int> EmptyOptionParameters = [];
-    internal readonly HashSet<int> EmptyOptionReads = [];
+    internal readonly HashSet<int> AbsentOptionReads = [];
     internal readonly HashSet<int> EmptyOptionArguments = [];
 
-    sealed record EmptyOptionPlan(int[] Actuals)
+    sealed record OptionPlan(int[] Actuals)
     {
         internal readonly HashSet<int> Links = [];
+        internal readonly HashSet<int> SuppliedFields = [];
         internal readonly List<int> Reads = [];
         internal bool Invalid;
         internal bool HasEntry;
     }
 
-    void PlanEmptyOptions(Compiler c)
+    void PlanOptionProperties(Compiler c)
     {
         Node N(int id) => get_node(id, c);
         bool EmptyObject(int id) => id != 0 && N(id) is
@@ -31,7 +32,7 @@ internal sealed partial class MlirCapturePlan
         var values = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
-        var plans = new Dictionary<int, EmptyOptionPlan>();
+        var plans = new Dictionary<int, OptionPlan>();
         foreach (var (function, _, calls) in MlirPlainClasses.FindRootCallSites(c, this, names,
             values, incoming, canOmit: EmptyDefault, supportsDefault: EmptyDefault))
         {
@@ -54,6 +55,11 @@ internal sealed partial class MlirCapturePlan
                 if (argument == 0 || incoming[argument] == 1 &&
                     (EmptyObject(argument) || IsExplicitUndefined(argument, c)))
                     plan.HasEntry = true;
+                else if (incoming[argument] == 1 && MlirPlainClasses.LiteralFields(argument, c) is {} fields)
+                {
+                    plan.HasEntry = true;
+                    plan.SuppliedFields.UnionWith(fields.Select(field => field.Name));
+                }
                 else if (incoming[argument] == 1 && N(argument) is { kind: NodeKind.Name } source &&
                     plans.TryGetValue(source.symbol, out var input))
                 {
@@ -77,8 +83,8 @@ internal sealed partial class MlirCapturePlan
                 else plan.Reads.Add(read);
             }
 
-        // A forwarded parameter can be erased only if both ends agree and
-        // no use can observe the object itself.
+        // Forwarded options share the set of possible fields. Erasure also requires
+        // every entry to have no supplied fields.
         var visited = new HashSet<int>();
         foreach (int symbol in plans.Keys)
         {
@@ -89,11 +95,14 @@ internal sealed partial class MlirCapturePlan
                     if (visited.Add(linked)) component.Add(linked);
             if (component.Any(member => plans[member].Invalid) ||
                 !component.Any(member => plans[member].HasEntry)) continue;
+            var supplied = component.SelectMany(member => plans[member].SuppliedFields).ToHashSet();
             foreach (int member in component)
             {
+                var plan = plans[member];
+                AbsentOptionReads.UnionWith(plan.Reads.Where(read => !supplied.Contains(N(read).name)));
+                if (supplied.Count != 0) continue;
                 EmptyOptionParameters.Add(member);
-                EmptyOptionReads.UnionWith(plans[member].Reads);
-                EmptyOptionArguments.UnionWith(plans[member].Actuals);
+                EmptyOptionArguments.UnionWith(plan.Actuals);
             }
         }
     }
@@ -102,7 +111,7 @@ internal sealed partial class MlirCapturePlan
     {
         var initializer = get_node(binding.left, c);
         return binding.constant && initializer is { kind: NodeKind.Binary, right: not 0 } &&
-            EmptyOptionReads.Contains(initializer.left) &&
+            AbsentOptionReads.Contains(initializer.left) &&
             is_text(get_token(initializer.token, c).text, "||", c) ? initializer.right : binding.left;
     }
 }

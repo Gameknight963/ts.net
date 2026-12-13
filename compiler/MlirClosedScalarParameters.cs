@@ -168,7 +168,7 @@ internal sealed partial class MlirFrontend
     {
         bool? OmittedOptionCondition(int id, int budget = 64)
         {
-            if (budget == 0 || owner.captures.OmittedParameters.Count == 0 && owner.captures.EmptyOptionReads.Count == 0)
+            if (budget == 0 || owner.captures.OmittedParameters.Count == 0 && owner.captures.AbsentOptionReads.Count == 0)
                 return null;
             var node = N(id);
             if (IsAbsent(id)) return false;
@@ -183,7 +183,7 @@ internal sealed partial class MlirFrontend
             if (OmittedOptionCondition(node.left, budget - 1) is not bool left) return null;
             return left == (op == "||") ? left : OmittedOptionCondition(node.right, budget - 1);
 
-            bool IsAbsent(int expression) => owner.captures.EmptyOptionReads.Contains(expression) ||
+            bool IsAbsent(int expression) => owner.captures.AbsentOptionReads.Contains(expression) ||
                 N(expression) is { kind: NodeKind.Name } name && owner.captures.IsOmittedOptionBinding(name.symbol);
             bool IsAbsentComparison(int variable, int literal) => IsAbsent(variable) &&
                 N(literal) is { left: 0, right: 0, third: 0, fourth: 0, children: 0 } value &&

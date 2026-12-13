@@ -1161,6 +1161,7 @@ internal sealed partial class MlirPlainClasses
                 captures.InDeadByteRecordArm(reference, c, incoming)) return;
             int id = captures.Parents.at(reference);
             var access = id != 0 ? N(id) : default;
+            if (captures.AbsentOptionReads.Contains(id)) return;
             if (id == 0 || incoming[reference] != 1 || incoming[id] > 1)
             {
                 binding.Unsupported = true;

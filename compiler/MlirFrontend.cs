@@ -3058,7 +3058,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return Instruction($"\"tsnet.string_constant\"() {{value = \"{owner.LiteralBytes(get_token(n.token, C).text)}\"}} : () -> !tsnet.string", "!tsnet.string");
                 case NodeKind.TypeOf:
                 {
-                    if (owner.captures.EmptyOptionReads.Contains(n.left)) return Text("undefined");
+                    if (owner.captures.AbsentOptionReads.Contains(n.left)) return Text("undefined");
                     var value = Expression(n.left);
                     if (value.Type == StringOrByteViewStorage)
                         return Call("__tsnet_text_or_bytes_typeof", "!tsnet.string", value);
@@ -3220,7 +3220,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     Expression(n.left); return Expression(n.right);
                 case NodeKind.Nullish:
                 {
-                    if (owner.captures.EmptyOptionReads.Contains(n.left)) return Expression(n.right);
+                    if (owner.captures.AbsentOptionReads.Contains(n.left)) return Expression(n.right);
                     if (owner.captures.OwnedArrayFallbacks.Contains(id)) return OwnedArrayFallback(n);
                     var left = Expression(n.left);
                     if (left.Addition != null) left = Convert(left, "!tsnet.value", n);
@@ -3293,7 +3293,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                                 () => MissingRecord(owner.PlainClassType(choice)), left);
                             return Merge(Truthy(candidate, left), () => candidate, () => Expression(n.right), n);
                         }
-                        if (op == "||" && owner.captures.EmptyOptionReads.Contains(n.left))
+                        if (op == "||" && owner.captures.AbsentOptionReads.Contains(n.left))
                             return Expression(n.right);
                         if (owner.captures.OwnedArrayFallbacks.Contains(id)) return OwnedArrayFallback(n);
                         if (owner.captures.OptionalOwnedArrayLengths.Contains(id)) return OptionalOwnedArrayLength(n);
@@ -3668,7 +3668,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         ? forwarded : EmitDirectCall(n, callee);
                 }
                 case NodeKind.Property:
-                    if (owner.captures.EmptyOptionReads.Contains(id)) return Undefined();
+                    if (owner.captures.AbsentOptionReads.Contains(id)) return Undefined();
                     if (owner.captures.PlainClasses.StaticGetterReads.TryGetValue(id, out var getter))
                     {
                         Line($"\"tsnet.static_check\"() {{slot = \"{getter.ClassSymbol}\"}} : () -> ()");
