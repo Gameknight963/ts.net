@@ -11,6 +11,7 @@ internal sealed partial class MlirCapturePlan
 
     internal readonly HashSet<int> FoldedShapeGuardReads = [];
     internal readonly HashSet<int> ClosedArrayParameters = [];
+    internal readonly HashSet<int> ClosedRecordParameters = [];
     internal readonly Dictionary<int, SingletonListNormalization> SingletonListParameters = [];
     readonly HashSet<int> requiredRecordListShapeReads = [];
     readonly HashSet<int> deadInlineFunctions = [];
@@ -82,6 +83,8 @@ internal sealed partial class MlirCapturePlan
                     if (singleton.Assignment != 0) SingletonListParameters.Add(candidate.Parameter, singleton);
                     else shapes.Add(candidate.Parameter, shape);
                     if (shape == ClosedShape.Array) ClosedArrayParameters.Add(candidate.Parameter);
+                    if (shape == ClosedShape.RecordOrMissing && singleton.Assignment == 0)
+                        ClosedRecordParameters.Add(candidate.Parameter);
                     requiredRecordListShapeReads.UnionWith(candidateRecordListReads);
                     foreach (var (statement, taken) in outcomes) closedShapeBranches.Add(statement, taken);
                     FoldedShapeGuardReads.UnionWith(candidate.Guards.Select(guard => guard.Argument));

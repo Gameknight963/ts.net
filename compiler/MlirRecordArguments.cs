@@ -1147,12 +1147,15 @@ internal sealed partial class MlirPlainClasses
         foreach (var origin in listOrigins)
             foreach (int item in origin.List.DeferredItems)
             {
-                if (origin.List.Normalization.Input == item)
+                if (origin.List.NullableItem == item)
                 {
                     // The list has an element even if the incoming record is undefined.
                     // The layout must agree with the parameter, but the list itself is present.
-                    if (Origin(item) is { Lexical.IsParameter: true } input && consumed.Add(item))
+                    if (Origin(item) is {} input && directRecordParameters.Contains(input) && consumed.Add(item))
+                    {
                         Connect(origin, input);
+                        indexedSpreadInputs.Add(origin, [input]);
+                    }
                     else origin.Unsupported = true;
                 }
                 else if (!PresentListItem(item)) origin.Unsupported = true;
@@ -2566,7 +2569,7 @@ internal sealed partial class MlirPlainClasses
                 if (list.Predicates != null)
                     foreach (var (call, predicate) in list.Predicates)
                     {
-                        if (list.Normalization.Assignment != 0) NullableRecordBindings.Add(predicate.Item);
+                        if (list.NullableItem != 0) NullableRecordBindings.Add(predicate.Item);
                         PublishPredicateTree(call, predicate, root, layout);
                     }
             }
