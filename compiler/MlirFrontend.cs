@@ -440,6 +440,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_math_max(f64, f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_math_ceil(f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_math_log(f64) -> f64");
+        module.AppendLine("  func.func private @__tsnet_double_is_nan(f64) -> i1");
+        module.AppendLine("  func.func private @__tsnet_double_is_finite(f64) -> i1");
+        module.AppendLine("  func.func private @__tsnet_double_is_integer(f64) -> i1");
         module.AppendLine("  func.func private @__tsnet_number_text(%value: f64) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_parse_number(%value: !tsnet.optional_string) -> f64");
         module.AppendLine("  func.func private @__tsnet_boolean_text(%value: i1) -> !tsnet.string");
@@ -899,6 +902,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_math_ceil"] = new("System.Runtime", "System", "Math", "Ceiling"),
             ["__tsnet_math_floor"] = new("System.Runtime", "System", "Math", "Floor"),
             ["__tsnet_math_log"] = new("System.Runtime", "System", "Math", "Log"),
+            ["__tsnet_double_is_nan"] = new("System.Runtime", "System", "Double", "IsNaN"),
+            ["__tsnet_double_is_finite"] = new("System.Runtime", "System", "Double", "IsFinite"),
+            ["__tsnet_double_is_integer"] = new("System.Runtime", "System", "Double", "IsInteger"),
             ["__tsnet_number_text"] = new("Tsnet.Runtime", "", "Js", "MlirNumberText"),
             ["__tsnet_parse_number"] = new("Tsnet.Runtime", "", "Js", "MlirParseNumber"),
             ["__tsnet_boolean_text"] = new("Tsnet.Runtime", "", "Js", "MlirBooleanText")
@@ -3132,6 +3138,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.NumberIsFinite:
                 case NodeKind.NumberIsInteger:
                 case NodeKind.NumberIsSafeInteger:
+                    if (owner.NoDynamic) return EmitTypedNumberPredicate(n);
                     return RuntimeMethodCall(BuiltinReference(n), n.children, n);
                 case NodeKind.Construct when owner.captures.ObjectThrowTokens.Contains(id):
                     return Call("__tsnet_object_throw_token", ErrorStorage);

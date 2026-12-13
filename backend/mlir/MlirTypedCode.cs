@@ -227,6 +227,8 @@ internal static partial class MlirAssemblyEmitter
             return Signature(Kind.Double, Kind.Double, Kind.Double);
         if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "Math", Method: "Ceiling" or "Floor" or "Log" })
             return Signature(Kind.Double, Kind.Double);
+        if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "Double", Method: "IsNaN" or "IsFinite" or "IsInteger" })
+            return Signature(Kind.Boolean, Kind.Double);
         if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "String", Method: "Join" })
             return function.Output == new Storage(Kind.String) &&
                 function.Inputs.SequenceEqual([new Storage(Kind.String), new Storage(Kind.Array, Element: Kind.String)]);
