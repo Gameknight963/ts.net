@@ -27,6 +27,22 @@ static class References
         for (int i = 0; i < 100000; i++) sum += numberCallback(i);
         return sum;
     }
+    static readonly byte[] byteParameterValues = CreateByteParameterValues();
+    static byte[] CreateByteParameterValues()
+    {
+        var bytes = new byte[65536];
+        for (int i = 0; i < bytes.Length; ++i) bytes[i] = (byte)(i * 253 + (i >>> 8));
+        return bytes;
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double ByteArrayParameters()
+    {
+        byte[] bytes = byteParameterValues;
+        int count = 0;
+        for (int i = 0; i < bytes.Length; ++i)
+            if ((bytes[i] & 16) != 0) ++count;
+        return count;
+    }
     static readonly uint[] typedStoreValues = new uint[16384];
     static readonly ushort[] integerCopySource = CreateIntegerCopySource();
     static readonly ushort[] integerCopyTarget = new ushort[16384];

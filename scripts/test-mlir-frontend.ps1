@@ -1304,7 +1304,10 @@ try {
             }
             $fixedLoop=[regex]::Match($typedOutput,'(?ms)^  func.func @fixedLengthLoop_f\d+\(.*?^  \}').Value
             $changingLoop=[regex]::Match($typedOutput,'(?ms)^  func.func @changingLengthLoop_f\d+\(.*?^  \}').Value
-            if($fixedLoop -notmatch 'arith.cmpi slt' -or $changingLoop -notmatch 'arith.cmpf olt'){
+            $parameterLoop=[regex]::Match($typedOutput,'(?ms)^  func.func @checksumBytes_f\d+\(.*?^  \}').Value
+            $reassignedLoop=[regex]::Match($typedOutput,'(?ms)^  func.func @reassignedArrayLoop_f\d+\(.*?^  \}').Value
+            if($fixedLoop -notmatch 'arith.cmpi slt' -or $changingLoop -notmatch 'arith.cmpf olt' -or
+               $parameterLoop -notmatch 'arith.cmpi slt' -or $reassignedLoop -notmatch 'arith.cmpf olt'){
                 throw 'Expected an integer counter only for the fixed array length'
             }
         }

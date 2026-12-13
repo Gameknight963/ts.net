@@ -30,6 +30,7 @@ static class Program
                 "recordarrayloops" => References.RecordArrayLoops,
                 "typedstores" => References.TypedStores,
                 "integerarraycopies" => References.IntegerArrayCopies,
+                "bytearrayparameters" => References.ByteArrayParameters,
                 "numbercalls" => References.NumberCalls,
                 "capturefields" => References.CaptureFields,
                 "arraystores" => References.ArrayStores,

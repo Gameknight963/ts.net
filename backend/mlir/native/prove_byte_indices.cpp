@@ -144,6 +144,9 @@ std::pair<Value, int64_t> counterAndOffset(Value value) {
 Value loopBound(Value index, Block *use, DominanceInfo &dominance) {
     if (auto extend = index.getDefiningOp<arith::ExtSIOp>()) index = extend.getIn();
     auto [base, readOffset] = counterAndOffset(index);
+    if (auto promote = base.getDefiningOp<arith::SIToFPOp>();
+        readOffset == 0 && promote && base.getType().isF64() && promote.getIn().getType().isSignlessInteger(32))
+        base = promote.getIn();
     auto *header = base.getParentBlock();
     auto branch = dyn_cast<cf::CondBranchOp>(header->getTerminator());
     if (!branch) return {};
@@ -178,6 +181,8 @@ Value loopBound(Value index, Block *use, DominanceInfo &dominance) {
 }
 
 bool isArrayLength(Value bound, Value array) {
+    if (auto convert = bound.getDefiningOp<arith::FPToSIOp>(); convert && bound.getType().isSignlessInteger(32))
+        bound = convert.getIn();
     auto length = bound.getDefiningOp<func::CallOp>();
     if (isIntrinsic(length, "__tsnet_packed_loop_limit", 1))
         length = length.getOperand(0).getDefiningOp<func::CallOp>();
@@ -202,7 +207,11 @@ void emitIntegerRead(func::CallOp read, func::FuncOp direct) {
     OpBuilder builder(read);
     Location loc = read.getLoc();
     // inBounds proved an exact, nonnegative index below the CLR array length.
-    Value index = builder.create<arith::FPToSIOp>(loc, builder.getI32Type(), read.getOperand(1));
+    Value index = read.getOperand(1);
+    if (index.getType().isF64())
+        index = builder.create<arith::FPToSIOp>(loc, builder.getI32Type(), index);
+    else
+        index = builder.create<arith::TruncIOp>(loc, builder.getI32Type(), index);
     Value byte = builder.create<func::CallOp>(loc, direct, ValueRange{read.getOperand(0), index}).getResult(0);
     Value replacement = byte;
     if (isa<tsnet::NumberType>(read.getResult(0).getType())) {
@@ -245,11 +254,15 @@ struct ProveByteIndices final : PassWrapper<ProveByteIndices, OperationPass<Modu
             SmallVector<func::CallOp> reads;
             module.walk([&](func::CallOp read) {
                 if (read.getNumOperands() != 2 || read.getNumResults() != 1 ||
-                    read.getOperand(0).getType() != bytes || !read.getOperand(1).getType().isF64()) return;
+                    read.getOperand(0).getType() != bytes) return;
                 auto result = read.getResult(0).getType();
-                if ((isa<tsnet::NumberType>(result) && isIntrinsic(read, "__tsnet_uint8_read", 2) ||
-                     result == i32 && isIntrinsic(read, "__tsnet_uint8_read_int", 2)) &&
-                    inBounds(read, dominance, slots)) reads.push_back(read);
+                auto key = read.getOperand(1).getType();
+                bool number = isa<tsnet::NumberType>(result);
+                bool supported = key.isF64() && (number && isIntrinsic(read, "__tsnet_uint8_read", 2) ||
+                    result == i32 && isIntrinsic(read, "__tsnet_uint8_read_int", 2));
+                supported |= key.isSignlessInteger(64) && (number && isIntrinsic(read, "__tsnet_uint8_read_index", 2) ||
+                    result == i32 && isIntrinsic(read, "__tsnet_uint8_read_int_index", 2));
+                if (supported && inBounds(read, dominance, slots)) reads.push_back(read);
             });
             for (auto read : reads) emitIntegerRead(read, direct);
         }

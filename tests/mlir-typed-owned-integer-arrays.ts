@@ -227,3 +227,24 @@ function changingLengthLoop(): number {
 }
 
 console.log(fixedLengthLoop(0), fixedLengthLoop(3), fixedLengthLoop(8), changingLengthLoop());
+
+function checksumBytes(bytes: Uint8Array): number {
+    let checksum: number = 0;
+    for (let i: number = 0; i < bytes.length; ++i) {
+        bytes[i] += 1;
+        checksum = (checksum << 2) ^ bytes[i];
+    }
+    return checksum;
+}
+
+function reassignedArrayLoop(bytes: Uint8Array): number {
+    let count: number = 0;
+    for (let i: number = 0; i < bytes.length; ++i) {
+        ++count;
+        bytes = new Uint8Array(1);
+    }
+    return count;
+}
+
+console.log(checksumBytes(new Uint8Array()), checksumBytes(new Uint8Array([1, 255, 4])),
+    reassignedArrayLoop(new Uint8Array(5)));

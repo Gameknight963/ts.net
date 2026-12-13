@@ -10,6 +10,8 @@ internal sealed partial class MlirFrontend
     {
         var counters = new Dictionary<int, (int Loop, int Declaration, int Update)>();
         var invalid = new HashSet<int>();
+        var arrayParameters = new HashSet<int>();
+        var reassignedArrays = new HashSet<int>();
         for (int id = 1; id <= compiler.node_store.count(); id++) {
             var node = get_node(id, compiler);
             if (node.kind != NodeKind.For || node.left == 0 || node.right == 0 ||
@@ -44,9 +46,14 @@ internal sealed partial class MlirFrontend
                 continue;
             }
             integerLoops.Add(id, (symbol, condition.right));
+            if (upper.kind == NodeKind.Property) {
+                int receiver = get_node(upper.left, compiler).symbol;
+                if (captures.Bindings[receiver].IsParameter) arrayParameters.Add(receiver);
+            }
         }
         if (integerLoops.Count == 0) return;
 
+        int[] incoming = arrayParameters.Count == 0 ? null : MlirPlainClasses.RecordIncomingEdges(compiler);
         for (int id = 1; id <= compiler.node_store.count(); id++) {
             var node = get_node(id, compiler);
             if (node.kind == NodeKind.Name && is_text(node.name, "eval", compiler)) {
@@ -58,6 +65,10 @@ internal sealed partial class MlirFrontend
                     if (get_node(parent, compiler).kind == NodeKind.Function) break;
                     if (integerLoops.TryGetValue(parent, out var loop)) invalid.Add(loop.Symbol);
                 }
+            if (arrayParameters.Contains(node.symbol) &&
+                (captures.Declarations.TryGetValue(id, out var declaration) && !declaration.IsParameter || node.kind == NodeKind.Name &&
+                 (incoming[id] != 1 || !MlirPlainClasses.ReadOnlyUse(id, compiler, captures.Parents, stopAtOuterProperty: true))))
+                reassignedArrays.Add(node.symbol);
             if (!counters.TryGetValue(node.symbol, out var counter)) continue;
             if (node.kind is NodeKind.Binding or NodeKind.Variable && id != counter.Declaration)
                 invalid.Add(node.symbol);
@@ -84,7 +95,10 @@ internal sealed partial class MlirFrontend
         }
 
         foreach (var (id, candidate) in integerLoops.ToArray()) {
-            if (invalid.Contains(candidate.Symbol)) integerLoops.Remove(id);
+            var limit = get_node(candidate.Limit, compiler);
+            if (invalid.Contains(candidate.Symbol) ||
+                limit.kind == NodeKind.Property && reassignedArrays.Contains(get_node(limit.left, compiler).symbol))
+                integerLoops.Remove(id);
         }
 
         bool FixedArrayLength(Node upper)
@@ -94,8 +108,9 @@ internal sealed partial class MlirFrontend
                 !is_text(upper.name, text_length, compiler) ||
                 get_node(upper.left, compiler) is not { kind: NodeKind.Name, symbol: not 0 } array ||
                 !captures.Bindings.TryGetValue(array.symbol, out var binding) ||
-                binding.IsVar || binding.IsParameter || !binding.Source.constant ||
-                captures.Captured.Contains(array.symbol) || captures.LocalArrowArrayReferences.Contains(array.symbol))
+                binding.IsVar || !binding.IsParameter && !binding.Source.constant ||
+                captures.Captured.Contains(array.symbol) || captures.LocalArrowArrayReferences.Contains(array.symbol) ||
+                captures.LocalArrowCells.ContainsKey(array.symbol))
                 return false;
             // Raw CLR arrays have a fixed length. ArrayBuffer views can change
             // length even when the binding itself is const.
