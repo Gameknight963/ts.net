@@ -167,12 +167,18 @@ internal sealed partial class MlirCapturePlan
         ClosedShape? RecordListElementShape(int id, Node access)
         {
             if (access is not { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
-                N(access.left) is not { kind: NodeKind.Call, type: not 0 } call ||
-                get_type(call.type, c) is not { kind: TypeKind.Array, element: not 0 } array ||
+                N(access.left) is not { type: not 0 } receiver ||
+                get_type(receiver.type, c) is not { kind: TypeKind.Array, element: not 0 } array ||
                 get_type(array.element, c).kind is not (TypeKind.Shape or TypeKind.Any) ||
-                N(access.right).type == 0 || get_type(N(access.right).type, c).kind != TypeKind.Number ||
-                N(call.left) is not { kind: NodeKind.Name } callee ||
-                ClosedFunction(callee.symbol) is not {} sites || !sites.Calls.Contains(access.left))
+                N(access.right).type == 0 || get_type(N(access.right).type, c).kind != TypeKind.Number)
+                return null;
+            if (receiver.kind == NodeKind.Call)
+            {
+                if (N(receiver.left) is not { kind: NodeKind.Name } callee ||
+                    ClosedFunction(callee.symbol) is not {} sites || !sites.Calls.Contains(access.left))
+                    return null;
+            }
+            else if (receiver.kind != NodeKind.Name || declarations[receiver.symbol].Count() != 1)
                 return null;
             // List selection runs later and must certify this exact read.
             candidateRecordListReads.Add(id);
@@ -270,9 +276,10 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
-    void ValidateArrayGuardRecordReads()
+    void ValidateArrayGuardRecordReads(Compiler c)
     {
-        if (requiredRecordListShapeReads.Any(id => !PlainClasses.ListReads.ContainsKey(id)))
+        if (requiredRecordListShapeReads.Any(id => !PlainClasses.ListReads.ContainsKey(id) ||
+            get_node(get_node(id, c).left, c).kind == NodeKind.Name && !PlainClasses.NullableListReads.Contains(id)))
             throw new MlirTypedRejectionException(
                 "Dynamic code is disabled. An array guard needs a proven record list read.");
     }
