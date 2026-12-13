@@ -179,6 +179,8 @@ internal sealed partial class MlirPlainClasses
             for (int id = first; id != 0; id = N(id).next) yield return id;
         }
         var flatModule = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
+        var optionalListAtReads = literalLists.SelectMany(list => list.AtReads ?? [])
+            .Where(id => N(id).kind == NodeKind.OptionalChain).ToHashSet();
         var rowOwners = literalLists.Where(list => list.Owner != null).Select(list => list.Symbol).ToHashSet();
         var rowResults = new HashSet<int>();
         foreach (var list in literalLists)
@@ -231,6 +233,7 @@ internal sealed partial class MlirPlainClasses
                 : source.IsVar || !node.constant && !mutableLocal && (source.Scope <= 0 || N(node.left).kind != NodeKind.Index) ||
                     node.fourth != 0 || node.left == 0 ||
                     N(node.left).kind is not (NodeKind.Object or NodeKind.Name or NodeKind.Call or NodeKind.Conditional or NodeKind.Index) &&
+                    !optionalListAtReads.Contains(node.left) &&
                     !(mutableLocal && N(node.left).kind is (NodeKind.Property or NodeKind.Assert)) &&
                     !(mutableLocal && MlirCapturePlan.IsExplicitUndefined(node.left, c)) &&
                     !ExposedClosureRecordReads.ContainsKey(node.left) &&
@@ -407,6 +410,7 @@ internal sealed partial class MlirPlainClasses
             var origin = new RecordBinding(list: list);
             listOrigins.Add(origin);
             foreach (int index in list.Indices) elementOrigins.Add(index, origin);
+            foreach (int call in list.AtReads ?? []) elementOrigins.Add(call, origin);
             foreach (int loop in list.Iterations ?? [])
             {
                 if (IterationBinding(loop, N(loop)) is not {} iteration)
@@ -429,6 +433,7 @@ internal sealed partial class MlirPlainClasses
             {
                 NodeKind.Name => bindings.GetValueOrDefault(node.symbol),
                 NodeKind.Index => tupleRecordProjections.GetValueOrDefault(id) ?? elementOrigins.GetValueOrDefault(id),
+                NodeKind.Call or NodeKind.OptionalChain when elementOrigins.TryGetValue(id, out var origin) => origin,
                 NodeKind.Property when ExposedClosureRecordReads.TryGetValue(id, out int source) =>
                     bindings.GetValueOrDefault(source),
                 _ => resultCalls.GetValueOrDefault(id)
@@ -726,11 +731,12 @@ internal sealed partial class MlirPlainClasses
                 bool otherInput = node.kind != NodeKind.Name &&
                     !(resultCalls.ContainsKey(id) && directRecordResults.Contains(input));
                 binding.HasOtherValueInput |= otherInput;
-                if (node.kind == NodeKind.Index && !tupleRecordProjections.ContainsKey(id) &&
+                if (elementOrigins.ContainsKey(id) && !tupleRecordProjections.ContainsKey(id) &&
                     (input.RecursiveListElements || binding.Lexical is { IsParameter: false } ||
                         directRecordParameters.Contains(binding) || directRecordResults.Contains(binding)))
                 {
-                    binding.MayReceiveMissingRecord |= !HasBoundedFixedRecordIndex(input.List, node, c);
+                    binding.MayReceiveMissingRecord |= node.kind != NodeKind.Index ||
+                        !HasBoundedFixedRecordIndex(input.List, node, c);
                     listAliasInputs.Add(id);
                     if (!indexedSpreadInputs.TryGetValue(binding, out var sources))
                         indexedSpreadInputs.Add(binding, sources = []);

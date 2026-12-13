@@ -57,7 +57,7 @@ internal sealed partial class MlirPlainClasses
         Dictionary<int, RecordMap> CopyMaps = null, Dictionary<int, RecordPredicate> Predicates = null,
         MlirCapturePlan.SingletonListNormalization Normalization = default, int NullableItem = 0, bool Sparse = false,
         HashSet<int> Iterations = null, HashSet<int> ReverseReceivers = null, bool ScheduledCapture = false,
-        HashSet<int> Pops = null, bool WeakMap = false);
+        HashSet<int> Pops = null, bool WeakMap = false, HashSet<int> AtReads = null);
     readonly List<RecordList> literalLists = [];
 
     internal static bool IsAbsentSparseRecordItem(int id, Compiler c) =>
@@ -492,6 +492,7 @@ internal sealed partial class MlirPlainClasses
             var lengths = new HashSet<int>();
             var pushes = new HashSet<int>();
             var pops = new HashSet<int>();
+            var atReads = new HashSet<int>();
             var indices = new List<int>();
             var copies = new HashSet<int>();
             var copyMaps = new Dictionary<int, RecordMap>();
@@ -629,6 +630,8 @@ internal sealed partial class MlirPlainClasses
                     foreach (int read in names[symbol]) pending.Enqueue(read);
                 }
                 else if (member.kind == NodeKind.Expression) continue;
+                else if (member.kind == NodeKind.OptionalChain && RecordListAtCall(member, c))
+                    atReads.Add(id);
                 else if (member.kind == NodeKind.Index && member.right != 0 && N(member.right).type != 0 &&
                     get_type(N(member.right).type, c).kind == TypeKind.Number)
                 {
@@ -650,6 +653,12 @@ internal sealed partial class MlirPlainClasses
                     is_text(member.name, "length", c) && ReadOnly(id))
                     lengths.Add(id);
                 else if (suppliedArguments != null) return;
+                else if (member.kind == NodeKind.Property && is_text(member.name, "at", c))
+                {
+                    int call = Parent(id);
+                    if (call == 0 || incoming[call] != 1 || N(call).left != id || !RecordListAtCall(N(call), c)) return;
+                    atReads.Add(call);
+                }
                 else if (member.kind == NodeKind.Property && member.right == 0 && is_text(member.name, "push", c))
                 {
                     int call = Parent(id);
@@ -729,7 +738,7 @@ internal sealed partial class MlirPlainClasses
             foreach (var (assignment, index) in replacements)
                 if (index is int offset ? offset >= MinimumCount(assignment) : !BoundedPostIncrement(assignment)) return;
             bool hasTypedUse = weakMap != null || indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
-                iterations.Count != 0 || reversals.Count != 0 || pops.Count != 0 ||
+                iterations.Count != 0 || reversals.Count != 0 || pops.Count != 0 || atReads.Count != 0 ||
                 (flow.HasDefault || normalization.Assignment != 0 || initialStore != 0 || suppliedArguments != null) &&
                 (lengths.Count != 0 || pushes.Count != 0) ||
                 visitorCapture && pushes.Count != 0 ||
@@ -749,13 +758,13 @@ internal sealed partial class MlirPlainClasses
                 flow.Bindings.Count == 0 && map == null && deferredItems.Count == 0 &&
                 binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 &&
                 sorts.Count == 0 && replacements.Count == 0 && copyMaps.Count == 0 && predicates.Count == 0 &&
-                iterations.Count == 0 && reversals.Count == 0 && pops.Count == 0 &&
+                iterations.Count == 0 && reversals.Count == 0 && pops.Count == 0 && atReads.Count == 0 &&
                 layout.All(field => field.Storage == "!tsnet.number")) return;
             if ((iterations.Count != 0 || reversals.Count != 0) && deferredItems.Any(item => N(item).kind == NodeKind.Index)) return;
             literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies, sorts,
                 deferredItems, replacements, map, Flow: flow, CopyMaps: copyMaps, Predicates: predicates,
                 Normalization: normalization, NullableItem: nullableItem, Iterations: iterations, ReverseReceivers: reversals,
-                Pops: pops, WeakMap: weakMap != null));
+                Pops: pops, WeakMap: weakMap != null, AtReads: atReads));
             if (flow.HasDefault)
             {
                 defaultListBindings.Add(list);
@@ -963,7 +972,8 @@ internal sealed partial class MlirPlainClasses
                     if (consumer.left == reference)
                     {
                         if (consumer.kind == NodeKind.Expression || indices.Contains(id) || lengths.Contains(id) ||
-                            consumer.kind == NodeKind.Property && (pushes.Contains(Parent(id)) || pops.Contains(Parent(id))))
+                            atReads.Contains(id) || consumer.kind == NodeKind.Property &&
+                            (pushes.Contains(Parent(id)) || pops.Contains(Parent(id)) || atReads.Contains(Parent(id))))
                             continue;
                         if (flow.PresentChoices.Contains(id) && TrueLiteral(consumer.right))
                         {
@@ -1403,7 +1413,8 @@ internal sealed partial class MlirPlainClasses
     static int FixedRecordCount(RecordList list) => list is
         { Module: true, DeferredItems.Count: 0, Pushes.Count: 0, Copies.Count: 0, Sorts.Count: 0, Replacements.Count: 0,
           Flow: null or { Bindings.Count: 0 }, CopyMaps: null or { Count: 0 }, Predicates: null or { Count: 0 },
-          Iterations: null or { Count: 0 }, ReverseReceivers: null or { Count: 0 }, Pops: null or { Count: 0 } }
+          Iterations: null or { Count: 0 }, ReverseReceivers: null or { Count: 0 }, Pops: null or { Count: 0 },
+          AtReads: null or { Count: 0 } }
         ? list.Records.Count : 0;
 
     static bool HasBoundedFixedRecordIndex(RecordList list, Node read, Compiler c)
@@ -1520,6 +1531,12 @@ internal sealed partial class MlirPlainClasses
         if (list.Iterations != null) RecordListIterations.UnionWith(list.Iterations);
         if (list.ReverseReceivers != null) RecordListReverseReceivers.UnionWith(list.ReverseReceivers);
         if (list.Pops != null) RecordListPops.UnionWith(list.Pops);
+        if (list.AtReads != null)
+            foreach (int call in list.AtReads)
+            {
+                RecordListAtReads.Add(call, layout);
+                NullableListReads.Add(call);
+            }
         foreach (int id in list.Indices) ListReads.Add(id, layout);
         foreach (var (id, index) in list.Replacements) RecordListWrites.Add(id, index);
         NullableListReads.UnionWith(list.Indices);

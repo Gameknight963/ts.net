@@ -60,6 +60,12 @@ public static partial class Js
         double integer = double.IsNaN(index) ? 0 : Math.Truncate(index);
         return integer < 0 ? length + integer : integer;
     }
+
+    public static int MlirRecordListAtIndex(double? index, int length)
+    {
+        double position = AtIndex(index.GetValueOrDefault(), length);
+        return position >= 0 && position < length ? (int)position : -1;
+    }
     static object AtPrimitive(object receiver, double index, bool text)
     {
         if (text) {

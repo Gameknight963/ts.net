@@ -384,6 +384,7 @@ internal static partial class MlirAssemblyEmitter
             "RequireFieldReceiver" or "RequirePropertyReceiver" => Signature(Kind.Void, Kind.Boolean, Kind.String),
             "RequireIterableValue" => Signature(Kind.Void, Kind.Boolean),
             "LoopLimit" => Signature(Kind.Int32, Kind.Double),
+            "MlirRecordListAtIndex" => Signature(Kind.Int32, Kind.Number, Kind.Int32),
             "CanonicalNumber" => Signature(Kind.Double, Kind.Double),
             "MlirHasPackedNumberBuffer" => function.Output == new Storage(Kind.Boolean) &&
                 function.Inputs.SequenceEqual([new Storage(Kind.Array, Element: Kind.Double)]),

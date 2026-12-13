@@ -191,6 +191,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_fill_numeric_array({NumericArrayStorage}, !tsnet.number) -> {NumericArrayStorage}");
         module.AppendLine($"  func.func private @__tsnet_push_numeric_array({NumericArrayStorage}, !tsnet.number) -> f64");
         module.AppendLine($"  func.func private @__tsnet_pop_numeric_array({NumericArrayStorage}) -> !tsnet.number");
+        module.AppendLine("  func.func private @__tsnet_record_list_at_index(!tsnet.number, i32) -> i32");
         module.AppendLine($"  func.func private @__tsnet_join_numeric_array({NumericArrayStorage}, !tsnet.string) -> !tsnet.string");
         module.AppendLine($"  func.func private @__tsnet_index_of_numeric_array({NumericArrayStorage}, !tsnet.number, !tsnet.number) -> f64");
         module.AppendLine($"  func.func private @__tsnet_copy_within_numeric_array({NumericArrayStorage}, !tsnet.number, !tsnet.number, !tsnet.number) -> {NumericArrayStorage}");
@@ -657,6 +658,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_fill_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Fill"),
             ["__tsnet_push_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Push"),
             ["__tsnet_pop_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Pop"),
+            ["__tsnet_record_list_at_index"] = new("Tsnet.Runtime", "", "Js", "MlirRecordListAtIndex"),
             ["__tsnet_index_of_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "IndexOf"),
             ["__tsnet_copy_within_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "CopyWithin"),
             ["__tsnet_check_numeric_array_length"] = new("Tsnet.Runtime", "", "TypedNumberArray", "CheckPushLength"),
@@ -3113,6 +3115,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return InvokeResult(target, receiver, n.children, n);
                 }
                 case NodeKind.OptionalChain:
+                    if (owner.captures.PlainClasses.RecordListAtReads.TryGetValue(id, out var optionalListAt))
+                        return ReadRecordListAt(n, optionalListAt);
                     if (owner.captures.RegExpMatchReads.TryGetValue(id, out var optionalMatchCapture))
                         return ReadTypedRegExpMatch(n, optionalMatchCapture);
                     return TryTypedOptionalStringMethod(n, out var methodResult) ? methodResult : ProducerResult(OptionalChain(n).Value, n);
@@ -3458,6 +3462,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.PlainClasses.RecordListAtReads.TryGetValue(id, out var listAt))
+                        return ReadRecordListAt(n, listAt);
                     if (owner.captures.DateTimestampCalls.TryGetValue(id, out var date))
                         return DateTimestampField(date.Receiver, date.Part);
                     if (owner.captures.RecordCopyCalls.ContainsKey(id))
