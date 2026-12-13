@@ -11,6 +11,12 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> WeakMapKeys = [];
     internal readonly HashSet<int> WeakMapKeyArguments = [];
     readonly Dictionary<int, int[]> weakMapKeyParameters = [];
+    internal sealed record WeakMapListPlan(int Construction, Dictionary<int, string> Calls, HashSet<int> Inputs);
+    internal readonly Dictionary<int, WeakMapListPlan> WeakMapListPlans = [];
+    internal readonly Dictionary<int, MlirPlainClasses.Field[]> WeakMapListLayouts = [];
+    internal readonly Dictionary<int, int> WeakMapListConstructions = [];
+    internal readonly Dictionary<int, (string Method, int Symbol)> WeakMapListCalls = [];
+    internal readonly HashSet<int> StaticWeakMapLists = [];
 
     void PlanWeakMaps(Compiler c)
     {
@@ -44,12 +50,19 @@ internal sealed partial class MlirCapturePlan
 
             var calls = new Dictionary<int, string>();
             var keys = new HashSet<int>();
+            var listInputs = new HashSet<int>();
             string valueType = null;
-            if (!names[source.symbol].All(Use) || valueType == null) continue;
-            string type = $"!tsnet.clr_weak_map<{valueType}>";
-            WeakMapBindings.Add(source.symbol, type);
-            WeakMapConstructions.Add(creation, type);
-            foreach (var (call, method) in calls) WeakMapCalls.Add(call, (method, valueType));
+            if (!names[source.symbol].All(Use)) continue;
+            if (listInputs.Count != 0)
+                WeakMapListPlans.Add(source.symbol, new(creation, calls, listInputs));
+            else
+            {
+                if (valueType == null) continue;
+                string type = $"!tsnet.clr_weak_map<{valueType}>";
+                WeakMapBindings.Add(source.symbol, type);
+                WeakMapConstructions.Add(creation, type);
+                foreach (var (call, method) in calls) WeakMapCalls.Add(call, (method, valueType));
+            }
             WeakMapKeys.UnionWith(keys);
 
             bool Use(int read)
@@ -78,15 +91,25 @@ internal sealed partial class MlirCapturePlan
                         if (value.kind != NodeKind.Undefined)
                         {
                             if (value.type == 0) return false;
-                            string storage = get_type(value.type, c).kind switch
+                            var kind = get_type(value.type, c).kind;
+                            if (kind == TypeKind.Array && value.kind is NodeKind.Array or NodeKind.Name)
                             {
-                                TypeKind.Number => "!tsnet.number",
-                                TypeKind.Boolean => "!tsnet.optional_boolean",
-                                TypeKind.String => "!tsnet.optional_string",
-                                _ => null
-                            };
-                            if (storage == null || valueType != null && valueType != storage) return false;
-                            valueType = storage;
+                                if (valueType != null || incoming[key.next] != 1) return false;
+                                listInputs.Add(key.next);
+                            }
+                            else
+                            {
+                                string storage = kind switch
+                                {
+                                    TypeKind.Number => "!tsnet.number",
+                                    TypeKind.Boolean => "!tsnet.optional_boolean",
+                                    TypeKind.String => "!tsnet.optional_string",
+                                    _ => null
+                                };
+                                if (listInputs.Count != 0 || storage == null || valueType != null && valueType != storage)
+                                    return false;
+                                valueType = storage;
+                            }
                         }
                     }
                     else if (key.next != 0) return false;
@@ -97,6 +120,19 @@ internal sealed partial class MlirCapturePlan
                 }
                 return false;
             }
+        }
+    }
+
+    internal void PublishWeakMapList(int symbol, MlirPlainClasses.Field[] layout)
+    {
+        var plan = WeakMapListPlans[symbol];
+        WeakMapListLayouts.Add(symbol, layout);
+        WeakMapListConstructions.Add(plan.Construction, symbol);
+        foreach (var (call, method) in plan.Calls) WeakMapListCalls.Add(call, (method, symbol));
+        if (Bindings[symbol].Scope == 0)
+        {
+            StaticWeakMapLists.Add(symbol);
+            Captured.Remove(symbol);
         }
     }
 
@@ -162,6 +198,10 @@ internal sealed partial class MlirCapturePlan
 
 internal sealed partial class MlirFrontend
 {
+    string WeakMapListValueType(int symbol) => PlainClassType(captures.WeakMapListLayouts[symbol], list: true);
+
+    string WeakMapListType(int symbol) => $"!tsnet.clr_weak_map<{WeakMapListValueType(symbol)}>";
+
     sealed partial class Body
     {
         Value EmitWeakMapCall(Node node, string method, string valueType)
@@ -181,14 +221,22 @@ internal sealed partial class MlirFrontend
                     "!tsnet.number" => OptionalNumberOperand(source, node),
                     "!tsnet.optional_boolean" => N(source).kind == NodeKind.Undefined
                         ? MissingWeakMapBoolean(source) : Convert(Expression(source), "i1", node),
-                    _ => Convert(Expression(source), valueType, node)
+                    _ => WeakMapListValue(source, valueType)
                 };
-                value = Pack(value);
+                if (Paired(value.Type)) value = Pack(value);
                 operands += $", {value.Name}";
                 types += $", {value.Type}";
             }
             string resultType = method == "set" ? map.Type : method == "get" ? valueType : "i1";
             return Unpack(Instruction($"\"tsnet.clr_weak_map_call\"({operands}) {{method = \"{method}\"}} : ({types}) -> {resultType}", resultType));
+        }
+
+        Value WeakMapListValue(int source, string storage)
+        {
+            var node = N(source);
+            if (node.kind != NodeKind.Undefined) return Expect(Expression(source), storage, node);
+            if (node.left != 0) DiscardExpression(node.left);
+            return MissingRecord(storage);
         }
 
         Value MissingWeakMapBoolean(int source)

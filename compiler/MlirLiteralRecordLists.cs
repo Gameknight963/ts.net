@@ -57,7 +57,7 @@ internal sealed partial class MlirPlainClasses
         Dictionary<int, RecordMap> CopyMaps = null, Dictionary<int, RecordPredicate> Predicates = null,
         MlirCapturePlan.SingletonListNormalization Normalization = default, int NullableItem = 0, bool Sparse = false,
         HashSet<int> Iterations = null, HashSet<int> ReverseReceivers = null, bool ScheduledCapture = false,
-        HashSet<int> Pops = null);
+        HashSet<int> Pops = null, bool WeakMap = false);
     readonly List<RecordList> literalLists = [];
 
     internal static bool IsAbsentSparseRecordItem(int id, Compiler c) =>
@@ -259,7 +259,7 @@ internal sealed partial class MlirPlainClasses
             get_type(array.element, c).kind is TypeKind.Shape or TypeKind.Any).ToArray();
         if (candidates.Length == 0 && sparseCandidates.Length == 0 && fieldCandidates.Length == 0 && stringArrayRecords.Length == 0 &&
             defaults.Length == 0 && assigned.Length == 0 && captures.SingletonListParameters.Count == 0 &&
-            suppliedParameters.Count == 0) return;
+            suppliedParameters.Count == 0 && captures.WeakMapListPlans.Count == 0) return;
 
         int Parent(int id) => captures.Parents.at(id);
         var ids = Enumerable.Range(1, c.node_store.count());
@@ -297,6 +297,9 @@ internal sealed partial class MlirPlainClasses
                 .ToDictionary(entry => entry.id, entry => (entry.sites, entry.index));
 
         bool ReadOnly(int id) => ReadOnlyUse(id, c, captures.Parents);
+
+        foreach (var (symbol, plan) in captures.WeakMapListPlans)
+            SelectList(captures.Bindings[symbol], visitorCapture: false, weakMap: plan);
 
         foreach (var binding in stringArrayRecords)
             SelectStringArrayRecord(binding, c, captures, names, declarations, incoming);
@@ -472,10 +475,10 @@ internal sealed partial class MlirPlainClasses
 
         void SelectList(MlirLexicalBinding binding, bool visitorCapture, HashSet<int> defaultArguments = null,
             MlirCapturePlan.SingletonListNormalization normalization = default, int initialStore = 0,
-            int[] suppliedArguments = null)
+            int[] suppliedArguments = null, MlirCapturePlan.WeakMapListPlan weakMap = null)
         {
             int list = binding.Storage.symbol;
-            int literal = initialStore != 0 ? N(initialStore).right : normalization.Assignment != 0
+            int literal = weakMap != null ? 0 : initialStore != 0 ? N(initialStore).right : normalization.Assignment != 0
                 ? normalization.Literal : binding.Source.left;
             var sourceLiteral = literal == 0 ? default : N(literal);
             int nullableItem = normalization.Input;
@@ -550,7 +553,9 @@ internal sealed partial class MlirPlainClasses
                 records.Add(map.Element, layout);
             }
             else if (!IncludeItems(sourceLiteral.children)) return;
-            var pending = initialStore == 0 ? new Queue<int>(names[list]) : new Queue<int>();
+            int[] mapReads = weakMap?.Calls.Where(call => call.Value == "get").Select(call => call.Key).ToArray() ?? [];
+            var pending = weakMap != null ? new Queue<int>(mapReads) :
+                initialStore == 0 ? new Queue<int>(names[list]) : new Queue<int>();
             if (initialStore != 0)
             {
                 if (!AssignListLocal(initialStore, N(initialStore).left)) return;
@@ -558,6 +563,7 @@ internal sealed partial class MlirPlainClasses
             }
             if (flow.HasDefault && (incoming[literal] != 1 || !defaultArguments.All(IncludeSuppliedList))) return;
             if (suppliedArguments != null && !suppliedArguments.All(IncludeSuppliedList)) return;
+            if (weakMap != null && !weakMap.Inputs.All(IncludeSuppliedList)) return;
             while (pending.TryDequeue(out int reference))
             {
                 if (reference == normalization.Input || reference == normalization.Target ||
@@ -566,6 +572,7 @@ internal sealed partial class MlirPlainClasses
                 int id = Parent(reference);
                 if (id == 0 || incoming[reference] != 1 || incoming[id] != 1) return;
                 var member = N(id);
+                if (weakMap?.Inputs.Contains(reference) == true) continue;
                 if (IsTruthRead(reference, c, captures.Parents, incoming)) continue;
                 if (TrueComparison(id) is {} test && test.Value == reference)
                 {
@@ -721,7 +728,7 @@ internal sealed partial class MlirPlainClasses
             if (pops.Count != 0 && replacements.Count != 0) return;
             foreach (var (assignment, index) in replacements)
                 if (index is int offset ? offset >= MinimumCount(assignment) : !BoundedPostIncrement(assignment)) return;
-            bool hasTypedUse = indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
+            bool hasTypedUse = weakMap != null || indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
                 iterations.Count != 0 || reversals.Count != 0 || pops.Count != 0 ||
                 (flow.HasDefault || normalization.Assignment != 0 || initialStore != 0 || suppliedArguments != null) &&
                 (lengths.Count != 0 || pushes.Count != 0) ||
@@ -748,7 +755,7 @@ internal sealed partial class MlirPlainClasses
             literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies, sorts,
                 deferredItems, replacements, map, Flow: flow, CopyMaps: copyMaps, Predicates: predicates,
                 Normalization: normalization, NullableItem: nullableItem, Iterations: iterations, ReverseReceivers: reversals,
-                Pops: pops));
+                Pops: pops, WeakMap: weakMap != null));
             if (flow.HasDefault)
             {
                 defaultListBindings.Add(list);
@@ -934,8 +941,10 @@ internal sealed partial class MlirPlainClasses
             bool ValidateNullableUses()
             {
                 // Follow absence from the calls that can actually return it.
-                if (flow.OptionalResults.Count == 0 && flow.MissingScheduledArguments.Count == 0) return true;
+                if (mapReads.Length == 0 && flow.OptionalResults.Count == 0 && flow.MissingScheduledArguments.Count == 0)
+                    return true;
                 var values = new Queue<int>(flow.OptionalResults.SelectMany(symbol => ListCallSites()[symbol].Calls));
+                foreach (int read in mapReads) values.Enqueue(read);
                 foreach (int parameter in flow.MissingScheduledArguments.Values.Distinct())
                     foreach (int read in names[parameter])
                     {
@@ -953,7 +962,9 @@ internal sealed partial class MlirPlainClasses
                     if (iterations.Contains(id) && consumer.right == reference) continue;
                     if (consumer.left == reference)
                     {
-                        if (consumer.kind == NodeKind.Expression || indices.Contains(id) || lengths.Contains(id)) continue;
+                        if (consumer.kind == NodeKind.Expression || indices.Contains(id) || lengths.Contains(id) ||
+                            consumer.kind == NodeKind.Property && (pushes.Contains(Parent(id)) || pops.Contains(Parent(id))))
+                            continue;
                         if (flow.PresentChoices.Contains(id) && TrueLiteral(consumer.right))
                         {
                             // The fallback replaces undefined with true. Its result is not nullable here.
@@ -1439,6 +1450,8 @@ internal sealed partial class MlirPlainClasses
         }
         else if (list.Normalization.Assignment != 0)
             SingletonListWrites.Add(list.Normalization.Assignment);
+        else if (list.WeakMap)
+            captures.PublishWeakMapList(list.Symbol, layout);
         else if (list.Owner == null)
         {
             Lists.Add(list.Symbol, layout);
@@ -1485,7 +1498,7 @@ internal sealed partial class MlirPlainClasses
                 }
             }
         }
-        if (list.Module)
+        if (list.Module && !list.WeakMap)
         {
             ModuleLists.Add(list.Symbol);
             captures.Captured.Remove(list.Symbol);

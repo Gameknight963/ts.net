@@ -11,6 +11,7 @@ internal sealed partial class MlirFrontend
 
     string StaticBindingType(int symbol)
     {
+        if (captures.StaticWeakMapLists.Contains(symbol)) return WeakMapListType(symbol);
         if (captures.PlainClasses.ModuleTupleMaps.Contains(symbol))
             return TupleMapType(captures.PlainClasses.TupleMaps[symbol]);
         if (captures.StaticCallbacks.Contains(symbol)) return CallbackType(captures.TypedCallbackBindings[symbol]);
