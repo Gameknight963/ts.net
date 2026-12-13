@@ -72,3 +72,13 @@ setTimeout((): number => { console.log("second"); return state; }, void console.
 queueMicrotask(() => { console.log("before timers"); });
 state = 2;
 console.log("scheduled", state);
+
+function scheduleWithState(initial: number, label: string): void {
+    let value: number = initial;
+    setTimeout(() => console.log(label, value, initial), (value += 1, 0));
+    queueMicrotask(() => { value += 2; });
+    initial += 4;
+    value += 3;
+}
+scheduleWithState(10, "first state");
+scheduleWithState(20, "second state");

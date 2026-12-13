@@ -161,6 +161,90 @@ internal sealed partial class MlirCapturePlan
             target is { kind: NodeKind.BuiltinNamespace, left: 0, right: 0, third: 0, fourth: 0, children: 0 } &&
             is_text(get_token(target.token, c).text, "setTimeout", c);
     }
+
+    void PlanScheduledCallbackState(Compiler c)
+    {
+        if (TypedScheduledCalls.Count == 0 || Captured.Count == 0) return;
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        int Owner(int id)
+        {
+            while (id != 0 && N(id).kind != NodeKind.Function) id = Parents.at(id);
+            return id;
+        }
+
+        var references = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name).ToArray();
+        if (references.Any(id => is_text(N(id).name, "eval", c))) return;
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var names = references.Where(id => Captured.Contains(N(id).symbol)).ToLookup(id => N(id).symbol);
+        var readsByFunction = names.SelectMany(group => group).ToLookup(Owner);
+        var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
+        foreach (var group in TypedScheduledCalls.GroupBy(entry => Owner(entry.Key)))
+        {
+            int host = group.Key;
+            var function = N(host);
+            int hostSymbol = function.symbol;
+            if (hostSymbol == 0 || function.internal_continuation || VisitorStates.ContainsKey(hostSymbol)) continue;
+            int body = function.left;
+            var readers = group.Where(entry => !PlainClasses.Methods.Contains(entry.Value.Callback.symbol) &&
+                    !PlainClasses.ClosureMethods.ContainsKey(entry.Value.Callback.symbol) &&
+                    !LocalArrowFunctions.ContainsKey(entry.Value.Callback.symbol) &&
+                    !TypedCallbackTargets.Contains(entry.Value.Callback.symbol))
+                .ToDictionary(entry => get_symbol(entry.Value.Callback.symbol, c).function, entry => entry.Key);
+            var fields = new Dictionary<int, MlirPlainClasses.Field>();
+            var targets = new HashSet<int>();
+            foreach (int symbol in readers.Keys.SelectMany(reader => readsByFunction[reader])
+                         .Select(id => N(id).symbol).Distinct())
+            {
+                if (declarations[symbol].Count() != 1 || BindingAlreadyTyped(symbol) ||
+                    LocalArrowCells.ContainsKey(symbol) || LocalArrowArrayReferences.Contains(symbol) ||
+                    VisitorStateFields.ContainsKey(symbol) || IsOmittedOptionBinding(symbol) ||
+                    EmptyOptionParameters.Contains(symbol) || ClosedScalarParameters.GetValueOrDefault(symbol) == PrimitiveValueStorage ||
+                    PrimitiveLocals.Contains(symbol) || PrimitiveIndexLocals.Contains(symbol)) continue;
+                var (declaration, binding) = declarations[symbol].Single();
+                if (!Captured.Contains(symbol) || Owner(declaration) != host || binding.IsVar ||
+                    binding.Storage.name == 0 || ScalarClosureStorage(binding.Storage, c) is not {} storage) continue;
+                if (binding.IsParameter)
+                {
+                    if (!OrdinaryForwardingParameter(binding.Source) ||
+                        N(function.fourth).symbol == symbol || PlainClasses.Receivers.ContainsKey(symbol) ||
+                        StringOrRegExpParameters.Contains(symbol)) continue;
+                }
+                else
+                {
+                    if (binding.Source is not { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 })
+                        continue;
+                    int block = Parents.at(declaration);
+                    // A field in the host's state has exactly one lifetime per invocation.
+                    if (block != body && (Parents.at(block) != body || !IsDeclaratorGroup(block, incoming, c))) continue;
+                }
+                if (!names[symbol].All(read => incoming[read] == 1 &&
+                    (Owner(read) == host && ReadyAt(read) ||
+                     readers.TryGetValue(Owner(read), out int call) && ReadyAt(call)))) continue;
+
+                fields.Add(symbol, new(binding.Storage.name, 0, storage));
+                targets.UnionWith(names[symbol].Select(Owner).Where(readers.ContainsKey).Select(reader => N(reader).symbol));
+
+                bool ReadyAt(int site) => binding.IsParameter
+                    ? InsideFunctionBody(site, host, incoming, c)
+                    : BindingPrecedes(declaration, site, incoming, c);
+            }
+            if (fields.Count == 0 || fields.Values.Select(field => field.Name).Distinct().Count() != fields.Count) continue;
+            var state = new MlirPlainClasses.ClosureObject(null, fields, fields.Values.ToArray());
+            VisitorStates.Add(hostSymbol, state);
+            foreach (var (symbol, field) in fields)
+            {
+                VisitorStateFields.Add(symbol, field);
+                Captured.Remove(symbol);
+            }
+            foreach (int target in targets)
+            {
+                PlainClasses.ClosureMethods.Add(target, state);
+                PlainClasses.Methods.Add(target);
+                VisitorStateCallbacks.Add(target);
+                VoidCallbackTargets.Add(target);
+            }
+        }
+    }
 }
 
 internal sealed partial class MlirFrontend
@@ -173,9 +257,11 @@ internal sealed partial class MlirFrontend
         {
             if (call.ModuleAlias != 0)
                 Line($"\"tsnet.static_check\"() {{slot = \"{call.ModuleAlias}\"}} : () -> ()");
-            var action = Instruction(
-                $"\"tsnet.clr_delegate\"() {{callee = @{owner.FunctionName(call.Callback)}}} : () -> {ScheduledActionType}",
-                ScheduledActionType);
+            var action = owner.captures.VisitorStateCallbacks.Contains(call.Callback.symbol)
+                ? CreateTypedCallback(call.Callback)
+                : Instruction(
+                    $"\"tsnet.clr_delegate\"() {{callee = @{owner.FunctionName(call.Callback)}}} : () -> {ScheduledActionType}",
+                    ScheduledActionType);
             if (call.TimeoutDelay is int delay)
                 Effect("__tsnet_typed_timeout_enqueue", action, NumericValue(OptionalNumberOperand(delay, source, exact: true), source));
             else Effect("__tsnet_typed_microtask_enqueue", action);

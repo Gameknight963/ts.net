@@ -436,6 +436,7 @@ internal sealed partial class MlirCapturePlan
             result.PlainClasses.FinishRecordPredicateCaptures(c, result);
             result.PlanBoundedStringArrayReads(c);
             result.TrimLocalArrowCaptures(c);
+            result.PlanScheduledCallbackState(c);
             if (getterBranches != null)
             {
                 foreach (var (statement, expected) in getterBranches)
