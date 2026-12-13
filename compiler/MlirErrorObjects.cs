@@ -148,7 +148,7 @@ internal sealed partial class MlirCapturePlan
 
     internal static bool IsPlainErrorConstruction(Node node, Compiler c)
     {
-        if (node is not { kind: NodeKind.Construct, left: not 0, right: 0, third: 0, fourth: 0 }) return false;
+        if (node is not { kind: NodeKind.Construct or NodeKind.Call, left: not 0, right: 0, third: 0, fourth: 0 }) return false;
         var target = get_node(node.left, c);
         return target.kind == NodeKind.BuiltinError && is_text(get_token(target.token, c).text, "Error", c) &&
             (node.children == 0 || get_node(node.children, c) is { kind: not NodeKind.Spread, next: 0 });
