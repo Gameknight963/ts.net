@@ -94,3 +94,17 @@ function laterSplitIndex(text: string): void {
     console.log(parts[3], parts[1]);
 }
 laterSplitIndex("axbx");
+
+function decimalCaptures(input: string): void {
+    const columns = input.split(/@(\d+)(?::(\d+))?;(\d+)(?::(\d+))?@/);
+    console.log(columns[1], columns[2], columns[3], columns[4]);
+    const ambiguous = input.split(/@(\d+)(?::(\d+))?:(\d+)@/);
+    console.log(ambiguous[1], ambiguous[2], ambiguous[3]);
+    const adjacent = input.split(/@(\d+)(\d+)@/);
+    console.log(adjacent[1], adjacent[2]);
+}
+decimalCaptures("@01;2@");
+decimalCaptures("invalid @1:;2@ prefix @01:9;2:0@ suffix @9;8@");
+decimalCaptures("@?;2@ @4;2:7@");
+decimalCaptures("@1:2:3@ @12@");
+decimalCaptures("");

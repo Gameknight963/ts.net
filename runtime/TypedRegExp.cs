@@ -13,6 +13,7 @@ public sealed class TypedRegExp
     readonly int[][] duplicateIndices;
     readonly bool global, sticky, unicode, foldInput;
     Regex testEngine;
+    Js.DigitRegExpCaptures digitCaptures;
     double? lastIndex = 0;
 
     TypedRegExp(string pattern, string flags, Regex engine, string[] names, Lazy<Regex> asciiEngine)
@@ -65,6 +66,10 @@ public sealed class TypedRegExp
             if (!canStopEarly) engine.IsMatch(text);
             return default;
         }
+        if (canStopEarly && !separator.foldInput && !separator.unicode &&
+            (separator.digitCaptures ??= Js.DigitRegExpCaptures.Parse(separator.pattern, engine))
+                .TryFirstMatch(text, engine, out var projected))
+            return projected;
 
         Match first = null;
         int copied = 0, search = 0;

@@ -26,10 +26,10 @@ public static partial class Js
         return first.StartsWith(last, StringComparison.Ordinal) ? new(last, first) : unsupportedLiteralReplace;
     }
 
-    static string ReadLiteralRegExpArm(ReadOnlySpan<char> source, ref int offset)
+    static string ReadLiteralRegExpArm(ReadOnlySpan<char> source, ref int offset, bool stopAtGroup = false)
     {
         var literal = new StringBuilder();
-        while (offset < source.Length && source[offset] != '|')
+        while (offset < source.Length && source[offset] != '|' && !(stopAtGroup && source[offset] == '('))
         {
             char ch = source[offset++];
             if (ch == '\\')
