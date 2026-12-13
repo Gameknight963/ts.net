@@ -266,3 +266,19 @@ function collectAfterAdvancing(cursor: UnguardedLink | undefined): (UnguardedLin
 const unguardedLink: UnguardedLink = { count: 1 };
 const unguardedResult = collectAfterAdvancing(unguardedLink);
 console.log(unguardedResult.length, unguardedResult[0] === undefined);
+
+function customRecordIterator(): number {
+    const records: { count: number }[] = [{ count: 1 }];
+    const iterator = Array.prototype[Symbol.iterator];
+    try {
+        Array.prototype[Symbol.iterator] = function* (): Generator<{ count: number }, undefined, unknown> {
+            yield { count: 9 };
+            return undefined;
+        };
+        for (const record of records) return record.count;
+        return 0;
+    } finally {
+        Array.prototype[Symbol.iterator] = iterator;
+    }
+}
+console.log(customRecordIterator());

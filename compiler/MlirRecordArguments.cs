@@ -396,6 +396,19 @@ internal sealed partial class MlirPlainClasses
             var origin = new RecordBinding(list: list);
             listOrigins.Add(origin);
             foreach (int index in list.Indices) elementOrigins.Add(index, origin);
+            foreach (int loop in list.Iterations ?? [])
+            {
+                if (IterationBinding(loop, N(loop)) is not {} iteration)
+                {
+                    origin.Unsupported = true;
+                    continue;
+                }
+                int symbol = iteration.Storage.symbol;
+                var element = new RecordBinding(iteration);
+                bindings.Add(symbol, element);
+                iterationBindings.Add(symbol);
+                Connect(origin, element);
+            }
         }
 
         RecordBinding Origin(int id)

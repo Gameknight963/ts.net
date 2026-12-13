@@ -1260,8 +1260,22 @@ const collectionStart: CollectedLink = { count: 1 };
 const collectionEnd: CollectedLink = { count: 2, previous: collectionStart };
 const collectedLinks = collectLinks(collectionEnd);
 collectionStart.count = 5;
-for (let i = 0; i < collectedLinks.length; i++) console.log(collectedLinks[i].count);
+for (const link of collectedLinks) console.log(link.count);
 console.log(collectLinks(collectionStart.previous).length);
+
+function iterateGrowingRecords(): void {
+    const records: { count: number }[] = [{ count: 1 }];
+    for (const record of records) {
+        if (record.count === 1) {
+            records.push({ count: 2 }, { count: 3 });
+            continue;
+        }
+        console.log(record.count);
+        break;
+    }
+    console.log(records.length);
+}
+iterateGrowingRecords();
 
 interface TextRecord { label?: string }
 
