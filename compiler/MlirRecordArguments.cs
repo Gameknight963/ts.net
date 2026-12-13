@@ -126,6 +126,8 @@ internal sealed partial class MlirPlainClasses
     }
 
     sealed record RecursiveListUse(int Field, int Assertion, RecordBinding Owner, RecordBinding Elements, bool ArrayTest);
+    sealed record RecordFieldMap(RecordBinding Output, Dictionary<int, bool> Bindings,
+        HashSet<int> Returns, List<int> Indices, List<int> Lengths);
 
     static int SoleReturn(Node function, Compiler c)
     {
@@ -325,6 +327,7 @@ internal sealed partial class MlirPlainClasses
         var nestedListOwners = new Dictionary<int, RecordBinding>();
         var nestedFields = new Dictionary<RecordBinding, Dictionary<int, RecordBinding>>();
         var recursiveUses = new Dictionary<int, RecursiveListUse>();
+        var fieldMaps = new Dictionary<int, RecordFieldMap>();
         var recursiveSearches = new HashSet<int>();
         var recursiveFieldNames = new HashSet<int>();
         var recursiveListReceiverLinks = new HashSet<int>();
@@ -489,6 +492,7 @@ internal sealed partial class MlirPlainClasses
             var operation = N(id);
             bool arrayTest = IsCertifiedArrayTest(operation, c);
             int needle = SearchNeedle(operation);
+            int mapReceiver = MlirCapturePlan.MethodReceiver(operation, "map", c);
             int list = operation.kind switch
             {
                 NodeKind.Index when IsNumericIndex(operation.right) &&
@@ -498,6 +502,7 @@ internal sealed partial class MlirPlainClasses
                 NodeKind.ForOf when operation is { constant: true, left: not 0, fourth: not 0, children: 0 } => operation.right,
                 NodeKind.Call when arrayTest => operation.children,
                 NodeKind.Call when needle != 0 => N(operation.left).left,
+                NodeKind.Call when mapReceiver != 0 && IsRecordArray(mapReceiver) => mapReceiver,
                 NodeKind.Call when operation.left != 0 && N(operation.left) is { kind: NodeKind.Property, right: 0 } member &&
                     is_text(member.name, "push", c) && Nodes(operation.children).All(arg => N(arg).kind != NodeKind.Spread) =>
                     member.left,
@@ -512,6 +517,7 @@ internal sealed partial class MlirPlainClasses
             {
                 var aliasElements = ListFieldElements(alias.Owner, alias.Field);
                 RegisterRecursiveUse(id, operation, needle, new(alias.Field, 0, alias.Owner, aliasElements, arrayTest));
+                if (mapReceiver != 0) RegisterFieldMap(id, aliasElements);
                 continue;
             }
             int field = ListField(list);
@@ -562,8 +568,16 @@ internal sealed partial class MlirPlainClasses
             owner.Reads.Add(field);
             recursiveFieldNames.Add(access.name);
             RegisterRecursiveUse(id, operation, needle, new(field, assertion, owner, elements, arrayTest));
+            if (mapReceiver != 0) RegisterFieldMap(id, elements);
         }
         var recursiveFieldReads = recursiveUses.Values.Select(use => use.Field).ToHashSet();
+
+        void RegisterFieldMap(int id, RecordBinding elements)
+        {
+            var output = new RecordBinding(recursiveListElements: true);
+            Connect(elements, output);
+            fieldMaps.Add(id, new(output, [], [], [], []));
+        }
 
         MlirLexicalBinding IterationBinding(int id, Node loop)
         {
@@ -859,6 +873,66 @@ internal sealed partial class MlirPlainClasses
         var directCalls = FindRootCallSites(c, captures, names, functionValues, incoming)
             .Concat(captures.ProvisionalVisitorHelpers.Values.Select(helper => helper.Arrow.Sites))
             .Where(site => !captures.IsUncalledPrivateArrow(site.Function, c)).ToArray();
+        if (fieldMaps.Count != 0)
+        {
+            var sites = directCalls.GroupBy(group => group.Function.symbol)
+                .Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single());
+            foreach (var (call, map) in fieldMaps)
+            {
+                if (!AuditFieldMapUses(call, map, sites))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. A mapped record list has an unsupported use.");
+                foreach (int index in map.Indices) elementOrigins.Add(index, map.Output);
+            }
+        }
+
+        bool AuditFieldMapUses(int call, RecordFieldMap map, Dictionary<int, RootCallSites> sites)
+        {
+            var pending = new Queue<int>();
+            var visited = new HashSet<int>();
+            pending.Enqueue(call);
+            while (pending.TryDequeue(out int value))
+            {
+                if (!visited.Add(value)) continue;
+                int id = captures.Parents.at(value);
+                var use = N(id);
+                if (id == 0 || incoming[value] != 1 || incoming[id] > 1 || use.left != value) return false;
+                switch (use.kind)
+                {
+                    case NodeKind.Expression:
+                        break;
+                    case NodeKind.Property when use.right == 0 && is_text(use.name, "length", c) &&
+                        ReadOnlyUse(id, c, captures.Parents):
+                        map.Lengths.Add(id);
+                        break;
+                    case NodeKind.Index when IsNumericIndex(use.right) && ReadOnlyUse(id, c, captures.Parents):
+                        map.Indices.Add(id);
+                        break;
+                    case NodeKind.Variable when use.constant && captures.Declarations.TryGetValue(id, out var binding):
+                    {
+                        bool module = binding.Scope == 0;
+                        if (binding.IsVar || binding.IsParameter || declarations[use.symbol].Count() != 1 ||
+                            Lists.ContainsKey(use.symbol) || captures.TypedArrayBindings.ContainsKey(use.symbol) ||
+                            !map.Bindings.TryAdd(use.symbol, module) || (module ? !flatModule.Contains(id) :
+                                captures.Captured.Contains(use.symbol) ||
+                                !names[use.symbol].All(read => ReturnOwner(read) == ReturnOwner(id) &&
+                                    captures.BindingPrecedes(id, read, incoming, c)))) return false;
+                        foreach (int read in names[use.symbol]) pending.Enqueue(read);
+                        break;
+                    }
+                    case NodeKind.Return:
+                    {
+                        int symbol = N(ReturnOwner(id)).symbol;
+                        if (!sites.TryGetValue(symbol, out var root) ||
+                            RecordReturns(root.Function) is not [var exit] || exit != value ||
+                            !map.Returns.Add(symbol)) return false;
+                        foreach (int result in root.Calls) pending.Enqueue(result);
+                        break;
+                    }
+                    default: return false;
+                }
+            }
+            return true;
+        }
         RegisterTupleRecordInputs();
         var recordCalls = directCalls.AsEnumerable();
         bool HasScalarDefault(Node parameter) => OrdinaryDefaultParameter(parameter) && parameter.type != 0 &&
@@ -987,7 +1061,8 @@ internal sealed partial class MlirPlainClasses
 
         foreach (var (result, expression) in returned) AddInput(result, expression);
         foreach (var (operation, use) in recursiveUses)
-            if (N(operation).kind == NodeKind.Call && !use.ArrayTest && !recursiveSearches.Contains(operation))
+            if (N(operation).kind == NodeKind.Call && !use.ArrayTest && !recursiveSearches.Contains(operation) &&
+                !fieldMaps.ContainsKey(operation))
                 foreach (int item in Nodes(N(operation).children))
                     AddInput(use.Elements, item);
         ILookup<RecordBinding, int> factoryReturns = null;
@@ -1591,6 +1666,7 @@ internal sealed partial class MlirPlainClasses
             }
         }
         var copiedFields = new Dictionary<int, Field[]>();
+        var mapLayouts = fieldMaps.Keys.Select(call => recursiveUses[call].Elements).ToHashSet();
         ResolveNestedFieldLayouts();
         foreach (var component in LayoutOrder())
         {
@@ -2013,6 +2089,7 @@ internal sealed partial class MlirPlainClasses
             // selected field storage.
             if (literals.Length != 0 && !patterns.ContainsKey(root) &&
                 !component.Any(binding => binding.List?.CopyMaps is { Count: > 0 }) &&
+                !component.Any(mapLayouts.Contains) &&
                 !literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key)))
             {
                 var writes = component.SelectMany(binding => binding.Assignments)
@@ -2451,6 +2528,27 @@ internal sealed partial class MlirPlainClasses
                 case NodeKind.Call:
                     if (use.ArrayTest) RecordListArrayTests.Add(operation);
                     else if (recursiveSearches.Contains(operation)) RecordListSearches.Add(operation);
+                    else if (fieldMaps.TryGetValue(operation, out var map))
+                    {
+                        var layout = layouts[valid[use.Elements]];
+                        if (layout.Any(field => field.Optional || field.OwnKeyFlag != 0 ||
+                                field.Storage is not ("!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string")) ||
+                            PlanRecordMap(operation, c, captures, names, declarations, incoming, null, layout) is not {} copy ||
+                            map.Bindings.Keys.Any(Lists.ContainsKey) || map.Returns.Any(ListResults.ContainsKey))
+                            throw new MlirTypedRejectionException("Dynamic code is disabled. A field map needs a complete record layout.");
+                        PublishRecordMap(operation, copy, layout);
+                        foreach (int symbol in map.Returns) ListResults.Add(symbol, layout);
+                        foreach (var (symbol, module) in map.Bindings)
+                        {
+                            Lists.Add(symbol, layout);
+                            if (!module) continue;
+                            ModuleLists.Add(symbol);
+                            captures.Captured.Remove(symbol);
+                        }
+                        ListLengths.UnionWith(map.Lengths);
+                        foreach (int index in map.Indices) ListReads.Add(index, layout);
+                        NullableListReads.UnionWith(map.Indices);
+                    }
                     else ListPushes.Add(operation);
                     break;
                 case NodeKind.Property: ListLengths.Add(operation); break;
