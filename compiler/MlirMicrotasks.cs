@@ -185,6 +185,7 @@ internal sealed partial class MlirCapturePlan
         var names = references.Where(id => Captured.Contains(N(id).symbol)).ToLookup(id => N(id).symbol);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var states = new Dictionary<int, (Dictionary<int, MlirPlainClasses.Field> Fields, HashSet<int> Targets)>();
+        var arrayLiterals = new Dictionary<int, int>();
         foreach (var reads in names)
         {
             int symbol = reads.Key;
@@ -198,10 +199,12 @@ internal sealed partial class MlirCapturePlan
             var function = N(host);
             int hostSymbol = function.symbol;
             if (hostSymbol == 0 || function.internal_continuation || VisitorStates.ContainsKey(hostSymbol) || binding.IsVar ||
-                binding.Storage.name == 0 || ScalarClosureStorage(binding.Storage, c) is not {} storage) continue;
+                binding.Storage.name == 0) continue;
+            string storage = ScalarClosureStorage(binding.Storage, c);
+            int arrayLiteral = 0;
             if (binding.IsParameter)
             {
-                if (!OrdinaryForwardingParameter(binding.Source) ||
+                if (storage == null || !OrdinaryForwardingParameter(binding.Source) ||
                     N(function.fourth).symbol == symbol || PlainClasses.Receivers.ContainsKey(symbol) ||
                     StringOrRegExpParameters.Contains(symbol)) continue;
             }
@@ -212,6 +215,12 @@ internal sealed partial class MlirCapturePlan
                 int block = Parents.at(declaration), body = function.left;
                 // A field in the host's state has exactly one lifetime per invocation.
                 if (block != body && (Parents.at(block) != body || !IsDeclaratorGroup(block, incoming, c))) continue;
+                if (storage == null)
+                {
+                    storage = ScheduledArrayStorage(binding.Storage, incoming, c, out arrayLiteral);
+                    if (storage == null || !reads.All(read =>
+                            MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true))) continue;
+                }
             }
 
             var readers = new HashSet<int>();
@@ -221,6 +230,7 @@ internal sealed partial class MlirCapturePlan
                 states.Add(hostSymbol, plan = ([], []));
             plan.Fields.Add(symbol, new(binding.Storage.name, 0, storage));
             plan.Targets.UnionWith(readers);
+            if (arrayLiteral != 0) arrayLiterals.Add(symbol, arrayLiteral);
 
             bool FollowReaders(int site, int destination)
             {
@@ -273,6 +283,12 @@ internal sealed partial class MlirCapturePlan
             VisitorStates.Add(host, state);
             foreach (var (symbol, field) in fields)
             {
+                if (field.Storage is StringArrayStorage or NumericArrayStorage)
+                {
+                    TypedArrayBindings.Add(symbol, field.Storage);
+                    if (arrayLiterals.TryGetValue(symbol, out int literal))
+                        (field.Storage == StringArrayStorage ? StringArrayLiterals : NumericArrayLiterals).Add(literal);
+                }
                 VisitorStateFields.Add(symbol, field);
                 Captured.Remove(symbol);
             }
@@ -289,6 +305,25 @@ internal sealed partial class MlirCapturePlan
                 VoidCallbackTargets.Add(target);
             }
         }
+        if (ScheduledLocalHelpers.Count != 0)
+            PublishArrayParameters(FindLocalArrayParameters(c,
+                ScheduledLocalHelpers.Select(symbol => LocalArrowFunctions[symbol].Sites), incoming: incoming));
+    }
+
+    string ScheduledArrayStorage(Node binding, int[] incoming, Compiler c, out int literal)
+    {
+        literal = 0;
+        var element = ScalarArrayElement(binding, c);
+        int initializer = binding.left;
+        if (element is not (TypeKind.String or TypeKind.Number) || initializer == 0 || incoming[initializer] != 1) return null;
+        if (element == TypeKind.String && IsTypedStringArrayExpression(initializer, c, requirePresent: true))
+            return StringArrayStorage;
+        var source = get_node(initializer, c);
+        if (element == TypeKind.Number && source.kind == NodeKind.Name &&
+            TypedArrayBindings.GetValueOrDefault(source.symbol) == NumericArrayStorage) return NumericArrayStorage;
+        if (!CanSelectLocalArrayLiteral(initializer, element, incoming, c)) return null;
+        literal = initializer;
+        return element == TypeKind.String ? StringArrayStorage : NumericArrayStorage;
     }
 }
 

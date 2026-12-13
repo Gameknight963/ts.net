@@ -190,11 +190,7 @@ internal sealed partial class MlirCapturePlan
 
             bool IncludeLiteral(int literal)
             {
-                if (incoming[literal] != 1 || !ScalarArrayLiteral(literal, element, c) ||
-                    PlainClasses.ListLiterals.ContainsKey(literal) || PlainClasses.TupleLiterals.ContainsKey(literal) ||
-                    PlainClasses.RecordLiterals.ContainsKey(literal) ||
-                    (element == TypeKind.Number ? StringArrayLiterals : NumericArrayLiterals).Contains(literal))
-                    return false;
+                if (!CanSelectLocalArrayLiteral(literal, element, incoming, c)) return false;
                 literals.Add(literal);
                 return true;
             }
@@ -218,6 +214,12 @@ internal sealed partial class MlirCapturePlan
                 { kind: TypeKind.Array, element: not 0 } ? TypeKind.String : element;
         }
     }
+
+    bool CanSelectLocalArrayLiteral(int literal, TypeKind element, int[] incoming, Compiler c) =>
+        incoming[literal] == 1 && ScalarArrayLiteral(literal, element, c) &&
+        !PlainClasses.ListLiterals.ContainsKey(literal) && !PlainClasses.TupleLiterals.ContainsKey(literal) &&
+        !PlainClasses.RecordLiterals.ContainsKey(literal) &&
+        !(element == TypeKind.Number ? StringArrayLiterals : NumericArrayLiterals).Contains(literal);
 
     static TypeKind LocalArrayElement(int id, Compiler c) => c.ScalarArrayParameterHints.TryGetValue(id, out var hint)
         ? hint : ScalarArrayElement(get_node(id, c), c);
