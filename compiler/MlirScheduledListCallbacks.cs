@@ -37,10 +37,11 @@ internal sealed partial class MlirCapturePlan
         var formals = new Dictionary<int, CallbackFormal>();
         var destinations = new Dictionary<int, int>();
         var ambiguous = new HashSet<int>();
-        bool PureMissingDefault(Node parameter) => MlirPlainClasses.OrdinaryDefaultParameter(parameter) &&
-            PureCallbackUndefined(parameter.left, c) && incoming[parameter.left] == 1;
+        bool SupportsDefault(Node parameter) => parameter.left != 0 && incoming[parameter.left] == 1 &&
+            (EmptyOptionDefault(parameter, c) ||
+             MlirPlainClasses.OrdinaryDefaultParameter(parameter) && PureCallbackUndefined(parameter.left, c));
         foreach (var sites in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming,
-                canOmit: PureMissingDefault, supportsDefault: PureMissingDefault)
+                canOmit: SupportsDefault, supportsDefault: SupportsDefault)
             .Where(sites => RootFunctions.ContainsKey(sites.Function.symbol))
             .Concat(PlainClasses.ClosedClassCallSites(c, this, names, incoming)))
         {
@@ -52,7 +53,7 @@ internal sealed partial class MlirCapturePlan
                 int ordinal = position++;
                 var parameter = N(parameterId);
                 int symbol = parameter.symbol;
-                if (!OrdinaryForwardingParameter(parameter) && !PureMissingDefault(parameter) ||
+                if (!OrdinaryForwardingParameter(parameter) && !SupportsDefault(parameter) ||
                     parameter.type == 0 || get_type(parameter.type, c).kind is not (TypeKind.Shape or TypeKind.Any) ||
                     definitions[symbol].Count() != 1 || BindingAlreadyTyped(symbol) ||
                     IsOmittedOptionBinding(symbol) || EmptyOptionParameters.Contains(symbol)) continue;
@@ -117,7 +118,7 @@ internal sealed partial class MlirCapturePlan
                 valid = !BindingAlreadyTyped(member) && AcceptInputs(member) &&
                     names[member].All(read => AcceptRead(read, member));
             }
-            if (!valid || target.symbol == 0 || calls.Count == 0) continue;
+            if (!valid || target.symbol == 0 || calls.Count == 0 || !ObjectDefaultsAreUnused()) continue;
             if (RootFunctions.ContainsKey(target.symbol))
             {
                 // Every value use must disappear into this direct callback ABI.
@@ -153,6 +154,32 @@ internal sealed partial class MlirCapturePlan
             void Follow(int symbol)
             {
                 if (members.Add(symbol)) pending.Enqueue(symbol);
+            }
+
+            bool ObjectDefaultsAreUnused()
+            {
+                var defaults = members.Where(member => formals.TryGetValue(member, out var formal) &&
+                    N(formal.Default).kind == NodeKind.Object).ToArray();
+                if (defaults.Length == 0) return true;
+
+                // Prove presence starting with callback values already verified
+                // by this component. A forwarding cycle cannot prove itself.
+                var present = new HashSet<int>();
+                bool changed;
+                do
+                {
+                    changed = false;
+                    foreach (int member in members)
+                    {
+                        if (present.Contains(member) || !formals.TryGetValue(member, out var formal) ||
+                            !formal.Actuals.All(actual => leaves.GetValueOrDefault(actual).symbol != 0 ||
+                                N(actual) is { kind: NodeKind.Name } forwarded && present.Contains(forwarded.symbol)))
+                            continue;
+                        present.Add(member);
+                        changed = true;
+                    }
+                } while (changed);
+                return defaults.All(present.Contains);
             }
 
             bool AcceptInputs(int member)
