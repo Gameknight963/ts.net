@@ -78,3 +78,15 @@ const named = collectMetadata("index: old|new|extra")[0];
 const unnamed = collectMetadata("new")[0];
 console.log(named.index, named.file, named.columnCount);
 console.log(unnamed.index === undefined, unnamed.file, unnamed.columnCount);
+
+const firstCached = /(?<part>a)/g;
+const secondCached = /(?<part>a)/g;
+const firstHit = firstCached.exec("aa");
+if (firstHit) console.log(firstHit[1], firstCached.lastIndex, secondCached.lastIndex);
+const secondHit = secondCached.exec("aa");
+if (secondHit) console.log(secondHit[1], firstCached.lastIndex, secondCached.lastIndex);
+firstCached.lastIndex = 0;
+console.log(firstCached.lastIndex, secondCached.lastIndex);
+
+console.log(/^(.)$/.test("\n"), /^(.)$/s.test("\n"), /^(.)$/.test("\n"));
+console.log(/^a$/.test("A"), /^a$/i.test("A"), /^a$/m.test("\na\n"), /^a$/.test("\na\n"));

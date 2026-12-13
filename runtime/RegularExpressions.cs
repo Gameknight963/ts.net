@@ -68,9 +68,22 @@ public static partial class Js
     const string RegExpWhitespace = "\\u0009-\\u000d\\u0020\\u00a0\\u1680\\u2000-\\u200a\\u2028-\\u2029\\u202f\\u205f\\u3000\\ufeff";
     const string RegExpNonWhitespace = "\\u0000-\\u0008\\u000e-\\u001f\\u0021-\\u009f\\u00a1-\\u167f\\u1681-\\u1fff\\u200b-\\u2027\\u202a-\\u202e\\u2030-\\u205e\\u2060-\\u2fff\\u3001-\\ufefe\\uff00-\\uffff";
     internal static TsObject RegExpPrototype => (TsObject)RuntimeNamespaces.RegExp.Get("prototype");
-    static readonly Dictionary<(string, RegexOptions), Regex> regexEngines = new();
+    static readonly Dictionary<(string Pattern, RegexOptions Options, bool DotAll),
+        (Regex Engine, string[] Names)> regexEngines = new();
     static Regex RegExpEngine(string pattern, RegexOptions options, bool dotAll, bool unicode, out string[] namedGroups)
     {
+        var key = (pattern, options, dotAll);
+        if (!unicode)
+        {
+            lock (regexEngines)
+            {
+                if (regexEngines.TryGetValue(key, out var cached))
+                {
+                    namedGroups = cached.Names;
+                    return cached.Engine;
+                }
+            }
+        }
         bool inClass = false;
         bool previousClassSet = false;
         bool currentDotAll = dotAll, currentMultiline = (options & RegexOptions.Multiline) != 0;
@@ -200,14 +213,18 @@ public static partial class Js
         if (captures != 0) pattern = ResetRegExpRepeatedCaptures(pattern);
         lock (regexEngines)
         {
-            if (!unicode && regexEngines.TryGetValue((pattern, options), out var cached)) return cached;
+            if (!unicode && regexEngines.TryGetValue(key, out var cached))
+            {
+                namedGroups = cached.Names;
+                return cached.Engine;
+            }
             Regex result;
             try { result = new Regex(pattern, options); }
             catch (ArgumentException error) { throw MakeThrown(new JsCaughtError("SyntaxError", error.Message)); }
             if (pattern != originalCapturePattern) RegisterRegExpCaptureTestEngine(result, originalCapturePattern, options);
             if (!unicode) {
                 if (regexEngines.Count >= 64) regexEngines.Clear();
-                regexEngines.Add((pattern, options), result);
+                regexEngines.Add(key, (result, namedGroups));
             }
             return result;
         }
