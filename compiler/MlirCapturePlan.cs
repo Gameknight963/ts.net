@@ -392,7 +392,6 @@ internal sealed partial class MlirCapturePlan
             }
             result.PlanStringOrByteViewAliases(c);
             result.ValidateRecordCopies(c);
-            result.ValidateConstructorReadIntrinsics(c);
             if (result.PlainClasses.PayloadConstructorArguments.Count != 0)
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A shared constructor options object needs a proven read-only use.");
             if (result.PlainClasses.ConstructorRecordParameters.Any(symbol => !result.PlainClasses.LocalInstances.ContainsKey(symbol)))
@@ -422,6 +421,7 @@ internal sealed partial class MlirCapturePlan
             result.FinalizeFixedViewArrays(c);
             result.PlainClasses.ValidatePrototypeRecordLists();
             result.PlanReplacementCallbacks(c);
+            result.ValidateConstructorReadIntrinsics(c);
             result.PlanStringFallbacks(c);
             result.ValidateOwnedArrayRecordFields(c);
             result.ValidateByteRecordFields(c);

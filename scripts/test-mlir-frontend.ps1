@@ -1450,8 +1450,9 @@ try {
         if($fixture -eq 'mlir-typed-regexp-replacement'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func.call @__tsnet_replace_regexp\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_read_string_index\(' -or
                 $typedOutput -match 'func.call @__tsnet_(construct\(|method_)'){
-                throw 'Expected typed regex replacement calls'
+                throw 'Expected typed regex replacement and numeric string reads'
             }
         }
         if($fixture -eq 'mlir-typed-regexp-editor'){

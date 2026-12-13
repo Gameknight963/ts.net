@@ -8,6 +8,15 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, string> RegexCallbackScalars = [];
     internal readonly HashSet<int> RegexCallbackParameters = [];
 
+    // The replacement ABI supplies the input string and numeric match offset.
+    // The direct string read can return only a code unit or undefined.
+    bool IsReplacementStringIndex(Node node, Compiler c) =>
+        node is { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+        get_node(node.left, c) is { kind: NodeKind.Name } text &&
+        RegexCallbackScalars.GetValueOrDefault(text.symbol) == "!tsnet.string" &&
+        get_node(node.right, c) is { kind: NodeKind.Name } index &&
+        RegexCallbackScalars.GetValueOrDefault(index.symbol) == "f64";
+
     void PlanReplacementCallbacks(Compiler c)
     {
         if (RegExpConstructions.Count == 0) return;

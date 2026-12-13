@@ -80,3 +80,20 @@ function absentReplacement(text: string, replacement?: string): string {
 console.log(replaceOptional("aba"), replaceOptional("aba", ""), replaceOptional("aba", "x"));
 console.log(replaceOptional(input("optional receiver", "aba"), void input("optional replacement", "")));
 console.log(absentReplacement("aba"), absentReplacement("ba", undefined));
+
+const pipeRules = { delimiter: /\|/g };
+function markUnescapedPipes(row: string): string {
+    return row.replace(pipeRules.delimiter, (_match, offset, input) => {
+        let index = offset;
+        let escaped = false;
+        while (--index >= 0 && input[index] === "\\") escaped = !escaped;
+        let pastEnd = offset;
+        while (++pastEnd < input.length) { }
+        console.log(input[pastEnd]);
+        return escaped ? "|" : " |";
+    });
+}
+
+const bytes = new Uint8Array([1, 2]);
+console.log(bytes[0], Array.isArray(bytes));
+console.log(markUnescapedPipes("|\\|\\\\|"), markUnescapedPipes("\ud83d\ude00|"));
