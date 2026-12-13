@@ -41,6 +41,7 @@ internal sealed partial class MlirCapturePlan
             .Select(value => N(value).left).ToHashSet();
         var shapes = new Dictionary<int, ClosedShape>();
         var candidateRecordListReads = new HashSet<int>();
+        HashSet<int> moduleDeclarations = null;
         ILookup<int, int> functionReturns = null;
         HashSet<int> functionsUsingArguments = null;
         var candidates = new List<(int Function, int Position, int Parameter, ShapeGuard[] Guards)>();
@@ -211,12 +212,25 @@ internal sealed partial class MlirCapturePlan
             var entries = declarations[node.symbol];
             if (entries.Count() != 1) return null;
             var (declaration, binding) = entries.Single();
-            if (binding.IsVar || EnclosingFunction(declaration) != EnclosingFunction(id)) return null;
+            if (binding.IsVar) return null;
+            bool sameFunction = EnclosingFunction(declaration) == EnclosingFunction(id);
             if (binding is { IsParameter: false, Source: { constant: true, left: not 0 } source })
-                return (BindingPrecedes(declaration, id, incoming, c) || binding.Scope == 0 && ModuleBindingPrecedes(declaration, id)) &&
-                    names[node.symbol].All(read => MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true))
+            {
+                if (!names[node.symbol].All(read => MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true)))
+                    return null;
+                if (!sameFunction)
+                {
+                    // The caller still evaluates the module read and checks initialization.
+                    return binding.Scope == 0 && source is { kind: NodeKind.Variable, fourth: 0 } &&
+                        binding.Storage.type != 0 && get_type(binding.Storage.type, c).kind == TypeKind.String &&
+                        N(source.left).kind == NodeKind.String &&
+                        (moduleDeclarations ??= ModuleVariableDeclarations(c.statements, c).ToHashSet()).Contains(declaration)
+                        ? ClosedShape.String : null;
+                }
+                return BindingPrecedes(declaration, id, incoming, c) || binding.Scope == 0 && ModuleBindingPrecedes(declaration, id)
                     ? Shape(source.left, remaining - 1) : null;
-            return OriginalShape(id, declaration, binding, remaining);
+            }
+            return sameFunction ? OriginalShape(id, declaration, binding, remaining) : null;
         }
 
         ClosedShape? RecordListElementShape(int id, Node access)

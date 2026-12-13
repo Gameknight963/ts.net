@@ -24,3 +24,15 @@ try {
 } catch {
     console.log("empty text caught");
 }
+
+function measureCaptured(): number {
+    return measure(capturedText, offset(4));
+}
+
+try {
+    console.log(measureCaptured());
+} catch {
+    console.log("text not initialized");
+}
+const capturedText: string = "captured";
+console.log(measureCaptured());
