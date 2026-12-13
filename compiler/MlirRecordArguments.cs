@@ -112,6 +112,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly List<int> Reads = [];
         internal readonly List<int> ReceiverAssertions = [];
         internal readonly List<int> Assignments = [];
+        internal readonly Dictionary<int, int[]> ComputedAssignments = [];
         internal readonly List<int> Deletes = [];
         internal readonly List<int> Patterns = [];
         internal readonly List<int> ScalarShortCircuits = [];
@@ -1672,6 +1673,19 @@ internal sealed partial class MlirPlainClasses
                     return;
                 }
             }
+            if (access is { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                access.left == reference)
+            {
+                int parent = captures.Parents.at(id);
+                var write = N(parent);
+                if (parent != 0 && incoming[parent] == 1 && write.left == id &&
+                    MlirCapturePlan.PlainAssignment(write, c) && OptionalScalarStorage(N(write.right)) == "!tsnet.number" &&
+                    FiniteRecordKeys(id, c, captures.Parents, incoming, declarations) is {} keys)
+                {
+                    binding.ComputedAssignments.Add(parent, keys);
+                    return;
+                }
+            }
             if (access.left == reference && RecordReadName(access, c) != 0)
             {
                 int parent = captures.Parents.at(id);
@@ -2486,6 +2500,11 @@ internal sealed partial class MlirPlainClasses
                        fields.GetValueOrDefault(N(N(id).left).name)?.Storage == NestedRecordField) &&
                      !captures.OwnedArrayRecordFields.ContainsKey(id) &&
                      !ScalarAssignmentFits(N(id), fields)))) continue;
+            if (component.Any(binding => binding.ComputedAssignments.Count != 0 &&
+                (UnsupportedMissingWrite(binding) || binding.ComputedAssignments.Values.SelectMany(keys => keys).Any(name =>
+                    !fields.TryGetValue(name, out var field) || field.Storage is not ("!tsnet.number" or "f64") ||
+                    field.Optional || field.OwnKeyFlag != 0 || optionalFields.ContainsKey(name) ||
+                    InheritedObjectProperty(name, c))))) continue;
             if (component.Any(binding => binding.Patterns.Count != 0))
             {
                 if (component.Any(binding => binding.List != null || binding.Missing.Count != 0)) continue;
@@ -2523,7 +2542,10 @@ internal sealed partial class MlirPlainClasses
                 !literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key)))
             {
                 var writes = component.SelectMany(binding => binding.Assignments)
-                    .Select(N).ToLookup(write => N(write.left).name, write => write.right);
+                    .Select(N).Select(write => (Name: N(write.left).name, Value: write.right))
+                    .Concat(component.SelectMany(binding => binding.ComputedAssignments)
+                        .SelectMany(write => write.Value.Select(name => (Name: name, Value: N(write.Key).right))))
+                    .ToLookup(write => write.Name, write => write.Value);
                 layout = layout.Select(field =>
                     field.Storage == "!tsnet.number" && !optionalFields.ContainsKey(field.Name) &&
                     literals.All(literal => literal.Value.Any(value =>
@@ -2985,6 +3007,11 @@ internal sealed partial class MlirPlainClasses
                 Writes.Add(id, field);
                 if (field.Storage == primitiveField && PrimitiveVisitorFieldWrite(write))
                     PrimitiveRecordInputs.Add(write.right);
+            }
+            foreach (var (id, keys) in binding.ComputedAssignments)
+            {
+                ComputedRecordWrites.Add(id, keys.Select(name => layout.First(field => field.Name == name)).ToArray());
+                ComputedRecordFieldIndices.Add(N(id).left);
             }
             foreach (int id in binding.Deletes)
                 RecursiveFieldDeletes.Add(id, layout.First(field => field.Name == RecordReadName(N(N(id).left), c)));

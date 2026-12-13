@@ -3416,6 +3416,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.ErrorFieldWrites.TryGetValue(id, out var errorWrite)) return AssignClrField(n, errorWrite);
                     if (owner.captures.PlainClasses.Writes.TryGetValue(id, out var writtenField))
                         return AssignClrField(n, writtenField);
+                    if (owner.captures.PlainClasses.ComputedRecordWrites.TryGetValue(id, out var computedFields))
+                        return AssignComputedRecordField(n, computedFields);
                     var target = N(n.left);
                     if (target.kind is NodeKind.Property or NodeKind.Index) return PropertyWrite(n, discardResult);
                     if (target.kind != NodeKind.Name) throw Error(n, "Unsupported assignment target");

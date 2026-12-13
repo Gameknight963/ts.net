@@ -459,6 +459,36 @@ internal sealed partial class MlirFrontend
             return value;
         }
 
+        Value AssignComputedRecordField(Node node, MlirPlainClasses.Field[] fields)
+        {
+            var member = N(node.left);
+            var receiver = Expression(member.left);
+            var key = StringOperand(member.right);
+            var value = Expression(node.right);
+            string done = Label();
+            for (int i = 0; i < fields.Length; i++)
+            {
+                var field = fields[i];
+                string next = i + 1 == fields.Length ? null : Label();
+                if (next != null)
+                {
+                    var match = StrictEqual(key, Literal(field.Name), member);
+                    string selected = Label();
+                    Line($"cf.cond_br {match.Name}, ^{selected}, ^{next}");
+                    Mark(selected);
+                }
+                if (MayBeMissingRecordReceiver(member.left))
+                    Effect("__tsnet_require_field_receiver", Not(RecordsEqual(receiver, MissingRecord(receiver.Type))),
+                        Literal(field.Name));
+                var stored = field.Storage == "f64" ? Expect(value, "f64", node) with { Defined = null } : value;
+                WriteClrField(receiver, field, stored, node);
+                Jump(done);
+                if (next != null) Mark(next);
+            }
+            Mark(done);
+            return value;
+        }
+
         Value CreateClrList(int literal, Node node, string type)
         {
             if (owner.captures.PlainClasses.SparseRecordLiterals.Contains(literal))
