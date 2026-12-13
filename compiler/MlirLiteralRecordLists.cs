@@ -80,12 +80,16 @@ internal sealed partial class MlirPlainClasses
         return incoming;
     }
 
-    static bool DefinedStringLiteral(int id, Compiler c, int budget = 16)
+    internal static bool DefinedStringLiteral(int id, Compiler c, int budget = 16)
     {
         if (budget == 0 || id == 0) return false;
         var value = get_node(id, c);
-        return value.kind == NodeKind.String || value.kind == NodeKind.Conditional &&
-            DefinedStringLiteral(value.right, c, budget - 1) && DefinedStringLiteral(value.third, c, budget - 1);
+        if (value.kind == NodeKind.String) return true;
+        if (value.kind == NodeKind.Conditional)
+            return DefinedStringLiteral(value.right, c, budget - 1) && DefinedStringLiteral(value.third, c, budget - 1);
+        return value is { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+            is_text(get_token(value.token, c).text, text_plus, c) &&
+            DefinedStringLiteral(value.left, c, budget - 1) && DefinedStringLiteral(value.right, c, budget - 1);
     }
 
     internal static bool SameFieldLayout(Field[] left, Field[] right) =>

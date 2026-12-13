@@ -49,3 +49,23 @@ const invalidPattern = ((prefix = "") => {
 })();
 const appendedFlags = ((suffix = "g") => new RegExp("a", "i" + suffix).test("A"))();
 console.log(supportsLookbehind, invalidPattern, appendedFlags);
+
+function readCapturedTag(): string { return capturedTag; }
+
+function describePattern(pattern: string | RegExp): string {
+    return typeof pattern === "string" ? pattern : pattern.source;
+}
+
+try { console.log(readCapturedTag()); }
+catch { console.log("tag uninitialized"); }
+const capturedTag = "one|" + ("two" + "|three");
+console.log(readCapturedTag(), describePattern(capturedTag), describePattern(/fallback/));
+
+function chooseTag(): boolean { return false; }
+function tagFromArray(): string {
+    const tags: string[] = ["one"];
+    return tags[2];
+}
+const maybeTag = chooseTag() ? "one" + "two" : tagFromArray();
+function readMaybeTag(): string { return maybeTag; }
+console.log(readMaybeTag() === undefined);
