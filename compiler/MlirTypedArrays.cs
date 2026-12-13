@@ -86,7 +86,16 @@ internal sealed partial class MlirCapturePlan
             int call = Parents.at(member);
             if (call == 0 || MethodReceiver(get_node(call, c), "split", c) != read) continue;
             PlanTypedArrays(c);
-            return;
+            break;
+        }
+        if (RegExpConstructions.Count == 0) return;
+        var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
+        for (int id = 1; id <= c.node_store.count(); id++)
+        {
+            var call = get_node(id, c);
+            if (call.children != 0 && MethodReceiver(call, "split", c) != 0 &&
+                KnownRegExpCaptures(call.children, c, declarations) == PatternCaptures.WholeMatch)
+                WholeMatchSplitSeparators.Add(call.children);
         }
     }
 

@@ -47,6 +47,9 @@ public sealed class TypedRegExp
         return Js.SplitTypedRegExp(text, separator.engine, separator.foldInput, separator.unicode, limit);
     }
 
+    public static TypedStringArray SplitWithWholeCapture(string text, TypedRegExp separator, double? limit) =>
+        Js.SplitTypedRegExp(text, separator.engine, separator.foldInput, separator.unicode, limit, wholeMatchCapture: true);
+
     public static bool Test(TypedRegExp regex, string text)
     {
         string matchingText = regex.foldInput ? Js.FoldRegExpInput(text) : text;

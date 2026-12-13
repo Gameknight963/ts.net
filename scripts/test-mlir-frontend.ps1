@@ -489,6 +489,7 @@ try {
         'mlir-typed-local-receiver','mlir-typed-local-receiver-escape',
         'mlir-typed-empty-string-array','mlir-typed-empty-string-array-mixed',
         'mlir-typed-bounded-split','mlir-typed-bounded-split-optional-capture','mlir-typed-bounded-split-shrink',
+        'mlir-typed-regexp-whole-split',
         'mlir-typed-string-array-predicates','mlir-typed-string-array-predicates-escape',
         'mlir-typed-record-copies','mlir-typed-record-copies-prototype',
         'mlir-typed-tuple-record-forwarding','mlir-typed-tuple-record-forwarding-missing','mlir-typed-tuple-record-arrays',
@@ -1276,10 +1277,25 @@ try {
                 throw 'Expected local arrows to share typed fields through direct calls'
             }
         }
+        if($fixture -eq 'mlir-typed-regexp-whole-split'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            foreach($name in 'lineSplit','emptyCapture','otherCaptures'){
+                $body=[regex]::Match($typedOutput,"(?ms)^  func.func (?:private )?@${name}_f\d+\(.*?^  \}").Value
+                $helper=if($name -eq 'otherCaptures'){'__tsnet_split_regexp'}else{'__tsnet_split_regexp_whole_capture'}
+                if($body -notmatch "func.call @$helper\(" -or
+                    ($name -eq 'otherCaptures' -and $body.Contains('func.call @__tsnet_split_regexp_whole_capture'))){
+                    throw "Expected $name to use $helper"
+                }
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation must emit the same regex splits'
+            }
+        }
         if($fixture -eq 'mlir-typed-bounded-split'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             $tokenizer=[regex]::Match($typedOutput,'(?ms)^  func.func (?:private )?@tokenize_f\d+\(.*?^  \}').Value
-            if($tokenizer -notmatch 'func.call @__tsnet_split_regexp\(' -or
+            if($tokenizer -notmatch 'func.call @__tsnet_split_regexp_whole_capture\(' -or
                 $tokenizer -notmatch 'func.call @__tsnet_concat\(' -or
                 $tokenizer -notmatch 'func.call @__tsnet_write_string_array\(' -or
                 $tokenizer -match 'tsnet.proven_string|func.call @__tsnet_(array|index_get|index_set|add)\('){

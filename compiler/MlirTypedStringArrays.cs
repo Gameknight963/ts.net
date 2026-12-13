@@ -15,6 +15,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_string_array_is_missing(!tsnet.string_array) -> i1
           func.func private @__tsnet_split_text(!tsnet.string, !tsnet.optional_string, !tsnet.number) -> !tsnet.string_array
           func.func private @__tsnet_split_regexp(!tsnet.string, !tsnet.regexp, !tsnet.number) -> !tsnet.string_array
+          func.func private @__tsnet_split_regexp_whole_capture(!tsnet.string, !tsnet.regexp, !tsnet.number) -> !tsnet.string_array
           func.func private @__tsnet_split_union(!tsnet.string, !tsnet.string_or_regexp, !tsnet.number) -> !tsnet.string_array
           func.func private @__tsnet_slice_string_array(!tsnet.string_array, !tsnet.number, !tsnet.number) -> !tsnet.string_array
           func.func private @__tsnet_at_string_array(!tsnet.string_array, !tsnet.number) -> !tsnet.optional_string
@@ -54,6 +55,7 @@ internal sealed partial class MlirFrontend
         })
             bindings.Add($"__tsnet_{symbol}", new("Tsnet.Runtime", "", "TypedStringArray", method));
         bindings.Add("__tsnet_split_regexp", new("Tsnet.Runtime", "", "TypedRegExp", "Split"));
+        bindings.Add("__tsnet_split_regexp_whole_capture", new("Tsnet.Runtime", "", "TypedRegExp", "SplitWithWholeCapture"));
         bindings.Add("__tsnet_split_union", new("Tsnet.Runtime", "", "StringOrRegExp", "Split"));
     }
 

@@ -218,6 +218,8 @@ internal sealed partial class MlirFrontend
                 var (separator, limit) = BoundedArguments(call.children, call, firstIsSeparator: true);
                 string helper = separator.Type switch
                 {
+                    MlirCapturePlan.RegExpStorage when owner.captures.WholeMatchSplitSeparators.Contains(call.children) =>
+                        "__tsnet_split_regexp_whole_capture",
                     MlirCapturePlan.RegExpStorage => "__tsnet_split_regexp",
                     MlirCapturePlan.StringOrRegExpStorage => "__tsnet_split_union",
                     _ => "__tsnet_split_text"

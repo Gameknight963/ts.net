@@ -63,12 +63,46 @@ public static partial class Js
         return result;
     }
 
-    internal static TypedStringArray SplitTypedRegExp(string text, Regex engine, bool foldInput, bool unicode, double? limit)
+    internal static TypedStringArray SplitTypedRegExp(string text, Regex engine, bool foldInput, bool unicode, double? limit,
+        bool wholeMatchCapture = false)
     {
         var result = TypedStringArray.Create(0);
         uint count = limit.HasValue ? unchecked((uint)ToInt32(limit.Value)) : uint.MaxValue;
-        SplitRegExpInto(text, engine, foldInput, unicode, count, new TypedSplitOutput(result));
+        if (wholeMatchCapture && !foldInput && !unicode && count != 0 && text.Length != 0 &&
+            engine.MatchTimeout == Regex.InfiniteMatchTimeout)
+            SplitWholeMatchCapture(text, engine, count, result);
+        else
+            SplitRegExpInto(text, engine, foldInput, unicode, count, new TypedSplitOutput(result));
         return result;
+    }
+
+    static void SplitWholeMatchCapture(string text, Regex engine, uint limit, TypedStringArray result)
+    {
+        int copied = 0;
+        var matches = engine.EnumerateMatches(text.AsSpan());
+        while (matches.MoveNext())
+        {
+            var match = matches.Current;
+            if (match.Index == text.Length) break;
+            int end = match.Index + match.Length;
+            if (end != copied)
+            {
+                TypedStringArray.Push(result, text.Substring(copied, match.Index - copied));
+                if (--limit == 0) return;
+                TypedStringArray.Push(result, text.Substring(match.Index, match.Length));
+                if (--limit == 0) return;
+                copied = end;
+            }
+            if (end == text.Length) break;
+            if (match.Length == 0)
+            {
+                // The ordinary splitter starts a new search after skipping
+                // an empty match at the current boundary.
+                if (end == text.Length - 1) break;
+                matches = engine.EnumerateMatches(text.AsSpan(), end + 1);
+            }
+        }
+        TypedStringArray.Push(result, text.Substring(copied));
     }
 
     interface IRegExpSplitOutput { void Append(string value); }

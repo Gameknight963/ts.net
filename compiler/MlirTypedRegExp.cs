@@ -18,6 +18,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> StringOrRegExpParameters = [];
     internal readonly Dictionary<int, bool> StringOrRegExpReads = [];
     internal readonly HashSet<int> RegExpConstructions = [];
+    internal readonly HashSet<int> WholeMatchSplitSeparators = [];
     internal readonly Dictionary<int, RegExpMember> RegExpReads = [];
     internal readonly HashSet<int> RegExpWrites = [];
     internal readonly HashSet<int> RegExpTests = [];
@@ -34,14 +35,16 @@ internal sealed partial class MlirCapturePlan
 
     internal bool IsCaptureFreeRegExp(int id, Compiler c,
         ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations) =>
-        RegExpCapturesAreKnown(id, c, declarations, wholeMatchCapture: false);
+        KnownRegExpCaptures(id, c, declarations) == PatternCaptures.None;
 
     internal bool HasOnlyParticipatingSplitCaptures(int id, Compiler c,
         ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations) =>
-        RegExpCapturesAreKnown(id, c, declarations, wholeMatchCapture: true);
+        KnownRegExpCaptures(id, c, declarations) != PatternCaptures.Unknown;
 
-    bool RegExpCapturesAreKnown(int id, Compiler c,
-        ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, bool wholeMatchCapture)
+    enum PatternCaptures { Unknown, None, WholeMatch }
+
+    PatternCaptures KnownRegExpCaptures(int id, Compiler c,
+        ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations)
     {
         // Resolve only immutable references to the exact literal, not
         // arbitrary expressions with the same record layout.
@@ -52,35 +55,36 @@ internal sealed partial class MlirCapturePlan
             if (RegExpConstructions.Contains(id))
             {
                 var pattern = get_node(node.children, c);
-                if (pattern.kind != NodeKind.String) return false;
+                if (pattern.kind != NodeKind.String) return PatternCaptures.Unknown;
                 int text = get_token(pattern.token, c).text;
                 int end = text_size(text, c);
-                bool wrapsMatch = wholeMatchCapture && end >= 2 && text_byte(text, 0, c) == '(' &&
+                bool wrapsMatch = end >= 2 && text_byte(text, 0, c) == '(' &&
                     text_byte(text, 1, c) != '?' && text_byte(text, end - 1, c) == ')';
                 if (wrapsMatch)
                 {
                     int suffix = end - 2;
                     while (suffix >= 0 && text_byte(text, suffix, c) == '\\') suffix--;
-                    if ((end - 2 - suffix) % 2 != 0) return false;
+                    if ((end - 2 - suffix) % 2 != 0) return PatternCaptures.Unknown;
                     end--;
                 }
                 for (int i = wrapsMatch ? 1 : 0; i < end; i++)
-                    if (text_byte(text, i, c) == '(' || wrapsMatch && text_byte(text, i, c) == ')') return false;
-                return true;
+                    if (text_byte(text, i, c) == '(' || wrapsMatch && text_byte(text, i, c) == ')')
+                        return PatternCaptures.Unknown;
+                return wrapsMatch ? PatternCaptures.WholeMatch : PatternCaptures.None;
             }
             if (PlainClasses.Reads.TryGetValue(id, out var field) && field.Storage == RegExpStorage)
             {
                 int literal = ConstInitializer(get_node(node.left, c));
                 if (!PlainClasses.RecordLiterals.TryGetValue(literal, out var fields) ||
                     PlainClasses.RecordInitializers.TryGetValue(literal, out var steps) &&
-                        steps.Any(step => step.SpreadSource != 0)) return false;
+                        steps.Any(step => step.SpreadSource != 0)) return PatternCaptures.Unknown;
                 var matching = fields.Where(candidate => candidate.Name == field.Name).ToArray();
-                if (matching.Length != 1) return false;
+                if (matching.Length != 1) return PatternCaptures.Unknown;
                 id = matching[0].Initializer;
             }
             else id = ConstInitializer(node);
         }
-        return false;
+        return PatternCaptures.Unknown;
 
         int ConstInitializer(Node reference)
         {
