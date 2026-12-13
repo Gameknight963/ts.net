@@ -45,8 +45,13 @@ internal sealed partial class MlirPlainClasses
         parameter is { kind: NodeKind.Variable, constant: true, type: not 0 } &&
         OrdinaryForwardingParameter(parameter) && get_type(parameter.type, c).kind is TypeKind.Number or TypeKind.Boolean;
 
+    internal static bool DefaultMethodOptions(Node parameter, Compiler c) =>
+        parameter.type != 0 && get_type(parameter.type, c).kind is TypeKind.Any or TypeKind.Shape &&
+        MlirCapturePlan.EmptyOptionDefault(parameter, c);
+
     internal static bool MethodArgumentsFit(Node[] parameters, int supplied, Compiler c) =>
-        supplied <= parameters.Length && parameters.Skip(supplied).All(parameter => CanOmitMethodParameter(parameter, c));
+        supplied <= parameters.Length && parameters.Skip(supplied)
+            .All(parameter => CanOmitMethodParameter(parameter, c) || DefaultMethodOptions(parameter, c));
     internal readonly HashSet<int> ConstructorRoutingStatements = [];
     internal readonly HashSet<int> ConstructorRoutingNames = [];
     internal readonly HashSet<int> ConstructorEmptyOptions = [];
@@ -670,8 +675,9 @@ internal sealed partial class MlirPlainClasses
                         voidFunctions.Add(fn.symbol);
                 }
                 if (List(firstParameter).Select(N).Any(param => param.kind != NodeKind.Variable ||
-                    param.constant && !CanOmitMethodParameter(param, c) ||
-                    param.left != 0 || param.right != 0 || param.third != 0)) return;
+                    param.right != 0 || param.third != 0 ||
+                    (param.left != 0 || param.constant && !CanOmitMethodParameter(param, c)) && !DefaultMethodOptions(param, c)))
+                    return;
                 if (property.fourth == 0)
                 {
                     if (property.right != 0) return;

@@ -129,8 +129,10 @@ internal sealed partial class MlirPlainClasses
             if (function.right != 0 || function.internal_continuation) continue;
             int first = function.fourth == 0 ? function.children : get_node(function.fourth, c).next;
             var references = group.Select(call => get_node(call, c).left);
+            bool DefaultOptions(Node parameter) => DefaultMethodOptions(parameter, c);
             if (OrdinaryCallSites(c, captures, group.Key, function with { children = first }, names, incoming,
-                canOmit: parameter => CanOmitMethodParameter(parameter, c), references: references) is {} sites)
+                canOmit: parameter => CanOmitMethodParameter(parameter, c) || DefaultOptions(parameter),
+                supportsDefault: DefaultOptions, references: references) is {} sites)
                 yield return sites;
         }
     }

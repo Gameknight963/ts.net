@@ -476,3 +476,9 @@ class MixedScalarResult {
 }
 const mixedScalarResult = new MixedScalarResult();
 console.log(mixedScalarResult.passthrough("a"), mixedScalarResult.passthrough(7));
+
+class NullDefaultOptions {
+    read(options: { flag?: boolean } = {}): boolean { return !!options.flag; }
+}
+try { console.log(new NullDefaultOptions().read(null as unknown as { flag?: boolean })); }
+catch { console.log("null options"); }

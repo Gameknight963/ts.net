@@ -826,3 +826,31 @@ class ForwardedString extends ForwardedScalarBase<string> {}
 const forwardedString = new ForwardedString();
 const holes = new Array<string>(1);
 console.log(forwardedString.text("abc"), forwardedString.missing(holes[0]), forwardedString.missing(""));
+
+interface DefaultMatchOptions { ignoreCase?: boolean; }
+class DefaultComparerBase {
+    equal(left: string, right: string, options: DefaultMatchOptions = {}): boolean {
+        return options.ignoreCase ? left.toLowerCase() === right.toLowerCase() : left === right;
+    }
+}
+class DefaultComparer extends DefaultComparerBase {
+    override equal(left: string, right: string, options: DefaultMatchOptions = {}): boolean {
+        return super.equal(left.trim(), right.trim(), options);
+    }
+    testBaseDefault(): boolean { return super.equal("a", "a"); }
+}
+const defaultComparer = new DefaultComparer();
+console.log(defaultComparer.equal(" A ", "a"), defaultComparer.equal(" A ", "a", { ignoreCase: true }),
+    defaultComparer.equal(" A ", "a", undefined), defaultComparer.testBaseDefault());
+console.log(defaultComparer.equal(" A ", "a", void optionEffect()));
+
+class FreshMethodOptionsCounter {
+    count(options: { count?: number } = {}): number {
+        options.count = (options.count ?? 0) + 1;
+        return options.count;
+    }
+}
+const freshMethodOptionsCounter = new FreshMethodOptionsCounter();
+const freshCountOptions = { count: 8 };
+console.log(freshMethodOptionsCounter.count(), freshMethodOptionsCounter.count(),
+    freshMethodOptionsCounter.count(freshCountOptions), freshMethodOptionsCounter.count(freshCountOptions));

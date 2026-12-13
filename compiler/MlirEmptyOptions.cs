@@ -8,7 +8,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> AbsentOptionReads = [];
     internal readonly HashSet<int> EmptyOptionArguments = [];
 
-    sealed record OptionPlan(int[] Actuals)
+    sealed record OptionPlan(int[] Actuals, bool DefaultsToEmpty)
     {
         internal readonly HashSet<int> Links = [];
         internal readonly HashSet<int> SuppliedFields = [];
@@ -20,7 +20,7 @@ internal sealed partial class MlirCapturePlan
     static bool EmptyOptionObject(Node node) => node is
         { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false };
 
-    static bool EmptyOptionDefault(Node parameter, Compiler c) =>
+    internal static bool EmptyOptionDefault(Node parameter, Compiler c) =>
         MlirPlainClasses.OrdinaryDefaultParameter(parameter) && EmptyOptionObject(get_node(parameter.left, c));
 
     void PlanOptionProperties(Compiler c, bool classMethods = false)
@@ -29,8 +29,9 @@ internal sealed partial class MlirCapturePlan
         bool EmptyObject(int id) => id != 0 && EmptyOptionObject(N(id));
         bool EmptyDefault(Node p) => EmptyOptionDefault(p, c);
         bool Candidate(Node parameter) => classMethods
-            ? parameter.type != 0 && !parameter.constant && OrdinaryForwardingParameter(parameter) &&
-                get_type(parameter.type, c).kind is TypeKind.Shape or TypeKind.Any
+            ? MlirPlainClasses.DefaultMethodOptions(parameter, c) ||
+                parameter.type != 0 && !parameter.constant && OrdinaryForwardingParameter(parameter) &&
+                    get_type(parameter.type, c).kind is TypeKind.Shape or TypeKind.Any
             : EmptyDefault(parameter);
         if (classMethods && PlainClasses.ClassMethodCalls.Count == 0 ||
             !Declarations.Values.Any(binding => binding.IsParameter && Candidate(binding.Source))) return;
@@ -52,9 +53,10 @@ internal sealed partial class MlirCapturePlan
             {
                 var parameter = N(id);
                 int symbol = parameter.symbol;
-                if (Candidate(parameter) && (classMethods || incoming[parameter.left] == 1) &&
+                bool hasDefault = EmptyDefault(parameter);
+                if (Candidate(parameter) && (!hasDefault || incoming[parameter.left] == 1) &&
                     !Captured.Contains(symbol) && declarations[symbol].Count() == 1)
-                    plans.TryAdd(symbol, new(calls.Select(call => call[position]).ToArray()));
+                    plans.TryAdd(symbol, new(calls.Select(call => call[position]).ToArray(), hasDefault));
                 position++;
             }
         }
@@ -63,8 +65,8 @@ internal sealed partial class MlirCapturePlan
         foreach (var (symbol, plan) in plans)
             foreach (int argument in plan.Actuals)
             {
-                if ((!classMethods && argument == 0) || incoming[argument] == 1 &&
-                    (EmptyObject(argument) || !classMethods && IsExplicitUndefined(argument, c)))
+                if (plan.DefaultsToEmpty && argument == 0 || incoming[argument] == 1 &&
+                    (EmptyObject(argument) || plan.DefaultsToEmpty && IsExplicitUndefined(argument, c)))
                     plan.HasEntry = true;
                 else if (incoming[argument] == 1 && MlirPlainClasses.LiteralFields(argument, c) is {} fields)
                 {
