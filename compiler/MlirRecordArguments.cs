@@ -1039,10 +1039,24 @@ internal sealed partial class MlirPlainClasses
         {
             var value = N(id);
             int property = captures.Parents.at(id);
-            if (property == 0) return false;
+            if (property == 0 || incoming[id] != 1 || !IsDistinctRecordInitializer(property, value)) return false;
             int name = N(property).name;
-            return projectedRecordNames.Contains(name) && incoming[id] == 1 &&
-                IsDistinctRecordInitializer(property, value) && (value.kind == NodeKind.Object || Origin(id) != null);
+            var source = Origin(id);
+            if (projectedRecordNames.Contains(name))
+                return value.kind == NodeKind.Object || source != null;
+
+            // A fresh local object with disjoint fields is a separate layout
+            // even when every caller reads only other fields of the holder.
+            if (value.kind != NodeKind.Name || source?.Lexical is not
+                { Scope: > 0, IsParameter: false, IsVar: false, Source: { constant: true, left: not 0 } local } ||
+                N(local.left) is not { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0,
+                    children: not 0, constant: false } literal) return false;
+            var holder = N(captures.Parents.at(property));
+            var holderFields = Nodes(holder.children).Select(N).Where(field => field.kind == NodeKind.Property)
+                .Select(field => field.name).ToHashSet();
+            return Nodes(literal.children).Select(N).All(field => field is
+                { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0, fourth: 0, children: 0, constant: false } &&
+                !holderFields.Contains(field.name));
         }
 
         int StringArrayFieldLiteral(int id)
