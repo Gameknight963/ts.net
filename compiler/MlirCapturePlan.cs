@@ -174,6 +174,8 @@ internal sealed partial class MlirCapturePlan
             declarationOwners.TryAdd(node.symbol, moduleBinding ? 0 : asyncSource ? asyncScope.Owner : Function(id));
             if (!result.Bindings.ContainsKey(node.symbol) || parameter) result.Bindings[node.symbol] = binding;
         }
+        if (typedModuleStorage) result.PlanClosedArrayGuards(c);
+        var branchIncoming = result.KnownBranches.Count == 0 ? null : MlirPlainClasses.RecordIncomingEdges(c);
         // A loop's RHS can capture its TDZ binding even when the unused
         // iteration assignment disappears during suspension lowering. In that
         // case only the source-scope marker remains. It still needs a cell;
@@ -182,7 +184,8 @@ internal sealed partial class MlirCapturePlan
         for (int id = 1; id <= c.node_store.count(); id++)
         {
             var node = get_node(id, c);
-            if (node.kind == NodeKind.Name && node.symbol != 0 && !result.IsOmittedStackCaptureRead(id))
+            if (node.kind == NodeKind.Name && node.symbol != 0 && !result.IsOmittedStackCaptureRead(id) &&
+                (branchIncoming == null || !result.InDeadBranch(id, c, branchIncoming)))
                 referencedSymbols.Add(node.symbol);
         }
         foreach (var (symbol, source) in asyncScopes)
@@ -203,7 +206,8 @@ internal sealed partial class MlirCapturePlan
         {
             var node = get_node(id, c);
             if (node.kind != NodeKind.Name || node.symbol == 0 || snapshotReads.Contains(id) ||
-                result.IsOmittedStackCaptureRead(id)) continue;
+                result.IsOmittedStackCaptureRead(id) ||
+                branchIncoming != null && result.InDeadBranch(id, c, branchIncoming)) continue;
             int parentId = parents.at(id); var parent = parentId == 0 ? default : get_node(parentId, c);
             bool direct = parent.kind == NodeKind.Call && parent.left == id;
             bool written = parent.kind is NodeKind.Assign or NodeKind.Update && parent.left == id;

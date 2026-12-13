@@ -73,9 +73,9 @@ internal sealed partial class MlirPlainClasses
         foreach (var map in TupleMapCandidates)
         {
             var values = map.Values;
-            if (captures.ByteRecordBranches.Count != 0)
+            if (captures.KnownBranches.Count != 0)
                 values = values with { Returns = values.Returns.Where(tuple =>
-                    !captures.InDeadByteRecordArm(tuple.Expression, c, incoming)).ToArray() };
+                    !captures.InDeadBranch(tuple.Expression, c, incoming)).ToArray() };
             if (TupleMapCreations.ContainsKey(map.Creation) || map.Directories.Keys.Any(TupleMapCreations.ContainsKey) ||
                 map.Bindings.Any(symbol => TupleMaps.ContainsKey(symbol) || captures.StaticBindings.ContainsKey(symbol) ||
                 LocalInstances.ContainsKey(symbol)) || values.Returns.Length == 0 ||

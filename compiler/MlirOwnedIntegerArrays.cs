@@ -648,7 +648,7 @@ internal sealed partial class MlirCapturePlan
                 ByteRecordKeyLoops.UnionWith(record.KeyLoops);
             }
         }
-        foreach (var (branch, outcome) in byteRecordBranches) ByteRecordBranches.Add(branch, outcome);
+        foreach (var (branch, outcome) in byteRecordBranches) KnownBranches.Add(branch, outcome);
         OwnedArrayFallbacks.UnionWith(fallbacks);
         OptionalOwnedArrayLengths.UnionWith(optionalLengths);
         if (optionalLengths.Count != 0)
@@ -721,7 +721,7 @@ internal sealed partial class MlirCapturePlan
                         BindingPrecedes(declaration, id, incoming, c) &&
                         (local.constant || local.kind == NodeKind.Variable && presentSnapshots.Contains(local.left) && names[node.symbol].All(read =>
                             MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true) ||
-                            InDeadByteRecordArm(read, byteRecordBranches, c, incoming))) &&
+                            InDeadBranch(read, byteRecordBranches, c, incoming))) &&
                         PresentListValue(local.left, budget);
                 if (optional.ContainsKey(node.symbol) ||
                     !functions.TryGetValue(N(FunctionOwner(declaration)).symbol, out var group)) return false;
@@ -1648,7 +1648,7 @@ internal sealed partial class MlirCapturePlan
             foreach (int reference in names[symbol])
             {
                 if (incoming[reference] != 1) return false;
-                if (InDeadByteRecordArm(reference, byteRecordBranches, c, incoming)) continue;
+                if (InDeadBranch(reference, byteRecordBranches, c, incoming)) continue;
                 int parent = Parents.at(reference);
                 var use = N(parent);
                 if (use.left == reference && PlainAssignment(use, c))

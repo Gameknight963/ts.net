@@ -18,7 +18,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> EnumerableByteRecordCreations = [];
     internal readonly HashSet<int> ByteRecordKeyCalls = [];
     internal readonly HashSet<int> ByteRecordKeyLoops = [];
-    internal readonly Dictionary<int, bool> ByteRecordBranches = [];
+    internal readonly Dictionary<int, bool> KnownBranches = [];
     readonly HashSet<int> uncalledArrowBodies = [];
 
     internal sealed record ByteRecordField(int Receiver, int Name, int[] Holders, int[] Indices, int[] Values, int TuplePattern = 0);
@@ -41,17 +41,18 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
-    internal bool InDeadByteRecordArm(int id, Compiler c, int[] incoming) =>
-        InDeadByteRecordArm(id, ByteRecordBranches, c, incoming);
+    internal bool InDeadBranch(int id, Compiler c, int[] incoming) =>
+        InDeadBranch(id, KnownBranches, c, incoming);
 
-    bool InDeadByteRecordArm(int id, Dictionary<int, bool> branches, Compiler c, int[] incoming)
+    bool InDeadBranch(int id, Dictionary<int, bool> branches, Compiler c, int[] incoming)
     {
         if (branches.Count == 0) return false;
         for (int parent = Parents.at(id); parent != 0; id = parent, parent = Parents.at(parent))
         {
             if (incoming[id] != 1 || incoming[parent] != 1) return false;
             var node = get_node(parent, c);
-            if (node.kind is NodeKind.Function or NodeKind.FunctionValue) break;
+            if (node.kind == NodeKind.Function) return deadInlineFunctions.Contains(parent);
+            if (node.kind == NodeKind.FunctionValue) break;
             if (branches.TryGetValue(parent, out bool live) && id == (live ? node.third : node.right)) return true;
         }
         return false;
@@ -63,11 +64,11 @@ internal sealed partial class MlirCapturePlan
 
     void PlanUncalledPrivateArrows(Compiler c)
     {
-        if (ByteRecordBranches.Count == 0 || ModuleArrows.Count == 0) return;
+        if (KnownBranches.Count == 0 || ModuleArrows.Count == 0) return;
         Node N(int id) => id == 0 ? default : get_node(id, c);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var candidates = ModuleArrows.Where(entry => c.ModuleLocalArrowBindings.Contains(entry.Key) &&
-            entry.Value.Calls.Length != 0 && entry.Value.Calls.All(call => InDeadByteRecordArm(call, c, incoming))).ToArray();
+            entry.Value.Calls.Length != 0 && entry.Value.Calls.All(call => InDeadBranch(call, c, incoming))).ToArray();
         if (candidates.Length == 0) return;
         // Inspect all physical references, including references that other
         // analyses may have excluded from their capture scans.
@@ -279,7 +280,7 @@ internal sealed partial class MlirCapturePlan
                         for (int i = 0; i < site.Calls.Length; i++)
                         {
                             int argument = site.Arguments[i][work.Position];
-                            if (InDeadByteRecordArm(site.Calls[i], branches, c, incoming) ||
+                            if (InDeadBranch(site.Calls[i], branches, c, incoming) ||
                                 optionalParameters.ContainsKey(work.Parameter) && IsMissingOwnedArrayArgument(argument, c)) continue;
                             if (!Require(argument)) return false;
                         }
@@ -491,7 +492,7 @@ internal sealed partial class MlirCapturePlan
                 var reassignments = uses.Where(reference =>
                     !MlirPlainClasses.ReadOnlyUse(reference, c, Parents, stopAtOuterProperty: true)).ToArray();
                 if (reassignments.Length == 0 ||
-                    reassignments.Any(reference => !InDeadByteRecordArm(reference, tests, c, incoming))) return;
+                    reassignments.Any(reference => !InDeadBranch(reference, tests, c, incoming))) return;
                 foreach (var (statement, outcome) in tests) branches.TryAdd(statement, outcome);
             }
 

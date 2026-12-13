@@ -145,6 +145,7 @@ internal sealed partial class MlirPlainClasses
         var expressions = new List<int>();
         foreach (int statement in returns[owner])
         {
+            if (captures.InDeadClosedArrayBranch(statement, c, incoming)) continue;
             var node = get_node(statement, c);
             if (node.left == 0 || incoming[statement] != 1) return [];
             for (int parent = captures.Parents.at(statement); parent != owner; parent = captures.Parents.at(parent))
@@ -230,7 +231,7 @@ internal sealed partial class MlirPlainClasses
             .ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = RecordIncomingEdges(c);
-        var recordCopyInputs = captures.RecordCopyCalls.Where(entry => !captures.InDeadByteRecordArm(entry.Key, c, incoming))
+        var recordCopyInputs = captures.RecordCopyCalls.Where(entry => !captures.InDeadBranch(entry.Key, c, incoming))
             .SelectMany(entry => entry.Value.Inputs.Where(entry.Value.IsRecordInput)).ToHashSet();
         var byteRecordFieldInitializers = captures.ByteRecordFields.Values.SelectMany(field => field.Values).ToHashSet();
         var tupleInputs = TupleMapCandidates.SelectMany(map => map.Values.Returns)
@@ -1014,7 +1015,7 @@ internal sealed partial class MlirPlainClasses
             if (binding.Lexical is not { IsParameter: false, Source.constant: false }) continue;
             foreach (int reference in names[symbol])
             {
-                if (captures.InDeadByteRecordArm(reference, c, incoming)) continue;
+                if (captures.InDeadBranch(reference, c, incoming)) continue;
                 int id = captures.Parents.at(reference);
                 var write = N(id);
                 if (write.left != reference || !MlirCapturePlan.PlainAssignment(write, c)) continue;
@@ -1158,7 +1159,7 @@ internal sealed partial class MlirPlainClasses
         void AddUse(RecordBinding binding, int reference)
         {
             if (consumed.Contains(reference) || recordCopyInputs.Contains(reference) ||
-                captures.InDeadByteRecordArm(reference, c, incoming)) return;
+                captures.FoldedArrayGuardReads.Contains(reference) || captures.InDeadBranch(reference, c, incoming)) return;
             int id = captures.Parents.at(reference);
             var access = id != 0 ? N(id) : default;
             if (captures.AbsentOptionReads.Contains(id)) return;
@@ -2468,7 +2469,7 @@ internal sealed partial class MlirPlainClasses
             foreach (var map in TupleMapCandidates)
             {
                 var tuples = map.Values.Returns.Where(tuple =>
-                    !captures.InDeadByteRecordArm(tuple.Expression, c, incoming)).ToArray();
+                    !captures.InDeadBranch(tuple.Expression, c, incoming)).ToArray();
                 if (tuples.Length == 0) continue;
                 foreach (var column in map.Projections.Where(projection => directArguments.Contains(projection.Read) &&
                     CouldBeRecord(N(projection.Read)) && projection.Index < tuples[0].Elements.Length)

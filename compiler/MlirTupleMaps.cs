@@ -753,7 +753,7 @@ internal sealed partial class MlirCapturePlan
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A tuple map guard needs present byte arrays.");
             foreach (int branch in map.ViewBranches)
             {
-                if (!ByteRecordBranches.TryAdd(branch, true) && !ByteRecordBranches[branch])
+                if (!KnownBranches.TryAdd(branch, true) && !KnownBranches[branch])
                     throw new MlirTypedRejectionException("Dynamic code is disabled. A tuple map guard has incompatible outcomes.");
             }
         }
