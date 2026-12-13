@@ -27,3 +27,18 @@ function runNamed(): number {
 }
 
 console.log(runNamed());
+
+function runEarlySibling(early: boolean): number {
+    const finish = (): number => advance(0);
+    if (early) return finish();
+
+    const advance = (depth: number): number => depth === 0 ? 10 : finish();
+    return advance(1);
+}
+
+try {
+    console.log(runEarlySibling(true));
+} catch (error) {
+    console.log(error instanceof ReferenceError);
+}
+console.log(runEarlySibling(false));

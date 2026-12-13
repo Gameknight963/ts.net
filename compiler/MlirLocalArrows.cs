@@ -111,6 +111,7 @@ internal sealed partial class MlirCapturePlan
 
         var bindingsByBody = functions.ToDictionary(entry => entry.Value.Body, entry => entry.Key);
         var neighbors = functions.Keys.ToDictionary(binding => binding, _ => new HashSet<int>());
+        var callees = functions.Keys.ToDictionary(binding => binding, _ => new HashSet<int>());
         var entries = functions.Keys.ToDictionary(binding => binding, _ => new List<int>());
         var visitorCallers = new Dictionary<int, HashSet<int>>();
         var unsupported = new HashSet<int>();
@@ -124,6 +125,7 @@ internal sealed partial class MlirCapturePlan
                 {
                     neighbors[binding].Add(sibling);
                     neighbors[sibling].Add(binding);
+                    callees[sibling].Add(binding);
                 }
                 else
                 {
@@ -151,11 +153,9 @@ internal sealed partial class MlirCapturePlan
                     if (visited.Add(neighbor)) group.Add(neighbor);
             bool hasSiblingCalls = neighbors[binding].Count != 0;
             bool visitorHelper = visitorCallers.ContainsKey(binding);
-            int[] entryCalls = group.SelectMany(symbol => entries[symbol]).ToArray();
-            if (entryCalls.Length == 0 || group.Any(unsupported.Contains) ||
+            if (!group.Any(symbol => entries[symbol].Count != 0) || group.Any(unsupported.Contains) ||
                 hasSiblingCalls && group.Any(visitorCallers.ContainsKey) ||
-                !hasSiblingCalls && !visitorHelper && Captured.Contains(binding) ||
-                group.Any(symbol => entryCalls.Any(call => !Precedes(functions[symbol].Declaration, call)))) continue;
+                !hasSiblingCalls && !visitorHelper && Captured.Contains(binding)) continue;
             if (hasSiblingCalls && group.Any(symbol =>
             {
                 var candidate = functions[symbol];
@@ -163,26 +163,69 @@ internal sealed partial class MlirCapturePlan
                 return block != body && (Parent(block) != body || !IsDeclaratorGroup(block, incoming, c));
             })) continue;
 
-            var captures = new Dictionary<int, Node>();
+            var links = group.SelectMany(caller => callees[caller].Select(callee => (Caller: caller, Callee: callee))).ToArray();
+            var reachableEntries = group.ToDictionary(symbol => symbol, symbol => entries[symbol].ToHashSet());
+            bool changed;
+            do
+            {
+                changed = false;
+                foreach (var (caller, callee) in links)
+                {
+                    var target = reachableEntries[callee];
+                    int count = target.Count;
+                    target.UnionWith(reachableEntries[caller]);
+                    changed |= target.Count != count;
+                }
+            } while (changed);
+            if (group.Any(symbol => reachableEntries[symbol].Count == 0 ||
+                reachableEntries[symbol].Any(call => !Precedes(functions[symbol].Declaration, call)))) continue;
+
+            var captures = group.ToDictionary(symbol => symbol, _ => new Dictionary<int, Node>());
             var cells = new Dictionary<int, MlirPlainClasses.Field>();
             var references = new HashSet<int>();
             var members = group.ToHashSet();
-            if (!group.All(symbol => CollectCaptures(functions[symbol], entryCalls, members, hasSiblingCalls,
-                captures, cells, references))) continue;
-            var shared = captures.Values.ToArray();
+            if (!group.All(symbol => CollectCaptures(functions[symbol], reachableEntries[symbol], members, hasSiblingCalls,
+                captures[symbol], cells, references))) continue;
             if (visitorHelper)
             {
-                if (Captured.Contains(binding) && shared.Length != 0)
-                    ProvisionalVisitorHelpers.Add(binding, new(new(functions[binding].Sites, shared), visitorCallers[binding]));
+                if (Captured.Contains(binding) && captures[binding].Count != 0)
+                    ProvisionalVisitorHelpers.Add(binding, new(
+                        new(functions[binding].Sites, captures[binding].Values.ToArray()), visitorCallers[binding]));
                 continue;
             }
-            foreach (int symbol in group) localArrowCandidates.Add(symbol, new(functions[symbol].Sites, shared));
+
+            // A nested closure can also read one of the group's captures.
+            if (hasSiblingCalls)
+            {
+                var groupCaptures = captures.Values.SelectMany(values => values.Values).DistinctBy(node => node.symbol).ToArray();
+                foreach (var capture in groupCaptures)
+                    foreach (int read in names[capture.symbol])
+                        for (int parent = Parents.at(read); parent != 0; parent = Parents.at(parent))
+                            if (bindingsByBody.TryGetValue(parent, out int reader) && members.Contains(reader))
+                                captures[reader].TryAdd(capture.symbol, capture);
+            }
+            // Callers must be able to supply all of their callees' captures.
+            do
+            {
+                changed = false;
+                foreach (var (caller, callee) in links)
+                    if (caller != callee)
+                        foreach (var (symbol, capture) in captures[callee])
+                            changed |= captures[caller].TryAdd(symbol, capture);
+            } while (changed);
+            if (group.Any(symbol => captures[symbol].Keys.Any(capture =>
+            {
+                var (id, declaration) = declarations[capture].Single();
+                return !declaration.IsParameter && reachableEntries[symbol].Any(call => !Precedes(id, call));
+            }))) continue;
+            foreach (int symbol in group)
+                localArrowCandidates.Add(symbol, new(functions[symbol].Sites, captures[symbol].Values.ToArray()));
             foreach (var (symbol, field) in cells) localArrowCellCandidates.TryAdd(symbol, field);
             localArrowReferenceCandidates.UnionWith(references);
             if (hasSiblingCalls) localArrowGroups.Add(group.ToArray());
         }
 
-        bool CollectCaptures(LocalFunctionCandidate candidate, int[] entryCalls, HashSet<int> members, bool grouped,
+        bool CollectCaptures(LocalFunctionCandidate candidate, HashSet<int> entryCalls, HashSet<int> members, bool grouped,
             Dictionary<int, Node> captures, Dictionary<int, MlirPlainClasses.Field> cells, HashSet<int> references)
         {
             int owner = candidate.Owner, function = candidate.Body;
@@ -412,7 +455,8 @@ internal sealed partial class MlirCapturePlan
             {
                 var arrows = group.Select(binding => localArrowCandidates[binding]);
                 if (afterRecordArguments && arrows.All(arrow => eligible.Contains(arrow.Sites.Function.symbol)) &&
-                    !arrows.First().Captures.Any(binding => HasIntegerArray(binding) || OmittedParameters.Contains(binding.symbol)))
+                    !arrows.SelectMany(arrow => arrow.Captures).Any(binding =>
+                        HasIntegerArray(binding) || OmittedParameters.Contains(binding.symbol)))
                     continue;
                 foreach (var arrow in arrows) removed |= eligible.Remove(arrow.Sites.Function.symbol);
             }
@@ -500,7 +544,7 @@ internal sealed partial class MlirCapturePlan
         {
             var arrows = bindings.Select(binding => localArrowCandidates[binding]).ToArray();
             // Other closure plans can replace a signature or its call sites.
-            if (arrows[0].Captures.Length == 0 || arrows.Any(arrow =>
+            if (arrows.All(arrow => arrow.Captures.Length == 0) || arrows.Any(arrow =>
                 !ReferenceEquals(LocalArrowFunctions.GetValueOrDefault(arrow.Sites.Function.symbol), arrow) ||
                 arrow.Sites.Calls.Any(call => !ReferenceEquals(LocalArrowCalls.GetValueOrDefault(call), arrow)))) continue;
             groups.Add(arrows);
@@ -510,7 +554,8 @@ internal sealed partial class MlirCapturePlan
         if (groups.Count == 0) return;
 
         var required = ownerGroups.Keys.ToDictionary(owner => owner, _ => new HashSet<int>());
-        var captureSymbols = groups.SelectMany(group => group[0].Captures).Select(capture => capture.symbol).ToHashSet();
+        var captureSymbols = groups.SelectMany(group => group.SelectMany(arrow => arrow.Captures))
+            .Select(capture => capture.symbol).ToHashSet();
         foreach (int id in Enumerable.Range(1, c.node_store.count()))
         {
             var node = get_node(id, c);

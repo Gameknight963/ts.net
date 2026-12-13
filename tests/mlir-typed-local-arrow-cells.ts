@@ -229,3 +229,20 @@ const headers = readHeaders("alpha\nbeta\n", 1);
 console.log(headers[0].title, headers[0].line, headers[1].title === "", headers[1].line);
 const missingTitles = readHeaders("alpha", 2);
 console.log(missingTitles[0].title === undefined, missingTitles[1].title === undefined);
+
+function runStaggeredWorker(early: boolean): number {
+    let result = 1;
+    const finish = (): number => ++result;
+    if (early) return finish();
+
+    let steps = 10;
+    const advance = (): number => {
+        steps++;
+        result++;
+        return finish() + steps;
+    };
+    const first = advance();
+    return first + advance();
+}
+
+console.log(runStaggeredWorker(true), runStaggeredWorker(false), runStaggeredWorker(true));
