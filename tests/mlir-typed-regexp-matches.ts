@@ -90,3 +90,25 @@ console.log(firstCached.lastIndex, secondCached.lastIndex);
 
 console.log(/^(.)$/.test("\n"), /^(.)$/s.test("\n"), /^(.)$/.test("\n"));
 console.log(/^a$/.test("A"), /^a$/i.test("A"), /^a$/m.test("\na\n"), /^a$/.test("\na\n"));
+
+function captureInput(text: string): string {
+    console.log("input", text);
+    return text;
+}
+
+function captureIndex(index: number): number {
+    console.log("index", index);
+    return index;
+}
+
+const optionalCapturePattern = /a()(b)?/g;
+console.log(optionalCapturePattern.exec(captureInput("miss"))?.[captureIndex(2)] ?? "no match",
+    optionalCapturePattern.lastIndex);
+console.log(optionalCapturePattern.exec(captureInput("a"))?.[captureIndex(2)] === undefined,
+    optionalCapturePattern.lastIndex);
+optionalCapturePattern.lastIndex = 0;
+console.log(optionalCapturePattern.exec(captureInput("ab"))?.[captureIndex(1)] ?? "no capture",
+    optionalCapturePattern.lastIndex);
+optionalCapturePattern.lastIndex = 0;
+const optionalMatch = optionalCapturePattern.exec("ab");
+console.log(optionalMatch?.[captureIndex(2)], optionalMatch?.[99] === undefined);

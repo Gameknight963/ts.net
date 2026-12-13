@@ -3110,6 +3110,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return InvokeResult(target, receiver, n.children, n);
                 }
                 case NodeKind.OptionalChain:
+                    if (owner.captures.RegExpMatchReads.TryGetValue(id, out var optionalMatchCapture))
+                        return ReadTypedRegExpMatch(n, optionalMatchCapture);
                     return TryTypedOptionalStringMethod(n, out var methodResult) ? methodResult : ProducerResult(OptionalChain(n).Value, n);
                 case NodeKind.Number: return Constant(number(get_token(n.token, C).text, C));
                 case NodeKind.String:

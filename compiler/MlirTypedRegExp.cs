@@ -9,7 +9,7 @@ internal sealed partial class MlirCapturePlan
     internal const string RegExpMatchStorage = "!tsnet.regexp_match";
     internal const string StringOrRegExpStorage = "!tsnet.string_or_regexp";
     internal enum RegExpMember { Source, LastIndex }
-    internal enum RegExpMatchMember { Capture, Index, Length, Input }
+    internal enum RegExpMatchMember { Capture, OptionalCapture, Index, Length, Input }
     internal readonly HashSet<int> RegExpBindings = [];
     internal readonly HashSet<int> RegExpArrayLiterals = [];
     internal readonly HashSet<int> MissingRegExpValues = [];
@@ -31,7 +31,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, RegExpMatchMember> RegExpMatchReads = [];
 
     internal bool IsRegExpStringRead(int id) => RegExpMatchReads.TryGetValue(id, out var member) &&
-        member is RegExpMatchMember.Capture or RegExpMatchMember.Input;
+        member is RegExpMatchMember.Capture or RegExpMatchMember.OptionalCapture or RegExpMatchMember.Input;
 
     internal bool IsCaptureFreeRegExp(int id, Compiler c,
         ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations) =>
@@ -1108,11 +1108,16 @@ internal sealed partial class MlirCapturePlan
                     continue;
                 }
                 if (BooleanUse(id) || use.kind == NodeKind.Expression && use.left == id) continue;
-                if (use.left != id || use.third != 0 || use.fourth != 0 || use.children != 0 ||
+                bool optionalCapture = use is
+                    { kind: NodeKind.OptionalChain, constant: false, right: 0, children: not 0 } &&
+                    incoming[use.children] == 1 && N(use.children) is
+                    { kind: NodeKind.ChainIndex, constant: true, left: 0, right: not 0, third: 0, fourth: 0, children: 0, next: 0 } step &&
+                    Scalar(step.right, TypeKind.Number);
+                if (use.left != id || use.third != 0 || use.fourth != 0 || use.children != 0 && !optionalCapture ||
                     incoming[parent] != 1 || !MlirPlainClasses.ReadOnlyUse(parent, c, Parents)) return false;
-                if (use.kind == NodeKind.Index && use.right != 0 && Scalar(use.right, TypeKind.Number))
+                if (optionalCapture || use.kind == NodeKind.Index && use.right != 0 && Scalar(use.right, TypeKind.Number))
                 {
-                    members.Add(parent, RegExpMatchMember.Capture);
+                    members.Add(parent, optionalCapture ? RegExpMatchMember.OptionalCapture : RegExpMatchMember.Capture);
                     int comparison = Parent(parent);
                     var test = N(comparison);
                     if (test.kind == NodeKind.Binary && (test.left == parent || test.right == parent) &&

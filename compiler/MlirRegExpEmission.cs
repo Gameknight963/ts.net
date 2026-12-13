@@ -176,20 +176,25 @@ internal sealed partial class MlirFrontend
         Value ReadTypedRegExpMatch(Node node, MlirCapturePlan.RegExpMatchMember member, bool captureLength = false)
         {
             var receiver = Expression(node.left);
-            if (member == MlirCapturePlan.RegExpMatchMember.Capture)
-            {
-                var index = N(node.right).kind == NodeKind.Undefined
-                    ? MissingRegExpIndex(N(node.right)) : Convert(Expression(node.right), "f64", node);
-                var key = Pack(index);
-                return captureLength ? Call("__tsnet_match_capture_length", "f64", receiver, key)
-                    : Unpack(Call("__tsnet_match_capture", "!tsnet.optional_string", receiver, key));
-            }
+            if (member == MlirCapturePlan.RegExpMatchMember.OptionalCapture)
+                return Merge(Call("__tsnet_match_present", "i1", receiver),
+                    () => ReadCapture(N(node.children).right), () => StringOperand(0), node);
+            if (member == MlirCapturePlan.RegExpMatchMember.Capture) return ReadCapture(node.right);
             return member switch
             {
                 MlirCapturePlan.RegExpMatchMember.Index => Call("__tsnet_match_index", "f64", receiver),
                 MlirCapturePlan.RegExpMatchMember.Length => Call("__tsnet_match_length", "f64", receiver),
                 _ => Call("__tsnet_match_input", "!tsnet.string", receiver)
             };
+
+            Value ReadCapture(int keyId)
+            {
+                var index = N(keyId).kind == NodeKind.Undefined
+                    ? MissingRegExpIndex(N(keyId)) : Convert(Expression(keyId), "f64", node);
+                var key = Pack(index);
+                return captureLength ? Call("__tsnet_match_capture_length", "f64", receiver, key)
+                    : Unpack(Call("__tsnet_match_capture", "!tsnet.optional_string", receiver, key));
+            }
         }
     }
 }
