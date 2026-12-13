@@ -352,3 +352,23 @@ class NormalizedSettingsReader {
 
 const normalizedSettingsReader = new NormalizedSettingsReader();
 console.log(normalizedSettingsReader.run(3), normalizedSettingsReader.run(5, {}), normalizedSettingsReader.run(8, undefined));
+
+class ScheduledSettingsReader {
+    run(seed: number, settings: WorkerSettings = {}): number {
+        let callback: SettingsCallback | undefined;
+        if ("callback" in settings) callback = settings.callback;
+        return this.finish(seed, callback);
+    }
+
+    private finish(seed: number, callback: SettingsCallback | undefined): number {
+        const read = (): number => {
+            if (callback) setTimeout(() => { callback(seed); }, 0);
+            return seed + 1;
+        };
+        if (callback) setTimeout(() => { callback(seed + 1); }, 0);
+        return read();
+    }
+}
+
+const scheduledSettingsReader = new ScheduledSettingsReader();
+console.log(scheduledSettingsReader.run(3), scheduledSettingsReader.run(5, {}));

@@ -55,7 +55,8 @@ internal sealed partial class MlirCapturePlan
     internal static MlirCapturePlan Create(Compiler c, bool typedModuleStorage = false)
         => Create(c, typedModuleStorage, getterBranches: null);
 
-    static MlirCapturePlan Create(Compiler c, bool typedModuleStorage, Dictionary<int, GetterBranch> getterBranches)
+    static MlirCapturePlan Create(Compiler c, bool typedModuleStorage, Dictionary<int, GetterBranch> getterBranches,
+        OmittedGuardReplay omittedGuards = null)
     {
         var parents = il_node_parents(c);
         var result = new MlirCapturePlan { Parents = parents };
@@ -177,6 +178,7 @@ internal sealed partial class MlirCapturePlan
             declarationOwners.TryAdd(node.symbol, moduleBinding ? 0 : asyncSource ? asyncScope.Owner : Function(id));
             if (!result.Bindings.ContainsKey(node.symbol) || parameter) result.Bindings[node.symbol] = binding;
         }
+        var omittedGuardReads = new HashSet<int>();
         if (typedModuleStorage)
         {
             result.PlanLiteralBranches(c);
@@ -186,6 +188,14 @@ internal sealed partial class MlirCapturePlan
                     result.KnownBranches.Add(statement, branch.Taken);
                     result.EvaluatedKnownBranches.Add(statement);
                 }
+            if (omittedGuards != null)
+                foreach (var proof in omittedGuards.Proofs.Values)
+                    foreach (var (statement, read) in proof.Guards)
+                    {
+                        if (!result.KnownBranches.TryAdd(statement, false) && result.KnownBranches[statement])
+                            throw new MlirTypedRejectionException("Dynamic code is disabled. Branch proofs disagree.");
+                        omittedGuardReads.Add(read);
+                    }
             result.PlanClosedShapeGuards(c);
             if (result.KnownBranches.Count != 0)
                 result.earlyBranches = new(result.KnownBranches);
@@ -199,7 +209,7 @@ internal sealed partial class MlirCapturePlan
         for (int id = 1; id <= c.node_store.count(); id++)
         {
             var node = get_node(id, c);
-            if (node.kind == NodeKind.Name && node.symbol != 0 && !result.IsOmittedStackCaptureRead(id) &&
+            if (node.kind == NodeKind.Name && node.symbol != 0 && !result.IsOmittedStackCaptureRead(id) && !omittedGuardReads.Contains(id) &&
                 (branchIncoming == null || !result.InDeadBranch(id, c, branchIncoming)))
                 referencedSymbols.Add(node.symbol);
         }
@@ -220,7 +230,7 @@ internal sealed partial class MlirCapturePlan
         for (int id = 1; id <= c.node_store.count(); id++)
         {
             var node = get_node(id, c);
-            if (node.kind != NodeKind.Name || node.symbol == 0 || snapshotReads.Contains(id) ||
+            if (node.kind != NodeKind.Name || node.symbol == 0 || snapshotReads.Contains(id) || omittedGuardReads.Contains(id) ||
                 result.IsOmittedStackCaptureRead(id) ||
                 branchIncoming != null && result.InDeadBranch(id, c, branchIncoming)) continue;
             int parentId = parents.at(id); var parent = parentId == 0 ? default : get_node(parentId, c);
@@ -320,6 +330,31 @@ internal sealed partial class MlirCapturePlan
             result.FinalizeReturnedClosures();
             result.PlainClasses.Select(c, result);
             result.PlanOptionProperties(c, classMethods: true);
+            var provedOmissions = result.FindOmittedGuards(c);
+            if (omittedGuards == null && provedOmissions.Keys.Any(result.Captured.Contains))
+            {
+                // Recover typed closures blocked by a callback body that cannot run.
+                // Keep the original call witnesses so replay cannot justify its own pruning.
+                try
+                {
+                    return Create(c, typedModuleStorage, getterBranches, new(provedOmissions, result.emptyOptionBranches));
+                }
+                catch (MlirTypedRejectionException)
+                {
+                    // The original typed plan can still be usable.
+                }
+            }
+            else if (omittedGuards != null)
+            {
+                if (!result.RecheckOmittedGuards(omittedGuards, provedOmissions))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. Omitted argument proofs changed.");
+                foreach (var proof in provedOmissions.Values)
+                {
+                    result.OmittedParameters.Add(proof.Parameter);
+                    result.ClosedScalarParameters.TryAdd(proof.Parameter, "i1");
+                    result.OmittedOptionAliases.UnionWith(proof.Locals);
+                }
+            }
             foreach (var (statement, taken) in result.emptyOptionBranches)
                 if (!result.KnownBranches.TryAdd(statement, taken) && result.KnownBranches[statement] != taken)
                     throw new MlirTypedRejectionException("Dynamic code is disabled. Branch proofs disagree.");
@@ -369,7 +404,7 @@ internal sealed partial class MlirCapturePlan
             {
                 result.FinalizeLocalArrows(c, afterRecordArguments: true);
             }
-            catch (MlirTypedRejectionException) when (getterBranches == null)
+            catch (MlirTypedRejectionException) when (getterBranches == null && omittedGuards == null)
             {
                 // A dead arm can prevent a captured value from getting typed storage.
                 if (result.FindGetterBranches(c) is { Count: > 0 } proved)
@@ -407,7 +442,7 @@ internal sealed partial class MlirCapturePlan
                     if (result.ProveGetterBranch(statement, c) != expected)
                         throw new MlirTypedRejectionException("Dynamic code is disabled. A constant getter needs closed dispatch.");
             }
-            else if (result.Enabled && result.FindGetterBranches(c) is { Count: > 0 } proved)
+            else if (omittedGuards == null && result.Enabled && result.FindGetterBranches(c) is { Count: > 0 } proved)
                 return Create(c, typedModuleStorage, proved);
         }
         if (!result.Enabled) return result;

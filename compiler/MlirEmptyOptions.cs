@@ -59,7 +59,7 @@ internal sealed partial class MlirCapturePlan
                 int symbol = parameter.symbol;
                 bool hasDefault = EmptyDefault(parameter);
                 if (Candidate(parameter) && (!hasDefault || incoming[parameter.left] == 1) &&
-                    (!Captured.Contains(symbol) || classMethods && CapturedOnlyByLocalArrows(symbol)) &&
+                    (!Captured.Contains(symbol) || classMethods) &&
                     declarations[symbol].Count() == 1)
                     plans.TryAdd(symbol, new(calls.Select(call => call[position]).ToArray(), hasDefault));
                 if (classMethods && MlirPlainClasses.OptionalRecordCandidate(parameter, c) &&
@@ -123,6 +123,9 @@ internal sealed partial class MlirCapturePlan
             if (!component.All(AuditReads)) continue;
             foreach (var (statement, taken) in branches)
                 emptyOptionBranches[statement] = taken;
+            // Branch facts depend on the inputs and uses. Erasing their
+            // storage also requires a typed plan for every capturing reader.
+            if (component.Any(member => Captured.Contains(member) && !CapturedOnlyByLocalArrows(member))) continue;
             emptyOptionGuardReads.UnionWith(guardReads);
             foreach (int member in component)
             {

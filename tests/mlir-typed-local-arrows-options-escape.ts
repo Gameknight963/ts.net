@@ -81,3 +81,26 @@ function readScheduledOptions(options: { step?: number }, later: boolean): numbe
     return read();
 }
 console.log(readScheduledOptions({ step: 8 }, true));
+
+class ScheduledSettingsReader {
+    run(seed: number, options: MembershipOptions = {}): number {
+        let callback: MembershipCallback | undefined;
+        if ("callback" in options) callback = options.callback;
+        return this.finish(seed, callback);
+    }
+
+    runWithEffect(seed: number): number {
+        const callback = (void console.log("initialized")) as undefined;
+        return this.finish(seed, callback);
+    }
+
+    private finish(seed: number, callback: MembershipCallback | undefined): number {
+        if (callback) setTimeout(() => { callback(seed); }, 0);
+        return seed + 1;
+    }
+}
+
+const scheduledSettingsReader = new ScheduledSettingsReader();
+console.log(scheduledSettingsReader.run(3));
+console.log(scheduledSettingsReader.runWithEffect(5));
+console.log(scheduledSettingsReader.run(7, { callback: (value: number): void => console.log(value) }));

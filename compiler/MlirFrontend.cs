@@ -3826,7 +3826,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return id == 0 ? CallbackOption(default, owner.ParameterType(parameter)) : Expression(id);
             if (owner.captures.OmittedParameters.Contains(parameter.symbol) &&
                 (MlirCapturePlan.IsMissingOwnedArrayArgument(id, C) ||
-                    N(id) is { kind: NodeKind.Name } forwarded && owner.captures.OmittedParameters.Contains(forwarded.symbol)))
+                    N(id) is { kind: NodeKind.Name } forwarded && owner.captures.IsOmittedOptionBinding(forwarded.symbol)))
                 return Boolean(false) with { Defined = Boolean(false).Name };
             if (owner.captures.PlainClasses.DefaultRecordParameters.Contains(parameter.symbol) &&
                 MlirPlainClasses.RecordDefaultArgumentMissing(id, C))
