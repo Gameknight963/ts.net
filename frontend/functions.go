@@ -157,11 +157,55 @@ func (b *irBuilder) functionIdentity(n *ast.Node, value, function, self int) int
 		}
 	}
 	needed := false
+	hasDirectSelf := false
 	for i := function; i <= len(b.nodes); i++ {
 		node := b.nodes[i-1]
-		if node.kind == 3 && node.symbol == self && (!direct[i] || b.nodes[function-1].right != 0 || b.nodes[function-1].fourth != 0 && b.nodes[b.nodes[function-1].fourth-1].name != 0) {
+		if node.kind != 3 || node.symbol != self {
+			continue
+		}
+		if !direct[i] || b.nodes[function-1].right != 0 || b.nodes[function-1].fourth != 0 && b.nodes[b.nodes[function-1].fourth-1].name != 0 {
 			needed = true
 			break
+		}
+		hasDirectSelf = true
+	}
+	if !needed && hasDirectSelf && b.functions != function {
+		// MLIR can reuse the named expression's environment on a direct
+		// call only when it stays inside that function.
+		seen := map[int]bool{}
+		var usesSelf func(int) bool
+		usesSelf = func(id int) bool {
+			if id <= function || seen[id] {
+				return false
+			}
+			seen[id] = true
+			node := b.nodes[id-1]
+			switch node.kind {
+			case 3:
+				return node.symbol == self
+			case 19, 38, 25, 26:
+				// Nested functions are checked separately. Jumps point to
+				// their target statements, not to child expressions.
+				return false
+			}
+			for _, child := range []int{node.left, node.right, node.third, node.fourth} {
+				if usesSelf(child) {
+					return true
+				}
+			}
+			for child := node.children; child != 0; child = b.nodes[child-1].next {
+				if usesSelf(child) {
+					return true
+				}
+			}
+			return false
+		}
+		for nested := b.functions; nested != 0 && nested != function && !needed; nested = b.nodes[nested-1].next {
+			child := b.nodes[nested-1]
+			needed = usesSelf(child.left)
+			for parameter := child.children; parameter != 0 && !needed; parameter = b.nodes[parameter-1].next {
+				needed = usesSelf(parameter)
+			}
 		}
 	}
 	if !needed {

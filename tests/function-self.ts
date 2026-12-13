@@ -31,3 +31,25 @@ function local(count: number, seed: number): number {
     return total;
 }
 console.log(local(8, 3));
+
+function makeCounter(seed: number): (count: number) => number {
+    return function countFromHere(count: number): number {
+        if (count === 0) return seed;
+        const increment = 1;
+        function step(): number {
+            return increment + countFromHere(count - 1);
+        }
+        return step();
+    };
+}
+const firstCounter = makeCounter(7), secondCounter = makeCounter(20);
+console.log(firstCounter(3), secondCounter(4), firstCounter(0));
+
+function makeDeferred(seed: number): (depth: number) => () => number {
+    return function countLater(depth: number): () => number {
+        if (depth === 0) return () => seed;
+        return () => 1 + countLater(depth - 1)();
+    };
+}
+const firstDeferred = makeDeferred(11)(3), secondDeferred = makeDeferred(16)(2);
+console.log(secondDeferred(), firstDeferred(), firstDeferred());
