@@ -53,6 +53,9 @@ internal sealed partial class MlirCapturePlan
     }
 
     internal static MlirCapturePlan Create(Compiler c, bool typedModuleStorage = false)
+        => Create(c, typedModuleStorage, getterBranches: null);
+
+    static MlirCapturePlan Create(Compiler c, bool typedModuleStorage, Dictionary<int, GetterBranch> getterBranches)
     {
         var parents = il_node_parents(c);
         var result = new MlirCapturePlan { Parents = parents };
@@ -174,7 +177,19 @@ internal sealed partial class MlirCapturePlan
             declarationOwners.TryAdd(node.symbol, moduleBinding ? 0 : asyncSource ? asyncScope.Owner : Function(id));
             if (!result.Bindings.ContainsKey(node.symbol) || parameter) result.Bindings[node.symbol] = binding;
         }
-        if (typedModuleStorage) result.PlanClosedShapeGuards(c);
+        if (typedModuleStorage)
+        {
+            result.PlanLiteralBranches(c);
+            if (getterBranches != null)
+                foreach (var (statement, branch) in getterBranches)
+                {
+                    result.KnownBranches.Add(statement, branch.Taken);
+                    result.EvaluatedKnownBranches.Add(statement);
+                }
+            result.PlanClosedShapeGuards(c);
+            if (result.KnownBranches.Count != 0)
+                result.earlyBranches = new(result.KnownBranches);
+        }
         var branchIncoming = result.KnownBranches.Count == 0 ? null : MlirPlainClasses.RecordIncomingEdges(c);
         // A loop's RHS can capture its TDZ binding even when the unused
         // iteration assignment disappears during suspension lowering. In that
@@ -371,6 +386,14 @@ internal sealed partial class MlirCapturePlan
             result.PlainClasses.FinishRecordPredicateCaptures(c, result);
             result.PlanBoundedStringArrayReads(c);
             result.TrimLocalArrowCaptures(c);
+            if (getterBranches != null)
+            {
+                foreach (var (statement, expected) in getterBranches)
+                    if (result.ProveGetterBranch(statement, c) != expected)
+                        throw new MlirTypedRejectionException("Dynamic code is disabled. A constant getter needs closed dispatch.");
+            }
+            else if (result.Enabled && result.FindGetterBranches(c) is { Count: > 0 } proved)
+                return Create(c, typedModuleStorage, proved);
         }
         if (!result.Enabled) return result;
         // All declaration objects are created once per entry run. Even a direct

@@ -4023,6 +4023,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         ? live : OmittedOptionCondition(n.left);
                     if (known is bool taken)
                     {
+                        if (owner.captures.EvaluatedKnownBranches.Contains(id)) Condition(n.left);
                         Statement(taken ? n.right : n.third);
                         break;
                     }

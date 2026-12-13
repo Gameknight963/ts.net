@@ -190,7 +190,7 @@ internal sealed partial class MlirPlainClasses
         var callIds = new List<int>();
         foreach (int name in references ?? names[binding])
         {
-            if (captures.IsOmittedStackCaptureRead(name) || captures.InDeadClosedShapeBranch(name, c, incoming)) continue;
+            if (captures.IsOmittedStackCaptureRead(name) || captures.InEarlyDeadBranch(name, c, incoming)) continue;
             int id = captures.Parents.at(name);
             var call = id != 0 ? N(id) : default;
             if (incoming[name] != 1 || id == 0 || incoming[id] > 1 || call.kind != NodeKind.Call ||

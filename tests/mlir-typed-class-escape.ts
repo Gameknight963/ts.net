@@ -499,3 +499,17 @@ class NullOptionalRecordMethod {
 const nullOptionalRecordMethod = new NullOptionalRecordMethod();
 console.log(nullOptionalRecordMethod.read(), nullOptionalRecordMethod.read({ count: 2 }),
     nullOptionalRecordMethod.read(null as unknown as { count: number }));
+
+class BaseGetterBranch {
+    get useCallback(): boolean { return false; }
+    run(value: number): number {
+        if (value > 0 && this.useCallback) {
+            return [1].map(function (item: number): number { return value + item; })[0];
+        }
+        return value + 2;
+    }
+}
+class EnabledGetterBranch extends BaseGetterBranch {
+    override get useCallback(): boolean { return true; }
+}
+console.log(new EnabledGetterBranch().run(4));

@@ -888,3 +888,44 @@ const optionalRecordReader = new OptionalRecordDerived();
 const previousMethodRecord = { count: 10 };
 console.log(optionalRecordReader.countEmpty(), optionalRecordReader.count(previousMethodRecord),
     optionalRecordReader.count(undefined));
+
+function checkGetterGuard(value: number): boolean {
+    console.log("getter guard", value);
+    if (value < 0) throw new Error("guard");
+    return true;
+}
+class DisabledGetterBranch {
+    get useCallback(): boolean { return false; }
+    run(value: number): number {
+        if (checkGetterGuard(value) && this.useCallback) {
+            return [1].map(function (item: number): number { return value + item; })[0];
+        }
+        return value + 2;
+    }
+    join(words: string[]): string { return words.join(""); }
+    runWords(prefix: string): string {
+        if (this.useCallback) {
+            return this.join(["x"].map(function (word: string): string { return prefix + word; }));
+        }
+        return this.join(["a", "b"]);
+    }
+}
+const disabledGetterBranch = new DisabledGetterBranch();
+console.log(disabledGetterBranch.run(4));
+try { disabledGetterBranch.run(-1); } catch { console.log("getter guard threw"); }
+console.log(disabledGetterBranch.runWords("unused"));
+
+class AlwaysTakenGetterBranch {
+    get enabled(): boolean { return true; }
+    run(value: number): number {
+        if (checkGetterGuard(value) || this.enabled) return value + 3;
+        else return [1].map(function (item: number): number { return value + item; })[0];
+    }
+}
+console.log(new AlwaysTakenGetterBranch().run(4));
+
+function literalDeadCallback(value: number): number {
+    if (false) return [1].map(function (item: number): number { return value + item; })[0];
+    return value + 3;
+}
+console.log(literalDeadCallback(4));

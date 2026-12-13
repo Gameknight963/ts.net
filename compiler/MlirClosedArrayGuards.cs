@@ -26,7 +26,7 @@ internal sealed partial class MlirCapturePlan
         var ids = Enumerable.Range(1, c.node_store.count());
         var tests = ids.Select(Guard)
             .Where(test => test.Argument != 0).ToLookup(test => N(test.Argument).symbol);
-        if (tests.Count == 0) return;
+        if (tests.Count == 0 && KnownBranches.Count == 0) return;
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
@@ -100,7 +100,9 @@ internal sealed partial class MlirCapturePlan
                 deadInlineFunctions.Add(function);
                 PlainClasses.ErasedFunctions.Add(N(function).symbol);
             }
-        foreach (var (statement, outcome) in closedShapeBranches) KnownBranches.Add(statement, outcome);
+        foreach (var (statement, outcome) in closedShapeBranches)
+            if (!KnownBranches.TryAdd(statement, outcome) && KnownBranches[statement] != outcome)
+                throw new MlirTypedRejectionException("Dynamic code is disabled. Branch proofs disagree.");
 
         ShapeGuard Guard(int id)
         {
@@ -324,7 +326,8 @@ internal sealed partial class MlirCapturePlan
                 if (incoming[id] != 1 || incoming[parent] != 1) return false;
                 var node = N(parent);
                 if (node.kind == NodeKind.Function && !inlineFunctions.Contains(parent)) return false;
-                if (!closedShapeBranches.TryGetValue(parent, out bool taken) &&
+                if (!KnownBranches.TryGetValue(parent, out bool taken) &&
+                    !closedShapeBranches.TryGetValue(parent, out taken) &&
                     assumed?.TryGetValue(parent, out taken) != true) continue;
                 if (id == (taken ? node.third : node.right)) return true;
             }
