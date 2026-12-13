@@ -503,6 +503,7 @@ try {
         'mlir-scheduled-record-results','mlir-scheduled-record-results-escape',
         'mlir-scheduled-record-parameters','mlir-scheduled-record-parameters-escape',
         'mlir-scheduled-list-callback','mlir-scheduled-list-callback-effect','mlir-scheduled-list-callback-multiple',
+        'mlir-scheduled-named-callback','mlir-scheduled-named-callback-escape',
         'mlir-scheduled-list-callback-late-guard',
         'mlir-scheduled-optional-callback-list','mlir-scheduled-optional-callback-list-effect',
         'mlir-record-list-completion','mlir-record-list-completion-other-guard',
@@ -555,6 +556,7 @@ try {
                 'mlir-scheduled-record-results-escape',
                 'mlir-scheduled-record-parameters-escape',
                 'mlir-scheduled-list-callback-effect','mlir-scheduled-list-callback-multiple',
+                'mlir-scheduled-named-callback-escape',
                 'mlir-scheduled-list-callback-late-guard',
                 'mlir-scheduled-optional-callback-list-effect',
                 'mlir-record-list-completion-other-guard',
@@ -636,6 +638,17 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation must emit the same scheduled list callback'
+            }
+        }
+        if($fixture -eq 'mlir-scheduled-named-callback'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.call @report_f\d+\([^\r\n]*\) : \(!tsnet\.clr_record_list' -or
+                $typedOutput -match 'func\.call @__tsnet_(frame_|call_)|"tsnet\.clr_delegate"[^\r\n]*callee = @report_f'){
+                throw 'Expected a direct call to the named callback with a typed list'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation must emit the same named callback'
             }
         }
         if($fixture -eq 'mlir-local-empty-options'){

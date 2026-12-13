@@ -33,6 +33,7 @@ internal sealed partial class MlirCapturePlan
         var definitions = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var values = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.FunctionValue)
             .ToLookup(id => N(id).symbol);
+        ILookup<int, int> functionDeclarations = null;
         var formals = new Dictionary<int, CallbackFormal>();
         var destinations = new Dictionary<int, int>();
         var ambiguous = new HashSet<int>();
@@ -117,6 +118,12 @@ internal sealed partial class MlirCapturePlan
                     names[member].All(read => AcceptRead(read, member));
             }
             if (!valid || target.symbol == 0 || calls.Count == 0) continue;
+            if (RootFunctions.ContainsKey(target.symbol))
+            {
+                // Every value use must disappear into this direct callback ABI.
+                if (!names[target.symbol].All(read => leaves.GetValueOrDefault(read).symbol == target.symbol)) continue;
+                Captured.Remove(target.symbol);
+            }
 
             ScheduledListCallbackSites.Add(target.symbol,
                 new(target, calls.Keys.ToArray(), calls.Keys.Select(call => new[] { N(call).children }).ToArray()));
@@ -170,14 +177,32 @@ internal sealed partial class MlirCapturePlan
                     Follow(value.symbol);
                     return true;
                 }
-                if (value is not { kind: NodeKind.FunctionValue, symbol: not 0, left: not 0,
-                        right: 0, third: 0, fourth: 0, children: 0, constant: false } ||
-                    Owner(actual) != 0 || ScheduledListCallbackSites.ContainsKey(value.symbol) ||
-                    TypedCallbackTargets.Contains(value.symbol) || names.Contains(value.symbol) ||
-                    values[value.symbol].Count() != 1 || Parents.at(value.left) != actual ||
-                    get_symbol(value.symbol, c).function != value.left) return false;
-                var function = N(value.left);
-                if (function is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0,
+                if (Owner(actual) != 0 || ScheduledListCallbackSites.ContainsKey(value.symbol) ||
+                    TypedCallbackTargets.Contains(value.symbol)) return false;
+                Node function;
+                if (value.kind == NodeKind.Name)
+                {
+                    if (value is not { left: 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                        !RootFunctions.TryGetValue(value.symbol, out function) || WrittenFunctions.Contains(value.symbol) ||
+                        definitions.Contains(value.symbol) || values.Contains(value.symbol) ||
+                        TypedClosures.ContainsKey(value.symbol) || IgnoredCallbackParameters.ContainsKey(value.symbol) ||
+                        N(function.third) is not { kind: NodeKind.Undefined } prototype ||
+                        !is_text(get_token(prototype.token, c).text, "function prototype", c)) return false;
+                    functionDeclarations ??= Enumerable.Range(1, c.node_store.count())
+                        .Where(id => N(id).kind == NodeKind.Function).ToLookup(id => N(id).symbol);
+                    if (functionDeclarations[value.symbol].Count() != 1 ||
+                        functionDeclarations[value.symbol].Single() != get_symbol(value.symbol, c).function) return false;
+                }
+                else
+                {
+                    if (value is not { kind: NodeKind.FunctionValue, symbol: not 0, left: not 0,
+                            right: 0, third: 0, fourth: 0, children: 0, constant: false } ||
+                        names.Contains(value.symbol) || values[value.symbol].Count() != 1 ||
+                        Parents.at(value.left) != actual || get_symbol(value.symbol, c).function != value.left) return false;
+                    function = N(value.left);
+                    if (function.third != 0) return false;
+                }
+                if (function is not { kind: NodeKind.Function, left: not 0, right: 0,
                         fourth: 0, children: not 0, internal_continuation: false } ||
                     function.symbol != value.symbol || !HasOnlyBareReturns(function.left, c) ||
                     target.symbol != 0 && target.symbol != function.symbol) return false;
