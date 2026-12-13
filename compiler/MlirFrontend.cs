@@ -3442,6 +3442,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (IsStringArrayConstruction(id, n)) return StringArrayConstructor(n);
                     if (TryTypedArrayMethodCall(n, out var arrayResult)) return arrayResult;
                     if (TryTypedStringMethod(n, out var stringResult)) return stringResult;
+                    if (TryTypedJsonStringify(n, out var jsonResult)) return jsonResult;
                     if (TryTypedMathCall(n, out var mathResult)) return mathResult;
                     if (TryTypedNumberBuiltin(n, out var numberResult)) return numberResult;
                     int fillReceiver = owner.NoDynamic ? MlirCapturePlan.FillReceiver(n, C) : 0;

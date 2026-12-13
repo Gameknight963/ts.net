@@ -17,6 +17,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_upper_text(!tsnet.string) -> !tsnet.string
           func.func private @__tsnet_slice_text(!tsnet.string, !tsnet.number, !tsnet.number) -> !tsnet.string
           func.func private @__tsnet_substring_text(!tsnet.string, !tsnet.number, !tsnet.number) -> !tsnet.string
+          func.func private @__tsnet_substr_text(!tsnet.string, !tsnet.number, !tsnet.number) -> !tsnet.string
           func.func private @__tsnet_require_nullable_string(!tsnet.optional_string) -> !tsnet.string
           func.func private @__tsnet_read_char_code(!tsnet.string, !tsnet.number) -> f64
           func.func private @__tsnet_scan_code_unit(!tsnet.string, f64, f64) -> f64
@@ -30,6 +31,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_text_starts_with(!tsnet.string, !tsnet.string, !tsnet.number) -> i1
           func.func private @__tsnet_text_ends_with(!tsnet.string, !tsnet.string, !tsnet.number) -> i1
           func.func private @__tsnet_replace_text(!tsnet.string, !tsnet.string, !tsnet.string) -> !tsnet.string
+          func.func private @__tsnet_json_stringify_string(!tsnet.optional_string) -> !tsnet.optional_string
         """);
         if (captures.RegExpConstructions.Count != 0)
             module.AppendLine("  func.func private @__tsnet_replace_regexp(!tsnet.string, !tsnet.regexp, !tsnet.string) -> !tsnet.string");
@@ -53,6 +55,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_upper_text", new("Tsnet.Runtime", "", "Js", "MlirUpperText"));
         bindings.Add("__tsnet_slice_text", new("Tsnet.Runtime", "", "Js", "MlirSliceText"));
         bindings.Add("__tsnet_substring_text", new("Tsnet.Runtime", "", "Js", "MlirSubstringText"));
+        bindings.Add("__tsnet_substr_text", new("Tsnet.Runtime", "", "Js", "MlirSubstrText"));
         bindings.Add("__tsnet_require_nullable_string", new("Tsnet.Runtime", "", "Js", "MlirRequireNullableString"));
         bindings.Add("__tsnet_read_char_code", new("Tsnet.Runtime", "", "Js", "MlirReadCharCode"));
         bindings.Add("__tsnet_scan_code_unit", new("Tsnet.Runtime", "", "Js", "MlirScanCodeUnit"));
@@ -66,6 +69,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_text_starts_with", new("Tsnet.Runtime", "", "Js", "MlirStringStartsWith"));
         bindings.Add("__tsnet_text_ends_with", new("Tsnet.Runtime", "", "Js", "MlirStringEndsWith"));
         bindings.Add("__tsnet_replace_text", new("Tsnet.Runtime", "", "Js", "MlirReplaceText"));
+        bindings.Add("__tsnet_json_stringify_string", new("Tsnet.Runtime", "", "Js", "MlirJsonStringifyString"));
         bindings.Add("__tsnet_replace_regexp", new("Tsnet.Runtime", "", "TypedRegExp", "Replace"));
         bindings.Add("__tsnet_replace_regexp_callback", new("Tsnet.Runtime", "", "TypedRegExp", "ReplaceWithCallback"));
         bindings.Add("__tsnet_replace_regexp_offset", new("Tsnet.Runtime", "", "TypedRegExp", "ReplaceWithOffset"));
@@ -167,6 +171,23 @@ internal sealed partial class MlirFrontend
                 owner.ClrFieldType(field) is ("!tsnet.string" or "!tsnet.optional_string") ||
             owner.captures.IsRegExpStringRead(id);
 
+        bool TryTypedJsonStringify(Node call, out Value result)
+        {
+            result = default;
+            if (!owner.NoDynamic || call.left == 0 || call.right != 0 || call.third != 0 || call.fourth != 0 ||
+                N(call.left) is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } target ||
+                owner.Text(target.name) != "stringify" ||
+                N(target.left) is not { kind: NodeKind.BuiltinNamespace } receiver || owner.Op(receiver) != "JSON" ||
+                call.children == 0 || N(call.children) is not { kind: not NodeKind.Spread, next: 0 } source)
+                return false;
+
+            var value = source.kind == NodeKind.Undefined ? StringOperand(call.children) : Expression(call.children);
+            if (value.Type != "!tsnet.string" || value.Addition != null)
+                throw RejectTyped(source, "JSON.stringify needs the compatibility path for this argument");
+            result = Unpack(Call("__tsnet_json_stringify_string", "!tsnet.optional_string", Pack(value)));
+            return true;
+        }
+
         bool TryTypedStringMethod(Node call, out Value result)
         {
             result = default;
@@ -178,7 +199,7 @@ internal sealed partial class MlirFrontend
             string method = owner.Text(target.name);
             string transform = StringTransform(method);
             string searchHelper = StringSearchHelper(method);
-            if (transform == null && searchHelper == null && method is not ("repeat" or "slice" or "substring" or "charAt" or "charCodeAt" or
+            if (transform == null && searchHelper == null && method is not ("repeat" or "slice" or "substring" or "substr" or "charAt" or "charCodeAt" or
                 "codePointAt" or "replace" or "split"))
                 return false;
 
@@ -247,12 +268,12 @@ internal sealed partial class MlirFrontend
             }
             if (receiver.Defined != null)
             {
-                if (method is "substring" or "charAt" or "codePointAt" || transform != null)
+                if (method is "substring" or "substr" or "charAt" or "codePointAt" || transform != null)
                     Effect("__tsnet_require_property_receiver", Defined(receiver), Literal(target.name));
                 else receiver = Call("__tsnet_require_string", "!tsnet.string", receiver, Defined(receiver));
             }
 
-            int arity = transform != null ? 0 : method is "slice" or "substring" ? 2 : 1;
+            int arity = transform != null ? 0 : method is "slice" or "substring" or "substr" ? 2 : 1;
             var arguments = new List<Value>(arity);
             Value Missing() => Pack(Constant(0) with { Defined = Boolean(false).Name });
             for (int id = call.children, position = 0; id != 0; id = N(id).next, position++)
@@ -279,6 +300,7 @@ internal sealed partial class MlirFrontend
                 "repeat" => Call("__tsnet_repeat_text", "!tsnet.string", receiver, arguments[0]),
                 "slice" => Call("__tsnet_slice_text", "!tsnet.string", receiver, arguments[0], arguments[1]),
                 "substring" => Call("__tsnet_substring_text", "!tsnet.string", receiver, arguments[0], arguments[1]),
+                "substr" => Call("__tsnet_substr_text", "!tsnet.string", receiver, arguments[0], arguments[1]),
                 "charAt" => Call("__tsnet_read_char", "!tsnet.string", receiver, arguments[0]),
                 "codePointAt" => Unpack(Call("__tsnet_read_code_point", "!tsnet.number", receiver, arguments[0])),
                 _ => Call("__tsnet_read_char_code", "f64", receiver, arguments[0])

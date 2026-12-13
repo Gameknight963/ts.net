@@ -21,11 +21,9 @@ public static partial class Js
         public override object InvokeWithReceiver(object receiver, object[] arguments)
         {
             string text = AtString(receiver);
-            int start = StringRangeBound(Number(FunctionArgument(arguments, 0)), text.Length, false);
+            double first = Number(FunctionArgument(arguments, 0));
             object requested = FunctionArgument(arguments, 1);
-            double length = IsUndefined(requested) ? text.Length : CharacterPosition(Number(requested));
-            int count = length <= 0 ? 0 : length >= text.Length - start ? text.Length - start : (int)length;
-            return count == 1 ? Iteration.CodeUnit(text[start]) : text.Substring(start, count);
+            return MlirSubstrText(text, first, IsUndefined(requested) ? null : Number(requested));
         }
     }
     static class StringRangeFunctions
@@ -62,6 +60,13 @@ public static partial class Js
         StringRange(text, first.GetValueOrDefault(), last ?? text.Length, false);
     public static string MlirSubstringText(string text, double? first, double? last) =>
         StringRange(text, first.GetValueOrDefault(), last ?? text.Length, true);
+    public static string MlirSubstrText(string text, double? first, double? requested)
+    {
+        int start = StringRangeBound(first.GetValueOrDefault(), text.Length, false);
+        double length = requested is double value ? CharacterPosition(value) : text.Length;
+        int count = length <= 0 ? 0 : length >= text.Length - start ? text.Length - start : (int)length;
+        return count == 1 ? Iteration.CodeUnit(text[start]) : text.Substring(start, count);
+    }
 
     static string StringRangePrimitive(StringRangeFunction method, object receiver, double? first, double? last)
     {

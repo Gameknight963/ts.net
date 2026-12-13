@@ -263,6 +263,11 @@ console.log(boundaryText.startsWith("a", 1.9), boundaryText.startsWith("é", -In
 console.log(boundaryText.startsWith("", Infinity), boundaryText.startsWith("a", NaN));
 console.log(boundaryText.endsWith("bc"), boundaryText.endsWith("bc", NaN));
 console.log(boundaryText.endsWith("a", 2.8), boundaryText.endsWith("bc", undefined));
+console.log(boundaryText.substr(-3, 2.9), boundaryText.substr(1, NaN), boundaryText.substr(-2));
+console.log(boundaryText.substr(Infinity, 2), boundaryText.substr(-Infinity, 1), boundaryText.substr(1, -2));
+console.log(JSON.stringify("é\"\n\t\\\ud800"), JSON.stringify(""));
+const jsonWords = "left".split("|");
+console.log(JSON.stringify(jsonWords[0]), JSON.stringify(jsonWords[1]), JSON.stringify(undefined));
 
 function readLineCache(index: number): number {
     const line = lineCache.blank["\r\n"][index];

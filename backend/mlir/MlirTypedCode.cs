@@ -378,10 +378,12 @@ internal static partial class MlirAssemblyEmitter
             "MlirRepeatText" => Signature(Kind.String, Kind.String, Kind.Number),
             "MlirTrimText" or "MlirTrimStartText" or "MlirTrimEndText" or
                 "MlirUpperText" or "MlirLowerText" => Signature(Kind.String, Kind.String),
-            "MlirSliceText" or "MlirSubstringText" => Signature(Kind.String, Kind.String, Kind.Number, Kind.Number),
+            "MlirSliceText" or "MlirSubstringText" or "MlirSubstrText" =>
+                Signature(Kind.String, Kind.String, Kind.Number, Kind.Number),
             "MlirStringIndexOf" or "MlirStringLastIndexOf" => Signature(Kind.Double, Kind.String, Kind.String, Kind.Number),
             "MlirStringIncludes" or "MlirStringStartsWith" or "MlirStringEndsWith" =>
                 Signature(Kind.Boolean, Kind.String, Kind.String, Kind.Number),
+            "MlirJsonStringifyString" => Signature(Kind.OptionalString, Kind.OptionalString),
             "MlirReadCharCode" => Signature(Kind.Double, Kind.String, Kind.Number),
             "MlirScanCodeUnit" => Signature(Kind.Double, Kind.String, Kind.Double, Kind.Double),
             "MlirScanAnyCodeUnit" => Signature(Kind.Double, Kind.String, Kind.Double, Kind.Double, Kind.Double, Kind.Double),

@@ -8,6 +8,14 @@ using System.Text;
 
 public static partial class Js
 {
+    public static string MlirJsonStringifyString(string value)
+    {
+        if (value == null) return null;
+        var output = new StringBuilder();
+        QuoteJson(output, value);
+        return output.ToString();
+    }
+
     static class JsonAsciiCharacters
     {
         internal static readonly SearchValues<char> Unescaped = SearchValues.Create(" !#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}~");
