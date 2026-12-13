@@ -317,6 +317,9 @@ internal sealed partial class MlirCapturePlan
             {
                 int previousMaps = result.StringMaps.Count;
                 result.PlanStringArrayCallbacks(c, mapping: true);
+                if (result.PlainClasses.RequiredStringFieldMaps.Any(call =>
+                        result.StringMaps.GetValueOrDefault(get_node(call, c).children) is not { StringInput: true }))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. A nested map needs a closed typed string callback.");
                 if (result.StringMaps.Count != previousMaps) result.PlanTypedArrays(c);
             }
             result.PlanStringOrByteViewAliases(c);

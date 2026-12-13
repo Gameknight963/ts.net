@@ -6,9 +6,11 @@ internal sealed partial class MlirPlainClasses
 {
     internal sealed record RecordMap(int Receiver, int FunctionId, int FunctionSymbol, int Element,
         int CellParameter, int IndexParameter, Field[] Fields, int[] CapturedSymbols,
-        Dictionary<int, Field> RecordReads = null, LiteralInitializer[] Initializers = null);
+        Dictionary<int, Field> RecordReads = null, LiteralInitializer[] Initializers = null,
+        Dictionary<int, int> StringFieldMaps = null);
 
     internal readonly Dictionary<int, (RecordMap Map, Field[] Layout)> RecordMaps = [];
+    internal readonly HashSet<int> RequiredStringFieldMaps = [];
 
     void PublishRecordMap(int call, RecordMap map, Field[] layout)
     {
@@ -18,11 +20,14 @@ internal sealed partial class MlirPlainClasses
         RecordLiterals.Add(map.Element, layout);
         RecordInitializers.Add(map.Element, map.Initializers);
         foreach (var (id, field) in map.RecordReads) Reads.Add(id, field);
+        if (map.StringFieldMaps == null) return;
+        RequiredStringFieldMaps.UnionWith(map.StringFieldMaps.Keys);
+        DenseStringArrayFieldReads.UnionWith(map.StringFieldMaps.Values);
     }
 
     static RecordMap PlanRecordMap(int callId, Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, int[] incoming,
-        DenseStringArrayProof density, Field[] inputLayout = null)
+        DenseStringArrayProof density, Field[] inputLayout = null, IReadOnlySet<int> denseStringFields = null)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         int Parent(int id) => captures.Parents.at(id);
@@ -56,8 +61,8 @@ internal sealed partial class MlirPlainClasses
         if (exit is not { kind: NodeKind.Return, left: not 0, next: 0 } || incoming[exit.left] != 1) return null;
 
         Dictionary<int, LiteralInitializer[]> initializers = inputLayout == null ? null : [];
-        var fields = LiteralFields(exit.left, c, leafStorage: id =>
-            inputLayout == null && IsCell(id) ? "!tsnet.string" : null,
+        Dictionary<int, int> stringFieldMaps = null;
+        var fields = LiteralFields(exit.left, c, leafStorage: FieldInitializerStorage,
             recordReference: (id, _) => IsCell(id) ? inputLayout : null, initializers: initializers);
         if (fields == null || inputLayout != null && (!SameFieldLayout(inputLayout, fields) ||
             !initializers.ContainsKey(exit.left))) return null;
@@ -68,8 +73,14 @@ internal sealed partial class MlirPlainClasses
         while (pending.TryPop(out int id))
         {
             var node = N(id);
-            if (incoming[id] != 1 || node.kind is NodeKind.FunctionValue or NodeKind.ClassValue or NodeKind.ResolveThis)
-                return null;
+            if (incoming[id] != 1 || node.kind is NodeKind.ClassValue or NodeKind.ResolveThis) return null;
+            if (node.kind == NodeKind.FunctionValue)
+            {
+                int invocation = Parent(id);
+                if (stringFieldMaps?.ContainsKey(invocation) != true || N(invocation).children != id) return null;
+                // The typed string-map planner checks this callback after the field read is published.
+                continue;
+            }
             if (node.kind == NodeKind.Name)
             {
                 if (node.symbol == cell.symbol)
@@ -87,7 +98,19 @@ internal sealed partial class MlirPlainClasses
         }
         if (!names[cell.symbol].All(ReadOnly) || cell.next != 0 && !names[index.symbol].All(ReadOnly)) return null;
         return new(method.left, arrow.left, arrow.symbol, exit.left, cell.symbol, index.symbol, fields, captured.ToArray(),
-            recordReads, initializers?.GetValueOrDefault(exit.left));
+            recordReads, initializers?.GetValueOrDefault(exit.left), stringFieldMaps);
+
+        string FieldInitializerStorage(int id)
+        {
+            if (inputLayout == null && IsCell(id)) return "!tsnet.string";
+            if (denseStringFields is not { Count: > 0 }) return null;
+            int receiver = MlirCapturePlan.MethodReceiver(N(id), "map", c);
+            var member = N(receiver);
+            if (member is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                !IsCell(member.left) || !denseStringFields.Contains(member.name)) return null;
+            (stringFieldMaps ??= []).Add(id, receiver);
+            return MlirCapturePlan.StringArrayStorage;
+        }
 
         bool IsCell(int id) => N(id) is { kind: NodeKind.Name } reference && reference.symbol == cell.symbol;
 
@@ -99,7 +122,9 @@ internal sealed partial class MlirPlainClasses
             if (use.left != reference || incoming[id] != 1 || !ReadOnlyUse(id, c, captures.Parents)) return false;
             int name = RecordReadName(use, c);
             var field = inputLayout.FirstOrDefault(field => field.Name == name);
-            return field != null && !captures.PlainClasses.Reads.ContainsKey(id) && reads.TryAdd(id, field);
+            return field != null && !captures.PlainClasses.Reads.ContainsKey(id) &&
+                (field.Storage != MlirCapturePlan.StringArrayStorage || stringFieldMaps?.ContainsValue(id) == true) &&
+                reads.TryAdd(id, field);
         }
 
         bool ReadOnly(int read) => ReadOnlyUse(read, c, captures.Parents, stopAtOuterProperty: true);
