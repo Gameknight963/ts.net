@@ -51,3 +51,26 @@ class ReassignUnknownList {
 }
 
 console.log(new ReassignUnknownList().run());
+
+function listOrNull(missing: boolean): Entry[] | null {
+    const entries: Entry[] = [];
+    entries.push({ id: 1, size: 7 });
+    if (missing) return null;
+    return entries;
+}
+
+const nullListResult = listOrNull(true);
+const presentListResult = listOrNull(false);
+console.log(nullListResult === null, presentListResult?.[0].size);
+
+function maybeEntries(missing: boolean): Entry[] | undefined {
+    const entries: Entry[] = [];
+    entries.push({ id: 2, size: 9 });
+    if (!missing) return entries;
+}
+
+function chooseEntries(missing: boolean): number {
+    const selected = maybeEntries(missing) || true;
+    return selected === true ? -1 : selected[0].size;
+}
+console.log(chooseEntries(false), chooseEntries(true));

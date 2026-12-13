@@ -22,7 +22,9 @@ internal sealed partial class MlirFrontend
     sealed partial class Body
     {
         Value MissingReturn(Node function) =>
-            owner.captures.ClosedScalarReturns.GetValueOrDefault(function.symbol) == "i1"
+            owner.captures.PlainClasses.OptionalRecordListResults.Contains(function.symbol)
+                ? MissingRecord(owner.StorageType(function))
+                : owner.captures.ClosedScalarReturns.GetValueOrDefault(function.symbol) == "i1"
                 ? Boolean(false) with { Defined = Boolean(false).Name }
                 : Undefined();
 

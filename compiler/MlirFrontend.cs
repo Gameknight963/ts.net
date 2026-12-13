@@ -3303,6 +3303,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         }
                         if (op == "||" && owner.captures.AbsentOptionReads.Contains(n.left))
                             return Expression(n.right);
+                        if (owner.captures.PlainClasses.PresentRecordListChoices.Contains(id))
+                            return Expression(n.left);
                         if (owner.captures.OwnedArrayFallbacks.Contains(id)) return OwnedArrayFallback(n);
                         if (owner.captures.OptionalOwnedArrayLengths.Contains(id)) return OptionalOwnedArrayLength(n);
                         if (owner.captures.PlainClasses.ArrayBitwiseShortCircuits.Contains(id))
@@ -3987,7 +3989,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         break;
                     }
                     EmitReturn(owner.StorageType(function.Value) == PrimitiveValueStorage
-                        ? PrimitiveReturn(n.left, function.Value) : n.left != 0 ? Expression(n.left) :
+                        ? PrimitiveReturn(n.left, function.Value) :
+                        n.left != 0 && !owner.captures.PlainClasses.UndefinedRecordListReturns.Contains(id) ? Expression(n.left) :
                         owner.captures.PlainClasses.BareRowReturns.Contains(id)
                             ? MissingRecord(owner.StorageType(function.Value)) : MissingReturn(function.Value), function.Value);
                     break;

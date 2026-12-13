@@ -19,12 +19,20 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, int?> RecordListWrites = [];
     internal readonly HashSet<int> SparseRecordLists = [];
     internal readonly HashSet<int> SparseRecordLiterals = [];
+    internal readonly HashSet<int> OptionalRecordListResults = [];
+    internal readonly HashSet<int> UndefinedRecordListReturns = [];
+    internal readonly HashSet<int> NullableRecordListValues = [];
+    internal readonly HashSet<int> PresentRecordListChoices = [];
     internal readonly Dictionary<int, Node> RecordSortComparators = [];
     internal sealed record RecordSort(Node Comparator, int[] Reads, int Capture);
     sealed record RecordListFlow(HashSet<int> Results, Dictionary<int, bool> Bindings,
         HashSet<int> SuppliedLiterals, HashSet<int> Assertions, HashSet<int> Uninitialized, bool HasDefault)
     {
         internal readonly Dictionary<int, RootCallSites> LocalCalls = [];
+        internal readonly HashSet<int> OptionalResults = [];
+        internal readonly HashSet<int> UndefinedReturns = [];
+        internal readonly HashSet<int> NullableValues = [];
+        internal readonly HashSet<int> PresentChoices = [];
     }
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, HashSet<int> Copies,
@@ -448,6 +456,7 @@ internal sealed partial class MlirPlainClasses
             var requiredArguments = new Dictionary<int, int[]>();
             var requiredReturns = new Dictionary<int, int[]>();
             var requiredStores = new Dictionary<int, int[]>();
+            var argumentBindings = new Dictionary<int, int>();
             var checkedValues = new HashSet<int>();
 
             bool IncludeItems(int first)
@@ -511,6 +520,7 @@ internal sealed partial class MlirPlainClasses
                 int id = Parent(reference);
                 if (id == 0 || incoming[reference] != 1 || incoming[id] != 1) return;
                 var member = N(id);
+                if (IsTruthRead(reference, c, captures.Parents, incoming)) continue;
                 if (member is { kind: NodeKind.ForOf, constant: true, left: not 0, third: 0,
                         fourth: not 0, children: 0 } && member.right == reference && nullableItem == 0)
                 {
@@ -542,6 +552,12 @@ internal sealed partial class MlirPlainClasses
                 else if (RecordAsAssertion(member, c, list: true))
                 {
                     flow.Assertions.Add(id);
+                    pending.Enqueue(id);
+                }
+                else if (member is { kind: NodeKind.Binary, right: not 0, children: 0 } &&
+                    is_text(get_token(member.token, c).text, "||", c))
+                {
+                    flow.PresentChoices.Add(id);
                     pending.Enqueue(id);
                 }
                 else if (member.kind == NodeKind.Variable && captures.Declarations.TryGetValue(id, out var alias))
@@ -636,6 +652,7 @@ internal sealed partial class MlirPlainClasses
                 .Any(values => values.Any(value => !checkedValues.Contains(value))))
                 return;
             flow.Results.UnionWith(requiredReturns.Keys);
+            if (!ValidateNullableUses()) return;
             if (copyMaps.Count != 0 && (replacements.Count != 0 || deferredItems.Count != 0 ||
                 records.Keys.Any(PrototypeCreations.ContainsKey))) return;
             if (predicates.Count != 0 && (flow.HasDefault || replacements.Count != 0 ||
@@ -756,9 +773,11 @@ internal sealed partial class MlirPlainClasses
                 for (int index = 0; index < position; index++) parameterId = N(parameterId).next;
                 var parameter = N(parameterId);
                 int symbol = parameter.symbol;
+                argumentBindings.Add(reference, symbol);
                 if (requiredArguments.ContainsKey(symbol)) return true;
                 if (parameter.constant || !OrdinaryForwardingParameter(parameter) || parameter.type == 0 ||
-                    get_type(parameter.type, c).kind != TypeKind.Array && !captures.ClosedArrayParameters.Contains(symbol) ||
+                    get_type(parameter.type, c).kind is not (TypeKind.Array or TypeKind.Any) &&
+                        !captures.ClosedArrayParameters.Contains(symbol) ||
                     declarations[symbol].Count() != 1 ||
                     !captures.Declarations.TryGetValue(parameterId, out var declaration) || !declaration.IsParameter ||
                     !AddListBinding(symbol, false)) return false;
@@ -794,13 +813,35 @@ internal sealed partial class MlirPlainClasses
                 var target = N(function);
                 int symbol = target.symbol;
                 if (requiredReturns.TryGetValue(symbol, out var knownExits)) return knownExits.Contains(reference);
-                if (get_type(target.type, c).kind != TypeKind.Array ||
+                if (get_type(target.type, c).kind is not (TypeKind.Array or TypeKind.Any) ||
                     ListResults.ContainsKey(symbol) || RecordResults.ContainsKey(symbol) ||
                     captures.OwnedArrayReturns.ContainsKey(symbol) || captures.ReturnedClosureFactories.ContainsKey(symbol) ||
                     captures.ByteRecordReturns.Contains(symbol) || captures.ErrorResults.Contains(symbol)) return false;
                 if (!ListCallSites().TryGetValue(symbol, out var sites)) return false;
                 returns ??= ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(FunctionOwner);
                 var exits = RecordReturnExpressions(target, c, captures, returns, incoming);
+                if (exits.Length == 0 || exits.Any(exit => MlirCapturePlan.IsExplicitUndefined(exit, c)))
+                {
+                    var valued = new List<int>();
+                    bool missing = !AlwaysReturnsOrThrows(target.left, c);
+                    foreach (int statement in returns[function])
+                    {
+                        if (captures.InEarlyDeadBranch(statement, c, incoming)) continue;
+                        if (incoming[statement] != 1) return false;
+                        for (int parent = Parent(statement); parent != function; parent = Parent(parent))
+                            if (parent == 0 || N(parent).kind == NodeKind.Try) return false;
+                        int value = N(statement).left;
+                        if (value != 0 && incoming[value] != 1) return false;
+                        if (value == 0 || MlirCapturePlan.IsExplicitUndefined(value, c))
+                        {
+                            missing = true;
+                            if (value != 0) flow.UndefinedReturns.Add(statement);
+                        }
+                        else valued.Add(value);
+                    }
+                    if (missing) flow.OptionalResults.Add(symbol);
+                    exits = valued.ToArray();
+                }
                 if (!exits.Contains(reference)) return false;
                 requiredReturns.Add(symbol, exits);
                 TrackLocalCall(sites);
@@ -812,6 +853,53 @@ internal sealed partial class MlirPlainClasses
             {
                 int symbol = sites.Function.symbol;
                 if (LocalCalls().ContainsKey(symbol)) flow.LocalCalls.TryAdd(symbol, sites);
+            }
+
+            bool ValidateNullableUses()
+            {
+                // Follow absence from the calls that can actually return it.
+                if (flow.OptionalResults.Count == 0) return true;
+                var values = new Queue<int>(flow.OptionalResults.SelectMany(symbol => ListCallSites()[symbol].Calls));
+                while (values.TryDequeue(out int reference))
+                {
+                    if (!flow.NullableValues.Add(reference)) continue;
+                    int id = Parent(reference);
+                    var consumer = N(id);
+                    if (IsTruthRead(reference, c, captures.Parents, incoming)) continue;
+                    if (iterations.Contains(id) && consumer.right == reference) continue;
+                    if (consumer.left == reference)
+                    {
+                        if (consumer.kind == NodeKind.Expression || indices.Contains(id) || lengths.Contains(id)) continue;
+                        if (flow.Assertions.Contains(id))
+                        {
+                            values.Enqueue(id);
+                            continue;
+                        }
+                        if (consumer.kind == NodeKind.Return &&
+                            requiredReturns.ContainsKey(N(FunctionOwner(id)).symbol))
+                        {
+                            int symbol = N(FunctionOwner(id)).symbol;
+                            if (flow.OptionalResults.Add(symbol))
+                                foreach (int call in ListCallSites()[symbol].Calls) values.Enqueue(call);
+                            continue;
+                        }
+                        if (consumer.kind == NodeKind.Variable && flow.Bindings.ContainsKey(consumer.symbol))
+                        {
+                            foreach (int use in names[consumer.symbol]) values.Enqueue(use);
+                            continue;
+                        }
+                    }
+                    int binding = argumentBindings.GetValueOrDefault(reference);
+                    if (binding == 0 && consumer.right == reference && MlirCapturePlan.PlainAssignment(consumer, c))
+                        binding = N(consumer.left).symbol;
+                    if (binding == 0 || !flow.Bindings.ContainsKey(binding)) return false;
+                    foreach (int use in names[binding])
+                    {
+                        var write = N(Parent(use));
+                        if (write.left != use || !MlirCapturePlan.PlainAssignment(write, c)) values.Enqueue(use);
+                    }
+                }
+                return true;
             }
 
             bool Standalone(int expression) => expression != 0 && incoming[expression] == 1 &&
@@ -1101,6 +1189,10 @@ internal sealed partial class MlirPlainClasses
             RecordAssertions.UnionWith(flow.Assertions);
             UninitializedRecordLists.UnionWith(flow.Uninitialized);
             foreach (int function in flow.Results) ListResults.Add(function, layout);
+            OptionalRecordListResults.UnionWith(flow.OptionalResults);
+            UndefinedRecordListReturns.UnionWith(flow.UndefinedReturns);
+            NullableRecordListValues.UnionWith(flow.NullableValues);
+            PresentRecordListChoices.UnionWith(flow.PresentChoices);
             foreach (var sites in flow.LocalCalls.Values) captures.RequireLocalRecordCalls(sites);
             foreach (var (symbol, moduleAlias) in flow.Bindings)
             {

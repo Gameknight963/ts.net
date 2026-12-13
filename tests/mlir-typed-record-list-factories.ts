@@ -79,3 +79,54 @@ class DiffLocalLists {
 
 const localLists = new DiffLocalLists();
 console.log(new DiffLists().classCall(), localLists.localCall(), localLists.copyAndRebind());
+
+function optionalListIndex(): number {
+    console.log("optional list key");
+    return 0;
+}
+
+class OptionalChangeLists {
+    private find(mode: number): Change[] | undefined {
+        const changes: Change[] = [];
+        if (mode === -1) return undefined;
+        if (mode < 0) return;
+        if (mode === 0) return changes || (console.log("unexpected list fallback"), true);
+        changes.push({ count: 4, added: true });
+        if (mode === 1) return changes;
+    }
+
+    private forward(mode: number): Change[] | undefined {
+        return this.find(mode);
+    }
+
+    private read(changes: Change[] | undefined): number {
+        return changes && changes.length ? changes[0].count : -1;
+    }
+
+    count(mode: number): number {
+        const changes = this.forward(mode);
+        return changes ? changes.length : -1;
+    }
+
+    inspect(mode: number): number {
+        return this.read(this.forward(mode));
+    }
+
+    index(mode: number): number {
+        return (this.forward(mode) as Change[])[optionalListIndex()].count;
+    }
+
+    sum(mode: number): number {
+        let total = 0;
+        for (const change of this.forward(mode) as Change[]) total += change.count;
+        return total;
+    }
+}
+
+const optionalChangeLists = new OptionalChangeLists();
+console.log(optionalChangeLists.count(-1), optionalChangeLists.count(-2),
+    optionalChangeLists.count(0), optionalChangeLists.count(1), optionalChangeLists.count(2),
+    optionalChangeLists.inspect(1), optionalChangeLists.inspect(2));
+try { optionalChangeLists.index(2); } catch { console.log("missing optional list"); }
+console.log(optionalChangeLists.sum(0), optionalChangeLists.sum(1));
+try { optionalChangeLists.sum(2); } catch { console.log("missing iterable"); }
