@@ -3006,6 +3006,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return MissingRecord(owner.PlainClassType(missingRecord));
                     return Undefined();
                 case NodeKind.Null:
+                    if (owner.captures.PlainClasses.MissingRecords.TryGetValue(id, out var nullRecord))
+                        return MissingRecord(owner.PlainClassType(nullRecord));
                     return Instruction("func.call @__tsnet_null() : () -> !tsnet.value", "!tsnet.value");
                 case NodeKind.CatchValue: return caughtValue ?? throw Error(n, "Caught value outside a catch binding");
                 case NodeKind.AsyncAwait:

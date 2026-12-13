@@ -114,7 +114,9 @@ internal sealed partial class MlirPlainClasses
         internal readonly List<int> GuardedChoices = [];
         internal readonly HashSet<int> Missing = [];
         internal readonly HashSet<int> Comparisons = [];
+        internal readonly HashSet<int> Rebindings = [];
         internal bool HasMissingInput;
+        internal bool HasNullInput;
         internal bool HasUntrackedMissingInput;
         internal bool MayReceiveMissingRecord;
         internal bool StoredInTuple;
@@ -706,6 +708,13 @@ internal sealed partial class MlirPlainClasses
                 else AddInput(binding, node.left, budget - 1);
                 AddInput(binding, node.right, budget - 1);
             }
+            else if (node.kind == NodeKind.Null && directRecordResults.Contains(binding))
+            {
+                binding.HasMissingInput = true;
+                binding.HasNullInput = true;
+                binding.MayReceiveMissingRecord = true;
+                binding.Missing.Add(id);
+            }
             else if (IsMissing(node))
             {
                 binding.HasMissingInput = true;
@@ -1016,6 +1025,7 @@ internal sealed partial class MlirPlainClasses
                     break;
                 }
                 AddInput(binding, write.right, rebindsLocal: mutableLocals.ContainsKey(symbol));
+                binding.Rebindings.Add(id);
             }
         }
 
@@ -1487,6 +1497,22 @@ internal sealed partial class MlirPlainClasses
             (!directRecordResults.Contains(binding) || binding.HasUntrackedMissingInput);
         bool HasTrackedLocalUndefined(RecordBinding binding) => IsMutableRecordLocal(binding) &&
             binding.HasMissingInput && !binding.HasUntrackedMissingInput;
+        bool NullReceiversAreGuarded(RecordBinding binding)
+        {
+            if (binding.Reads.Count == 0 && binding.Assignments.Count == 0) return true;
+            if (binding.Lexical is not { IsParameter: false, Scope: > 0 } lexical) return false;
+            var tests = new Dictionary<int, bool>();
+            foreach (int reference in names[lexical.Storage.symbol])
+            {
+                var (test, presentOnTrue) = RecordPresenceTest(reference, c, captures.Parents);
+                if (test != 0 && incoming[test] == 1) tests.TryAdd(test, presentOnTrue);
+            }
+            int declaration = declarations[lexical.Storage.symbol].Single().Key;
+            var accesses = binding.Reads.Concat(binding.Assignments).ToHashSet();
+            return captures.ReadsHaveValue(declaration, false, accesses, [], c, incoming,
+                presenceOnTrue: test => tests.TryGetValue(test, out bool present) ? present : null,
+                clears: binding.Rebindings);
+        }
         var copySources = recordCopyInputs.ToDictionary(input => input, input => Origin(input));
         var copiedInputs = copySources.Where(entry => entry.Value != null).ToLookup(entry => entry.Value, entry => entry.Key);
         var tupleOverlays = captures.RecordCopyCalls.Values.Where(copy => copy.TupleOverrides)
@@ -1590,6 +1616,18 @@ internal sealed partial class MlirPlainClasses
                     !binding.Lexical.IsParameter && binding.Lexical.Scope > 0 && names[binding.Lexical.Storage.symbol].Any(read =>
                         !ReadAfterDeclaration(declarations[binding.Lexical.Storage.symbol].Single().Key, read))))) continue;
             }
+            bool hasNullInput = component.Any(binding => binding.HasNullInput);
+            // A shared missing reference is safe only when every consumer treats null and undefined alike.
+            if (hasNullInput &&
+                (component.Any(binding =>
+                    !directRecordResults.Contains(binding) &&
+                    (binding.Lexical is not { IsParameter: false, Scope: > 0 } local ||
+                        captures.Captured.Contains(local.Storage.symbol)) ||
+                    binding.Comparisons.Count != 0 || binding.ScalarShortCircuits.Count != 0 ||
+                    binding.Deletes.Count != 0 || binding.Patterns.Count != 0 ||
+                    binding.StoredInTuple ||
+                    binding.ReceiverAssertions.Count != 0 || copiedInputs[binding].Any()) ||
+                 !nullable.All(NullReceiversAreGuarded))) continue;
             if (component.Any(binding => binding.AllReturnsPresent) &&
                 component.Any(binding => HasMissingInputOtherThanTrackedReturn(binding) && !HasTrackedLocalUndefined(binding) ||
                     binding.Optional?.MayBeMissing == true))
@@ -1932,7 +1970,7 @@ internal sealed partial class MlirPlainClasses
             bool hasTrackedLocalUndefined = component.Any(HasTrackedLocalUndefined);
             bool UnsupportedMissingWrite(RecordBinding binding) => recursive
                 ? HasMissingInputOtherThanTrackedReturn(binding)
-                : binding.Missing.Count != 0 && (!hasTrackedLocalUndefined ||
+                : !hasNullInput && binding.Missing.Count != 0 && (!hasTrackedLocalUndefined ||
                     binding.HasMissingInput && (!IsMutableRecordLocal(binding) || binding.HasUntrackedMissingInput));
             if (assignments.Length != 0 &&
                 (component.Any(binding => binding.List != null && binding.Assignments.Count != 0 ||
