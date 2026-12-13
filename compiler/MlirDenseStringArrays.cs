@@ -39,6 +39,9 @@ internal sealed partial class MlirPlainClasses
         {
             if (id == 0 || incoming[id] != 1) return false;
             var value = N(id);
+            if (value is { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0, constant: false } &&
+                is_text(get_token(value.token, c).text, "as", c) && N(value.left).kind == NodeKind.Array)
+                return IsDenseFieldInitializer(value.left);
             return value.kind == NodeKind.Array
                 ? Arguments(value.children).All(item => incoming[item] == 1 && N(item).kind == NodeKind.String)
                 : IsFreshDenseValue(id);
@@ -53,10 +56,98 @@ internal sealed partial class MlirPlainClasses
                 return Scalar(use.right, TypeKind.Number);
             if (!OrdinaryMember(use)) return false;
             if (is_text(use.name, "length", c)) return true;
-            var call = N(Parent(useId));
-            return OrdinaryCall(call) && call.left == useId &&
-                (is_text(use.name, "map", c) || is_text(use.name, "some", c) ||
-                 is_text(use.name, "every", c) || is_text(use.name, "join", c));
+            int callId = Parent(useId);
+            var call = N(callId);
+            if (!OrdinaryCall(call) || call.left != useId) return false;
+            if (is_text(use.name, "push", c))
+                return Arguments(call.children).All(DefinedString) ||
+                    N(N(id).left).kind == NodeKind.Name && CheckedStringAppend(callId);
+            return is_text(use.name, "map", c) || is_text(use.name, "some", c) ||
+                is_text(use.name, "every", c) || is_text(use.name, "join", c);
+        }
+
+        bool CheckedStringAppend(int callId)
+        {
+            int argument = N(callId).children;
+            var read = N(argument);
+            if (incoming[callId] != 1 || incoming[argument] != 1 ||
+                read is not { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0, children: 0, next: 0 } ||
+                N(read.left) is not { kind: NodeKind.Name, symbol: not 0 } array ||
+                N(read.right) is not { kind: NodeKind.Name, symbol: not 0 } index || !Scalar(read.right, TypeKind.Number))
+                return false;
+            if (!captures.IsTypedStringArrayExpression(read.left, c, requirePresent: true))
+            {
+                // Captured split results may be assigned their final storage later.
+                var bindings = declarations[array.symbol];
+                if (bindings.Count() != 1 || bindings.Single().Value is not
+                    { IsVar: false, IsParameter: false, Source: { constant: true, left: not 0 } source } ||
+                    !IsFreshDenseValue(source.left)) return false;
+            }
+            int statement = Parent(callId);
+            if (N(statement) is not { kind: NodeKind.Expression } expression || expression.left != callId)
+                return false;
+
+            for (int child = statement, enclosing = Parent(child); enclosing != 0; child = enclosing, enclosing = Parent(child))
+            {
+                if (incoming[child] != 1) return false;
+                var container = N(enclosing);
+                if (container.kind == NodeKind.If && (container.right == child || container.third == child))
+                {
+                    if (!Stable(container.left)) return false;
+                    continue;
+                }
+                if (container.kind != NodeKind.Block) return false;
+                var statements = Arguments(container.children).ToArray();
+                int position = Array.IndexOf(statements, child);
+                if (position < 0) return false;
+                for (int previous = position - 1; previous >= 0; previous--)
+                {
+                    var node = N(statements[previous]);
+                    // A store to a different lexical binding is local. Its initializer
+                    // must also be safe to cross, including either arm of a conditional.
+                    if (node.kind != NodeKind.Expression &&
+                        (node is not { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                         node.symbol == array.symbol || node.symbol == index.symbol))
+                        return false;
+                    if (!Stable(node.left)) return false;
+                    if (ChecksElement(node.left)) return true;
+                }
+            }
+            return false;
+
+            bool SameElement(Node element) => element is
+                { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                Name(element.left, array.symbol) && Name(element.right, index.symbol);
+
+            bool ChecksElement(int id)
+            {
+                while (N(id) is { kind: NodeKind.Binary or NodeKind.Conditional, left: not 0 } first)
+                    id = first.left;
+                var length = N(id);
+                return OrdinaryMember(length) && is_text(length.name, "length", c) && SameElement(N(length.left));
+            }
+
+            bool Stable(int id, int budget = 32)
+            {
+                if (id == 0 || budget == 0 || incoming[id] != 1) return false;
+                var node = N(id);
+                return node.kind switch
+                {
+                    NodeKind.Name => node.symbol != 0 && node.type != 0 &&
+                        get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String,
+                    NodeKind.Number or NodeKind.Boolean or NodeKind.String => true,
+                    NodeKind.Property => OrdinaryMember(node) && is_text(node.name, "length", c) &&
+                        (Name(node.left, array.symbol) || SameElement(N(node.left)) && Stable(node.left, budget - 1)),
+                    NodeKind.Index => node.third == 0 && node.fourth == 0 && node.children == 0 &&
+                        (SameElement(node) || SameElement(N(node.left)) && Stable(node.left, budget - 1)) &&
+                        Stable(node.right, budget - 1),
+                    NodeKind.Binary => node.third == 0 && node.fourth == 0 && node.children == 0 &&
+                        Stable(node.left, budget - 1) && Stable(node.right, budget - 1),
+                    NodeKind.Conditional => node.fourth == 0 && node.children == 0 &&
+                        Stable(node.left, budget - 1) && Stable(node.right, budget - 1) && Stable(node.third, budget - 1),
+                    _ => false
+                };
+            }
         }
 
         bool IsFreshDenseValue(int id)
