@@ -9,6 +9,7 @@ internal sealed partial class MlirPlainClasses
 {
     internal const string SelfRecordField = "\"self\"";
     internal const string SelfListField = "\"self_list\"";
+    const string NestedListField = "!tsnet.clr_record_list";
     internal const string SelfOrderedMapField = "\"self_ordered_map\"";
     internal readonly Dictionary<int, Field[]> RecordResults = [];
     internal readonly Dictionary<int, Field[]> MissingRecords = [];
@@ -120,7 +121,7 @@ internal sealed partial class MlirPlainClasses
         internal bool HasOtherValueInput;
     }
 
-    sealed record RecursiveListUse(int Field, int Assertion, RecordBinding Elements, bool ArrayTest);
+    sealed record RecursiveListUse(int Field, int Assertion, RecordBinding Owner, RecordBinding Elements, bool ArrayTest);
 
     static int SoleReturn(Node function, Compiler c)
     {
@@ -310,6 +311,13 @@ internal sealed partial class MlirPlainClasses
         var listOrigins = new List<RecordBinding>();
         var recursiveElements = new Dictionary<RecordBinding, RecordBinding>();
         var recursiveLiterals = new Dictionary<int, RecordBinding>();
+        var nestedElements = new Dictionary<(RecordBinding Owner, int Name), RecordBinding>();
+        var selfListProjections = new HashSet<(RecordBinding Owner, int Name)>();
+        var nestedNames = new HashSet<int>();
+        var emptyListFields = new List<(RecordBinding Owner, Field Field)>();
+        var nestedListWrites = new HashSet<int>();
+        var nestedListOwners = new Dictionary<int, RecordBinding>();
+        var nestedFields = new Dictionary<RecordBinding, Dictionary<int, RecordBinding>>();
         var recursiveUses = new Dictionary<int, RecursiveListUse>();
         var recursiveSearches = new HashSet<int>();
         var recursiveFieldNames = new HashSet<int>();
@@ -358,6 +366,38 @@ internal sealed partial class MlirPlainClasses
                 Connect(owner, elements);
             }
             return elements;
+        }
+
+        RecordBinding ListFieldElements(RecordBinding owner, int reference)
+        {
+            var member = N(reference);
+            var key = (owner, member.name);
+            if (!HasDistinctElements(reference, member))
+            {
+                selfListProjections.Add(key);
+                return RecursiveElements(owner);
+            }
+            nestedNames.Add(member.name);
+            if (!nestedElements.TryGetValue(key, out var elements))
+                nestedElements.Add(key, elements = new(recursiveListElements: true));
+            return elements;
+
+            bool HasDistinctElements(int reference, Node member)
+            {
+                var type = member.type == 0 ? default : get_type(member.type, c);
+                if (type is { kind: TypeKind.Array, element: not 0 })
+                    return IsDistinctShape(type.element);
+                // The frontend can erase a possibly absent array's element type.
+                // A producer at push can still identify a candidate element layout.
+                int method = captures.Parents.at(reference);
+                int call = captures.Parents.at(method);
+                return N(method) is { kind: NodeKind.Property } target && target.left == reference &&
+                    is_text(target.name, "push", c) && N(call) is { kind: NodeKind.Call, children: not 0 } invocation &&
+                    invocation.left == method && Nodes(invocation.children).All(item => IsDistinctShape(N(item).type));
+            }
+
+            bool IsDistinctShape(int type) => type != 0 && get_type(type, c).kind == TypeKind.Shape &&
+                field(type, member.name, c) == 0;
         }
 
         var arrayCheckedFields = new HashSet<(int Receiver, int Name)>();
@@ -464,8 +504,8 @@ internal sealed partial class MlirPlainClasses
             if (N(list) is { kind: NodeKind.Name } listName &&
                 recursiveAliases.TryGetValue(listName.symbol, out var alias))
             {
-                var aliasElements = RecursiveElements(alias.Owner);
-                RegisterRecursiveUse(id, operation, needle, new(alias.Field, 0, aliasElements, arrayTest));
+                var aliasElements = ListFieldElements(alias.Owner, alias.Field);
+                RegisterRecursiveUse(id, operation, needle, new(alias.Field, 0, alias.Owner, aliasElements, arrayTest));
                 continue;
             }
             int field = ListField(list);
@@ -488,7 +528,7 @@ internal sealed partial class MlirPlainClasses
                 else break;
                 rootReceiver = receiver.left;
             }
-            if (incoming[rootReceiver] != 1 || N(rootReceiver).kind != NodeKind.Name ||
+            if (incoming[rootReceiver] != 1 || N(rootReceiver).kind is not (NodeKind.Name or NodeKind.Index) ||
                 Origin(rootReceiver) is not {} owner || consumed.Contains(rootReceiver)) continue;
             MlirLexicalBinding iteration = null;
             if (operation.kind == NodeKind.ForOf)
@@ -497,13 +537,14 @@ internal sealed partial class MlirPlainClasses
                 if (iteration == null) continue;
             }
             consumed.Add(rootReceiver);
+            if (N(rootReceiver).kind == NodeKind.Index) listAliasInputs.Add(rootReceiver);
             if (links != null)
             {
                 owner.Reads.AddRange(links);
                 recursiveListReceiverLinks.UnionWith(links);
             }
             if (linkAssertions != null) owner.ReceiverAssertions.AddRange(linkAssertions);
-            var elements = RecursiveElements(owner);
+            var elements = ListFieldElements(owner, field);
             if (iteration != null)
             {
                 int symbol = iteration.Storage.symbol;
@@ -514,7 +555,7 @@ internal sealed partial class MlirPlainClasses
             }
             owner.Reads.Add(field);
             recursiveFieldNames.Add(access.name);
-            RegisterRecursiveUse(id, operation, needle, new(field, assertion, elements, arrayTest));
+            RegisterRecursiveUse(id, operation, needle, new(field, assertion, owner, elements, arrayTest));
         }
         var recursiveFieldReads = recursiveUses.Values.Select(use => use.Field).ToHashSet();
 
@@ -613,6 +654,11 @@ internal sealed partial class MlirPlainClasses
                 }
                 foreach (var field in fields.Where(field => field.Storage == SelfListField))
                 {
+                    if (nestedNames.Contains(field.Name) && N(field.Initializer).children == 0)
+                    {
+                        emptyListFields.Add((binding, field));
+                        continue;
+                    }
                     if (!recursiveLiterals.TryAdd(field.Initializer, binding))
                     {
                         binding.Unsupported = true;
@@ -1413,6 +1459,7 @@ internal sealed partial class MlirPlainClasses
             }
         }
         var copiedFields = new Dictionary<int, Field[]>();
+        ResolveNestedFieldLayouts();
         foreach (var component in LayoutOrder())
         {
             var root = component[0];
@@ -1550,6 +1597,18 @@ internal sealed partial class MlirPlainClasses
             if (arrayFields == null || arrayFields.Count != 0 &&
                 component.Any(binding => binding.List != null || binding.Missing.Count != 0 || binding.Patterns.Count != 0)) continue;
             var optionalFields = new Dictionary<int, Field>(arrayFields);
+            if (nestedFields.TryGetValue(root, out var children))
+            {
+                if (literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key)) ||
+                    children.Any(child => InheritedObjectProperty(child.Key, c) || requiredByteFields.Contains(child.Key) ||
+                    !valid.ContainsKey(child.Value) || !layouts.ContainsKey(valid[child.Value]) ||
+                    literals.Any(literal => literal.Value.Any(field => field.Name == child.Key &&
+                        (field.Storage != SelfListField || N(field.Initializer).children != 0))) ||
+                    optionalFields.ContainsKey(child.Key)))
+                    continue;
+                foreach (var child in children)
+                    optionalFields.Add(child.Key, new(child.Key, 0, NestedListField, RowLayout: layouts[valid[child.Value]]));
+            }
             foreach (int name in requiredByteFields)
                 optionalFields.Add(name, new(name, 0, MlirCapturePlan.ByteViewStorage));
             var byteRecordFields = reads.Where(captures.ByteRecordFields.ContainsKey)
@@ -1582,7 +1641,7 @@ internal sealed partial class MlirPlainClasses
             var selfFields = literals.SelectMany(literal => literal.Value).Where(field => field.Storage == SelfRecordField)
                 .Select(field => field.Name).ToHashSet();
             var selfListFields = literals.SelectMany(literal => literal.Value).Where(field => field.Storage == SelfListField)
-                .Select(field => field.Name).ToHashSet();
+                .Select(field => field.Name).Where(name => children?.ContainsKey(name) != true).ToHashSet();
             bool recursive = selfFields.Count != 0 || selfListFields.Count != 0;
             if (!recursive && component.Any(binding => binding.HasDeletionHint)) continue;
             if (recursive && copies != null) continue;
@@ -1745,6 +1804,7 @@ internal sealed partial class MlirPlainClasses
                 literal.Value.Any(field => field.Storage is not (missingField or emptyObjectInitializer) &&
                     (!fields.TryGetValue(field.Name, out var expected) ||
                       field.Storage != expected.Storage && !(field.Initializer == 0 && CopyStorageFits(field.Storage, expected.Storage)) &&
+                     !(field.Storage == SelfListField && expected.RowLayout != null) &&
                      (field.Storage != "!tsnet.string" || expected.Storage != "!tsnet.optional_string") &&
                      (expected.Storage != primitiveField || !CopyScalar(field.Storage)) &&
                      (!arrayFields.ContainsKey(field.Name) && !requiredByteFields.Contains(field.Name) ||
@@ -1752,7 +1812,7 @@ internal sealed partial class MlirPlainClasses
                 continue;
             if (reads.Any(id => !fields.TryGetValue(RecordReadName(N(id), c), out var field) || Reads.ContainsKey(id) ||
                 (linkedInputs.ContainsKey(id) || recursiveListReceiverLinks.Contains(id)) && field.Storage != SelfRecordField ||
-                (recursiveFieldReads.Contains(id) ? field.Storage != SelfListField :
+                (recursiveFieldReads.Contains(id) ? field.Storage != SelfListField && field.RowLayout == null :
                     field.Storage == SelfListField && !IsTruthRead(id)) ||
                 arrayFields.ContainsKey(RecordReadName(N(id), c)) && !captures.OwnedArrayRecordFields.ContainsKey(id) &&
                     !IsTruthRead(id) && BitwiseArrayOperand(id) == 0))
@@ -1766,7 +1826,7 @@ internal sealed partial class MlirPlainClasses
             if (assignments.Length != 0 &&
                 (component.Any(binding => binding.List != null && binding.Assignments.Count != 0 ||
                      UnsupportedMissingWrite(binding)) ||
-                 assignments.Any(id => Writes.ContainsKey(id) || !captures.OwnedArrayRecordFields.ContainsKey(id) &&
+                 assignments.Any(id => Writes.ContainsKey(id) || !nestedListWrites.Contains(id) && !captures.OwnedArrayRecordFields.ContainsKey(id) &&
                      !ScalarAssignmentFits(N(id), fields)))) continue;
             if (component.Any(binding => binding.Patterns.Count != 0))
             {
@@ -1903,12 +1963,13 @@ internal sealed partial class MlirPlainClasses
             return flag;
         }
 
-        IEnumerable<List<RecordBinding>> LayoutOrder()
+        (List<List<RecordBinding>> Components, Dictionary<RecordBinding, int> Ids) CollectLayoutComponents()
         {
             var components = new List<List<RecordBinding>>();
             var componentIds = new Dictionary<RecordBinding, int>();
             foreach (var root in copySources.Values.Where(binding => binding != null)
-                         .Concat(bindings.Values).Concat(results.Values).Concat(listOrigins).Concat(recursiveElements.Values))
+                         .Concat(bindings.Values).Concat(results.Values).Concat(listOrigins).Concat(recursiveElements.Values)
+                         .Concat(nestedElements.Values))
             {
                 int index = components.Count;
                 if (!componentIds.TryAdd(root, index)) continue;
@@ -1918,7 +1979,66 @@ internal sealed partial class MlirPlainClasses
                         if (componentIds.TryAdd(other, index)) component.Add(other);
                 components.Add(component);
             }
-            if (copySources.Count == 0)
+            return (components, componentIds);
+        }
+
+        void ResolveNestedFieldLayouts()
+        {
+            if (nestedElements.Count == 0) return;
+            // Aliases of the same field must agree on its element layout. Merging those
+            // layouts can also merge owners of other fields, so finish all merges first.
+            while (true)
+            {
+                var (components, ids) = CollectLayoutComponents();
+                var groups = nestedElements.GroupBy(entry => (Component: ids[entry.Key.Owner], entry.Key.Name)).ToArray();
+                bool merged = false;
+                foreach (var group in groups)
+                {
+                    var inputs = group.Select(entry => entry.Value).DistinctBy(binding => ids[binding]).ToArray();
+                    foreach (var input in inputs.Skip(1))
+                    {
+                        Connect(inputs[0], input);
+                        merged = true;
+                    }
+                }
+                if (merged) continue;
+                var byComponent = groups.ToLookup(group => group.Key.Component);
+                foreach (var group in byComponent)
+                {
+                    var fields = group.ToDictionary(field => field.Key.Name, field => field.First().Value);
+                    foreach (var binding in components[group.Key])
+                    {
+                        nestedFields.Add(binding, fields);
+                        if (fields.Keys.Any(name => selfListProjections.Contains((binding, name))))
+                            binding.Unsupported = true;
+                        foreach (int id in binding.Assignments)
+                        {
+                            var write = N(id);
+                            int name = N(write.left).name;
+                            if (!fields.TryGetValue(name, out var child) || incoming[write.right] != 1 ||
+                                N(write.right) is not { kind: NodeKind.Array, left: 0, right: 0, third: 0,
+                                    fourth: 0, children: 0, constant: false } ||
+                                !captures.DiscardedAssignment(id, c, incoming)) continue;
+                            recursiveLiterals.Add(write.right, child);
+                            nestedListOwners.Add(write.right, binding);
+                            nestedListWrites.Add(id);
+                        }
+                    }
+                }
+                foreach (var (owner, field) in emptyListFields)
+                {
+                    var child = nestedFields.GetValueOrDefault(owner)?.GetValueOrDefault(field.Name);
+                    recursiveLiterals.Add(field.Initializer, child ?? RecursiveElements(owner));
+                    if (child != null) nestedListOwners.Add(field.Initializer, owner);
+                }
+                return;
+            }
+        }
+
+        IEnumerable<List<RecordBinding>> LayoutOrder()
+        {
+            var (components, componentIds) = CollectLayoutComponents();
+            if (copySources.Count == 0 && nestedFields.Count == 0)
             {
                 foreach (var component in components) yield return component;
                 yield break;
@@ -1930,6 +2050,9 @@ internal sealed partial class MlirPlainClasses
             for (int index = 0; index < components.Count; index++)
             {
                 var sources = new HashSet<int>();
+                if (nestedFields.TryGetValue(components[index][0], out var children))
+                    foreach (var child in children.Values)
+                        if (sources.Add(componentIds[child])) dependents[componentIds[child]].Add(index);
                 foreach (int initializer in components[index].SelectMany(binding => binding.Literals.Keys))
                     if (captures.RecordCopyCalls.TryGetValue(initializer, out var copy))
                         foreach (int argument in copy.Inputs)
@@ -1943,8 +2066,7 @@ internal sealed partial class MlirPlainClasses
                 if (waiting[index] == 0) ready.Enqueue(index, index);
             }
 
-            // Cyclic copies have no proven source layout. Leave them to
-            // the same rejection check as other unresolved copy inputs.
+            // A dependency cycle has no finite source layout.
             while (ready.TryDequeue(out int index, out _))
             {
                 yield return components[index];
@@ -1968,6 +2090,9 @@ internal sealed partial class MlirPlainClasses
                 foreach (var record in group)
                     if (valid.TryGetValue(record, out var root)) changed |= layouts.Remove(root);
             }
+            foreach (var (owner, children) in nestedFields)
+                if (valid.TryGetValue(owner, out var root) && children.Values.Any(child => !HasLayout(child)))
+                    changed |= layouts.Remove(root);
         }
         while (changed);
 
@@ -2013,7 +2138,7 @@ internal sealed partial class MlirPlainClasses
                 var field = layout.First(field => field.Name == RecordReadName(N(read), c));
                 Reads.Add(read, field);
                 if (field.Storage == SelfRecordField) RecursiveRecordReads.Add(read);
-                if (field.Storage == SelfListField) RecursiveListFields.Add(read);
+                if (field.Storage == SelfListField || field.RowLayout != null) RecursiveListFields.Add(read);
                 if (field.Storage == primitiveField)
                 {
                     int comparison = captures.Parents.at(read);
@@ -2043,7 +2168,10 @@ internal sealed partial class MlirPlainClasses
                 var sourceOrder = (projectedLiterals.GetValueOrDefault(literal) ?? sourceFields).Select(field =>
                 {
                     if (field.Storage == emptyObjectInitializer) return null;
-                    string storage = layout.First(item => item.Name == field.Name).Storage;
+                    var target = layout.First(item => item.Name == field.Name);
+                    if (field.Storage == SelfListField && target.RowLayout != null)
+                        return target with { Initializer = field.Initializer };
+                    string storage = target.Storage;
                     if (field.Storage == primitiveField && !captures.IsPackedPrimitive(field.Initializer, c))
                         PrimitiveRecordInputs.Add(field.Initializer);
                     if (storage == primitiveField) return field with { Storage = storage };
@@ -2100,18 +2228,21 @@ internal sealed partial class MlirPlainClasses
                 captures.RequireLocalRecordCalls(sites);
 
         foreach (var (literal, binding) in recursiveLiterals)
-            if (HasLayout(binding)) ListLiterals.Add(literal, layouts[valid[binding]]);
+            if (HasLayout(binding) && (!nestedListOwners.TryGetValue(literal, out var owner) || HasLayout(owner)))
+                ListLiterals.Add(literal, layouts[valid[binding]]);
         foreach (var (call, binding) in resultCalls)
             if (HasLayout(binding) && nullableBindings.Contains(binding)) NullableRowResultCalls.Add(call);
         foreach (var (symbol, alias) in recursiveAliases)
         {
             if (!HasLayout(alias.Owner)) continue;
-            Lists.Add(symbol, layouts[valid[alias.Owner]]);
+            var child = nestedFields.GetValueOrDefault(alias.Owner)?.GetValueOrDefault(N(alias.Field).name) ?? alias.Owner;
+            if (!HasLayout(child)) continue;
+            Lists.Add(symbol, layouts[valid[child]]);
             RecursiveListFields.UnionWith(alias.Reads);
         }
         foreach (var (operation, use) in recursiveUses)
         {
-            if (!HasLayout(use.Elements)) continue;
+            if (!HasLayout(use.Elements) || !HasLayout(use.Owner)) continue;
             if (use.Assertion != 0)
             {
                 RecordAssertions.Add(use.Assertion);

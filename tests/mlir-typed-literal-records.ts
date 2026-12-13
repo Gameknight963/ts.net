@@ -90,3 +90,35 @@ try {
 } catch {
     console.log("missing title");
 }
+
+interface Hunk { count: number }
+interface Patch { hunks: Hunk[]; text?: string }
+
+function makeHunk(count: number): Hunk { return { count }; }
+
+function parsePatches(seed: number): Patch[] {
+    const files: Partial<Patch>[] = [];
+    const first: Partial<Patch> = { text: "first" };
+    files.push(first);
+    first.hunks = [];
+    first.hunks.push(makeHunk(seed));
+    const second: Patch = { text: "second", hunks: [] };
+    files.push(second);
+    second.hunks.push(makeHunk(seed + 10));
+    return files as Patch[];
+}
+
+const patches = parsePatches(1);
+const laterPatch = parsePatches(2)[1];
+console.log(patches.length, patches[0].text, patches[0].hunks.length, patches[0].hunks[0].count);
+console.log(patches[1].hunks[0].count, laterPatch.hunks[0].count);
+try {
+    console.log(patches[0].hunks[1].count);
+} catch {
+    console.log("missing hunk");
+}
+try {
+    console.log(patches[2].hunks.length);
+} catch {
+    console.log("missing patch");
+}
