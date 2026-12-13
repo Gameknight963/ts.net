@@ -17,7 +17,7 @@ internal sealed partial class MlirFrontend
     }
 
     static string FixedRecordArrayType(int count, string element) => $"memref<{count}x{element}>";
-    const string NumericRecordMap = "!tsnet.clr_numeric_record_map";
+    const string NumericRecordMap = MlirPlainClasses.NumericRecordMapStorage;
     static string NumericRecordMapType(string list) => NumericRecordMap + list["!tsnet.clr_record_list".Length..];
 
     IEnumerable<string> PlainClassFieldDeclarations(MlirPlainClasses.Field field)
@@ -31,8 +31,12 @@ internal sealed partial class MlirFrontend
         field.StoredClosure != 0 ? PlainClassType(captures.PlainClasses.ClosureMethods[field.StoredClosure].Layout) :
         field.RecordSnapshot != 0 ? PlainClassType(captures.PlainClasses.LocalInstances[field.RecordSnapshot]) :
         field.CallbackSignature.symbol != 0 ? CallbackType(field.CallbackSignature) :
-        field.RowLayout != null ? (field.Storage == "!tsnet.clr_record_list"
-            ? PlainClassType(field.RowLayout, list: true) : NestedRowType(field.RowLayout)) :
+        field.RowLayout != null ? field.Storage switch
+        {
+            NumericRecordMap => NumericRecordMapType(PlainClassType(field.RowLayout, list: true)),
+            "!tsnet.clr_record_list" => PlainClassType(field.RowLayout, list: true),
+            _ => NestedRowType(field.RowLayout)
+        } :
         field.Nested == null ? captures.PayloadFieldStorage(field) : PlainClassType(field.Nested);
 
     sealed partial class Body

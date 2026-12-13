@@ -357,6 +357,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
             return value.isF64() || value.isSignlessInteger(1) ||
                 mlir::isa<NumberType, StringType, OptionalBooleanType, OptionalStringType, ClrNumberResolverType,
                     RegExpType, RegExpArrayType, ClrDelegateType, ClrRecordType, ClrRecordListType, ClrListType,
+                    ClrNumericRecordMapType,
                     StringArrayType, NumericArrayType, NumberStringArrayType, Uint8ArrayType, Uint16ArrayType, Int32ArrayType,
                     ByteRecordType, ByteViewType, Uint16ViewType, StringOrByteViewType, PrimitiveValueType, ErrorType>(value);
         })) {

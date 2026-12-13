@@ -365,10 +365,10 @@ internal sealed partial class MlirCapturePlan
             result.PlanClosedScalarReturns(c, earlyStringJoins: true);
             result.PlainClasses.SelectFunctionConstructors(c, result);
             result.PlainClasses.SelectPrototypeRecords(c, result);
+            result.PlanTypedScheduledCalls(c);
             result.PlainClasses.SelectLiteralLists(c, result);
             result.PlanTypedClosures(c);
             result.PlanTypedPromises(c);
-            result.PlanTypedScheduledCalls(c);
             result.PlanUncalledPrivateArrows(c);
             result.PlanProvisionalLocalStringArrays(c);
             result.PlainClasses.SelectRecordArguments(c, result);
@@ -445,6 +445,8 @@ internal sealed partial class MlirCapturePlan
             }
             else if (omittedGuards == null && result.Enabled && result.FindGetterBranches(c) is { Count: > 0 } proved)
                 return Create(c, typedModuleStorage, proved);
+            if (result.PlainClasses.PendingScheduledSparseRecordLists.Count != 0)
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A sparse record array capture requires a runtime lexical frame.");
         }
         if (!result.Enabled) return result;
         // All declaration objects are created once per entry run. Even a direct

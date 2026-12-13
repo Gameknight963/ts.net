@@ -201,6 +201,7 @@ internal sealed partial class MlirCapturePlan
             if (hostSymbol == 0 || function.internal_continuation || VisitorStates.ContainsKey(hostSymbol) || binding.IsVar ||
                 binding.Storage.name == 0) continue;
             string storage = ScalarClosureStorage(binding.Storage, c);
+            MlirPlainClasses.Field[] rowLayout = null;
             int arrayLiteral = 0;
             if (binding.IsParameter)
             {
@@ -217,7 +218,13 @@ internal sealed partial class MlirCapturePlan
                 if (block != body && (Parents.at(block) != body || !IsDeclaratorGroup(block, incoming, c))) continue;
                 if (storage == null)
                 {
-                    storage = ScheduledArrayStorage(binding.Storage, incoming, c, out arrayLiteral);
+                    if (PlainClasses.PendingScheduledSparseRecordLists.Contains(symbol))
+                    {
+                        storage = MlirPlainClasses.NumericRecordMapStorage;
+                        rowLayout = PlainClasses.Lists[symbol];
+                    }
+                    else
+                        storage = ScheduledArrayStorage(binding.Storage, incoming, c, out arrayLiteral);
                     if (storage == null || !reads.All(read =>
                             MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true))) continue;
                 }
@@ -228,7 +235,7 @@ internal sealed partial class MlirCapturePlan
             if (!reads.All(site => FollowReaders(site, host)) || readers.Count == 0) continue;
             if (!states.TryGetValue(hostSymbol, out var plan))
                 states.Add(hostSymbol, plan = ([], []));
-            plan.Fields.Add(symbol, new(binding.Storage.name, 0, storage));
+            plan.Fields.Add(symbol, new(binding.Storage.name, 0, storage, RowLayout: rowLayout));
             plan.Targets.UnionWith(readers);
             if (arrayLiteral != 0) arrayLiterals.Add(symbol, arrayLiteral);
 
@@ -290,6 +297,7 @@ internal sealed partial class MlirCapturePlan
                         (field.Storage == StringArrayStorage ? StringArrayLiterals : NumericArrayLiterals).Add(literal);
                 }
                 VisitorStateFields.Add(symbol, field);
+                PlainClasses.PendingScheduledSparseRecordLists.Remove(symbol);
                 Captured.Remove(symbol);
             }
             foreach (int target in targets)

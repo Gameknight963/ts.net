@@ -5,6 +5,7 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
+    internal const string NumericRecordMapStorage = "!tsnet.clr_numeric_record_map";
     internal readonly Dictionary<int, Field[]> RecordLiterals = [];
     internal readonly record struct LiteralInitializer(Field Field, int SpreadSource = 0,
         Field[] SpreadFields = null, int Discard = 0, int SetOwnKeyFlag = 0, bool SkipMissingSpread = false);
@@ -18,6 +19,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> RecordListReverseReceivers = [];
     internal readonly Dictionary<int, int?> RecordListWrites = [];
     internal readonly HashSet<int> SparseRecordLists = [];
+    internal readonly HashSet<int> PendingScheduledSparseRecordLists = [];
     internal readonly HashSet<int> SparseRecordLiterals = [];
     internal readonly HashSet<int> OptionalRecordListResults = [];
     internal readonly HashSet<int> UndefinedRecordListReturns = [];
@@ -40,7 +42,7 @@ internal sealed partial class MlirPlainClasses
         RecordMap Map, NestedRows Rows = null, RecordListOwner Owner = null, RecordListFlow Flow = null,
         Dictionary<int, RecordMap> CopyMaps = null, Dictionary<int, RecordPredicate> Predicates = null,
         MlirCapturePlan.SingletonListNormalization Normalization = default, int NullableItem = 0, bool Sparse = false,
-        HashSet<int> Iterations = null, HashSet<int> ReverseReceivers = null);
+        HashSet<int> Iterations = null, HashSet<int> ReverseReceivers = null, bool ScheduledCapture = false);
     readonly List<RecordList> literalLists = [];
 
     internal static bool IsAbsentSparseRecordItem(int id, Compiler c) =>
@@ -332,6 +334,7 @@ internal sealed partial class MlirPlainClasses
             }
             else SelectList(binding, visitorCapture);
         }
+        HashSet<int> scheduledHosts = null;
         foreach (var (declaration, binding) in sparseCandidates)
             SelectSparseList(declaration, binding);
         foreach (var (binding, literals) in fieldCandidates)
@@ -375,8 +378,20 @@ internal sealed partial class MlirPlainClasses
             int symbol = binding.Storage.symbol;
             int literal = binding.Source.left;
             if (Lists.ContainsKey(symbol) || captures.TypedArrayBindings.ContainsKey(symbol) ||
-                literalLists.Any(list => list.Symbol == symbol || list.Flow?.Bindings.ContainsKey(symbol) == true) ||
-                captures.Captured.Contains(symbol) && !CapturedList(binding)) return;
+                literalLists.Any(list => list.Symbol == symbol || list.Flow?.Bindings.ContainsKey(symbol) == true)) return;
+            bool scheduledCapture = captures.Captured.Contains(symbol) && !CapturedList(binding);
+            if (scheduledCapture)
+            {
+                // Scheduled readers must prove when they enter the body after layout selection.
+                if (scheduledHosts == null)
+                {
+                    scheduledHosts = [];
+                    foreach (int site in captures.TypedScheduledCalls.Keys)
+                        for (int parent = Parent(site); parent != 0; parent = Parent(parent))
+                            if (N(parent).kind == NodeKind.Function) scheduledHosts.Add(parent);
+                }
+                if (!scheduledHosts.Contains(FunctionOwner(declaration))) return;
+            }
 
             var values = new List<int>();
             for (int item = N(literal).children; item != 0; item = N(item).next)
@@ -391,7 +406,7 @@ internal sealed partial class MlirPlainClasses
             {
                 int index = Parent(reference);
                 if (index == 0 || incoming[reference] != 1 || incoming[index] != 1 ||
-                    !captures.BindingPrecedes(declaration, reference, incoming, c) ||
+                    (!scheduledCapture && !captures.BindingPrecedes(declaration, reference, incoming, c)) ||
                     N(index) is not { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } access ||
                     access.left != reference || N(access.right).type == 0 ||
                     get_type(N(access.right).type, c).kind != TypeKind.Number) return;
@@ -409,7 +424,8 @@ internal sealed partial class MlirPlainClasses
                 }
             }
             if (writes.Count == 0 || values.Count == 0) return;
-            literalLists.Add(new(symbol, literal, false, [], [], [], reads, [], [], values, writes, null, Sparse: true));
+            literalLists.Add(new(symbol, literal, false, [], [], [], reads, [], [], values, writes, null,
+                Sparse: true, ScheduledCapture: scheduledCapture));
         }
 
         bool OrdinaryArray(int id, bool empty = false) => N(id) is
@@ -1170,7 +1186,9 @@ internal sealed partial class MlirPlainClasses
         else if (list.Owner == null)
         {
             Lists.Add(list.Symbol, layout);
-            if (!list.Module && captures.Captured.Contains(list.Symbol))
+            if (list.ScheduledCapture)
+                PendingScheduledSparseRecordLists.Add(list.Symbol);
+            else if (!list.Module && captures.Captured.Contains(list.Symbol))
                 captures.LocalRecordCaptures.Add(list.Symbol);
         }
         RecordListCopies.UnionWith(list.Copies);

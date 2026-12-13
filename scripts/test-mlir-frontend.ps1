@@ -495,6 +495,7 @@ try {
         'mlir-typed-recursive-timers','mlir-typed-recursive-timers-escape',
         'mlir-scheduled-local-helpers','mlir-scheduled-local-helper-tdz','mlir-scheduled-local-helper-escape',
         'mlir-scheduled-array-captures','mlir-scheduled-array-reassignment',
+        'mlir-scheduled-sparse-records','mlir-scheduled-sparse-records-escape','mlir-scheduled-sparse-records-tdz',
         'mlir-typed-string-array-predicates','mlir-typed-string-array-predicates-escape',
         'mlir-typed-record-copies','mlir-typed-record-copies-prototype',
         'mlir-typed-tuple-record-forwarding','mlir-typed-tuple-record-forwarding-missing','mlir-typed-tuple-record-arrays',
@@ -534,6 +535,7 @@ try {
                 'mlir-typed-recursive-timers-escape',
                 'mlir-scheduled-local-helper-tdz','mlir-scheduled-local-helper-escape',
                 'mlir-scheduled-array-reassignment',
+                'mlir-scheduled-sparse-records-escape','mlir-scheduled-sparse-records-tdz',
                 'mlir-typed-empty-string-array-mixed',
                 'mlir-typed-bounded-split-optional-capture','mlir-typed-bounded-split-shrink',
                 'mlir-typed-singleton-list-parameter-reassigned',
@@ -562,6 +564,18 @@ try {
         }
         dotnet compiler/bin/Release/net10.0/tsnetc.dll @options --emit-mlir "$directory/selected.mlir" $source "$directory/App.dll"
         if($LASTEXITCODE){throw "Typed or compatibility compilation failed: $fixture"}
+        if($fixture -eq 'mlir-scheduled-sparse-records'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'tsnet\.clr_record_read"\(%closure\)[^\r\n]*-> !tsnet\.clr_numeric_record_map' -or
+                $typedOutput -notmatch 'func\.call @read_f\d+\(%closure,' -or
+                $typedOutput -match 'func\.call @__tsnet_(frame_|call_)'){
+                throw 'Expected a shared sparse record map in the scheduled callback state'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation must emit the same sparse record captures'
+            }
+        }
         if($fixture -eq 'mlir-scheduled-array-captures'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'tsnet\.clr_record_read"\(%closure\)[^\r\n]*-> !tsnet\.string_array' -or
