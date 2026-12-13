@@ -79,6 +79,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 	candidates := map[*ast.Node]*ast.Node{} // declaration to containing statement
 	unused := map[*ast.Node][]*ast.Node{}
 	pureNamespaces := b.pristineNamespaceInitializers(files, entry)
+	pureClasses := b.pristineClassInitializers(files, entry)
 	for _, file := range files {
 		if !ast.IsExternalModule(file) {
 			return nil, nil
@@ -93,6 +94,9 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 			declaration := b.removableModuleDeclaration(statement)
 			if pureNamespaces[statement] {
 				declaration = statement
+			}
+			if declaration == nil {
+				declaration = pureClasses[statement]
 			}
 			var effects []*ast.Node
 			if declaration == nil {
@@ -467,15 +471,19 @@ func (b *irBuilder) moduleLiteralHasNoEffects(node *ast.Node) bool {
 }
 
 func (b *irBuilder) classDefinitionHasNoEffects(class *ast.Node) bool {
-	if legacyClassDecorated(class) {
-		return false
-	}
 	if heritage := class.ClassLikeData().HeritageClauses; heritage != nil {
 		for _, clause := range heritage.Nodes {
 			if clause.AsHeritageClause().Token != ast.KindImplementsKeyword {
 				return false
 			}
 		}
+	}
+	return b.classMembersHaveNoEffects(class)
+}
+
+func (b *irBuilder) classMembersHaveNoEffects(class *ast.Node) bool {
+	if legacyClassDecorated(class) {
+		return false
 	}
 	for _, member := range class.Members() {
 		if name := member.Name(); name != nil && ast.IsComputedPropertyName(name) {
