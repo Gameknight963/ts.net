@@ -32,7 +32,7 @@ internal sealed partial class MlirPlainClasses
         var method = N(call.left);
         if (incoming[callId] != 1 || call is not
             { kind: NodeKind.Call, children: not 0, right: 0, third: 0, fourth: 0 } ||
-            !Method(method, "map") || !density.IsMapSource(method.left)) return null;
+            !Method(method, "map") || !density.IsDenseSource(method.left)) return null;
         var arrow = N(call.children);
         if (incoming[call.children] != 1 || arrow is not
             { kind: NodeKind.FunctionValue, constant: false, left: not 0, right: 0, third: 0, fourth: 0, children: 0, next: 0 } ||

@@ -1,0 +1,136 @@
+using static Tsnet.Compiler.CompilerFunctions;
+
+namespace Tsnet.Compiler;
+
+internal sealed partial class MlirCapturePlan
+{
+    internal sealed record StringPredicate(int Source, int Function, int Test, int Value, int Index, bool Some);
+    internal readonly Dictionary<int, StringPredicate> StringPredicates = [];
+
+    void PlanStringPredicates(Compiler c)
+    {
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        var ids = Enumerable.Range(1, c.node_store.count());
+        var calls = ids.Select(id => (Id: id, Some: MethodReceiver(N(id), "some", c), Every: MethodReceiver(N(id), "every", c)))
+            .Where(call => call.Some != 0 || call.Every != 0).ToArray();
+        if (calls.Length == 0) return;
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var candidates = new Dictionary<int, StringPredicate>();
+        foreach (var (id, some, every) in calls)
+        {
+            int source = some != 0 ? some : every;
+            var call = N(id);
+            var arrow = N(call.children);
+            if (incoming[id] != 1 || incoming[source] != 1 ||
+                !IsTypedStringArrayExpression(source, c, requirePresent: true) ||
+                arrow is not { kind: NodeKind.FunctionValue, left: not 0, right: 0, third: 0, fourth: 0,
+                    children: 0, constant: false, next: 0 } ||
+                !is_text(get_token(arrow.token, c).text, "arrow function", c) ||
+                incoming[call.children] != 1 || incoming[arrow.left] != 1) continue;
+            var fn = N(arrow.left);
+            if (fn is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0,
+                    constant: false, internal_continuation: false } ||
+                fn.symbol != arrow.symbol || !Scalar(fn, TypeKind.Boolean)) continue;
+            var value = N(fn.children);
+            var index = N(value.next);
+            if (fn.children != 0 && (!OrdinaryForwardingParameter(value) || !Scalar(value, TypeKind.String)) ||
+                value.next != 0 && (!OrdinaryForwardingParameter(index) || !Scalar(index, TypeKind.Number) || index.next != 0))
+                continue;
+            var body = N(fn.left);
+            var result = body.kind == NodeKind.Block ? N(body.children) : body;
+            if (result is not { kind: NodeKind.Return, left: not 0, next: 0 } ||
+                !ClosedPredicate(result.left, value.symbol, index.symbol)) continue;
+            candidates.Add(id, new(source, fn.symbol, result.left, value.symbol, index.symbol, some != 0));
+        }
+        if (candidates.Count == 0) return;
+
+        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
+        var density = new MlirPlainClasses.DenseStringArrayProof(c, this, names, declarations, incoming);
+        var terminals = candidates.Values.Select(candidate => candidate.Source).ToHashSet();
+        foreach (var (id, predicate) in candidates)
+        {
+            if (!density.IsDenseSource(predicate.Source, terminals)) continue;
+            PlainClasses.ErasedFunctions.Add(predicate.Function);
+            StringPredicates.Add(id, predicate);
+        }
+
+        bool Scalar(Node node, TypeKind kind) => node.type != 0 && get_type(node.type, c).kind == kind;
+
+        bool ClosedPredicate(int expression, int value, int index)
+        {
+            var pending = new Stack<int>();
+            pending.Push(expression);
+            while (pending.TryPop(out int id))
+            {
+                var node = N(id);
+                if (incoming[id] != 1 || node.kind is NodeKind.FunctionValue or NodeKind.ClassValue or
+                    NodeKind.ResolveThis or NodeKind.Arguments) return false;
+                if (node.kind == NodeKind.Name && !IsConsoleReceiver(id, node) &&
+                    (node.symbol == 0 || node.symbol != value && node.symbol != index ||
+                     !MlirPlainClasses.ReadOnlyUse(id, c, Parents))) return false;
+                if (node.left != 0) pending.Push(node.left);
+                if (node.right != 0) pending.Push(node.right);
+                if (node.third != 0) pending.Push(node.third);
+                if (node.fourth != 0) pending.Push(node.fourth);
+                for (int child = node.children; child != 0 && child != node.fourth; child = N(child).next)
+                    pending.Push(child);
+            }
+            return true;
+        }
+
+        bool IsConsoleReceiver(int id, Node name)
+        {
+            if (name.symbol != 0 || !is_text(name.name, "console", c)) return false;
+            int access = Parents.at(id);
+            var member = N(access);
+            return member is { kind: NodeKind.Property, right: 0, third: 0, fourth: 0 } &&
+                member.left == id && is_text(member.name, "log", c) &&
+                N(Parents.at(access)) is { kind: NodeKind.Call } call && call.left == access;
+        }
+    }
+}
+
+internal sealed partial class MlirFrontend
+{
+    sealed partial class Body
+    {
+        Value EmitStringPredicate(MlirCapturePlan.StringPredicate predicate)
+        {
+            var array = Expect(Expression(predicate.Source), StringArrayStorage, N(predicate.Source));
+            var length = Call("__tsnet_string_array_iteration_length", "i32", array);
+            var stopValue = Boolean(predicate.Some);
+            var exhausted = Boolean(!predicate.Some);
+            var zero = Integer(0);
+            string loop = Label(), body = Label(), next = Label(), done = Label();
+            var index = new Value("%v" + nextValue++, "i32");
+            var result = "%v" + nextValue++;
+            Jump($"{loop}({zero.Name} : i32)");
+            Mark($"{loop}({index.Name}: i32)");
+            var more = Instruction($"arith.cmpi ult, {index.Name}, {length.Name} : i32", "i1");
+            Line($"cf.cond_br {more.Name}, ^{body}, ^{done}({exhausted.Name} : i1)");
+            Mark(body);
+            if (predicate.Value != 0)
+            {
+                var value = Call("__tsnet_read_string_array_iteration", "!tsnet.optional_string", array, index);
+                packedValues.Add(predicate.Value, Unpack(value) with { Defined = null });
+            }
+            if (predicate.Index != 0) packedValues.Add(predicate.Index, FromInt32(index, unsigned: true));
+            Value passed;
+            try { passed = Condition(predicate.Test); }
+            finally
+            {
+                if (predicate.Value != 0) packedValues.Remove(predicate.Value);
+                if (predicate.Index != 0) packedValues.Remove(predicate.Index);
+            }
+            var stop = predicate.Some ? passed : Not(passed);
+            Line($"cf.cond_br {stop.Name}, ^{done}({stopValue.Name} : i1), ^{next}");
+            Mark(next);
+            var one = Integer(1);
+            var following = Instruction($"arith.addi {index.Name}, {one.Name} : i32", "i32");
+            Jump($"{loop}({following.Name} : i32)");
+            Mark($"{done}({result}: i1)");
+            return new(result, "i1");
+        }
+    }
+}

@@ -3496,6 +3496,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         }
                         return Unpack(Call(owner.FunctionName(targetMethod), owner.AbiType(targetMethod), arguments.ToArray()));
                     }
+                    if (owner.captures.StringPredicates.TryGetValue(id, out var predicate))
+                        return EmitStringPredicate(predicate);
                     if (collectionMethodCalls.TryGetValue(id, out var collectionMethod))
                         return CollectionMethodCall(n, collectionMethod.Kind, collectionMethod.Receiver);
                     var target = N(n.left);

@@ -6,7 +6,7 @@ internal sealed partial class MlirPlainClasses
 {
     // A typed string array can still contain holes or present undefined values.
     // A record map can use a dense CLR list only when neither is possible.
-    sealed class DenseStringArrayProof(Compiler c, MlirCapturePlan captures, ILookup<int, int> names,
+    internal sealed class DenseStringArrayProof(Compiler c, MlirCapturePlan captures, ILookup<int, int> names,
         ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, int[] incoming)
     {
         readonly Dictionary<int, bool> denseFunctions = [];
@@ -26,10 +26,10 @@ internal sealed partial class MlirPlainClasses
             return id;
         }
 
-        internal bool IsMapSource(int id)
+        internal bool IsDenseSource(int id, IReadOnlySet<int> otherReads = null)
         {
             var value = N(id);
-            return value.kind == NodeKind.Name ? ClosedLocal(id, returning: false) : IsFreshDenseValue(id);
+            return value.kind == NodeKind.Name ? ClosedLocal(id, returning: false, otherReads) : IsFreshDenseValue(id);
         }
 
         bool IsFreshDenseValue(int id)
@@ -72,7 +72,7 @@ internal sealed partial class MlirPlainClasses
             return dense;
         }
 
-        bool ClosedLocal(int terminal, bool returning)
+        bool ClosedLocal(int terminal, bool returning, IReadOnlySet<int> otherReads = null)
         {
             int symbol = N(terminal).symbol;
             if (declarations[symbol].Count() != 1 || captures.Captured.Contains(symbol) ||
@@ -88,7 +88,8 @@ internal sealed partial class MlirPlainClasses
                     !captures.BindingPrecedes(declaration, reference, incoming, c)) return false;
                 int parent = Parent(reference);
                 var use = N(parent);
-                if (reference == terminal || returning && use.kind == NodeKind.Return && use.left == reference) continue;
+                if (reference == terminal || otherReads?.Contains(reference) == true ||
+                    returning && use.kind == NodeKind.Return && use.left == reference) continue;
                 if (use.left != reference) return false;
                 if (use is { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } &&
                     Scalar(use.right, TypeKind.Number))
