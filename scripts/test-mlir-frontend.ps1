@@ -492,6 +492,7 @@ try {
         'mlir-typed-bounded-split','mlir-typed-bounded-split-optional-capture','mlir-typed-bounded-split-shrink',
         'mlir-typed-regexp-whole-split',
         'mlir-scheduled-loop-captures','mlir-scheduled-mixed-captures',
+        'mlir-typed-recursive-timers','mlir-typed-recursive-timers-escape',
         'mlir-typed-string-array-predicates','mlir-typed-string-array-predicates-escape',
         'mlir-typed-record-copies','mlir-typed-record-copies-prototype',
         'mlir-typed-tuple-record-forwarding','mlir-typed-tuple-record-forwarding-missing','mlir-typed-tuple-record-arrays',
@@ -528,6 +529,7 @@ try {
                 'mlir-typed-nested-predicate-other-field',
                 'mlir-typed-local-receiver-escape',
                 'mlir-scheduled-loop-captures','mlir-scheduled-mixed-captures',
+                'mlir-typed-recursive-timers-escape',
                 'mlir-typed-empty-string-array-mixed',
                 'mlir-typed-bounded-split-optional-capture','mlir-typed-bounded-split-shrink',
                 'mlir-typed-singleton-list-parameter-reassigned',
@@ -556,6 +558,19 @@ try {
         }
         dotnet compiler/bin/Release/net10.0/tsnetc.dll @options --emit-mlir "$directory/selected.mlir" $source "$directory/App.dll"
         if($LASTEXITCODE){throw "Typed or compatibility compilation failed: $fixture"}
+        if($fixture -eq 'mlir-typed-recursive-timers'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.call @tick_f\d+\(%closure\)' -or
+                $typedOutput -notmatch 'func\.call @bounce_f\d+\(%closure\)' -or
+                $typedOutput -notmatch 'func\.call @fresh_f\d+\(\)' -or
+                $typedOutput -match 'func\.call @__tsnet_(frame_|call_)'){
+                throw 'Expected direct recursive timer calls with correctly scoped state'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation must emit the same recursive timers'
+            }
+        }
         if($fixture -eq 'mlir-typed-promise-chains'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if([regex]::Matches($typedOutput,'tsnet\.clr_delegate"\(%visitor_state\)').Count -ne 3 -or
