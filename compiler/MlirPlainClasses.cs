@@ -663,10 +663,11 @@ internal sealed partial class MlirPlainClasses
                 if (!scalar && resultKind != TypeKind.Array)
                 {
                     // The frontend also uses Any for TypeScript's void annotation.
-                    if (resultKind is not (TypeKind.Void or TypeKind.Any) || fn.right != 0 || fn.internal_continuation) return;
+                    if (resultKind is not (TypeKind.Void or TypeKind.Any or TypeKind.Unknown) ||
+                        fn.right != 0 || fn.internal_continuation) return;
                     valueReturningFunctions ??= ValueReturningFunctions(c, captures);
-                    if (valueReturningFunctions.Contains(functionId)) return;
-                    voidFunctions.Add(fn.symbol);
+                    if (!valueReturningFunctions.Contains(functionId))
+                        voidFunctions.Add(fn.symbol);
                 }
                 if (List(firstParameter).Select(N).Any(param => param.kind != NodeKind.Variable ||
                     param.constant && !CanOmitMethodParameter(param, c) ||

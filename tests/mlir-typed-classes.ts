@@ -797,3 +797,16 @@ const sparseInput: (string | undefined)[] = [, "", "a", undefined, , "b"];
 const filtered = arrayFilter.clean(sparseInput);
 filtered[0] = "new";
 console.log(arrayFilter.run(), filtered.join(","), sparseInput.join(","), sparseInput.length);
+
+class ScalarResultBase<T> {
+    passthrough(value: T): T { return value as unknown as T; }
+}
+class StringResult extends ScalarResultBase<string> {
+    forward(value: string): unknown {
+        return super.passthrough(value) as unknown;
+    }
+}
+const scalarResult = new StringResult();
+const absentString = new Array<string>(1);
+console.log(scalarResult.forward("text"), scalarResult.forward(absentString[0]),
+    scalarResult.passthrough(""));

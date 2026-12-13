@@ -470,3 +470,9 @@ class GenericArrayAppender<T> {
 }
 class StringAppender extends GenericArrayAppender<string> {}
 console.log(new StringAppender().append(["a"]).join(","));
+
+class MixedScalarResult {
+    passthrough<T>(value: T): T { return value as unknown as T; }
+}
+const mixedScalarResult = new MixedScalarResult();
+console.log(mixedScalarResult.passthrough("a"), mixedScalarResult.passthrough(7));

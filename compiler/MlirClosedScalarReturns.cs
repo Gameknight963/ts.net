@@ -11,7 +11,8 @@ internal sealed partial class MlirCapturePlan
 
     void PlanClosedScalarReturns(Compiler c)
     {
-        if (!RootFunctions.Values.Any(function => get_type(function.type, c).kind == TypeKind.Any)) return;
+        bool hasRootCandidates = RootFunctions.Values.Any(function => get_type(function.type, c).kind == TypeKind.Any);
+        if (!hasRootCandidates && PlainClasses.ClassMethodCalls.Count == 0) return;
 
         Node N(int id) => get_node(id, c);
         var ids = Enumerable.Range(1, c.node_store.count());
@@ -19,6 +20,8 @@ internal sealed partial class MlirCapturePlan
         var values = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(ReturnOwner);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        PlanClassScalarReturns(c, names, returns, incoming);
+        if (!hasRootCandidates) return;
         var candidates = new List<(Node Function, int[] Calls, int[] Expressions)>();
         foreach (var (function, calls, _) in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming,
             canOmit: MlirPlainClasses.OrdinaryDefaultParameter, supportsDefault: MlirPlainClasses.OrdinaryDefaultParameter))
@@ -104,6 +107,76 @@ internal sealed partial class MlirCapturePlan
             while (id != 0 && N(id).kind != NodeKind.Function) id = Parents.at(id);
             return id;
         }
+    }
+
+    void PlanClassScalarReturns(Compiler c, ILookup<int, int> names, ILookup<int, int> returns, int[] incoming)
+    {
+        Node N(int id) => get_node(id, c);
+        var candidates = new List<(MlirPlainClasses.RootCallSites Sites, int[] Exits, Dictionary<int, string> Parameters)>();
+        foreach (var sites in PlainClasses.ClosedClassCallSites(c, this, names, incoming))
+        {
+            var function = sites.Function;
+            int symbol = function.symbol;
+            if (get_type(function.type, c).kind is not (TypeKind.Any or TypeKind.Unknown) ||
+                PlainClasses.VoidFunctions.Contains(symbol) || ClosedScalarReturns.ContainsKey(symbol) ||
+                PlainClasses.RecordResults.ContainsKey(symbol) || PlainClasses.ListResults.ContainsKey(symbol) ||
+                OwnedArrayReturns.ContainsKey(symbol) || RegExpReturns.Contains(symbol) ||
+                ByteRecordReturns.Contains(symbol) || ErrorResults.Contains(symbol) ||
+                ReturnedClosureFactories.ContainsKey(symbol) || NumberPromiseReturns.Contains(symbol))
+                continue;
+            var exits = MlirPlainClasses.RecordReturnExpressions(function, c, this, returns, incoming);
+            if (exits.Length == 0 || exits.Any(exit => incoming[exit] != 1)) continue;
+            var parameters = new Dictionary<int, string>();
+            foreach (int id in MlirPlainClasses.CallbackNodes(c, function.children))
+            {
+                var parameter = N(id);
+                if (EmptyOptionParameters.Contains(parameter.symbol) || IsOmittedOptionBinding(parameter.symbol) ||
+                    ProjectedCallbackBindings.Contains(parameter.symbol) || ProjectedCallbackArguments.Contains(parameter.symbol))
+                    continue;
+                string storage = ClosedScalarParameters.GetValueOrDefault(parameter.symbol);
+                if (storage is "f64" or "i1" or "!tsnet.string") parameters.Add(parameter.symbol, storage);
+            }
+            candidates.Add((sites, exits, parameters));
+        }
+
+        var scalarCalls = new Dictionary<int, string>();
+        bool changed;
+        do
+        {
+            changed = false;
+            for (int index = candidates.Count - 1; index >= 0; index--)
+            {
+                var (sites, exits, parameters) = candidates[index];
+                string storage = ResultStorage(exits[0], parameters);
+                if (storage == null || !exits.All(exit => ResultStorage(exit, parameters) == storage)) continue;
+                ClosedScalarReturns.Add(sites.Function.symbol, storage);
+                foreach (int call in sites.Calls) scalarCalls.Add(call, storage);
+                candidates.RemoveAt(index);
+                changed = true;
+            }
+        } while (changed);
+
+        string ResultStorage(int id, Dictionary<int, string> parameters)
+        {
+            while (incoming[id] == 1 && N(id) is
+                { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } assertion &&
+                get_type(assertion.type, c).kind is TypeKind.Any or TypeKind.Unknown &&
+                is_text(get_token(assertion.token, c).text, "as", c))
+                id = assertion.left;
+            if (incoming[id] != 1) return null;
+            var result = N(id);
+            return result.kind switch
+            {
+                NodeKind.Number when Literal(result) => "f64",
+                NodeKind.Boolean when Literal(result) => "i1",
+                NodeKind.String when Literal(result) => "!tsnet.string",
+                NodeKind.Name => parameters.GetValueOrDefault(result.symbol),
+                NodeKind.Call => scalarCalls.GetValueOrDefault(id),
+                _ => null
+            };
+        }
+
+        static bool Literal(Node node) => node is { left: 0, right: 0, third: 0, fourth: 0, children: 0 };
     }
 
     [Flags]
