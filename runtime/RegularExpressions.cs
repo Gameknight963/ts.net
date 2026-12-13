@@ -291,12 +291,18 @@ public static partial class Js
 
     internal static (string Flags, Regex Engine, string[] Names, Lazy<Regex> AsciiEngine) CompileRegExpPattern(string text, string requested)
     {
+        const RegexOptions defaultOptions = RegexOptions.ECMAScript | RegexOptions.CultureInvariant | RegexOptions.Compiled;
+        if (requested.Length == 0)
+        {
+            var plain = RegExpEngine(text, defaultOptions, false, false, out var plainNames);
+            return (requested, plain, plainNames, null);
+        }
         var seen = new HashSet<char>();
         foreach (char flag in requested)
             if ("dgimsuvy".IndexOf(flag) < 0 || !seen.Add(flag)) throw MakeThrown(new JsCaughtError("SyntaxError", "Invalid regular-expression flags"));
         if (seen.Contains('u') && seen.Contains('v')) throw MakeThrown(new JsCaughtError("SyntaxError", "Invalid regular-expression flags"));
         bool unicode = seen.Contains('u') || seen.Contains('v');
-        var options = RegexOptions.ECMAScript | RegexOptions.CultureInvariant | RegexOptions.Compiled;
+        var options = defaultOptions;
         if (seen.Contains('i')) options |= RegexOptions.IgnoreCase;
         if (seen.Contains('m')) options |= RegexOptions.Multiline;
         string canonical = ""; foreach (char flag in "dgimsuvy") if (seen.Contains(flag)) canonical += flag;
