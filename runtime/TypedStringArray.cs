@@ -129,6 +129,10 @@ public sealed class TypedStringArray
     public static string ReadIterationElement(TypedStringArray array, int index) =>
         array.storage.Elements.Get(unchecked((uint)index));
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void WriteIterationElement(TypedStringArray array, int index, string value) =>
+        array.storage.Elements.Set(unchecked((uint)index), value);
+
     public static string Join(TypedStringArray array, string separator)
     {
         ref var elements = ref array.storage.Elements;

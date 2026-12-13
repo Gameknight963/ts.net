@@ -533,11 +533,14 @@ try {
         }
         if($fixture -eq 'mlir-typed-nested-string-field-map'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $normalize=[regex]::Match($typedOutput,'(?ms)^  func.func @normalize_f\d+\(.*?^  \}').Value
             if($typedOutput -notmatch 'tsnet\.clr_list_read' -or
-                $typedOutput -notmatch 'func.call @__tsnet_write_string_array\(' -or
+                $normalize -notmatch 'func.call @__tsnet_read_string_array_iteration\(' -or
+                $normalize -notmatch 'func.call @__tsnet_write_string_array_iteration\(' -or
+                $normalize -match 'func.call @__tsnet_(read|write)_string_array\(' -or
                 $typedOutput -notmatch 'tsnet\.clr_record_write[^\r\n]*!tsnet\.string_array' -or
                 $typedOutput -match 'func.call @__tsnet_(method_|call_)|func\.func @function__f\d+'){
-                throw 'Expected typed record and string-array maps'
+                throw 'Expected nested string maps to use integer array indices'
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
@@ -560,7 +563,7 @@ try {
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func\.func @normalize_f\d+\([^\r\n]*!tsnet\.clr_record[^\r\n]*\) -> !tsnet\.string_array' -or
                 $typedOutput -notmatch 'tsnet\.clr_record_read' -or
-                $typedOutput -notmatch 'func.call @__tsnet_write_string_array\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_write_string_array_iteration\(' -or
                 $typedOutput -match 'func.call @__tsnet_(method_|call_)|func\.func @function__f\d+'){
                 throw 'Expected to map a typed string array read from a record field'
             }
@@ -572,7 +575,7 @@ try {
         if($fixture -eq 'mlir-typed-string-array-map'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func\.func @normalize_f\d+\([^\r\n]*\) -> !tsnet\.string_array' -or
-                $typedOutput -notmatch 'func.call @__tsnet_write_string_array\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_write_string_array_iteration\(' -or
                 $typedOutput -match 'func.call @__tsnet_(method_|call_)|func\.func @function__f\d+'){
                 throw 'Expected string maps to emit typed array loops'
             }

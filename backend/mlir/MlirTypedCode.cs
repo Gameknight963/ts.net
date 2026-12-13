@@ -298,6 +298,7 @@ internal static partial class MlirAssemblyEmitter
                 "RequireIterable" => Signature(Kind.StringArray, Kind.StringArray),
                 "IterationLength" => Signature(Kind.Int32, Kind.StringArray),
                 "ReadIterationElement" => Signature(Kind.OptionalString, Kind.StringArray, Kind.Int32),
+                "WriteIterationElement" => Signature(Kind.Void, Kind.StringArray, Kind.Int32, Kind.String),
                 _ => false
             };
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedNumberMap" })

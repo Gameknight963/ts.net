@@ -93,37 +93,43 @@ internal sealed partial class MlirFrontend
         {
             string storage = mapping.StringInput ? StringArrayStorage : NumericArrayStorage;
             var source = Expect(Expression(mapping.Source), storage, N(mapping.Source));
-            var length = Call(mapping.StringInput ? "__tsnet_string_array_length" : "__tsnet_numeric_array_length", "f64", source);
-            var result = NewStringArray(length);
+            string indexType = mapping.StringInput ? "i32" : "f64";
+            var length = Call(mapping.StringInput ? "__tsnet_string_array_iteration_length" : "__tsnet_numeric_array_length",
+                indexType, source);
+            var result = NewStringArray(mapping.StringInput ? FromInt32(length, unsigned: true) : length);
             string check = Label(), body = Label(), done = Label();
-            var index = new Value("%v" + nextValue++, "f64");
-            var zero = Constant(0);
-            Jump($"{check}({zero.Name} : f64)");
-            Mark($"{check}({index.Name}: f64)");
-            var more = Instruction($"arith.cmpf olt, {index.Name}, {length.Name} : f64", "i1");
+            var index = new Value("%v" + nextValue++, indexType);
+            var zero = mapping.StringInput ? Integer(0) : Constant(0);
+            Jump($"{check}({zero.Name} : {indexType})");
+            Mark($"{check}({index.Name}: {indexType})");
+            string comparison = mapping.StringInput ? "cmpi ult" : "cmpf olt";
+            var more = Instruction($"arith.{comparison}, {index.Name}, {length.Name} : {indexType}", "i1");
             Line($"cf.cond_br {more.Name}, ^{body}, ^{done}");
             Mark(body);
-            var key = Pack(index);
+            var key = mapping.StringInput ? index : Pack(index);
             if (mapping.Value != 0)
                 packedValues.Add(mapping.Value, mapping.StringInput
-                    ? Unpack(Call("__tsnet_read_string_array", "!tsnet.optional_string", source, key)) with { Defined = null }
+                    ? Unpack(Call("__tsnet_read_string_array_iteration", "!tsnet.optional_string", source, key)) with { Defined = null }
                     : Unpack(Call("__tsnet_read_numeric_array", "!tsnet.number", source, key)));
-            if (mapping.Index != 0) packedValues.Add(mapping.Index, index);
+            if (mapping.Index != 0)
+                packedValues.Add(mapping.Index, mapping.StringInput ? FromInt32(index, unsigned: true) : index);
             try
             {
                 var item = StringOperand(mapping.Expression);
                 if (mapping.StringInput && item.Defined != null)
                     throw RejectTyped(N(mapping.Expression), "The mapped string may be undefined");
-                Effect("__tsnet_write_string_array", result, key, Pack(item));
+                if (mapping.StringInput) Effect("__tsnet_write_string_array_iteration", result, key, item);
+                else Effect("__tsnet_write_string_array", result, key, Pack(item));
             }
             finally
             {
                 if (mapping.Value != 0) packedValues.Remove(mapping.Value);
                 if (mapping.Index != 0) packedValues.Remove(mapping.Index);
             }
-            var one = Constant(1);
-            var next = Instruction($"arith.addf {index.Name}, {one.Name} : f64", "f64");
-            Jump($"{check}({next.Name} : f64)");
+            var one = mapping.StringInput ? Integer(1) : Constant(1);
+            string add = mapping.StringInput ? "addi" : "addf";
+            var next = Instruction($"arith.{add} {index.Name}, {one.Name} : {indexType}", indexType);
+            Jump($"{check}({next.Name} : {indexType})");
             Mark(done);
             return result;
         }
