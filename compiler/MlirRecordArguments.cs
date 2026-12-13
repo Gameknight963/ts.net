@@ -897,16 +897,22 @@ internal sealed partial class MlirPlainClasses
         RecordBinding FindFieldThroughAliases(RecordBinding owner, int name,
             Dictionary<(RecordBinding Owner, int Name), RecordBinding> fields)
         {
+            foreach (var alias in RecordAliases(owner))
+                if (fields.TryGetValue((alias, name), out var child)) return child;
+            return null;
+        }
+
+        static IEnumerable<RecordBinding> RecordAliases(RecordBinding owner)
+        {
             var owners = new List<RecordBinding> { owner };
             var visited = new HashSet<RecordBinding> { owner };
             for (int i = 0; i < owners.Count; i++)
             {
                 var binding = owners[i];
-                if (fields.TryGetValue((binding, name), out var child)) return child;
+                yield return binding;
                 foreach (var alias in binding.Connected)
                     if (visited.Add(alias)) owners.Add(alias);
             }
-            return null;
         }
 
         int LinkedPropertyRead(int input)
@@ -1349,6 +1355,13 @@ internal sealed partial class MlirPlainClasses
                 Connect(destination, child);
                 foundProjections = true;
             }
+            if (foundProjections) continue;
+            foreach (var (owner, read, destination) in pendingRecordReads)
+            {
+                if (recordReads.Contains(read) || !InferMissingNestedField(owner, read, destination)) continue;
+                recordReads.Add(read);
+                foundProjections = true;
+            }
         }
         while (foundProjections);
         foreach (var (owner, read, destination) in pendingRecordReads)
@@ -1364,6 +1377,25 @@ internal sealed partial class MlirPlainClasses
             if (linkedInputs.Remove(read, out int input)) consumed.Remove(input);
             consumed.Remove(read);
             consumed.Remove(N(read).left);
+        }
+
+        bool InferMissingNestedField(RecordBinding owner, int read, RecordBinding destination)
+        {
+            int name = RecordReadName(N(read), c);
+            if (FindFieldThroughAliases(owner, name, nestedRecords) != null) return false;
+            var child = RecordAliases(destination).FirstOrDefault(alias => alias.NestedRecord);
+            if (child == null) return false;
+            var owners = RecordAliases(owner).ToArray();
+            if (owners.Contains(child)) return false;
+            var literals = owners.SelectMany(alias => alias.Literals.Values).ToArray();
+            if (literals.Length == 0 || literals.Any(fields => fields.Any(field => field.Name == name &&
+                (field.Storage != missingField || !MlirCapturePlan.IsExplicitUndefined(field.Initializer, c)))))
+                return false;
+
+            // A producer in the projection's layout supplies the CLR field type.
+            // Its owner can still receive a different value through a later write.
+            nestedRecords.Add((owner, name), child);
+            return true;
         }
 
         if (nestedRecords.Count != 0)

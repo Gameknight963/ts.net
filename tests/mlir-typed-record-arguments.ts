@@ -1234,6 +1234,19 @@ console.log(partSize(partPointerAlias), partPointerAlias.part!.previous!.size);
 clearPart(partPointerAlias);
 console.log(partSize(partPointer));
 
+interface StartingPart { size: number; previous?: StartingPart; }
+interface StartingPointer { offset: number; currentPart: StartingPart | undefined; }
+function createStartingPart(pointer: StartingPointer): StartingPointer {
+    const previous = pointer.currentPart;
+    return {
+        offset: pointer.offset + 1,
+        currentPart: { size: previous ? previous.size + 1 : 3, previous }
+    };
+}
+const startingPointer: StartingPointer = { offset: 1, currentPart: undefined };
+const createdPointer = createStartingPart(startingPointer);
+console.log(createdPointer.offset, createdPointer.currentPart!.size);
+
 interface TextRecord { label?: string }
 
 function updateLabel(label: string, clear: boolean): string {
