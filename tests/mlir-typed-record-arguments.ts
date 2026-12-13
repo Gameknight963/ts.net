@@ -1205,6 +1205,14 @@ function sparseRecordKeys(index: number): void {
 }
 sparseRecordKeys(12);
 
+function capturedOptionsRecord(): void {
+    const change = (count: number): void => { options.count = count; };
+    const options = { count: 0 };
+    change(9);
+    console.log(options.count);
+}
+capturedOptionsRecord();
+
 interface TextRecord { label?: string }
 
 function updateLabel(label: string, clear: boolean): string {

@@ -284,12 +284,15 @@ internal sealed partial class MlirPlainClasses
             .ToDictionary(helper => get_symbol(helper.Arrow.Sites.Function.symbol, c).function);
         foreach (var (symbol, declaration) in capturedConstLocals)
         {
-            if (InlineVisitorReaders(symbol, declaration) is not {} readers)
+            if (!captures.CapturedOnlyByLocalArrows(symbol))
             {
-                bindings.Remove(symbol);
-                continue;
+                if (InlineVisitorReaders(symbol, declaration) is not {} readers)
+                {
+                    bindings.Remove(symbol);
+                    continue;
+                }
+                visitorReaders.Add(symbol, readers);
             }
-            visitorReaders.Add(symbol, readers);
             if (!names[symbol].All(read => ReadAfterDeclaration(declaration, read)))
             {
                 visitorReaders.Remove(symbol);

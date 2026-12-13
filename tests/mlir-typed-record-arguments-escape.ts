@@ -231,3 +231,12 @@ function observeSparseWithLength(): void {
     console.log(paths.length, Object.keys(paths).join(","));
 }
 observeSparseWithLength();
+
+function callBeforeRecordInitialization(): void {
+    const read = (): number => options.count;
+    try { read(); }
+    catch (error) { console.log(error instanceof ReferenceError); }
+    const options = { count: 3 };
+    console.log(read());
+}
+callBeforeRecordInitialization();
