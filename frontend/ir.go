@@ -39,6 +39,9 @@ type irBuilder struct {
 	mutableConsoleLog     bool
 	mutablePerformanceNow bool
 
+	moduleObjectInitializers map[*ast.Node][]moduleObjectInitializer
+	moduleObjectReads        map[*ast.Node]int
+
 	nativeShapeViews      map[*checker.Type]bool
 	sourceTexts           map[int]int
 	legacyDecorators      bool
@@ -865,7 +868,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			row.left = b.lower(n.Name())
 		}
 	case ast.KindPropertyAccessExpression:
-		if symbol := b.flatNamespaceReads[n]; symbol != 0 {
+		symbol := b.moduleObjectReads[n]
+		if symbol == 0 {
+			symbol = b.flatNamespaceReads[n]
+		}
+		if symbol != 0 {
 			id = b.node(3, n, n.Name().Text())
 			row = b.nodes[id-1]
 			row.name = b.symbols[symbol-1].name
@@ -1610,6 +1617,22 @@ func exportIR(s *session) (result []byte, err error) {
 				continue
 			}
 			if effects, omitted := unusedDeclarations[n]; omitted {
+				if initializers, projected := b.moduleObjectInitializers[n]; projected {
+					for _, initializer := range initializers {
+						value := b.lower(initializer.value)
+						if initializer.symbol == 0 {
+							appendStatement(b.expressionStatement(initializer.value, value))
+							continue
+						}
+						id := b.node(13, initializer.value, "const")
+						symbol := b.symbols[initializer.symbol-1]
+						binding := &b.nodes[id-1]
+						binding.name, binding.typ, binding.symbol = symbol.name, symbol.typ, initializer.symbol
+						binding.constant, binding.left = 1, value
+						appendStatement(id)
+					}
+					continue
+				}
 				for _, expression := range effects {
 					appendStatement(b.expressionStatement(expression, b.lower(expression)))
 				}

@@ -28,7 +28,12 @@ func (b *irBuilder) unwrapDiscardedObject(node *ast.Node) *ast.Node {
 	return node
 }
 
-func (b *irBuilder) moduleObjectEffects(file *ast.SourceFile) func(*ast.Node, *[]*ast.Node) bool {
+type moduleObjectField struct {
+	property   *ast.Node
+	start, end int
+}
+
+func (b *irBuilder) moduleObjectEffects(file *ast.SourceFile) func(*ast.Node, *[]*ast.Node, *[]moduleObjectField) bool {
 	type localConst struct {
 		statement   *ast.Node
 		declaration *ast.Node
@@ -167,34 +172,37 @@ func (b *irBuilder) moduleObjectEffects(file *ast.SourceFile) func(*ast.Node, *[
 		return keys
 	}
 
-	var effectsOf func(*ast.Node, *[]*ast.Node) bool
-	effectsOf = func(source *ast.Node, effects *[]*ast.Node) bool {
+	var effectsOf func(*ast.Node, *[]*ast.Node, *[]moduleObjectField) bool
+	effectsOf = func(source *ast.Node, effects *[]*ast.Node, fields *[]moduleObjectField) bool {
 		node := b.unwrapDiscardedObject(source)
-		if b.moduleLiteralHasNoEffects(node) || functionExpression(node) || initialized(node).declaration != nil {
+		if (fields == nil || node.Kind != ast.KindObjectLiteralExpression) &&
+			(b.moduleLiteralHasNoEffects(node) || functionExpression(node) || initialized(node).declaration != nil) {
 			return true
 		}
 		switch node.Kind {
 		case ast.KindObjectLiteralExpression:
 			for _, property := range node.AsObjectLiteralExpression().Properties.Nodes {
+				start := len(*effects)
 				switch property.Kind {
 				case ast.KindSpreadAssignment:
 					if spreadFields(property.Expression()) == nil {
 						return false
 					}
-					continue
 				case ast.KindShorthandPropertyAssignment:
 					if property.AsShorthandPropertyAssignment().ObjectAssignmentInitializer != nil ||
-						!effectsOf(property.Name(), effects) {
+						!effectsOf(property.Name(), effects, nil) {
 						return false
 					}
-					continue
 				case ast.KindPropertyAssignment:
+					name, known := b.literalPropertyName(property.Name())
+					if !known || name == "__proto__" || !effectsOf(property.Initializer(), effects, nil) {
+						return false
+					}
 				default:
 					return false
 				}
-				name, known := b.literalPropertyName(property.Name())
-				if !known || name == "__proto__" || !effectsOf(property.Initializer(), effects) {
-					return false
+				if fields != nil {
+					*fields = append(*fields, moduleObjectField{property, start, len(*effects)})
 				}
 			}
 			return true

@@ -78,13 +78,14 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 
 	candidates := map[*ast.Node]*ast.Node{} // declaration to containing statement
 	unused := map[*ast.Node][]*ast.Node{}
+	objectFields := map[*ast.Node][]moduleObjectField{}
 	pureNamespaces := b.pristineNamespaceInitializers(files, entry)
 	pureClasses := b.pristineClassInitializers(files, entry)
 	for _, file := range files {
 		if !ast.IsExternalModule(file) {
 			return nil, nil
 		}
-		var objectEffects func(*ast.Node, *[]*ast.Node) bool
+		var objectEffects func(*ast.Node, *[]*ast.Node, *[]moduleObjectField) bool
 		if file != entry {
 			objectEffects = b.moduleObjectEffects(file)
 		}
@@ -103,11 +104,15 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 				declaration = pureClasses[statement]
 			}
 			var effects []*ast.Node
-			if declaration == nil {
-				if binding := singleModuleConst(statement); binding != nil {
-					if init := b.unwrapDiscardedObject(binding.Initializer()); init != nil &&
-						init.Kind == ast.KindObjectLiteralExpression && objectEffects(init, &effects) {
-						declaration = binding
+			var fields []moduleObjectField
+			if binding := singleModuleConst(statement); binding != nil {
+				if init := b.unwrapDiscardedObject(binding.Initializer()); init != nil &&
+					init.Kind == ast.KindObjectLiteralExpression {
+					var objectInitializers []*ast.Node
+					if objectEffects(init, &objectInitializers, &fields) {
+						declaration, effects = binding, objectInitializers
+					} else {
+						fields = nil
 					}
 				}
 			}
@@ -123,6 +128,9 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 			}
 			candidates[declaration] = statement
 			unused[statement] = effects
+			if len(fields) != 0 {
+				objectFields[statement] = fields
+			}
 		}
 	}
 	if len(unused) == 0 {
@@ -180,6 +188,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 	}
 
 	directEval := false
+	projections := map[*ast.Node]moduleObjectRead{}
 	directCalls := map[*ast.Node]bool{}
 	var writes map[*ast.Symbol]bool
 	receiverFree := map[*ast.Symbol]bool{}
@@ -192,6 +201,11 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 		}
 		seenNodes[node] = true
 		if node.Kind == ast.KindPropertyAccessExpression && node.Parent != nil {
+			if read, ok := b.projectModuleObjectRead(node, candidates, unused, objectFields); ok {
+				projections[node] = read
+				pending = append(pending, read.property.Initializer())
+				return false
+			}
 			if node.Parent.Kind == ast.KindVariableDeclaration && node.Parent.Initializer() == node {
 				if member := b.hoistedNamespaceFunction(node); member != nil {
 					// Reading a single hoisted export does not expose the namespace.
@@ -247,6 +261,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 		}
 	}
 	b.directNamespaceCalls = directCalls
+	b.prepareModuleObjectReads(files, unused, objectFields, projections)
 	return unused, pureNamespaces
 }
 
