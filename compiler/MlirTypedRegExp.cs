@@ -111,12 +111,23 @@ internal sealed partial class MlirCapturePlan
         {
             for (; id != 0; id = N(id).next) yield return id;
         }
+        bool ConstructorString(int id)
+        {
+            if (Scalar(id, TypeKind.String)) return true;
+            var node = N(id);
+            // A literal makes the addition a string even if the other
+            // operand is a defaulted parameter with an erased source type.
+            return node is { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                Op(node, "+") && (N(node.left).kind == NodeKind.String && TypedString(node.right) ||
+                    N(node.right).kind == NodeKind.String && TypedString(node.left));
+        }
+        bool TypedString(int id) => N(id).kind != NodeKind.Undefined && Scalar(id, TypeKind.String);
         bool Constructor(int id)
         {
             var node = N(id);
             if (node is not { kind: NodeKind.Construct, left: not 0, right: 0, third: 0, fourth: 0 } ||
                 N(node.left) is not { kind: NodeKind.BuiltinNamespace } target || !Op(target, "RegExp")) return false;
-            return List(node.children).Take(3).Count() <= 2 && List(node.children).All(arg => Scalar(arg, TypeKind.String));
+            return List(node.children).Take(3).Count() <= 2 && List(node.children).All(ConstructorString);
         }
 
         var ids = Enumerable.Range(1, c.node_store.count());

@@ -32,3 +32,20 @@ function change(text: string, name: string | RegExp, replacement: string): strin
 }
 console.log(change("hello", "", "!"));
 console.log(change("hello", /z/g, "!"));
+
+const supportsLookbehind = ((suffix = "") => {
+    try {
+        return !!new RegExp("(?<=a)b" + suffix);
+    } catch {
+        return false;
+    }
+})();
+const invalidPattern = ((prefix = "") => {
+    try {
+        return !!new RegExp(prefix + "[");
+    } catch {
+        return false;
+    }
+})();
+const appendedFlags = ((suffix = "g") => new RegExp("a", "i" + suffix).test("A"))();
+console.log(supportsLookbehind, invalidPattern, appendedFlags);
