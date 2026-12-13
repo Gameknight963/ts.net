@@ -23,7 +23,7 @@ internal sealed partial class MlirPlainClasses
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, HashSet<int> Copies,
         Dictionary<int, RecordSort> Sorts, List<int> DeferredItems, Dictionary<int, int?> Replacements,
         RecordMap Map, NestedRows Rows = null, RecordListOwner Owner = null, RecordListFlow Flow = null,
-        Dictionary<int, RecordMap> CopyMaps = null);
+        Dictionary<int, RecordMap> CopyMaps = null, Dictionary<int, RecordPredicate> Predicates = null);
     readonly List<RecordList> literalLists = [];
 
     internal static int[] RecordIncomingEdges(Compiler c)
@@ -302,6 +302,7 @@ internal sealed partial class MlirPlainClasses
             var copies = new HashSet<int>();
             var copyMaps = new Dictionary<int, RecordMap>();
             var sorts = new Dictionary<int, RecordSort>();
+            var predicates = new Dictionary<int, RecordPredicate>();
             var deferredItems = new List<int>();
             var replacements = new Dictionary<int, int?>();
             var flow = new RecordListFlow([], [], [], [], [], defaultArguments != null);
@@ -439,6 +440,15 @@ internal sealed partial class MlirPlainClasses
                         !copyMaps.TryAdd(call, copy)) return;
                     pending.Enqueue(call);
                 }
+                else if (member.kind == NodeKind.Property && member.right == 0 &&
+                    (is_text(member.name, "some", c) || is_text(member.name, "every", c)))
+                {
+                    int call = Parent(id);
+                    bool some = is_text(member.name, "some", c);
+                    if (MlirCapturePlan.MethodReceiver(N(call), some ? "some" : "every", c) != reference ||
+                        PlanRecordPredicate(call, reference, some, c, captures, incoming) is not {} predicate ||
+                        !predicates.TryAdd(call, predicate)) return;
+                }
                 else if (member.kind == NodeKind.Property && member.right == 0 && is_text(member.name, "sort", c))
                 {
                     int call = Parent(id);
@@ -457,13 +467,15 @@ internal sealed partial class MlirPlainClasses
             flow.Results.UnionWith(requiredReturns.Keys);
             if (copyMaps.Count != 0 && (replacements.Count != 0 || deferredItems.Count != 0 ||
                 records.Keys.Any(PrototypeCreations.ContainsKey))) return;
+            if (predicates.Count != 0 && (flow.HasDefault || replacements.Count != 0 ||
+                records.Keys.Any(PrototypeCreations.ContainsKey))) return;
             foreach (var (assignment, index) in replacements)
                 if (index is int offset ? offset >= MinimumCount(assignment) : !BoundedPostIncrement(assignment)) return;
             bool hasTypedUse = indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
                 flow.HasDefault && (lengths.Count != 0 || pushes.Count != 0) ||
                 visitorCapture && pushes.Count != 0 ||
                 (flow.Results.Count != 0 || flow.Bindings.Count != 0 || CapturedList(binding) && pushes.Count != 0) &&
-                lengths.Count != 0 || copyMaps.Count != 0;
+                lengths.Count != 0 || copyMaps.Count != 0 || predicates.Count != 0;
             if (!hasTypedUse || deferredItems.Count == 0 &&
                 (layout == null || sorts.Values.Any(sort => sort.Reads.Any(read =>
                     !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number")))) return;
@@ -476,10 +488,10 @@ internal sealed partial class MlirPlainClasses
             // list storage and checked index conversions.
             if (!flow.HasDefault && flow.Results.Count == 0 && flow.Bindings.Count == 0 && map == null && deferredItems.Count == 0 &&
                 binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 &&
-                sorts.Count == 0 && replacements.Count == 0 && copyMaps.Count == 0 &&
+                sorts.Count == 0 && replacements.Count == 0 && copyMaps.Count == 0 && predicates.Count == 0 &&
                 layout.All(field => field.Storage == "!tsnet.number")) return;
             literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies, sorts,
-                deferredItems, replacements, map, Flow: flow, CopyMaps: copyMaps));
+                deferredItems, replacements, map, Flow: flow, CopyMaps: copyMaps, Predicates: predicates));
             if (flow.HasDefault)
             {
                 defaultListBindings.Add(list);
@@ -818,7 +830,7 @@ internal sealed partial class MlirPlainClasses
 
     static int FixedRecordCount(RecordList list) => list is
         { Module: true, DeferredItems.Count: 0, Pushes.Count: 0, Copies.Count: 0, Sorts.Count: 0, Replacements.Count: 0,
-          Flow: null or { Bindings.Count: 0 }, CopyMaps: null or { Count: 0 } }
+          Flow: null or { Bindings.Count: 0 }, CopyMaps: null or { Count: 0 }, Predicates: null or { Count: 0 } }
         ? list.Records.Count : 0;
 
     static bool HasBoundedFixedRecordIndex(RecordList list, Node read, Compiler c)
@@ -878,6 +890,9 @@ internal sealed partial class MlirPlainClasses
                     throw new MlirTypedRejectionException("Dynamic code is disabled. Mapping records requires a shared field layout.");
                 PublishRecordMap(call, map, layout);
             }
+        if (list.Predicates != null)
+            foreach (var (call, predicate) in list.Predicates)
+                PublishRecordPredicate(call, predicate, layout, c);
         if (list.Flow is {} flow)
         {
             if (flow.HasDefault) DefaultRecordParameters.Add(list.Symbol);

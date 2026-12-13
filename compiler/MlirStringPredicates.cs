@@ -132,8 +132,27 @@ internal sealed partial class MlirFrontend
         {
             var array = Expect(Expression(predicate.Source), StringArrayStorage, N(predicate.Source));
             var length = Call("__tsnet_string_array_iteration_length", "i32", array);
-            var stopValue = Boolean(predicate.Some);
-            var exhausted = Boolean(!predicate.Some);
+            return EmitArrayPredicate(length, predicate.Some, index =>
+            {
+                if (predicate.Value != 0)
+                {
+                    var value = Call("__tsnet_read_string_array_iteration", "!tsnet.optional_string", array, index);
+                    packedValues.Add(predicate.Value, Unpack(value) with { Defined = null });
+                }
+                if (predicate.Index != 0) packedValues.Add(predicate.Index, FromInt32(index, unsigned: true));
+                try { return Condition(predicate.Expression); }
+                finally
+                {
+                    if (predicate.Value != 0) packedValues.Remove(predicate.Value);
+                    if (predicate.Index != 0) packedValues.Remove(predicate.Index);
+                }
+            });
+        }
+
+        Value EmitArrayPredicate(Value length, bool some, Func<Value, Value> test)
+        {
+            var stopValue = Boolean(some);
+            var exhausted = Boolean(!some);
             var zero = Integer(0);
             string loop = Label(), body = Label(), next = Label(), done = Label();
             var index = new Value("%v" + nextValue++, "i32");
@@ -143,20 +162,8 @@ internal sealed partial class MlirFrontend
             var more = Instruction($"arith.cmpi ult, {index.Name}, {length.Name} : i32", "i1");
             Line($"cf.cond_br {more.Name}, ^{body}, ^{done}({exhausted.Name} : i1)");
             Mark(body);
-            if (predicate.Value != 0)
-            {
-                var value = Call("__tsnet_read_string_array_iteration", "!tsnet.optional_string", array, index);
-                packedValues.Add(predicate.Value, Unpack(value) with { Defined = null });
-            }
-            if (predicate.Index != 0) packedValues.Add(predicate.Index, FromInt32(index, unsigned: true));
-            Value passed;
-            try { passed = Condition(predicate.Expression); }
-            finally
-            {
-                if (predicate.Value != 0) packedValues.Remove(predicate.Value);
-                if (predicate.Index != 0) packedValues.Remove(predicate.Index);
-            }
-            var stop = predicate.Some ? passed : Not(passed);
+            var passed = test(index);
+            var stop = some ? passed : Not(passed);
             Line($"cf.cond_br {stop.Name}, ^{done}({stopValue.Name} : i1), ^{next}");
             Mark(next);
             var one = Integer(1);

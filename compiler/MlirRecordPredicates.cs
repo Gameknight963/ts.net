@@ -1,0 +1,118 @@
+using Tsnet.Mlir;
+using static Tsnet.Compiler.CompilerFunctions;
+
+namespace Tsnet.Compiler;
+
+internal sealed partial class MlirPlainClasses
+{
+    internal sealed record RecordPredicate(int Source, int Function, int Expression, int Item, int Index, bool Some, int[] Reads);
+    internal readonly Dictionary<int, (RecordPredicate Predicate, Field[] Layout)> RecordPredicates = [];
+
+    static RecordPredicate PlanRecordPredicate(int id, int source, bool some, Compiler c, MlirCapturePlan captures,
+        int[] incoming)
+    {
+        Node N(int node) => node == 0 ? default : get_node(node, c);
+        int Parent(int node) => captures.Parents.at(node);
+        bool Scalar(Node node, TypeKind type) => node.type != 0 && get_type(node.type, c).kind == type;
+
+        int argument = N(id).children;
+        var arrow = N(argument);
+        if (incoming[id] != 1 || incoming[source] != 1 || incoming[argument] != 1 ||
+            arrow is not { kind: NodeKind.FunctionValue, left: not 0, right: 0, third: 0, fourth: 0,
+                children: 0, constant: false, next: 0 } ||
+            !is_text(get_token(arrow.token, c).text, "arrow function", c) || incoming[arrow.left] != 1)
+            return null;
+        var function = N(arrow.left);
+        if (function is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0,
+                internal_continuation: false, children: not 0 } ||
+            function.symbol != arrow.symbol || captures.Captured.Contains(function.symbol) || !Scalar(function, TypeKind.Boolean))
+            return null;
+        var item = N(function.children);
+        var index = N(item.next);
+        if (!OrdinaryForwardingParameter(item) || captures.Captured.Contains(item.symbol) ||
+            item.next != 0 && (!OrdinaryForwardingParameter(index) || !Scalar(index, TypeKind.Number) ||
+                index.next != 0 || captures.Captured.Contains(index.symbol)))
+            return null;
+        var body = N(function.left);
+        var exit = body.kind == NodeKind.Block ? N(body.children) : body;
+        if (exit is not { kind: NodeKind.Return, left: not 0, next: 0 }) return null;
+
+        var reads = new List<int>();
+        var pending = new Stack<int>();
+        pending.Push(exit.left);
+        while (pending.TryPop(out int current))
+        {
+            var node = N(current);
+            if (incoming[current] != 1 || node.kind is NodeKind.FunctionValue or NodeKind.ClassValue or NodeKind.Arguments or
+                    NodeKind.ResolveThis or NodeKind.Assign or NodeKind.Update or NodeKind.Construct ||
+                node.kind == NodeKind.Unary && is_text(get_token(node.token, c).text, "delete", c))
+                return null;
+            if (node.kind == NodeKind.Call && !ConsoleLog(node)) return null;
+            if (node.kind == NodeKind.Name)
+            {
+                if (node.symbol == item.symbol)
+                {
+                    int read = Parent(current);
+                    if (N(read).left != current || RecordReadName(N(read), c) == 0 || !ReadOnlyUse(read, c, captures.Parents))
+                        return null;
+                    reads.Add(read);
+                }
+                else if (node.symbol != 0 ? node.symbol != index.symbol : !ConsoleLog(N(Parent(Parent(current)))))
+                    return null;
+            }
+            if (node.left != 0) pending.Push(node.left);
+            if (node.right != 0) pending.Push(node.right);
+            if (node.third != 0) pending.Push(node.third);
+            if (node.fourth != 0) pending.Push(node.fourth);
+            for (int child = node.children; child != 0 && child != node.fourth; child = N(child).next)
+                pending.Push(child);
+        }
+        return new(source, function.symbol, exit.left, item.symbol, index.symbol, some, reads.ToArray());
+
+        bool ConsoleLog(Node call)
+        {
+            if (call.kind != NodeKind.Call) return false;
+            int receiver = MlirCapturePlan.MethodReceiver(call, "log", c);
+            return N(receiver) is { kind: NodeKind.Name, symbol: 0 } console && is_text(console.name, "console", c);
+        }
+    }
+
+    void PublishRecordPredicate(int call, RecordPredicate predicate, Field[] layout, Compiler c)
+    {
+        foreach (int read in predicate.Reads)
+        {
+            int name = RecordReadName(get_node(read, c), c);
+            var field = layout.FirstOrDefault(field => field.Name == name);
+            if (field?.Storage is not ("f64" or "!tsnet.number" or "!tsnet.string" or "!tsnet.optional_string" or
+                "!tsnet.optional_boolean" or "i1") || field.Optional || field.MethodSymbol != 0 || !Reads.TryAdd(read, field))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A record predicate needs typed scalar fields.");
+        }
+        ErasedFunctions.Add(predicate.Function);
+        RecordPredicates.Add(call, (predicate, layout));
+    }
+}
+
+internal sealed partial class MlirFrontend
+{
+    sealed partial class Body
+    {
+        Value EmitRecordPredicate(MlirPlainClasses.RecordPredicate predicate, MlirPlainClasses.Field[] layout)
+        {
+            var source = Expect(Expression(predicate.Source), owner.PlainClassType(layout, list: true), N(predicate.Source));
+            RequireRecordListReceiver(predicate.Source, source, () => Text(predicate.Some ? "some" : "every"));
+            var type = owner.PlainClassType(layout);
+            return EmitArrayPredicate(ClrListSize(source), predicate.Some, index =>
+            {
+                var item = Instruction($"\"tsnet.clr_list_read\"({source.Name}, {index.Name}) : ({source.Type}, i32) -> {type}", type);
+                packedValues.Add(predicate.Item, item);
+                if (predicate.Index != 0) packedValues.Add(predicate.Index, FromInt32(index, unsigned: true));
+                try { return Condition(predicate.Expression); }
+                finally
+                {
+                    packedValues.Remove(predicate.Item);
+                    if (predicate.Index != 0) packedValues.Remove(predicate.Index);
+                }
+            });
+        }
+    }
+}
