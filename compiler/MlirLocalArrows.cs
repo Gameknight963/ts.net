@@ -34,8 +34,12 @@ internal sealed partial class MlirCapturePlan
     internal IEnumerable<MlirPlainClasses.RootCallSites> LocalRecordCallCandidates =>
         localArrowCandidates.Values.Select(arrow => arrow.Sites);
 
-    internal void RequireLocalRecordCalls(MlirPlainClasses.RootCallSites sites) =>
-        localRecordCalls.Add(sites.Function.symbol, sites);
+    internal void RequireLocalRecordCalls(MlirPlainClasses.RootCallSites sites)
+    {
+        int symbol = sites.Function.symbol;
+        if (!localRecordCalls.TryAdd(symbol, sites) && !localRecordCalls[symbol].Calls.SequenceEqual(sites.Calls))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A local function has conflicting typed call sites.");
+    }
 
     internal bool CapturedOnlyByLocalArrows(int symbol) => localArrowReaders.ContainsKey(symbol);
     internal bool IsLocalArrowReader(int symbol, int function) =>

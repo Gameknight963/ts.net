@@ -2462,7 +2462,10 @@ internal sealed partial class MlirPlainClasses
                 if (reads.All(stringDensity.FieldReadPreservesDensity) &&
                     literals.All(literal => literal.Value.Any(initializer => initializer.Name == field.Name &&
                         stringDensity.IsDenseFieldInitializer(initializer.Initializer))))
+                {
+                    foreach (int read in reads) captures.RequireReadOnlyLocalStringArgument(read);
                     yield return (field.Name, reads);
+                }
             }
         }
 

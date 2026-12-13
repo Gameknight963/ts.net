@@ -8,6 +8,8 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> LocalArrayDefaults = [];
     internal readonly HashSet<int> ProvisionalLocalStringArrays = [];
     internal readonly HashSet<int> RequiredLocalStringArrays = [];
+    readonly Dictionary<int, int> readOnlyStringArguments = [];
+    readonly Dictionary<int, (MlirPlainClasses.RootCallSites Sites, HashSet<int> Forwarded)> readOnlyStringParameters = [];
     sealed record LocalArrayParameter(string Storage, TypeKind Element, HashSet<int> Literals,
         HashSet<int> Forwarded, bool HasDefault);
 
@@ -48,21 +50,92 @@ internal sealed partial class MlirCapturePlan
 
     void PlanProvisionalLocalStringArrays(Compiler c)
     {
+        PlanReadOnlyStringArguments(c);
         foreach (var (symbol, plan) in FindLocalArrayParameters(c, localArrowCandidates.Values))
             if (plan.Storage == StringArrayStorage) ProvisionalLocalStringArrays.Add(symbol);
     }
 
-    Dictionary<int, LocalArrayParameter> FindLocalArrayParameters(Compiler c, IEnumerable<LocalArrow> functions)
+    internal bool IsReadOnlyLocalStringArgument(int id) => readOnlyStringArguments.ContainsKey(id);
+
+    internal void RequireReadOnlyLocalStringArgument(int id)
     {
-        TypeKind Element(int id)
+        if (!readOnlyStringArguments.TryGetValue(id, out int formal)) return;
+        var pending = new Stack<int>();
+        var visited = new HashSet<int>();
+        pending.Push(formal);
+        while (pending.TryPop(out int symbol))
         {
-            if (c.ScalarArrayParameterHints.TryGetValue(id, out var hint)) return hint;
-            return ScalarArrayElement(N(id), c);
+            if (!visited.Add(symbol)) continue;
+            var parameter = readOnlyStringParameters[symbol];
+            RequiredLocalStringArrays.Add(symbol);
+            RequireLocalRecordCalls(parameter.Sites);
+            foreach (int other in parameter.Forwarded) pending.Push(other);
+        }
+    }
+
+    void PlanReadOnlyStringArguments(Compiler c)
+    {
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        var parameters = LocalRecordCallCandidates.SelectMany(sites =>
+            MlirPlainClasses.CallbackNodes(c, sites.Function.children).Select((id, ordinal) => (id, ordinal, sites)))
+            .Where(parameter => LocalArrayElement(parameter.id, c) == TypeKind.String &&
+                OrdinaryForwardingParameter(N(parameter.id)) && !N(parameter.id).constant &&
+                !Captured.Contains(N(parameter.id).symbol)).ToArray();
+        if (parameters.Length == 0) return;
+
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var argumentTargets = new Dictionary<int, int>();
+        foreach (var (id, ordinal, sites) in parameters)
+            foreach (var (call, arguments) in sites.Calls.Zip(sites.Arguments))
+            {
+                int argument = arguments[ordinal];
+                if (argument != 0 && incoming[argument] == 1 && incoming[call] == 1 && Parents.at(argument) == call)
+                    argumentTargets.Add(argument, N(id).symbol);
+            }
+        var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
+            .ToLookup(id => N(id).symbol);
+        foreach (var (id, _, sites) in parameters)
+        {
+            int symbol = N(id).symbol;
+            var forwarded = new HashSet<int>();
+            if (names[symbol].All(ReadOnlyUse))
+                readOnlyStringParameters.Add(symbol, (sites, forwarded));
+
+            bool ReadOnlyUse(int reference)
+            {
+                int parent = Parents.at(reference);
+                if (parent == 0 || incoming[reference] != 1 || incoming[parent] != 1) return false;
+                if (argumentTargets.TryGetValue(reference, out int target))
+                {
+                    forwarded.Add(target);
+                    return true;
+                }
+                var use = N(parent);
+                if (use.left != reference || use.third != 0 || use.fourth != 0 || use.children != 0 ||
+                    !MlirPlainClasses.ReadOnlyUse(parent, c, Parents))
+                    return false;
+                return use.kind == NodeKind.Property && use.right == 0 && is_text(use.name, "length", c) ||
+                    use.kind == NodeKind.Index && N(use.right).type != 0 && get_type(N(use.right).type, c).kind == TypeKind.Number;
+            }
         }
 
+        while (true)
+        {
+            var rejected = readOnlyStringParameters.Where(parameter =>
+                parameter.Value.Forwarded.Any(other => !readOnlyStringParameters.ContainsKey(other)))
+                .Select(parameter => parameter.Key).ToArray();
+            if (rejected.Length == 0) break;
+            foreach (int symbol in rejected) readOnlyStringParameters.Remove(symbol);
+        }
+        foreach (var (argument, symbol) in argumentTargets)
+            if (readOnlyStringParameters.ContainsKey(symbol)) readOnlyStringArguments.Add(argument, symbol);
+    }
+
+    Dictionary<int, LocalArrayParameter> FindLocalArrayParameters(Compiler c, IEnumerable<LocalArrow> functions)
+    {
         var candidates = functions.SelectMany(arrow =>
             MlirPlainClasses.CallbackNodes(c, arrow.Sites.Function.children)
-                .Select((id, position) => (Id: id, Element: Element(id), Position: position, arrow.Sites.Arguments)))
+                .Select((id, position) => (Id: id, Element: LocalArrayElement(id, c), Position: position, arrow.Sites.Arguments)))
             .Where(candidate => candidate.Element is TypeKind.Number or TypeKind.String).ToArray();
         if (candidates.Length == 0) return [];
         var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
@@ -127,6 +200,9 @@ internal sealed partial class MlirCapturePlan
 
         Node N(int id) => get_node(id, c);
     }
+
+    static TypeKind LocalArrayElement(int id, Compiler c) => c.ScalarArrayParameterHints.TryGetValue(id, out var hint)
+        ? hint : ScalarArrayElement(get_node(id, c), c);
 
     static TypeKind ScalarArrayElement(Node node, Compiler c)
     {

@@ -51,7 +51,9 @@ internal sealed partial class MlirPlainClasses
         {
             int useId = Parent(id);
             var use = N(useId);
-            if (incoming[id] != 1 || incoming[useId] != 1 || use.left != id || !ReadOnly(useId)) return false;
+            if (incoming[id] != 1 || incoming[useId] != 1) return false;
+            if (captures.IsReadOnlyLocalStringArgument(id)) return true;
+            if (use.left != id || !ReadOnly(useId)) return false;
             if (use is { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 })
                 return Scalar(use.right, TypeKind.Number);
             if (!OrdinaryMember(use)) return false;
