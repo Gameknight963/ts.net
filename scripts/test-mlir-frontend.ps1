@@ -496,6 +496,7 @@ try {
         'mlir-scheduled-local-helpers','mlir-scheduled-local-helper-tdz','mlir-scheduled-local-helper-escape',
         'mlir-scheduled-array-captures','mlir-scheduled-array-reassignment',
         'mlir-scheduled-array-parameters','mlir-scheduled-array-parameters-escape',
+        'mlir-scheduled-receivers','mlir-scheduled-receiver-escape',
         'mlir-scheduled-sparse-records','mlir-scheduled-sparse-records-escape','mlir-scheduled-sparse-records-tdz',
         'mlir-scheduled-record-results','mlir-scheduled-record-results-escape',
         'mlir-scheduled-record-parameters','mlir-scheduled-record-parameters-escape',
@@ -545,6 +546,7 @@ try {
                 'mlir-typed-recursive-timers-escape',
                 'mlir-scheduled-local-helper-tdz','mlir-scheduled-local-helper-escape',
                 'mlir-scheduled-array-reassignment','mlir-scheduled-array-parameters-escape',
+                'mlir-scheduled-receiver-escape',
                 'mlir-scheduled-sparse-records-escape','mlir-scheduled-sparse-records-tdz',
                 'mlir-scheduled-record-results-escape',
                 'mlir-scheduled-record-parameters-escape',
@@ -630,6 +632,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation must emit the same scheduled list callback'
+            }
+        }
+        if($fixture -eq 'mlir-scheduled-receivers'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'tsnet\.clr_record_write"\(%visitor_state, %a\d+\)[^\r\n]*field = "\\74\\68\\69\\73"' -or
+                $typedOutput -notmatch 'tsnet\.clr_record_read"\(%closure\)[^\r\n]*field = "\\74\\68\\69\\73"' -or
+                $typedOutput -match 'func\.call @__tsnet_(frame_|call_)'){
+                throw 'Expected callbacks to use the typed receiver stored by the method'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation must emit the same receiver captures'
             }
         }
         if($fixture -eq 'mlir-scheduled-array-parameters'){

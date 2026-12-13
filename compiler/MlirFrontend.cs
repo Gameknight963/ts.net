@@ -2210,10 +2210,16 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     "  func.func @__tsnet_initialize() {");
             }
             Line("%zero_index = arith.constant 0 : index");
-            if (function is {} visitorOwner && owner.captures.VisitorStates.ContainsKey(visitorOwner.symbol))
+            if (function is {} visitorOwner && owner.captures.VisitorStates.TryGetValue(visitorOwner.symbol, out var visitorPlan))
             {
                 var state = VisitorState();
                 Line($"{state.Name} = \"tsnet.clr_record_new\"() : () -> {state.Type}");
+                int receiverSymbol = owner.ReceiverSymbol(visitorOwner);
+                if (visitorPlan.State.TryGetValue(receiverSymbol, out var receiverField))
+                {
+                    var receiver = N(visitorOwner.fourth);
+                    WriteClrField(state, receiverField, new($"%a{receiverSymbol}", owner.ParameterType(receiver)), receiver);
+                }
             }
             foreach (var slot in slots)
             {

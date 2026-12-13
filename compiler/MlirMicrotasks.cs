@@ -275,10 +275,23 @@ internal sealed partial class MlirCapturePlan
             int host = Owner(declaration);
             var function = N(host);
             int hostSymbol = function.symbol;
-            if (hostSymbol == 0 || function.internal_continuation || VisitorStates.ContainsKey(hostSymbol) || binding.IsVar ||
-                binding.Storage.name == 0) continue;
+            if (hostSymbol == 0 || function.internal_continuation || VisitorStates.ContainsKey(hostSymbol) || binding.IsVar)
+                continue;
+            int fieldName = binding.Storage.name;
+            MlirPlainClasses.Field[] receiverLayout = null;
+            if (fieldName == 0)
+            {
+                if (!binding.IsParameter || function.fourth != declaration || declaration != function.children ||
+                    !PlainClasses.Methods.Contains(hostSymbol) || PlainClasses.Constructors.Contains(hostSymbol) ||
+                    !PlainClasses.Receivers.TryGetValue(symbol, out receiverLayout)) continue;
+                fieldName = get_token(binding.Source.token, c).text;
+                if (!is_text(fieldName, "this", c) || reads.Any(read =>
+                    N(Parents.at(read)) is not { kind: NodeKind.ResolveThis, constant: false } resolve || resolve.left != read))
+                    continue;
+            }
             string storage = projectedPresence ? "i1" : ScalarClosureStorage(binding.Storage, c);
             if (arrayParameter) storage = TypedArrayBindings[symbol];
+            if (receiverLayout != null) storage = "!tsnet.clr_record";
             MlirPlainClasses.Field[] rowLayout = null;
             int arrayLiteral = 0;
             if (PlainClasses.PendingScheduledRecordLists.Contains(symbol))
@@ -291,7 +304,7 @@ internal sealed partial class MlirCapturePlan
             {
                 bool projectedDefault = projectedPresence && HasScheduledCallbackDefault(binding.Source);
                 if (storage == null || (!projectedDefault && !OrdinaryForwardingParameter(binding.Source)) ||
-                    N(function.fourth).symbol == symbol || PlainClasses.Receivers.ContainsKey(symbol) ||
+                    receiverLayout == null && (N(function.fourth).symbol == symbol || PlainClasses.Receivers.ContainsKey(symbol)) ||
                     StringOrRegExpParameters.Contains(symbol)) continue;
             }
             else
@@ -313,7 +326,7 @@ internal sealed partial class MlirCapturePlan
                 is not { Count: > 0 } readers) continue;
             if (!states.TryGetValue(hostSymbol, out var plan))
                 states.Add(hostSymbol, plan = ([], []));
-            plan.Fields.Add(symbol, new(binding.Storage.name, 0, storage, RowLayout: rowLayout));
+            plan.Fields.Add(symbol, new(fieldName, 0, storage, Nested: receiverLayout, RowLayout: rowLayout));
             plan.Targets.UnionWith(readers);
             if (arrayLiteral != 0) arrayLiterals.Add(symbol, arrayLiteral);
         }
@@ -336,7 +349,8 @@ internal sealed partial class MlirCapturePlan
                     if (arrayLiterals.TryGetValue(symbol, out int literal))
                         (field.Storage == StringArrayStorage ? StringArrayLiterals : NumericArrayLiterals).Add(literal);
                 }
-                VisitorStateFields.Add(symbol, field);
+                // The method itself keeps using its receiver argument.
+                if (!PlainClasses.Receivers.ContainsKey(symbol)) VisitorStateFields.Add(symbol, field);
                 PlainClasses.PendingScheduledRecordLists.Remove(symbol);
                 Captured.Remove(symbol);
             }
