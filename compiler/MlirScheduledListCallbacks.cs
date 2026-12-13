@@ -9,7 +9,15 @@ internal sealed partial class MlirCapturePlan
     readonly Dictionary<int, int> scheduledCallbackPresence = [];
     readonly Dictionary<int, int> scheduledCallbackCallOwners = [];
     internal readonly HashSet<int> ElidedScheduledCallbackReads = [];
-    sealed record CallbackFormal(int Host, int Function, int[] Actuals, int[] Calls);
+    internal readonly Dictionary<int, (int Read, bool PresentOnTrue)> ScheduledCallbackTypeTests = [];
+    readonly Dictionary<int, int> scheduledCallbackDefaults = [];
+    sealed record CallbackFormal(int Host, int Function, int[] Actuals, int[] Calls, int Default);
+
+    internal bool HasScheduledCallbackDefault(Node parameter) => parameter.left != 0 &&
+        scheduledCallbackDefaults.GetValueOrDefault(parameter.symbol) == parameter.left;
+
+    static bool PureCallbackUndefined(int id, Compiler c) => IsExplicitUndefined(id, c) &&
+        get_node(id, c) is { right: 0, third: 0, fourth: 0, children: 0 };
 
     void PlanScheduledListCallbacks(Compiler c, ScheduledRoutes routes)
     {
@@ -24,7 +32,10 @@ internal sealed partial class MlirCapturePlan
         var formals = new Dictionary<int, CallbackFormal>();
         var destinations = new Dictionary<int, int>();
         var ambiguous = new HashSet<int>();
-        foreach (var sites in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming)
+        bool PureMissingDefault(Node parameter) => MlirPlainClasses.OrdinaryDefaultParameter(parameter) &&
+            PureCallbackUndefined(parameter.left, c) && incoming[parameter.left] == 1;
+        foreach (var sites in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming,
+                canOmit: PureMissingDefault, supportsDefault: PureMissingDefault)
             .Where(sites => RootFunctions.ContainsKey(sites.Function.symbol))
             .Concat(PlainClasses.ClosedClassCallSites(c, this, names, incoming)))
         {
@@ -36,12 +47,12 @@ internal sealed partial class MlirCapturePlan
                 int ordinal = position++;
                 var parameter = N(parameterId);
                 int symbol = parameter.symbol;
-                if (!OrdinaryForwardingParameter(parameter) ||
+                if (!OrdinaryForwardingParameter(parameter) && !PureMissingDefault(parameter) ||
                     parameter.type == 0 || get_type(parameter.type, c).kind is not (TypeKind.Shape or TypeKind.Any) ||
                     definitions[symbol].Count() != 1 || BindingAlreadyTyped(symbol) ||
                     IsOmittedOptionBinding(symbol) || EmptyOptionParameters.Contains(symbol)) continue;
                 var actuals = sites.Arguments.Select(arguments => arguments[ordinal]).ToArray();
-                if (!formals.TryAdd(symbol, new(host, function, actuals, sites.Calls))) return;
+                if (!formals.TryAdd(symbol, new(host, function, actuals, sites.Calls, parameter.left))) return;
                 foreach (var (call, actual) in sites.Calls.Zip(actuals))
                     if (actual != 0 && incoming[actual] == 1 && incoming[call] == 1 && Parents.at(actual) == call &&
                         !destinations.TryAdd(actual, symbol)) ambiguous.Add(actual);
@@ -89,6 +100,7 @@ internal sealed partial class MlirCapturePlan
                 !names[seed].Any(read => GuardedInvocation(read, seed) != 0)) continue;
             Node target = default;
             var leaves = new Dictionary<int, Node>();
+            var typeTests = new Dictionary<int, (int Read, bool PresentOnTrue)>();
             var calls = new HashSet<int>();
             var members = new HashSet<int> { seed };
             var pending = new Queue<int>();
@@ -109,10 +121,12 @@ internal sealed partial class MlirCapturePlan
                 if (!formals.TryGetValue(member, out var formal)) continue;
                 scheduledCallbackPresence.Add(member, formal.Host);
                 ProjectedCallbackArguments.Add(member);
+                if (formal.Default != 0) scheduledCallbackDefaults.Add(member, formal.Default);
                 foreach (int call in formal.Calls) scheduledCallbackCallOwners[call] = formal.Function;
             }
             foreach (var (argument, function) in leaves)
                 ProjectedCallbackOptionValues.Add(argument, (default, function));
+            foreach (var (comparison, test) in typeTests) ScheduledCallbackTypeTests.Add(comparison, test);
             TypedCallbackTargets.Add(target.symbol);
             VoidCallbackTargets.Add(target.symbol);
             foreach (int call in calls)
@@ -138,7 +152,7 @@ internal sealed partial class MlirCapturePlan
                 if (actual == 0) { absent = true; return true; }
                 if (ambiguous.Contains(actual) || destinations.GetValueOrDefault(actual) != destination ||
                     ProjectedCallbackOptionValues.ContainsKey(actual)) return false;
-                if (IsExplicitUndefined(actual, c))
+                if (PureCallbackUndefined(actual, c))
                 {
                     absent = true;
                     leaves.TryAdd(actual, default);
@@ -181,6 +195,12 @@ internal sealed partial class MlirCapturePlan
                 int parent = Parents.at(read);
                 if (incoming[read] != 1 || parent == 0 || incoming[parent] != 1 || N(parent).left != read) return false;
                 if (N(parent).kind == NodeKind.If) return true;
+                if (N(parent).kind == NodeKind.TypeOf)
+                {
+                    int comparison = Parents.at(parent);
+                    if (CallbackTypeTest(comparison) is not {} test || test.Read != read) return false;
+                    return typeTests.TryAdd(comparison, test);
+                }
                 int call = formals.ContainsKey(symbol) ? GuardedInvocation(read, symbol) : 0;
                 return call != 0 && calls.Add(call);
             }
@@ -188,7 +208,28 @@ internal sealed partial class MlirCapturePlan
 
         bool LocalCallbackValue(int id) => N(id) is
             { kind: NodeKind.Name, symbol: not 0, left: 0, right: 0, third: 0, fourth: 0, children: 0 } ||
-            N(id) is { kind: NodeKind.Undefined, right: 0, third: 0, fourth: 0, children: 0 } && IsExplicitUndefined(id, c);
+            PureCallbackUndefined(id, c);
+
+        (int Read, bool PresentOnTrue)? CallbackTypeTest(int id)
+        {
+            if (id == 0 || incoming[id] != 1 || N(id) is not
+                { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } comparison)
+                return null;
+            int op = get_token(comparison.token, c).text;
+            bool equal = is_text(op, "===", c);
+            if (!equal && !is_text(op, "!==", c)) return null;
+            int typeOf = comparison.left, literal = comparison.right;
+            if (N(literal).kind == NodeKind.TypeOf) (typeOf, literal) = (literal, typeOf);
+            if (incoming[typeOf] != 1 || incoming[literal] != 1 || Parents.at(typeOf) != id || Parents.at(literal) != id ||
+                N(typeOf) is not { kind: NodeKind.TypeOf, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } test ||
+                incoming[test.left] != 1 || Parents.at(test.left) != typeOf || N(test.left).kind != NodeKind.Name ||
+                N(literal) is not { kind: NodeKind.String, left: 0, right: 0, third: 0, fourth: 0, children: 0 } tag)
+                return null;
+            int text = get_token(tag.token, c).text;
+            bool function = is_text(text, "function", c);
+            if (!function && !is_text(text, "undefined", c)) return null;
+            return (test.left, function == equal);
+        }
 
         int GuardedInvocation(int read, int symbol)
         {
@@ -208,8 +249,11 @@ internal sealed partial class MlirCapturePlan
                 if (incoming[ancestor] != 1) return 0;
                 var guard = N(ancestor);
                 if (guard.kind == NodeKind.Function) return 0;
-                if (guard.kind == NodeKind.If && guard.right == child &&
-                    N(guard.left) is { kind: NodeKind.Name } condition && condition.symbol == symbol) return parent;
+                if (guard.kind != NodeKind.If) continue;
+                if (guard.right == child && N(guard.left) is { kind: NodeKind.Name } condition &&
+                    condition.symbol == symbol) return parent;
+                if (CallbackTypeTest(guard.left) is {} test && N(test.Read).symbol == symbol &&
+                    (test.PresentOnTrue ? guard.right : guard.third) == child) return parent;
             }
             return 0;
         }

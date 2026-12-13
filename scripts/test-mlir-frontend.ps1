@@ -501,6 +501,7 @@ try {
         'mlir-scheduled-list-callback','mlir-scheduled-list-callback-effect','mlir-scheduled-list-callback-multiple',
         'mlir-scheduled-list-callback-late-guard',
         'mlir-forwarded-list-callback','mlir-forwarded-list-callback-multiple','mlir-forwarded-list-callback-alias-tdz','mlir-forwarded-list-callback-write-effect',
+        'mlir-forwarded-list-callback-default-effect',
         'mlir-typed-string-array-predicates','mlir-typed-string-array-predicates-escape',
         'mlir-typed-record-copies','mlir-typed-record-copies-prototype',
         'mlir-typed-tuple-record-forwarding','mlir-typed-tuple-record-forwarding-missing','mlir-typed-tuple-record-arrays',
@@ -546,6 +547,7 @@ try {
                 'mlir-scheduled-list-callback-effect','mlir-scheduled-list-callback-multiple',
                 'mlir-scheduled-list-callback-late-guard',
                 'mlir-forwarded-list-callback-multiple','mlir-forwarded-list-callback-alias-tdz','mlir-forwarded-list-callback-write-effect',
+                'mlir-forwarded-list-callback-default-effect',
                 'mlir-typed-empty-string-array-mixed',
                 'mlir-typed-bounded-split-optional-capture','mlir-typed-bounded-split-shrink',
                 'mlir-typed-singleton-list-parameter-reassigned',
@@ -577,9 +579,10 @@ try {
         if($fixture -eq 'mlir-forwarded-list-callback'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func\.func @forward_f\d+\([^\r\n]*: i1, [^\r\n]*: i1\)' -or
+                $typedOutput -notmatch 'func\.func @run_f\d+\([^\r\n]*: i1\)' -or
                 $typedOutput -notmatch 'func\.func private @Relay_go_f\d+\([^\r\n]*: i1\)' -or
                 $typedOutput -notmatch 'func\.call @Relay_send_f\d+\([^\r\n]*\) : \(!tsnet\.number, i1\)' -or
-                $typedOutput -match 'tsnet\.clr_delegate_call|func\.call @__tsnet_(frame_|call_)'){
+                $typedOutput -match 'tsnet\.string_equal|tsnet\.clr_delegate_call|func\.call @__tsnet_(frame_|call_|typeof|is_undefined)'){
                 throw 'Expected Boolean callback arguments through direct functions and class methods'
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"

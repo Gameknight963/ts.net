@@ -2253,7 +2253,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         packedValues.Add(p.symbol, argument);
                         continue;
                     }
-                    if (p.left != 0)
+                    if (p.left != 0 && !owner.captures.HasScheduledCallbackDefault(p))
                     {
                         var missing = owner.captures.OptionalOwnedArrayParameters.Contains(p.symbol) ? Not(OwnedArrayPresent(argument))
                             : owner.captures.LocalArrayDefaults.Contains(p.symbol) ? LocalArrayDefaultIsMissing(argument)
@@ -2890,6 +2890,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 : Unpack(Call("__tsnet_uint8_read", "!tsnet.number", reference.Receiver, index));
         }
         bool EagerBinary(Node node, int id) => node.kind == NodeKind.Binary && owner.Op(node) is not ("&&" or "||") &&
+            !owner.captures.ScheduledCallbackTypeTests.ContainsKey(id) &&
             !owner.captures.OwnedArrayPresenceComparisons.ContainsKey(id) &&
             !owner.captures.PlainClasses.RecordComparisons.Contains(id) &&
             !owner.captures.PrimitiveMissingComparisons.Contains(id) &&
@@ -2996,6 +2997,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (owner.captures.ProjectedCallbackReads.Contains(id)) return Expression(N(id).left);
             if (owner.captures.ProjectedCallbackOptionValues.TryGetValue(id, out var option))
                 return CallbackOption(option.Target, option.Signature.symbol == 0 ? "i1" : owner.CallbackType(option.Signature));
+            if (owner.captures.ScheduledCallbackTypeTests.TryGetValue(id, out var callbackType))
+            {
+                var present = Expression(callbackType.Read);
+                return callbackType.PresentOnTrue ? present : Not(present);
+            }
             if (owner.captures.ByteRecordCreations.Contains(id))
                 return CreateByteRecord(id);
             if (owner.captures.ByteRecordKeyCalls.Contains(id))

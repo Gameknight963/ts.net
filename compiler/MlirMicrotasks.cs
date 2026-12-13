@@ -236,7 +236,8 @@ internal sealed partial class MlirCapturePlan
             }
             if (binding.IsParameter)
             {
-                if (storage == null || !OrdinaryForwardingParameter(binding.Source) ||
+                bool projectedDefault = projectedPresence && HasScheduledCallbackDefault(binding.Source);
+                if (storage == null || (!projectedDefault && !OrdinaryForwardingParameter(binding.Source)) ||
                     N(function.fourth).symbol == symbol || PlainClasses.Receivers.ContainsKey(symbol) ||
                     StringOrRegExpParameters.Contains(symbol)) continue;
             }

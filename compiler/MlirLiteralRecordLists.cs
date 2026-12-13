@@ -258,7 +258,8 @@ internal sealed partial class MlirPlainClasses
 
         Dictionary<int, RootCallSites> DirectCalls() =>
             directCalls ??= FindRootCallSites(c, captures, names,
-                ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol), incoming)
+                ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol), incoming,
+                canOmit: captures.HasScheduledCallbackDefault, supportsDefault: captures.HasScheduledCallbackDefault)
                 .ToDictionary(site => site.Function.symbol);
 
         Dictionary<int, RootCallSites> LocalCalls() =>

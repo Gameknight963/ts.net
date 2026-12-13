@@ -9,14 +9,15 @@ function make(count: number): Row[] {
     return rows;
 }
 
-function run(count: number, callback?: Visitor): Row[] | undefined {
+function run(count: number, callback: Visitor | undefined = undefined): Row[] | undefined {
     const done = (value: Row[]): Row[] | undefined => {
         value = value.slice().reverse();
-        if (callback) {
+        if ("undefined" === typeof callback) {
+            return value;
+        } else {
             queueMicrotask(() => { callback(value); });
             return undefined;
         }
-        return value;
     };
     if (count < 0) {
         setTimeout(() => { done(make(-count)); }, 0);
@@ -38,10 +39,10 @@ class Relay {
     go(count: number, callback?: Visitor): Row[] | undefined {
         const first: Visitor | undefined = callback;
         let second: Visitor | undefined;
-        if (count < 0) second = first;
+        if (count < 0 && typeof first === "function") second = first;
         for (let i = 0; i < 2; i++) {
             let copy: Visitor | undefined;
-            if (count < 0 && i === 0) copy = first;
+            if (count < 0 && i === 0 && typeof first !== "undefined") copy = first;
             if (count < 0) this.send(count - i - 1, copy);
         }
         const result = this.send(count, second);
@@ -52,8 +53,8 @@ class Relay {
 }
 
 const relay = new Relay();
-const omitted = relay.go(3);
+const omitted = run(3);
 if (omitted) console.log("omitted", omitted[0].count);
-const absent = relay.go(5, undefined);
+const absent = run(5, undefined);
 if (absent) console.log("absent", absent[0].count);
 relay.go(-8, rows => { console.log("callback", rows[0].count); });
