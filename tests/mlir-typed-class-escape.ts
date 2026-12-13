@@ -482,3 +482,10 @@ class NullDefaultOptions {
 }
 try { console.log(new NullDefaultOptions().read(null as unknown as { flag?: boolean })); }
 catch { console.log("null options"); }
+
+class GetterRecordResult {
+    result(): { count: number } {
+        return { get count(): number { console.log("read count"); return 3; } };
+    }
+}
+console.log(new GetterRecordResult().result().count);

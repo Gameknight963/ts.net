@@ -854,3 +854,23 @@ const freshMethodOptionsCounter = new FreshMethodOptionsCounter();
 const freshCountOptions = { count: 8 };
 console.log(freshMethodOptionsCounter.count(), freshMethodOptionsCounter.count(),
     freshMethodOptionsCounter.count(freshCountOptions), freshMethodOptionsCounter.count(freshCountOptions));
+
+interface MethodMatch { count: number; equal: boolean; }
+class RecordResultBase {
+    result(count: number, equal: boolean): MethodMatch {
+        if (equal) return { count, equal: true };
+        return { count: count + 1, equal: false };
+    }
+}
+class RecordResultDerived extends RecordResultBase {
+    override result(count: number, equal: boolean): MethodMatch {
+        return super.result(count, equal);
+    }
+}
+const recordResultReader = new RecordResultDerived();
+const firstMethodRecord = recordResultReader.result(3, true);
+const secondMethodRecord = recordResultReader.result(3, false);
+const thirdMethodRecord = recordResultReader.result(3, true);
+firstMethodRecord.count = 6;
+console.log(firstMethodRecord.count, secondMethodRecord.count, thirdMethodRecord.count,
+    firstMethodRecord.equal, secondMethodRecord.equal, firstMethodRecord === thirdMethodRecord);

@@ -664,8 +664,9 @@ internal sealed partial class MlirPlainClasses
                         !scalar || fn.right != 0 || fn.internal_continuation) return;
                     instanceGetters.Add(functionId);
                 }
-                if (resultKind == TypeKind.Array && (fn.right != 0 || fn.internal_continuation)) return;
-                if (!scalar && resultKind != TypeKind.Array)
+                bool structured = resultKind is TypeKind.Array or TypeKind.Shape;
+                if (structured && (fn.right != 0 || fn.internal_continuation)) return;
+                if (!scalar && !structured)
                 {
                     // The frontend also uses Any for TypeScript's void annotation.
                     if (resultKind is not (TypeKind.Void or TypeKind.Any or TypeKind.Unknown) ||
