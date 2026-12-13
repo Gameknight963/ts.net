@@ -4,7 +4,8 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
-    internal sealed record StringArrayCallback(int Source, int Function, int Expression, int Value, int Index, bool Some);
+    internal sealed record StringArrayCallback(int Source, int Function, int Expression, int Value, int Index, bool Some,
+        int[] SourceReads);
     internal readonly Dictionary<int, StringArrayCallback> StringPredicates = [];
 
     void PlanStringArrayCallbacks(Compiler c, bool mapping)
@@ -42,8 +43,8 @@ internal sealed partial class MlirCapturePlan
             var body = N(fn.left);
             var result = body.kind == NodeKind.Block ? N(body.children) : body;
             if (result is not { kind: NodeKind.Return, left: not 0, next: 0 } ||
-                !ClosedCallback(result.left, value.symbol, index.symbol)) continue;
-            candidates.Add(id, new(source, fn.symbol, result.left, value.symbol, index.symbol, some));
+                !ClosedCallback(id, source, result.left, value.symbol, index.symbol, out var sourceReads)) continue;
+            candidates.Add(id, new(source, fn.symbol, result.left, value.symbol, index.symbol, some, sourceReads));
         }
         if (candidates.Count == 0) return;
 
@@ -57,15 +58,19 @@ internal sealed partial class MlirCapturePlan
             PlainClasses.ErasedFunctions.Add(predicate.Function);
             if (mapping)
                 StringMaps.Add(N(id).children, new(predicate.Source, predicate.Expression, predicate.Value,
-                    predicate.Index, StringInput: true));
+                    predicate.Index, StringInput: true, SourceReads: predicate.SourceReads));
             else
                 StringPredicates.Add(id, predicate);
         }
 
         bool Scalar(Node node, TypeKind kind) => node.type != 0 && get_type(node.type, c).kind == kind;
 
-        bool ClosedCallback(int expression, int value, int index)
+        bool ClosedCallback(int call, int source, int expression, int value, int index, out int[] sourceReads)
         {
+            sourceReads = null;
+            List<int> reads = null;
+            bool allowFieldRead = mapping && PlainClasses.RequiredStringFieldMaps.Contains(call);
+            var sourceMember = N(source);
             var pending = new Stack<int>();
             pending.Push(expression);
             while (pending.TryPop(out int id))
@@ -73,9 +78,16 @@ internal sealed partial class MlirCapturePlan
                 var node = N(id);
                 if (incoming[id] != 1 || node.kind is NodeKind.FunctionValue or NodeKind.ClassValue or
                     NodeKind.ResolveThis or NodeKind.Arguments) return false;
-                if (node.kind == NodeKind.Name && !IsConsoleReceiver(id, node) &&
-                    (node.symbol == 0 || node.symbol != value && node.symbol != index ||
-                     !MlirPlainClasses.ReadOnlyUse(id, c, Parents))) return false;
+                if (node.kind == NodeKind.Name && !IsConsoleReceiver(id, node))
+                {
+                    if (node.symbol == 0 || !MlirPlainClasses.ReadOnlyUse(id, c, Parents)) return false;
+                    if (node.symbol != value && node.symbol != index)
+                    {
+                        int read = SourceFieldRead(id, node);
+                        if (read == 0) return false;
+                        (reads ??= []).Add(read);
+                    }
+                }
                 if (node.left != 0) pending.Push(node.left);
                 if (node.right != 0) pending.Push(node.right);
                 if (node.third != 0) pending.Push(node.third);
@@ -83,7 +95,21 @@ internal sealed partial class MlirCapturePlan
                 for (int child = node.children; child != 0 && child != node.fourth; child = N(child).next)
                     pending.Push(child);
             }
+            sourceReads = reads?.ToArray();
             return true;
+
+            int SourceFieldRead(int id, Node name)
+            {
+                if (!allowFieldRead || N(sourceMember.left).symbol != name.symbol) return 0;
+                int property = Parents.at(id);
+                var member = N(property);
+                if (member is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } ||
+                    member.left != id || member.name != sourceMember.name) return 0;
+                int access = Parents.at(property);
+                return N(access) is { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } item &&
+                    item.left == property && Scalar(N(item.right), TypeKind.Number) &&
+                    MlirPlainClasses.ReadOnlyUse(access, c, Parents) ? property : 0;
+            }
         }
 
         bool IsConsoleReceiver(int id, Node name)

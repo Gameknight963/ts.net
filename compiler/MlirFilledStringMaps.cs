@@ -4,7 +4,8 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
-    internal sealed record StringMap(int Source, int Expression, int Value, int Index, bool StringInput = false);
+    internal sealed record StringMap(int Source, int Expression, int Value, int Index, bool StringInput = false,
+        int[] SourceReads = null);
     internal readonly Dictionary<int, StringMap> StringMaps = [];
 
     void PlanFilledStringMaps(Compiler c)
@@ -113,6 +114,9 @@ internal sealed partial class MlirFrontend
                     : Unpack(Call("__tsnet_read_numeric_array", "!tsnet.number", source, key)));
             if (mapping.Index != 0)
                 packedValues.Add(mapping.Index, mapping.StringInput ? FromInt32(index, unsigned: true) : index);
+            if (mapping.SourceReads != null)
+                foreach (int read in mapping.SourceReads)
+                    packedReads.Add(read, (source, default, source.Type));
             try
             {
                 var item = StringOperand(mapping.Expression);
@@ -125,6 +129,8 @@ internal sealed partial class MlirFrontend
             {
                 if (mapping.Value != 0) packedValues.Remove(mapping.Value);
                 if (mapping.Index != 0) packedValues.Remove(mapping.Index);
+                if (mapping.SourceReads != null)
+                    foreach (int read in mapping.SourceReads) packedReads.Remove(read);
             }
             var one = mapping.StringInput ? Integer(1) : Constant(1);
             string add = mapping.StringInput ? "addi" : "addf";

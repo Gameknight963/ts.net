@@ -55,7 +55,7 @@ internal sealed partial class MlirPlainClasses
         if (function.children == 0 || !OrdinaryForwardingParameter(cell) || inputLayout == null && !Scalar(cell, TypeKind.String) ||
             cell.next != 0 && (!OrdinaryForwardingParameter(index) || !Scalar(index, TypeKind.Number) || index.next != 0))
             return null;
-        if (captures.Captured.Contains(cell.symbol) || cell.next != 0 && captures.Captured.Contains(index.symbol)) return null;
+        if (cell.next != 0 && captures.Captured.Contains(index.symbol)) return null;
         var body = N(function.left);
         var exit = body.kind == NodeKind.Block ? N(body.children) : body;
         if (exit is not { kind: NodeKind.Return, left: not 0, next: 0 } || incoming[exit.left] != 1) return null;
@@ -97,6 +97,13 @@ internal sealed partial class MlirPlainClasses
                 pending.Push(child);
         }
         if (!names[cell.symbol].All(ReadOnly) || cell.next != 0 && !names[index.symbol].All(ReadOnly)) return null;
+        if (captures.Captured.Contains(cell.symbol))
+        {
+            if (stringFieldMaps == null) return null;
+            var nested = stringFieldMaps.Keys.Select(call => N(N(call).children).left).ToHashSet();
+            if (names[cell.symbol].Select(FunctionOwner).Any(owner => owner != arrow.left && !nested.Contains(owner)))
+                return null;
+        }
         return new(method.left, arrow.left, arrow.symbol, exit.left, cell.symbol, index.symbol, fields, captured.ToArray(),
             recordReads, initializers?.GetValueOrDefault(exit.left), stringFieldMaps);
 
@@ -154,6 +161,10 @@ internal sealed partial class MlirPlainClasses
     internal void FinishRecordMapCaptures(Compiler c, MlirCapturePlan captures)
     {
         if (RecordMaps.Count == 0) return;
+        // The only nested references approved by the string-map planner use its
+        // already evaluated array, so the erased outer callback needs no cell.
+        foreach (var plan in RecordMaps.Values)
+            if (plan.Map.StringFieldMaps != null) captures.Captured.Remove(plan.Map.CellParameter);
         var borrowers = RecordMaps.Values.SelectMany(plan =>
             plan.Map.CapturedSymbols.Select(symbol => (Symbol: symbol, Function: plan.Map.FunctionId)))
             .ToLookup(entry => entry.Symbol, entry => entry.Function);
