@@ -6,16 +6,19 @@ internal sealed partial class MlirCapturePlan
 {
     internal readonly Dictionary<int, int> RecursiveImmediateEntries = [];
 
-    void PlanRecursiveImmediateCalls(Compiler c, int[] incoming, int[] references,
+    sealed record RecursiveImmediateCall(int Binding, int Factory, MlirPlainClasses.RootCallSites Sites);
+
+    Dictionary<int, RecursiveImmediateCall> FindRecursiveImmediateCalls(Compiler c, int[] incoming, int[] references,
         IReadOnlyDictionary<int, int> schedulers)
     {
+        var selected = new Dictionary<int, RecursiveImmediateCall>();
         Node N(int id) => id == 0 ? default : get_node(id, c);
         bool Token(Node node, string text) => is_text(get_token(node.token, c).text, text, c);
         var candidates = Enumerable.Range(1, c.node_store.count()).Where(id =>
             N(id) is { kind: NodeKind.Call } call && PlainCall(id) &&
             N(call.left) is { kind: NodeKind.Call } factoryCall && Token(factoryCall, "call") &&
             PlainCall(call.left) && Discarded(id)).ToArray();
-        if (candidates.Length == 0) return;
+        if (candidates.Length == 0) return selected;
         var names = references.ToLookup(id => N(id).symbol);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var values = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.FunctionValue)
@@ -48,11 +51,7 @@ internal sealed partial class MlirCapturePlan
             bool scheduled = false;
             if (LocalArrowCalls.ContainsKey(entry) || !names[binding.symbol].All(CollectSelfCall) || !scheduled) continue;
             var sites = new MlirPlainClasses.RootCallSites(implementation, calls.ToArray(), calls.Select(_ => Array.Empty<int>()).ToArray());
-            SelectDirectLocalFunction(binding.symbol, new(sites, []));
-            VoidDirectArrows.Add(implementation.symbol);
-            RecursiveImmediateEntries.Add(implementation.symbol, entry);
-            PlainClasses.ErasedFunctions.Add(factory.symbol);
-            Captured.Remove(binding.symbol);
+            selected.Add(implementation.symbol, new(binding.symbol, factory.symbol, sites));
 
             bool CollectSelfCall(int read)
             {
@@ -76,6 +75,7 @@ internal sealed partial class MlirCapturePlan
                 return true;
             }
         }
+        return selected;
 
         bool PlainCall(int id) => incoming[id] == 1 &&
             N(id) is { kind: NodeKind.Call, left: not 0, right: 0, third: 0, fourth: 0, children: 0 };

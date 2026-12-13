@@ -5,16 +5,20 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal readonly HashSet<int> ScheduledLocalHelpers = [];
+    // Record flow analysis needs the call sites before the helper and its state are emitted.
+    readonly Dictionary<int, MlirPlainClasses.RootCallSites> scheduledRecordCallCandidates = [];
 
-    void PlanScheduledLocalCalls(Compiler c, int[] incoming, int[] references,
-        IReadOnlyDictionary<int, int> schedulers)
+    Dictionary<int, (int Binding, MlirPlainClasses.RootCallSites Sites)> FindScheduledLocalCalls(
+        Compiler c, int[] incoming, int[] references, IReadOnlyDictionary<int, int> schedulers,
+        IReadOnlyDictionary<int, RecursiveImmediateCall> immediate)
     {
+        var selected = new Dictionary<int, (int Binding, MlirPlainClasses.RootCallSites Sites)>();
         Node N(int id) => id == 0 ? default : get_node(id, c);
         var candidates = Declarations.Where(entry => entry.Value.Scope > 0 && !entry.Value.IsVar &&
             !entry.Value.IsParameter && entry.Value.Source is { kind: NodeKind.Variable, constant: true, left: not 0,
                 right: 0, third: 0, fourth: 0 } source && Captured.Contains(source.symbol) &&
             N(source.left).kind == NodeKind.FunctionValue).ToArray();
-        if (candidates.Length == 0) return;
+        if (candidates.Length == 0) return selected;
         var names = references.ToLookup(id => N(id).symbol);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var values = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.FunctionValue)
@@ -57,11 +61,8 @@ internal sealed partial class MlirCapturePlan
                 int symbol = sites.Function.symbol;
                 bool acrossCallback = false;
                 var ready = new Dictionary<int, bool>();
-                if (ScheduledLocalHelpers.Contains(symbol) || !sites.Calls.All(ReadyAt) || !acrossCallback) continue;
-                SelectDirectLocalFunction(binding, new(sites, []));
-                MarkVoidDirectArrow(sites, c);
-                ScheduledLocalHelpers.Add(symbol);
-                Captured.Remove(binding);
+                if (selected.ContainsKey(symbol) || !sites.Calls.All(ReadyAt) || !acrossCallback) continue;
+                selected.Add(symbol, (binding, sites));
                 changed = true;
 
                 bool ReadyAt(int site)
@@ -74,20 +75,37 @@ internal sealed partial class MlirCapturePlan
                     else if (caller != 0 && InsideFunctionBody(site, caller, incoming, c))
                     {
                         int target = N(caller).symbol;
-                        if (RecursiveImmediateEntries.TryGetValue(target, out int entry))
-                            proved = ReadyAt(entry);
+                        if (immediate.TryGetValue(target, out var recursive))
+                            proved = ReadyAt(recursive.Sites.Calls[0]);
                         else if (schedulers.TryGetValue(caller, out int scheduler) && Parents.at(caller) == N(scheduler).children)
                         {
                             acrossCallback = true;
                             proved = ReadyAt(scheduler);
                         }
-                        else if (ScheduledLocalHelpers.Contains(target))
-                            proved = LocalArrowFunctions[target].Sites.Calls.All(ReadyAt);
+                        else if (selected.TryGetValue(target, out var helper))
+                            proved = helper.Sites.Calls.All(ReadyAt);
                     }
                     return ready[site] = proved;
                 }
             }
         } while (changed);
+        return selected;
+    }
+
+    void PlanScheduledRecordCallCandidates(Compiler c)
+    {
+        if (ScheduledCallRoutes(c) is not {} routes) return;
+        var immediate = FindRecursiveImmediateCalls(c, routes.Incoming, routes.References, routes.Schedulers);
+        var existing = localArrowCandidates.Values.Select(arrow => arrow.Sites).ToArray();
+        var functions = existing.Select(site => site.Function.symbol).ToHashSet();
+        var calls = existing.SelectMany(site => site.Calls).ToHashSet();
+        foreach (var (symbol, (_, sites)) in FindScheduledLocalCalls(c,
+            routes.Incoming, routes.References, routes.Schedulers, immediate))
+        {
+            if (functions.Contains(symbol) || sites.Calls.Any(calls.Contains)) continue;
+            scheduledRecordCallCandidates.Add(symbol, sites);
+            calls.UnionWith(sites.Calls);
+        }
     }
 
     internal bool IsScheduledLocalCall(int symbol) =>

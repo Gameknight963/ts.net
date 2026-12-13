@@ -162,26 +162,47 @@ internal sealed partial class MlirCapturePlan
             is_text(get_token(target.token, c).text, "setTimeout", c);
     }
 
-    void PlanScheduledCallbackState(Compiler c)
-    {
-        if (TypedScheduledCalls.Count == 0 || Captured.Count == 0) return;
-        Node N(int id) => id == 0 ? default : get_node(id, c);
-        int Owner(int id)
-        {
-            while (id != 0 && N(id).kind != NodeKind.Function) id = Parents.at(id);
-            return id;
-        }
+    sealed record ScheduledRoutes(int[] References, int[] Incoming, Dictionary<int, int> Schedulers);
 
+    ScheduledRoutes ScheduledCallRoutes(Compiler c)
+    {
+        if (TypedScheduledCalls.Count == 0 || Captured.Count == 0) return null;
+        Node N(int id) => get_node(id, c);
         var references = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name).ToArray();
-        if (references.Any(id => is_text(N(id).name, "eval", c))) return;
+        if (references.Any(id => is_text(N(id).name, "eval", c))) return null;
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var schedulers = TypedScheduledCalls.Where(entry => !PlainClasses.Methods.Contains(entry.Value.Callback.symbol) &&
                 !PlainClasses.ClosureMethods.ContainsKey(entry.Value.Callback.symbol) &&
                 !LocalArrowFunctions.ContainsKey(entry.Value.Callback.symbol) &&
                 !TypedCallbackTargets.Contains(entry.Value.Callback.symbol))
             .ToDictionary(entry => get_symbol(entry.Value.Callback.symbol, c).function, entry => entry.Key);
-        PlanRecursiveImmediateCalls(c, incoming, references, schedulers);
-        PlanScheduledLocalCalls(c, incoming, references, schedulers);
+        return new(references, incoming, schedulers);
+    }
+
+    void PlanScheduledCallbackState(Compiler c)
+    {
+        if (ScheduledCallRoutes(c) is not {} routes) return;
+        var (references, incoming, schedulers) = routes;
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        int Owner(int id) => scalar_owner(id, Parents, c);
+
+        var immediate = FindRecursiveImmediateCalls(c, incoming, references, schedulers);
+        var helpers = FindScheduledLocalCalls(c, incoming, references, schedulers, immediate);
+        foreach (var (symbol, call) in immediate)
+        {
+            SelectDirectLocalFunction(call.Binding, new(call.Sites, []));
+            VoidDirectArrows.Add(symbol);
+            RecursiveImmediateEntries.Add(symbol, call.Sites.Calls[0]);
+            PlainClasses.ErasedFunctions.Add(call.Factory);
+            Captured.Remove(call.Binding);
+        }
+        foreach (var (symbol, (binding, sites)) in helpers)
+        {
+            SelectDirectLocalFunction(binding, new(sites, []));
+            MarkVoidDirectArrow(sites, c);
+            ScheduledLocalHelpers.Add(symbol);
+            Captured.Remove(binding);
+        }
         var names = references.Where(id => Captured.Contains(N(id).symbol)).ToLookup(id => N(id).symbol);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var states = new Dictionary<int, (Dictionary<int, MlirPlainClasses.Field> Fields, HashSet<int> Targets)>();

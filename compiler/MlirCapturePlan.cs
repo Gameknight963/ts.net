@@ -366,6 +366,7 @@ internal sealed partial class MlirCapturePlan
             result.PlainClasses.SelectFunctionConstructors(c, result);
             result.PlainClasses.SelectPrototypeRecords(c, result);
             result.PlanTypedScheduledCalls(c);
+            result.PlanScheduledRecordCallCandidates(c);
             result.PlainClasses.SelectLiteralLists(c, result);
             result.PlanTypedClosures(c);
             result.PlanTypedPromises(c);
@@ -437,6 +438,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanBoundedStringArrayReads(c);
             result.TrimLocalArrowCaptures(c);
             result.PlanScheduledCallbackState(c);
+            result.ValidateRequiredLocalRecordCalls();
             if (getterBranches != null)
             {
                 foreach (var (statement, expected) in getterBranches)

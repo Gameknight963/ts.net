@@ -32,7 +32,7 @@ internal sealed partial class MlirCapturePlan
     readonly Dictionary<int, MlirPlainClasses.RootCallSites> localRecordCalls = [];
 
     internal IEnumerable<MlirPlainClasses.RootCallSites> LocalRecordCallCandidates =>
-        localArrowCandidates.Values.Select(arrow => arrow.Sites);
+        localArrowCandidates.Values.Select(arrow => arrow.Sites).Concat(scheduledRecordCallCandidates.Values);
 
     internal void RequireLocalRecordCalls(MlirPlainClasses.RootCallSites sites)
     {
@@ -504,11 +504,27 @@ internal sealed partial class MlirCapturePlan
         foreach (var sites in ModuleArrows.Values.Concat(ImmediateArrows.Values)
             .Concat(LocalArrowFunctions.Values.Select(arrow => arrow.Sites)))
             MarkVoidDirectArrow(sites, c);
-        if (afterRecordArguments && localRecordCalls.Values.Any(sites =>
-            !LocalArrowFunctions.ContainsKey(sites.Function.symbol) ||
-            sites.Calls.Any(call => LocalArrowCalls.GetValueOrDefault(call)?.Sites.Function.symbol != sites.Function.symbol)))
+        if (afterRecordArguments) ValidateRequiredLocalRecordCalls(allowScheduledCandidates: true);
+    }
+
+    void ValidateRequiredLocalRecordCalls(bool allowScheduledCandidates = false)
+    {
+        if (localRecordCalls.Values.Any(sites =>
+        {
+            int symbol = sites.Function.symbol;
+            if (LocalArrowFunctions.TryGetValue(symbol, out var arrow))
+                return sites.Calls.Any(call => LocalArrowCalls.GetValueOrDefault(call)?.Sites.Function.symbol != symbol) ||
+                    (scheduledRecordCallCandidates.ContainsKey(symbol) && !Matches(arrow.Sites, sites));
+            return !allowScheduledCandidates || !scheduledRecordCallCandidates.TryGetValue(symbol, out var candidate) ||
+                !Matches(candidate, sites);
+        }))
             throw new MlirTypedRejectionException(
                 "Dynamic code is disabled. Passing records through a local function needs typed calls.");
+
+        static bool Matches(MlirPlainClasses.RootCallSites actual, MlirPlainClasses.RootCallSites expected) =>
+            actual.Calls.SequenceEqual(expected.Calls) &&
+            actual.Arguments.Length == expected.Arguments.Length &&
+            actual.Arguments.Zip(expected.Arguments).All(pair => pair.First.SequenceEqual(pair.Second));
     }
 
     void MarkVoidDirectArrow(MlirPlainClasses.RootCallSites sites, Compiler c)
