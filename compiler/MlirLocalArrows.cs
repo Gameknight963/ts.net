@@ -51,7 +51,7 @@ internal sealed partial class MlirCapturePlan
         var candidates = Declarations.Where(entry => entry.Value.Scope > 0 && !entry.Value.IsVar &&
             !entry.Value.IsParameter && entry.Value.Source is
                 { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } &&
-            N(entry.Value.Source.left).kind == NodeKind.FunctionValue).ToArray();
+            N(LocalFunctionInitializer(entry.Value.Source, c)).kind == NodeKind.FunctionValue).ToArray();
         if (candidates.Length == 0) return;
 
         var ids = Enumerable.Range(1, c.node_store.count());
@@ -70,10 +70,12 @@ internal sealed partial class MlirCapturePlan
             if (declarations[local.symbol].Count() != 1 || incoming[id] != 1 ||
                 incoming[local.left] != 1 || Parent(local.left) != id) continue;
 
-            var value = N(local.left);
+            int initializer = LocalFunctionInitializer(local, c);
+            var value = N(initializer);
             if (value is not { symbol: not 0, left: not 0, right: 0, third: 0, fourth: 0, children: 0, constant: false } ||
                 LoopClosureSnapshots.ContainsKey(value.symbol) ||
-                Parent(value.left) != local.left || get_symbol(value.symbol, c).function != value.left ||
+                incoming[initializer] != 1 || Parent(value.left) != initializer ||
+                get_symbol(value.symbol, c).function != value.left ||
                 functionValues[value.symbol].Count() != 1 || names.Contains(value.symbol)) continue;
 
             int owner = Owner(id);

@@ -258,6 +258,7 @@ internal sealed partial class MlirCapturePlan
         {
             result.PlanDirectArrows(c);
             result.PlanModuleFunctionAliases(c);
+            result.PlanEmptyOptions(c);
             result.PlanTypedArrays(c);
             result.PlanTextDecoders(c);
             result.PlanTextEncoders(c);

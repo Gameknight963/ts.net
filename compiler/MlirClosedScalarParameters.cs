@@ -13,7 +13,7 @@ internal sealed partial class MlirCapturePlan
         Node N(int id) => get_node(id, c);
         bool ErasedRequired(Node parameter) => !parameter.constant && get_type(parameter.type, c).kind == TypeKind.Any &&
             OrdinaryForwardingParameter(parameter);
-        bool Candidate(Node parameter) => parameter.type != 0 && (beforeLocalArrows
+        bool Candidate(Node parameter) => parameter.type != 0 && !EmptyOptionParameters.Contains(parameter.symbol) && (beforeLocalArrows
             ? ErasedRequired(parameter) && (!Captured.Contains(parameter.symbol) || CapturedOnlyByLocalArrows(parameter.symbol))
             : !Captured.Contains(parameter.symbol) && !OmittedParameters.Contains(parameter.symbol) &&
                 (ErasedRequired(parameter) || MlirPlainClasses.OptionalRecordCandidate(parameter, c)));
@@ -168,22 +168,26 @@ internal sealed partial class MlirFrontend
     {
         bool? OmittedOptionCondition(int id, int budget = 64)
         {
-            if (budget == 0 || owner.captures.OmittedParameters.Count == 0) return null;
+            if (budget == 0 || owner.captures.OmittedParameters.Count == 0 && owner.captures.EmptyOptionReads.Count == 0)
+                return null;
             var node = N(id);
-            if (node.kind == NodeKind.Name && owner.captures.IsOmittedOptionBinding(node.symbol)) return false;
+            if (IsAbsent(id)) return false;
             if (node.kind == NodeKind.Unary && owner.Op(node) == "!")
                 return !OmittedOptionCondition(node.left, budget - 1);
             if (node.kind != NodeKind.Binary) return null;
             string op = owner.Op(node);
-            if (op is "===" or "!==" && (IsAbsentComparison(node.left, node.right) || IsAbsentComparison(node.right, node.left)))
-                return op == "===";
+            if (op is "===" or "!==" or "==" or "!=" &&
+                (IsAbsentComparison(node.left, node.right) || IsAbsentComparison(node.right, node.left)))
+                return op is "===" or "==";
             if (op is not ("&&" or "||")) return null;
             if (OmittedOptionCondition(node.left, budget - 1) is not bool left) return null;
             return left == (op == "||") ? left : OmittedOptionCondition(node.right, budget - 1);
 
-            bool IsAbsentComparison(int variable, int literal) =>
-                N(variable) is { kind: NodeKind.Name } name && owner.captures.IsOmittedOptionBinding(name.symbol) &&
-                N(literal) is { kind: NodeKind.Undefined, left: 0, right: 0, third: 0, fourth: 0, children: 0 };
+            bool IsAbsent(int expression) => owner.captures.EmptyOptionReads.Contains(expression) ||
+                N(expression) is { kind: NodeKind.Name } name && owner.captures.IsOmittedOptionBinding(name.symbol);
+            bool IsAbsentComparison(int variable, int literal) => IsAbsent(variable) &&
+                N(literal) is { left: 0, right: 0, third: 0, fourth: 0, children: 0 } value &&
+                (value.kind == NodeKind.Undefined || value.kind == NodeKind.Null && op is "==" or "!=");
         }
     }
 }

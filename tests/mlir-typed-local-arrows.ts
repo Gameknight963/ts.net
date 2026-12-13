@@ -96,3 +96,27 @@ function countRecordLines(count: number): number {
 collectLines("one\ntwo\nthree", 3);
 collectLines("", 0);
 console.log(countRecordLines(0), countRecordLines(2));
+
+type ScanOptions = {
+    compareLine?: (actual: string, expected: string) => boolean;
+    extra?: number;
+    enabled?: boolean;
+};
+
+function scanLines(text: string, options: ScanOptions = {}): number {
+    const lines = text.split(",");
+    const compare = options.compareLine || ((actual: string, expected: string): boolean => actual === expected);
+    function visitLine(index: number): number {
+        if (index >= lines.length) return 0;
+        return (compare(lines[index], "target") ? 1 : 0) + visitLine(index + 1);
+    }
+    const extra = options.extra ?? 5;
+    if (options.enabled || options.enabled == null) return visitLine(0) + extra;
+    return 100;
+}
+
+function scanWithOptions(text: string, options: ScanOptions = {}): number {
+    return scanLines(text, options);
+}
+
+console.log(scanLines("target,other,target"), scanWithOptions("target"), scanWithOptions("other", {}));

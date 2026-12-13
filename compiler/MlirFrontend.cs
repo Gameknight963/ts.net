@@ -493,6 +493,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             captures.ByteLengthNumberFallbacks.Contains(node.left)) return "f64";
         if (captures.OptionalOwnedArrayLengthBindings.Contains(node.symbol)) return "f64";
         if (captures.TextEncoderBindings.Contains(node.symbol)) return "i1";
+        if (captures.EmptyOptionParameters.Contains(node.symbol)) return "i1";
         if (captures.TextDecoderBindings.Contains(node.symbol)) return TextDecoderStorage;
         if (captures.DateTimestampBindings.Contains(node.symbol)) return "f64";
         if (captures.RegExpMatchBindings.Contains(node.symbol)) return MlirCapturePlan.RegExpMatchStorage;
@@ -2236,6 +2237,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         argument = Merge(missing, () => Expression(p.left), () => argument with { Defined = null }, p);
                     }
                     Store(p.symbol, argument, initialize: true); initialized.Add(p.symbol);
+                    if (owner.captures.EmptyOptionParameters.Contains(p.symbol)) continue;
                     if (p.right != 0) BindingPattern(p.right, Convert(argument, "!tsnet.value", p));
                 }
                 if (owner.captures.Enabled) EnterScope(-FunctionId, parameterFrame: Environment());
@@ -3084,6 +3086,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.FunctionValue:
                     return owner.captures.PlainClasses.ClosureObjects.TryGetValue(id, out var returnedState)
                         ? ConstructClosureObject(n, returnedState) : FunctionValue(n);
+                    if (owner.captures.EmptyOptionReads.Contains(n.left)) return Text("undefined");
                 case NodeKind.ResolveThis:
                     if (owner.captures.PlainClasses.Receivers.ContainsKey(N(n.left).symbol))
                         return Expression(n.left);
@@ -3244,6 +3247,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return FromInt32(Instruction($"arith.xori {integer.Name}, {mask.Name} : i32", "i32"), false);
                     }
                     if (op == "!") return Not(Condition(n.left));
+                    if (owner.captures.EmptyOptionReads.Contains(n.left)) return Expression(n.right);
                     throw Error(n, "Unsupported unary operator " + op);
                 }
                 case NodeKind.Binary:
@@ -3309,6 +3313,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.RecordListWrites.TryGetValue(id, out int? offset))
                         return WriteClrList(n, offset);
                     if (owner.captures.RegExpWrites.Contains(id)) return WriteTypedRegExp(n);
+                        if (op == "||" && owner.captures.EmptyOptionReads.Contains(n.left))
+                            return Expression(n.right);
                     if (owner.captures.ErrorFieldWrites.TryGetValue(id, out var errorWrite)) return AssignClrField(n, errorWrite);
                     if (owner.captures.PlainClasses.Writes.TryGetValue(id, out var writtenField))
                         return AssignClrField(n, writtenField);
@@ -3676,6 +3682,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return PropertyRead(PropertyReference(n), n);
                 default: throw Error(n, "Unsupported expression " + n.kind);
             }
+                    if (owner.captures.EmptyOptionReads.Contains(id)) return Undefined();
         }
         Value EmitDirectCall(Node n, Node callee, Value? closure = null)
         {
@@ -3783,6 +3790,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 if (id != 0 && N(id).left != 0) DiscardExpression(N(id).left);
                 return Boolean(false) with { Defined = Boolean(false).Name };
+            }
+            if (owner.captures.EmptyOptionParameters.Contains(parameter.symbol))
+            {
+                if (!owner.captures.EmptyOptionArguments.Contains(id))
+                    throw RejectTyped(parameter, "The direct call needs a proven empty options argument");
+                return Boolean(false);
             }
             if ((id == 0 || N(id).kind == NodeKind.Undefined) &&
                 (owner.captures.StringDefaultParameters.Contains(parameter.symbol) ||

@@ -1,0 +1,108 @@
+using static Tsnet.Compiler.CompilerFunctions;
+
+namespace Tsnet.Compiler;
+
+internal sealed partial class MlirCapturePlan
+{
+    internal readonly HashSet<int> EmptyOptionParameters = [];
+    internal readonly HashSet<int> EmptyOptionReads = [];
+    internal readonly HashSet<int> EmptyOptionArguments = [];
+
+    sealed record EmptyOptionPlan(int[] Actuals)
+    {
+        internal readonly HashSet<int> Links = [];
+        internal readonly List<int> Reads = [];
+        internal bool Invalid;
+        internal bool HasEntry;
+    }
+
+    void PlanEmptyOptions(Compiler c)
+    {
+        Node N(int id) => get_node(id, c);
+        bool EmptyObject(int id) => id != 0 && N(id) is
+            { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false };
+        bool EmptyDefault(Node p) => OrdinaryForwardingParameter(p with { left = 0 }) &&
+            p.constant && EmptyObject(p.left);
+        if (!Declarations.Values.Any(binding => binding.IsParameter && EmptyDefault(binding.Source))) return;
+
+        var ids = Enumerable.Range(1, c.node_store.count());
+        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        var values = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
+        var plans = new Dictionary<int, EmptyOptionPlan>();
+        foreach (var (function, _, calls) in MlirPlainClasses.FindRootCallSites(c, this, names,
+            values, incoming, canOmit: EmptyDefault, supportsDefault: EmptyDefault))
+        {
+            int position = 0;
+            foreach (int id in MlirPlainClasses.CallbackNodes(c, function.children))
+            {
+                var parameter = N(id);
+                int symbol = parameter.symbol;
+                if (EmptyDefault(parameter) && incoming[parameter.left] == 1 &&
+                    !Captured.Contains(symbol) && declarations[symbol].Count() == 1)
+                    plans.TryAdd(symbol, new(calls.Select(call => call[position]).ToArray()));
+                position++;
+            }
+        }
+
+        var forwards = new HashSet<int>();
+        foreach (var (symbol, plan) in plans)
+            foreach (int argument in plan.Actuals)
+            {
+                if (argument == 0 || incoming[argument] == 1 &&
+                    (EmptyObject(argument) || IsExplicitUndefined(argument, c)))
+                    plan.HasEntry = true;
+                else if (incoming[argument] == 1 && N(argument) is { kind: NodeKind.Name } source &&
+                    plans.TryGetValue(source.symbol, out var input))
+                {
+                    plan.Links.Add(source.symbol);
+                    input.Links.Add(symbol);
+                    forwards.Add(argument);
+                }
+                else plan.Invalid = true;
+            }
+
+        foreach (var (symbol, plan) in plans)
+            foreach (int reference in names[symbol])
+            {
+                if (forwards.Contains(reference)) continue;
+                int read = Parents.at(reference);
+                if (read == 0 || incoming[reference] != 1 || incoming[read] != 1 ||
+                    N(read) is not { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } member ||
+                    member.left != reference || MlirPlainClasses.InheritedObjectProperty(member.name, c) ||
+                    !MlirPlainClasses.ReadOnlyUse(read, c, Parents))
+                    plan.Invalid = true;
+                else plan.Reads.Add(read);
+            }
+
+        // A forwarded parameter can be erased only if both ends agree and
+        // no use can observe the object itself.
+        var visited = new HashSet<int>();
+        foreach (int symbol in plans.Keys)
+        {
+            if (!visited.Add(symbol)) continue;
+            var component = new List<int> { symbol };
+            for (int i = 0; i < component.Count; i++)
+                foreach (int linked in plans[component[i]].Links)
+                    if (visited.Add(linked)) component.Add(linked);
+            if (component.Any(member => plans[member].Invalid) ||
+                !component.Any(member => plans[member].HasEntry)) continue;
+            foreach (int member in component)
+            {
+                EmptyOptionParameters.Add(member);
+                EmptyOptionReads.UnionWith(plans[member].Reads);
+                EmptyOptionArguments.UnionWith(plans[member].Actuals);
+            }
+        }
+    }
+
+    int LocalFunctionInitializer(Node binding, Compiler c)
+    {
+        var initializer = get_node(binding.left, c);
+        return binding.constant && initializer is { kind: NodeKind.Binary, right: not 0 } &&
+            EmptyOptionReads.Contains(initializer.left) &&
+            is_text(get_token(initializer.token, c).text, "||", c) ? initializer.right : binding.left;
+    }
+}
