@@ -5,7 +5,7 @@ interface Row { value: number }
 function makeRows(count: number): any[] {
     const rows: Row[] = [];
     for (let i: number = 0; i < count; i++) rows.push({ value: i + 10 });
-    return rows;
+    return rows as any[];
 }
 
 function read(row: Row | Row[] | undefined): number {

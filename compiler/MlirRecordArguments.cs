@@ -47,8 +47,9 @@ internal sealed partial class MlirPlainClasses
                 children: 0, constant: false, type: not 0 } ||
             !is_text(get_token(node.token, c).text, "as", c)) return false;
         var type = get_type(node.type, c);
+        // List callers audit the original elements and every consumer of the assertion.
         return list ? type is { kind: TypeKind.Array, element: not 0 } &&
-            get_type(type.element, c).kind == TypeKind.Shape : type.kind == TypeKind.Shape;
+            get_type(type.element, c).kind is TypeKind.Shape or TypeKind.Any : type.kind == TypeKind.Shape;
     }
 
     // The assertion identifies a candidate receiver. Its layout and presence still need proof.
