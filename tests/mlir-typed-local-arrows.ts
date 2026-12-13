@@ -67,3 +67,32 @@ function walkText(text: string, limit: number): void {
 
 walkText("one\ntwo", 2);
 walkText("abc\ndef", 1);
+
+function collectLines(text: string, count: number): void {
+    const lines = text.split("\n");
+    function even(index: number, output: string[] = []): number {
+        if (index >= count) return output.length;
+        output.push(lines[index]);
+        return odd(index + 1, output);
+    }
+    function odd(index: number, output: string[]): number {
+        if (index >= count) return output.length;
+        output.push(lines[index]);
+        return even(index + 1, output);
+    }
+    console.log(even(0), even(0, ["prefix"]), even(0));
+}
+
+function countRecordLines(count: number): number {
+    const rows: { lines: string[] }[] = [];
+    rows.push({ lines: ["one", "two"] });
+    function countLetters(lines: string[], index: number): number {
+        if (index >= count) return 0;
+        return lines[index].length + countLetters(lines, index + 1);
+    }
+    return rows.length === 1 ? countLetters(rows[0].lines, 0) : 0;
+}
+
+collectLines("one\ntwo\nthree", 3);
+collectLines("", 0);
+console.log(countRecordLines(0), countRecordLines(2));

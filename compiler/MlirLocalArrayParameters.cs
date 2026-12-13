@@ -46,7 +46,9 @@ internal sealed partial class MlirCapturePlan
         var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
             .ToLookup(id => N(id).symbol);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
-        var plans = new List<(int Symbol, string Storage, TypeKind Element, HashSet<int> Literals, bool HasDefault)>();
+        var formals = candidates.ToDictionary(candidate => N(candidate.Id).symbol, candidate => candidate.Element);
+        var plans = new Dictionary<int, (string Storage, TypeKind Element, HashSet<int> Literals,
+            HashSet<int> Forwarded, bool HasDefault)>();
         foreach (var (id, element, position, arguments) in candidates)
         {
             var parameter = N(id);
@@ -58,17 +60,25 @@ internal sealed partial class MlirCapturePlan
                 !names[symbol].All(read => incoming[read] == 1 &&
                     MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true))) continue;
             var literals = new HashSet<int>();
+            var forwarded = new HashSet<int>();
             bool hasDefault = parameter.left != 0;
             if (hasDefault && (!SupportsLocalDefault(id, parameter, c) || !IncludeLiteral(parameter.left)) ||
                 !arguments.All(site => IncludeArgument(site[position]))) continue;
-            plans.Add((symbol, storage, element, literals, hasDefault));
+            plans.Add(symbol, (storage, element, literals, forwarded, hasDefault));
 
             bool IncludeArgument(int actual)
             {
                 if (IsMissingOwnedArrayArgument(actual, c)) return hasDefault;
                 if (N(actual) is { kind: NodeKind.Name } name)
-                    return TypedArrayBindings.GetValueOrDefault(name.symbol) == storage &&
-                        !NullableStringRowBindings.Contains(name.symbol);
+                {
+                    if (TypedArrayBindings.TryGetValue(name.symbol, out string known))
+                        return known == storage && !NullableStringRowBindings.Contains(name.symbol);
+                    if (!formals.TryGetValue(name.symbol, out var source) || source != element) return false;
+                    forwarded.Add(name.symbol);
+                    return true;
+                }
+                if (element == TypeKind.String && IsTypedStringArrayExpression(actual, c, requirePresent: true))
+                    return true;
                 return IncludeLiteral(actual);
             }
 
@@ -83,7 +93,16 @@ internal sealed partial class MlirCapturePlan
                 return true;
             }
         }
-        foreach (var (symbol, storage, element, literals, hasDefault) in plans)
+        // A recursive cycle can keep its array type when every entry value fits.
+        // Remove failed dependencies before publishing any layouts or literals.
+        while (true)
+        {
+            var rejected = plans.Where(plan => plan.Value.Forwarded.Any(source => !plans.ContainsKey(source)))
+                .Select(plan => plan.Key).ToArray();
+            if (rejected.Length == 0) break;
+            foreach (int symbol in rejected) plans.Remove(symbol);
+        }
+        foreach (var (symbol, (storage, element, literals, _, hasDefault)) in plans)
         {
             TypedArrayBindings.Add(symbol, storage);
             (element == TypeKind.Number ? NumericArrayLiterals : StringArrayLiterals).UnionWith(literals);
