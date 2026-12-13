@@ -421,3 +421,12 @@ class StatefulDerived extends StatefulBase {
     override read(): number { return super.read() + 2; }
 }
 console.log(new StatefulDerived().read());
+
+class SettableScore {
+    private inner = 0;
+    get score(): number { return this.inner; }
+    set score(value: number) { this.inner = value + 1; }
+}
+const settable = new SettableScore();
+settable.score = 4;
+console.log(settable.score);

@@ -692,3 +692,29 @@ const inherited = new ScalarDerived();
 console.log(inherited.compute(4), inherited.adjust(8));
 inherited.multiplier = 3;
 console.log(inherited.compute(5));
+
+class TokenPolicy {
+    get useLongestToken(): boolean { return false; }
+    choose(): boolean { return this.useLongestToken; }
+}
+class WordPolicy extends TokenPolicy {
+    reads: number = 0;
+    override get useLongestToken(): boolean {
+        return !super.useLongestToken && ++this.reads % 2 === 1;
+    }
+}
+const policies: WordPolicy[] = [new WordPolicy()];
+policies[0].useLongestToken;
+console.log(policies[0].choose(), policies[0].useLongestToken, policies[0].choose(), policies[0].reads);
+try { policies[1].useLongestToken; }
+catch { console.log("missing policy"); }
+
+class ScoringPolicy {
+    get score(): number { return 3; }
+    choose(): number { return this.score; }
+}
+class FixedScoringPolicy extends ScoringPolicy {
+    // @ts-expect-error Define-style class fields shadow inherited accessors in JavaScript.
+    override score: number = 8;
+}
+console.log(new FixedScoringPolicy().choose());

@@ -58,6 +58,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field> Writes = [];
     internal readonly Dictionary<int, int> Calls = [];
     internal readonly Dictionary<int, int> SuperReceivers = [];
+    internal readonly Dictionary<int, int> InstanceGetterReads = [];
     internal readonly Dictionary<int, int[]> FixedFunctionFieldReferences = [];
     internal readonly Dictionary<int, Node[]> ArrayCallbackCalls = [];
     internal readonly Dictionary<int, ArrayField> ArrayFields = [];
@@ -617,6 +618,7 @@ internal sealed partial class MlirPlainClasses
             var methodReceivers = new Dictionary<int, int>();
             var baseMethods = new Dictionary<int, int>();
             var baseMethodSymbols = new HashSet<int>();
+            var instanceGetters = new HashSet<int>();
             if (constructorBody != 0) methodReceivers.Add(constructorBody, constructorReceiver);
             var namedMembers = List(klass.children).Select(member => (member, inherited: false))
                 .Concat(List(baseDefinition?.Class.children ?? 0).Select(member => (member, inherited: true)));
@@ -647,7 +649,14 @@ internal sealed partial class MlirPlainClasses
                     }
                     continue;
                 }
-                if (property.third != 0) return;
+                int firstParameter = fn.fourth == 0 ? fn.children : N(fn.fourth).next;
+                if (property.third != 0)
+                {
+                    if (hasEval || property.fourth != 0 || property.symbol != 0 || firstParameter != 0 ||
+                        !Marker(property.third, "accessor") || !N(property.third).constant ||
+                        !scalar || fn.right != 0 || fn.internal_continuation) return;
+                    instanceGetters.Add(functionId);
+                }
                 if (!scalar)
                 {
                     // The frontend also uses Any for TypeScript's void annotation.
@@ -656,7 +665,6 @@ internal sealed partial class MlirPlainClasses
                     if (valueReturningFunctions.Contains(functionId)) return;
                     voidFunctions.Add(fn.symbol);
                 }
-                int firstParameter = fn.fourth == 0 ? fn.children : N(fn.fourth).next;
                 if (List(firstParameter).Select(N).Any(param => param.kind != NodeKind.Variable ||
                     param.constant && !CanOmitMethodParameter(param, c) ||
                     param.left != 0 || param.right != 0 || param.third != 0)) return;
@@ -1213,6 +1221,7 @@ internal sealed partial class MlirPlainClasses
                 else if (!ReadOnlyUse(propertyId, c, captures.Parents, stopAtOuterProperty: field.ArraySlot != 0 || PayloadArray(field))) return false;
                 return reads.TryAdd(propertyId, field);
             }
+            var getterReads = new Dictionary<int, int>();
             bool Use(int receiver, bool allowPrivate, bool lexicalSuper = false)
             {
                 int source = receiver;
@@ -1240,6 +1249,13 @@ internal sealed partial class MlirPlainClasses
                 int functionId = lexicalSuper ? baseMethods.GetValueOrDefault(property.name) :
                     property.fourth == 0 ? publicMethods.GetValueOrDefault(property.name) :
                     allowPrivate ? privateMethods.GetValueOrDefault(N(property.fourth).symbol) : 0;
+                if (instanceGetters.Contains(functionId))
+                {
+                    if (property.third != 0 || property.fourth != 0 || property.children != 0 || !ReadOnly(propertyId))
+                        return false;
+                    MarkNullableReceiver();
+                    return getterReads.TryAdd(propertyId, N(functionId).symbol);
+                }
                 int callId = Parent(propertyId);
                 if (functionId == 0 || callId == 0) return false;
                 var invocation = N(callId);
@@ -1489,11 +1505,12 @@ internal sealed partial class MlirPlainClasses
             }
 
             var checkedArrays = new Dictionary<int, ArrayField>();
+            var memberInvocations = calls.Keys.Concat(getterReads.Keys);
             foreach (var (name, callback) in callbackFields)
             {
                 if (callback.Store == 0 || callback.Optional && !presentCallbackFields.Contains(name)) continue;
                 var readsInConstructor = reads.Where(read => read.Value.Name == name && read.Value.CallbackSignature.symbol != 0)
-                    .Select(read => read.Key).Concat(calls.Keys).Where(InConstructor).ToHashSet();
+                    .Select(read => read.Key).Concat(memberInvocations).Where(InConstructor).ToHashSet();
                 if (!captures.ReadsHaveValue(0, false, readsInConstructor, [callback.Store], c, incoming,
                     parameterBody: N(constructorId).left, requiredOnExit: true)) return;
             }
@@ -1523,7 +1540,7 @@ internal sealed partial class MlirPlainClasses
                 {
                     if (constructorBody == 0) return;
                     int body = N(constructorId).left;
-                    var readsInConstructor = fieldReads.Concat(calls.Keys).Where(InConstructor).ToHashSet();
+                    var readsInConstructor = fieldReads.Concat(memberInvocations).Where(InConstructor).ToHashSet();
                     if (!captures.ReadsHaveValue(0, false, readsInConstructor, fieldWrites.Where(InConstructor).ToHashSet(),
                         c, incoming, parameterBody: body, requiredOnExit: true)) return;
                 }
@@ -1533,7 +1550,7 @@ internal sealed partial class MlirPlainClasses
             {
                 var field = fields[name];
                 var beforeInitialization = reads.Where(read => ReferenceEquals(read.Value, field)).Select(read => read.Key)
-                    .Concat(calls.Keys).Where(InConstructor).ToHashSet();
+                    .Concat(memberInvocations).Where(InConstructor).ToHashSet();
                 if (!writes.ContainsKey(write) ||
                     !captures.ReadsHaveValue(0, false, beforeInitialization, [write], c, incoming,
                         parameterBody: N(constructorId).left, requiredOnExit: true)) return;
@@ -1608,7 +1625,9 @@ internal sealed partial class MlirPlainClasses
             {
                 Methods.Add(method);
                 if (receiver != 0) Receivers.Add(receiver, layout);
-                var function = N(get_symbol(method, c).function);
+                int functionId = get_symbol(method, c).function;
+                if (instanceGetters.Contains(functionId)) continue;
+                var function = N(functionId);
                 if (function.fourth == 0 || N(function.fourth).next != 0) continue;
                 var body = N(function.left);
                 var statement = body.kind == NodeKind.Block && body.children != 0 ? N(body.children) : body;
@@ -1657,6 +1676,7 @@ internal sealed partial class MlirPlainClasses
                 else LocalInstances.Add(symbol, entry.Layout);
             }
             foreach (var (methodCall, method) in calls) Calls.Add(methodCall, method);
+            foreach (var (read, getter) in getterReads) InstanceGetterReads.Add(read, getter);
             foreach (var (callbackCall, targets) in arrayCallbackCalls) ArrayCallbackCalls.Add(callbackCall, targets);
             foreach (var (slot, field) in checkedArrays) ArrayFields.Add(slot, field);
             captures.TypedCallbackTargets.UnionWith(callbackTargets);

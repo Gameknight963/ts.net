@@ -3682,6 +3682,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Property:
                     if (owner.captures.AbsentOptionReads.Contains(id)) return Undefined();
+                    if (owner.captures.PlainClasses.InstanceGetterReads.TryGetValue(id, out int instanceGetter))
+                    {
+                        var target = owner.functions[instanceGetter];
+                        var receiver = Expression(n.left);
+                        RequireClassReadReceiver(n.left, receiver, n.name);
+                        Value[] arguments = target.fourth == 0 ? [] : [receiver];
+                        return Unpack(Call(owner.FunctionName(target), owner.AbiType(target), arguments));
+                    }
                     if (owner.captures.PlainClasses.StaticGetterReads.TryGetValue(id, out var getter))
                     {
                         Line($"\"tsnet.static_check\"() {{slot = \"{getter.ClassSymbol}\"}} : () -> ()");
