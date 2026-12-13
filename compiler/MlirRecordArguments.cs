@@ -745,6 +745,9 @@ internal sealed partial class MlirPlainClasses
                 : (captures.IsStringOrByteView(id, c) ? MlirCapturePlan.StringOrByteViewStorage : null) ??
                   (byteRecordFieldInitializers.Contains(id) ? MlirCapturePlan.ByteRecordStorage : null) ??
                   captures.OwnedArrayValueStorage(id, c) ??
+                  (MlirCapturePlan.HasStringArrayElements(N(id), c) &&
+                      (captures.IsTypedStringArrayExpression(id, c, requirePresent: true) ||
+                       StringArrayFieldLiteral(id) != 0) ? MlirCapturePlan.StringArrayStorage : null) ??
                   OptionalStringStorage(id, c) ??
                   PrimitiveParameterFieldStorage(id) ??
                   (N(id).kind == NodeKind.Array && !ListLiterals.ContainsKey(id) &&
@@ -754,6 +757,22 @@ internal sealed partial class MlirPlainClasses
                   (N(id).kind == NodeKind.Name && Origin(id) is {} source &&
                       (source.Lexical is { IsParameter: false } || directRecordParameters.Contains(source))
                       ? SelfRecordField : null);
+
+        int StringArrayFieldLiteral(int id)
+        {
+            var node = N(id);
+            if (node.kind == NodeKind.Assert)
+            {
+                if (node is not { left: not 0, right: 0, third: 0, fourth: 0, children: 0, constant: false } ||
+                    !is_text(get_token(node.token, c).text, "as", c) || incoming[node.left] != 1) return 0;
+                id = node.left;
+            }
+            if (N(id) is not { kind: NodeKind.Array, left: 0, right: 0,
+                    third: 0, fourth: 0, constant: false } array) return 0;
+            return Nodes(array.children).All(item => incoming[item] == 1 &&
+                (N(item).kind == NodeKind.Undefined || N(item).kind != NodeKind.Spread &&
+                    OptionalStringStorage(item, c) != null)) ? id : 0;
+        }
 
         string PrimitiveParameterFieldStorage(int id)
         {
@@ -2169,6 +2188,15 @@ internal sealed partial class MlirPlainClasses
                 {
                     if (field.Storage == emptyObjectInitializer) return null;
                     var target = layout.First(item => item.Name == field.Name);
+                    if (target.Storage == MlirCapturePlan.StringArrayStorage && field.Initializer != 0)
+                    {
+                        int array = StringArrayFieldLiteral(field.Initializer);
+                        if (array != 0)
+                        {
+                            captures.StringArrayLiterals.Add(array);
+                            if (array != field.Initializer) captures.OwnedArrayAssertions.Add(field.Initializer);
+                        }
+                    }
                     if (field.Storage == SelfListField && target.RowLayout != null)
                         return target with { Initializer = field.Initializer };
                     string storage = target.Storage;

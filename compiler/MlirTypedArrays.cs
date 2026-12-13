@@ -36,6 +36,7 @@ internal sealed partial class MlirCapturePlan
                 OwnedArrayAssertions.Contains(id) && StringArrayLiterals.Contains(node.left) ||
                 stringArrayCalls.Contains(id) || ByteRecordKeyCalls.Contains(id) || stringArrayConditionals.Contains(id) ||
                 node.kind == NodeKind.Call && FilledStringMaps.ContainsKey(node.children) ||
+                PlainClasses.Reads.GetValueOrDefault(id)?.Storage == StringArrayStorage ||
                 !requirePresent && StringRowReads.Contains(id) ||
                 node.kind == NodeKind.Name && TypedArrayBindings.GetValueOrDefault(node.symbol) == StringArrayStorage &&
                     (!requirePresent || !NullableStringRowBindings.Contains(node.symbol)))

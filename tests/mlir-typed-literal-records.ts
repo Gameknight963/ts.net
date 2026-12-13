@@ -91,10 +91,14 @@ try {
     console.log("missing title");
 }
 
-interface Hunk { count: number }
+interface Hunk { count: number; lines: string[] }
 interface Patch { hunks: Hunk[]; text?: string }
 
-function makeHunk(count: number): Hunk { return { count }; }
+function makeHunk(count: number): Hunk {
+    const hunk = { count, lines: [] as string[] };
+    hunk.lines.push("context");
+    return hunk;
+}
 
 function parsePatches(seed: number): Patch[] {
     const files: Partial<Patch>[] = [];
@@ -111,7 +115,8 @@ function parsePatches(seed: number): Patch[] {
 const patches = parsePatches(1);
 const laterPatch = parsePatches(2)[1];
 console.log(patches.length, patches[0].text, patches[0].hunks.length, patches[0].hunks[0].count);
-console.log(patches[1].hunks[0].count, laterPatch.hunks[0].count);
+console.log(patches[1].hunks[0].count, laterPatch.hunks[0].count,
+    laterPatch.hunks[0].lines.length, laterPatch.hunks[0].lines[0]);
 try {
     console.log(patches[0].hunks[1].count);
 } catch {
@@ -122,3 +127,20 @@ try {
 } catch {
     console.log("missing patch");
 }
+
+function splitHunk(text: string): Hunk {
+    const hunk = { count: 0, lines: text.split("|") };
+    hunk.lines.push("added");
+    hunk.count = hunk.lines.length;
+    return hunk;
+}
+
+const split = splitHunk("old|new");
+console.log(split.count, split.lines[0], split.lines[2]);
+
+function namedHunk(line: string): Hunk {
+    const hunk = { count: 1, lines: [line] };
+    return hunk;
+}
+
+console.log(namedHunk("name").lines[0]);
