@@ -929,3 +929,20 @@ function literalDeadCallback(value: number): number {
     return value + 3;
 }
 console.log(literalDeadCallback(4));
+
+class ChunkCounter {
+    private count: number = 0;
+
+    push(bytes: Uint8Array, final: boolean): void {
+        this.count += bytes.length;
+        if (!final) this.push(new Uint8Array(0), true);
+    }
+
+    total(): number { return this.count; }
+}
+
+const chunkCounter = new ChunkCounter();
+const countedBytes = new Uint8Array(7);
+chunkCounter.push(countedBytes, false);
+chunkCounter.push(countedBytes.subarray(2, 5), true);
+console.log(chunkCounter.total());

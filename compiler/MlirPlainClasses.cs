@@ -627,6 +627,7 @@ internal sealed partial class MlirPlainClasses
             var baseMethods = new Dictionary<int, int>();
             var baseMethodSymbols = new HashSet<int>();
             var instanceGetters = new HashSet<int>();
+            bool hasArrayMethodParameter = false;
             if (constructorBody != 0) methodReceivers.Add(constructorBody, constructorReceiver);
             var namedMembers = List(klass.children).Select(member => (member, inherited: false))
                 .Concat(List(baseDefinition?.Class.children ?? 0).Select(member => (member, inherited: true)));
@@ -681,6 +682,10 @@ internal sealed partial class MlirPlainClasses
                     (param.left != 0 || param.constant && !CanOmitMethodParameter(param, c) &&
                         !OptionalRecordCandidate(param, c)) && !DefaultMethodOptions(param, c)))
                     return;
+                if (ownedArrayLayoutsOnly && !hasArrayMethodParameter && property.third == 0 &&
+                    List(firstParameter).Any(c.ArrayParameterHints.ContainsKey) &&
+                    List(firstParameter).Select(N).All(OrdinaryForwardingParameter))
+                    hasArrayMethodParameter = true;
                 if (property.fourth == 0)
                 {
                     if (property.right != 0) return;
@@ -918,8 +923,10 @@ internal sealed partial class MlirPlainClasses
             else if (callbackFields.Count != 0 || retainedOptions.Count != 0) return;
             bool HasPayloadArrays(Field field) => PayloadArray(field) ||
                 field.Nested != null && field.Nested.Any(HasPayloadArrays);
-            if (ownedArrayLayoutsOnly != (arrayCallbackFields.Count != 0 || arrayFields.Count != 0 || fields.Values.Any(HasPayloadArrays)) ||
-                ownedArrayLayoutsOnly && staticGetters.Count != 0) return;
+            bool hasArrayFields = arrayCallbackFields.Count != 0 || arrayFields.Count != 0 || fields.Values.Any(HasPayloadArrays);
+            // Discover closed calls before array storage analysis, even when only the parameters use arrays.
+            if (ownedArrayLayoutsOnly ? staticGetters.Count != 0 || !hasArrayFields && !hasArrayMethodParameter
+                : hasArrayFields) return;
             var reads = new Dictionary<int, Field>();
             var assertions = new HashSet<int>();
             var writes = new Dictionary<int, Field>();

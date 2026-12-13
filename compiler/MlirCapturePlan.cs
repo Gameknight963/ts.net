@@ -301,7 +301,7 @@ internal sealed partial class MlirCapturePlan
             result.PlainClasses.SelectClosureObjects(c, result);
             result.PlainClasses.PlanTupleMaps(c, result);
             result.PlanRecordCopies(c);
-            // Close class uses before proving the storage of array fields and delegate arguments.
+            // Close class uses before proving array storage for fields, methods and delegates.
             result.PlainClasses.Select(c, result, ownedArrayLayoutsOnly: true);
             result.PlanOwnedIntegerArrays(c);
             result.ConfirmTupleViewBranches();
