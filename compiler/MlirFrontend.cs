@@ -3455,7 +3455,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     {
                         Value? receiver = null;
                         if (localArrow.UsesVisitorState)
-                            receiver = owner.captures.RecursiveImmediateEntries.ContainsKey(localArrow.Sites.Function.symbol)
+                            receiver = owner.captures.IsScheduledLocalCall(localArrow.Sites.Function.symbol)
                                 ? DeclaringCallbackState(localArrow.Sites.Function)
                                 : ClosureMethod is { } sharedState ? ClosureReceiver(sharedState) : VisitorState();
                         return EmitDirectCall(n, localArrow.Sites.Function, closure: receiver);

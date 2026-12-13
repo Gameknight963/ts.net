@@ -493,6 +493,7 @@ try {
         'mlir-typed-regexp-whole-split',
         'mlir-scheduled-loop-captures','mlir-scheduled-mixed-captures',
         'mlir-typed-recursive-timers','mlir-typed-recursive-timers-escape',
+        'mlir-scheduled-local-helpers','mlir-scheduled-local-helper-tdz','mlir-scheduled-local-helper-escape',
         'mlir-typed-string-array-predicates','mlir-typed-string-array-predicates-escape',
         'mlir-typed-record-copies','mlir-typed-record-copies-prototype',
         'mlir-typed-tuple-record-forwarding','mlir-typed-tuple-record-forwarding-missing','mlir-typed-tuple-record-arrays',
@@ -530,6 +531,7 @@ try {
                 'mlir-typed-local-receiver-escape',
                 'mlir-scheduled-loop-captures','mlir-scheduled-mixed-captures',
                 'mlir-typed-recursive-timers-escape',
+                'mlir-scheduled-local-helper-tdz','mlir-scheduled-local-helper-escape',
                 'mlir-typed-empty-string-array-mixed',
                 'mlir-typed-bounded-split-optional-capture','mlir-typed-bounded-split-shrink',
                 'mlir-typed-singleton-list-parameter-reassigned',
@@ -558,6 +560,18 @@ try {
         }
         dotnet compiler/bin/Release/net10.0/tsnetc.dll @options --emit-mlir "$directory/selected.mlir" $source "$directory/App.dll"
         if($LASTEXITCODE){throw "Typed or compatibility compilation failed: $fixture"}
+        if($fixture -eq 'mlir-scheduled-local-helpers'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.call @advance_f\d+\(%closure,' -or
+                $typedOutput -notmatch 'func\.call @change_f\d+\(%closure,' -or
+                $typedOutput -match 'func\.call @__tsnet_(frame_|call_)'){
+                throw 'Expected direct typed helper calls through the timer and its caller'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation must emit the same scheduled helper calls'
+            }
+        }
         if($fixture -eq 'mlir-typed-recursive-timers'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func\.call @tick_f\d+\(%closure\)' -or
