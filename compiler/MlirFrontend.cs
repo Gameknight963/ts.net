@@ -3990,6 +3990,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         owner.captures.ModuleFunctionAliases.ContainsKey(n.symbol) ||
                         owner.captures.OwnedArrayConstructorAliases.Contains(n.symbol))
                     {
+                        if (owner.captures.PlainClasses.StaticMethodAliasClasses.TryGetValue(n.symbol, out int aliasClass))
+                            Line($"\"tsnet.static_check\"() {{slot = \"{aliasClass}\"}} : () -> ()");
                         Line($"\"tsnet.static_mark\"() {{slot = \"{n.symbol}\"}} : () -> ()");
                         break;
                     }

@@ -72,6 +72,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, ArrayField> ArrayFields = [];
     internal readonly Dictionary<int, (int ClassSymbol, int GetterSymbol)> StaticGetterReads = [];
     internal readonly Dictionary<int, (int ClassSymbol, int MethodSymbol)> StaticMethodCalls = [];
+    internal readonly Dictionary<int, int> StaticMethodAliasClasses = [];
     internal readonly HashSet<int> StaticGettersNeedingReturnTypes = [];
 
     internal static bool ReadOnlyUse(int id, Compiler c, Vector<int> parents, bool stopAtOuterProperty = false)
@@ -814,6 +815,7 @@ internal sealed partial class MlirPlainClasses
             var boundConstructions = new HashSet<int>();
             var staticReads = new Dictionary<int, (int ClassSymbol, int GetterSymbol)>();
             var staticCalls = new Dictionary<int, (int ClassSymbol, int MethodSymbol)>();
+            var staticAliases = new Dictionary<int, (int ClassSymbol, Node Method)>();
             foreach (int classSite in classSites.Keys)
             foreach (int reference in classSite == id
                 ? names[N(classSite).symbol].Concat(innerConstructorReferences) : names[N(classSite).symbol])
@@ -831,13 +833,22 @@ internal sealed partial class MlirPlainClasses
                     }
                     if (staticMethods.TryGetValue(use.name, out int method))
                     {
-                        int callId = Parent(useId);
-                        var invocation = N(callId);
-                        if (callId == 0 || incoming[callId] != 1 ||
-                            invocation is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } ||
-                            invocation.left != useId || List(invocation.children).Count() != List(N(method).children).Count() ||
-                            List(invocation.children).Any(argument => N(argument).kind == NodeKind.Spread)) return;
-                        staticCalls.Add(callId, (N(classSite).symbol, N(method).symbol));
+                        int classSymbol = N(classSite).symbol;
+                        var target = N(method);
+                        int arity = List(target.children).Count();
+                        int consumer = Parent(useId);
+                        if (DirectStaticCall(useId, arity))
+                        {
+                            staticCalls.Add(consumer, (classSymbol, target.symbol));
+                            continue;
+                        }
+                        if (!Binding(consumer) || N(consumer) is not
+                            { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } alias ||
+                            alias.left != useId || captures.Declarations[consumer].IsVar ||
+                            captures.StaticBindings.ContainsKey(alias.symbol) ||
+                            captures.ModuleFunctionAliases.ContainsKey(alias.symbol) ||
+                            !names[alias.symbol].All(read => DirectStaticCall(read, arity)) ||
+                            !staticAliases.TryAdd(alias.symbol, (classSymbol, target))) return;
                         continue;
                     }
                 }
@@ -866,6 +877,15 @@ internal sealed partial class MlirPlainClasses
                     else return;
                     boundConstructions.Add(useId);
                 }
+            }
+
+            bool DirectStaticCall(int reference, int arity)
+            {
+                int callId = Parent(reference);
+                return incoming[reference] == 1 && callId != 0 && incoming[callId] == 1 &&
+                    N(callId) is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } call &&
+                    call.left == reference && List(call.children).Count() == arity &&
+                    !List(call.children).Any(argument => N(argument).kind == NodeKind.Spread);
             }
             if (constructions.Count != 0)
             {
@@ -1470,7 +1490,8 @@ internal sealed partial class MlirPlainClasses
                 }
                 return true;
             }
-            if (constructions.Count == 0 && lists.Count == 0 && staticReads.Count == 0 && staticCalls.Count == 0) return;
+            if (constructions.Count == 0 && lists.Count == 0 && staticReads.Count == 0 &&
+                staticCalls.Count == 0 && staticAliases.Count == 0) return;
             foreach (int construction in constructions)
                 if (!boundConstructions.Contains(construction) && !listItems.Contains(construction) &&
                     !Use(construction, false)) return;
@@ -1663,6 +1684,12 @@ internal sealed partial class MlirPlainClasses
                     callbackFirstConstructions.Contains(construction) ? routing.Value.EmptyOptions : 0));
             foreach (var (read, target) in staticReads) StaticGetterReads.Add(read, target);
             foreach (var (callId, target) in staticCalls) StaticMethodCalls.Add(callId, target);
+            foreach (var (symbol, alias) in staticAliases)
+            {
+                StaticMethodAliasClasses.Add(symbol, alias.ClassSymbol);
+                captures.ModuleFunctionAliases.Add(symbol, alias.Method);
+                captures.Captured.Remove(symbol);
+            }
             StaticGettersNeedingReturnTypes.UnionWith(gettersNeedingTypes);
             foreach (int symbol in instanceSymbols) Instances.Add(symbol, layout);
             foreach (int symbol in localInstances) LocalInstances.Add(symbol, layout);
