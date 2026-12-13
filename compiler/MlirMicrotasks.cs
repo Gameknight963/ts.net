@@ -176,61 +176,77 @@ internal sealed partial class MlirCapturePlan
         if (references.Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var names = references.Where(id => Captured.Contains(N(id).symbol)).ToLookup(id => N(id).symbol);
-        var readsByFunction = names.SelectMany(group => group).ToLookup(Owner);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
-        foreach (var group in TypedScheduledCalls.GroupBy(entry => Owner(entry.Key)))
+        var schedulers = TypedScheduledCalls.Where(entry => !PlainClasses.Methods.Contains(entry.Value.Callback.symbol) &&
+                !PlainClasses.ClosureMethods.ContainsKey(entry.Value.Callback.symbol) &&
+                !LocalArrowFunctions.ContainsKey(entry.Value.Callback.symbol) &&
+                !TypedCallbackTargets.Contains(entry.Value.Callback.symbol))
+            .ToDictionary(entry => get_symbol(entry.Value.Callback.symbol, c).function, entry => entry.Key);
+        var states = new Dictionary<int, (Dictionary<int, MlirPlainClasses.Field> Fields, HashSet<int> Targets)>();
+        foreach (var reads in names)
         {
-            int host = group.Key;
+            int symbol = reads.Key;
+            if (declarations[symbol].Count() != 1 || BindingAlreadyTyped(symbol) ||
+                LocalArrowCells.ContainsKey(symbol) || LocalArrowArrayReferences.Contains(symbol) ||
+                VisitorStateFields.ContainsKey(symbol) || IsOmittedOptionBinding(symbol) ||
+                EmptyOptionParameters.Contains(symbol) || ClosedScalarParameters.GetValueOrDefault(symbol) == PrimitiveValueStorage ||
+                PrimitiveLocals.Contains(symbol) || PrimitiveIndexLocals.Contains(symbol)) continue;
+            var (declaration, binding) = declarations[symbol].Single();
+            int host = Owner(declaration);
             var function = N(host);
             int hostSymbol = function.symbol;
-            if (hostSymbol == 0 || function.internal_continuation || VisitorStates.ContainsKey(hostSymbol)) continue;
-            int body = function.left;
-            var readers = group.Where(entry => !PlainClasses.Methods.Contains(entry.Value.Callback.symbol) &&
-                    !PlainClasses.ClosureMethods.ContainsKey(entry.Value.Callback.symbol) &&
-                    !LocalArrowFunctions.ContainsKey(entry.Value.Callback.symbol) &&
-                    !TypedCallbackTargets.Contains(entry.Value.Callback.symbol))
-                .ToDictionary(entry => get_symbol(entry.Value.Callback.symbol, c).function, entry => entry.Key);
-            var fields = new Dictionary<int, MlirPlainClasses.Field>();
-            var targets = new HashSet<int>();
-            foreach (int symbol in readers.Keys.SelectMany(reader => readsByFunction[reader])
-                         .Select(id => N(id).symbol).Distinct())
+            if (hostSymbol == 0 || function.internal_continuation || VisitorStates.ContainsKey(hostSymbol) || binding.IsVar ||
+                binding.Storage.name == 0 || ScalarClosureStorage(binding.Storage, c) is not {} storage) continue;
+            if (binding.IsParameter)
             {
-                if (declarations[symbol].Count() != 1 || BindingAlreadyTyped(symbol) ||
-                    LocalArrowCells.ContainsKey(symbol) || LocalArrowArrayReferences.Contains(symbol) ||
-                    VisitorStateFields.ContainsKey(symbol) || IsOmittedOptionBinding(symbol) ||
-                    EmptyOptionParameters.Contains(symbol) || ClosedScalarParameters.GetValueOrDefault(symbol) == PrimitiveValueStorage ||
-                    PrimitiveLocals.Contains(symbol) || PrimitiveIndexLocals.Contains(symbol)) continue;
-                var (declaration, binding) = declarations[symbol].Single();
-                if (!Captured.Contains(symbol) || Owner(declaration) != host || binding.IsVar ||
-                    binding.Storage.name == 0 || ScalarClosureStorage(binding.Storage, c) is not {} storage) continue;
-                if (binding.IsParameter)
-                {
-                    if (!OrdinaryForwardingParameter(binding.Source) ||
-                        N(function.fourth).symbol == symbol || PlainClasses.Receivers.ContainsKey(symbol) ||
-                        StringOrRegExpParameters.Contains(symbol)) continue;
-                }
-                else
-                {
-                    if (binding.Source is not { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 })
-                        continue;
-                    int block = Parents.at(declaration);
-                    // A field in the host's state has exactly one lifetime per invocation.
-                    if (block != body && (Parents.at(block) != body || !IsDeclaratorGroup(block, incoming, c))) continue;
-                }
-                if (!names[symbol].All(read => incoming[read] == 1 &&
-                    (Owner(read) == host && ReadyAt(read) ||
-                     readers.TryGetValue(Owner(read), out int call) && ReadyAt(call)))) continue;
+                if (!OrdinaryForwardingParameter(binding.Source) ||
+                    N(function.fourth).symbol == symbol || PlainClasses.Receivers.ContainsKey(symbol) ||
+                    StringOrRegExpParameters.Contains(symbol)) continue;
+            }
+            else
+            {
+                if (binding.Source is not { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 })
+                    continue;
+                int block = Parents.at(declaration), body = function.left;
+                // A field in the host's state has exactly one lifetime per invocation.
+                if (block != body && (Parents.at(block) != body || !IsDeclaratorGroup(block, incoming, c))) continue;
+            }
 
-                fields.Add(symbol, new(binding.Storage.name, 0, storage));
-                targets.UnionWith(names[symbol].Select(Owner).Where(readers.ContainsKey).Select(reader => N(reader).symbol));
+            var readers = new HashSet<int>();
+            if (!reads.All(CollectReaders) || readers.Count == 0) continue;
+            if (!states.TryGetValue(hostSymbol, out var plan))
+                states.Add(hostSymbol, plan = ([], []));
+            plan.Fields.Add(symbol, new(binding.Storage.name, 0, storage));
+            plan.Targets.UnionWith(readers);
 
-                bool ReadyAt(int site) => binding.IsParameter
+            bool CollectReaders(int site)
+            {
+                if (incoming[site] != 1) return false;
+                int reader = Owner(site);
+                while (reader != host)
+                {
+                    if (!schedulers.TryGetValue(reader, out int scheduler) ||
+                        Parents.at(reader) != N(scheduler).children) return false;
+                    readers.Add(N(reader).symbol);
+                    site = scheduler;
+                    reader = Owner(site);
+                    if (reader == 0 || !InsideFunctionBody(site, reader, incoming, c)) return false;
+                }
+                return binding.IsParameter
                     ? InsideFunctionBody(site, host, incoming, c)
                     : BindingPrecedes(declaration, site, incoming, c);
             }
-            if (fields.Count == 0 || fields.Values.Select(field => field.Name).Distinct().Count() != fields.Count) continue;
+        }
+
+        var owners = states.Values.SelectMany(plan => plan.Targets).ToLookup(target => target);
+        foreach (var (host, (fields, targets)) in states)
+        {
+            // A closed Action can carry one receiver. Leave both lifetimes intact
+            // when a callback would need fields from two separate invocations.
+            if (targets.Any(target => owners[target].Count() != 1) ||
+                fields.Values.Select(field => field.Name).Distinct().Count() != fields.Count) continue;
             var state = new MlirPlainClasses.ClosureObject(null, fields, fields.Values.ToArray());
-            VisitorStates.Add(hostSymbol, state);
+            VisitorStates.Add(host, state);
             foreach (var (symbol, field) in fields)
             {
                 VisitorStateFields.Add(symbol, field);
@@ -258,7 +274,7 @@ internal sealed partial class MlirFrontend
             if (call.ModuleAlias != 0)
                 Line($"\"tsnet.static_check\"() {{slot = \"{call.ModuleAlias}\"}} : () -> ()");
             var action = owner.captures.VisitorStateCallbacks.Contains(call.Callback.symbol)
-                ? CreateTypedCallback(call.Callback)
+                ? CreateTypedCallback(call.Callback, ScheduledCallbackState(call.Callback))
                 : Instruction(
                     $"\"tsnet.clr_delegate\"() {{callee = @{owner.FunctionName(call.Callback)}}} : () -> {ScheduledActionType}",
                     ScheduledActionType);
@@ -266,6 +282,15 @@ internal sealed partial class MlirFrontend
                 Effect("__tsnet_typed_timeout_enqueue", action, NumericValue(OptionalNumberOperand(delay, source, exact: true), source));
             else Effect("__tsnet_typed_microtask_enqueue", action);
             return new("", "void");
+        }
+
+        Value ScheduledCallbackState(Node callback)
+        {
+            var state = owner.captures.PlainClasses.ClosureMethods[callback.symbol];
+            if (ReferenceEquals(state, ClosureMethod)) return ClosureReceiver(state);
+            if (function is {} fn && ReferenceEquals(state, owner.captures.VisitorStates.GetValueOrDefault(fn.symbol)))
+                return VisitorState();
+            throw RejectTyped(callback, "A scheduled callback needs its declaring function's state");
         }
     }
 }

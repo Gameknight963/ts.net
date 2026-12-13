@@ -82,3 +82,16 @@ function scheduleWithState(initial: number, label: string): void {
 }
 scheduleWithState(10, "first state");
 scheduleWithState(20, "second state");
+
+function scheduleNested(initial: number): void {
+    let value: number = initial;
+    setTimeout(() => {
+        queueMicrotask(() => {
+            setTimeout(() => console.log("nested state", value), 0);
+        });
+        value += 1;
+    }, 0);
+    value += 10;
+}
+scheduleNested(30);
+scheduleNested(40);

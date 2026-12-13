@@ -491,7 +491,7 @@ try {
         'mlir-typed-empty-string-array','mlir-typed-empty-string-array-mixed',
         'mlir-typed-bounded-split','mlir-typed-bounded-split-optional-capture','mlir-typed-bounded-split-shrink',
         'mlir-typed-regexp-whole-split',
-        'mlir-scheduled-loop-captures',
+        'mlir-scheduled-loop-captures','mlir-scheduled-mixed-captures',
         'mlir-typed-string-array-predicates','mlir-typed-string-array-predicates-escape',
         'mlir-typed-record-copies','mlir-typed-record-copies-prototype',
         'mlir-typed-tuple-record-forwarding','mlir-typed-tuple-record-forwarding-missing','mlir-typed-tuple-record-arrays',
@@ -527,7 +527,7 @@ try {
                 'mlir-typed-array-guards-negated-mixed',
                 'mlir-typed-nested-predicate-other-field',
                 'mlir-typed-local-receiver-escape',
-                'mlir-scheduled-loop-captures',
+                'mlir-scheduled-loop-captures','mlir-scheduled-mixed-captures',
                 'mlir-typed-empty-string-array-mixed',
                 'mlir-typed-bounded-split-optional-capture','mlir-typed-bounded-split-shrink',
                 'mlir-typed-singleton-list-parameter-reassigned',
@@ -558,8 +558,9 @@ try {
         if($LASTEXITCODE){throw "Typed or compatibility compilation failed: $fixture"}
         if($fixture -eq 'mlir-typed-promise-chains'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
-            if([regex]::Matches($typedOutput,'tsnet\.clr_delegate"\(%visitor_state\)').Count -ne 2){
-                throw 'Expected the timer and microtask delegates to share typed state'
+            if([regex]::Matches($typedOutput,'tsnet\.clr_delegate"\(%visitor_state\)').Count -ne 3 -or
+                [regex]::Matches($typedOutput,'tsnet\.clr_delegate"\(%closure\)').Count -ne 2){
+                throw 'Expected scheduled callbacks to share and forward their typed state'
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
