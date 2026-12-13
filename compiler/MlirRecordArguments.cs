@@ -1485,6 +1485,8 @@ internal sealed partial class MlirPlainClasses
         }
         bool HasMissingInputOtherThanTrackedReturn(RecordBinding binding) => binding.HasMissingInput &&
             (!directRecordResults.Contains(binding) || binding.HasUntrackedMissingInput);
+        bool HasTrackedLocalUndefined(RecordBinding binding) => IsMutableRecordLocal(binding) &&
+            binding.HasMissingInput && !binding.HasUntrackedMissingInput;
         var copySources = recordCopyInputs.ToDictionary(input => input, input => Origin(input));
         var copiedInputs = copySources.Where(entry => entry.Value != null).ToLookup(entry => entry.Value, entry => entry.Key);
         var tupleOverlays = captures.RecordCopyCalls.Values.Where(copy => copy.TupleOverrides)
@@ -1589,7 +1591,8 @@ internal sealed partial class MlirPlainClasses
                         !ReadAfterDeclaration(declarations[binding.Lexical.Storage.symbol].Single().Key, read))))) continue;
             }
             if (component.Any(binding => binding.AllReturnsPresent) &&
-                component.Any(binding => HasMissingInputOtherThanTrackedReturn(binding) || binding.Optional?.MayBeMissing == true))
+                component.Any(binding => HasMissingInputOtherThanTrackedReturn(binding) && !HasTrackedLocalUndefined(binding) ||
+                    binding.Optional?.MayBeMissing == true))
                 continue;
             // Every source of undefined must reach the receiver checks through ValueInputs.
             if (component.Any(binding => binding.HasUntrackedMissingInput) &&
@@ -1926,8 +1929,7 @@ internal sealed partial class MlirPlainClasses
                 arrayFields.ContainsKey(RecordReadName(N(id), c)) && !captures.OwnedArrayRecordFields.ContainsKey(id) &&
                     !IsTruthRead(id) && BitwiseArrayOperand(id) == 0))
                 continue;
-            bool hasTrackedLocalUndefined = component.Any(binding => IsMutableRecordLocal(binding) &&
-                binding.HasMissingInput && !binding.HasUntrackedMissingInput);
+            bool hasTrackedLocalUndefined = component.Any(HasTrackedLocalUndefined);
             bool UnsupportedMissingWrite(RecordBinding binding) => recursive
                 ? HasMissingInputOtherThanTrackedReturn(binding)
                 : binding.Missing.Count != 0 && (!hasTrackedLocalUndefined ||

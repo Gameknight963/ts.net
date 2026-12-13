@@ -1174,3 +1174,21 @@ function chooseRecord(text: string, skipThrough: number): number {
 }
 
 console.log(chooseRecord("line", 0), chooseRecord("line", 1), chooseRecord("", 1), chooseRecord("line", 3));
+
+type LineMatch = { line: string; index: number };
+
+function pickLine(index: number): LineMatch | undefined {
+    if (index < 0 || index > 1) return undefined;
+    if (index === 0) return { line: "first", index };
+    return { line: "later", index };
+}
+
+function searchLines(count: number, check: boolean): string {
+    let match: LineMatch | undefined = undefined;
+    for (let index = 0; index < count; index++) match = pickLine(index - 1);
+    if (!check) return (match as LineMatch).line;
+    return match ? match.line : "none";
+}
+
+console.log(searchLines(0, true), searchLines(1, true), searchLines(2, true), searchLines(3, true), searchLines(4, true));
+try { searchLines(0, false); } catch { console.log("missing line"); }
