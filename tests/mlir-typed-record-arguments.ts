@@ -1171,6 +1171,40 @@ console.log(linkedSecond.currentStep!.priorStep!.count,
 try { console.log(linkedStart.currentStep!.priorStep!.count); }
 catch { console.log("missing intermediate step"); }
 
+interface SparsePathRecord { position: number; }
+function sparseRecordKeys(index: number): void {
+    const numbers: number[] = [0];
+    const missing = numbers[index];
+    const paths: (SparsePathRecord | undefined)[] = [{ position: 1 }, , { position: 9 }];
+    const save = (key: number, position: number): void => {
+        paths[key] = { position };
+    };
+    save(missing, 2);
+    save(0 / 0, 3);
+    save(-0, 4);
+    save(-2, 5);
+    save(2.5, 6);
+    save(1 / 0, 7);
+    save(-1 / 0, 8);
+    const absentKey = paths[missing];
+    const nanKey = paths[(0 / 0) * -1];
+    const zeroKey = paths[0];
+    const negativeKey = paths[-2];
+    const fractionalKey = paths[2.5];
+    const infiniteKey = paths[1 / 0];
+    const negativeInfiniteKey = paths[-1 / 0];
+    paths[-2] = undefined;
+    const cleared = paths[-2];
+    const untouched = paths[1];
+    const afterHole = paths[2];
+    console.log(absentKey ? absentKey.position : 0, nanKey ? nanKey.position : 0,
+        zeroKey ? zeroKey.position : 0, negativeKey ? negativeKey.position : 0,
+        fractionalKey ? fractionalKey.position : 0, infiniteKey ? infiniteKey.position : 0,
+        negativeInfiniteKey ? negativeInfiniteKey.position : 0, cleared === undefined, untouched === undefined,
+        afterHole ? afterHole.position : 0);
+}
+sparseRecordKeys(12);
+
 interface TextRecord { label?: string }
 
 function updateLabel(label: string, clear: boolean): string {

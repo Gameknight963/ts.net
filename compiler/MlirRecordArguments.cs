@@ -1256,6 +1256,13 @@ internal sealed partial class MlirPlainClasses
                         indexedSpreadInputs.Add(origin, sources = []);
                     sources.Add(source);
                 }
+                else if (origin.List.Sparse && Origin(item) is {} sparseValue)
+                {
+                    // A missing record can clear a slot. It does not make the
+                    // dictionary that contains the slot nullable.
+                    if (incoming[item] != 1 || !consumed.Add(item)) origin.Unsupported = true;
+                    else Connect(origin, sparseValue);
+                }
                 else if (!PresentListItem(item)) origin.Unsupported = true;
                 else AddInput(origin, item);
             }

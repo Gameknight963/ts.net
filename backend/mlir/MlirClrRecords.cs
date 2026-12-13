@@ -27,7 +27,7 @@ internal static partial class MlirAssemblyEmitter
 
         readonly Dictionary<(RecordLayout Layout, int BaseError), RecordType> records = [];
         readonly Dictionary<int, ListType> lists = [];
-        readonly Dictionary<(int Element, bool Ordered), MapType> maps = [];
+        readonly Dictionary<(int Element, bool Ordered, bool Numeric), MapType> maps = [];
         readonly Dictionary<int, int> listGetRanges = [];
         readonly Dictionary<int, int> listIndexOf = [];
         int objectConstructor, errorConstructor, genericList, openListType;
@@ -126,25 +126,26 @@ internal static partial class MlirAssemblyEmitter
             return plan.GenericType(genericOrderedMap, [-4, elementType]);
         }
 
-        internal MapType Map(RecordLayout layout, bool ordered) => Map(Record(layout).Type, ordered);
+        internal MapType Map(RecordLayout layout, Kind kind) =>
+            Map(Record(layout).Type, kind == Kind.ClrOrderedRecordMap, kind == Kind.ClrNumericRecordMap);
 
-        MapType Map(int elementType, bool ordered)
+        MapType Map(int elementType, bool ordered, bool numeric = false)
         {
-            if (maps.TryGetValue((elementType, ordered), out var existing)) return existing;
+            if (maps.TryGetValue((elementType, ordered, numeric), out var existing)) return existing;
             int type;
             if (ordered) type = OrderedMapType(elementType);
             else
             {
                 if (genericMap == 0)
                     genericMap = plan.Ref("System.Collections", "System.Collections.Generic", "Dictionary`2");
-                type = plan.GenericType(genericMap, [-4, elementType]);
+                type = plan.GenericType(genericMap, [numeric ? -16 : -4, elementType]);
             }
             const int key = -17, value = -19;
             var map = new MapType(type,
                 plan.Method(6, type, ".ctor", -1, [], flags: 1),
                 plan.Method(6, type, "TryGetValue", -2, [key, plan.ByReference(value)], flags: 1),
                 plan.Method(6, type, "set_Item", -1, [key, value], flags: 1));
-            maps.Add((elementType, ordered), map);
+            maps.Add((elementType, ordered, numeric), map);
             return map;
         }
     }

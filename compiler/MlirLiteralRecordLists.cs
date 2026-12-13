@@ -16,6 +16,8 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, int> FixedRecordArrays = [];
     internal readonly HashSet<int> RecordListCopies = [];
     internal readonly Dictionary<int, int?> RecordListWrites = [];
+    internal readonly HashSet<int> SparseRecordLists = [];
+    internal readonly HashSet<int> SparseRecordLiterals = [];
     internal readonly Dictionary<int, Node> RecordSortComparators = [];
     internal sealed record RecordSort(Node Comparator, int[] Reads, int Capture);
     sealed record RecordListFlow(HashSet<int> Results, Dictionary<int, bool> Bindings,
@@ -25,8 +27,12 @@ internal sealed partial class MlirPlainClasses
         Dictionary<int, RecordSort> Sorts, List<int> DeferredItems, Dictionary<int, int?> Replacements,
         RecordMap Map, NestedRows Rows = null, RecordListOwner Owner = null, RecordListFlow Flow = null,
         Dictionary<int, RecordMap> CopyMaps = null, Dictionary<int, RecordPredicate> Predicates = null,
-        MlirCapturePlan.SingletonListNormalization Normalization = default, int NullableItem = 0);
+        MlirCapturePlan.SingletonListNormalization Normalization = default, int NullableItem = 0, bool Sparse = false);
     readonly List<RecordList> literalLists = [];
+
+    internal static bool IsAbsentSparseRecordItem(int id, Compiler c) =>
+        get_node(id, c) is { kind: NodeKind.Undefined, left: 0, right: 0, third: 0, fourth: 0, children: 0 } item &&
+        (is_text(get_token(item.token, c).text, "hole", c) || MlirCapturePlan.IsExplicitUndefined(id, c));
 
     internal static int[] RecordIncomingEdges(Compiler c)
     {
@@ -184,6 +190,11 @@ internal sealed partial class MlirPlainClasses
                  (prototypePushArguments.Count != 0 || CanInferFactoryList(binding))) &&
                 !Lists.ContainsKey(binding.Storage.symbol);
         }).ToArray();
+        var sparseCandidates = captures.Declarations.Where(entry => ConstantBinding(entry.Value) &&
+            entry.Value.Scope > 0 && entry.Value.Source.left != 0 && entry.Value.Storage.type != 0 &&
+            get_type(entry.Value.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } array &&
+            get_type(array.element, c).kind is TypeKind.Shape or TypeKind.Any &&
+            OrdinaryArray(entry.Value.Source.left)).ToArray();
         var fieldCandidates = captures.Declarations.Values.Where(binding => LocalConstant(binding) &&
             binding.Source.left != 0 && binding.Storage.type != 0 &&
             get_type(binding.Storage.type, c).kind == TypeKind.Shape && N(binding.Source.left).kind == NodeKind.Object &&
@@ -209,7 +220,7 @@ internal sealed partial class MlirPlainClasses
             declarations[binding.Storage.symbol].Count() == 1 && binding.Storage.type != 0 &&
             get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } array &&
             get_type(array.element, c).kind is TypeKind.Shape or TypeKind.Any).ToArray();
-        if (candidates.Length == 0 && fieldCandidates.Length == 0 && stringArrayRecords.Length == 0 &&
+        if (candidates.Length == 0 && sparseCandidates.Length == 0 && fieldCandidates.Length == 0 && stringArrayRecords.Length == 0 &&
             defaults.Length == 0 && assigned.Length == 0 && captures.SingletonListParameters.Count == 0 &&
             suppliedParameters.Count == 0) return;
 
@@ -296,6 +307,8 @@ internal sealed partial class MlirPlainClasses
             }
             else SelectList(binding, visitorCapture);
         }
+        foreach (var (declaration, binding) in sparseCandidates)
+            SelectSparseList(declaration, binding);
         foreach (var (binding, literals) in fieldCandidates)
         {
             density ??= new(c, captures, names, declarations, incoming);
@@ -330,6 +343,48 @@ internal sealed partial class MlirPlainClasses
         {
             while (id != 0 && N(id).kind != NodeKind.Function) id = Parent(id);
             return id;
+        }
+
+        void SelectSparseList(int declaration, MlirLexicalBinding binding)
+        {
+            int symbol = binding.Storage.symbol;
+            int literal = binding.Source.left;
+            if (Lists.ContainsKey(symbol) || captures.TypedArrayBindings.ContainsKey(symbol) ||
+                literalLists.Any(list => list.Symbol == symbol || list.Flow?.Bindings.ContainsKey(symbol) == true) ||
+                captures.Captured.Contains(symbol) && !CapturedList(binding)) return;
+
+            var values = new List<int>();
+            for (int item = N(literal).children; item != 0; item = N(item).next)
+            {
+                if (incoming[item] != 1 || N(item).kind == NodeKind.Spread) return;
+                if (!IsAbsentSparseRecordItem(item, c)) values.Add(item);
+            }
+
+            var reads = new List<int>();
+            var writes = new Dictionary<int, int?>();
+            foreach (int reference in names[symbol])
+            {
+                int index = Parent(reference);
+                if (index == 0 || incoming[reference] != 1 || incoming[index] != 1 ||
+                    !captures.BindingPrecedes(declaration, reference, incoming, c) ||
+                    N(index) is not { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } access ||
+                    access.left != reference || N(access.right).type == 0 ||
+                    get_type(N(access.right).type, c).kind != TypeKind.Number) return;
+                if (ReadOnly(index)) reads.Add(index);
+                else
+                {
+                    int write = Parent(index);
+                    if (write == 0 || incoming[write] != 1 ||
+                        N(write) is not { left: not 0, right: not 0 } assignment || assignment.left != index ||
+                        incoming[assignment.right] != 1 ||
+                        !MlirCapturePlan.PlainAssignment(assignment, c) ||
+                        !captures.DiscardedAssignment(write, c, incoming)) return;
+                    if (!MlirCapturePlan.IsExplicitUndefined(assignment.right, c)) values.Add(assignment.right);
+                    writes.Add(write, null);
+                }
+            }
+            if (writes.Count == 0 || values.Count == 0) return;
+            literalLists.Add(new(symbol, literal, false, [], [], [], reads, [], [], values, writes, null, Sparse: true));
         }
 
         bool OrdinaryArray(int id, bool empty = false) => N(id) is
@@ -1003,6 +1058,11 @@ internal sealed partial class MlirPlainClasses
         {
             if (list.Map == null) ListLiterals.Add(list.Literal, layout);
             else PublishRecordMap(list.Literal, list.Map, layout);
+        }
+        if (list.Sparse)
+        {
+            SparseRecordLists.Add(list.Symbol);
+            SparseRecordLiterals.Add(list.Literal);
         }
         ListLengths.UnionWith(list.Lengths);
         ListPushes.UnionWith(list.Pushes);

@@ -36,7 +36,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     // Promotion creates ub.poison even when the input has no UB operations.
     context->getOrLoadDialect<mlir::ub::UBDialect>();
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType, CollectionViewType>();
-    addTypes<ClrRecordType, ClrRecordListType, ClrListType, ClrRecordMapType, ClrOrderedRecordMapType,
+    addTypes<ClrRecordType, ClrRecordListType, ClrListType, ClrRecordMapType, ClrNumericRecordMapType, ClrOrderedRecordMapType,
         ClrDelegateType, ClrNumberDelegateType, ClrNumberDelegateListType>();
     addTypes<ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType, ClrNumberExecutorType>();
     addTypes<ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrNumberArrayDelegateType, ClrStringArrayListType>();
@@ -341,7 +341,8 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
         }
         return ClrListType::get(getContext(), element);
     }
-    if (tag == "clr_record" || tag == "clr_record_list" || tag == "clr_record_map" || tag == "clr_ordered_record_map") {
+    if (tag == "clr_record" || tag == "clr_record_list" || tag == "clr_record_map" ||
+        tag == "clr_ordered_record_map" || tag == "clr_numeric_record_map") {
         mlir::DictionaryAttr fields;
         if (mlir::failed(parser.parseLess()) || mlir::failed(parser.parseAttribute(fields)) ||
             mlir::failed(parser.parseGreater())) return {};
@@ -364,6 +365,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
         }
         if (tag == "clr_record") return ClrRecordType::get(getContext(), fields);
         if (tag == "clr_record_map") return ClrRecordMapType::get(getContext(), fields);
+        if (tag == "clr_numeric_record_map") return ClrNumericRecordMapType::get(getContext(), fields);
         if (tag == "clr_ordered_record_map") return ClrOrderedRecordMapType::get(getContext(), fields);
         return ClrRecordListType::get(getContext(), fields);
     }
@@ -420,6 +422,9 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
     }
     if (auto map = mlir::dyn_cast<ClrRecordMapType>(type)) {
         printer << "clr_record_map<" << map.getFields() << '>'; return;
+    }
+    if (auto map = mlir::dyn_cast<ClrNumericRecordMapType>(type)) {
+        printer << "clr_numeric_record_map<" << map.getFields() << '>'; return;
     }
     if (auto map = mlir::dyn_cast<ClrOrderedRecordMapType>(type)) {
         printer << "clr_ordered_record_map<" << map.getFields() << '>'; return;
@@ -626,8 +631,15 @@ mlir::LogicalResult ClrListNewOp::verify() {
 }
 static ClrRecordType recordMapElement(mlir::Type type) {
     if (auto map = mlir::dyn_cast<ClrRecordMapType>(type)) return map.getElementType();
+    if (auto map = mlir::dyn_cast<ClrNumericRecordMapType>(type)) return map.getElementType();
     if (auto map = mlir::dyn_cast<ClrOrderedRecordMapType>(type)) return map.getElementType();
     return {};
+}
+
+static bool recordMapKey(mlir::Type map, mlir::Type key) {
+    return mlir::isa<ClrNumericRecordMapType>(map)
+        ? key.isF64() || mlir::isa<NumberType>(key)
+        : mlir::isa<StringType>(key);
 }
 
 mlir::LogicalResult ClrRecordMapNewOp::verify() {
@@ -639,17 +651,17 @@ mlir::LogicalResult ClrRecordMapNewOp::verify() {
 mlir::LogicalResult ClrRecordMapReadOp::verify() {
     auto *op = getOperation();
     auto element = recordMapElement(op->getOperand(0).getType());
-    if (!op->getAttrs().empty() || !mlir::isa<StringType>(op->getOperand(1).getType()) ||
+    if (!op->getAttrs().empty() || !recordMapKey(op->getOperand(0).getType(), op->getOperand(1).getType()) ||
         element != op->getResult(0).getType())
-        return emitOpError("requires a string key and a matching record result");
+        return emitOpError("requires a matching key and record result");
     return mlir::success();
 }
 mlir::LogicalResult ClrRecordMapWriteOp::verify() {
     auto *op = getOperation();
     auto element = recordMapElement(op->getOperand(0).getType());
-    if (!op->getAttrs().empty() || !mlir::isa<StringType>(op->getOperand(1).getType()) ||
+    if (!op->getAttrs().empty() || !recordMapKey(op->getOperand(0).getType(), op->getOperand(1).getType()) ||
         element != op->getOperand(2).getType())
-        return emitOpError("requires a string key and a matching record value");
+        return emitOpError("requires a matching key and record value");
     return mlir::success();
 }
 mlir::LogicalResult ClrRecordMapKeysOp::verify() {
@@ -859,7 +871,7 @@ mlir::LogicalResult LocalOp::verify() {
          !mlir::isa<Uint8ArrayType, Uint16ArrayType, Int32ArrayType>(element)))
         return emitOpError("requires the default memory space or a typed array byref slot");
     if (!element.isF64() && !element.isSignlessInteger(1) &&
-        !mlir::isa<StringType, ValueType, Uint8ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrRecordType, ClrRecordListType, ClrRecordMapType, ClrOrderedRecordMapType,
+        !mlir::isa<StringType, ValueType, Uint8ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrRecordType, ClrRecordListType, ClrRecordMapType, ClrNumericRecordMapType, ClrOrderedRecordMapType,
             StringOrByteViewType, ClrListType, ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
             ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrStringArrayListType>(element))
         return emitOpError("requires a supported local element type");

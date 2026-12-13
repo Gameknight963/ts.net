@@ -223,3 +223,11 @@ function copyNullableLinkedRecord(last: NullableLinkedRecord): NullableLinkedRec
 }
 const nullableLinkedRecord = copyNullableLinkedRecord({ count: 1, priorStep: null });
 console.log(nullableLinkedRecord.count, nullableLinkedRecord.priorStep === null);
+
+function observeSparseWithLength(): void {
+    const paths: { position: number }[] = [{ position: 1 }];
+    paths[-1] = { position: 2 };
+    paths[4] = { position: 3 };
+    console.log(paths.length, Object.keys(paths).join(","));
+}
+observeSparseWithLength();

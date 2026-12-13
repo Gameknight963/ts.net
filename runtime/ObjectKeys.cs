@@ -163,6 +163,18 @@ public sealed partial class ReversibleArray
 
 public static partial class Js
 {
+    public static long MlirRecordIndex(double? index) =>
+        index.HasValue ? MlirRecordIndex(index.GetValueOrDefault()) : 0x7ff8000000000001L;
+
+    public static long MlirRecordIndex(double index)
+    {
+        // Numeric property names merge both zeros and every NaN. A different
+        // NaN encoding reserves a key for an absent numeric value.
+        if (index == 0) return 0;
+        if (double.IsNaN(index)) return 0x7ff8000000000000L;
+        return BitConverter.DoubleToInt64Bits(index);
+    }
+
     public static TypedStringArray MlirOrderedRecordMapKeys<T>(OrderedDictionary<string, T> entries)
     {
         var names = new string[entries.Count];

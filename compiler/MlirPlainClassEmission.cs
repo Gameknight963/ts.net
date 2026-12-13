@@ -10,11 +10,15 @@ internal sealed partial class MlirFrontend
 
     string RecordCollectionType(int symbol, MlirPlainClasses.Field[] fields)
     {
+        if (captures.PlainClasses.SparseRecordLists.Contains(symbol))
+            return NumericRecordMapType(PlainClassType(fields, list: true));
         int count = FixedRecordLength(symbol);
         return count == 0 ? PlainClassType(fields, list: true) : FixedRecordArrayType(count, PlainClassType(fields));
     }
 
     static string FixedRecordArrayType(int count, string element) => $"memref<{count}x{element}>";
+    const string NumericRecordMap = "!tsnet.clr_numeric_record_map";
+    static string NumericRecordMapType(string list) => NumericRecordMap + list["!tsnet.clr_record_list".Length..];
 
     IEnumerable<string> PlainClassFieldDeclarations(MlirPlainClasses.Field field)
     {
@@ -434,6 +438,16 @@ internal sealed partial class MlirFrontend
 
         Value CreateClrList(int literal, Node node, string type)
         {
+            if (owner.captures.PlainClasses.SparseRecordLiterals.Contains(literal))
+            {
+                string storage = NumericRecordMapType(type);
+                var map = Instruction($"\"tsnet.clr_record_map_new\"() : () -> {storage}", storage);
+                int index = 0;
+                for (int id = node.children; id != 0; id = N(id).next, index++)
+                    if (!MlirPlainClasses.IsAbsentSparseRecordItem(id, C))
+                        WriteNumericRecordMap(map, Constant(index), Expression(id));
+                return map;
+            }
             string capacity = owner.clrListCapacities.TryGetValue(literal, out int estimate)
                 ? $" {{capacity = {estimate} : i32}}" : "";
             var list = Instruction($"\"tsnet.clr_list_new\"(){capacity} : () -> {type}", type);
@@ -489,6 +503,12 @@ internal sealed partial class MlirFrontend
 
         Value ReadTypedClassList(int id, Node node, string type, bool nullOnMissing)
         {
+            if (owner.captures.PlainClasses.SparseRecordLists.Contains(N(node.left).symbol))
+            {
+                var map = Expression(node.left);
+                var key = NumericRecordMapKey(node.right);
+                return Instruction($"\"tsnet.clr_record_map_read\"({map.Name}, {key.Name}) : ({map.Type}, {key.Type}) -> {type}", type);
+            }
             if (IsBoundedClassIndex(id) && classListLoop is { } loop)
             {
                 var index = ToInt32(Expression(node.right));
@@ -521,11 +541,31 @@ internal sealed partial class MlirFrontend
         {
             var target = N(assignment.left);
             var list = Expression(target.left);
+            if (owner.captures.PlainClasses.SparseRecordLists.Contains(N(target.left).symbol))
+            {
+                var key = NumericRecordMapKey(target.right);
+                var item = MlirCapturePlan.IsExplicitUndefined(assignment.right, C)
+                    ? MissingRecord("!tsnet.clr_record" + list.Type[NumericRecordMap.Length..])
+                    : Expression(assignment.right);
+                WriteNumericRecordMap(list, key, item);
+                return item;
+            }
             var index = offset is int constant ? Integer(constant) : ToInt32(NumericValue(Expression(target.right), target));
             var value = Expression(assignment.right);
             Line($"\"tsnet.clr_list_write\"({list.Name}, {index.Name}, {value.Name}) : ({list.Type}, i32, {value.Type}) -> ()");
             return value;
         }
+
+        Value NumericRecordMapKey(int id)
+        {
+            var key = Expression(id);
+            if (key is not { Type: "f64", Addition: null })
+                throw RejectTyped(N(id), "A sparse record array needs a numeric index");
+            return key.Defined == null && !key.Missing ? key : Pack(key);
+        }
+
+        void WriteNumericRecordMap(Value map, Value key, Value item) =>
+            Line($"\"tsnet.clr_record_map_write\"({map.Name}, {key.Name}, {item.Name}) : ({map.Type}, {key.Type}, {item.Type}) -> ()");
 
         Value ReadClrList(Node node, string type, bool nullOnMissing = false)
         {

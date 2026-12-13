@@ -79,6 +79,15 @@ public:
     mlir::DictionaryAttr getFields() const { return getImpl()->fields; }
     ClrRecordType getElementType() const { return ClrRecordType::get(getContext(), getFields()); }
 };
+class ClrNumericRecordMapType : public mlir::Type::TypeBase<ClrNumericRecordMapType, mlir::Type, RecordStorage,
+    mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrNumericRecordMapType)
+    static constexpr llvm::StringLiteral name = "tsnet.clr_numeric_record_map";
+    mlir::DictionaryAttr getFields() const { return getImpl()->fields; }
+    ClrRecordType getElementType() const { return ClrRecordType::get(getContext(), getFields()); }
+};
 class ClrOrderedRecordMapType : public mlir::Type::TypeBase<ClrOrderedRecordMapType, mlir::Type, RecordStorage,
     mlir::MemRefElementTypeInterface::Trait> {
 public:
