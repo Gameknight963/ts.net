@@ -59,3 +59,22 @@ function guardedLine(text: string, keep: boolean): void {
 guardedLine("match", true);
 guardedLine("", true);
 guardedLine("match", false);
+
+function requireMatchingLine(text: string, keep: boolean): number {
+    const line = forwardLine(text, keep);
+    if (typeof line !== "string" || !line.includes("match")) throw new Error("no match");
+    return line.length;
+}
+
+function lineLength(text: string, keep: boolean): number {
+    const line = forwardLine(text, keep);
+    if (line === false) return -1;
+    return line.length;
+}
+
+console.log(requireMatchingLine("match", true));
+try { console.log(requireMatchingLine("match", false)); }
+catch { console.log("no match"); }
+try { console.log(requireMatchingLine("other", true)); }
+catch { console.log("no match"); }
+console.log(lineLength("", true), lineLength("match", false), lineLength("match", true));

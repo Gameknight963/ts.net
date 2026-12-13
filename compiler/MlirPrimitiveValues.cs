@@ -68,7 +68,7 @@ internal sealed partial class MlirCapturePlan
                 MlirPlainClasses.PrimitiveCallbackReads(local.symbol, reads, c, this, incoming,
                     allowRawRead: read => FindNumberStringArrayPush(read, c, incoming) != 0 ||
                         PrimitiveReturnCalls.Contains(local.left) && IsConsoleArgument(read),
-                    falseOrString: FalseOrStringReturnCalls.Contains(local.left)) is not {} uses) continue;
+                    falseOrString: FalseOrStringReturnCalls.Contains(local.left), declaration: id) is not {} uses) continue;
             PrimitiveLocals.Add(local.symbol);
             foreach (var (read, type) in uses.Reads) PrimitiveReads.Add(read, (type, uses.MayBeUndefined));
             PrimitiveMissingComparisons.UnionWith(uses.MissingComparisons);
@@ -97,12 +97,13 @@ internal sealed partial class MlirPlainClasses
 
     internal static PrimitiveUse PrimitiveCallbackReads(int symbol, IEnumerable<int> references,
         Compiler c, MlirCapturePlan captures, int[] incoming, IReadOnlyDictionary<int, int> inspectorInputs = null,
-        bool numberOrString = false, Func<int, bool> allowRawRead = null, bool falseOrString = false)
+        bool numberOrString = false, Func<int, bool> allowRawRead = null, bool falseOrString = false, int declaration = 0)
     {
         Node N(int id) => get_node(id, c);
         var result = new Dictionary<int, TypeKind>();
         var comparisons = new HashSet<int>();
         HashSet<int> inspectors = null;
+        HashSet<int> deferredStrings = null;
         foreach (int read in references)
         {
             if (incoming[read] != 1) return null;
@@ -128,9 +129,49 @@ internal sealed partial class MlirPlainClasses
                 result.Add(read, type);
             else if (falseOrString && IsFalseGuardedStringRead(read, symbol, c, captures.Parents, incoming))
                 result.Add(read, TypeKind.String);
-            else if (allowRawRead?.Invoke(read) != true) return null;
+            else if (allowRawRead?.Invoke(read) != true)
+            {
+                if (!falseOrString || declaration == 0) return null;
+                (deferredStrings ??= []).Add(read);
+            }
+        }
+        if (deferredStrings != null)
+        {
+            if (!captures.ReadsHaveValue(declaration, false, deferredStrings, [], c, incoming,
+                    presenceOnTrue: test => StringOutcome(test, symbol, c, incoming))) return null;
+            foreach (int read in deferredStrings) result.Add(read, TypeKind.String);
         }
         return new(result, comparisons, MayBeUndefined: numberOrString || falseOrString, Inspectors: inspectors);
+    }
+
+    // A known outcome of the condition establishes a string on that path.
+    static bool? StringOutcome(int id, int symbol, Compiler c, int[] incoming)
+    {
+        if (id == 0 || incoming[id] != 1) return null;
+        var test = get_node(id, c);
+        if (test is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
+            incoming[test.left] != 1 || incoming[test.right] != 1) return null;
+        int op = get_token(test.token, c).text;
+        bool and = is_text(op, "&&", c);
+        if (and || is_text(op, "||", c))
+        {
+            bool? left = StringOutcome(test.left, symbol, c, incoming);
+            bool? right = StringOutcome(test.right, symbol, c, incoming);
+            if (left == and || right == and) return and;
+            return left == !and && right == !and ? !and : null;
+        }
+        bool equal = is_text(op, "===", c);
+        if (!equal && !is_text(op, "!==", c)) return null;
+        var first = get_node(test.left, c);
+        var second = get_node(test.right, c);
+        if (first.kind == NodeKind.Name && first.symbol == symbol && FalseComparison(test, test.left, c) ||
+            second.kind == NodeKind.Name && second.symbol == symbol && FalseComparison(test, test.right, c))
+            return !equal;
+        if (second.kind == NodeKind.TypeOf) (first, second) = (second, first);
+        return first is { kind: NodeKind.TypeOf, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+            incoming[first.left] == 1 && get_node(first.left, c) is { kind: NodeKind.Name } name && name.symbol == symbol &&
+            second is { kind: NodeKind.String, left: 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+            is_text(get_token(second.token, c).text, "string", c) ? equal : null;
     }
 
     static bool FalseComparison(Node test, int value, Compiler c)
