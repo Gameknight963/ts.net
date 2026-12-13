@@ -13,3 +13,23 @@ function collect(): void {
 }
 
 collect();
+
+class ObserveEntryList {
+    private build(): Entry[] {
+        const entries: Entry[] = [];
+        entries.push({ id: 1, size: 7 });
+        return entries;
+    }
+
+    private observe(entries: Entry[]): Entry[] {
+        console.log(Object.keys(entries).join(","));
+        return entries;
+    }
+
+    run(): number {
+        const finish = (entries: Entry[]): Entry[] => this.observe(entries);
+        return finish(this.build())[0].size;
+    }
+}
+
+console.log(new ObserveEntryList().run());

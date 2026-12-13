@@ -22,3 +22,48 @@ function collect(): void {
 }
 
 collect();
+
+type Change = { count: number; added: boolean };
+
+class DiffLists {
+    private build(): Change[] {
+        const components: Change[] = [];
+        components.push({ count: 3, added: true });
+        components.push({ count: 5, added: false });
+        return components;
+    }
+
+    private postProcess(components: Change[]): Change[] {
+        components.reverse();
+        const head = components[0];
+        head.count++;
+        return components;
+    }
+
+    classCall(): number {
+        const components = this.build();
+        const changes = this.postProcess(components);
+        return changes[0].count * 100 + components[1].count;
+    }
+}
+
+class DiffLocalLists {
+    private build(): Change[] {
+        const components: Change[] = [];
+        components.push({ count: 3, added: true });
+        components.push({ count: 5, added: false });
+        return components;
+    }
+
+    private reverse(components: Change[]): Change[] {
+        return components.reverse();
+    }
+
+    localCall(): number {
+        const finish = (components: Change[]): Change[] => this.reverse(components);
+        const changes = finish(this.build());
+        return changes[0].count * 100 + changes[1].count;
+    }
+}
+
+console.log(new DiffLists().classCall(), new DiffLocalLists().localCall());

@@ -22,7 +22,10 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Node> RecordSortComparators = [];
     internal sealed record RecordSort(Node Comparator, int[] Reads, int Capture);
     sealed record RecordListFlow(HashSet<int> Results, Dictionary<int, bool> Bindings,
-        HashSet<int> SuppliedLiterals, HashSet<int> Assertions, HashSet<int> Uninitialized, bool HasDefault);
+        HashSet<int> SuppliedLiterals, HashSet<int> Assertions, HashSet<int> Uninitialized, bool HasDefault)
+    {
+        internal readonly Dictionary<int, RootCallSites> LocalCalls = [];
+    }
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, HashSet<int> Copies,
         Dictionary<int, RecordSort> Sorts, List<int> DeferredItems, Dictionary<int, int?> Replacements,
@@ -236,7 +239,8 @@ internal sealed partial class MlirPlainClasses
         var incoming = RecordIncomingEdges(c);
         DenseStringArrayProof density = null;
         Dictionary<int, RootCallSites> directCalls = null;
-        Dictionary<int, RootCallSites> methodReturnCalls = null;
+        Dictionary<int, RootCallSites> listCallSites = null;
+        Dictionary<int, RootCallSites> localCalls = null;
         Dictionary<int, (RootCallSites Sites, int Index)> callsById = null;
         ILookup<int, int> returns = null;
         var defaultListBindings = new HashSet<int>();
@@ -245,6 +249,13 @@ internal sealed partial class MlirPlainClasses
             directCalls ??= FindRootCallSites(c, captures, names,
                 ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol), incoming)
                 .ToDictionary(site => site.Function.symbol);
+
+        Dictionary<int, RootCallSites> LocalCalls() =>
+            localCalls ??= captures.LocalRecordCallCandidates.ToDictionary(site => site.Function.symbol);
+
+        Dictionary<int, RootCallSites> ListCallSites() =>
+            listCallSites ??= DirectCalls().Values.Concat(ClosedClassCallSites(c, captures, names, incoming))
+                .Concat(LocalCalls().Values).ToDictionary(site => site.Function.symbol);
 
         bool ReadOnly(int id) => ReadOnlyUse(id, c, captures.Parents);
 
@@ -735,7 +746,7 @@ internal sealed partial class MlirPlainClasses
 
             bool PassListArgument(int call, int reference)
             {
-                callsById ??= DirectCalls().Values.SelectMany(sites =>
+                callsById ??= ListCallSites().Values.SelectMany(sites =>
                     sites.Calls.Select((id, index) => (id, sites, index)))
                     .ToDictionary(entry => entry.id, entry => (entry.sites, entry.index));
                 if (!callsById.TryGetValue(call, out var target)) return false;
@@ -752,6 +763,7 @@ internal sealed partial class MlirPlainClasses
                     !captures.Declarations.TryGetValue(parameterId, out var declaration) || !declaration.IsParameter ||
                     !AddListBinding(symbol, false)) return false;
                 requiredArguments.Add(symbol, target.Sites.Arguments.Select(arguments => arguments[position]).ToArray());
+                TrackLocalCall(target.Sites);
                 foreach (int read in names[symbol]) pending.Enqueue(read);
                 return true;
             }
@@ -771,15 +783,20 @@ internal sealed partial class MlirPlainClasses
                     ListResults.ContainsKey(symbol) || RecordResults.ContainsKey(symbol) ||
                     captures.OwnedArrayReturns.ContainsKey(symbol) || captures.ReturnedClosureFactories.ContainsKey(symbol) ||
                     captures.ByteRecordReturns.Contains(symbol) || captures.ErrorResults.Contains(symbol)) return false;
-                if (!DirectCalls().TryGetValue(symbol, out var sites) &&
-                    !(methodReturnCalls ??= ClosedClassCallSites(c, captures, names, incoming)
-                        .ToDictionary(site => site.Function.symbol)).TryGetValue(symbol, out sites)) return false;
+                if (!ListCallSites().TryGetValue(symbol, out var sites)) return false;
                 returns ??= ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(FunctionOwner);
                 var exits = RecordReturnExpressions(target, c, captures, returns, incoming);
                 if (!exits.Contains(reference)) return false;
                 requiredReturns.Add(symbol, exits);
+                TrackLocalCall(sites);
                 foreach (int call in sites.Calls) pending.Enqueue(call);
                 return true;
+            }
+
+            void TrackLocalCall(RootCallSites sites)
+            {
+                int symbol = sites.Function.symbol;
+                if (LocalCalls().ContainsKey(symbol)) flow.LocalCalls.TryAdd(symbol, sites);
             }
 
             bool Standalone(int expression) => expression != 0 && incoming[expression] == 1 &&
@@ -1069,6 +1086,7 @@ internal sealed partial class MlirPlainClasses
             RecordAssertions.UnionWith(flow.Assertions);
             UninitializedRecordLists.UnionWith(flow.Uninitialized);
             foreach (int function in flow.Results) ListResults.Add(function, layout);
+            foreach (var sites in flow.LocalCalls.Values) captures.RequireLocalRecordCalls(sites);
             foreach (var (symbol, moduleAlias) in flow.Bindings)
             {
                 Lists.Add(symbol, layout);
