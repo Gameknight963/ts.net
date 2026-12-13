@@ -4,11 +4,13 @@ namespace Tsnet.Compiler;
 
 // Split the input callback from the local options object before typed lowering.
 // The original body remains available for ordinary compatibility compilation.
-internal sealed class MlirCallbackOptionsLowering(Compiler compiler, MlirCallbackOptionsLowering.Formal[] witnesses)
+internal sealed partial class MlirCallbackOptionsLowering(Compiler compiler, MlirCallbackOptionsLowering.Formal[] witnesses)
     : IDisposable
 {
     readonly Store<Node> originalNodes = compiler.node_store;
+    readonly Store<Symbol> originalSymbols = compiler.symbol_store;
     readonly ClassFieldPlan originalFields = compiler.ClassFields;
+    readonly List<Formal> addedWitnesses = [];
 
     internal sealed record Formal(int Function, int Declaration, int[] Calls, int[] Actuals);
     [Flags]
@@ -51,13 +53,14 @@ internal sealed class MlirCallbackOptionsLowering(Compiler compiler, MlirCallbac
             }
         } while (changed);
         bool? exposesPrototype = null;
-        plans = plans.Select(plan => plan with { Inputs = CollectInputs(formals[plan.Parameter]) })
+        var simplePlans = plans.Select(plan => plan with { Inputs = CollectInputs(formals[plan.Parameter]) })
             .Where(plan => plan.Inputs.HasFlag(CallbackInputs.Present) &&
                 (!plan.Inputs.HasFlag(CallbackInputs.Absent) || CanSkipObjectArm(N(plan.Branch).third))).ToArray();
-        if (plans.Length == 0) return null;
+        if (simplePlans.Length == 0)
+            return TrySplitObjectOptions(c, captures, formals, plans, names, incoming);
 
         var used = new Dictionary<int, Formal>();
-        var pending = new Stack<int>(plans.Select(plan => plan.Parameter));
+        var pending = new Stack<int>(simplePlans.Select(plan => plan.Parameter));
         while (pending.TryPop(out int id))
         {
             var formal = formals[id];
@@ -81,7 +84,7 @@ internal sealed class MlirCallbackOptionsLowering(Compiler compiler, MlirCallbac
         c.ClassFields = null;
         try
         {
-            foreach (var plan in plans)
+            foreach (var plan in simplePlans)
             {
                 var parameter = N(plan.Parameter);
                 var local = N(plan.Local);
@@ -228,7 +231,7 @@ internal sealed class MlirCallbackOptionsLowering(Compiler compiler, MlirCallbac
         var names = Enumerable.Range(1, compiler.node_store.count())
             .Where(id => get_node(id, compiler).kind == NodeKind.Name).ToLookup(id => get_node(id, compiler).symbol);
         var formals = FindFormals(compiler, captures, names, MlirPlainClasses.RecordIncomingEdges(compiler));
-        return witnesses.All(formal => formals.TryGetValue(formal.Declaration, out var rebuilt) &&
+        return witnesses.Concat(addedWitnesses).All(formal => formals.TryGetValue(formal.Declaration, out var rebuilt) &&
             rebuilt.Function == formal.Function && rebuilt.Calls.SequenceEqual(formal.Calls) &&
             rebuilt.Actuals.SequenceEqual(formal.Actuals));
     }
@@ -261,8 +264,9 @@ internal sealed class MlirCallbackOptionsLowering(Compiler compiler, MlirCallbac
             {
                 if (function.right != 0 || function.fourth != 0 || function.internal_continuation ||
                     captures.WrittenFunctions.Contains(symbol) || values.Contains(symbol)) continue;
+                var references = captures.PlainClasses.FixedFunctionFieldReferences.GetValueOrDefault(symbol);
                 if (MlirPlainClasses.OrdinaryCallSites(c, captures, symbol, function, names, incoming,
-                    canOmit: EmptyDefault, supportsDefault: EmptyDefault) is {} sites) yield return sites;
+                    canOmit: EmptyDefault, supportsDefault: EmptyDefault, references: references) is {} sites) yield return sites;
             }
         }
     }
@@ -270,6 +274,7 @@ internal sealed class MlirCallbackOptionsLowering(Compiler compiler, MlirCallbac
     public void Dispose()
     {
         compiler.node_store = originalNodes;
+        compiler.symbol_store = originalSymbols;
         compiler.ClassFields = originalFields;
     }
 }
