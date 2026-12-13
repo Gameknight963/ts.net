@@ -7,7 +7,7 @@ internal sealed partial class MlirPlainClasses
 {
     internal readonly Dictionary<int, Field[]> RecordLiterals = [];
     internal readonly record struct LiteralInitializer(Field Field, int SpreadSource = 0,
-        Field[] SpreadFields = null, int Discard = 0, int SetOwnKeyFlag = 0);
+        Field[] SpreadFields = null, int Discard = 0, int SetOwnKeyFlag = 0, bool SkipMissingSpread = false);
     internal readonly Dictionary<int, LiteralInitializer[]> RecordInitializers = [];
     internal readonly HashSet<int> NullableListReads = [];
     internal readonly HashSet<int> ModuleLists = [];

@@ -273,6 +273,15 @@ internal sealed partial class MlirFrontend
                     else
                     {
                         var source = Expression(step.SpreadSource);
+                        string afterSpread = null;
+                        if (step.SkipMissingSpread)
+                        {
+                            var missing = RecordsEqual(source, MissingRecord(source.Type));
+                            string spread = Label();
+                            afterSpread = Label();
+                            Line($"cf.cond_br {missing.Name}, ^{afterSpread}, ^{spread}");
+                            Mark(spread);
+                        }
                         foreach (var field in step.SpreadFields)
                         {
                             string after = null;
@@ -288,6 +297,7 @@ internal sealed partial class MlirFrontend
                                 ReadClrField(source, field), node);
                             if (after != null) { Jump(after); Mark(after); }
                         }
+                        if (afterSpread != null) { Jump(afterSpread); Mark(afterSpread); }
                     }
                 }
             }

@@ -332,6 +332,8 @@ internal sealed partial class MlirPlainClasses
         var fieldMaps = new Dictionary<int, RecordFieldMap>();
         var mappedListFields = new Dictionary<int, RecordBinding>();
         var mappedListHolders = new Dictionary<int, MappedListHolder>();
+        var indexedSpreadInputs = new Dictionary<RecordBinding, List<RecordBinding>>();
+        var untrackedSpreadInputs = new HashSet<RecordBinding>();
         var recursiveSearches = new HashSet<int>();
         var recursiveFieldNames = new HashSet<int>();
         var recursiveListReceiverLinks = new HashSet<int>();
@@ -624,16 +626,24 @@ internal sealed partial class MlirPlainClasses
             else if (Origin(id) is { } input)
             {
                 Connect(binding, input);
-                binding.HasOtherValueInput |= node.kind != NodeKind.Name &&
+                bool otherInput = node.kind != NodeKind.Name &&
                     !(resultCalls.ContainsKey(id) && directRecordResults.Contains(input));
+                binding.HasOtherValueInput |= otherInput;
                 if (node.kind == NodeKind.Index && !tupleRecordProjections.ContainsKey(id) &&
                     (input.RecursiveListElements || binding.Lexical is { IsParameter: false } ||
                         directRecordParameters.Contains(binding) || directRecordResults.Contains(binding)))
                 {
                     binding.MayReceiveMissingRecord |= !HasBoundedFixedRecordIndex(input.List, node, c);
                     listAliasInputs.Add(id);
+                    if (!indexedSpreadInputs.TryGetValue(binding, out var sources))
+                        indexedSpreadInputs.Add(binding, sources = []);
+                    sources.Add(input);
                 }
-                else binding.ValueInputs.Add(input);
+                else
+                {
+                    binding.ValueInputs.Add(input);
+                    if (otherInput) untrackedSpreadInputs.Add(binding);
+                }
             }
             else if (AddMappedListHolder(binding, id)) return;
             else if (captures.RecordCopyCalls.TryGetValue(id, out var copy))
@@ -656,7 +666,10 @@ internal sealed partial class MlirPlainClasses
             else if ((directRecordParameters.Contains(binding) ||
                 binding.Lexical is { IsParameter: false, Scope: > 0 }) &&
                 AddLinkedInput(binding, id))
+            {
                 binding.HasOtherValueInput = true;
+                untrackedSpreadInputs.Add(binding);
+            }
             else if (LiteralFields(id, c, leafStorage: value =>
                 binding.Lexical is { IsParameter: false, Scope: > 0, Source.constant: true } local &&
                 local.Source.left == id && N(value) is { kind: NodeKind.Object, left: 0, right: 0, third: 0,
@@ -713,6 +726,7 @@ internal sealed partial class MlirPlainClasses
                 optional.GuardReferences.Add(node.left);
                 Connect(binding, source);
                 binding.HasOtherValueInput = true;
+                untrackedSpreadInputs.Add(binding);
                 AddInput(binding, node.right, budget - 1);
             }
             else if (node is { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
@@ -2417,7 +2431,7 @@ internal sealed partial class MlirPlainClasses
         if (mappedListHolders.Count != mappedListFields.Count)
             throw new MlirTypedRejectionException("Dynamic code is disabled. A mapped list must initialize a typed record field.");
         ILookup<RecordBinding, MappedListHolder> holdersByOwner = null;
-        var completeSpreadSources = new HashSet<(RecordBinding, Field[])>();
+        var completeSpreadSources = new HashSet<(RecordBinding, Field[], int)>();
         foreach (var (id, holder) in mappedListHolders)
         {
             if (!HasLayout(holder.Owner))
@@ -2425,19 +2439,27 @@ internal sealed partial class MlirPlainClasses
             var root = valid[holder.Owner];
             var layout = layouts[root];
             var field = layout.SingleOrDefault(field => field.Name == holder.Field);
+            bool missingSource = nullableBindings.Contains(holder.Source);
+            int receiver = MlirCapturePlan.MethodReceiver(N(holder.Value), "map", c);
+            bool sameSource = N(receiver) is
+                { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } access &&
+                access.name == holder.Field && N(access.left) is { kind: NodeKind.Name } name &&
+                name.symbol == N(holder.Spread).symbol;
             if (field?.RowLayout == null || layout.Any(field => field.Optional || field.OwnKeyFlag != 0 ||
                     field.MethodSymbol != 0 || field.Storage is SelfRecordField or SelfListField) ||
-                !CompleteSpreadSource(holder.Source, layout))
+                missingSource && !sameSource ||
+                !CompleteSpreadSource(holder.Source, layout, holder.Field))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A mapped list holder needs a complete spread source.");
             RecordLiterals.Add(id, layout);
             RecordInitializers.Add(id,
-                [new(null, SpreadSource: holder.Spread, SpreadFields: layout.Where(item => item != field).ToArray()),
+                [new(null, SpreadSource: holder.Spread, SpreadFields: layout.Where(item => item != field).ToArray(),
+                    SkipMissingSpread: missingSource),
                  new(field with { Initializer = holder.Value })]);
         }
 
-        bool CompleteSpreadSource(RecordBinding source, Field[] layout)
+        bool CompleteSpreadSource(RecordBinding source, Field[] layout, int overwritten)
         {
-            if (completeSpreadSources.Contains((source, layout))) return true;
+            if (completeSpreadSources.Contains((source, layout, overwritten))) return true;
             holdersByOwner ??= mappedListHolders.Values.ToLookup(holder => holder.Owner);
             var pending = new Queue<RecordBinding>();
             var grounded = new Queue<RecordBinding>();
@@ -2446,24 +2468,25 @@ internal sealed partial class MlirPlainClasses
             pending.Enqueue(source);
             while (pending.TryDequeue(out var record))
             {
-                if (completeSpreadSources.Contains((record, layout)))
+                if (completeSpreadSources.Contains((record, layout, overwritten)))
                 {
                     grounded.Enqueue(record);
                     continue;
                 }
-                if (!HasLayout(record) || nullableBindings.Contains(record) || record.HasMissingInput ||
+                if (!HasLayout(record) || record.HasNullInput || record.HasMissingInput ||
                     record.Optional != null || record.HasDeletionHint || record.Deletes.Count != 0 ||
-                    record.HasOtherValueInput) return false;
+                    untrackedSpreadInputs.Contains(record)) return false;
                 foreach (var (literal, inputs) in record.Literals)
                 {
                     // The ordinary record analysis may drop unobserved own undefined fields.
                     var fields = projectedLiterals.GetValueOrDefault(literal, inputs);
                     if (N(literal).kind != NodeKind.Object || PrototypeCreations.ContainsKey(literal) ||
-                        fields.Length != layout.Length || layout.Any(field =>
+                        layout.Any(field => field.Name != overwritten && field.Storage != "!tsnet.optional_string" &&
                             !fields.Any(item => item.Name == field.Name && item.Storage != missingField))) return false;
                 }
                 if (record.Literals.Count != 0) grounded.Enqueue(record);
-                foreach (var input in record.ValueInputs.Concat(holdersByOwner[record].Select(holder => holder.Source)))
+                foreach (var input in record.ValueInputs.Concat(indexedSpreadInputs.GetValueOrDefault(record) ?? [])
+                    .Concat(holdersByOwner[record].Select(holder => holder.Source)))
                 {
                     if (checkedSources.Add(input)) pending.Enqueue(input);
                     if (!dependents.TryGetValue(input, out var users)) dependents.Add(input, users = []);
@@ -2477,7 +2500,7 @@ internal sealed partial class MlirPlainClasses
                 if (reached.Add(record) && dependents.TryGetValue(record, out var users))
                     foreach (var user in users) grounded.Enqueue(user);
             if (reached.Count != checkedSources.Count) return false;
-            foreach (var record in reached) completeSpreadSources.Add((record, layout));
+            foreach (var record in reached) completeSpreadSources.Add((record, layout, overwritten));
             return true;
         }
 
