@@ -454,7 +454,7 @@ internal sealed partial class MlirPlainClasses
             if (!initialBrands.SetEquals(brands)) return;
             if (factoryParameters.Keys.Any(symbol => !names[symbol].All(parameterReads.Contains))) return;
             int constructorId = 0, argumentCount = 0, requiredArgumentCount = 0, constructorBody = 0, constructorReceiver = 0;
-            ConstructorCallbackRouting? routing = null;
+            CallbackRouting? routing = null;
             var assignments = new List<Assignment>();
             if (klass.right != 0)
             {

@@ -505,6 +505,7 @@ try {
         'mlir-scheduled-list-callback','mlir-scheduled-list-callback-effect','mlir-scheduled-list-callback-multiple',
         'mlir-scheduled-named-callback','mlir-scheduled-named-callback-escape',
         'mlir-scheduled-callback-object-default','mlir-scheduled-callback-object-default-missing',
+        'mlir-callback-options-routing','mlir-callback-options-routing-mixed',
         'mlir-scheduled-list-callback-late-guard',
         'mlir-scheduled-optional-callback-list','mlir-scheduled-optional-callback-list-effect',
         'mlir-record-list-completion','mlir-record-list-completion-other-guard',
@@ -559,6 +560,7 @@ try {
                 'mlir-scheduled-list-callback-effect','mlir-scheduled-list-callback-multiple',
                 'mlir-scheduled-named-callback-escape',
                 'mlir-scheduled-callback-object-default-missing',
+                'mlir-callback-options-routing-mixed',
                 'mlir-scheduled-list-callback-late-guard',
                 'mlir-scheduled-optional-callback-list-effect',
                 'mlir-record-list-completion-other-guard',
@@ -640,6 +642,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation must emit the same scheduled list callback'
+            }
+        }
+        if($fixture -eq 'mlir-callback-options-routing'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.func private @CallbackRouter_start_f\d+\([^\r\n]*: i1\)' -or
+                $typedOutput -notmatch 'func\.call @run_f\d+\([^\r\n]*\) : \(!tsnet\.number, i1\)' -or
+                $typedOutput -match 'func\.call @__tsnet_(frame_|object\(|call_)'){
+                throw 'Expected separate typed callback and empty options in the router'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation must emit the same router'
             }
         }
         if($fixture -eq 'mlir-scheduled-callback-object-default'){

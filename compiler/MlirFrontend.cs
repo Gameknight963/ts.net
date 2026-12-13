@@ -941,8 +941,18 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         (string Source, byte[] Assembly) CompileCandidate(bool typed, bool general = false, string reason = null,
             IReadOnlyDictionary<int, int> patterns = null)
         {
-            string lowered = new MlirFrontend(compiler, generalStrings: general, noDynamic: typed,
-                recordListPatterns: patterns).Lower();
+            var frontend = new MlirFrontend(compiler, generalStrings: general, noDynamic: typed,
+                recordListPatterns: patterns);
+            string lowered;
+            try { lowered = frontend.Lower(); }
+            catch (MlirTypedRejectionException) when (typed && patterns == null)
+            {
+                using var routing = MlirCallbackOptionsLowering.TryCreate(compiler, frontend.captures);
+                if (routing == null) throw;
+                var normalized = new MlirFrontend(compiler, noDynamic: true);
+                if (!routing.PreservesCalls(normalized.captures)) throw;
+                lowered = normalized.Lower();
+            }
             if (reason != null)
                 lowered = "// General string storage fallback: " + reason.Replace('\r', ' ').Replace('\n', ' ') + "\n" + lowered;
             string candidatePipeline = typed && pipeline == MlirSession.DefaultPipeline
