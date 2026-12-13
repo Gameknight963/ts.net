@@ -304,6 +304,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanTypedPromises(c);
             result.PlanTypedMicrotasks(c);
             result.PlanUncalledPrivateArrows(c);
+            result.PlanProvisionalLocalStringArrays(c);
             result.PlainClasses.SelectRecordArguments(c, result);
             result.PlanStringOrByteViewAliases(c);
             result.ValidateRecordCopies(c);

@@ -1,10 +1,15 @@
 using static Tsnet.Compiler.CompilerFunctions;
+using Tsnet.Mlir;
 
 namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
     internal readonly HashSet<int> LocalArrayDefaults = [];
+    internal readonly HashSet<int> ProvisionalLocalStringArrays = [];
+    internal readonly HashSet<int> RequiredLocalStringArrays = [];
+    sealed record LocalArrayParameter(string Storage, TypeKind Element, HashSet<int> Literals,
+        HashSet<int> Forwarded, bool HasDefault);
 
     static bool SupportsLocalDefault(int id, Node parameter, Compiler c) =>
         parameter.left != 0 && parameter.type != 0 && parameter.constant &&
@@ -31,24 +36,40 @@ internal sealed partial class MlirCapturePlan
 
     void PlanLocalArrayParameters(Compiler c)
     {
-        if (LocalArrowFunctions.Count == 0) return;
+        foreach (var (symbol, plan) in FindLocalArrayParameters(c, LocalArrowFunctions.Values))
+        {
+            TypedArrayBindings.Add(symbol, plan.Storage);
+            (plan.Element == TypeKind.Number ? NumericArrayLiterals : StringArrayLiterals).UnionWith(plan.Literals);
+            if (plan.HasDefault) LocalArrayDefaults.Add(symbol);
+        }
+        if (RequiredLocalStringArrays.Any(symbol => TypedArrayBindings.GetValueOrDefault(symbol) != StringArrayStorage))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A returned record needs a proven string array parameter.");
+    }
+
+    void PlanProvisionalLocalStringArrays(Compiler c)
+    {
+        foreach (var (symbol, plan) in FindLocalArrayParameters(c, localArrowCandidates.Values))
+            if (plan.Storage == StringArrayStorage) ProvisionalLocalStringArrays.Add(symbol);
+    }
+
+    Dictionary<int, LocalArrayParameter> FindLocalArrayParameters(Compiler c, IEnumerable<LocalArrow> functions)
+    {
         TypeKind Element(int id)
         {
             if (c.ScalarArrayParameterHints.TryGetValue(id, out var hint)) return hint;
             return ScalarArrayElement(N(id), c);
         }
 
-        var candidates = LocalArrowFunctions.Values.SelectMany(arrow =>
+        var candidates = functions.SelectMany(arrow =>
             MlirPlainClasses.CallbackNodes(c, arrow.Sites.Function.children)
                 .Select((id, position) => (Id: id, Element: Element(id), Position: position, arrow.Sites.Arguments)))
             .Where(candidate => candidate.Element is TypeKind.Number or TypeKind.String).ToArray();
-        if (candidates.Length == 0) return;
+        if (candidates.Length == 0) return [];
         var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
             .ToLookup(id => N(id).symbol);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var formals = candidates.ToDictionary(candidate => N(candidate.Id).symbol, candidate => candidate.Element);
-        var plans = new Dictionary<int, (string Storage, TypeKind Element, HashSet<int> Literals,
-            HashSet<int> Forwarded, bool HasDefault)>();
+        var plans = new Dictionary<int, LocalArrayParameter>();
         foreach (var (id, element, position, arguments) in candidates)
         {
             var parameter = N(id);
@@ -64,7 +85,7 @@ internal sealed partial class MlirCapturePlan
             bool hasDefault = parameter.left != 0;
             if (hasDefault && (!SupportsLocalDefault(id, parameter, c) || !IncludeLiteral(parameter.left)) ||
                 !arguments.All(site => IncludeArgument(site[position]))) continue;
-            plans.Add(symbol, (storage, element, literals, forwarded, hasDefault));
+            plans.Add(symbol, new(storage, element, literals, forwarded, hasDefault));
 
             bool IncludeArgument(int actual)
             {
@@ -102,12 +123,7 @@ internal sealed partial class MlirCapturePlan
             if (rejected.Length == 0) break;
             foreach (int symbol in rejected) plans.Remove(symbol);
         }
-        foreach (var (symbol, (storage, element, literals, _, hasDefault)) in plans)
-        {
-            TypedArrayBindings.Add(symbol, storage);
-            (element == TypeKind.Number ? NumericArrayLiterals : StringArrayLiterals).UnionWith(literals);
-            if (hasDefault) LocalArrayDefaults.Add(symbol);
-        }
+        return plans;
 
         Node N(int id) => get_node(id, c);
     }

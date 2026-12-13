@@ -773,6 +773,8 @@ internal sealed partial class MlirPlainClasses
                 : (captures.IsStringOrByteView(id, c) ? MlirCapturePlan.StringOrByteViewStorage : null) ??
                   (byteRecordFieldInitializers.Contains(id) ? MlirCapturePlan.ByteRecordStorage : null) ??
                   captures.OwnedArrayValueStorage(id, c) ??
+                  (N(id) is { kind: NodeKind.Name } input && captures.ProvisionalLocalStringArrays.Contains(input.symbol)
+                      ? MlirCapturePlan.StringArrayStorage : null) ??
                   (MlirCapturePlan.HasStringArrayElements(N(id), c) &&
                       (captures.IsTypedStringArrayExpression(id, c, requirePresent: true) ||
                        StringArrayFieldLiteral(id) != 0) ? MlirCapturePlan.StringArrayStorage : null) ??
@@ -2262,6 +2264,9 @@ internal sealed partial class MlirPlainClasses
                     var target = layout.First(item => item.Name == field.Name);
                     if (target.Storage == MlirCapturePlan.StringArrayStorage && field.Initializer != 0)
                     {
+                        if (N(field.Initializer) is { kind: NodeKind.Name } input &&
+                            captures.ProvisionalLocalStringArrays.Contains(input.symbol))
+                            captures.RequiredLocalStringArrays.Add(input.symbol);
                         int array = StringArrayFieldLiteral(field.Initializer);
                         if (array != 0)
                         {

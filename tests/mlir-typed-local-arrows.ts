@@ -120,3 +120,22 @@ function scanWithOptions(text: string, options: ScanOptions = {}): number {
 }
 
 console.log(scanLines("target,other,target"), scanWithOptions("target"), scanWithOptions("other", {}));
+
+function collectLineResult(text: string, start: number, limit: number): number {
+    const lines = text.split(",");
+    function collect(index: number, output: string[] = []): { lines: string[]; end: number } | undefined {
+        if (index < 0) return undefined;
+        if (index >= limit) return { lines: output, end: index };
+        output.push(lines[index]);
+        return collect(index + 1, output);
+    }
+    const result = collect(start);
+    if (!result) return -1;
+    const shared = "seed".split(",");
+    const supplied = collect(start, shared);
+    shared.push("tail");
+    if (supplied) console.log(supplied.lines.length);
+    return result.lines.length + result.end;
+}
+
+console.log(collectLineResult("one,two,three", 0, 2), collectLineResult("one", -1, 1));
