@@ -343,3 +343,16 @@ function observedIndexedChild(key: number): number {
     return readObservedChild(parents[key].child);
 }
 console.log(observedIndexedChild(2));
+
+class MixedJoinResult<T, V> {
+    join(parts: T[], numeric: boolean): V {
+        if (numeric) return 9 as unknown as V;
+        return (parts as string[]).join("") as unknown as V;
+    }
+}
+
+class MixedStringJoinResult extends MixedJoinResult<string, string | number> {}
+const mixedJoinResult = new MixedStringJoinResult();
+const overriddenJoin = ["a", "b"];
+overriddenJoin.join = (): string => "custom join";
+console.log(mixedJoinResult.join(overriddenJoin, false), mixedJoinResult.join(overriddenJoin, true));

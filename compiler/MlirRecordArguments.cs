@@ -1220,7 +1220,8 @@ internal sealed partial class MlirPlainClasses
             int symbol = function.symbol;
             if (Constructors.Contains(symbol) || !CouldBeRecord(function) || captures.RegExpReturns.Contains(symbol) ||
                 captures.OwnedArrayReturns.ContainsKey(symbol) || captures.ByteRecordReturns.Contains(symbol) ||
-                RecordResults.ContainsKey(symbol) || rowResults.Contains(symbol)) return;
+                captures.ClosedScalarReturns.ContainsKey(symbol) || RecordResults.ContainsKey(symbol) ||
+                rowResults.Contains(symbol)) return;
             var expressions = RecordReturns(function);
             if (expressions.Length == 0) return;
             var result = new RecordBinding(result: symbol, allReturnsPresent: expressions.Length > 1);
@@ -1729,6 +1730,8 @@ internal sealed partial class MlirPlainClasses
         }
 
         string TypedRecordStringStorage(int id) => captures.IsRegExpStringRead(id)
+            || ClassMethodCalls.Contains(id) && Calls.TryGetValue(id, out int target) &&
+                captures.ClosedScalarReturns.GetValueOrDefault(target) == "!tsnet.string"
             ? "!tsnet.optional_string" : OptionalStringStorage(id, c);
 
         bool CanWriteOptionalString(int id) => MlirCapturePlan.IsExplicitUndefined(id, c) ||

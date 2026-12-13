@@ -1247,6 +1247,30 @@ const indexedParentReader = new IndexedParentReader();
 console.log(indexedParentReader.run(0), indexedParentReader.run(2), indexedParentReader.run(10));
 try { indexedParentReader.run(5); } catch { console.log("missing indexed parent"); }
 
+interface JoinedRecord<T> { count: number; text?: T; }
+
+class GenericRecordJoiner<T, V> {
+    join(parts: T[]): V {
+        return (parts as string[]).join("") as unknown as V;
+    }
+
+    private stitch(parts: T[]): V {
+        return this.join(parts);
+    }
+
+    build(parts: T[]): JoinedRecord<V>[] {
+        const records: JoinedRecord<V>[] = [];
+        records.push({ count: 1 });
+        const first = records[0];
+        first.text = this.stitch(parts);
+        return records;
+    }
+}
+
+class LineRecordJoiner extends GenericRecordJoiner<string, string> {}
+const recordJoiner = new LineRecordJoiner();
+console.log(recordJoiner.build(["a", "b"])[0].text, recordJoiner.build([])[0].text === "");
+
 function capturedOptionsRecord(): void {
     const change = (count: number): void => { options.count = count; };
     const options = { count: 0 };

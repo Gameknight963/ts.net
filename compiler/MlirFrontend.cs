@@ -1137,6 +1137,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             // module uses general string storage. An inferred generic result
             // is different: it must retain the representation fallback below.
             var kind = get_type(node.type, C).kind;
+            if (owner.NoDynamic && value.Type == StringArrayStorage && MlirCapturePlan.StringArrayAssertion(node, C) &&
+                owner.captures.IsTypedStringArrayExpression(node.left, C, requirePresent: true)) return value;
             if (owner.NoDynamic && owner.Op(node) == "as" && kind is TypeKind.Any or TypeKind.Unknown &&
                 Paired(value.Type) && value.Addition == null) return value;
             string type = kind switch {

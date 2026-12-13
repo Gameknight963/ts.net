@@ -10,8 +10,9 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> FalseOrStringReturnCalls = [];
     internal readonly HashSet<int> FalseOrStringReturnFunctions = [];
 
-    void PlanClosedScalarReturns(Compiler c)
+    void PlanClosedScalarReturns(Compiler c, bool earlyStringJoins = false)
     {
+        if (earlyStringJoins && !PlainClasses.HasClassArrayMethods) return;
         bool hasRootCandidates = RootFunctions.Values.Any(function => get_type(function.type, c).kind == TypeKind.Any);
         if (!hasRootCandidates && PlainClasses.ClassMethodCalls.Count == 0) return;
 
@@ -21,8 +22,8 @@ internal sealed partial class MlirCapturePlan
         var values = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(ReturnOwner);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
-        PlanClassScalarReturns(c, names, returns, incoming);
-        if (!hasRootCandidates) return;
+        PlanClassScalarReturns(c, names, returns, incoming, earlyStringJoins);
+        if (earlyStringJoins || !hasRootCandidates) return;
         var candidates = new List<(Node Function, int[] Calls, int[] Expressions)>();
         foreach (var (function, calls, _) in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming,
             canOmit: MlirPlainClasses.OrdinaryDefaultParameter, supportsDefault: MlirPlainClasses.OrdinaryDefaultParameter))
@@ -110,7 +111,8 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
-    void PlanClassScalarReturns(Compiler c, ILookup<int, int> names, ILookup<int, int> returns, int[] incoming)
+    void PlanClassScalarReturns(Compiler c, ILookup<int, int> names, ILookup<int, int> returns, int[] incoming,
+        bool earlyStringJoins)
     {
         Node N(int id) => get_node(id, c);
         var candidates = new List<(MlirPlainClasses.RootCallSites Sites, int[] Exits, Dictionary<int, string> Parameters)>();
@@ -125,7 +127,8 @@ internal sealed partial class MlirCapturePlan
                 ByteRecordReturns.Contains(symbol) || ErrorResults.Contains(symbol) ||
                 ReturnedClosureFactories.ContainsKey(symbol) || NumberPromiseReturns.Contains(symbol))
                 continue;
-            var exits = MlirPlainClasses.RecordReturnExpressions(function, c, this, returns, incoming);
+            var exits = MlirPlainClasses.RecordReturnExpressions(function, c, this, returns, incoming)
+                .Where(exit => !InEarlyDeadBranch(exit, c, incoming)).ToArray();
             if (exits.Length == 0 || exits.Any(exit => incoming[exit] != 1)) continue;
             var parameters = new Dictionary<int, string>();
             foreach (int id in MlirPlainClasses.CallbackNodes(c, function.children))
@@ -157,6 +160,8 @@ internal sealed partial class MlirCapturePlan
             }
         } while (changed);
 
+        if (earlyStringJoins) return;
+
         if (scalarCalls.Count != 0 && !names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c)))
         {
             var declarationCounts = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
@@ -186,13 +191,25 @@ internal sealed partial class MlirCapturePlan
                 id = assertion.left;
             if (incoming[id] != 1) return null;
             var result = N(id);
+            if (result.kind == NodeKind.Call)
+            {
+                int receiver = MethodReceiver(result, "join", c);
+                if (receiver != 0 && IsTypedStringArrayExpression(receiver, c, requirePresent: true) &&
+                    (result.children == 0 || incoming[result.children] == 1 &&
+                        N(result.children) is { kind: NodeKind.String, left: 0, next: 0 }))
+                    return "!tsnet.string";
+                if (scalarCalls.TryGetValue(id, out string storage)) return storage;
+                if (PlainClasses.ClassMethodCalls.Contains(id) && PlainClasses.Calls.TryGetValue(id, out int target))
+                    return ClosedScalarReturns.GetValueOrDefault(target) == "!tsnet.string" ? "!tsnet.string" : null;
+                return null;
+            }
+            if (earlyStringJoins) return null;
             return result.kind switch
             {
                 NodeKind.Number when Literal(result) => "f64",
                 NodeKind.Boolean when Literal(result) => "i1",
                 NodeKind.String when Literal(result) => "!tsnet.string",
                 NodeKind.Name => parameters.GetValueOrDefault(result.symbol),
-                NodeKind.Call => scalarCalls.GetValueOrDefault(id),
                 _ => null
             };
         }

@@ -323,6 +323,7 @@ internal sealed partial class MlirCapturePlan
             if (result.PlainClasses.HasClassArrayMethods ||
                 result.PlainClasses.FixedFunctionFieldReferences.Keys.Any(symbol => HasStringArrayElements(result.RootFunctions[symbol], c)))
                 result.PlanTypedArrays(c);
+            result.PlanClosedScalarReturns(c, earlyStringJoins: true);
             result.PlainClasses.SelectFunctionConstructors(c, result);
             result.PlainClasses.SelectPrototypeRecords(c, result);
             result.PlainClasses.SelectLiteralLists(c, result);
@@ -360,7 +361,17 @@ internal sealed partial class MlirCapturePlan
                 result.ClosedScalarParameters.GetValueOrDefault(get_node(id, c).symbol) != PrimitiveValueStorage))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A record field can receive a general value.");
             result.PlanClosedScalarParameters(c, beforeLocalArrows: true);
-            result.FinalizeLocalArrows(c, afterRecordArguments: true);
+            try
+            {
+                result.FinalizeLocalArrows(c, afterRecordArguments: true);
+            }
+            catch (MlirTypedRejectionException) when (getterBranches == null)
+            {
+                // A dead arm can prevent a captured value from getting typed storage.
+                if (result.FindGetterBranches(c) is { Count: > 0 } proved)
+                    return Create(c, typedModuleStorage, proved);
+                throw;
+            }
             result.PlanLocalArrayParameters(c);
             result.PlainClasses.FinishRecordMapCaptures(c, result);
             result.FinalizeFixedViewArrays(c);

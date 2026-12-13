@@ -34,6 +34,12 @@ internal sealed partial class MlirCapturePlan
         while (id != 0)
         {
             var node = get_node(id, c);
+            if (StringArrayAssertion(node, c))
+            {
+                id = node.left;
+                requirePresent = true;
+                continue;
+            }
             if (StringArrayConstructions.Contains(id) || StringArrayLiterals.Contains(id) ||
                 OwnedArrayAssertions.Contains(id) && StringArrayLiterals.Contains(node.left) ||
                 stringArrayCalls.Contains(id) || ByteRecordKeyCalls.Contains(id) || stringArrayConditionals.Contains(id) ||
@@ -54,6 +60,10 @@ internal sealed partial class MlirCapturePlan
         }
         return false;
     }
+
+    internal static bool StringArrayAssertion(Node node, Compiler c) =>
+        node is { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0, constant: false } &&
+        is_text(get_token(node.token, c).text, "as", c) && HasStringArrayElements(node, c);
 
     internal static int MethodReceiver(Node call, string name, Compiler c)
     {
