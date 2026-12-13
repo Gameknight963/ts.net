@@ -1118,15 +1118,30 @@ internal sealed partial class MlirPlainClasses
             AddInput(binding, syntax);
         }
 
+        HashSet<int> functionsUsingArguments = null;
         foreach (var (symbol, binding) in bindings)
         {
-            if (binding.Lexical is not { IsParameter: false, Source.constant: false }) continue;
+            if (binding.Lexical.Source.constant) continue;
             foreach (int reference in names[symbol])
             {
                 if (captures.InDeadBranch(reference, c, incoming)) continue;
                 int id = captures.Parents.at(reference);
                 var write = N(id);
                 if (write.left != reference || !MlirCapturePlan.PlainAssignment(write, c)) continue;
+                if (binding.Lexical.IsParameter)
+                {
+                    if (binding.Optional != null) continue; // The optional-parameter flow pass handles these stores.
+                    int owner = ReturnOwner(declarations[symbol].Single().Key);
+                    functionsUsingArguments ??= ids.Where(id => N(id).kind == NodeKind.Arguments)
+                        .Select(ReturnOwner).ToHashSet();
+                    if (owner == 0 || Constructors.Contains(N(owner).symbol) ||
+                        !directRecordParameters.Contains(binding) || captures.Captured.Contains(symbol) ||
+                        !OrdinaryForwardingParameter(binding.Lexical.Source) || functionsUsingArguments.Contains(owner))
+                    {
+                        binding.Unsupported = true;
+                        break;
+                    }
+                }
                 if (incoming[reference] != 1 || incoming[id] != 1 ||
                     !captures.DiscardedAssignment(id, c, incoming) || !consumed.Add(reference))
                 {
@@ -2411,7 +2426,7 @@ internal sealed partial class MlirPlainClasses
             var field = layout.SingleOrDefault(field => field.Name == holder.Field);
             if (field?.RowLayout == null || layout.Any(field => field.Optional || field.OwnKeyFlag != 0 ||
                     field.MethodSymbol != 0 || field.Storage is SelfRecordField or SelfListField) ||
-                !CompleteSpreadSource(holder.Source, layout, []))
+                !CompleteSpreadSource(holder.Source, layout))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A mapped list holder needs a complete spread source.");
             RecordLiterals.Add(id, layout);
             RecordInitializers.Add(id,
@@ -2419,28 +2434,50 @@ internal sealed partial class MlirPlainClasses
                  new(field with { Initializer = holder.Value })]);
         }
 
-        bool CompleteSpreadSource(RecordBinding source, Field[] layout, HashSet<RecordBinding> active)
+        bool CompleteSpreadSource(RecordBinding source, Field[] layout)
         {
             if (completeSpreadSources.Contains((source, layout))) return true;
-            if (!HasLayout(source) || nullableBindings.Contains(source) || source.HasMissingInput ||
-                source.Optional != null || source.HasDeletionHint || source.Deletes.Count != 0 ||
-                source.HasOtherValueInput || source.Rebindings.Count != 0 || !active.Add(source)) return false;
             holdersByOwner ??= mappedListHolders.Values.ToLookup(holder => holder.Owner);
-            var holders = holdersByOwner[source];
-            bool complete = (source.Literals.Count != 0 || source.ValueInputs.Count != 0 || holders.Any()) &&
-                source.Literals.All(literal =>
+            var pending = new Queue<RecordBinding>();
+            var grounded = new Queue<RecordBinding>();
+            var checkedSources = new HashSet<RecordBinding> { source };
+            var dependents = new Dictionary<RecordBinding, List<RecordBinding>>();
+            pending.Enqueue(source);
+            while (pending.TryDequeue(out var record))
+            {
+                if (completeSpreadSources.Contains((record, layout)))
                 {
-                    // The ordinary record analysis may have dropped unobserved own undefined fields.
-                    var fields = projectedLiterals.GetValueOrDefault(literal.Key, literal.Value);
-                    return N(literal.Key).kind == NodeKind.Object && !PrototypeCreations.ContainsKey(literal.Key) &&
-                        fields.Length == layout.Length &&
-                        layout.All(field => fields.Any(item => item.Name == field.Name && item.Storage != missingField));
-                }) &&
-                source.ValueInputs.All(input => CompleteSpreadSource(input, layout, active)) &&
-                holders.All(holder => CompleteSpreadSource(holder.Source, layout, active));
-            active.Remove(source);
-            if (complete) completeSpreadSources.Add((source, layout));
-            return complete;
+                    grounded.Enqueue(record);
+                    continue;
+                }
+                if (!HasLayout(record) || nullableBindings.Contains(record) || record.HasMissingInput ||
+                    record.Optional != null || record.HasDeletionHint || record.Deletes.Count != 0 ||
+                    record.HasOtherValueInput) return false;
+                foreach (var (literal, inputs) in record.Literals)
+                {
+                    // The ordinary record analysis may drop unobserved own undefined fields.
+                    var fields = projectedLiterals.GetValueOrDefault(literal, inputs);
+                    if (N(literal).kind != NodeKind.Object || PrototypeCreations.ContainsKey(literal) ||
+                        fields.Length != layout.Length || layout.Any(field =>
+                            !fields.Any(item => item.Name == field.Name && item.Storage != missingField))) return false;
+                }
+                if (record.Literals.Count != 0) grounded.Enqueue(record);
+                foreach (var input in record.ValueInputs.Concat(holdersByOwner[record].Select(holder => holder.Source)))
+                {
+                    if (checkedSources.Add(input)) pending.Enqueue(input);
+                    if (!dependents.TryGetValue(input, out var users)) dependents.Add(input, users = []);
+                    users.Add(record);
+                }
+            }
+            // Assigning a copy back to its source variable forms a cycle. Every
+            // producer still needs a path back to a validated literal record.
+            var reached = new HashSet<RecordBinding>();
+            while (grounded.TryDequeue(out var record))
+                if (reached.Add(record) && dependents.TryGetValue(record, out var users))
+                    foreach (var user in users) grounded.Enqueue(user);
+            if (reached.Count != checkedSources.Count) return false;
+            foreach (var record in reached) completeSpreadSources.Add((record, layout));
+            return true;
         }
 
         if (ClosureRecordSnapshots.Values.Any(symbol => !bindings.TryGetValue(symbol, out var binding) || !HasLayout(binding)))

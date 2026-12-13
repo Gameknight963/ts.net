@@ -32,6 +32,7 @@ internal sealed partial class MlirCapturePlan
             .Select(value => N(value).left).ToHashSet();
         var shapes = new Dictionary<int, bool>();
         ILookup<int, int> functionReturns = null;
+        HashSet<int> functionsUsingArguments = null;
         var candidates = new List<(int Function, int Position, int Parameter, int[] Branches, int[] GuardReads)>();
 
         foreach (var (symbol, function) in RootFunctions)
@@ -128,24 +129,62 @@ internal sealed partial class MlirCapturePlan
             var entries = declarations[node.symbol];
             if (entries.Count() != 1) return null;
             var (declaration, binding) = entries.Single();
-            return binding is { IsVar: false, IsParameter: false, Source: { constant: true, left: not 0 } source } &&
-                EnclosingFunction(declaration) == EnclosingFunction(id) &&
-                (BindingPrecedes(declaration, id, incoming, c) || binding.Scope == 0 && ModuleBindingPrecedes(declaration, id)) &&
-                names[node.symbol].All(read => MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true))
-                ? Shape(source.left, remaining - 1) : null;
+            if (binding.IsVar || EnclosingFunction(declaration) != EnclosingFunction(id)) return null;
+            if (binding is { IsParameter: false, Source: { constant: true, left: not 0 } source })
+                return (BindingPrecedes(declaration, id, incoming, c) || binding.Scope == 0 && ModuleBindingPrecedes(declaration, id)) &&
+                    names[node.symbol].All(read => MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true))
+                    ? Shape(source.left, remaining - 1) : null;
+            return OriginalShape(id, declaration, binding, remaining);
         }
+
+        bool? OriginalShape(int read, int declaration, MlirLexicalBinding binding, int remaining)
+        {
+            int owner = EnclosingFunction(declaration);
+            if (owner == 0 || binding.Scope == 0) return null;
+            var clears = new HashSet<int>();
+            foreach (int use in names[binding.Storage.symbol])
+            {
+                if (IsDead(use, [], false)) continue;
+                if (incoming[use] != 1 || EnclosingFunction(use) != owner) return null;
+                if (MlirPlainClasses.ReadOnlyUse(use, c, Parents, stopAtOuterProperty: true)) continue;
+                int assignment = Parents.at(use);
+                if (N(assignment).left != use || incoming[assignment] != 1 ||
+                    !PlainAssignment(N(assignment), c) || !DiscardedAssignment(assignment, c, incoming))
+                    return null;
+                clears.Add(assignment);
+            }
+            if (!binding.IsParameter && (binding.Source.left == 0 || !BindingPrecedes(declaration, read, incoming, c)))
+                return null;
+            if (clears.Count != 0 && !ReadsHaveValue(declaration, true, [read], [], c, incoming,
+                    parameterBody: binding.IsParameter ? N(owner).left : 0, clears: clears))
+                return null;
+            if (!binding.IsParameter) return Shape(binding.Source.left, remaining - 1);
+
+            functionsUsingArguments ??= ids.Where(id => N(id).kind == NodeKind.Arguments).Select(EnclosingFunction).ToHashSet();
+            if (functionsUsingArguments.Contains(owner) ||
+                ClosedFunction(N(owner).symbol) is not {} sites ||
+                get_symbol(sites.Function.symbol, c).function != owner) return null;
+            var parameters = MlirPlainClasses.CallbackNodes(c, sites.Function.children).ToArray();
+            int ordinal = Array.IndexOf(parameters, declaration);
+            if (ordinal < 0) return null;
+            bool? first = Shape(sites.Arguments[0][ordinal], remaining - 1);
+            return first != null && sites.Arguments.Skip(1).All(args => Shape(args[ordinal], remaining - 1) == first)
+                ? first : null;
+        }
+
+        MlirPlainClasses.RootCallSites? ClosedFunction(int symbol) =>
+            symbol == 0 || values.Contains(symbol) || !RootFunctions.TryGetValue(symbol, out var function) ||
+            function.right != 0 || function.fourth != 0 || function.internal_continuation || declarations.Contains(symbol)
+                ? null : MlirPlainClasses.OrdinaryCallSites(c, this, symbol, function, names, incoming);
 
         bool? ReturnShape(int id, Node call, int remaining)
         {
             var callee = N(call.left);
-            if (callee is not { kind: NodeKind.Name, symbol: not 0 } || values.Contains(callee.symbol) ||
-                !RootFunctions.TryGetValue(callee.symbol, out var function) || function.right != 0 ||
-                function.fourth != 0 || function.internal_continuation || declarations.Contains(callee.symbol) ||
-                MlirPlainClasses.OrdinaryCallSites(c, this, callee.symbol, function, names, incoming) is not {} sites ||
+            if (callee.kind != NodeKind.Name || ClosedFunction(callee.symbol) is not {} sites ||
                 !sites.Calls.Contains(id)) return null;
 
             functionReturns ??= ids.Where(statement => N(statement).kind == NodeKind.Return).ToLookup(EnclosingFunction);
-            var exits = MlirPlainClasses.RecordReturnExpressions(function, c, this, functionReturns, incoming);
+            var exits = MlirPlainClasses.RecordReturnExpressions(sites.Function, c, this, functionReturns, incoming);
             if (exits.Length == 0) return null;
             // Only branches proved in earlier steps can remove a producer's return.
             bool? first = Shape(exits[0], remaining - 1);
