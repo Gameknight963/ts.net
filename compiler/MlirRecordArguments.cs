@@ -90,6 +90,7 @@ internal sealed partial class MlirPlainClasses
         internal bool HasSuppliedValue;
         internal readonly HashSet<int> Rebindings = [];
         internal readonly HashSet<int> GuardReferences = [];
+        internal readonly HashSet<int> DefaultedArguments = [];
         internal readonly Dictionary<int, bool> PresenceTests = [];
     }
 
@@ -1209,7 +1210,14 @@ internal sealed partial class MlirPlainClasses
                     else
                     {
                         if (binding.Optional != null) binding.Optional.HasSuppliedValue = true;
-                        if (borrowed.Length == 0) argumentInputs.Add((binding, input));
+                        if (borrowed.Length == 0)
+                        {
+                            argumentInputs.Add((binding, input));
+                            if (binding.HasDefault && incoming[input] == 1 && N(input) is { kind: NodeKind.Name } forwarded &&
+                                bindings.GetValueOrDefault(forwarded.symbol)?.Optional is { Body: not 0 } source &&
+                                InParameterBody(input, source.Body))
+                                source.DefaultedArguments.Add(input);
+                        }
                     }
                 }
             }
@@ -1588,12 +1596,20 @@ internal sealed partial class MlirPlainClasses
         {
             if (binding.Optional is not {} optional) return true;
             var reads = names[binding.Lexical.Source.symbol].Where(reference =>
-                !optional.GuardReferences.Contains(reference) &&
+                !optional.GuardReferences.Contains(reference) && !optional.DefaultedArguments.Contains(reference) &&
                 !(optional.Rebindings.Contains(captures.Parents.at(reference)) &&
                   N(captures.Parents.at(reference)).left == reference)).ToHashSet();
             return optional.Body != 0 && captures.ReadsHaveValue(0, !optional.MayBeMissing,
                 reads, optional.Rebindings, c, incoming, parameterBody: optional.Body,
                 presenceOnTrue: condition => optional.PresenceTests.TryGetValue(condition, out bool present) ? present : null);
+        }
+
+        bool InParameterBody(int read, int body)
+        {
+            for (int parent = captures.Parents.at(read); parent != 0 && N(parent).kind != NodeKind.Function;
+                parent = captures.Parents.at(parent))
+                if (parent == body) return true;
+            return false;
         }
 
         void AddUse(RecordBinding binding, int reference)
@@ -2065,8 +2081,10 @@ internal sealed partial class MlirPlainClasses
                 component.Any(binding => binding.HasMissingInput && !HasTrackedLocalUndefined(binding) ||
                     binding.List is { } source && source.Indices.Any(UnauditedListIndex))) continue;
             var nullable = component.Where(binding => binding.MayReceiveMissingRecord).ToHashSet();
+            // Optional formals may forward undefined to a defaulted formal.
+            // Presence analysis audits those exact call arguments separately.
             if (component.Any(binding => binding.HasDefault) &&
-                (nullable.Count != 0 || component.Any(binding => binding.HasMissingInput || binding.Optional?.MayBeMissing == true)))
+                (nullable.Count != 0 || component.Any(binding => binding.HasMissingInput)))
                 continue;
             if (nullable.Count != 0)
             {

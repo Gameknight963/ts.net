@@ -117,3 +117,4 @@ function observeCallbackKey(options: MembershipOptions & { limit?: number } = {}
     return 0;
 }
 console.log(observeCallbackKey({ limit: 9 }), observeCallbackKey({ limit: 9, callback: undefined }));
+try { observeOptionalSettings(null as unknown as undefined); } catch { console.log("null does not use the default"); }

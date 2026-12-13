@@ -405,3 +405,19 @@ function forwardPopulatedSettings(settings?: WorkerSettings): number {
     return populatedSettingsReader.run(settings);
 }
 console.log(forwardPopulatedSettings({ step: 8 }), forwardPopulatedSettings({ step: 13 }));
+console.log(forwardPopulatedSettings(), forwardPopulatedSettings(undefined));
+
+class UpdatingSettingsReader {
+    run(settings: { step?: number } = {}): number {
+        settings.step = (settings.step ?? 0) + 1;
+        return settings.step;
+    }
+}
+
+const updatingSettingsReader = new UpdatingSettingsReader();
+function updateSettings(settings?: { step?: number }): number {
+    return updatingSettingsReader.run(settings);
+}
+
+const updatedSettings = { step: 4 };
+console.log(updateSettings(), updateSettings(undefined), updateSettings(updatedSettings), updatedSettings.step);
