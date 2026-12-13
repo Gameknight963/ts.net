@@ -64,6 +64,18 @@ class DiffLocalLists {
         const changes = finish(this.build());
         return changes[0].count * 100 + changes[1].count;
     }
+
+    copyAndRebind(): number {
+        const finish = (components: Change[]): Change[] => {
+            components = components.slice();
+            components = this.reverse(components);
+            return components;
+        };
+        const original = this.build();
+        const changes = finish(original);
+        return original[0].count * 100 + changes[0].count;
+    }
 }
 
-console.log(new DiffLists().classCall(), new DiffLocalLists().localCall());
+const localLists = new DiffLocalLists();
+console.log(new DiffLists().classCall(), localLists.localCall(), localLists.copyAndRebind());

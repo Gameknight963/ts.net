@@ -764,7 +764,22 @@ internal sealed partial class MlirPlainClasses
                     !AddListBinding(symbol, false)) return false;
                 requiredArguments.Add(symbol, target.Sites.Arguments.Select(arguments => arguments[position]).ToArray());
                 TrackLocalCall(target.Sites);
-                foreach (int read in names[symbol]) pending.Enqueue(read);
+                // Record all writes now so a use of the parameter cannot be
+                // rejected before the flow reaches the assigned value.
+                var stores = new List<int>();
+                foreach (int use in names[symbol])
+                {
+                    if (captures.InDeadBranch(use, c, incoming)) continue;
+                    int parent = Parent(use);
+                    var write = N(parent);
+                    if (write.left == use && MlirCapturePlan.PlainAssignment(write, c))
+                    {
+                        if (incoming[use] != 1 || incoming[write.right] != 1 || !Standalone(parent)) return false;
+                        stores.Add(write.right);
+                    }
+                    else pending.Enqueue(use);
+                }
+                if (stores.Count != 0) requiredStores.Add(symbol, stores.ToArray());
                 return true;
             }
 
