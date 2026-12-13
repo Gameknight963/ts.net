@@ -1247,6 +1247,22 @@ const startingPointer: StartingPointer = { offset: 1, currentPart: undefined };
 const createdPointer = createStartingPart(startingPointer);
 console.log(createdPointer.offset, createdPointer.currentPart!.size);
 
+interface CollectedLink { count: number; previous?: CollectedLink; }
+function collectLinks(cursor: CollectedLink | undefined): CollectedLink[] {
+    const collected: CollectedLink[] = [];
+    while (cursor) {
+        collected.push(cursor);
+        cursor = cursor.previous;
+    }
+    return collected;
+}
+const collectionStart: CollectedLink = { count: 1 };
+const collectionEnd: CollectedLink = { count: 2, previous: collectionStart };
+const collectedLinks = collectLinks(collectionEnd);
+collectionStart.count = 5;
+for (let i = 0; i < collectedLinks.length; i++) console.log(collectedLinks[i].count);
+console.log(collectLinks(collectionStart.previous).length);
+
 interface TextRecord { label?: string }
 
 function updateLabel(label: string, clear: boolean): string {

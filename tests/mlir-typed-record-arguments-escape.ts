@@ -253,3 +253,16 @@ const nullablePartPointer: NullablePartPointer = { index: 0, part: { size: 3 } }
 inspectNullablePart(nullablePartPointer);
 clearPartWithNull(nullablePartPointer);
 inspectNullablePart(nullablePartPointer);
+
+interface UnguardedLink { count: number; previous?: UnguardedLink; }
+function collectAfterAdvancing(cursor: UnguardedLink | undefined): (UnguardedLink | undefined)[] {
+    const collected: (UnguardedLink | undefined)[] = [];
+    while (cursor) {
+        cursor = cursor.previous;
+        collected.push(cursor);
+    }
+    return collected;
+}
+const unguardedLink: UnguardedLink = { count: 1 };
+const unguardedResult = collectAfterAdvancing(unguardedLink);
+console.log(unguardedResult.length, unguardedResult[0] === undefined);

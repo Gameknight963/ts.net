@@ -1254,6 +1254,7 @@ internal sealed partial class MlirPlainClasses
                     AddInput(use.Elements, item);
         ILookup<RecordBinding, int> factoryReturns = null;
         var listItemPresence = new Dictionary<int, bool>();
+        var guardedPushes = new List<(RecordBinding List, RecordBinding Item, int Argument)>();
         foreach (var origin in listOrigins)
             foreach (int item in origin.List.DeferredItems)
             {
@@ -1286,8 +1287,12 @@ internal sealed partial class MlirPlainClasses
                     if (incoming[item] != 1 || !consumed.Add(item)) origin.Unsupported = true;
                     else Connect(origin, sparseValue);
                 }
-                else if (!PresentListItem(item)) origin.Unsupported = true;
-                else AddInput(origin, item);
+                else if (PresentListItem(item)) AddInput(origin, item);
+                else if (N(item).kind == NodeKind.Name && Origin(item) is { Lexical: { } lexical } argument &&
+                    !captures.Captured.Contains(lexical.Storage.symbol) && incoming[item] == 1 &&
+                    origin.List.Pushes.Contains(captures.Parents.at(item)))
+                    guardedPushes.Add((origin, argument, item));
+                else origin.Unsupported = true;
             }
         foreach (var binding in bindings.Values)
             if (!binding.Lexical.IsParameter && !iterationBindings.Contains(binding.Lexical.Storage.symbol) &&
@@ -1341,6 +1346,25 @@ internal sealed partial class MlirPlainClasses
             if (binding.Optional is {} optional)
                 foreach (int reference in names[symbol])
                     if (CollectOptionalRecordUse(binding, optional, reference)) consumed.Add(reference);
+
+        foreach (var (list, item, argument) in guardedPushes)
+        {
+            int symbol = item.Lexical.Storage.symbol;
+            int declaration = declarations[symbol].Single().Key;
+            int owner = ReturnOwner(declaration);
+            if (owner == 0 || !captures.ReadsHaveValue(item.Lexical.IsParameter ? 0 : declaration, false,
+                [argument], [], c, incoming, parameterBody: item.Lexical.IsParameter ? N(owner).left : 0,
+                presenceOnTrue: condition => condition != 0 && N(condition) is { kind: NodeKind.Name } name &&
+                    name.symbol == symbol ? true : null,
+                clears: item.Optional?.Rebindings ?? item.Rebindings) || !consumed.Add(argument))
+            {
+                list.Unsupported = true;
+                continue;
+            }
+            // The guard proves that this particular element is present.
+            // Share the layout without propagating the cursor's nullability.
+            Connect(list, item);
+        }
 
         bool foundProjections;
         do
