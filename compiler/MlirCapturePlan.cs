@@ -444,7 +444,6 @@ internal sealed partial class MlirCapturePlan
             result.TrimLocalArrowCaptures(c);
             result.PlanScheduledCallbackState(c);
             result.ValidateRequiredLocalRecordCalls();
-            result.ValidateScheduledListCallbacks(c);
             if (getterBranches != null)
             {
                 foreach (var (statement, expected) in getterBranches)
@@ -453,6 +452,8 @@ internal sealed partial class MlirCapturePlan
             }
             else if (omittedGuards == null && result.Enabled && result.FindGetterBranches(c) is { Count: > 0 } proved)
                 return Create(c, typedModuleStorage, proved);
+            // A dead getter branch can prevent the first plan from typing a list.
+            result.ValidateScheduledListCallbacks(c);
             if (result.pendingScheduledArrayParameters.Count != 0)
                 throw new MlirTypedRejectionException("Dynamic code is disabled. An array parameter needs proven scheduled callback state.");
             if (result.PlainClasses.PendingScheduledRecordLists.Count != 0)
