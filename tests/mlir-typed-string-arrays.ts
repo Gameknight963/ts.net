@@ -246,6 +246,24 @@ console.log(sparseSearch.includes(undefined));
 const lineEndings = ["\n", "\r", "\r\n"] as const;
 console.log(lineEndings.includes("\r\n"), lineEndings.includes("\n", 1));
 
+let prefixArguments = 0;
+function prefixNeedle(): string {
+    prefixArguments++;
+    return "o";
+}
+function hasPrefix(input: string, index: number): boolean | undefined {
+    const words = input.split("|");
+    return words[index]?.startsWith(prefixNeedle());
+}
+console.log(hasPrefix("one|two", 4), prefixArguments);
+console.log(hasPrefix("one|two", 0), hasPrefix("one|two", 1), prefixArguments);
+
+const boundaryText = "éabc";
+console.log(boundaryText.startsWith("a", 1.9), boundaryText.startsWith("é", -Infinity));
+console.log(boundaryText.startsWith("", Infinity), boundaryText.startsWith("a", NaN));
+console.log(boundaryText.endsWith("bc"), boundaryText.endsWith("bc", NaN));
+console.log(boundaryText.endsWith("a", 2.8), boundaryText.endsWith("bc", undefined));
+
 function readLineCache(index: number): number {
     const line = lineCache.blank["\r\n"][index];
     return line === undefined ? -1 : line.length;

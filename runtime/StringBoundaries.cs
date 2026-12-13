@@ -12,11 +12,18 @@ public static partial class Js
             if (IsRegExpValue(needle)) throw new InvalidOperationException("String boundary methods do not accept regular expressions");
             string search = StringValue(needle);
             object position = FunctionArgument(arguments, 1);
-            int bound = backwards && IsUndefined(position) ? text.Length : StringRangeBound(Number(position), text.Length, true);
-            int start = backwards ? bound - search.Length : bound;
-            return BoxBoolean(start >= 0 && search.Length <= text.Length - start && text.AsSpan(start, search.Length).SequenceEqual(search));
+            double? offset = IsUndefined(position) ? null : Number(position);
+            return BoxBoolean(backwards ? MlirStringEndsWith(text, search, offset) : MlirStringStartsWith(text, search, offset));
         }
     }
+
+    public static bool MlirStringStartsWith(string text, string needle, double? position) =>
+        text.AsSpan(StringRangeBound(position.GetValueOrDefault(), text.Length, true))
+            .StartsWith(needle, StringComparison.Ordinal);
+
+    public static bool MlirStringEndsWith(string text, string needle, double? position) =>
+        text.AsSpan(0, position is double end ? StringRangeBound(end, text.Length, true) : text.Length)
+            .EndsWith(needle, StringComparison.Ordinal);
     sealed class StringConcatFunction() : JsFunction((FunctionBody)(static _ => throw new InvalidOperationException("String method requires a receiver")), null, "concat", 1)
     {
         public override object InvokeWithReceiver(object receiver, object[] arguments)

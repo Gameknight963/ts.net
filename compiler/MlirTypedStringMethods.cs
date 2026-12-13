@@ -27,6 +27,8 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_text_index_of(!tsnet.string, !tsnet.string, !tsnet.number) -> f64
           func.func private @__tsnet_text_last_index_of(!tsnet.string, !tsnet.string, !tsnet.number) -> f64
           func.func private @__tsnet_text_includes(!tsnet.string, !tsnet.string, !tsnet.number) -> i1
+          func.func private @__tsnet_text_starts_with(!tsnet.string, !tsnet.string, !tsnet.number) -> i1
+          func.func private @__tsnet_text_ends_with(!tsnet.string, !tsnet.string, !tsnet.number) -> i1
           func.func private @__tsnet_replace_text(!tsnet.string, !tsnet.string, !tsnet.string) -> !tsnet.string
         """);
         if (captures.RegExpConstructions.Count != 0)
@@ -61,6 +63,8 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_text_index_of", new("Tsnet.Runtime", "", "Js", "MlirStringIndexOf"));
         bindings.Add("__tsnet_text_last_index_of", new("Tsnet.Runtime", "", "Js", "MlirStringLastIndexOf"));
         bindings.Add("__tsnet_text_includes", new("Tsnet.Runtime", "", "Js", "MlirStringIncludes"));
+        bindings.Add("__tsnet_text_starts_with", new("Tsnet.Runtime", "", "Js", "MlirStringStartsWith"));
+        bindings.Add("__tsnet_text_ends_with", new("Tsnet.Runtime", "", "Js", "MlirStringEndsWith"));
         bindings.Add("__tsnet_replace_text", new("Tsnet.Runtime", "", "Js", "MlirReplaceText"));
         bindings.Add("__tsnet_replace_regexp", new("Tsnet.Runtime", "", "TypedRegExp", "Replace"));
         bindings.Add("__tsnet_replace_regexp_callback", new("Tsnet.Runtime", "", "TypedRegExp", "ReplaceWithCallback"));
@@ -81,7 +85,19 @@ internal sealed partial class MlirFrontend
             _ => null
         };
 
-        bool TryTypedOptionalStringTransform(Node node, out Value result)
+        static string StringSearchHelper(string method) => method switch
+        {
+            "indexOf" => "__tsnet_text_index_of",
+            "lastIndexOf" => "__tsnet_text_last_index_of",
+            "includes" => "__tsnet_text_includes",
+            "startsWith" => "__tsnet_text_starts_with",
+            "endsWith" => "__tsnet_text_ends_with",
+            _ => null
+        };
+
+        static bool StringSearchReturnsNumber(string method) => method is "indexOf" or "lastIndexOf";
+
+        bool TryTypedOptionalStringMethod(Node node, out Value result)
         {
             result = default;
             if (!owner.NoDynamic || node.constant || node.left == 0 || node.children == 0) return false;
@@ -90,17 +106,46 @@ internal sealed partial class MlirFrontend
                 return false;
             var call = N(property.next);
             var receiverType = N(property.fourth);
-            string transform = StringTransform(owner.Text(property.name));
-            if (transform == null || call is not { kind: NodeKind.ChainCall, constant: false, next: 0 } ||
+            string method = owner.Text(property.name);
+            string transform = StringTransform(method), search = StringSearchHelper(method);
+            if (transform == null && search == null || call is not { kind: NodeKind.ChainCall, constant: false, next: 0 } ||
                 receiverType.type == 0 || get_type(receiverType.type, C).kind != TypeKind.String) return false;
 
             var receiver = Convert(Expression(node.left), "!tsnet.string", property);
             result = Merge(Defined(receiver), () =>
             {
+                if (search != null) return EmitStringSearch(call, receiver, method, search);
                 EvaluateIgnoredArguments(call.children);
                 return Call(transform, "!tsnet.string", receiver);
-            }, () => StringOperand(0), node);
+            }, () =>
+            {
+                if (transform != null) return StringOperand(0);
+                var missing = StringSearchReturnsNumber(method) ? Constant(0) : Boolean(false);
+                return missing with { Defined = Boolean(false).Name };
+            }, node);
             return true;
+        }
+
+        Value EmitStringSearch(Node call, Value receiver, string method, string helper)
+        {
+            int search = call.children;
+            int position = search == 0 ? 0 : N(search).next;
+            var needle = StringOperandOr(search, "undefined");
+            Value start;
+            if (position == 0 || N(position).kind == NodeKind.Undefined)
+                start = OptionalNumberOperand(position, call);
+            else
+            {
+                var source = N(position);
+                if (source.kind == NodeKind.Spread)
+                    throw RejectTyped(source, "Spread string method arguments require the compatibility path");
+                start = Expression(position);
+                if (start.Type != "f64" && !start.Missing)
+                    throw RejectTyped(source, "This search position requires numeric coercion through the compatibility path");
+                start = Convert(start, "f64", source);
+            }
+            EvaluateIgnoredArguments(position == 0 ? 0 : N(position).next);
+            return Call(helper, StringSearchReturnsNumber(method) ? "f64" : "i1", receiver, needle, Pack(start));
         }
 
         bool TryTypedStringIndex(Node node, out Value result)
@@ -133,39 +178,17 @@ internal sealed partial class MlirFrontend
                 !HasTypedStringReceiver(target.left)) return false;
             string method = owner.Text(target.name);
             string transform = StringTransform(method);
-            if (transform == null && method is not ("repeat" or "slice" or "substring" or "charAt" or "charCodeAt" or
-                "codePointAt" or "replace" or "split" or "indexOf" or "lastIndexOf" or "includes"))
+            string searchHelper = StringSearchHelper(method);
+            if (transform == null && searchHelper == null && method is not ("repeat" or "slice" or "substring" or "charAt" or "charCodeAt" or
+                "codePointAt" or "replace" or "split"))
                 return false;
 
             var receiver = Convert(Expression(target.left), "!tsnet.string", target);
-            if (method is "indexOf" or "lastIndexOf" or "includes")
+            if (searchHelper != null)
             {
                 if (receiver.Defined != null)
                     Effect("__tsnet_require_property_receiver", Defined(receiver), Literal(target.name));
-                int search = call.children;
-                int position = search == 0 ? 0 : N(search).next;
-                var needle = StringOperandOr(search, "undefined");
-                Value start;
-                if (position == 0 || N(position).kind == NodeKind.Undefined)
-                    start = OptionalNumberOperand(position, call);
-                else
-                {
-                    var source = N(position);
-                    if (source.kind == NodeKind.Spread)
-                        throw RejectTyped(source, "Spread string method arguments require the compatibility path");
-                    start = Expression(position);
-                    if (start.Type != "f64" && !start.Missing)
-                        throw RejectTyped(source, "This search position requires numeric coercion through the compatibility path");
-                    start = Convert(start, "f64", source);
-                }
-                EvaluateIgnoredArguments(position == 0 ? 0 : N(position).next);
-                string helper = method switch
-                {
-                    "indexOf" => "__tsnet_text_index_of",
-                    "lastIndexOf" => "__tsnet_text_last_index_of",
-                    _ => "__tsnet_text_includes"
-                };
-                result = Call(helper, method == "includes" ? "i1" : "f64", receiver, needle, Pack(start));
+                result = EmitStringSearch(call, receiver, method, searchHelper);
                 return true;
             }
             if (method == "split")
