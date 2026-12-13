@@ -502,6 +502,7 @@ try {
         'mlir-scheduled-list-callback-late-guard',
         'mlir-scheduled-optional-callback-list','mlir-scheduled-optional-callback-list-effect',
         'mlir-record-list-completion','mlir-record-list-completion-other-guard',
+        'mlir-record-list-completion-parameter-guard','mlir-record-list-completion-recursive-guard',
         'mlir-forwarded-list-callback','mlir-forwarded-list-callback-multiple','mlir-forwarded-list-callback-alias-tdz','mlir-forwarded-list-callback-write-effect',
         'mlir-forwarded-list-callback-default-effect',
         'mlir-typed-string-array-predicates','mlir-typed-string-array-predicates-escape',
@@ -550,6 +551,7 @@ try {
                 'mlir-scheduled-list-callback-late-guard',
                 'mlir-scheduled-optional-callback-list-effect',
                 'mlir-record-list-completion-other-guard',
+                'mlir-record-list-completion-recursive-guard',
                 'mlir-forwarded-list-callback-multiple','mlir-forwarded-list-callback-alias-tdz','mlir-forwarded-list-callback-write-effect',
                 'mlir-forwarded-list-callback-default-effect',
                 'mlir-typed-empty-string-array-mixed',
@@ -594,7 +596,7 @@ try {
                 throw 'Default and typed-only compilation must emit the same forwarded callback calls'
             }
         }
-        if($fixture -eq 'mlir-record-list-completion'){
+        if($fixture -in @('mlir-record-list-completion','mlir-record-list-completion-parameter-guard')){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func\.func @step_f\d+\([^\r\n]*\) -> !tsnet\.record_list_result' -or
                 $typedOutput -notmatch '"tsnet\.record_list_result_pack"' -or

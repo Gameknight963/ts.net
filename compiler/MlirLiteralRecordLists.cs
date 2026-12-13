@@ -266,6 +266,7 @@ internal sealed partial class MlirPlainClasses
         Dictionary<int, RootCallSites> localCalls = null;
         Dictionary<int, (RootCallSites Sites, int Index)> callsById = null;
         ILookup<int, int> returns = null;
+        int[] argumentUses = null;
         var defaultListBindings = new HashSet<int>();
 
         Dictionary<int, RootCallSites> DirectCalls() =>
@@ -281,6 +282,11 @@ internal sealed partial class MlirPlainClasses
             listCallSites ??= DirectCalls().Values.Concat(ClosedClassCallSites(c, captures, names, incoming))
                 .Concat(LocalCalls().Values).Concat(captures.ScheduledListCallbackSites.Values)
                 .ToDictionary(site => site.Function.symbol);
+
+        Dictionary<int, (RootCallSites Sites, int Index)> ListCallsById() =>
+            callsById ??= ListCallSites().Values.SelectMany(sites =>
+                sites.Calls.Select((id, index) => (id, sites, index)))
+                .ToDictionary(entry => entry.id, entry => (entry.sites, entry.index));
 
         bool ReadOnly(int id) => ReadOnlyUse(id, c, captures.Parents);
 
@@ -802,10 +808,7 @@ internal sealed partial class MlirPlainClasses
 
             bool PassListArgument(int call, int reference)
             {
-                callsById ??= ListCallSites().Values.SelectMany(sites =>
-                    sites.Calls.Select((id, index) => (id, sites, index)))
-                    .ToDictionary(entry => entry.id, entry => (entry.sites, entry.index));
-                if (!callsById.TryGetValue(call, out var target)) return false;
+                if (!ListCallsById().TryGetValue(call, out var target)) return false;
                 int position = Array.IndexOf(target.Sites.Arguments[target.Index], reference);
                 if (position < 0) return false;
                 int parameterId = target.Sites.Function.children;
@@ -1011,10 +1014,11 @@ internal sealed partial class MlirPlainClasses
                     }
                     if ((!indices.Contains(id) && !lengths.Contains(id) && !flow.Assertions.Contains(id)) ||
                         N(reference) is not { kind: NodeKind.Name } name ||
-                        !flow.CompletionBindings.Contains(name.symbol) || !ExcludesTrue(reference, name.symbol)) return false;
+                        !flow.CompletionBindings.Contains(name.symbol)) return false;
                     flow.CompletionProjections.Add(reference);
                 }
-                return true;
+                return flow.CompletionProjections.All(reference =>
+                    ExcludesTrue(reference, N(reference).symbol) || ExcludesCompletionByParameter(reference, seen));
             }
 
             bool ExcludesTrue(int reference, int symbol)
@@ -1028,6 +1032,106 @@ internal sealed partial class MlirPlainClasses
                         (test.Equal ? branch.third : branch.right) == child) return true;
                 }
                 return false;
+            }
+
+            bool ExcludesCompletionByParameter(int reference, HashSet<int> mixedValues)
+            {
+                int host = FunctionOwner(reference);
+                var local = declarations[N(reference).symbol].Single().Value;
+                foreach (var (symbol, present) in ParameterGuards(reference))
+                {
+                    if (present || !ImmutableParameter(symbol, host)) continue;
+                    var proven = new Dictionary<int, bool>();
+                    if (TrueRequiresParameter(local.Source.left)) return true;
+
+                    bool TrueRequiresParameter(int expression)
+                    {
+                        if (proven.TryGetValue(expression, out bool cached)) return cached;
+                        proven.Add(expression, false);
+                        return proven[expression] = CheckOrigin(expression);
+                    }
+
+                    bool CheckOrigin(int expression)
+                    {
+                        if (!mixedValues.Contains(expression) || incoming[expression] != 1) return false;
+                        var value = N(expression);
+                        if (flow.CompletionChoices.Contains(expression))
+                            return MissingRequiresParameter(value.left);
+                        if (value.kind == NodeKind.Name && flow.CompletionBindings.Contains(value.symbol))
+                            return TrueRequiresParameter(declarations[value.symbol].Single().Value.Source.left);
+                        var callee = ClosedNestedCallee(expression);
+                        if (callee.symbol == 0 || !flow.CompletionResults.Contains(callee.symbol)) return false;
+                        var exits = requiredReturns[callee.symbol].Where(mixedValues.Contains).ToArray();
+                        return exits.Length != 0 && exits.All(TrueRequiresParameter);
+                    }
+
+                    bool MissingRequiresParameter(int expression)
+                    {
+                        var callee = ClosedNestedCallee(expression);
+                        if (callee.symbol == 0 || flow.CompletionResults.Contains(callee.symbol) ||
+                            !flow.OptionalResults.Contains(callee.symbol) || !AlwaysReturnsOrThrows(callee.left, c)) return false;
+                        bool guardedExit = false;
+                        foreach (int statement in returns[get_symbol(callee.symbol, c).function])
+                        {
+                            if (captures.InEarlyDeadBranch(statement, c, incoming)) continue;
+                            int value = N(statement).left;
+                            if (value == 0 || MlirCapturePlan.PureCallbackUndefined(value, c))
+                            {
+                                if (!ParameterGuards(statement).Contains((symbol, true))) return false;
+                                guardedExit = true;
+                            }
+                            else if (!requiredReturns[callee.symbol].Contains(value) || flow.NullableValues.Contains(value)) return false;
+                        }
+                        return guardedExit;
+                    }
+
+                    Node ClosedNestedCallee(int call)
+                    {
+                        if (N(call).kind != NodeKind.Call || incoming[call] != 1 ||
+                            !ListCallsById().TryGetValue(call, out var target) ||
+                            !flow.LocalCalls.ContainsKey(target.Sites.Function.symbol)) return default;
+                        int function = get_symbol(target.Sites.Function.symbol, c).function;
+                        return captures.InsideFunctionBody(function, host, incoming, c) &&
+                            target.Sites.Calls.All(site => captures.InsideFunctionBody(site, host, incoming, c))
+                            ? target.Sites.Function : default;
+                    }
+                }
+                return false;
+            }
+
+            bool WithinFunction(int id, int host)
+            {
+                for (int parent = Parent(id); parent != 0; parent = Parent(parent))
+                    if (parent == host) return true;
+                return false;
+            }
+
+            bool ImmutableParameter(int symbol, int host)
+            {
+                if (host == 0 || declarations[symbol].Count() != 1) return false;
+                var (declaration, parameter) = declarations[symbol].Single();
+                if (!parameter.IsParameter || FunctionOwner(declaration) != host ||
+                    !captures.ProjectedCallbackArguments.Contains(symbol) &&
+                    (parameter.Source.type == 0 || get_type(parameter.Source.type, c).kind != TypeKind.Boolean)) return false;
+                argumentUses ??= ids.Where(id => N(id).kind == NodeKind.Arguments).ToArray();
+                return names[symbol].All(read => incoming[read] == 1 && ReadOnlyUse(read, c, captures.Parents)) &&
+                    !argumentUses.Any(id => WithinFunction(id, host));
+            }
+
+            IEnumerable<(int Symbol, bool Present)> ParameterGuards(int reference)
+            {
+                for (int child = reference, parent = Parent(child); parent != 0; child = parent, parent = Parent(child))
+                {
+                    if (incoming[parent] != 1 || N(parent).kind == NodeKind.Function) yield break;
+                    var branch = N(parent);
+                    if (branch.kind != NodeKind.If || incoming[branch.left] != 1 ||
+                        child != branch.right && child != branch.third) continue;
+                    var condition = N(branch.left);
+                    bool negated = condition is { kind: NodeKind.Unary, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                        is_text(get_token(condition.token, c).text, "!", c) && incoming[condition.left] == 1;
+                    if (negated) condition = N(condition.left);
+                    if (condition is { kind: NodeKind.Name, symbol: not 0 }) yield return (condition.symbol, (child == branch.right) != negated);
+                }
             }
 
             (int Value, bool Equal)? TrueComparison(int id)
