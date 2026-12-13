@@ -60,3 +60,18 @@ console.log(forward("abc", 4));
 console.log(useCaptured(), useCaptured());
 try { console.log(useMissing()); }
 catch { console.log("missing record"); }
+
+function tupleInputs(suffix: string, count: number): [number, string] {
+    let text: string = "seed";
+    for (let i: number = 0; i < count; i++) text += suffix;
+    return [count, text];
+}
+function measureTuple(input: string | Entry): number {
+    if (typeof input === "string") return input.length;
+    return input.size;
+}
+function measureCapturedTuple(): number { return measureTuple(tupleText); }
+try { console.log(measureCapturedTuple()); }
+catch { console.log("before tuple initialization"); }
+const [, tupleText] = tupleInputs("!", 3);
+console.log(measureCapturedTuple(), measureTuple({ size: 8 }));

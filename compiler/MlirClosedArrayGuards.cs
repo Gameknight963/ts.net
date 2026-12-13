@@ -15,6 +15,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, SingletonListNormalization> SingletonListParameters = [];
     readonly HashSet<int> requiredRecordListShapeReads = [];
     readonly HashSet<int> requiredModuleRecordShapes = [];
+    readonly HashSet<(int Pattern, int Symbol)> requiredTupleStringShapes = [];
     readonly HashSet<int> deadInlineFunctions = [];
     readonly Dictionary<int, bool> closedShapeBranches = [];
 
@@ -43,6 +44,7 @@ internal sealed partial class MlirCapturePlan
         var shapes = new Dictionary<int, ClosedShape>();
         var candidateRecordListReads = new HashSet<int>();
         var candidateModuleRecords = new HashSet<int>();
+        var candidateTupleStrings = new HashSet<(int Pattern, int Symbol)>();
         HashSet<int> moduleDeclarations = null;
         ILookup<int, int> functionReturns = null;
         HashSet<int> functionsUsingArguments = null;
@@ -78,6 +80,7 @@ internal sealed partial class MlirCapturePlan
                 {
                     candidateRecordListReads.Clear();
                     candidateModuleRecords.Clear();
+                    candidateTupleStrings.Clear();
                     var outcomes = candidate.Guards.ToDictionary(guard => guard.Statement,
                         guard => (guard.Matches == shape) != guard.Negated);
                     var singleton = shape == ClosedShape.RecordOrMissing && candidate.Guards.Length == 1
@@ -91,6 +94,7 @@ internal sealed partial class MlirCapturePlan
                         ClosedRecordParameters.Add(candidate.Parameter);
                     requiredRecordListShapeReads.UnionWith(candidateRecordListReads);
                     requiredModuleRecordShapes.UnionWith(candidateModuleRecords);
+                    requiredTupleStringShapes.UnionWith(candidateTupleStrings);
                     foreach (var (statement, taken) in outcomes) closedShapeBranches.Add(statement, taken);
                     FoldedShapeGuardReads.UnionWith(candidate.Guards.Select(guard => guard.Argument));
                     changed = true;
@@ -218,6 +222,8 @@ internal sealed partial class MlirCapturePlan
             var (declaration, binding) = entries.Single();
             if (binding.IsVar) return null;
             bool sameFunction = EnclosingFunction(declaration) == EnclosingFunction(id);
+            if (binding is { IsParameter: false, Storage.constant: true, Source.kind: NodeKind.Binding })
+                return TupleStringShape(id, declaration, binding, sameFunction, remaining - 1);
             if (binding is { IsParameter: false, Source: { constant: true, left: not 0 } source })
             {
                 if (!names[node.symbol].All(read => MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true)))
@@ -240,6 +246,33 @@ internal sealed partial class MlirCapturePlan
                     ? Shape(source.left, remaining - 1) : null;
             }
             return sameFunction ? OriginalShape(id, declaration, binding, remaining) : null;
+        }
+
+        ClosedShape? TupleStringShape(int read, int declaration, MlirLexicalBinding binding, bool sameFunction, int remaining)
+        {
+            int pattern = Parents.at(declaration);
+            if (remaining == 0 || pattern == 0 || incoming[pattern] != 1 || incoming[declaration] != 1 ||
+                !MlirPlainClasses.CanDestructureRecord(pattern, N(pattern).left, N(pattern), c, this, objectPattern: false) ||
+                binding.Storage.type == 0 || get_type(binding.Storage.type, c).kind != TypeKind.String ||
+                !names[binding.Storage.symbol].All(use => MlirPlainClasses.ReadOnlyUse(use, c, Parents)) ||
+                (sameFunction
+                    ? !BindingPrecedes(pattern, read, incoming, c) && !(binding.Scope == 0 && ModuleBindingPrecedes(pattern, read))
+                    : binding.Scope != 0)) return null;
+            var source = binding.Source;
+            if (source is not { left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false }) return null;
+            int position = Array.IndexOf(MlirPlainClasses.CallbackNodes(c, N(pattern).children).ToArray(), declaration);
+            if (position < 0) return null;
+            int call = N(pattern).left;
+            if (N(call) is not { kind: NodeKind.Call, left: not 0 } invoke ||
+                N(invoke.left) is not { kind: NodeKind.Name } callee ||
+                ClosedFunction(callee.symbol) is not {} sites || !sites.Calls.Contains(call)) return null;
+            functionReturns ??= ids.Where(statement => N(statement).kind == NodeKind.Return).ToLookup(EnclosingFunction);
+            var exits = MlirPlainClasses.RecordReturnExpressions(sites.Function, c, this, functionReturns, incoming);
+            if (MlirPlainClasses.FindTupleResult(c, this, sites, exits, incoming) is not {} tuple ||
+                tuple.Returns.Any(item => position >= item.Elements.Length ||
+                    Shape(item.Elements[position], remaining) != ClosedShape.String)) return null;
+            candidateTupleStrings.Add((pattern, binding.Storage.symbol));
+            return ClosedShape.String;
         }
 
         ClosedShape? RecordListElementShape(int id, Node access)
@@ -268,23 +301,32 @@ internal sealed partial class MlirCapturePlan
             int owner = EnclosingFunction(declaration);
             if (owner == 0 || binding.Scope == 0) return null;
             var clears = new HashSet<int>();
+            bool stringAppend = false;
             foreach (int use in names[binding.Storage.symbol])
             {
                 if (IsDead(use)) continue;
                 if (incoming[use] != 1 || EnclosingFunction(use) != owner) return null;
                 if (MlirPlainClasses.ReadOnlyUse(use, c, Parents, stopAtOuterProperty: true)) continue;
                 int assignment = Parents.at(use);
-                if (N(assignment).left != use || incoming[assignment] != 1 ||
-                    !PlainAssignment(N(assignment), c) || !DiscardedAssignment(assignment, c, incoming))
+                var write = N(assignment);
+                if (write.left != use || incoming[assignment] != 1 || !DiscardedAssignment(assignment, c, incoming))
                     return null;
-                clears.Add(assignment);
+                if (PlainAssignment(write, c)) clears.Add(assignment);
+                else if (!binding.IsParameter && write is
+                    { kind: NodeKind.Assign, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                    is_text(get_token(write.token, c).text, "+=", c)) stringAppend = true;
+                else return null;
             }
             if (!binding.IsParameter && (binding.Source.left == 0 || !BindingPrecedes(declaration, read, incoming, c)))
                 return null;
             if (clears.Count != 0 && !ReadsHaveValue(declaration, true, [read], [], c, incoming,
                     parameterBody: binding.IsParameter ? N(owner).left : 0, clears: clears))
                 return null;
-            if (!binding.IsParameter) return Shape(binding.Source.left, remaining - 1);
+            if (!binding.IsParameter)
+            {
+                var initial = Shape(binding.Source.left, remaining - 1);
+                return stringAppend && initial != ClosedShape.String ? null : initial;
+            }
 
             functionsUsingArguments ??= ids.Where(id => N(id).kind == NodeKind.Arguments).Select(EnclosingFunction).ToHashSet();
             if (!OrdinaryForwardingParameter(binding.Source) || functionsUsingArguments.Contains(owner) ||
@@ -360,6 +402,11 @@ internal sealed partial class MlirCapturePlan
 
     void ValidateArrayGuardRecordReads(Compiler c)
     {
+        foreach (var (pattern, symbol) in requiredTupleStringShapes)
+            if (!PlainClasses.RecordPatterns.TryGetValue(pattern, out var fields) ||
+                !fields.Any(field => field.Symbol == symbol && field.Field.Storage == "!tsnet.optional_string" &&
+                    (!field.Module || StaticBindings.GetValueOrDefault(symbol) == field.Field.Storage)))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. An array guard needs a proven tuple string binding.");
         if (requiredModuleRecordShapes.Any(symbol => !PlainClasses.Instances.ContainsKey(symbol)))
             throw new MlirTypedRejectionException(
                 "Dynamic code is disabled. An array guard needs a proven module record binding.");
