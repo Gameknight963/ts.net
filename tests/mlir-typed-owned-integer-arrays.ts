@@ -248,3 +248,28 @@ function reassignedArrayLoop(bytes: Uint8Array): number {
 
 console.log(checksumBytes(new Uint8Array()), checksumBytes(new Uint8Array([1, 255, 4])),
     reassignedArrayLoop(new Uint8Array(5)));
+
+function hashAdjacentBytes(bytes: Uint8Array): number {
+    let hash: number = 0;
+    for (let i: number = 0; i + 2 < bytes.length; ++i) {
+        hash += (bytes[i] << 16) ^ (bytes[i + 1] << 8) ^ bytes[i + 2];
+    }
+    return hash;
+}
+
+function hashAt(bytes: Uint8Array, key: number): number {
+    return (bytes[key] << 16) ^ (bytes[key + 1] << 8) ^ bytes[key + 2];
+}
+
+function hashWithMissingLastByte(bytes: Uint8Array): number {
+    let hash: number = 0;
+    for (let i: number = 0; i + 1 < bytes.length; ++i) {
+        hash += (bytes[i] << 16) ^ (bytes[i + 1] << 8) ^ bytes[i + 2];
+    }
+    return hash;
+}
+
+const hashBytes = new Uint8Array([2, 160, 255, 6]);
+console.log(hashAdjacentBytes(new Uint8Array(2)), hashAdjacentBytes(hashBytes), hashWithMissingLastByte(hashBytes));
+console.log(hashAt(hashBytes, -1), hashAt(hashBytes, -0), hashAt(hashBytes, 0.5), hashAt(hashBytes, 3),
+    hashAt(hashBytes, NaN), hashAt(hashBytes, Infinity));

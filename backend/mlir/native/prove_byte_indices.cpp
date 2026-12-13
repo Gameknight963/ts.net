@@ -6,6 +6,7 @@
 #include "mlir/IR/Matchers.h"
 #include "mlir/IR/SymbolTable.h"
 #include "mlir/Pass/Pass.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
@@ -203,14 +204,24 @@ bool inBounds(func::CallOp read, DominanceInfo &dominance, const llvm::StringMap
     return false;
 }
 
-void emitIntegerRead(func::CallOp read, func::FuncOp direct) {
+void emitIntegerRead(func::CallOp read, func::FuncOp direct,
+                     llvm::DenseMap<std::pair<Block *, Value>, Value> &convertedIndices) {
     OpBuilder builder(read);
     Location loc = read.getLoc();
     // inBounds proved an exact, nonnegative index below the CLR array length.
     Value index = read.getOperand(1);
-    if (index.getType().isF64())
-        index = builder.create<arith::FPToSIOp>(loc, builder.getI32Type(), index);
-    else
+    if (index.getType().isF64()) {
+        auto [base, offset] = counterAndOffset(index);
+        // The bounds proof also keeps the nonnegative base and its offset
+        // within i32. Convert the base once for adjacent reads in this block.
+        auto [entry, inserted] = convertedIndices.try_emplace({read->getBlock(), base}, Value{});
+        if (inserted) entry->second = builder.create<arith::FPToSIOp>(loc, builder.getI32Type(), base);
+        index = entry->second;
+        if (offset != 0) {
+            Value displacement = builder.create<arith::ConstantIntOp>(loc, offset, 32);
+            index = builder.create<arith::AddIOp>(loc, index, displacement);
+        }
+    } else
         index = builder.create<arith::TruncIOp>(loc, builder.getI32Type(), index);
     Value byte = builder.create<func::CallOp>(loc, direct, ValueRange{read.getOperand(0), index}).getResult(0);
     Value replacement = byte;
@@ -264,7 +275,8 @@ struct ProveByteIndices final : PassWrapper<ProveByteIndices, OperationPass<Modu
                     result == i32 && isIntrinsic(read, "__tsnet_uint8_read_int_index", 2));
                 if (supported && inBounds(read, dominance, slots)) reads.push_back(read);
             });
-            for (auto read : reads) emitIntegerRead(read, direct);
+            llvm::DenseMap<std::pair<Block *, Value>, Value> convertedIndices;
+            for (auto read : reads) emitIntegerRead(read, direct, convertedIndices);
         }
 
         llvm::SmallVector<tsnet::NumberDefinedOp> proven;

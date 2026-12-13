@@ -43,6 +43,15 @@ static class References
             if ((bytes[i] & 16) != 0) ++count;
         return count;
     }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double ByteArrayWindows()
+    {
+        byte[] bytes = byteParameterValues;
+        double sum = 0;
+        for (int i = 0; i + 2 < bytes.Length; ++i)
+            sum += bytes[i] ^ (bytes[i + 1] << 3) ^ (bytes[i + 2] << 6);
+        return sum;
+    }
     static readonly uint[] typedStoreValues = new uint[16384];
     static readonly ushort[] integerCopySource = CreateIntegerCopySource();
     static readonly ushort[] integerCopyTarget = new ushort[16384];

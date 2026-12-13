@@ -31,6 +31,7 @@ static class Program
                 "typedstores" => References.TypedStores,
                 "integerarraycopies" => References.IntegerArrayCopies,
                 "bytearrayparameters" => References.ByteArrayParameters,
+                "bytearraywindows" => References.ByteArrayWindows,
                 "numbercalls" => References.NumberCalls,
                 "capturefields" => References.CaptureFields,
                 "arraystores" => References.ArrayStores,
