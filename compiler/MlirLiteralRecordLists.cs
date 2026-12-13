@@ -359,6 +359,7 @@ internal sealed partial class MlirPlainClasses
             if (flow.HasDefault && (incoming[literal] != 1 || !defaultArguments.All(IncludeSuppliedList))) return;
             while (pending.TryDequeue(out int reference))
             {
+                if (captures.FoldedShapeGuardReads.Contains(reference) || captures.InDeadBranch(reference, c, incoming)) continue;
                 if (!checkedValues.Add(reference)) continue;
                 int id = Parent(reference);
                 if (id == 0 || incoming[reference] != 1 || incoming[id] != 1) return;
@@ -479,7 +480,7 @@ internal sealed partial class MlirPlainClasses
             if (!hasTypedUse || deferredItems.Count == 0 &&
                 (layout == null || sorts.Values.Any(sort => sort.Reads.Any(read =>
                     !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number")))) return;
-            if (CanInferFactoryList(binding) && binding.Storage.type != 0 &&
+            if (predicates.Count == 0 && CanInferFactoryList(binding) && binding.Storage.type != 0 &&
                 get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } array &&
                 get_type(array.element, c).kind == TypeKind.Any && prototypePushArguments.Count == 0 &&
                 !deferredItems.Any(item => N(item).kind == NodeKind.Call)) return;
@@ -581,7 +582,8 @@ internal sealed partial class MlirPlainClasses
                 int symbol = parameter.symbol;
                 if (requiredArguments.ContainsKey(symbol)) return true;
                 if (parameter.constant || !OrdinaryForwardingParameter(parameter) || parameter.type == 0 ||
-                    get_type(parameter.type, c).kind != TypeKind.Array || declarations[symbol].Count() != 1 ||
+                    get_type(parameter.type, c).kind != TypeKind.Array && !captures.ClosedArrayParameters.Contains(symbol) ||
+                    declarations[symbol].Count() != 1 ||
                     !captures.Declarations.TryGetValue(parameterId, out var declaration) || !declaration.IsParameter ||
                     !AddListBinding(symbol, false)) return false;
                 requiredArguments.Add(symbol, target.Sites.Arguments.Select(arguments => arguments[position]).ToArray());

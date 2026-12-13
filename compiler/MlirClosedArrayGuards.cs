@@ -6,9 +6,10 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     enum ClosedShape { RecordOrMissing, Array, String }
-    readonly record struct ShapeGuard(int Statement, int Argument, ClosedShape Matches, bool Negated = false);
+    readonly record struct ShapeGuard(int Statement, int Argument, ClosedShape Matches, bool Negated = false, int InnerTest = 0);
 
     internal readonly HashSet<int> FoldedShapeGuardReads = [];
+    internal readonly HashSet<int> ClosedArrayParameters = [];
     readonly HashSet<int> requiredRecordListShapeReads = [];
     readonly HashSet<int> deadInlineFunctions = [];
     readonly Dictionary<int, bool> closedShapeBranches = [];
@@ -52,6 +53,7 @@ internal sealed partial class MlirCapturePlan
                 if (!OrdinaryForwardingParameter(parameter) || declarations[parameter.symbol].Count() != 1) continue;
                 var guards = tests[parameter.symbol].Where(test => incoming[test.Statement] == 1 &&
                     incoming[N(test.Statement).left] == 1 && incoming[test.Argument] == 1 &&
+                    (test.InnerTest == 0 || incoming[test.InnerTest] == 1) &&
                     EnclosingFunction(test.Statement) == get_symbol(symbol, c).function).ToArray();
                 if (guards.Length != 0)
                     candidates.Add((symbol, ordinal, parameter.symbol, guards));
@@ -74,6 +76,7 @@ internal sealed partial class MlirCapturePlan
                     if (!ClosedCallsAgree(shape, candidate.Function, candidate.Position, candidate.Parameter, outcomes))
                         continue;
                     shapes.Add(candidate.Parameter, shape);
+                    if (shape == ClosedShape.Array) ClosedArrayParameters.Add(candidate.Parameter);
                     requiredRecordListShapeReads.UnionWith(candidateRecordListReads);
                     foreach (var (statement, taken) in outcomes) closedShapeBranches.Add(statement, taken);
                     FoldedShapeGuardReads.UnionWith(candidate.Guards.Select(guard => guard.Argument));
@@ -95,9 +98,13 @@ internal sealed partial class MlirCapturePlan
         {
             if (N(id) is not { kind: NodeKind.If, left: not 0 } statement) return default;
             var condition = N(statement.left);
-            if (MlirPlainClasses.IsCertifiedArrayTest(condition, c) && N(condition.left).array_is_array_proof &&
-                N(condition.children) is { kind: NodeKind.Name, symbol: not 0 })
-                return new(id, condition.children, ClosedShape.Array);
+            int innerTest = condition is
+                { kind: NodeKind.Unary, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                is_text(get_token(condition.token, c).text, "!", c) ? condition.left : 0;
+            var arrayTest = innerTest == 0 ? condition : N(innerTest);
+            if (MlirPlainClasses.IsCertifiedArrayTest(arrayTest, c) && N(arrayTest.left).array_is_array_proof &&
+                N(arrayTest.children) is { kind: NodeKind.Name, symbol: not 0 })
+                return new(id, arrayTest.children, ClosedShape.Array, innerTest != 0, innerTest);
             if (condition is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 })
                 return default;
             int op = get_token(condition.token, c).text;
@@ -149,6 +156,10 @@ internal sealed partial class MlirCapturePlan
             if (node.kind == NodeKind.Object) return ClosedShape.RecordOrMissing;
             if (node.kind == NodeKind.Array) return ClosedShape.Array;
             if (node.kind == NodeKind.String) return ClosedShape.String;
+            if (node is { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0,
+                    constant: false, type: not 0 } && get_type(node.type, c).kind == TypeKind.Array &&
+                is_text(get_token(node.token, c).text, "as", c))
+                return Shape(node.left, remaining - 1) == ClosedShape.Array ? ClosedShape.Array : null;
             if (node.kind == NodeKind.Call) return ReturnShape(id, node, remaining);
             if (node.kind == NodeKind.Index) return RecordListElementShape(id, node);
             if (node.kind != NodeKind.Name) return null;
