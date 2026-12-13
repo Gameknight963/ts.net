@@ -4,16 +4,17 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
-    internal readonly record struct TypedMicrotaskCall(Node Callback, int ModuleAlias);
-    internal readonly Dictionary<int, TypedMicrotaskCall> TypedMicrotaskCalls = [];
-    internal readonly HashSet<int> TypedMicrotaskCallbacks = [];
+    internal readonly record struct TypedScheduledCall(Node Callback, int ModuleAlias, int? TimeoutDelay);
+    internal readonly Dictionary<int, TypedScheduledCall> TypedScheduledCalls = [];
+    internal readonly HashSet<int> TypedScheduledCallbacks = [];
     internal readonly Dictionary<int, bool> TypedMicrotaskAliases = [];
 
-    void PlanTypedMicrotasks(Compiler c)
+    void PlanTypedScheduledCalls(Compiler c)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         var ids = Enumerable.Range(1, c.node_store.count());
-        var calls = ids.Where(id => N(id) is { kind: NodeKind.Call, left: not 0 } call && IsQueue(N(call.left))).ToArray();
+        var calls = ids.Where(id => N(id) is { kind: NodeKind.Call, left: not 0 } call &&
+            (IsQueue(N(call.left)) || IsTimeout(N(call.left)))).ToArray();
         var aliases = Declarations.Where(entry => !entry.Value.IsVar && !entry.Value.IsParameter &&
             entry.Value.Source is { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } source &&
             QueueInitializer(source.left, out _)).ToArray();
@@ -23,7 +24,13 @@ internal sealed partial class MlirCapturePlan
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
 
         foreach (int id in calls)
-            if (TryCallback(id, out var function)) SelectCall(id, function, 0);
+        {
+            var call = N(id);
+            bool timeout = IsTimeout(N(call.left));
+            if (!TryCallback(id, out var function, timeout)) continue;
+            int? delay = timeout ? N(call.children).next : null;
+            SelectCall(id, function, 0, delay);
+        }
 
         if (aliases.Length == 0 || names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var module = ModuleVariableDeclarations(c.statements, c).ToHashSet();
@@ -60,7 +67,7 @@ internal sealed partial class MlirCapturePlan
             foreach (var (call, function) in sites) SelectCall(call, function, isModule ? symbol : 0);
         }
 
-        bool TryCallback(int id, out Node function)
+        bool TryCallback(int id, out Node function, bool timeout = false)
         {
             function = default;
             var call = N(id);
@@ -69,20 +76,30 @@ internal sealed partial class MlirCapturePlan
                 parent == 0 || incoming[id] != 1 || N(parent) is not { kind: NodeKind.Expression } statement ||
                 statement.left != id || incoming[call.children] != 1 ||
                 N(call.children) is not { kind: NodeKind.FunctionValue, left: not 0, symbol: not 0, constant: false,
-                    next: 0, right: 0, third: 0, fourth: 0, children: 0 } callback ||
-                !is_text(get_token(callback.token, c).text, "arrow function", c) ||
+                    right: 0, third: 0, fourth: 0, children: 0 } callback ||
                 values[callback.symbol].Count() != 1 || names.Contains(callback.symbol) ||
                 get_symbol(callback.symbol, c).function != callback.left ||
-                N(callback.left) is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0,
+                N(callback.left) is not { kind: NodeKind.Function, left: not 0, right: 0, fourth: 0,
                     children: 0, internal_continuation: false } body) return false;
+            int form = get_token(callback.token, c).text;
+            if (!(body.third == 0 && is_text(form, "arrow function", c)) &&
+                !(timeout && is_text(form, "function", c) && N(body.third) is { kind: NodeKind.Undefined } prototype &&
+                    is_text(get_token(prototype.token, c).text, "function prototype", c))) return false;
+            if (callback.next != 0)
+            {
+                var delay = N(callback.next);
+                if (!timeout || incoming[callback.next] != 1 || delay.next != 0 || delay.kind == NodeKind.Spread ||
+                    delay.kind != NodeKind.Undefined && (delay.type == 0 || get_type(delay.type, c).kind != TypeKind.Number))
+                    return false;
+            }
             function = body;
             return true;
         }
 
-        void SelectCall(int id, Node function, int moduleAlias)
+        void SelectCall(int id, Node function, int moduleAlias, int? timeoutDelay = null)
         {
-            TypedMicrotaskCalls.Add(id, new(function, moduleAlias));
-            TypedMicrotaskCallbacks.Add(function.symbol);
+            TypedScheduledCalls.Add(id, new(function, moduleAlias, timeoutDelay));
+            TypedScheduledCallbacks.Add(function.symbol);
         }
 
         bool QueueInitializer(int id, out int fallback)
@@ -139,23 +156,29 @@ internal sealed partial class MlirCapturePlan
         bool IsQueue(Node target) =>
             target is { kind: NodeKind.BuiltinNamespace, left: 0, right: 0, third: 0, fourth: 0, children: 0 } &&
             is_text(get_token(target.token, c).text, "queueMicrotask", c);
+
+        bool IsTimeout(Node target) =>
+            target is { kind: NodeKind.BuiltinNamespace, left: 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+            is_text(get_token(target.token, c).text, "setTimeout", c);
     }
 }
 
 internal sealed partial class MlirFrontend
 {
-    const string MicrotaskActionType = "!tsnet.clr_delegate<() -> ()>";
+    const string ScheduledActionType = "!tsnet.clr_delegate<() -> ()>";
 
     sealed partial class Body
     {
-        Value EnqueueMicrotask(MlirCapturePlan.TypedMicrotaskCall call)
+        Value EnqueueScheduledCall(MlirCapturePlan.TypedScheduledCall call, Node source)
         {
             if (call.ModuleAlias != 0)
                 Line($"\"tsnet.static_check\"() {{slot = \"{call.ModuleAlias}\"}} : () -> ()");
             var action = Instruction(
-                $"\"tsnet.clr_delegate\"() {{callee = @{owner.FunctionName(call.Callback)}}} : () -> {MicrotaskActionType}",
-                MicrotaskActionType);
-            Effect("__tsnet_typed_microtask_enqueue", action);
+                $"\"tsnet.clr_delegate\"() {{callee = @{owner.FunctionName(call.Callback)}}} : () -> {ScheduledActionType}",
+                ScheduledActionType);
+            if (call.TimeoutDelay is int delay)
+                Effect("__tsnet_typed_timeout_enqueue", action, NumericValue(OptionalNumberOperand(delay, source, exact: true), source));
+            else Effect("__tsnet_typed_microtask_enqueue", action);
             return new("", "void");
         }
     }

@@ -643,7 +643,7 @@ internal sealed partial class MlirFrontend
                 owner.captures.PlainClasses.Constructors.Contains(fn.symbol) ||
                 owner.captures.PlainClasses.VoidFunctions.Contains(fn.symbol) ||
                 owner.captures.VoidRecordClosures.Contains(fn.symbol) ||
-                owner.captures.TypedMicrotaskCallbacks.Contains(fn.symbol));
+                owner.captures.TypedScheduledCallbacks.Contains(fn.symbol));
 
         Node[] LocalArrowCaptures(Node function) =>
             owner.captures.LocalArrowFunctions.TryGetValue(function.symbol, out var arrow) ? arrow.Captures :

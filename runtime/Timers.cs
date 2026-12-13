@@ -21,8 +21,7 @@ public static partial class Js
     {
         if (FunctionArgument(args, 0) is not JsFunction callback)
             throw MakeThrown(new JsCaughtError("TypeError", "Timer callback must be a function"));
-        double value = Number(FunctionArgument(args, 1));
-        int delay = !double.IsFinite(value) || value < 1 || value > int.MaxValue ? 1 : (int)value;
+        int delay = NormalizeTimerDelay(Number(FunctionArgument(args, 1)));
         var arguments = args.Length > 2 ? args[2..] : Array.Empty<object>();
         var timer = new ScheduledTimer(++nextTimerId, callback, arguments, delay, repeating, referenced);
         if (referenced) referencedTimers++;
@@ -30,6 +29,9 @@ public static partial class Js
         (timers ??= new()).Enqueue(timer, (Environment.TickCount64 + delay, ++timerOrder));
         return (double)timer.Id;
     }
+    internal static int NormalizeTimerDelay(double value) =>
+        !double.IsFinite(value) || value < 1 || value > int.MaxValue ? 1 : (int)value;
+
     static object CancelTimer(object[] args)
     {
         double value = Number(FunctionArgument(args, 0));

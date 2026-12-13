@@ -355,6 +355,9 @@ internal static partial class MlirAssemblyEmitter
                 "EnqueueMicrotask" => function.Output.Kind == Kind.Void && function.Inputs.SequenceEqual([
                     new Storage(Kind.ClrDelegate, Signature: new([], new Storage(Kind.Void)))
                 ]),
+                "EnqueueTimeout" => function.Output.Kind == Kind.Void && function.Inputs.SequenceEqual([
+                    new Storage(Kind.ClrDelegate, Signature: new([], new Storage(Kind.Void))), new Storage(Kind.Double)
+                ]),
                 _ => false
             };
         if (binding is not { Assembly: "Tsnet.Runtime", Namespace: "", Type: "Js" }) return false;

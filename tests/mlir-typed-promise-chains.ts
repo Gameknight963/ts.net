@@ -57,3 +57,18 @@ Promise.resolve(30).then((value: number): number => {
 });
 queueMicrotask(() => { console.log("sibling microtask"); });
 console.log("after");
+
+let state: number = 1;
+function delay(): number {
+    console.log("delay");
+    return 0;
+}
+setTimeout(function () {
+    console.log("first", state);
+    queueMicrotask(() => { console.log("after first"); });
+    setTimeout(() => { console.log("nested"); }, 0);
+}, delay());
+setTimeout((): number => { console.log("second"); return state; }, void console.log("default delay"));
+queueMicrotask(() => { console.log("before timers"); });
+state = 2;
+console.log("scheduled", state);

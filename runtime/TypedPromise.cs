@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
+using System.Threading;
 
 public sealed class TypedPromise<T>
 {
@@ -154,6 +155,24 @@ public static class TypedPromiseRuntime
     {
         internal ReactionQueue Queue;
         internal readonly List<Rejection> Errors = [];
+        PriorityQueue<Action, (long Due, long Order)> timers;
+        long timerOrder;
+
+        internal void EnqueueTimeout(Action callback, int delay) =>
+            (timers ??= new()).Enqueue(callback, (Environment.TickCount64 + delay, ++timerOrder));
+
+        internal bool RunNextTimer()
+        {
+            if (timers == null || !timers.TryDequeue(out var callback, out var priority)) return false;
+            long delay = priority.Due - Environment.TickCount64;
+            while (delay > 0)
+            {
+                Thread.Sleep((int)delay);
+                delay = priority.Due - Environment.TickCount64;
+            }
+            callback();
+            return true;
+        }
     }
 
     sealed class Microtask(Action callback) : Job
@@ -189,6 +208,8 @@ public static class TypedPromiseRuntime
     internal static void Enqueue(Job reaction) => Current.Queue.Append(reaction);
     internal static void Enqueue(ReactionQueue reactions) => Current.Queue.Append(reactions);
     public static void EnqueueMicrotask(Action callback) => Enqueue(new Microtask(callback));
+    public static void EnqueueTimeout(Action callback, double delay) =>
+        Current.EnqueueTimeout(callback, Js.NormalizeTimerDelay(delay));
 
     internal static Rejection Unhandled(Exception failure)
     {
@@ -206,9 +227,13 @@ public static class TypedPromiseRuntime
             body();
             if (jobs is {} active)
             {
-                while (active.Queue.Dequeue() is {} reaction) reaction.Run();
-                foreach (var rejection in active.Errors)
-                    if (rejection.Error is {} error) ExceptionDispatchInfo.Capture(error).Throw();
+                do
+                {
+                    while (active.Queue.Dequeue() is {} reaction) reaction.Run();
+                    foreach (var rejection in active.Errors)
+                        if (rejection.Error is {} error) ExceptionDispatchInfo.Capture(error).Throw();
+                    active.Errors.Clear();
+                } while (active.RunNextTimer());
             }
             return 0;
         }
