@@ -492,7 +492,7 @@ try {
         'mlir-typed-bounded-split','mlir-typed-bounded-split-optional-capture','mlir-typed-bounded-split-shrink',
         'mlir-typed-regexp-whole-split',
         'mlir-scheduled-loop-captures','mlir-scheduled-mixed-captures',
-        'mlir-typed-recursive-timers','mlir-typed-recursive-timers-escape',
+        'mlir-typed-recursive-timers','mlir-typed-recursive-timers-escape','mlir-recursive-timer-callback',
         'mlir-scheduled-local-helpers','mlir-scheduled-local-helper-tdz','mlir-scheduled-local-helper-escape',
         'mlir-scheduled-array-captures','mlir-scheduled-array-reassignment',
         'mlir-scheduled-sparse-records','mlir-scheduled-sparse-records-escape','mlir-scheduled-sparse-records-tdz',
@@ -590,12 +590,16 @@ try {
                 throw 'Default and typed-only compilation must emit the same forwarded callback calls'
             }
         }
-        if($fixture -eq 'mlir-scheduled-list-callback'){
+        if($fixture -in @('mlir-scheduled-list-callback','mlir-recursive-timer-callback')){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func\.func @run_f\d+\([^\r\n]*: i1\) -> !tsnet\.clr_record_list' -or
                 $typedOutput -notmatch 'func\.call @function__f\d+\([^\r\n]*\) : \(!tsnet\.clr_record_list[^\r\n]*-> \(\)' -or
                 $typedOutput -match 'tsnet\.clr_delegate_call|func\.call @__tsnet_(frame_|call_)'){
                 throw 'Expected an optional callback presence test and direct typed record-list call'
+            }
+            if($fixture -eq 'mlir-recursive-timer-callback' -and
+                [regex]::Matches($typedOutput,'func\.call @next_f\d+\(').Count -ne 2){
+                throw 'Expected direct timer entry and re-entry calls'
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){

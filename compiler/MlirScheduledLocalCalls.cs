@@ -106,7 +106,7 @@ internal sealed partial class MlirCapturePlan
             scheduledRecordCallCandidates.Add(symbol, sites);
             calls.UnionWith(sites.Calls);
         }
-        PlanScheduledListCallbacks(c, routes);
+        PlanScheduledListCallbacks(c, routes, immediate);
     }
 
     internal bool IsScheduledLocalCall(int symbol) =>

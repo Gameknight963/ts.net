@@ -8,10 +8,13 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, MlirPlainClasses.RootCallSites> ScheduledListCallbackSites = [];
     readonly Dictionary<int, int> scheduledCallbackPresence = [];
     readonly Dictionary<int, int> scheduledCallbackCallOwners = [];
+    readonly HashSet<ScheduledGuardHop> scheduledCallbackGuardHops = [];
     internal readonly HashSet<int> ElidedScheduledCallbackReads = [];
+    internal readonly HashSet<int> ElidedScheduledCallbackCallees = [];
     internal readonly Dictionary<int, (int Read, bool PresentOnTrue)> ScheduledCallbackTypeTests = [];
     readonly Dictionary<int, int> scheduledCallbackDefaults = [];
     sealed record CallbackFormal(int Host, int Function, int[] Actuals, int[] Calls, int Default);
+    readonly record struct ScheduledGuardHop(int Body, int Site, bool Recursive = false);
 
     internal bool HasScheduledCallbackDefault(Node parameter) => parameter.left != 0 &&
         scheduledCallbackDefaults.GetValueOrDefault(parameter.symbol) == parameter.left;
@@ -19,7 +22,8 @@ internal sealed partial class MlirCapturePlan
     static bool PureCallbackUndefined(int id, Compiler c) => IsExplicitUndefined(id, c) &&
         get_node(id, c) is { right: 0, third: 0, fourth: 0, children: 0 };
 
-    void PlanScheduledListCallbacks(Compiler c, ScheduledRoutes routes)
+    void PlanScheduledListCallbacks(Compiler c, ScheduledRoutes routes,
+        IReadOnlyDictionary<int, RecursiveImmediateCall> recursiveEntries)
     {
         if (routes.Schedulers.Count == 0) return;
         var (references, incoming, schedulers) = routes;
@@ -97,24 +101,26 @@ internal sealed partial class MlirCapturePlan
         foreach (int seed in formals.Keys)
         {
             if (!Captured.Contains(seed) || scheduledCallbackPresence.ContainsKey(seed) ||
-                !names[seed].Any(read => GuardedInvocation(read, seed) != 0)) continue;
+                !names[seed].Any(read => GuardedInvocation(read, seed) != null)) continue;
             Node target = default;
             var leaves = new Dictionary<int, Node>();
             var typeTests = new Dictionary<int, (int Read, bool PresentOnTrue)>();
-            var calls = new HashSet<int>();
+            var calls = new Dictionary<int, int>();
+            var guardHops = new HashSet<ScheduledGuardHop>();
             var members = new HashSet<int> { seed };
             var pending = new Queue<int>();
             pending.Enqueue(seed);
-            bool absent = false, valid = true;
+            bool valid = true;
             while (valid && pending.TryDequeue(out int member))
             {
                 valid = !BindingAlreadyTyped(member) && AcceptInputs(member) &&
                     names[member].All(read => AcceptRead(read, member));
             }
-            if (!valid || !absent || target.symbol == 0 || calls.Count == 0) continue;
+            if (!valid || target.symbol == 0 || calls.Count == 0) continue;
 
             ScheduledListCallbackSites.Add(target.symbol,
-                new(target, calls.ToArray(), calls.Select(call => new[] { N(call).children }).ToArray()));
+                new(target, calls.Keys.ToArray(), calls.Keys.Select(call => new[] { N(call).children }).ToArray()));
+            scheduledCallbackGuardHops.UnionWith(guardHops);
             foreach (int member in members)
             {
                 ProjectedCallbackBindings.Add(member);
@@ -129,11 +135,12 @@ internal sealed partial class MlirCapturePlan
             foreach (var (comparison, test) in typeTests) ScheduledCallbackTypeTests.Add(comparison, test);
             TypedCallbackTargets.Add(target.symbol);
             VoidCallbackTargets.Add(target.symbol);
-            foreach (int call in calls)
+            foreach (var (call, read) in calls)
             {
                 TypedCallbackCalls.Add(call, target);
                 DirectCallbackCalls.Add(call);
-                ElidedScheduledCallbackReads.Add(N(call).left);
+                ElidedScheduledCallbackReads.Add(read);
+                ElidedScheduledCallbackCallees.Add(N(call).left);
             }
 
             void Follow(int symbol)
@@ -149,12 +156,11 @@ internal sealed partial class MlirCapturePlan
 
             bool AcceptActual(int actual, int destination)
             {
-                if (actual == 0) { absent = true; return true; }
+                if (actual == 0) return true;
                 if (ambiguous.Contains(actual) || destinations.GetValueOrDefault(actual) != destination ||
                     ProjectedCallbackOptionValues.ContainsKey(actual)) return false;
                 if (PureCallbackUndefined(actual, c))
                 {
-                    absent = true;
                     leaves.TryAdd(actual, default);
                     return true;
                 }
@@ -201,8 +207,10 @@ internal sealed partial class MlirCapturePlan
                     if (CallbackTypeTest(comparison) is not {} test || test.Read != read) return false;
                     return typeTests.TryAdd(comparison, test);
                 }
-                int call = formals.ContainsKey(symbol) ? GuardedInvocation(read, symbol) : 0;
-                return call != 0 && calls.Add(call);
+                if (!formals.ContainsKey(symbol) || GuardedInvocation(read, symbol) is not {} invocation ||
+                    !calls.TryAdd(invocation.Call, read)) return false;
+                guardHops.UnionWith(invocation.Hops);
+                return true;
             }
         }
 
@@ -231,36 +239,62 @@ internal sealed partial class MlirCapturePlan
             return (test.left, function == equal);
         }
 
-        int GuardedInvocation(int read, int symbol)
+        (int Call, List<ScheduledGuardHop> Hops)? GuardedInvocation(int read, int symbol)
         {
-            int parent = Parents.at(read);
+            int callee = read, parent = Parents.at(read);
+            if (N(parent) is { kind: NodeKind.Assert, right: 0, third: 0, fourth: 0, children: 0, type: not 0 } assertion &&
+                assertion.left == read && incoming[parent] == 1 &&
+                is_text(get_token(assertion.token, c).text, "as", c) &&
+                get_type(assertion.type, c).kind is TypeKind.Any or TypeKind.Shape)
+            {
+                callee = parent;
+                parent = Parents.at(callee);
+            }
             var use = N(parent);
-            if (incoming[read] != 1 || parent == 0 || incoming[parent] != 1 || use.left != read ||
+            if (incoming[read] != 1 || parent == 0 || incoming[parent] != 1 || use.left != callee ||
                 use is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0, children: not 0 } ||
                 N(use.children) is { kind: NodeKind.Spread } or { next: not 0 } ||
-                N(Parents.at(parent)) is not { kind: NodeKind.Expression } statement ||
-                statement.left != parent || TypedCallbackCalls.ContainsKey(parent) ||
-                !schedulers.TryGetValue(Owner(parent), out int scheduler)) return 0;
-            // The registration runs only in this true arm. The formal
-            // has no writes, so the later invocation has the same target.
+                N(Parents.at(parent)) is not { kind: NodeKind.Expression or NodeKind.Return } statement ||
+                statement.left != parent || incoming[Parents.at(parent)] != 1 || TypedCallbackCalls.ContainsKey(parent)) return null;
+            int body = Owner(parent);
+            if (!schedulers.TryGetValue(body, out int scheduler) || Parents.at(body) != N(scheduler).children ||
+                !InsideFunctionBody(parent, body, incoming, c)) return null;
+            var hops = new List<ScheduledGuardHop> { new(body, scheduler) };
+            // A closed recursive timer can only be entered through its IIFE
+            // call. The same immutable formal remains present on re-entry.
             for (int child = scheduler, ancestor = Parents.at(child); ancestor != 0;
                  child = ancestor, ancestor = Parents.at(child))
             {
-                if (incoming[ancestor] != 1) return 0;
+                if (incoming[ancestor] != 1) return null;
                 var guard = N(ancestor);
-                if (guard.kind == NodeKind.Function) return 0;
+                if (guard.kind == NodeKind.Function)
+                {
+                    if (child != guard.left) return null;
+                    if (schedulers.TryGetValue(ancestor, out int registration) && Parents.at(ancestor) == N(registration).children)
+                        hops.Add(new(ancestor, registration));
+                    else if (recursiveEntries.TryGetValue(guard.symbol, out var recursive))
+                    {
+                        registration = recursive.Sites.Calls[0];
+                        hops.Add(new(ancestor, registration, Recursive: true));
+                    }
+                    else return null;
+                    ancestor = registration;
+                    continue;
+                }
                 if (guard.kind != NodeKind.If) continue;
                 if (guard.right == child && N(guard.left) is { kind: NodeKind.Name } condition &&
-                    condition.symbol == symbol) return parent;
+                    condition.symbol == symbol) return (parent, hops);
                 if (CallbackTypeTest(guard.left) is {} test && N(test.Read).symbol == symbol &&
-                    (test.PresentOnTrue ? guard.right : guard.third) == child) return parent;
+                    (test.PresentOnTrue ? guard.right : guard.third) == child) return (parent, hops);
             }
-            return 0;
+            return null;
         }
     }
 
     void ValidateScheduledListCallbacks(Compiler c)
     {
+        if (scheduledCallbackGuardHops.Any(hop => !HasOriginalGuardEntry(hop)))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A scheduled callback needs its original guarded entry.");
         var classFunctions = scheduledCallbackCallOwners.Values.Where(symbol => !RootFunctions.ContainsKey(symbol)).ToHashSet();
         if (scheduledCallbackCallOwners.Any(entry => !HasOriginalTarget(entry.Key, entry.Value)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A forwarded callback needs its original call target.");
@@ -270,6 +304,14 @@ internal sealed partial class MlirCapturePlan
         if (ScheduledListCallbackSites.Values.Any(sites => !PlainClasses.Lists.ContainsKey(
                 get_node(sites.Function.children, c).symbol)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A scheduled callback needs a proven record list argument.");
+
+        bool HasOriginalGuardEntry(ScheduledGuardHop hop)
+        {
+            int symbol = get_node(hop.Body, c).symbol;
+            if (hop.Recursive) return RecursiveImmediateEntries.GetValueOrDefault(symbol) == hop.Site;
+            return TypedScheduledCalls.TryGetValue(hop.Site, out var site) && site.Callback.symbol == symbol &&
+                TypedScheduledCallbacks.Contains(symbol) && get_symbol(symbol, c).function == hop.Body;
+        }
 
         bool HasOriginalTarget(int call, int function)
         {
