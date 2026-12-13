@@ -119,15 +119,17 @@ internal sealed partial class MlirCapturePlan
                     names[member].All(read => AcceptRead(read, member));
             }
             if (!valid || target.symbol == 0 || calls.Count == 0 || !ObjectDefaultsAreUnused()) continue;
+            var directCalls = new HashSet<int>();
             if (RootFunctions.ContainsKey(target.symbol))
             {
-                // Every value use must disappear into this direct callback ABI.
-                if (!names[target.symbol].All(read => leaves.GetValueOrDefault(read).symbol == target.symbol)) continue;
+                if (!names[target.symbol].All(read => leaves.GetValueOrDefault(read).symbol == target.symbol ||
+                        AcceptDirectCall(read))) continue;
                 Captured.Remove(target.symbol);
             }
 
+            var listCalls = calls.Keys.Concat(directCalls).ToArray();
             ScheduledListCallbackSites.Add(target.symbol,
-                new(target, calls.Keys.ToArray(), calls.Keys.Select(call => new[] { N(call).children }).ToArray()));
+                new(target, listCalls, listCalls.Select(call => new[] { N(call).children }).ToArray()));
             scheduledCallbackGuardHops.UnionWith(guardHops);
             foreach (int member in members)
             {
@@ -149,6 +151,20 @@ internal sealed partial class MlirCapturePlan
                 DirectCallbackCalls.Add(call);
                 ElidedScheduledCallbackReads.Add(read);
                 ElidedScheduledCallbackCallees.Add(N(call).left);
+            }
+
+            bool AcceptDirectCall(int read)
+            {
+                int id = Parents.at(read);
+                if (id == 0 || incoming[read] != 1 || incoming[id] != 1 || calls.ContainsKey(id) ||
+                    N(id) is not { kind: NodeKind.Call, left: var callee, right: 0,
+                        third: 0, fourth: 0, children: not 0 } call || callee != read) return false;
+                int argument = call.children, statement = Parents.at(id);
+                return incoming[argument] == 1 && Parents.at(argument) == id &&
+                    N(argument) is { next: 0, kind: not NodeKind.Spread } &&
+                    !PureCallbackUndefined(argument, c) && statement != 0 && incoming[statement] == 1 &&
+                    N(statement) is { kind: NodeKind.Expression, left: var expression } &&
+                    expression == id && directCalls.Add(id);
             }
 
             void Follow(int symbol)
@@ -356,6 +372,10 @@ internal sealed partial class MlirCapturePlan
         if (ScheduledListCallbackSites.Values.Any(sites => !PlainClasses.Lists.ContainsKey(
                 get_node(sites.Function.children, c).symbol)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A scheduled callback needs a proven record list argument.");
+        if (ScheduledListCallbackSites.Values.Any(sites => sites.Calls.Any(call => !TypedCallbackCalls.ContainsKey(call) &&
+                (!HasOriginalTarget(call, sites.Function.symbol) ||
+                 PlainClasses.MissingScheduledListArguments.Contains(get_node(call, c).children)))))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A direct callback call needs its original target and list argument.");
 
         bool HasOriginalGuardEntry(ScheduledGuardHop hop)
         {

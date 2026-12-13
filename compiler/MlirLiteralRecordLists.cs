@@ -279,7 +279,9 @@ internal sealed partial class MlirPlainClasses
             localCalls ??= captures.LocalRecordCallCandidates.ToDictionary(site => site.Function.symbol);
 
         Dictionary<int, RootCallSites> ListCallSites() =>
-            listCallSites ??= DirectCalls().Values.Concat(ClosedClassCallSites(c, captures, names, incoming))
+            listCallSites ??= DirectCalls().Values
+                .Where(site => !captures.ScheduledListCallbackSites.ContainsKey(site.Function.symbol))
+                .Concat(ClosedClassCallSites(c, captures, names, incoming))
                 .Concat(LocalCalls().Values).Concat(captures.ScheduledListCallbackSites.Values)
                 .ToDictionary(site => site.Function.symbol);
 

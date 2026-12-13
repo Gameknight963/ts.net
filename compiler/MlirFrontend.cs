@@ -3833,7 +3833,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 arguments.Add(DirectArgument(argument, parameter, n));
             }
             bool voidFunction = owner.captures.PlainClasses.VoidFunctions.Contains(callee.symbol);
-            if (owner.captures.VoidDirectArrows.Contains(callee.symbol) || voidFunction)
+            if (owner.captures.VoidDirectArrows.Contains(callee.symbol) || voidFunction ||
+                owner.captures.VoidCallbackTargets.Contains(callee.symbol))
             {
                 Effect(owner.FunctionName(callee), arguments.ToArray());
                 return new("", "void", Missing: voidFunction);

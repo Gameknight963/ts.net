@@ -684,9 +684,9 @@ try {
         }
         if($fixture -eq 'mlir-scheduled-named-callback'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
-            if($typedOutput -notmatch 'func\.call @report_f\d+\([^\r\n]*\) : \(!tsnet\.clr_record_list' -or
+            if([regex]::Matches($typedOutput,'func\.call @report_f\d+\([^\r\n]*\) : \(!tsnet\.clr_record_list').Count -ne 2 -or
                 $typedOutput -match 'func\.call @__tsnet_(frame_|call_)|"tsnet\.clr_delegate"[^\r\n]*callee = @report_f'){
-                throw 'Expected a direct call to the named callback with a typed list'
+                throw 'Expected both calls to use the same typed list parameter'
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){

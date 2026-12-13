@@ -26,7 +26,7 @@ function run(count: number, callback?: Visitor): Row[] | undefined {
 }
 
 const omitted = run(3);
-if (omitted) console.log("omitted", omitted[0].count);
+if (omitted) report(omitted);
 const absent = run(5, undefined);
 if (absent) console.log("absent", absent[0].count);
 run(-8, report);

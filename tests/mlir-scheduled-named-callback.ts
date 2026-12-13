@@ -26,11 +26,17 @@ function run(count: number, callback?: Visitor): Row[] | undefined {
 }
 
 const omitted = run(3);
-if (omitted) console.log("omitted", omitted[0].count);
+if (omitted) {
+    report(omitted);
+    console.log("after direct call", omitted[0].count);
+}
 const absent = run(5, undefined);
 if (absent) console.log("absent", absent[0].count);
 run(-8, report);
 run(-4, report);
+console.log("scheduled");
 function report(rows: Row[]): void {
     console.log("callback", rows[0].count);
+    const first = rows[0];
+    first.count = first.count + 1;
 }
