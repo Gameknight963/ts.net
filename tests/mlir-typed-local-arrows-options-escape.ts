@@ -111,3 +111,9 @@ function observeOptionalSettings(options?: { limit?: number }): number {
     return offset + optionalSettingsReceiver.withDefault(options);
 }
 console.log(observeOptionalSettings(), observeOptionalSettings({}), observeOptionalSettings({ limit: 9 }));
+
+function observeCallbackKey(options: MembershipOptions & { limit?: number } = {}): number {
+    if ("callback" in options) return options.limit ?? 6;
+    return 0;
+}
+console.log(observeCallbackKey({ limit: 9 }), observeCallbackKey({ limit: 9, callback: undefined }));

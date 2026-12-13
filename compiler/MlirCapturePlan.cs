@@ -337,7 +337,7 @@ internal sealed partial class MlirCapturePlan
                 // Keep the original call witnesses so replay cannot justify its own pruning.
                 try
                 {
-                    return Create(c, typedModuleStorage, getterBranches, new(provedOmissions, result.emptyOptionBranches));
+                    return Create(c, typedModuleStorage, getterBranches, new(provedOmissions, result.optionBranches));
                 }
                 catch (MlirTypedRejectionException)
                 {
@@ -355,10 +355,10 @@ internal sealed partial class MlirCapturePlan
                     result.OmittedOptionAliases.UnionWith(proof.Locals);
                 }
             }
-            foreach (var (statement, taken) in result.emptyOptionBranches)
+            foreach (var (statement, taken) in result.optionBranches)
                 if (!result.KnownBranches.TryAdd(statement, taken) && result.KnownBranches[statement] != taken)
                     throw new MlirTypedRejectionException("Dynamic code is disabled. Branch proofs disagree.");
-            result.FoldedShapeGuardReads.UnionWith(result.emptyOptionGuardReads);
+            result.FoldedShapeGuardReads.UnionWith(result.optionGuardReads);
             if (result.PlainClasses.HasClassArrayMethods ||
                 result.PlainClasses.FixedFunctionFieldReferences.Keys.Any(symbol => HasStringArrayElements(result.RootFunctions[symbol], c)))
                 result.PlanTypedArrays(c);

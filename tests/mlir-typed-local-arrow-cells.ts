@@ -378,3 +378,30 @@ function forwardExplicitSettings(settings?: WorkerSettings): number {
 }
 console.log(forwardExplicitSettings({}));
 console.log(forwardExplicitSettings(), forwardExplicitSettings(undefined));
+
+class PopulatedSettingsReader {
+    run(settings: WorkerSettings | SettingsCallback = {}): number {
+        let callback: SettingsCallback | undefined;
+        if (typeof settings === "function") {
+            callback = settings;
+            settings = {};
+        } else if ("callback" in settings) {
+            callback = settings.callback;
+        }
+        return this.finish(settings, callback);
+    }
+
+    private finish(settings: WorkerSettings, callback: SettingsCallback | undefined): number {
+        const read = (): number => {
+            if (callback) setTimeout(() => { callback(0); }, 0);
+            return settings.step ?? 2;
+        };
+        return read();
+    }
+}
+
+const populatedSettingsReader = new PopulatedSettingsReader();
+function forwardPopulatedSettings(settings?: WorkerSettings): number {
+    return populatedSettingsReader.run(settings);
+}
+console.log(forwardPopulatedSettings({ step: 8 }), forwardPopulatedSettings({ step: 13 }));

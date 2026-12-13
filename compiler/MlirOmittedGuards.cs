@@ -5,7 +5,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     sealed record OmittedGuardProof(int Parameter, int[] Calls, int[] Arguments, int[] Locals, (int Statement, int Read)[] Guards);
-    sealed record OmittedGuardReplay(Dictionary<int, OmittedGuardProof> Proofs, Dictionary<int, bool> EmptyOptionBranches);
+    sealed record OmittedGuardReplay(Dictionary<int, OmittedGuardProof> Proofs, Dictionary<int, bool> OptionBranches);
 
     Dictionary<int, OmittedGuardProof> FindOmittedGuards(Compiler c)
     {
@@ -54,7 +54,7 @@ internal sealed partial class MlirCapturePlan
                 !IsExplicitUndefined(source.left, c)) return false;
 
             int owner = FunctionOwner(declaration);
-            if (owner == 0 || !names[name.symbol].All(read => InDeadBranch(read, emptyOptionBranches, c, incoming) ||
+            if (owner == 0 || !names[name.symbol].All(read => InDeadBranch(read, optionBranches, c, incoming) ||
                 incoming[read] == 1 && FunctionOwner(read) == owner && BindingPrecedes(declaration, read, incoming, c) &&
                 MlirPlainClasses.ReadOnlyUse(read, c, Parents))) return false;
             locals.Add(name.symbol);
@@ -69,7 +69,7 @@ internal sealed partial class MlirCapturePlan
     }
 
     bool RecheckOmittedGuards(OmittedGuardReplay expected, Dictionary<int, OmittedGuardProof> current) =>
-        expected.EmptyOptionBranches.All(branch => emptyOptionBranches.TryGetValue(branch.Key, out bool taken) && taken == branch.Value) &&
+        expected.OptionBranches.All(branch => optionBranches.TryGetValue(branch.Key, out bool taken) && taken == branch.Value) &&
         expected.Proofs.Count == current.Count && expected.Proofs.All(entry =>
             current.TryGetValue(entry.Key, out var actual) &&
             actual.Calls.SequenceEqual(entry.Value.Calls) && actual.Arguments.SequenceEqual(entry.Value.Arguments) &&

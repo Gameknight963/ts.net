@@ -7,8 +7,8 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> EmptyOptionParameters = [];
     internal readonly HashSet<int> AbsentOptionReads = [];
     internal readonly HashSet<int> EmptyOptionArguments = [];
-    readonly Dictionary<int, bool> emptyOptionBranches = [];
-    readonly HashSet<int> emptyOptionGuardReads = [];
+    readonly Dictionary<int, bool> optionBranches = [];
+    readonly HashSet<int> optionGuardReads = [];
 
     sealed record OptionPlan(int[] Actuals, bool DefaultsToEmpty, bool OptionalWithoutDefault)
     {
@@ -123,32 +123,35 @@ internal sealed partial class MlirCapturePlan
             if (component.Any(member => plans[member].Invalid) ||
                 !component.Any(member => plans[member].HasEntry)) continue;
             var supplied = component.SelectMany(member => plans[member].SuppliedFields).ToHashSet();
-            if (supplied.Count != 0 && component.Any(member => Captured.Contains(member) || plans[member].OptionalWithoutDefault))
-                continue;
             var branches = new Dictionary<int, bool>();
             var guardReads = new HashSet<int>();
-            if (supplied.Count == 0)
-                foreach (int member in component.Where(member => !plans[member].HasMissingEntry))
-                    foreach (var guard in guards[member])
-                    {
-                        branches.Add(guard.Statement, guard.Taken);
-                        guardReads.Add(guard.Read);
-                    }
-            if (!component.All(AuditReads)) continue;
+            foreach (int member in component.Where(member => !plans[member].HasMissingEntry))
+                foreach (var guard in guards[member])
+                {
+                    if (guard.AbsentKey != 0 && HasSuppliedField(guard.AbsentKey)) continue;
+                    branches.Add(guard.Statement, guard.Taken);
+                    guardReads.Add(guard.Read);
+                }
+            if (!component.All(AuditReads) || component.Any(member => plans[member].Reads.Count != 0) && MayExposePrototype())
+                continue;
             foreach (var (statement, taken) in branches)
-                emptyOptionBranches[statement] = taken;
+                optionBranches[statement] = taken;
             // Branch facts depend on the inputs and uses. Erasing their
             // storage also requires a typed plan for every capturing reader.
-            if (component.Any(member => Captured.Contains(member) && !CapturedOnlyByLocalArrows(member))) continue;
-            emptyOptionGuardReads.UnionWith(guardReads);
+            bool erase = supplied.Count == 0 &&
+                component.All(member => !Captured.Contains(member) || CapturedOnlyByLocalArrows(member));
+            if (supplied.Count == 0 && !erase) continue;
+            optionGuardReads.UnionWith(guardReads);
             foreach (int member in component)
             {
                 var plan = plans[member];
-                AbsentOptionReads.UnionWith(plan.Reads.Where(read => !supplied.Contains(N(read).name)));
-                if (supplied.Count != 0) continue;
+                AbsentOptionReads.UnionWith(plan.Reads.Where(read => !HasSuppliedField(N(read).name)));
+                if (!erase) continue;
                 EmptyOptionParameters.Add(member);
                 EmptyOptionArguments.UnionWith(plan.Actuals);
             }
+
+            bool HasSuppliedField(int name) => supplied.Contains(name) || supplied.Any(field => same(field, name, c));
 
             bool AuditReads(int symbol)
             {
@@ -172,7 +175,22 @@ internal sealed partial class MlirCapturePlan
             }
         }
 
-        (int Statement, int Read, bool Taken) FindGuard(int id)
+        // Keep prototype-dependent reads on the ordinary path if the source
+        // can get or modify a prototype explicitly.
+        bool MayExposePrototype() => exposesPrototype ??= ids.Any(node =>
+        {
+            var access = N(node);
+            int name = access.kind switch
+            {
+                NodeKind.Property => access.name,
+                NodeKind.String => get_token(access.token, c).text,
+                _ => 0
+            };
+            return name != 0 && (is_text(name, "prototype", c) || is_text(name, "__proto__", c) ||
+                is_text(name, "getPrototypeOf", c) || is_text(name, "setPrototypeOf", c));
+        });
+
+        (int Statement, int Read, bool Taken, int AbsentKey) FindGuard(int id)
         {
             if (incoming[id] != 1 || N(id) is not { kind: NodeKind.If, left: not 0 } statement ||
                 incoming[statement.left] != 1) return default;
@@ -184,22 +202,7 @@ internal sealed partial class MlirCapturePlan
                 plans.ContainsKey(N(condition.right).symbol) &&
                 N(condition.left) is { kind: NodeKind.String } key &&
                 !MlirPlainClasses.InheritedObjectProperty(get_token(key.token, c).text, c))
-            {
-                // A typed record has no user-mutable prototype. Leave membership to
-                // compatibility when the program can name a prototype explicitly.
-                exposesPrototype ??= ids.Any(node =>
-                {
-                    var access = N(node);
-                    int name = access.kind switch
-                    {
-                        NodeKind.Property => access.name,
-                        NodeKind.String => get_token(access.token, c).text,
-                        _ => 0
-                    };
-                    return name != 0 && (is_text(name, "prototype", c) || is_text(name, "__proto__", c));
-                });
-                return exposesPrototype.Value ? default : (id, condition.right, false);
-            }
+                return MayExposePrototype() ? default : (id, condition.right, false, get_token(key.token, c).text);
             if (condition is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 })
                 return default;
             int operation = get_token(condition.token, c).text;
@@ -212,7 +215,7 @@ internal sealed partial class MlirCapturePlan
                 incoming[test.left] != 1 || N(test.left) is not { kind: NodeKind.Name, symbol: not 0 } ||
                 !plans.ContainsKey(N(test.left).symbol) ||
                 N(literal).kind != NodeKind.String) return default;
-            return (id, test.left, is_text(get_token(N(literal).token, c).text, "object", c) != negated);
+            return (id, test.left, is_text(get_token(N(literal).token, c).text, "object", c) != negated, 0);
         }
     }
 
