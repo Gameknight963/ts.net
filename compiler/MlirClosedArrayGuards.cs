@@ -1,3 +1,4 @@
+using Tsnet.Mlir;
 using static Tsnet.Compiler.CompilerFunctions;
 
 namespace Tsnet.Compiler;
@@ -5,6 +6,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal readonly HashSet<int> FoldedArrayGuardReads = [];
+    readonly HashSet<int> requiredRecordListShapeReads = [];
     readonly HashSet<int> deadInlineFunctions = [];
     readonly Dictionary<int, bool> closedArrayBranches = [];
 
@@ -31,6 +33,7 @@ internal sealed partial class MlirCapturePlan
                 N(value.left) is { kind: NodeKind.Function } function && function.symbol == value.symbol)
             .Select(value => N(value).left).ToHashSet();
         var shapes = new Dictionary<int, bool>();
+        var candidateRecordListReads = new HashSet<int>();
         ILookup<int, int> functionReturns = null;
         HashSet<int> functionsUsingArguments = null;
         var candidates = new List<(int Function, int Position, int Parameter, int[] Branches, int[] GuardReads)>();
@@ -62,9 +65,11 @@ internal sealed partial class MlirCapturePlan
                 if (shapes.ContainsKey(candidate.Parameter)) continue;
                 foreach (bool isArray in new[] { false, true })
                 {
+                    candidateRecordListReads.Clear();
                     if (!ClosedCallsAgree(isArray, candidate.Function, candidate.Position, candidate.Parameter, candidate.Branches))
                         continue;
                     shapes.Add(candidate.Parameter, isArray);
+                    requiredRecordListShapeReads.UnionWith(candidateRecordListReads);
                     foreach (int statement in candidate.Branches) closedArrayBranches.Add(statement, isArray);
                     FoldedArrayGuardReads.UnionWith(candidate.GuardReads);
                     changed = true;
@@ -124,6 +129,7 @@ internal sealed partial class MlirCapturePlan
             if (node.kind == NodeKind.Object) return false;
             if (node.kind == NodeKind.Array) return true;
             if (node.kind == NodeKind.Call) return ReturnShape(id, node, remaining);
+            if (node.kind == NodeKind.Index) return RecordListElementShape(id, node);
             if (node.kind != NodeKind.Name) return null;
             if (shapes.TryGetValue(node.symbol, out bool shape)) return shape;
             var entries = declarations[node.symbol];
@@ -135,6 +141,21 @@ internal sealed partial class MlirCapturePlan
                     names[node.symbol].All(read => MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true))
                     ? Shape(source.left, remaining - 1) : null;
             return OriginalShape(id, declaration, binding, remaining);
+        }
+
+        bool? RecordListElementShape(int id, Node access)
+        {
+            if (access is not { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                N(access.left) is not { kind: NodeKind.Call, type: not 0 } call ||
+                get_type(call.type, c) is not { kind: TypeKind.Array, element: not 0 } array ||
+                get_type(array.element, c).kind is not (TypeKind.Shape or TypeKind.Any) ||
+                N(access.right).type == 0 || get_type(N(access.right).type, c).kind != TypeKind.Number ||
+                N(call.left) is not { kind: NodeKind.Name } callee ||
+                ClosedFunction(callee.symbol) is not {} sites || !sites.Calls.Contains(access.left))
+                return null;
+            // List selection runs later and must certify this exact read.
+            candidateRecordListReads.Add(id);
+            return false; // A typed row or a missing element is never an array.
         }
 
         bool? OriginalShape(int read, int declaration, MlirLexicalBinding binding, int remaining)
@@ -229,5 +250,12 @@ internal sealed partial class MlirCapturePlan
             }
             return false;
         }
+    }
+
+    void ValidateArrayGuardRecordReads()
+    {
+        if (requiredRecordListShapeReads.Any(id => !PlainClasses.ListReads.ContainsKey(id)))
+            throw new MlirTypedRejectionException(
+                "Dynamic code is disabled. An array guard needs a proven record list read.");
     }
 }
