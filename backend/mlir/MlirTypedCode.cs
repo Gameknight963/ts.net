@@ -69,6 +69,7 @@ internal static partial class MlirAssemblyEmitter
             "tsnet.clr_weak_map_new" or "tsnet.clr_weak_map_call" or
             "tsnet.clr_list_new" or "tsnet.clr_list_append" or "tsnet.clr_list_read" or "tsnet.clr_list_write" or "tsnet.clr_list_index_of" or
             "tsnet.clr_list_count" or "tsnet.clr_list_copy" or "tsnet.clr_list_sort" or "tsnet.clr_list_reverse" or
+            "tsnet.clr_list_remove_last" or
             "tsnet.clr_number_delegate" or "tsnet.clr_number_delegate_call" or "tsnet.clr_number_resolve" or
             "tsnet.clr_delegate" or "tsnet.clr_delegate_call" or "tsnet.clr_delegate_null" or "tsnet.clr_delegate_present" or
             "tsnet.static_reset" or "tsnet.static_mark" or "tsnet.static_check" or

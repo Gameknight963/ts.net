@@ -499,6 +499,15 @@ internal sealed partial class MlirFrontend
 
         Value ClrListCount(Value list) => FromInt32(ClrListSize(list), false);
 
+        Value PopRecordList(Node call)
+        {
+            var member = N(call.left);
+            var list = Expression(member.left);
+            RequireRecordListReceiver(member.left, list, () => Literal(member.name));
+            Line($"\"tsnet.clr_list_remove_last\"({list.Name}) : ({list.Type}) -> ()");
+            return new("", "void");
+        }
+
         Value SortRecordList(Node call, Node comparator)
         {
             var list = Expression(N(call.left).left);

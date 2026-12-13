@@ -23,7 +23,7 @@ struct Inliner : mlir::DialectInlinerInterface {
             NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
             BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp, ProvenNumberOp,
             ErrorNewOp, ErrorBaseOp, ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
-            ClrListAppendOp, ClrListReadOp, ClrListWriteOp, ClrListIndexOfOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp, ClrListReverseOp,
+            ClrListAppendOp, ClrListReadOp, ClrListWriteOp, ClrListIndexOfOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp, ClrListReverseOp, ClrListRemoveLastOp,
             RecordListResultPackOp, RecordListResultListOp, RecordListResultFlagOp,
             ClrRecordMapNewOp, ClrRecordMapReadOp, ClrRecordMapWriteOp, ClrRecordMapKeysOp, ClrWeakMapNewOp, ClrWeakMapCallOp,
             ClrDelegateOp, ClrDelegateCallOp, ClrDelegateNullOp, ClrDelegatePresentOp,
@@ -49,7 +49,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addOperations<TryCatchOp, LeaveProtectedOp>();
     addOperations<ErrorNewOp, ErrorBaseOp>();
     addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
-        ClrListAppendOp, ClrListReadOp, ClrListWriteOp, ClrListIndexOfOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp, ClrListReverseOp>();
+        ClrListAppendOp, ClrListReadOp, ClrListWriteOp, ClrListIndexOfOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp, ClrListReverseOp, ClrListRemoveLastOp>();
     addOperations<ClrDelegateOp, ClrDelegateCallOp, ClrDelegateNullOp, ClrDelegatePresentOp,
         ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp>();
     addOperations<ClrRecordMapNewOp, ClrRecordMapReadOp, ClrRecordMapWriteOp, ClrRecordMapKeysOp>();
@@ -804,6 +804,12 @@ mlir::LogicalResult ClrListSortOp::verify() {
     return mlir::success();
 }
 mlir::LogicalResult ClrListReverseOp::verify() {
+    auto *op = getOperation();
+    if (!mlir::isa<ClrRecordListType>(op->getOperand(0).getType()) || !op->getAttrs().empty())
+        return emitOpError("requires a CLR record list and no attributes");
+    return mlir::success();
+}
+mlir::LogicalResult ClrListRemoveLastOp::verify() {
     auto *op = getOperation();
     if (!mlir::isa<ClrRecordListType>(op->getOperand(0).getType()) || !op->getAttrs().empty())
         return emitOpError("requires a CLR record list and no attributes");

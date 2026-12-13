@@ -31,6 +31,7 @@ internal static partial class MlirAssemblyEmitter
         readonly Dictionary<int, int> listGetRanges = [];
         readonly Dictionary<int, int> listIndexOf = [];
         readonly Dictionary<int, int> listReverses = [];
+        readonly Dictionary<int, int> listRemoves = [];
         int objectConstructor, errorConstructor, genericList, openListType;
         int genericMap, genericOrderedMap;
 
@@ -125,6 +126,14 @@ internal static partial class MlirAssemblyEmitter
             if (listReverses.TryGetValue(list.Type, out int method)) return method;
             method = plan.Method(6, list.Type, "Reverse", -1, [], flags: 1);
             listReverses.Add(list.Type, method);
+            return method;
+        }
+
+        internal int RemoveAt(ListType list)
+        {
+            if (listRemoves.TryGetValue(list.Type, out int method)) return method;
+            method = plan.Method(6, list.Type, "RemoveAt", -1, [-6], flags: 1);
+            listRemoves.Add(list.Type, method);
             return method;
         }
 

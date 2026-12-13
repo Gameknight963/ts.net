@@ -468,4 +468,12 @@ public:
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
 };
+class ClrListRemoveLastOp : public RecordOp<ClrListRemoveLastOp, mlir::OpTrait::OneOperand, mlir::OpTrait::ZeroResults> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrListRemoveLastOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_list_remove_last"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
 }

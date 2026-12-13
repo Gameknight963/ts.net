@@ -3546,6 +3546,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return PushClrList(n);
                     if (owner.captures.PlainClasses.RecordListCopies.Contains(id))
                         return CopyRecordList(n);
+                    if (owner.captures.PlainClasses.RecordListPops.Contains(id))
+                        return PopRecordList(n);
                     if (owner.captures.PlainClasses.RecordSortComparators.TryGetValue(id, out var comparator))
                         return SortRecordList(n, comparator);
                     if (owner.captures.ClosureListCalls.Contains(id)) return CallStoredClosure(N(n.left));
