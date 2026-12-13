@@ -9,7 +9,8 @@ internal sealed partial class MlirCapturePlan
     static bool SupportsLocalDefault(int id, Node parameter, Compiler c) =>
         parameter.left != 0 && parameter.type != 0 && parameter.constant &&
         OrdinaryForwardingParameter(parameter with { left = 0 }) &&
-        (get_type(parameter.type, c).kind == TypeKind.Number && get_node(parameter.left, c).kind == NodeKind.Number ||
+        ((get_type(parameter.type, c).kind, get_node(parameter.left, c).kind) is
+            (TypeKind.Number, NodeKind.Number) or (TypeKind.Boolean, NodeKind.Boolean) ||
             c.ScalarArrayParameterHints.TryGetValue(id, out var element) &&
             ScalarArrayLiteral(parameter.left, element, c, constantItems: true));
 

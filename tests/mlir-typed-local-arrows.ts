@@ -53,3 +53,17 @@ class Parser {
 
 const parser = new Parser();
 console.log(parser.measure("abcd"), parser.measure("x"), parser.measure(""));
+
+function walkText(text: string, limit: number): void {
+    const lines = text.split("\n");
+    function visit(index: number, first: boolean = true): number {
+        if (index >= limit) return 0;
+        const credit = first ? 1 : 0;
+        return lines[index].length + credit + visit(index + 1, false);
+    }
+    console.log(visit(0), visit(0, false), visit(0, true), visit(0, undefined));
+    console.log(visit(0, void console.log("evaluate before default")));
+}
+
+walkText("one\ntwo", 2);
+walkText("abc\ndef", 1);
