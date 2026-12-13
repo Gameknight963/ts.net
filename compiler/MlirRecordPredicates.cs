@@ -33,7 +33,7 @@ internal sealed partial class MlirPlainClasses
             return null;
         var item = N(function.children);
         var index = N(item.next);
-        if (!OrdinaryForwardingParameter(item) || captures.Captured.Contains(item.symbol) ||
+        if (!OrdinaryForwardingParameter(item) ||
             item.next != 0 && (!OrdinaryForwardingParameter(index) || !Scalar(index, TypeKind.Number) ||
                 index.next != 0 || captures.Captured.Contains(index.symbol)))
             return null;
@@ -89,6 +89,8 @@ internal sealed partial class MlirPlainClasses
             for (int child = node.children; child != 0 && child != node.fourth; child = N(child).next)
                 pending.Push(child);
         }
+        if (captures.Captured.Contains(item.symbol) && !children.Any(child => child.Records == null))
+            return null;
         return new(source, function.symbol, exit.left, item.symbol, index.symbol, some, reads.ToArray(), children.ToArray());
 
         bool ConsoleLog(Node call)
@@ -111,6 +113,33 @@ internal sealed partial class MlirPlainClasses
         }
         ErasedFunctions.Add(predicate.Function);
         RecordPredicates.Add(call, (predicate, layout));
+    }
+
+    internal void FinishRecordPredicateCaptures(Compiler c, MlirCapturePlan captures)
+    {
+        var borrowed = new Dictionary<int, (int Function, HashSet<int> Reads)>();
+        foreach (var (predicate, _) in RecordPredicates.Values)
+        {
+            if (!captures.Captured.Contains(predicate.Item)) continue;
+            var reads = new HashSet<int>();
+            foreach (var child in predicate.Children)
+                if (child.Records == null && captures.StringPredicates[child.Call].SourceReads is {} fields)
+                    reads.UnionWith(fields.Select(id => get_node(id, c).left));
+            borrowed.Add(predicate.Item, (get_symbol(predicate.Function, c).function, reads));
+        }
+        if (borrowed.Count == 0) return;
+
+        for (int id = 1; id <= c.node_store.count(); id++)
+        {
+            var node = get_node(id, c);
+            if (node.kind != NodeKind.Name || !borrowed.TryGetValue(node.symbol, out var binding) ||
+                binding.Reads.Contains(id)) continue;
+            int owner = captures.Parents.at(id);
+            while (owner != 0 && get_node(owner, c).kind != NodeKind.Function) owner = captures.Parents.at(owner);
+            if (owner != binding.Function)
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A nested predicate captures a record outside its array read.");
+        }
+        captures.Captured.ExceptWith(borrowed.Keys);
     }
 }
 

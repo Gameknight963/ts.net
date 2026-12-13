@@ -69,7 +69,8 @@ internal sealed partial class MlirCapturePlan
         {
             sourceReads = null;
             List<int> reads = null;
-            bool allowFieldRead = mapping && PlainClasses.RequiredStringFieldMaps.Contains(call);
+            bool allowFieldRead = mapping ? PlainClasses.RequiredStringFieldMaps.Contains(call) :
+                PlainClasses.RequiredStringFieldPredicates.Contains(call);
             var sourceMember = N(source);
             var pending = new Stack<int>();
             pending.Push(expression);
@@ -140,11 +141,15 @@ internal sealed partial class MlirFrontend
                     packedValues.Add(predicate.Value, Unpack(value) with { Defined = null });
                 }
                 if (predicate.Index != 0) packedValues.Add(predicate.Index, FromInt32(index, unsigned: true));
+                if (predicate.SourceReads != null)
+                    foreach (int read in predicate.SourceReads) packedReads.Add(read, (array, default, array.Type));
                 try { return Condition(predicate.Expression); }
                 finally
                 {
                     if (predicate.Value != 0) packedValues.Remove(predicate.Value);
                     if (predicate.Index != 0) packedValues.Remove(predicate.Index);
+                    if (predicate.SourceReads != null)
+                        foreach (int read in predicate.SourceReads) packedReads.Remove(read);
                 }
             });
         }
