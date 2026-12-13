@@ -249,6 +249,14 @@ internal sealed partial class MlirCapturePlan
             bool numeric = requiredStorage != StringArrayStorage && element == TypeKind.Number;
             bool strings = requiredStorage != NumericArrayStorage && element == TypeKind.String;
             string storage = numeric ? NumericArrayStorage : StringArrayStorage;
+            if (requiredStorage == null && binding.Scope > 0 && declaration.constant &&
+                element == TypeKind.Any && initializer is { kind: NodeKind.Array, children: 0 } &&
+                Incoming()[expression] == 1 && InferEmptyStringArray(declarationId, declaration.symbol))
+            {
+                StringArrayLiterals.Add(expression);
+                Record(declaration.symbol, StringArrayStorage);
+                continue;
+            }
             if (strings && IsTypedStringArrayExpression(expression, compiler))
             {
                 Record(declaration.symbol, storage);
@@ -464,6 +472,41 @@ internal sealed partial class MlirCapturePlan
             for (int parent = Parents.at(id); parent != owner; parent = Parents.at(parent))
                 if (N(parent).kind == NodeKind.Try) return false;
             return true;
+        }
+
+        bool InferEmptyStringArray(int declaration, int symbol)
+        {
+            if (HasEval()) return false;
+            var incoming = Incoming();
+            bool hasStringPush = false;
+            foreach (int read in Names()[symbol])
+            {
+                int parent = Parents.at(read);
+                var use = N(parent);
+                if (incoming[read] != 1 || incoming[parent] != 1 || use.left != read ||
+                    ReturnOwner(read) != ReturnOwner(declaration) ||
+                    !BindingPrecedes(declaration, read, incoming, compiler)) return false;
+                if (use.kind == NodeKind.Return) continue;
+                if (use is { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                    N(use.right).type != 0 && get_type(N(use.right).type, compiler).kind == TypeKind.Number)
+                    continue; // Typed read and write emission still check the value representation.
+                if (use is not { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 })
+                    return false;
+                if (is_text(use.name, "length", compiler) && MlirPlainClasses.ReadOnlyUse(parent, compiler, Parents))
+                    continue;
+                int callId = Parents.at(parent);
+                var call = N(callId);
+                if (incoming[callId] != 1 || call.left != parent || MethodReceiver(call, "push", compiler) != read) return false;
+                for (int argument = call.children; argument != 0; argument = N(argument).next)
+                {
+                    var value = N(argument);
+                    if (value.kind == NodeKind.Undefined) continue;
+                    if (value.kind == NodeKind.Spread || value.type == 0 || get_type(value.type, compiler).kind != TypeKind.String)
+                        return false;
+                    hasStringPush = true;
+                }
+            }
+            return hasStringPush;
         }
     }
 }
