@@ -232,6 +232,7 @@ internal sealed partial class MlirPlainClasses
         var incoming = RecordIncomingEdges(c);
         DenseStringArrayProof density = null;
         Dictionary<int, RootCallSites> directCalls = null;
+        Dictionary<int, RootCallSites> methodReturnCalls = null;
         Dictionary<int, (RootCallSites Sites, int Index)> callsById = null;
         ILookup<int, int> returns = null;
         var defaultListBindings = new HashSet<int>();
@@ -755,7 +756,9 @@ internal sealed partial class MlirPlainClasses
                     ListResults.ContainsKey(symbol) || RecordResults.ContainsKey(symbol) ||
                     captures.OwnedArrayReturns.ContainsKey(symbol) || captures.ReturnedClosureFactories.ContainsKey(symbol) ||
                     captures.ByteRecordReturns.Contains(symbol) || captures.ErrorResults.Contains(symbol)) return false;
-                if (!DirectCalls().TryGetValue(symbol, out var sites)) return false;
+                if (!DirectCalls().TryGetValue(symbol, out var sites) &&
+                    !(methodReturnCalls ??= ClosedClassCallSites(c, captures, names, incoming)
+                        .ToDictionary(site => site.Function.symbol)).TryGetValue(symbol, out sites)) return false;
                 returns ??= ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(FunctionOwner);
                 var exits = RecordReturnExpressions(target, c, captures, returns, incoming);
                 if (!exits.Contains(reference)) return false;

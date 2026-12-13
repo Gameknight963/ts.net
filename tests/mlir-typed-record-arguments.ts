@@ -1248,24 +1248,27 @@ const createdPointer = createStartingPart(startingPointer);
 console.log(createdPointer.offset, createdPointer.currentPart!.size);
 
 interface CollectedLink { count: number; priorLink?: CollectedLink; }
-function collectLinks(cursor: CollectedLink | undefined): CollectedLink[] {
-    const collected: CollectedLink[] = [];
-    let next;
-    while (cursor) {
-        collected.push(cursor);
-        next = cursor.priorLink;
-        delete cursor.priorLink;
-        cursor = next;
+class LinkCollector {
+    collect(cursor: CollectedLink | undefined): CollectedLink[] {
+        const collected: CollectedLink[] = [];
+        let next;
+        while (cursor) {
+            collected.push(cursor);
+            next = cursor.priorLink;
+            delete cursor.priorLink;
+            cursor = next;
+        }
+        return collected;
     }
-    return collected;
 }
 const collectionStart: CollectedLink = { count: 1 };
 const collectionEnd: CollectedLink = { count: 2, priorLink: collectionStart };
-const collectedLinks = collectLinks(collectionEnd);
+const linkCollector = new LinkCollector();
+const collectedLinks = linkCollector.collect(collectionEnd);
 collectionStart.count = 5;
 for (const link of collectedLinks) console.log(link.count);
 console.log(collectionEnd.priorLink ? "still linked" : "unlinked");
-console.log(collectLinks(collectionStart.priorLink).length);
+console.log(linkCollector.collect(collectionStart.priorLink).length);
 
 function iterateGrowingRecords(): void {
     const records: { count: number }[] = [{ count: 1 }];

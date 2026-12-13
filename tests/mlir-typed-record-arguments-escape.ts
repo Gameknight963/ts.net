@@ -293,3 +293,14 @@ function unlinkAfterAdvancing(cursor: DeletableCursor | undefined): void {
 }
 try { unlinkAfterAdvancing({ count: 1 }); }
 catch (error) { console.log(error instanceof TypeError); }
+
+class EscapingRecordList {
+    rows(count: number): { count: number }[] {
+        const records: { count: number }[] = [];
+        records.push({ count });
+        return records;
+    }
+}
+const escapingRecordList = new EscapingRecordList();
+console.log(escapingRecordList.rows(5)[0].count);
+console.log(Object.keys(escapingRecordList.rows(6)).join(","));
