@@ -324,3 +324,34 @@ function guardedLineLength(ending: string, index: number): number {
 
 console.log(guardedLineLength("\n", 1), guardedLineLength("\r\n", 3), guardedLineLength("\r", 0));
 console.log(guardedLineLength("\n", 12));
+
+function resizeLines(length: number): void {
+    const lines = "one,two,three".split(",");
+    try {
+        const written = (lines.length = length);
+        console.log(1 / written, lines.length, lines[0], lines[2]);
+        lines.length = 3;
+        console.log(lines[1], lines[2]);
+    } catch {
+        console.log("invalid length", lines.length);
+    }
+}
+
+resizeLines(1);
+resizeLines(5);
+resizeLines(-0);
+resizeLines(4294967295);
+resizeLines(1.5);
+resizeLines(-1);
+resizeLines(4294967296);
+resizeLines(NaN);
+
+function truncateSparseLines(): void {
+    const lines = ["first", "removed"];
+    lines[100000] = "sparse";
+    lines.length = 1;
+    lines.length += 100000;
+    console.log(lines.length, lines[0], lines[1], lines[100000]);
+}
+
+truncateSparseLines();

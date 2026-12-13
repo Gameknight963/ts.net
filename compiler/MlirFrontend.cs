@@ -1086,10 +1086,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             Operation($"func.call @{helper}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> ()");
         }
         readonly record struct Reference(Value Receiver, Value Key, bool Numeric, bool Private = false);
-        Reference PropertyReference(Node node, Value? capturedReceiver = null)
+        Reference PropertyReference(Node node, Value? capturedReceiver = null, bool deferLengthCheck = false)
         {
             var receiver = capturedReceiver ?? Expression(node.left);
-            if (IsTypedArray(receiver.Type)) return TypedArrayReference(receiver, node);
+            if (IsTypedArray(receiver.Type)) return TypedArrayReference(receiver, node, deferLengthCheck);
             if (receiver.Type == StringOrByteViewStorage && node.kind == NodeKind.Property &&
                 node.fourth == 0 && owner.Text(node.name) == "length") return new(receiver, default, false);
             receiver = Convert(receiver, "!tsnet.value", node);
@@ -1615,16 +1615,18 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value PropertyWrite(Node node, bool discardResult)
         {
-            var target = N(node.left); var reference = PropertyReference(target);
             string op = owner.Op(node);
+            bool plainAssignment = node.kind == NodeKind.Assign && op == "=";
+            var target = N(node.left);
+            var reference = PropertyReference(target, deferLengthCheck: plainAssignment);
             Value value;
-            if (node.kind == NodeKind.Assign && op == "=")
+            if (plainAssignment)
             {
                 string receiver = reference.Receiver.Type;
                 value = reference.Numeric && discardResult && owner.NoDynamic && IsLogicalExpression(node.right) &&
                     (receiver == Uint32ArrayStorage || MlirCapturePlan.OwnedIntegerStorage(receiver) || MlirCapturePlan.ArrayViewStorage(receiver))
                     ? NumericLogicalOperand(node.right)
-                    : receiver == StringArrayStorage ? StringOperand(node.right) : Expression(node.right);
+                    : receiver == StringArrayStorage && reference.Numeric ? StringOperand(node.right) : Expression(node.right);
             }
             else
             {

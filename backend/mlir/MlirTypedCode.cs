@@ -285,6 +285,7 @@ internal static partial class MlirAssemblyEmitter
                 "Shift" => Signature(Kind.OptionalString, Kind.StringArray),
                 "SpliceTail" => Signature(Kind.StringArray, Kind.StringArray, Kind.Number, Kind.Boolean),
                 "Length" => Signature(Kind.Double, Kind.StringArray),
+                "SetLength" => Signature(Kind.Void, Kind.StringArray, Kind.Double),
                 "Read" => Signature(Kind.OptionalString, Kind.StringArray, Kind.Number),
                 "Write" => Signature(Kind.Void, Kind.StringArray, Kind.Number, Kind.OptionalString),
                 "Push" => Signature(Kind.Double, Kind.StringArray, Kind.OptionalString),

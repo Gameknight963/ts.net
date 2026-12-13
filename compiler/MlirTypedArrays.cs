@@ -531,7 +531,7 @@ internal sealed partial class MlirFrontend
             breakEdges.Remove(id);
         }
 
-        Reference TypedArrayReference(Value array, Node node)
+        Reference TypedArrayReference(Value array, Node node, bool deferLengthCheck = false)
         {
             if (node.kind == NodeKind.Index)
             {
@@ -556,7 +556,7 @@ internal sealed partial class MlirFrontend
                 return new(array, key, true);
             }
             if (node.kind == NodeKind.Property && node.right == 0 && node.fourth == 0 && owner.Text(node.name) == "length")
-                return new(CheckStringRow(array, node.left, "length"), default, false);
+                return new(deferLengthCheck ? array : CheckStringRow(array, node.left, "length"), default, false);
             throw RejectTyped(node, "This array property requires the compatibility path");
         }
 
@@ -620,7 +620,13 @@ internal sealed partial class MlirFrontend
 
         void TypedArrayWrite(Reference reference, Value value, Node node)
         {
-            if (!reference.Numeric) throw RejectTyped(node, "Array length assignment requires the compatibility path");
+            if (!reference.Numeric)
+            {
+                if (reference.Receiver.Type != StringArrayStorage || value.Type != "f64" || value.Addition != null)
+                    throw RejectTyped(node, "This array length assignment requires the compatibility path");
+                Effect("__tsnet_set_string_array_length", reference.Receiver, NumericValue(value, node));
+                return;
+            }
             if (reference.Receiver.Type == RegExpArrayStorage)
             {
                 Expect(value, MlirCapturePlan.RegExpStorage, node);

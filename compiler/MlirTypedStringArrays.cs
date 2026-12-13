@@ -22,6 +22,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_shift_string_array(!tsnet.string_array) -> !tsnet.optional_string
           func.func private @__tsnet_splice_string_array_tail(!tsnet.string_array, !tsnet.number, i1) -> !tsnet.string_array
           func.func private @__tsnet_string_array_length(!tsnet.string_array) -> f64
+          func.func private @__tsnet_set_string_array_length(!tsnet.string_array, f64)
           func.func private @__tsnet_read_string_array(!tsnet.string_array, !tsnet.number) -> !tsnet.optional_string
           func.func private @__tsnet_write_string_array(!tsnet.string_array, !tsnet.number, !tsnet.optional_string)
           func.func private @__tsnet_push_string_array(!tsnet.string_array, !tsnet.optional_string) -> f64
@@ -43,7 +44,7 @@ internal sealed partial class MlirFrontend
             ("split_text", "Split"), ("slice_string_array", "Slice"),
             ("at_string_array", "At"), ("includes_string_array", "Includes"),
             ("shift_string_array", "Shift"), ("splice_string_array_tail", "SpliceTail"),
-            ("string_array_length", "Length"), ("read_string_array", "Read"),
+            ("string_array_length", "Length"), ("set_string_array_length", "SetLength"), ("read_string_array", "Read"),
             ("write_string_array", "Write"), ("push_string_array", "Push"), ("pop_string_array", "Pop"),
             ("join_string_array", "Join"), ("require_string_array", "RequireReceiver"),
             ("require_string_array_index", "RequireIndexReceiver"), ("require_string_array_iterable", "RequireIterable"),

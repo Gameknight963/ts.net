@@ -116,6 +116,12 @@ public sealed class TypedStringArray
 
     public static double Length(TypedStringArray array) => array.storage.Elements.Length;
 
+    public static void SetLength(TypedStringArray array, double length)
+    {
+        Js.RequireFieldReceiver(array != null, "length");
+        array.storage.Elements.Resize(JsArray.CheckedLength(length));
+    }
+
     // The IL int32 transports the full unsigned array index or length.
     public static int IterationLength(TypedStringArray array) => unchecked((int)array.storage.Elements.Length);
 
