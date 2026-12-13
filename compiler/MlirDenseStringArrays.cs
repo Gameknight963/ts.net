@@ -4,6 +4,8 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
+    internal readonly HashSet<int> DenseStringArrayFieldReads = [];
+
     // A typed string array can still contain holes or present undefined values.
     // A record map can use a dense CLR list only when neither is possible.
     internal sealed class DenseStringArrayProof(Compiler c, MlirCapturePlan captures, ILookup<int, int> names,
@@ -29,7 +31,32 @@ internal sealed partial class MlirPlainClasses
         internal bool IsDenseSource(int id, IReadOnlySet<int> otherReads = null)
         {
             var value = N(id);
+            if (captures.PlainClasses.DenseStringArrayFieldReads.Contains(id)) return true;
             return value.kind == NodeKind.Name ? ClosedLocal(id, returning: false, otherReads) : IsFreshDenseValue(id);
+        }
+
+        internal bool IsDenseFieldInitializer(int id)
+        {
+            if (id == 0 || incoming[id] != 1) return false;
+            var value = N(id);
+            return value.kind == NodeKind.Array
+                ? Arguments(value.children).All(item => incoming[item] == 1 && N(item).kind == NodeKind.String)
+                : IsFreshDenseValue(id);
+        }
+
+        internal bool FieldReadPreservesDensity(int id)
+        {
+            int useId = Parent(id);
+            var use = N(useId);
+            if (incoming[id] != 1 || incoming[useId] != 1 || use.left != id || !ReadOnly(useId)) return false;
+            if (use is { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 })
+                return Scalar(use.right, TypeKind.Number);
+            if (!OrdinaryMember(use)) return false;
+            if (is_text(use.name, "length", c)) return true;
+            var call = N(Parent(useId));
+            return OrdinaryCall(call) && call.left == useId &&
+                (is_text(use.name, "map", c) || is_text(use.name, "some", c) ||
+                 is_text(use.name, "every", c) || is_text(use.name, "join", c));
         }
 
         bool IsFreshDenseValue(int id)

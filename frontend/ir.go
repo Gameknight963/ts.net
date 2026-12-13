@@ -760,7 +760,14 @@ func (b *irBuilder) lower(n *ast.Node) int {
 	case ast.KindArrayLiteralExpression:
 		id = b.node(32, n, "[")
 		row = b.nodes[id-1]
-		row.children = b.list(n.AsArrayLiteralExpression().Elements.Nodes)
+		elements := n.AsArrayLiteralExpression().Elements.Nodes
+		row.children = b.list(elements)
+		if len(elements) == 0 && n.Parent != nil && n.Parent.Kind == ast.KindPropertyAssignment {
+			context := b.c.GetContextualType(n, checker.ContextFlagsNone)
+			if context != nil && b.c.IsArrayType(context) && b.c.GetElementTypeOfArrayType(context) == b.c.GetStringType() {
+				row.typ = b.typ(context)
+			}
+		}
 		if n.Parent != nil && n.Parent.Kind == ast.KindReturnStatement {
 			if context := b.c.GetContextualType(n, checker.ContextFlagsNone); context != nil && b.isNumberStringArray(context) {
 				row.arrayParameterHint = 6

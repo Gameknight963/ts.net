@@ -2247,6 +2247,39 @@ internal sealed partial class MlirPlainClasses
         }
         while (changed);
 
+        RecordDenseStringFields();
+
+        void RecordDenseStringFields()
+        {
+            var stringLayouts = layouts.Where(entry => entry.Value.Any(field => field.Storage == MlirCapturePlan.StringArrayStorage))
+                .ToArray();
+            if (stringLayouts.Length == 0) return;
+            var components = valid.ToLookup(entry => entry.Value, entry => entry.Key);
+            var density = new DenseStringArrayProof(c, captures, names, declarations, incoming);
+            foreach (var (root, layout) in stringLayouts)
+            {
+                var component = components[root];
+                if (layout.Any(field => field.RowLayout != null || field.Storage is SelfRecordField or SelfListField) ||
+                    component.Any(binding => binding.List != null || binding.RecursiveListElements ||
+                        binding.Patterns.Count != 0 || binding.StoredInTuple || binding.HasDeletionHint ||
+                        copiedInputs[binding].Any())) continue;
+                var literals = component.SelectMany(binding => binding.Literals).ToArray();
+                if (literals.Length == 0 || literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) ||
+                    captures.RecordCopyCalls.ContainsKey(literal.Key) || N(literal.Key).kind != NodeKind.Object)) continue;
+                foreach (var field in layout.Where(field => field.Storage == MlirCapturePlan.StringArrayStorage))
+                {
+                    if (component.Any(binding => binding.Assignments.Concat(binding.Deletes)
+                        .Any(write => RecordReadName(N(N(write).left), c) == field.Name))) continue;
+                    var reads = component.SelectMany(binding => binding.Reads)
+                        .Where(read => RecordReadName(N(read), c) == field.Name).ToArray();
+                    if (reads.Length != 0 && reads.All(density.FieldReadPreservesDensity) &&
+                        literals.All(literal => literal.Value.Any(initializer => initializer.Name == field.Name &&
+                            density.IsDenseFieldInitializer(initializer.Initializer))))
+                        DenseStringArrayFieldReads.UnionWith(reads);
+                }
+            }
+        }
+
         if (copySources.Any(entry => !copySourceFields.ContainsKey(entry.Key) ||
             entry.Value == null || !HasLayout(entry.Value)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A copied tuple record needs a proven plain layout.");

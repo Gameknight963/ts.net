@@ -313,6 +313,12 @@ internal sealed partial class MlirCapturePlan
             result.PlanUncalledPrivateArrows(c);
             result.PlanProvisionalLocalStringArrays(c);
             result.PlainClasses.SelectRecordArguments(c, result);
+            if (result.PlainClasses.DenseStringArrayFieldReads.Count != 0)
+            {
+                int previousMaps = result.StringMaps.Count;
+                result.PlanStringArrayCallbacks(c, mapping: true);
+                if (result.StringMaps.Count != previousMaps) result.PlanTypedArrays(c);
+            }
             result.PlanStringOrByteViewAliases(c);
             result.ValidateRecordCopies(c);
             result.ValidateConstructorReadIntrinsics(c);
