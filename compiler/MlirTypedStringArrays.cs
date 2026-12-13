@@ -75,6 +75,7 @@ internal sealed partial class MlirFrontend
 
         Value StringOperand(int id, bool allowRegExp = false)
         {
+            if (allowRegExp && TrySharedRegExpOperand(id, out var literal)) return literal;
             if (id != 0)
             {
                 var source = N(id);

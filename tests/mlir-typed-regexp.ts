@@ -26,6 +26,23 @@ plain.lastIndex = 17;
 console.log(match(plain, "a"));
 console.log(plain.lastIndex);
 
+const anotherPlain = /a/;
+anotherPlain.lastIndex = 23;
+console.log(/a/.test("a"), /a/.test("x"), plain.lastIndex, anotherPlain.lastIndex);
+const firstPlainMatch = /(a|b)/.exec("a")!;
+const secondPlainMatch = /(a|b)/.exec("b")!;
+console.log(firstPlainMatch[1], secondPlainMatch[1]);
+
+function observedArgument(): string {
+    console.log("regex argument evaluated");
+    return "a";
+}
+try {
+    new RegExp("(").test(observedArgument());
+} catch {
+    console.log("invalid regex before argument");
+}
+
 const repeated = /(?:(a)|(b))+c/;
 repeated.lastIndex = 4;
 console.log(match(repeated, "abc"), match(repeated, "ab"), match(repeated, "ac"));

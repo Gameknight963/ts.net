@@ -1,4 +1,5 @@
 using Tsnet.Mlir;
+using static Tsnet.Compiler.CompilerFunctions;
 
 namespace Tsnet.Compiler;
 
@@ -9,6 +10,7 @@ internal sealed partial class MlirFrontend
         if (captures.RegExpConstructions.Count == 0) return;
         module.AppendLine("""
           func.func private @__tsnet_regexp_create(!tsnet.string, !tsnet.string) -> !tsnet.regexp
+          func.func private @__tsnet_regexp_shared_plain_literal(!tsnet.string) -> !tsnet.regexp
           func.func private @__tsnet_regexp_source(!tsnet.regexp) -> !tsnet.string
           func.func private @__tsnet_regexp_present(!tsnet.regexp) -> i1
           func.func private @__tsnet_regexp_last_index(!tsnet.regexp) -> !tsnet.number
@@ -44,6 +46,7 @@ internal sealed partial class MlirFrontend
     static void BindTypedRegExp(Dictionary<string, MlirExternalBinding> bindings)
     {
         bindings.Add("__tsnet_regexp_create", new("Tsnet.Runtime", "", "TypedRegExp", "Create"));
+        bindings.Add("__tsnet_regexp_shared_plain_literal", new("Tsnet.Runtime", "", "TypedRegExp", "SharedPlainLiteral"));
         bindings.Add("__tsnet_regexp_source", new("Tsnet.Runtime", "", "TypedRegExp", "Source"));
         bindings.Add("__tsnet_regexp_present", new("Tsnet.Runtime", "", "TypedRegExp", "Present"));
         bindings.Add("__tsnet_regexp_array_create", new("Tsnet.Runtime", "", "TypedRegExpArray", "Create"));
@@ -111,6 +114,19 @@ internal sealed partial class MlirFrontend
             return Call("__tsnet_regexp_create", MlirCapturePlan.RegExpStorage, pattern, flags);
         }
 
+        bool TrySharedRegExpOperand(int id, out Value value)
+        {
+            value = default;
+            if (!owner.NoDynamic || !owner.captures.RegExpConstructions.Contains(id)) return false;
+            int pattern = N(id).children;
+            if (pattern == 0 || N(pattern) is not { kind: NodeKind.String } text) return false;
+            if (text.next != 0 && (N(text.next) is not { kind: NodeKind.String, next: 0 } flags ||
+                text_size(get_token(flags.token, C).text, C) != 0)) return false;
+
+            value = Call("__tsnet_regexp_shared_plain_literal", MlirCapturePlan.RegExpStorage, StringOperandOr(pattern, ""));
+            return true;
+        }
+
         Value ReadTypedRegExp(Node node, MlirCapturePlan.RegExpMember member)
         {
             var receiver = Expression(node.left);
@@ -140,7 +156,7 @@ internal sealed partial class MlirFrontend
         Value MatchTypedRegExp(Node node, bool exec)
         {
             var member = N(node.left);
-            var receiver = Expression(member.left);
+            var receiver = TrySharedRegExpOperand(member.left, out var literal) ? literal : Expression(member.left);
             RequireRegExpReceiver(member.left, receiver, member);
             var text = StringOperandOr(node.children, "undefined");
             return exec ? Call("__tsnet_regexp_exec", MlirCapturePlan.RegExpMatchStorage, receiver, text)
@@ -153,7 +169,8 @@ internal sealed partial class MlirFrontend
             var text = Convert(Expression(member.left), "!tsnet.string", member);
             if (text.Defined != null)
                 Effect("__tsnet_require_property_receiver", Defined(text), Literal(member.name));
-            return Call("__tsnet_regexp_test", "i1", Expression(node.children), text);
+            var regex = TrySharedRegExpOperand(node.children, out var literal) ? literal : Expression(node.children);
+            return Call("__tsnet_regexp_test", "i1", regex, text);
         }
 
         Value ReadTypedRegExpMatch(Node node, MlirCapturePlan.RegExpMatchMember member, bool captureLength = false)

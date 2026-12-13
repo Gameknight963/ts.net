@@ -67,9 +67,33 @@ public static partial class Js
 
     const string RegExpWhitespace = "\\u0009-\\u000d\\u0020\\u00a0\\u1680\\u2000-\\u200a\\u2028-\\u2029\\u202f\\u205f\\u3000\\ufeff";
     const string RegExpNonWhitespace = "\\u0000-\\u0008\\u000e-\\u001f\\u0021-\\u009f\\u00a1-\\u167f\\u1681-\\u1fff\\u200b-\\u2027\\u202a-\\u202e\\u2030-\\u205e\\u2060-\\u2fff\\u3001-\\ufefe\\uff00-\\uffff";
+    const RegexOptions PlainRegExpOptions = RegexOptions.ECMAScript | RegexOptions.CultureInvariant | RegexOptions.Compiled;
     internal static TsObject RegExpPrototype => (TsObject)RuntimeNamespaces.RegExp.Get("prototype");
     static readonly Dictionary<(string Pattern, RegexOptions Options, bool DotAll),
-        (Regex Engine, string[] Names)> regexEngines = new();
+        (Regex Engine, string[] Names, TypedRegExp SharedLiteral)> regexEngines = new();
+
+    internal static TypedRegExp SharedPlainRegExp(string pattern)
+    {
+        var key = (pattern, PlainRegExpOptions, false);
+        lock (regexEngines)
+        {
+            if (regexEngines.TryGetValue(key, out var cached) && cached.SharedLiteral != null)
+                return cached.SharedLiteral;
+        }
+
+        var engine = RegExpEngine(pattern, PlainRegExpOptions, false, false, out var names);
+        var literal = TypedRegExp.FromPlainEngine(pattern, engine, names);
+        lock (regexEngines)
+        {
+            if (regexEngines.TryGetValue(key, out var cached) && ReferenceEquals(cached.Engine, engine))
+            {
+                if (cached.SharedLiteral != null) return cached.SharedLiteral;
+                regexEngines[key] = (engine, names, literal);
+            }
+        }
+        return literal;
+    }
+
     static Regex RegExpEngine(string pattern, RegexOptions options, bool dotAll, bool unicode, out string[] namedGroups)
     {
         var key = (pattern, options, dotAll);
@@ -224,7 +248,7 @@ public static partial class Js
             if (pattern != originalCapturePattern) RegisterRegExpCaptureTestEngine(result, originalCapturePattern, options);
             if (!unicode) {
                 if (regexEngines.Count >= 64) regexEngines.Clear();
-                regexEngines.Add(key, (result, namedGroups));
+                regexEngines.Add(key, (result, namedGroups, null));
             }
             return result;
         }
@@ -291,10 +315,9 @@ public static partial class Js
 
     internal static (string Flags, Regex Engine, string[] Names, Lazy<Regex> AsciiEngine) CompileRegExpPattern(string text, string requested)
     {
-        const RegexOptions defaultOptions = RegexOptions.ECMAScript | RegexOptions.CultureInvariant | RegexOptions.Compiled;
         if (requested.Length == 0)
         {
-            var plain = RegExpEngine(text, defaultOptions, false, false, out var plainNames);
+            var plain = RegExpEngine(text, PlainRegExpOptions, false, false, out var plainNames);
             return (requested, plain, plainNames, null);
         }
         var seen = new HashSet<char>();
@@ -302,7 +325,7 @@ public static partial class Js
             if ("dgimsuvy".IndexOf(flag) < 0 || !seen.Add(flag)) throw MakeThrown(new JsCaughtError("SyntaxError", "Invalid regular-expression flags"));
         if (seen.Contains('u') && seen.Contains('v')) throw MakeThrown(new JsCaughtError("SyntaxError", "Invalid regular-expression flags"));
         bool unicode = seen.Contains('u') || seen.Contains('v');
-        var options = defaultOptions;
+        var options = PlainRegExpOptions;
         if (seen.Contains('i')) options |= RegexOptions.IgnoreCase;
         if (seen.Contains('m')) options |= RegexOptions.Multiline;
         string canonical = ""; foreach (char flag in "dgimsuvy") if (seen.Contains(flag)) canonical += flag;

@@ -35,6 +35,12 @@ public sealed class TypedRegExp
         return new TypedRegExp(pattern, compiled.Flags, compiled.Engine, compiled.Names, compiled.AsciiEngine);
     }
 
+    // Only for compiler-emitted operations that never expose the regex object.
+    public static TypedRegExp SharedPlainLiteral(string pattern) => Js.SharedPlainRegExp(pattern);
+
+    internal static TypedRegExp FromPlainEngine(string pattern, Regex engine, string[] names) =>
+        new(pattern, "", engine, names, null);
+
     public static string Source(TypedRegExp regex) => Js.RegExpSource(regex.pattern);
     public static bool Present(TypedRegExp regex) => regex != null;
     public static double? ReadLastIndex(TypedRegExp regex) => regex.lastIndex;

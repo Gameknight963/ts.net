@@ -328,6 +328,7 @@ internal sealed partial class MlirFrontend
         Value StringOperandOr(int id, string missing, bool allowRegExpSearch = false)
         {
             if (id == 0) return Text(missing);
+            if (allowRegExpSearch && TrySharedRegExpOperand(id, out var literal)) return literal;
             var source = N(id);
             if (source.kind == NodeKind.Spread)
                 throw RejectTyped(source, "Spread string arguments require the compatibility path");

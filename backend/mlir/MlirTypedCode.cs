@@ -164,6 +164,7 @@ internal static partial class MlirAssemblyEmitter
             return binding.Method switch
             {
                 "Create" => Signature(Kind.RegExp, Kind.String, Kind.String),
+                "SharedPlainLiteral" => Signature(Kind.RegExp, Kind.String),
                 "Present" => Signature(Kind.Boolean, Kind.RegExp),
                 "Source" => Signature(Kind.String, Kind.RegExp),
                 "ReadLastIndex" => Signature(Kind.Number, Kind.RegExp),
