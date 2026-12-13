@@ -17,6 +17,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, int> WeakMapListConstructions = [];
     internal readonly Dictionary<int, (string Method, int Symbol)> WeakMapListCalls = [];
     internal readonly HashSet<int> StaticWeakMapLists = [];
+    internal readonly HashSet<int> UnusedWeakMapDeclarations = [];
 
     void PlanWeakMaps(Compiler c)
     {
@@ -47,6 +48,14 @@ internal sealed partial class MlirCapturePlan
                 source.left != creation || !Declarations.TryGetValue(declaration, out var binding) ||
                 binding.IsVar || binding.IsParameter || declarations[source.symbol].Count() != 1 ||
                 (binding.Scope == 0 ? !module.Contains(declaration) : Captured.Contains(source.symbol))) continue;
+
+            // Imported helpers may have been pruned while their module initializer remains.
+            if (!names.Contains(source.symbol))
+            {
+                UnusedWeakMapDeclarations.Add(declaration);
+                Captured.Remove(source.symbol);
+                continue;
+            }
 
             var calls = new Dictionary<int, string>();
             var keys = new HashSet<int>();

@@ -2135,6 +2135,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Block: for (int child = n.children; child != 0; child = N(child).next) Collect(child); break;
                 case NodeKind.Variable:
                     if (owner.StaticBindingType(n.symbol) == null &&
+                        !owner.captures.UnusedWeakMapDeclarations.Contains(id) &&
                         !owner.captures.OmittedOptionAliases.Contains(n.symbol) &&
                         !owner.captures.EmptyOptionLocals.Contains(n.symbol) &&
                         !owner.captures.ModuleArrows.ContainsKey(n.symbol) &&
@@ -3973,6 +3974,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Variable:
                 {
+                    if (owner.captures.UnusedWeakMapDeclarations.Contains(id)) break;
                     if (owner.captures.OmittedOptionAliases.Contains(n.symbol) || owner.captures.EmptyOptionLocals.Contains(n.symbol)) break;
                     if (owner.captures.ElidedLocalFunctionBindings.Contains(n.symbol)) break;
                     if (owner.captures.PlainClasses.ErasedConstructorDeclarations.Contains(id)) break;
