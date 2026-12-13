@@ -128,6 +128,7 @@ internal sealed partial class MlirPlainClasses
     sealed record RecursiveListUse(int Field, int Assertion, RecordBinding Owner, RecordBinding Elements, bool ArrayTest);
     sealed record RecordFieldMap(RecordBinding Output, Dictionary<int, bool> Bindings,
         HashSet<int> Returns, List<int> Indices, List<int> Lengths);
+    sealed record MappedListHolder(RecordBinding Owner, RecordBinding Source, int Spread, int Field, int Value);
 
     static int SoleReturn(Node function, Compiler c)
     {
@@ -328,6 +329,8 @@ internal sealed partial class MlirPlainClasses
         var nestedFields = new Dictionary<RecordBinding, Dictionary<int, RecordBinding>>();
         var recursiveUses = new Dictionary<int, RecursiveListUse>();
         var fieldMaps = new Dictionary<int, RecordFieldMap>();
+        var mappedListFields = new Dictionary<int, RecordBinding>();
+        var mappedListHolders = new Dictionary<int, MappedListHolder>();
         var recursiveSearches = new HashSet<int>();
         var recursiveFieldNames = new HashSet<int>();
         var recursiveListReceiverLinks = new HashSet<int>();
@@ -630,6 +633,7 @@ internal sealed partial class MlirPlainClasses
                 }
                 else binding.ValueInputs.Add(input);
             }
+            else if (AddMappedListHolder(binding, id)) return;
             else if (captures.RecordCopyCalls.TryGetValue(id, out var copy))
             {
                 var fields = new Dictionary<int, Field>();
@@ -744,6 +748,31 @@ internal sealed partial class MlirPlainClasses
             }
             else
                 binding.Unsupported = true;
+        }
+
+        bool AddMappedListHolder(RecordBinding owner, int id)
+        {
+            var literal = N(id);
+            if (literal is not { kind: NodeKind.Object, constant: false, left: 0, right: 0, third: 0, fourth: 0, children: not 0 } ||
+                N(literal.children) is not { kind: NodeKind.Spread, left: not 0, right: 0, third: 0, fourth: 0, children: 0, next: not 0 } spread ||
+                !is_text(get_token(spread.token, c).text, "...", c) || incoming[literal.children] != 1 ||
+                N(spread.next) is not { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0, fourth: 0, children: 0, next: 0, constant: false } property ||
+                incoming[spread.next] != 1 || !mappedListFields.TryGetValue(property.left, out var elements) ||
+                InheritedObjectProperty(property.name, c) ||
+                N(spread.left) is not { kind: NodeKind.Name } read || incoming[spread.left] != 1 ||
+                Origin(spread.left) is not { Lexical: { Scope: > 0 } lexical, Optional: null } source ||
+                declarations[read.symbol].Count() != 1 ||
+                (!lexical.IsParameter && !ReadAfterDeclaration(declarations[read.symbol].Single().Key, spread.left)) ||
+                !consumed.Add(spread.left)) return false;
+
+            // The fresh holder shares the source's layout, never its value.
+            Connect(owner, source);
+            var key = (owner, property.name);
+            if (nestedElements.TryGetValue(key, out var child)) Connect(child, elements);
+            else nestedElements.Add(key, elements);
+            nestedNames.Add(property.name);
+            mappedListHolders.Add(id, new(owner, source, spread.left, property.name, property.left));
+            return true;
         }
 
         bool AddListLiteral(RecordBinding owner, Field field, RecordBinding elements, int budget)
@@ -903,6 +932,9 @@ internal sealed partial class MlirPlainClasses
                     case NodeKind.Property when use.right == 0 && is_text(use.name, "length", c) &&
                         ReadOnlyUse(id, c, captures.Parents):
                         map.Lengths.Add(id);
+                        break;
+                    case NodeKind.Property when N(captures.Parents.at(id)).kind == NodeKind.Object:
+                        if (!mappedListFields.TryAdd(value, map.Output)) return false;
                         break;
                     case NodeKind.Index when IsNumericIndex(use.right) && ReadOnlyUse(id, c, captures.Parents):
                         map.Indices.Add(id);
@@ -2361,6 +2393,44 @@ internal sealed partial class MlirPlainClasses
         if (copySources.Any(entry => !copySourceFields.ContainsKey(entry.Key) ||
             entry.Value == null || !HasLayout(entry.Value)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A copied tuple record needs a proven plain layout.");
+
+        if (mappedListHolders.Count != mappedListFields.Count)
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A mapped list must initialize a typed record field.");
+        foreach (var (id, holder) in mappedListHolders)
+        {
+            if (!HasLayout(holder.Owner))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A mapped list holder needs a proven record layout.");
+            var root = valid[holder.Owner];
+            var layout = layouts[root];
+            var field = layout.SingleOrDefault(field => field.Name == holder.Field);
+            if (field?.RowLayout == null || layout.Any(field => field.Optional || field.OwnKeyFlag != 0 ||
+                    field.MethodSymbol != 0 || field.Storage is SelfRecordField or SelfListField) ||
+                !CompleteSpreadSource(holder.Source, layout, []))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A mapped list holder needs a complete spread source.");
+            RecordLiterals.Add(id, layout);
+            RecordInitializers.Add(id,
+                [new(null, SpreadSource: holder.Spread, SpreadFields: layout.Where(item => item != field).ToArray()),
+                 new(field with { Initializer = holder.Value })]);
+        }
+
+        bool CompleteSpreadSource(RecordBinding source, Field[] layout, HashSet<RecordBinding> active)
+        {
+            if (!HasLayout(source) || nullableBindings.Contains(source) || source.HasMissingInput ||
+                source.Optional != null || source.HasDeletionHint || source.Deletes.Count != 0 ||
+                source.HasOtherValueInput || source.Rebindings.Count != 0 || !active.Add(source)) return false;
+            bool complete = (source.Literals.Count != 0 || source.ValueInputs.Count != 0) &&
+                source.Literals.All(literal =>
+                {
+                    // The ordinary record analysis may have dropped unobserved own undefined fields.
+                    var fields = projectedLiterals.GetValueOrDefault(literal.Key, literal.Value);
+                    return N(literal.Key).kind == NodeKind.Object && !PrototypeCreations.ContainsKey(literal.Key) &&
+                        fields.Length == layout.Length &&
+                        layout.All(field => fields.Any(item => item.Name == field.Name && item.Storage != missingField));
+                }) &&
+                source.ValueInputs.All(input => CompleteSpreadSource(input, layout, active));
+            active.Remove(source);
+            return complete;
+        }
 
         if (ClosureRecordSnapshots.Values.Any(symbol => !bindings.TryGetValue(symbol, out var binding) || !HasLayout(binding)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A returned object's record field needs a proven typed layout.");
