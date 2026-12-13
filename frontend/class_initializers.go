@@ -58,7 +58,7 @@ func (b *irBuilder) pristineClassInitializers(files []*ast.SourceFile, entry *as
 						}
 					}
 				}
-				defaultConstructors[symbol] = harmlessBase && b.defaultConstructionHasNoEffects(statement, file)
+				defaultConstructors[symbol] = harmlessBase && b.defaultConstructionHasNoEffects(statement, file, order)
 				removable[statement] = statement
 				continue
 			case ast.KindVariableStatement:
@@ -87,7 +87,7 @@ func (b *irBuilder) pristineClassInitializers(files []*ast.SourceFile, entry *as
 	return removable
 }
 
-func (b *irBuilder) defaultConstructionHasNoEffects(class *ast.Node, file *ast.SourceFile) bool {
+func (b *irBuilder) defaultConstructionHasNoEffects(class *ast.Node, file *ast.SourceFile, order map[*ast.SourceFile]int) bool {
 	for _, member := range class.Members() {
 		if member.Kind == ast.KindConstructor {
 			return false
@@ -105,15 +105,23 @@ func (b *irBuilder) defaultConstructionHasNoEffects(class *ast.Node, file *ast.S
 		if value.Kind != ast.KindIdentifier {
 			return false
 		}
-		symbol := b.moduleBinding(b.c.GetSymbolAtLocation(value))
+		reference := b.c.GetSymbolAtLocation(value)
+		if reference == nil || reference.Flags&ast.SymbolFlagsAlias != 0 && b.c.GetTypeOnlyAliasDeclaration(reference) != nil {
+			return false
+		}
+		symbol := b.moduleBinding(reference)
 		if symbol == nil {
 			return false
 		}
-		// An ordinary function declaration in this module is initialized
-		// before any class field can read it, even if it appears later.
+		// A hoisted function in this module or an earlier static module is
+		// already initialized when a class field reads its binding.
 		function := symbol.ValueDeclaration
 		if function == nil || function.Kind != ast.KindFunctionDeclaration || function.Body() == nil ||
-			function.Parent != file.AsNode() || !uniqueModuleImplementation(function, symbol.Declarations) {
+			function.Parent == nil || function.Parent.Kind != ast.KindSourceFile || !uniqueModuleImplementation(function, symbol.Declarations) {
+			return false
+		}
+		position, ordered := order[function.Parent.AsSourceFile()]
+		if !ordered || position > order[file] {
 			return false
 		}
 	}

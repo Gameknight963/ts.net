@@ -18,12 +18,39 @@ export const singleton = new Child();
 export function parse(): number { return 5; }
 `
 	const unusedEntry = `import { parse } from "./library.js"; console.log(parse());`
+	const baseWithParser = pureBase + ` export function tokenize(): number { return 7; }`
+	const importedParser = `
+import Base, { tokenize as parse } from "./base.js";
+class Child extends Base { parser = parse; }
+export const singleton = new Child();
+export function run(): number { return 5; }
+`
+	const unusedImportedEntry = `import { run } from "./library.js"; console.log(run());`
 	tests := []struct {
 		name, base, library, entry string
 		assignmentFields, omitted  bool
 	}{
 		{"unused", pureBase, pureLibrary, unusedEntry, false, true},
 		{"referenced", pureBase, pureLibrary, `import { singleton } from "./library.js"; console.log(singleton.parser());`, false, false},
+		{"imported function", baseWithParser, importedParser, unusedImportedEntry, false, true},
+		{"used imported function", baseWithParser, importedParser, `
+import { tokenize } from "./base.js";
+import { singleton } from "./library.js";
+console.log(singleton.parser === tokenize);
+`, false, false},
+		{"erased import", baseWithParser, `
+import Base, { type tokenize as parse } from "./base.js";
+class Child extends Base {
+    // @ts-expect-error An erased import cannot initialize a field.
+    parser = parse;
+}
+export const singleton = new Child();
+export function run(): number { return 5; }
+`, unusedImportedEntry, false, false},
+		{"dependency assignment", baseWithParser + `
+// @ts-expect-error A runtime assignment can replace this function binding.
+tokenize = () => 9;
+`, importedParser, unusedImportedEntry, false, false},
 		{"base constructor", `export default class Base { constructor() { console.log("base"); } }`, pureLibrary, unusedEntry, false, false},
 		{"field initializer", pureBase, `
 import Base from "./base.js";
