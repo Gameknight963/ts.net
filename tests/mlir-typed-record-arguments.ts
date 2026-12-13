@@ -1247,7 +1247,10 @@ const startingPointer: StartingPointer = { offset: 1, currentPart: undefined };
 const createdPointer = createStartingPart(startingPointer);
 console.log(createdPointer.offset, createdPointer.currentPart!.size);
 
-interface CollectedLink { count: number; priorLink?: CollectedLink; }
+interface CollectedLink { count: number; priorLink?: CollectedLink; label?: string; }
+function describeLink(count: number): string {
+    return count === 1 ? "first" : "later";
+}
 class LinkCollector {
     collect(cursor: CollectedLink | undefined): CollectedLink[] {
         const collected: CollectedLink[] = [];
@@ -1258,6 +1261,10 @@ class LinkCollector {
             delete cursor.priorLink;
             cursor = next;
         }
+        for (let i = 0; i < collected.length; i++) {
+            const link = collected[i];
+            link.label = describeLink(link.count);
+        }
         return collected;
     }
 }
@@ -1266,7 +1273,8 @@ const collectionEnd: CollectedLink = { count: 2, priorLink: collectionStart };
 const linkCollector = new LinkCollector();
 const collectedLinks = linkCollector.collect(collectionEnd);
 collectionStart.count = 5;
-for (const link of collectedLinks) console.log(link.count);
+for (const link of collectedLinks) console.log(link.count, link.label);
+console.log(collectionStart.label);
 console.log(collectionEnd.priorLink ? "still linked" : "unlinked");
 console.log(linkCollector.collect(collectionStart.priorLink).length);
 

@@ -2306,7 +2306,8 @@ internal sealed partial class MlirPlainClasses
             if (literals.Length != 0 && component.All(binding => binding.Patterns.Count == 0) &&
                 (assignments.Length == 0 || component.All(binding => binding.List == null) ||
                     literals.All(literal => !PrototypeCreations.ContainsKey(literal.Key) &&
-                        N(literal.Key) is { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false })))
+                        N(literal.Key) is { kind: NodeKind.Object, left: 0, third: 0, fourth: 0, constant: false } source &&
+                        (source.right == 0 || recursive && HasLiteralDeletionHint(source, c)))))
             {
                 var stringFields = literals.SelectMany(literal => literal.Value)
                     .Where(field => field.Storage is "!tsnet.string" or "!tsnet.optional_string")

@@ -74,6 +74,13 @@ internal sealed partial class MlirPlainClasses
         (field.RowLayout == null ? other.RowLayout == null :
             other.RowLayout != null && SameFieldLayout(field.RowLayout, other.RowLayout));
 
+    static bool HasLiteralDeletionHint(Node node, Compiler c) =>
+        node is { kind: NodeKind.Object, right: not 0, children: not 0 } &&
+        get_node(node.right, c) is { kind: NodeKind.Undefined, left: 0 } hint &&
+        is_text(get_token(hint.token, c).text, "object literal type", c) &&
+        get_node(node.children, c) is { kind: NodeKind.Spread, right: 0, third: 0, fourth: 0, children: 0, constant: false } spread &&
+        MlirCapturePlan.IsExplicitUndefined(spread.left, c);
+
     internal static Field[] LiteralFields(int id, Compiler c, bool allowNested = false, int budget = 16,
         Func<int, string> leafStorage = null, Func<int, int> literalMethod = null, Func<int, int> storedClosure = null,
         Func<int, int, Field[]> recordReference = null, Dictionary<int, LiteralInitializer[]> initializers = null,
@@ -83,11 +90,7 @@ internal sealed partial class MlirPlainClasses
         Node N(int entry) => get_node(entry, c);
 
         var node = N(id);
-        bool deletionHint = allowDeletionHint && node.kind == NodeKind.Object && node.right != 0 &&
-            N(node.right) is { kind: NodeKind.Undefined, left: 0 } hint &&
-            is_text(get_token(hint.token, c).text, "object literal type", c) && node.children != 0 &&
-            N(node.children) is { kind: NodeKind.Spread, right: 0, third: 0, fourth: 0, children: 0, constant: false } spread &&
-            MlirCapturePlan.IsExplicitUndefined(spread.left, c);
+        bool deletionHint = allowDeletionHint && HasLiteralDeletionHint(node, c);
         if (node.kind != NodeKind.Object || node.constant || node.left != 0 || node.right != 0 && !deletionHint ||
             node.third != 0 || node.fourth != 0 || node.children == 0) return null;
         var fields = new List<Field>();

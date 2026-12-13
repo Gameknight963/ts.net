@@ -311,3 +311,14 @@ function customRecordReverse(): number {
     return records.reverse()[0].count;
 }
 console.log(customRecordReverse());
+
+interface ObservedLink { count: number; formerLink?: ObservedLink; label?: string; }
+function labelAndUnlinkObservedRecord(record: ObservedLink): void {
+    delete record.formerLink;
+    record.label = "saved";
+}
+const beforeObservedLink: ObservedLink = { count: 1 };
+const observedLink: ObservedLink = { count: 2, formerLink: beforeObservedLink };
+const observedLinkAlias = observedLink;
+labelAndUnlinkObservedRecord(observedLink);
+console.log(Object.keys(observedLinkAlias).join(","), observedLinkAlias.label);
