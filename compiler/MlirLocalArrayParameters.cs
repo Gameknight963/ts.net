@@ -50,7 +50,11 @@ internal sealed partial class MlirCapturePlan
         foreach (var (symbol, plan) in plans)
         {
             TypedArrayBindings.Add(symbol, plan.Storage);
-            if (Captured.Contains(symbol)) capturedScalarArrayParameters.Add(symbol);
+            if (Captured.Contains(symbol))
+            {
+                if (scheduledArrayCaptureCandidates.Contains(symbol)) pendingScheduledArrayParameters.Add(symbol);
+                else capturedScalarArrayParameters.Add(symbol);
+            }
             (plan.Element == TypeKind.Number ? NumericArrayLiterals : StringArrayLiterals).UnionWith(plan.Literals);
             if (plan.HasDefault) LocalArrayDefaults.Add(symbol);
         }
@@ -159,7 +163,8 @@ internal sealed partial class MlirCapturePlan
             int symbol = parameter.symbol;
             string storage = element == TypeKind.Number ? NumericArrayStorage : StringArrayStorage;
             bool unsupportedCapture = Captured.Contains(symbol) && (!allowCaptured ||
-                !CapturedOnlyByLocalArrows(symbol) || !OrdinaryForwardingParameter(parameter));
+                !(CapturedOnlyByLocalArrows(symbol) || scheduledArrayCaptureCandidates.Contains(symbol)) ||
+                !OrdinaryForwardingParameter(parameter));
             if (unsupportedCapture || TypedArrayBindings.ContainsKey(symbol) ||
                 PlainClasses.LocalInstances.ContainsKey(symbol) || PlainClasses.Lists.ContainsKey(symbol) ||
                 LocalArrowCells.ContainsKey(symbol) ||

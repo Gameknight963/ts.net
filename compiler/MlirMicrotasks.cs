@@ -179,6 +179,57 @@ internal sealed partial class MlirCapturePlan
         return new(references, incoming, schedulers);
     }
 
+    HashSet<int> FindScheduledCaptureReaders(Compiler c, ScheduledRoutes routes,
+        IReadOnlyDictionary<int, RecursiveImmediateCall> immediate,
+        IReadOnlyDictionary<int, (int Binding, MlirPlainClasses.RootCallSites Sites)> helpers,
+        IEnumerable<int> uses, int host, int declaration, bool isParameter)
+    {
+        var incoming = routes.Incoming;
+        var readers = new HashSet<int>();
+        var proven = new Dictionary<(int Site, int Destination), bool>();
+        return uses.All(site => Follow(site, host)) ? readers : null;
+
+        bool Follow(int site, int destination)
+        {
+            var key = (site, destination);
+            if (proven.TryGetValue(key, out bool ready)) return ready;
+            proven.Add(key, false);
+            return proven[key] = FollowEntry(site, destination);
+        }
+
+        bool FollowEntry(int site, int destination)
+        {
+            if (incoming[site] != 1) return false;
+            int reader = scalar_owner(site, Parents, c);
+            if (reader == destination)
+            {
+                if (destination != host || isParameter)
+                    return InsideFunctionBody(site, destination, incoming, c);
+                return BindingPrecedes(declaration, site, incoming, c);
+            }
+            if (reader == 0 || !InsideFunctionBody(site, reader, incoming, c)) return false;
+            int symbol = get_node(reader, c).symbol;
+            if (immediate.TryGetValue(symbol, out var recursive))
+            {
+                int entry = recursive.Sites.Calls[0];
+                // Even recursive callers that only reschedule need to
+                // carry the enclosing holder into the next invocation.
+                if (readers.Add(symbol) && recursive.Sites.Calls.Any(call =>
+                        call != entry && !Follow(call, reader))) return false;
+                return Follow(entry, destination);
+            }
+            if (helpers.TryGetValue(symbol, out var helper))
+            {
+                readers.Add(symbol);
+                return helper.Sites.Calls.All(call => Follow(call, destination));
+            }
+            if (!routes.Schedulers.TryGetValue(reader, out int scheduler) ||
+                Parents.at(reader) != get_node(scheduler, c).children) return false;
+            readers.Add(symbol);
+            return Follow(scheduler, destination);
+        }
+    }
+
     void PlanScheduledCallbackState(Compiler c)
     {
         if (ScheduledCallRoutes(c) is not {} routes) return;
@@ -214,7 +265,8 @@ internal sealed partial class MlirCapturePlan
         {
             int symbol = reads.Key;
             bool projectedPresence = scheduledCallbackPresence.ContainsKey(symbol);
-            if (declarations[symbol].Count() != 1 || (!projectedPresence && BindingAlreadyTyped(symbol)) ||
+            bool arrayParameter = pendingScheduledArrayParameters.Contains(symbol);
+            if (declarations[symbol].Count() != 1 || (!projectedPresence && !arrayParameter && BindingAlreadyTyped(symbol)) ||
                 LocalArrowCells.ContainsKey(symbol) || LocalArrowArrayReferences.Contains(symbol) ||
                 VisitorStateFields.ContainsKey(symbol) || IsOmittedOptionBinding(symbol) ||
                 EmptyOptionParameters.Contains(symbol) || ClosedScalarParameters.GetValueOrDefault(symbol) == PrimitiveValueStorage ||
@@ -226,6 +278,7 @@ internal sealed partial class MlirCapturePlan
             if (hostSymbol == 0 || function.internal_continuation || VisitorStates.ContainsKey(hostSymbol) || binding.IsVar ||
                 binding.Storage.name == 0) continue;
             string storage = projectedPresence ? "i1" : ScalarClosureStorage(binding.Storage, c);
+            if (arrayParameter) storage = TypedArrayBindings[symbol];
             MlirPlainClasses.Field[] rowLayout = null;
             int arrayLiteral = 0;
             if (PlainClasses.PendingScheduledRecordLists.Contains(symbol))
@@ -256,53 +309,13 @@ internal sealed partial class MlirCapturePlan
                 }
             }
 
-            var readers = new HashSet<int>();
-            var proven = new Dictionary<(int Site, int Destination), bool>();
-            if (!reads.All(site => FollowReaders(site, host)) || readers.Count == 0) continue;
+            if (FindScheduledCaptureReaders(c, routes, immediate, helpers, reads, host, declaration, binding.IsParameter)
+                is not { Count: > 0 } readers) continue;
             if (!states.TryGetValue(hostSymbol, out var plan))
                 states.Add(hostSymbol, plan = ([], []));
             plan.Fields.Add(symbol, new(binding.Storage.name, 0, storage, RowLayout: rowLayout));
             plan.Targets.UnionWith(readers);
             if (arrayLiteral != 0) arrayLiterals.Add(symbol, arrayLiteral);
-
-            bool FollowReaders(int site, int destination)
-            {
-                var key = (site, destination);
-                if (proven.TryGetValue(key, out bool ready)) return ready;
-                proven.Add(key, false);
-                return proven[key] = FollowEntry(site, destination);
-            }
-
-            bool FollowEntry(int site, int destination)
-            {
-                if (incoming[site] != 1) return false;
-                int reader = Owner(site);
-                if (reader == destination)
-                {
-                    if (destination != host || binding.IsParameter)
-                        return InsideFunctionBody(site, destination, incoming, c);
-                    return BindingPrecedes(declaration, site, incoming, c);
-                }
-                if (reader == 0 || !InsideFunctionBody(site, reader, incoming, c)) return false;
-                int symbol = N(reader).symbol;
-                if (RecursiveImmediateEntries.TryGetValue(symbol, out int entry))
-                {
-                    // Even recursive callers that only reschedule need to
-                    // carry the enclosing holder into the next invocation.
-                    if (readers.Add(symbol) && LocalArrowFunctions[symbol].Sites.Calls.Any(call =>
-                            call != entry && !FollowReaders(call, reader))) return false;
-                    return FollowReaders(entry, destination);
-                }
-                if (ScheduledLocalHelpers.Contains(symbol))
-                {
-                    readers.Add(symbol);
-                    return LocalArrowFunctions[symbol].Sites.Calls.All(call => FollowReaders(call, destination));
-                }
-                if (!schedulers.TryGetValue(reader, out int scheduler) ||
-                    Parents.at(reader) != N(scheduler).children) return false;
-                readers.Add(symbol);
-                return FollowReaders(scheduler, destination);
-            }
         }
 
         var owners = states.Values.SelectMany(plan => plan.Targets).ToLookup(target => target);
@@ -318,7 +331,8 @@ internal sealed partial class MlirCapturePlan
             {
                 if (field.Storage is StringArrayStorage or NumericArrayStorage)
                 {
-                    TypedArrayBindings.Add(symbol, field.Storage);
+                    if (!pendingScheduledArrayParameters.Remove(symbol))
+                        TypedArrayBindings.Add(symbol, field.Storage);
                     if (arrayLiterals.TryGetValue(symbol, out int literal))
                         (field.Storage == StringArrayStorage ? StringArrayLiterals : NumericArrayLiterals).Add(literal);
                 }

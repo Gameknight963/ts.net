@@ -367,6 +367,11 @@ internal sealed partial class MlirCapturePlan
             result.PlainClasses.SelectPrototypeRecords(c, result);
             result.PlanTypedScheduledCalls(c);
             result.PlanScheduledCallCandidates(c);
+            if (result.scheduledArrayCaptureCandidates.Count != 0)
+            {
+                result.PlanTypedArrays(c);
+                result.PlanClosedScalarReturns(c, earlyStringJoins: true);
+            }
             result.PlainClasses.SelectLiteralLists(c, result);
             result.PlanTypedClosures(c);
             result.PlanTypedPromises(c);
@@ -448,6 +453,8 @@ internal sealed partial class MlirCapturePlan
             }
             else if (omittedGuards == null && result.Enabled && result.FindGetterBranches(c) is { Count: > 0 } proved)
                 return Create(c, typedModuleStorage, proved);
+            if (result.pendingScheduledArrayParameters.Count != 0)
+                throw new MlirTypedRejectionException("Dynamic code is disabled. An array parameter needs proven scheduled callback state.");
             if (result.PlainClasses.PendingScheduledRecordLists.Count != 0)
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A record list capture requires a runtime lexical frame.");
         }

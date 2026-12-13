@@ -7,6 +7,8 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> ScheduledLocalHelpers = [];
     // Record flow analysis needs the call sites before the helper and its state are emitted.
     readonly Dictionary<int, MlirPlainClasses.RootCallSites> scheduledRecordCallCandidates = [];
+    readonly HashSet<int> scheduledArrayCaptureCandidates = [];
+    readonly HashSet<int> pendingScheduledArrayParameters = [];
 
     Dictionary<int, (int Binding, MlirPlainClasses.RootCallSites Sites)> FindScheduledLocalCalls(
         Compiler c, int[] incoming, int[] references, IReadOnlyDictionary<int, int> schedulers,
@@ -99,14 +101,28 @@ internal sealed partial class MlirCapturePlan
         var existing = localArrowCandidates.Values.Select(arrow => arrow.Sites).ToArray();
         var functions = existing.Select(site => site.Function.symbol).ToHashSet();
         var calls = existing.SelectMany(site => site.Calls).ToHashSet();
-        foreach (var (symbol, (_, sites)) in FindScheduledLocalCalls(c,
-            routes.Incoming, routes.References, routes.Schedulers, immediate))
+        var helpers = FindScheduledLocalCalls(c, routes.Incoming, routes.References, routes.Schedulers, immediate);
+        foreach (var (symbol, (_, sites)) in helpers)
         {
             if (functions.Contains(symbol) || sites.Calls.Any(calls.Contains)) continue;
             scheduledRecordCallCandidates.Add(symbol, sites);
             calls.UnionWith(sites.Calls);
         }
         PlanScheduledListCallbacks(c, routes, immediate);
+
+        if (!PlainClasses.HasClassArrayMethods) return;
+        var reads = routes.References.ToLookup(id => get_node(id, c).symbol);
+        foreach (var (id, binding) in Declarations)
+        {
+            var parameter = binding.Source;
+            if (!binding.IsParameter || !Captured.Contains(parameter.symbol) ||
+                CapturedOnlyByLocalArrows(parameter.symbol) || !OrdinaryForwardingParameter(parameter) ||
+                parameter.type == 0 || get_type(parameter.type, c).kind != TypeKind.Array) continue;
+            int host = scalar_owner(id, Parents, c);
+            if (host == 0 || FindScheduledCaptureReaders(c, routes, immediate, helpers, reads[parameter.symbol],
+                host, id, isParameter: true) is not { Count: > 0 }) continue;
+            scheduledArrayCaptureCandidates.Add(parameter.symbol);
+        }
     }
 
     internal bool IsScheduledLocalCall(int symbol) =>

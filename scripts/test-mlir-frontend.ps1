@@ -495,6 +495,7 @@ try {
         'mlir-typed-recursive-timers','mlir-typed-recursive-timers-escape','mlir-recursive-timer-callback',
         'mlir-scheduled-local-helpers','mlir-scheduled-local-helper-tdz','mlir-scheduled-local-helper-escape',
         'mlir-scheduled-array-captures','mlir-scheduled-array-reassignment',
+        'mlir-scheduled-array-parameters','mlir-scheduled-array-parameters-escape',
         'mlir-scheduled-sparse-records','mlir-scheduled-sparse-records-escape','mlir-scheduled-sparse-records-tdz',
         'mlir-scheduled-record-results','mlir-scheduled-record-results-escape',
         'mlir-scheduled-record-parameters','mlir-scheduled-record-parameters-escape',
@@ -543,7 +544,7 @@ try {
                 'mlir-scheduled-loop-captures','mlir-scheduled-mixed-captures',
                 'mlir-typed-recursive-timers-escape',
                 'mlir-scheduled-local-helper-tdz','mlir-scheduled-local-helper-escape',
-                'mlir-scheduled-array-reassignment',
+                'mlir-scheduled-array-reassignment','mlir-scheduled-array-parameters-escape',
                 'mlir-scheduled-sparse-records-escape','mlir-scheduled-sparse-records-tdz',
                 'mlir-scheduled-record-results-escape',
                 'mlir-scheduled-record-parameters-escape',
@@ -629,6 +630,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation must emit the same scheduled list callback'
+            }
+        }
+        if($fixture -eq 'mlir-scheduled-array-parameters'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.func private @ArrayScheduler_schedule_f\d+\([^\r\n]*!tsnet\.string_array[^\r\n]*!tsnet\.numeric_array' -or
+                $typedOutput -notmatch 'tsnet\.clr_record_read"\(%closure\)[^\r\n]*-> !tsnet\.string_array' -or
+                $typedOutput -notmatch 'tsnet\.clr_record_read"\(%closure\)[^\r\n]*-> !tsnet\.numeric_array' -or
+                $typedOutput -match 'func\.call @__tsnet_(frame_|call_)'){
+                throw 'Expected string and number arrays shared with their callbacks'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation must emit the same array parameter captures'
             }
         }
         if($fixture -eq 'mlir-scheduled-record-parameters'){
