@@ -421,6 +421,7 @@ try {
         Write-Host "PASS rejected $($case.Key), preserved output"
     }
     foreach($fixture in @('mlir-typed-stop-flow','mlir-typed-stop-flow-intercept','mlir-typed-module-byte-records',
+        'mlir-typed-guarded-function-variants','mlir-typed-guarded-function-variants-escape','mlir-typed-guarded-function-variants-union',
         'mlir-typed-record-list-factories','mlir-typed-record-list-factories-missing',
         'mlir-typed-record-list-byte-fields','mlir-typed-record-list-byte-fields-missing','mlir-typed-snapshot-record-list',
         'mlir-typed-record-list-optional-numbers','mlir-typed-record-list-offsets',
@@ -509,7 +510,8 @@ try {
             if($LASTEXITCODE -ne $expectedExit){throw "Unexpected Node exit status: $fixture"}
         } finally { $ErrorActionPreference=$previous }
         $options=@('--no-dynamic')
-        if($fixture -in @('mlir-typed-nested-string-field-map-sparse','mlir-typed-nested-string-field-map-undefined',
+        if($fixture -in @('mlir-typed-guarded-function-variants-escape','mlir-typed-guarded-function-variants-union',
+                'mlir-typed-nested-string-field-map-sparse','mlir-typed-nested-string-field-map-undefined',
                 'mlir-typed-nested-string-map-other-field','mlir-typed-nested-string-map-write',
                 'mlir-typed-returned-array-guards-mixed','mlir-typed-array-guard-rebound-input',
                 'mlir-typed-record-list-result-iterator','mlir-typed-record-list-assertion-write',
@@ -1526,6 +1528,19 @@ try {
         }
         Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll "$directory/Tsnet.Runtime.dll" -Force
         $assemblies=@('App')
+        if($fixture -eq 'mlir-typed-guarded-function-variants'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $measure=[regex]::Matches($typedOutput,'(?m)^  func\.func @measure_f\d+\([^\r\n]*')
+            if($measure.Count -ne 2 -or $measure[0].Value -notmatch '!tsnet\.(optional_)?string' -or
+                $measure[1].Value -notmatch '!tsnet\.clr_record'){
+                throw 'Expected separate typed string and record calls'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation must emit the same guarded function variants'
+            }
+            $assemblies+= 'Default'
+        }
         if($fixture -eq 'mlir-typed-date-inputs'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func.call @__tsnet_parse_date\(' -or

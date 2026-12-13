@@ -945,16 +945,27 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 entryFunction: "__tsnet_body", useRuntimeEntry: !typed, noDynamic: typed));
         }
 
-        string source;
-        byte[] assembly;
-        try
+        (string Source, byte[] Assembly) CompileTyped()
         {
-            try { (source, assembly) = CompileCandidate(typed: true); }
+            try { return CompileCandidate(typed: true); }
             catch (MlirTypedRejectionException)
             {
                 using var patterns = RecordListPatternLowering.TryCreate(compiler);
                 if (patterns == null) throw;
-                (source, assembly) = CompileCandidate(typed: true, patterns: patterns.Indexes);
+                return CompileCandidate(typed: true, patterns: patterns.Indexes);
+            }
+        }
+
+        string source;
+        byte[] assembly;
+        try
+        {
+            try { (source, assembly) = CompileTyped(); }
+            catch (MlirTypedRejectionException)
+            {
+                using var variants = MlirGuardedFunctionVariants.TryCreate(compiler);
+                if (variants == null) throw;
+                (source, assembly) = CompileTyped();
             }
         }
         catch (Exception error) when (!noDynamic && error is MlirTypedRejectionException or MlirStringRepresentationException)
