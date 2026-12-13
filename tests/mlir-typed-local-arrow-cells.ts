@@ -327,3 +327,25 @@ function forwardOmittedSettings(settings?: CapturedSettings): number {
     return defaultSettingsReader.read(settings);
 }
 console.log(forwardOmittedSettings(), forwardOmittedSettings(undefined));
+
+type SettingsCallback = (step: number) => void;
+type WorkerSettings = { callback?: SettingsCallback; step?: number };
+
+class NormalizedSettingsReader {
+    run(seed: number, settings: WorkerSettings | SettingsCallback = {}): number {
+        if (typeof settings === "function") {
+            settings = { step: 100 };
+        } else if ("callback" in settings) {
+            settings = { step: 200 };
+        }
+        return this.finish(seed, settings);
+    }
+
+    private finish(seed: number, settings: WorkerSettings): number {
+        const read = (): number => seed + (settings.step ?? 0);
+        return read();
+    }
+}
+
+const normalizedSettingsReader = new NormalizedSettingsReader();
+console.log(normalizedSettingsReader.run(3), normalizedSettingsReader.run(5, {}), normalizedSettingsReader.run(8, undefined));

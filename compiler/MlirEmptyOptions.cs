@@ -7,6 +7,8 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> EmptyOptionParameters = [];
     internal readonly HashSet<int> AbsentOptionReads = [];
     internal readonly HashSet<int> EmptyOptionArguments = [];
+    readonly Dictionary<int, bool> emptyOptionBranches = [];
+    readonly HashSet<int> emptyOptionGuardReads = [];
 
     sealed record OptionPlan(int[] Actuals, bool DefaultsToEmpty)
     {
@@ -40,6 +42,7 @@ internal sealed partial class MlirCapturePlan
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        bool? exposesPrototype = null;
         var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
         var plans = new Dictionary<int, OptionPlan>();
         var alwaysOmitted = new HashSet<int>();
@@ -68,6 +71,8 @@ internal sealed partial class MlirCapturePlan
             }
         }
 
+        var guards = ids.Select(FindGuard).Where(guard => guard.Read != 0)
+            .ToLookup(guard => N(guard.Read).symbol);
         var forwards = new HashSet<int>();
         foreach (var (symbol, plan) in plans)
             foreach (int argument in plan.Actuals)
@@ -92,19 +97,6 @@ internal sealed partial class MlirCapturePlan
                 else plan.Invalid = true;
             }
 
-        foreach (var (symbol, plan) in plans)
-            foreach (int reference in names[symbol])
-            {
-                if (forwards.Contains(reference)) continue;
-                int read = Parents.at(reference);
-                if (read == 0 || incoming[reference] != 1 || incoming[read] != 1 ||
-                    N(read) is not { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } member ||
-                    member.left != reference || MlirPlainClasses.InheritedObjectProperty(member.name, c) ||
-                    !MlirPlainClasses.ReadOnlyUse(read, c, Parents))
-                    plan.Invalid = true;
-                else plan.Reads.Add(read);
-            }
-
         // Forwarded options share the set of possible fields. Erasure also requires
         // every entry to have no supplied fields.
         var visited = new HashSet<int>();
@@ -119,6 +111,19 @@ internal sealed partial class MlirCapturePlan
                 !component.Any(member => plans[member].HasEntry)) continue;
             var supplied = component.SelectMany(member => plans[member].SuppliedFields).ToHashSet();
             if (supplied.Count != 0 && component.Any(Captured.Contains)) continue;
+            var branches = new Dictionary<int, bool>();
+            var guardReads = new HashSet<int>();
+            if (supplied.Count == 0)
+                foreach (int member in component)
+                    foreach (var guard in guards[member])
+                    {
+                        branches.Add(guard.Statement, guard.Taken);
+                        guardReads.Add(guard.Read);
+                    }
+            if (!component.All(AuditReads)) continue;
+            foreach (var (statement, taken) in branches)
+                emptyOptionBranches[statement] = taken;
+            emptyOptionGuardReads.UnionWith(guardReads);
             foreach (int member in component)
             {
                 var plan = plans[member];
@@ -127,6 +132,65 @@ internal sealed partial class MlirCapturePlan
                 EmptyOptionParameters.Add(member);
                 EmptyOptionArguments.UnionWith(plan.Actuals);
             }
+
+            bool AuditReads(int symbol)
+            {
+                foreach (int reference in names[symbol])
+                {
+                    if (forwards.Contains(reference) || guardReads.Contains(reference) ||
+                        InDeadBranch(reference, branches, c, incoming)) continue;
+                    int read = Parents.at(reference);
+                    if (read == 0 || incoming[reference] != 1 || incoming[read] != 1 ||
+                        N(read) is not { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } member ||
+                        member.left != reference || MlirPlainClasses.InheritedObjectProperty(member.name, c) ||
+                        !MlirPlainClasses.ReadOnlyUse(read, c, Parents)) return false;
+                    plans[symbol].Reads.Add(read);
+                }
+                return true;
+            }
+        }
+
+        (int Statement, int Read, bool Taken) FindGuard(int id)
+        {
+            if (incoming[id] != 1 || N(id) is not { kind: NodeKind.If, left: not 0 } statement ||
+                incoming[statement.left] != 1) return default;
+            var condition = N(statement.left);
+            if (condition is { kind: NodeKind.HasProperty, left: not 0, right: not 0, third: 0,
+                    fourth: 0, children: 0, constant: false } &&
+                incoming[condition.left] == 1 && incoming[condition.right] == 1 &&
+                N(condition.right) is { kind: NodeKind.Name, symbol: not 0 } &&
+                plans.ContainsKey(N(condition.right).symbol) &&
+                N(condition.left) is { kind: NodeKind.String } key &&
+                !MlirPlainClasses.InheritedObjectProperty(get_token(key.token, c).text, c))
+            {
+                // A typed record has no user-mutable prototype. Leave membership to
+                // compatibility when the program can name a prototype explicitly.
+                exposesPrototype ??= ids.Any(node =>
+                {
+                    var access = N(node);
+                    int name = access.kind switch
+                    {
+                        NodeKind.Property => access.name,
+                        NodeKind.String => get_token(access.token, c).text,
+                        _ => 0
+                    };
+                    return name != 0 && (is_text(name, "prototype", c) || is_text(name, "__proto__", c));
+                });
+                return exposesPrototype.Value ? default : (id, condition.right, false);
+            }
+            if (condition is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 })
+                return default;
+            int operation = get_token(condition.token, c).text;
+            bool negated = is_text(operation, "!==", c);
+            if (!negated && !is_text(operation, "===", c)) return default;
+            int type = condition.left, literal = condition.right;
+            if (N(literal).kind == NodeKind.TypeOf) (type, literal) = (literal, type);
+            if (incoming[type] != 1 || incoming[literal] != 1 ||
+                N(type) is not { kind: NodeKind.TypeOf, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } test ||
+                incoming[test.left] != 1 || N(test.left) is not { kind: NodeKind.Name, symbol: not 0 } ||
+                !plans.ContainsKey(N(test.left).symbol) ||
+                N(literal).kind != NodeKind.String) return default;
+            return (id, test.left, is_text(get_token(N(literal).token, c).text, "object", c) != negated);
         }
     }
 

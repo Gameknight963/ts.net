@@ -50,3 +50,25 @@ function forwardRequiredSettings(options?: { limit?: number }): number {
 }
 console.log(forwardMixedSettings(), forwardMixedSettings({ limit: 9 }), forwardReassignedSettings());
 try { forwardRequiredSettings(); } catch { console.log("missing required settings"); }
+
+type MembershipCallback = (value: number) => void;
+type MembershipOptions = { callback?: MembershipCallback };
+
+function inspectOptions(options: MembershipOptions | MembershipCallback = {}): number {
+    if (typeof options === "function") return 1;
+    if ("callback" in options) return 2;
+    if ("constructor" in options) return 3;
+    return 4;
+}
+
+const membershipCallback: MembershipCallback = (_value: number): void => {};
+console.log(inspectOptions(), inspectOptions(membershipCallback), inspectOptions({ callback: membershipCallback }));
+
+function inspectEmptyOptions(options: MembershipOptions = {}): boolean {
+    if ("callback" in options) return true;
+    return false;
+}
+const optionsPrototype = Object.getPrototypeOf({}) as MembershipOptions;
+optionsPrototype.callback = membershipCallback;
+try { console.log(inspectEmptyOptions()); }
+finally { delete optionsPrototype.callback; }

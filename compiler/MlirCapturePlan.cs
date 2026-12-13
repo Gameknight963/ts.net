@@ -320,6 +320,10 @@ internal sealed partial class MlirCapturePlan
             result.FinalizeReturnedClosures();
             result.PlainClasses.Select(c, result);
             result.PlanOptionProperties(c, classMethods: true);
+            foreach (var (statement, taken) in result.emptyOptionBranches)
+                if (!result.KnownBranches.TryAdd(statement, taken) && result.KnownBranches[statement] != taken)
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. Branch proofs disagree.");
+            result.FoldedShapeGuardReads.UnionWith(result.emptyOptionGuardReads);
             if (result.PlainClasses.HasClassArrayMethods ||
                 result.PlainClasses.FixedFunctionFieldReferences.Keys.Any(symbol => HasStringArrayElements(result.RootFunctions[symbol], c)))
                 result.PlanTypedArrays(c);
