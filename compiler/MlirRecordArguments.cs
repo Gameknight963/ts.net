@@ -10,6 +10,7 @@ internal sealed partial class MlirPlainClasses
     internal const string SelfRecordField = "\"self\"";
     internal const string SelfListField = "\"self_list\"";
     const string NestedListField = "!tsnet.clr_record_list";
+    const string NestedRecordField = "!tsnet.clr_record";
     internal const string SelfOrderedMapField = "\"self_ordered_map\"";
     internal readonly Dictionary<int, Field[]> RecordResults = [];
     internal readonly Dictionary<int, Field[]> MissingRecords = [];
@@ -185,6 +186,11 @@ internal sealed partial class MlirPlainClasses
         var mutableLocals = new Dictionary<int, int>();
         var capturedConstLocals = new Dictionary<int, int>();
         var declarations = captures.Declarations.ToLookup(d => d.Value.Storage.symbol);
+        var projectedRecordNames = declarations.SelectMany(group => group)
+            .Where(entry => entry.Value.Scope > 0 && CouldBeRecord(entry.Value.Storage))
+            .Select(entry => LinkedPropertyRead(entry.Value.Source.left))
+            .Where(read => read != 0).Select(read => RecordReadName(N(read), c)).ToHashSet();
+        HashSet<int> nestedRecordNames = null;
         foreach (var group in declarations)
         {
             if (group.Count() != 1) continue;
@@ -214,12 +220,39 @@ internal sealed partial class MlirPlainClasses
                     !(mutableLocal && N(node.left).kind is (NodeKind.Property or NodeKind.Assert)) &&
                     !(mutableLocal && MlirCapturePlan.IsExplicitUndefined(node.left, c)) &&
                     !ExposedClosureRecordReads.ContainsKey(node.left) &&
-                    !(node.constant && source.Scope > 0 && Shape(source.Storage) && LinkedPropertyRead(node.left) != 0)) continue;
+                    !(node.constant && source.Scope > 0 && CanProjectRecord(node.left, source.Storage))) continue;
             bindings.Add(node.symbol, new(source, optional: optional ? new(N(ReturnOwner(id)).left) : null,
                 hasDefault: hasDefault));
             if (mutableLocal) mutableLocals.Add(node.symbol, id);
             if (capturedConstLocal) capturedConstLocals.Add(node.symbol, id);
         }
+        bool CanProjectRecord(int input, Node storage)
+        {
+            int read = LinkedPropertyRead(input);
+            if (read == 0) return false;
+            if (Shape(storage)) return true;
+            return NestedRecordNames().Contains(RecordReadName(N(read), c));
+        }
+        HashSet<int> NestedRecordNames() => nestedRecordNames ??= Enumerable.Range(1, c.node_store.count()).Where(id =>
+            N(id) is { kind: NodeKind.Property, left: not 0 } member &&
+            projectedRecordNames.Contains(member.name) && IsDistinctRecordInitializer(id, N(member.left)))
+            .Select(id => N(id).name).ToHashSet();
+
+        bool DistinctRecordValue(Node value, int name) =>
+            value.kind == NodeKind.Object && CouldBeRecord(value) ||
+            Shape(value) && field(value.type, name, c) == 0;
+
+        bool IsDistinctRecordInitializer(int property, Node value)
+        {
+            var member = N(property);
+            if (!DistinctRecordValue(value, member.name)) return false;
+            int ownerId = captures.Parents.at(property);
+            if (ownerId == 0 || N(ownerId) is not { kind: NodeKind.Object } owner) return false;
+            // A narrowed self-link producer can be missing its optional link.
+            return value.kind == NodeKind.Object || Nodes(owner.children).All(id =>
+                N(id).kind != NodeKind.Property || field(value.type, N(id).name, c) == 0);
+        }
+
         bool DefaultRecordInitializer(int id) => N(id) is { kind: NodeKind.Object } ||
             N(id) is { kind: NodeKind.Name } name && captures.Bindings.TryGetValue(name.symbol, out var binding) &&
             binding is { Scope: 0, IsVar: false, IsParameter: false, Source: { constant: true, left: not 0 } source } &&
@@ -321,6 +354,9 @@ internal sealed partial class MlirPlainClasses
         var recursiveElements = new Dictionary<RecordBinding, RecordBinding>();
         var recursiveLiterals = new Dictionary<int, RecordBinding>();
         var nestedElements = new Dictionary<(RecordBinding Owner, int Name), RecordBinding>();
+        var nestedRecords = new Dictionary<(RecordBinding Owner, int Name), RecordBinding>();
+        var pendingRecordReads = new List<(RecordBinding Owner, int Read, RecordBinding Destination)>();
+        var recordReads = new HashSet<int>();
         var selfListProjections = new HashSet<(RecordBinding Owner, int Name)>();
         var nestedNames = new HashSet<int>();
         var emptyListFields = new List<(RecordBinding Owner, Field Field)>();
@@ -328,6 +364,7 @@ internal sealed partial class MlirPlainClasses
         var nestedListWrites = new HashSet<int>();
         var nestedListOwners = new Dictionary<int, RecordBinding>();
         var nestedFields = new Dictionary<RecordBinding, Dictionary<int, RecordBinding>>();
+        var nestedRecordFields = new Dictionary<RecordBinding, Dictionary<int, RecordBinding>>();
         var recursiveUses = new Dictionary<int, RecursiveListUse>();
         var fieldMaps = new Dictionary<int, RecordFieldMap>();
         var fieldPredicates = new Dictionary<int, RecordPredicate>();
@@ -683,7 +720,7 @@ internal sealed partial class MlirPlainClasses
                     if (copy.IsRecordInput(argument) || N(argument).children == 0) continue;
                     var source = LiteralFields(argument, c, leafStorage: LiteralFieldStorage,
                         packedPrimitive: value => captures.IsPackedPrimitive(value, c));
-                    if (source == null || source.Any(field => field.Storage is SelfRecordField or SelfListField))
+                    if (source == null || source.Any(field => field.Storage is SelfRecordField or SelfListField or NestedRecordField))
                     {
                         binding.Unsupported = true;
                         return;
@@ -719,6 +756,13 @@ internal sealed partial class MlirPlainClasses
                 {
                     consumed.Add(field.Initializer);
                     Connect(binding, Origin(field.Initializer));
+                }
+                foreach (var field in fields.Where(field => field.Storage == NestedRecordField))
+                {
+                    var key = (binding, field.Name);
+                    if (!nestedRecords.TryGetValue(key, out var child))
+                        nestedRecords.Add(key, child = new());
+                    AddInput(child, field.Initializer, budget - 1);
                 }
                 foreach (var field in fields.Where(field => field.Storage == SelfListField))
                 {
@@ -834,14 +878,15 @@ internal sealed partial class MlirPlainClasses
             return true;
         }
 
-        RecordBinding NestedElementsThroughAliases(RecordBinding owner, int name)
+        RecordBinding FindFieldThroughAliases(RecordBinding owner, int name,
+            Dictionary<(RecordBinding Owner, int Name), RecordBinding> fields)
         {
             var owners = new List<RecordBinding> { owner };
             var visited = new HashSet<RecordBinding> { owner };
             for (int i = 0; i < owners.Count; i++)
             {
                 var binding = owners[i];
-                if (nestedElements.TryGetValue((binding, name), out var elements)) return elements;
+                if (fields.TryGetValue((binding, name), out var child)) return child;
                 foreach (var alias in binding.Connected)
                     if (visited.Add(alias)) owners.Add(alias);
             }
@@ -850,6 +895,7 @@ internal sealed partial class MlirPlainClasses
 
         int LinkedPropertyRead(int input)
         {
+            if (input == 0) return 0;
             int read = input;
             var access = N(read);
             if (access is { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
@@ -873,7 +919,9 @@ internal sealed partial class MlirPlainClasses
             consumed.Add(access.left);
             receiver.Reads.Add(read);
             linkedInputs.Add(read, input);
-            Connect(destination, receiver);
+            if (NestedRecordNames().Contains(RecordReadName(access, c)))
+                pendingRecordReads.Add((receiver, read, destination));
+            else Connect(destination, receiver);
             destination.MayReceiveMissingRecord = true;
             return true;
         }
@@ -898,9 +946,20 @@ internal sealed partial class MlirPlainClasses
                       recursiveFieldNames.Contains(N(captures.Parents.at(id)).name) &&
                       Nodes(N(id).children).All(item => N(item).kind is NodeKind.Object or NodeKind.Name)
                       ? SelfListField : null) ??
+                  (DistinctRecordField(id) ? NestedRecordField : null) ??
                   (N(id).kind == NodeKind.Name && Origin(id) is {} source &&
                       (source.Lexical is { IsParameter: false } || directRecordParameters.Contains(source))
                       ? SelfRecordField : null);
+
+        bool DistinctRecordField(int id)
+        {
+            var value = N(id);
+            int property = captures.Parents.at(id);
+            if (property == 0) return false;
+            int name = N(property).name;
+            return projectedRecordNames.Contains(name) && incoming[id] == 1 &&
+                IsDistinctRecordInitializer(property, value) && (value.kind == NodeKind.Object || Origin(id) != null);
+        }
 
         int StringArrayFieldLiteral(int id)
         {
@@ -1229,12 +1288,42 @@ internal sealed partial class MlirPlainClasses
                 foreach (int reference in names[symbol])
                     if (CollectOptionalRecordUse(binding, optional, reference)) consumed.Add(reference);
 
+        bool foundProjections;
+        do
+        {
+            foundProjections = false;
+            foreach (var (owner, read, destination) in pendingRecordReads)
+            {
+                if (recordReads.Contains(read)) continue;
+                var child = FindFieldThroughAliases(owner, RecordReadName(N(read), c), nestedRecords);
+                if (child == null) continue;
+                recordReads.Add(read);
+                Connect(destination, child);
+                foundProjections = true;
+            }
+        }
+        while (foundProjections);
+        foreach (var (owner, read, destination) in pendingRecordReads)
+        {
+            if (recordReads.Contains(read)) continue;
+            if (destination.Lexical is not { IsParameter: false } local || Shape(local.Storage))
+            {
+                Connect(destination, owner);
+                continue;
+            }
+            destination.Unsupported = true;
+            owner.Reads.Remove(read);
+            if (linkedInputs.Remove(read, out int input)) consumed.Remove(input);
+            consumed.Remove(read);
+            consumed.Remove(N(read).left);
+        }
+
         // A literal can reach a nested field through an alias or parameter.
         // Finish these inputs before checking all reads of their elements.
         int deferred = 0;
         while (pendingListFields.TryDequeue(out var pending))
         {
-            var child = NestedElementsThroughAliases(pending.Owner, pending.Field.Name);
+            var child = FindFieldThroughAliases(pending.Owner, pending.Field.Name, nestedElements);
             if (child == null && deferred < pendingListFields.Count)
             {
                 pendingListFields.Enqueue(pending);
@@ -1370,7 +1459,9 @@ internal sealed partial class MlirPlainClasses
                 tupleRecords.Add(reference, binding);
                 return;
             }
-            if (access.kind == NodeKind.Assert && RecordReceiverNameNode(id, incoming, c) == reference)
+            if (access.kind == NodeKind.Assert && (RecordReceiverNameNode(id, incoming, c) == reference ||
+                access is { left: not 0, right: 0, third: 0, fourth: 0, children: 0 } && access.left == reference &&
+                incoming[id] == 1 && is_text(get_token(access.token, c).text, "non-null assertion", c)))
             {
                 int member = captures.Parents.at(id);
                 var read = N(member);
@@ -1941,6 +2032,22 @@ internal sealed partial class MlirPlainClasses
             if (arrayFields == null || arrayFields.Count != 0 &&
                 component.Any(binding => binding.List != null || binding.Missing.Count != 0 || binding.Patterns.Count != 0)) continue;
             var optionalFields = new Dictionary<int, Field>(arrayFields);
+            if (nestedRecordFields.TryGetValue(root, out var recordChildren))
+            {
+                if (component.Any(binding => binding.Patterns.Count != 0 || binding.Deletes.Count != 0 ||
+                    copiedInputs[binding].Any()) ||
+                    sourceInputs.Length != 0 || copies != null ||
+                    literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key)) ||
+                    recordChildren.Any(child => InheritedObjectProperty(child.Key, c) ||
+                        !valid.TryGetValue(child.Value, out var childRoot) || !layouts.ContainsKey(childRoot) ||
+                        literals.Any(literal => literal.Value.Any(field => field.Name == child.Key &&
+                            field.Storage != NestedRecordField && !(field.Storage == missingField &&
+                                MlirCapturePlan.IsExplicitUndefined(field.Initializer, c)))) ||
+                        reads.Any(read => RecordReadName(N(read), c) == child.Key && !recordReads.Contains(read)) ||
+                        assignments.Any(write => N(N(write).left).name == child.Key) ||
+                        !optionalFields.TryAdd(child.Key, new(child.Key, 0, NestedRecordField, layouts[childRoot]))))
+                    continue;
+            }
             if (nestedFields.TryGetValue(root, out var children))
             {
                 if (literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key)) ||
@@ -2159,7 +2266,8 @@ internal sealed partial class MlirPlainClasses
                          MlirCapturePlan.ViewStorageForArray(field.Storage) != expected.Storage)))))
                 continue;
             if (reads.Any(id => !fields.TryGetValue(RecordReadName(N(id), c), out var field) || Reads.ContainsKey(id) ||
-                (linkedInputs.ContainsKey(id) || recursiveListReceiverLinks.Contains(id)) && field.Storage != SelfRecordField ||
+                (linkedInputs.ContainsKey(id) || recursiveListReceiverLinks.Contains(id)) &&
+                    field.Storage != (recordReads.Contains(id) ? NestedRecordField : SelfRecordField) ||
                 (recursiveFieldReads.Contains(id) ? field.Storage != SelfListField && field.RowLayout == null :
                     field.Storage == SelfListField && !IsTruthRead(id)) ||
                 arrayFields.ContainsKey(RecordReadName(N(id), c)) && !captures.OwnedArrayRecordFields.ContainsKey(id) &&
@@ -2318,7 +2426,7 @@ internal sealed partial class MlirPlainClasses
             var componentIds = new Dictionary<RecordBinding, int>();
             foreach (var root in copySources.Values.Where(binding => binding != null)
                          .Concat(bindings.Values).Concat(results.Values).Concat(listOrigins).Concat(recursiveElements.Values)
-                         .Concat(nestedElements.Values))
+                         .Concat(nestedElements.Values).Concat(nestedRecords.Values))
             {
                 int index = components.Count;
                 if (!componentIds.TryAdd(root, index)) continue;
@@ -2333,15 +2441,17 @@ internal sealed partial class MlirPlainClasses
 
         void ResolveNestedFieldLayouts()
         {
-            if (nestedElements.Count == 0) return;
+            if (nestedElements.Count == 0 && nestedRecords.Count == 0) return;
             // Aliases of the same field must agree on its element layout. Merging those
             // layouts can also merge owners of other fields, so finish all merges first.
             while (true)
             {
                 var (components, ids) = CollectLayoutComponents();
                 var groups = nestedElements.GroupBy(entry => (Component: ids[entry.Key.Owner], entry.Key.Name)).ToArray();
+                var recordGroups = nestedRecords.GroupBy(entry =>
+                    (Component: ids[entry.Key.Owner], entry.Key.Name)).ToArray();
                 bool merged = false;
-                foreach (var group in groups)
+                foreach (var group in groups.Concat(recordGroups))
                 {
                     var inputs = group.Select(entry => entry.Value).DistinctBy(binding => ids[binding]).ToArray();
                     foreach (var input in inputs.Skip(1))
@@ -2351,6 +2461,11 @@ internal sealed partial class MlirPlainClasses
                     }
                 }
                 if (merged) continue;
+                foreach (var group in recordGroups.GroupBy(field => field.Key.Component))
+                {
+                    var fields = group.ToDictionary(field => field.Key.Name, field => field.First().Value);
+                    foreach (var binding in components[group.Key]) nestedRecordFields.Add(binding, fields);
+                }
                 var byComponent = groups.ToLookup(group => group.Key.Component);
                 foreach (var group in byComponent)
                 {
@@ -2387,7 +2502,7 @@ internal sealed partial class MlirPlainClasses
         IEnumerable<List<RecordBinding>> LayoutOrder()
         {
             var (components, componentIds) = CollectLayoutComponents();
-            if (copySources.Count == 0 && nestedFields.Count == 0)
+            if (copySources.Count == 0 && nestedFields.Count == 0 && nestedRecordFields.Count == 0)
             {
                 foreach (var component in components) yield return component;
                 yield break;
@@ -2401,6 +2516,9 @@ internal sealed partial class MlirPlainClasses
                 var sources = new HashSet<int>();
                 if (nestedFields.TryGetValue(components[index][0], out var children))
                     foreach (var child in children.Values)
+                        if (sources.Add(componentIds[child])) dependents[componentIds[child]].Add(index);
+                if (nestedRecordFields.TryGetValue(components[index][0], out var records))
+                    foreach (var child in records.Values)
                         if (sources.Add(componentIds[child])) dependents[componentIds[child]].Add(index);
                 foreach (int initializer in components[index].SelectMany(binding => binding.Literals.Keys))
                     if (captures.RecordCopyCalls.TryGetValue(initializer, out var copy))
@@ -2427,7 +2545,8 @@ internal sealed partial class MlirPlainClasses
         // These layouts can differ, but a call or holder needs all of its layouts.
         var owners = listOrigins.Where(binding => binding.List.Owner != null)
             .GroupBy(binding => binding.List.Owner).ToArray();
-        var layoutGroups = callbackRecords.Values.Cast<IEnumerable<RecordBinding>>().Concat(owners).ToArray();
+        var layoutGroups = callbackRecords.Values.Cast<IEnumerable<RecordBinding>>().Concat(owners)
+            .Concat(nestedRecordFields.Select(entry => entry.Value.Values.Append(entry.Key))).ToArray();
         bool HasLayout(RecordBinding binding) => valid.TryGetValue(binding, out var root) && layouts.ContainsKey(root);
         bool changed;
         do
@@ -2613,7 +2732,7 @@ internal sealed partial class MlirPlainClasses
             {
                 var field = layout.First(field => field.Name == RecordReadName(N(read), c));
                 Reads.Add(read, field);
-                if (field.Storage == SelfRecordField) RecursiveRecordReads.Add(read);
+                if (field.Storage is SelfRecordField or NestedRecordField) RecursiveRecordReads.Add(read);
                 if (field.Storage == SelfListField || field.RowLayout != null) RecursiveListFields.Add(read);
                 if (field.Storage == primitiveField)
                 {
@@ -2658,6 +2777,8 @@ internal sealed partial class MlirPlainClasses
                         }
                     }
                     if (field.Storage == SelfListField && target.RowLayout != null)
+                        return target with { Initializer = field.Initializer };
+                    if (field.Storage == NestedRecordField)
                         return target with { Initializer = field.Initializer };
                     string storage = target.Storage;
                     if (field.Storage == primitiveField && !captures.IsPackedPrimitive(field.Initializer, c))

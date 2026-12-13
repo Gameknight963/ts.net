@@ -206,3 +206,13 @@ function observeParentPresence(index: number): void {
 
 observeParentPresence(0);
 observeParentPresence(1);
+
+interface NestedOwnKeyPath { position: number; last?: { count: number } | null; }
+function observeNestedOwnKey(path: NestedOwnKeyPath): void {
+    const last = path.last;
+    console.log("last" in path, last === null, last === undefined, last ? last.count : 0);
+}
+observeNestedOwnKey({ position: 0 });
+observeNestedOwnKey({ position: 0, last: undefined });
+observeNestedOwnKey({ position: 0, last: null });
+observeNestedOwnKey({ position: 0, last: { count: 2 } });

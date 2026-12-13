@@ -1114,6 +1114,32 @@ console.log(resetPrevious(0), resetPrevious(8));
 console.log(uncheckedPrevious(true));
 try { uncheckedPrevious(false); } catch { console.log("missing previous record"); }
 
+interface NestedRecordComponent { count: number; }
+interface NestedRecordPath { position: number; last?: NestedRecordComponent; }
+class NestedRecordBuilder {
+    push(path: NestedRecordPath, next: NestedRecordComponent): NestedRecordPath {
+        return { position: path.position + 1, last: next };
+    }
+}
+function nestedRecordCount(path: NestedRecordPath): number {
+    const last = path.last;
+    return last ? last.count : 0;
+}
+function uncheckedNestedRecord(path: NestedRecordPath): number {
+    const last = path.last;
+    return last!.count;
+}
+const nestedRecordBuilder = new NestedRecordBuilder();
+const nestedRecordSeed: NestedRecordPath = { position: 0, last: undefined };
+const nestedRecordOmitted: NestedRecordPath = { position: 0 };
+const nestedRecordComponent: NestedRecordComponent = { count: 2 };
+const nestedRecordEnd = nestedRecordBuilder.push(nestedRecordSeed, nestedRecordComponent);
+const nestedRecordFresh: NestedRecordPath = { position: 2, last: { count: 7 } };
+nestedRecordComponent.count = 4;
+console.log(nestedRecordCount(nestedRecordSeed), nestedRecordCount(nestedRecordOmitted), nestedRecordEnd.position,
+    nestedRecordCount(nestedRecordEnd), nestedRecordCount(nestedRecordFresh), uncheckedNestedRecord(nestedRecordEnd));
+try { uncheckedNestedRecord(nestedRecordSeed); } catch { console.log("missing nested record"); }
+
 interface TextRecord { label?: string }
 
 function updateLabel(label: string, clear: boolean): string {
