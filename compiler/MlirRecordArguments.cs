@@ -494,14 +494,37 @@ internal sealed partial class MlirPlainClasses
             recursiveSearches.Add(id);
         }
 
+        var predicateCandidates = new Dictionary<int, RecordPredicate>();
+        var nestedPredicateCalls = new HashSet<int>();
+        foreach (var predicate in literalLists.SelectMany(list => list.Predicates?.Values ?? Enumerable.Empty<RecordPredicate>()))
+            ReserveNestedPredicates(predicate);
         foreach (int id in ids)
         {
+            var call = N(id);
+            int some = MlirCapturePlan.MethodReceiver(call, "some", c);
+            int receiver = some != 0 ? some : MlirCapturePlan.MethodReceiver(call, "every", c);
+            if (receiver == 0 || !IsRecordArray(receiver) ||
+                PlanRecordPredicate(id, receiver, some != 0, c, captures, incoming) is not {} predicate)
+                continue;
+            predicateCandidates.Add(id, predicate);
+            ReserveNestedPredicates(predicate);
+        }
+
+        void ReserveNestedPredicates(RecordPredicate predicate)
+        {
+            foreach (var child in predicate.Children)
+                if (nestedPredicateCalls.Add(child.Call) && child.Records != null)
+                    ReserveNestedPredicates(child.Records);
+        }
+
+        foreach (int id in ids)
+        {
+            if (nestedPredicateCalls.Contains(id)) continue;
             var operation = N(id);
             bool arrayTest = IsCertifiedArrayTest(operation, c);
             int needle = SearchNeedle(operation);
             int mapReceiver = MlirCapturePlan.MethodReceiver(operation, "map", c);
-            int someReceiver = MlirCapturePlan.MethodReceiver(operation, "some", c);
-            int predicateReceiver = someReceiver != 0 ? someReceiver : MlirCapturePlan.MethodReceiver(operation, "every", c);
+            var predicate = predicateCandidates.GetValueOrDefault(id);
             int list = operation.kind switch
             {
                 NodeKind.Index when IsNumericIndex(operation.right) &&
@@ -512,7 +535,7 @@ internal sealed partial class MlirPlainClasses
                 NodeKind.Call when arrayTest => operation.children,
                 NodeKind.Call when needle != 0 => N(operation.left).left,
                 NodeKind.Call when mapReceiver != 0 && IsRecordArray(mapReceiver) => mapReceiver,
-                NodeKind.Call when predicateReceiver != 0 && IsRecordArray(predicateReceiver) => predicateReceiver,
+                NodeKind.Call when predicate != null => predicate.Source,
                 NodeKind.Call when operation.left != 0 && N(operation.left) is { kind: NodeKind.Property, right: 0 } member &&
                     is_text(member.name, "push", c) && Nodes(operation.children).All(arg => N(arg).kind != NodeKind.Spread) =>
                     member.left,
@@ -521,10 +544,6 @@ internal sealed partial class MlirPlainClasses
             if (list == 0 || incoming[id] != 1 || incoming[list] != 1 ||
                 operation.third != 0 || operation.kind != NodeKind.ForOf &&
                     (operation.right != 0 && operation.kind != NodeKind.Index || operation.fourth != 0))
-                continue;
-            RecordPredicate predicate = null;
-            if (predicateReceiver != 0 &&
-                (predicate = PlanRecordPredicate(id, list, someReceiver != 0, c, captures, incoming)) == null)
                 continue;
             if (N(list) is { kind: NodeKind.Name } listName &&
                 recursiveAliases.TryGetValue(listName.symbol, out var alias))
@@ -2527,7 +2546,13 @@ internal sealed partial class MlirPlainClasses
         foreach (var (binding, root) in valid)
         {
             if (!layouts.TryGetValue(root, out var layout)) continue;
-            if (binding.List is { } list) SelectRecordList(list, layout, captures, c);
+            if (binding.List is { } list)
+            {
+                SelectRecordList(list, layout, captures, c);
+                if (list.Predicates != null)
+                    foreach (var (call, predicate) in list.Predicates)
+                        PublishPredicateTree(call, predicate, root, layout);
+            }
             else if (binding.Result != 0) RecordResults.Add(binding.Result, layout);
             else if (binding.Lexical is { Scope: 0 })
             {
@@ -2687,7 +2712,8 @@ internal sealed partial class MlirPlainClasses
                         if (nestedFields.GetValueOrDefault(use.Owner)?.ContainsKey(N(use.Field).name) != true ||
                             !DensePredicateLayout(valid[use.Elements]))
                             throw new MlirTypedRejectionException("Dynamic code is disabled. A record predicate needs a dense list.");
-                        PublishRecordPredicate(operation, predicate, layouts[valid[use.Elements]], c);
+                        var root = valid[use.Elements];
+                        PublishPredicateTree(operation, predicate, root, layouts[root]);
                     }
                     else if (fieldMaps.TryGetValue(operation, out var map))
                     {
@@ -2740,6 +2766,33 @@ internal sealed partial class MlirPlainClasses
                     Nodes(N(entry.Key).children).All(item => PresentListItem(item)));
             densePredicateLayouts.Add(root, dense);
             return dense;
+        }
+
+        void PublishPredicateTree(int call, RecordPredicate predicate, RecordBinding root, Field[] layout)
+        {
+            foreach (var child in predicate.Children)
+            {
+                int name = RecordReadName(N(child.Source), c);
+                var field = layout.FirstOrDefault(field => field.Name == name);
+                if (field == null || field.Optional || field.MethodSymbol != 0 || !Reads.TryAdd(child.Source, field))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. A nested predicate needs a typed list field.");
+                if (child.Records == null)
+                {
+                    if (!DenseRecordStringFields(root, layout, requireDenseRows: true).Any(field => field.Name == name) ||
+                        !stringDensity.FieldReadPreservesDensity(child.Source))
+                        throw new MlirTypedRejectionException("Dynamic code is disabled. A nested predicate needs a dense string field.");
+                    DenseStringArrayFieldReads.Add(child.Source);
+                    RequiredStringFieldPredicates.Add(child.Call);
+                    continue;
+                }
+                var elements = nestedFields.GetValueOrDefault(root)?.GetValueOrDefault(name);
+                if (field.RowLayout == null || elements == null || !HasLayout(elements) ||
+                    !SameFieldLayout(field.RowLayout, layouts[valid[elements]]) || !DensePredicateLayout(valid[elements]))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. A nested predicate needs a dense record list field.");
+                RecursiveListFields.Add(child.Source);
+                PublishPredicateTree(child.Call, child.Records, valid[elements], field.RowLayout);
+            }
+            PublishRecordPredicate(call, predicate, layout, c);
         }
 
         foreach (var (group, records) in callbackRecords)

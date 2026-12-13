@@ -890,9 +890,6 @@ internal sealed partial class MlirPlainClasses
                     throw new MlirTypedRejectionException("Dynamic code is disabled. Mapping records requires a shared field layout.");
                 PublishRecordMap(call, map, layout);
             }
-        if (list.Predicates != null)
-            foreach (var (call, predicate) in list.Predicates)
-                PublishRecordPredicate(call, predicate, layout, c);
         if (list.Flow is {} flow)
         {
             if (flow.HasDefault) DefaultRecordParameters.Add(list.Symbol);

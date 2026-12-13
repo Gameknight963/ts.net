@@ -360,6 +360,8 @@ internal sealed partial class MlirCapturePlan
             result.PlanPrimitiveLocals(c);
             result.PlanNumberStringArrayIterations(c);
             result.PlanStringArrayCallbacks(c, mapping: false);
+            if (result.PlainClasses.RequiredStringFieldPredicates.Any(call => !result.StringPredicates.ContainsKey(call)))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A nested predicate needs a closed typed string callback.");
             result.TrimLocalArrowCaptures(c);
         }
         if (!result.Enabled) return result;

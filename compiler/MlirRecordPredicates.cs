@@ -5,16 +5,20 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
-    internal sealed record RecordPredicate(int Source, int Function, int Expression, int Item, int Index, bool Some, int[] Reads);
+    internal sealed record RecordPredicate(int Source, int Function, int Expression, int Item, int Index, bool Some,
+        int[] Reads, NestedPredicate[] Children);
+    internal sealed record NestedPredicate(int Call, int Source, RecordPredicate Records);
     internal readonly Dictionary<int, (RecordPredicate Predicate, Field[] Layout)> RecordPredicates = [];
+    internal readonly HashSet<int> RequiredStringFieldPredicates = [];
 
     static RecordPredicate PlanRecordPredicate(int id, int source, bool some, Compiler c, MlirCapturePlan captures,
-        int[] incoming)
+        int[] incoming, int remaining = 16)
     {
         Node N(int node) => node == 0 ? default : get_node(node, c);
         int Parent(int node) => captures.Parents.at(node);
         bool Scalar(Node node, TypeKind type) => node.type != 0 && get_type(node.type, c).kind == type;
 
+        if (remaining == 0) return null;
         int argument = N(id).children;
         var arrow = N(argument);
         if (incoming[id] != 1 || incoming[source] != 1 || incoming[argument] != 1 ||
@@ -38,6 +42,7 @@ internal sealed partial class MlirPlainClasses
         if (exit is not { kind: NodeKind.Return, left: not 0, next: 0 }) return null;
 
         var reads = new List<int>();
+        var children = new List<NestedPredicate>();
         var pending = new Stack<int>();
         pending.Push(exit.left);
         while (pending.TryPop(out int current))
@@ -47,7 +52,24 @@ internal sealed partial class MlirPlainClasses
                     NodeKind.ResolveThis or NodeKind.Assign or NodeKind.Update or NodeKind.Construct ||
                 node.kind == NodeKind.Unary && is_text(get_token(node.token, c).text, "delete", c))
                 return null;
-            if (node.kind == NodeKind.Call && !ConsoleLog(node)) return null;
+            if (node.kind == NodeKind.Call && !ConsoleLog(node))
+            {
+                int someSource = MlirCapturePlan.MethodReceiver(node, "some", c);
+                int receiver = someSource != 0 ? someSource : MlirCapturePlan.MethodReceiver(node, "every", c);
+                var field = N(receiver);
+                if (receiver == 0 || incoming[receiver] != 1 || RecordReadName(field, c) == 0 ||
+                    N(field.left) is not { kind: NodeKind.Name } row || row.symbol != item.symbol ||
+                    incoming[field.left] != 1)
+                    return null;
+                RecordPredicate nested = null;
+                if (!MlirCapturePlan.HasStringArrayElements(field, c))
+                {
+                    nested = PlanRecordPredicate(current, receiver, someSource != 0, c, captures, incoming, remaining - 1);
+                    if (nested == null) return null;
+                }
+                children.Add(new(current, receiver, nested));
+                continue;
+            }
             if (node.kind == NodeKind.Name)
             {
                 if (node.symbol == item.symbol)
@@ -67,7 +89,7 @@ internal sealed partial class MlirPlainClasses
             for (int child = node.children; child != 0 && child != node.fourth; child = N(child).next)
                 pending.Push(child);
         }
-        return new(source, function.symbol, exit.left, item.symbol, index.symbol, some, reads.ToArray());
+        return new(source, function.symbol, exit.left, item.symbol, index.symbol, some, reads.ToArray(), children.ToArray());
 
         bool ConsoleLog(Node call)
         {
