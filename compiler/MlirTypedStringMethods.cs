@@ -165,8 +165,7 @@ internal sealed partial class MlirFrontend
         bool HasTypedStringReceiver(int id) => owner.IsStringReceiver(N(id)) || IsProjectedPrimitiveString(id) ||
             owner.captures.PlainClasses.Reads.TryGetValue(id, out var field) &&
                 owner.ClrFieldType(field) is ("!tsnet.string" or "!tsnet.optional_string") ||
-            owner.captures.RegExpMatchReads.TryGetValue(id, out var member) &&
-                member is MlirCapturePlan.RegExpMatchMember.Capture or MlirCapturePlan.RegExpMatchMember.Input;
+            owner.captures.IsRegExpStringRead(id);
 
         bool TryTypedStringMethod(Node call, out Value result)
         {

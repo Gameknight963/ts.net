@@ -748,7 +748,7 @@ internal sealed partial class MlirPlainClasses
                   (MlirCapturePlan.HasStringArrayElements(N(id), c) &&
                       (captures.IsTypedStringArrayExpression(id, c, requirePresent: true) ||
                        StringArrayFieldLiteral(id) != 0) ? MlirCapturePlan.StringArrayStorage : null) ??
-                  OptionalStringStorage(id, c) ??
+                  TypedRecordStringStorage(id) ??
                   PrimitiveParameterFieldStorage(id) ??
                   (N(id).kind == NodeKind.Array && !ListLiterals.ContainsKey(id) &&
                       recursiveFieldNames.Contains(N(captures.Parents.at(id)).name) &&
@@ -1209,8 +1209,11 @@ internal sealed partial class MlirPlainClasses
             };
         }
 
+        string TypedRecordStringStorage(int id) => captures.IsRegExpStringRead(id)
+            ? "!tsnet.optional_string" : OptionalStringStorage(id, c);
+
         bool CanWriteOptionalString(int id) => MlirCapturePlan.IsExplicitUndefined(id, c) ||
-            N(id).kind is not (NodeKind.Assert or NodeKind.Null) && OptionalStringStorage(id, c) != null;
+            N(id).kind is not (NodeKind.Assert or NodeKind.Null) && TypedRecordStringStorage(id) != null;
 
         bool InitializerOverwritten(RecordBinding binding, int name)
         {

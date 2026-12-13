@@ -45,7 +45,8 @@ internal sealed partial class MlirCapturePlan
             if (receiver != 0)
             {
                 var text = get_node(receiver, c);
-                return text.type != 0 && get_type(text.type, c).kind == TypeKind.String;
+                return IsRegExpStringRead(receiver) ||
+                    text.type != 0 && get_type(text.type, c).kind == TypeKind.String;
             }
             id = StringArraySliceReceiver(node, c);
         }
@@ -74,6 +75,19 @@ internal sealed partial class MlirCapturePlan
         int receiver = MethodReceiver(call, "slice", c);
         if (receiver != 0) return receiver;
         return call.children == 0 || get_node(call.children, c).next == 0 ? MethodReceiver(call, "splice", c) : 0;
+    }
+
+    void PlanRegExpSplitArrays(Compiler c)
+    {
+        foreach (int read in RegExpMatchReads.Keys)
+        {
+            if (!IsRegExpStringRead(read)) continue;
+            int member = Parents.at(read);
+            int call = Parents.at(member);
+            if (call == 0 || MethodReceiver(get_node(call, c), "split", c) != read) continue;
+            PlanTypedArrays(c);
+            return;
+        }
     }
 
     internal bool SupportsTypedArrayIteration(int id, Node loop, TypeKind element, Compiler c)

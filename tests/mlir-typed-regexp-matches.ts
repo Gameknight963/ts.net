@@ -57,3 +57,24 @@ try {
     // @ts-expect-error Exercise the null match separately from a missing capture.
     console.log(hasUndefinedText.test(noCapture[1]));
 } catch { console.log("missing match"); }
+
+interface Metadata { index?: string; file?: string; columnCount?: number }
+
+function collectMetadata(input: string): Metadata[] {
+    const metadata: Metadata[] = [];
+    const match = /^(index: )?(.*)$/.exec(input);
+    if (match) {
+        const row: Metadata = {};
+        metadata.push(row);
+        row.index = match[1];
+        const columns = match[2].split("|", 2);
+        row.file = columns[0];
+        row.columnCount = columns.length;
+    }
+    return metadata;
+}
+
+const named = collectMetadata("index: old|new|extra")[0];
+const unnamed = collectMetadata("new")[0];
+console.log(named.index, named.file, named.columnCount);
+console.log(unnamed.index === undefined, unnamed.file, unnamed.columnCount);

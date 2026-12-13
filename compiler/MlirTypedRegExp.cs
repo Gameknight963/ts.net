@@ -28,6 +28,9 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, int> RegExpMissingCaptures = [];
     internal readonly Dictionary<int, RegExpMatchMember> RegExpMatchReads = [];
 
+    internal bool IsRegExpStringRead(int id) => RegExpMatchReads.TryGetValue(id, out var member) &&
+        member is RegExpMatchMember.Capture or RegExpMatchMember.Input;
+
     internal bool IsCaptureFreeRegExp(int id, Compiler c,
         ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations)
     {
