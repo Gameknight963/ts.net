@@ -13,7 +13,8 @@ internal sealed partial class MlirCapturePlan
         Node N(int id) => get_node(id, c);
         bool ErasedRequired(Node parameter) => !parameter.constant && get_type(parameter.type, c).kind == TypeKind.Any &&
             OrdinaryForwardingParameter(parameter);
-        bool Candidate(Node parameter) => parameter.type != 0 && !EmptyOptionParameters.Contains(parameter.symbol) && (beforeLocalArrows
+        bool Candidate(Node parameter) => parameter.type != 0 && !EmptyOptionParameters.Contains(parameter.symbol) &&
+            !ProjectedCallbackArguments.Contains(parameter.symbol) && !ProjectedCallbackBindings.Contains(parameter.symbol) && (beforeLocalArrows
             ? ErasedRequired(parameter) && (!Captured.Contains(parameter.symbol) || CapturedOnlyByLocalArrows(parameter.symbol))
             : !Captured.Contains(parameter.symbol) && !OmittedParameters.Contains(parameter.symbol) &&
                 (ErasedRequired(parameter) || MlirPlainClasses.OptionalRecordCandidate(parameter, c)));

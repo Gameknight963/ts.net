@@ -500,6 +500,7 @@ try {
         'mlir-scheduled-record-parameters','mlir-scheduled-record-parameters-escape',
         'mlir-scheduled-list-callback','mlir-scheduled-list-callback-effect','mlir-scheduled-list-callback-multiple',
         'mlir-scheduled-list-callback-late-guard',
+        'mlir-forwarded-list-callback','mlir-forwarded-list-callback-multiple',
         'mlir-typed-string-array-predicates','mlir-typed-string-array-predicates-escape',
         'mlir-typed-record-copies','mlir-typed-record-copies-prototype',
         'mlir-typed-tuple-record-forwarding','mlir-typed-tuple-record-forwarding-missing','mlir-typed-tuple-record-arrays',
@@ -544,6 +545,7 @@ try {
                 'mlir-scheduled-record-parameters-escape',
                 'mlir-scheduled-list-callback-effect','mlir-scheduled-list-callback-multiple',
                 'mlir-scheduled-list-callback-late-guard',
+                'mlir-forwarded-list-callback-multiple',
                 'mlir-typed-empty-string-array-mixed',
                 'mlir-typed-bounded-split-optional-capture','mlir-typed-bounded-split-shrink',
                 'mlir-typed-singleton-list-parameter-reassigned',
@@ -572,6 +574,19 @@ try {
         }
         dotnet compiler/bin/Release/net10.0/tsnetc.dll @options --emit-mlir "$directory/selected.mlir" $source "$directory/App.dll"
         if($LASTEXITCODE){throw "Typed or compatibility compilation failed: $fixture"}
+        if($fixture -eq 'mlir-forwarded-list-callback'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.func @forward_f\d+\([^\r\n]*: i1, [^\r\n]*: i1\)' -or
+                $typedOutput -notmatch 'func\.func private @Relay_go_f\d+\([^\r\n]*: i1\)' -or
+                $typedOutput -notmatch 'func\.call @Relay_send_f\d+\([^\r\n]*\) : \(!tsnet\.number, i1\)' -or
+                $typedOutput -match 'tsnet\.clr_delegate_call|func\.call @__tsnet_(frame_|call_)'){
+                throw 'Expected Boolean callback arguments through direct functions and class methods'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation must emit the same forwarded callback calls'
+            }
+        }
         if($fixture -eq 'mlir-scheduled-list-callback'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func\.func @run_f\d+\([^\r\n]*: i1\) -> !tsnet\.clr_record_list' -or

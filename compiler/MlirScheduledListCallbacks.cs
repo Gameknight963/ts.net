@@ -7,7 +7,9 @@ internal sealed partial class MlirCapturePlan
 {
     internal readonly Dictionary<int, MlirPlainClasses.RootCallSites> ScheduledListCallbackSites = [];
     readonly Dictionary<int, int> scheduledCallbackPresence = [];
+    readonly Dictionary<int, int> scheduledCallbackCallOwners = [];
     internal readonly HashSet<int> ElidedScheduledCallbackReads = [];
+    sealed record CallbackFormal(int Host, int Function, int[] Actuals, int[] Calls);
 
     void PlanScheduledListCallbacks(Compiler c, ScheduledRoutes routes)
     {
@@ -19,107 +21,174 @@ internal sealed partial class MlirCapturePlan
         var definitions = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var values = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.FunctionValue)
             .ToLookup(id => N(id).symbol);
-        foreach (var sites in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming))
+        var formals = new Dictionary<int, CallbackFormal>();
+        var destinations = new Dictionary<int, int>();
+        var ambiguous = new HashSet<int>();
+        foreach (var sites in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming)
+            .Where(sites => RootFunctions.ContainsKey(sites.Function.symbol))
+            .Concat(PlainClasses.ClosedClassCallSites(c, this, names, incoming)))
         {
-            if (!RootFunctions.ContainsKey(sites.Function.symbol)) continue;
-            int host = get_symbol(sites.Function.symbol, c).function;
+            int function = sites.Function.symbol;
+            int host = get_symbol(function, c).function;
             int position = 0;
             foreach (int parameterId in MlirPlainClasses.CallbackNodes(c, sites.Function.children))
             {
                 int ordinal = position++;
                 var parameter = N(parameterId);
                 int symbol = parameter.symbol;
-                if (!Captured.Contains(symbol) || !OrdinaryForwardingParameter(parameter) ||
+                if (!OrdinaryForwardingParameter(parameter) ||
                     parameter.type == 0 || get_type(parameter.type, c).kind is not (TypeKind.Shape or TypeKind.Any) ||
-                    definitions[symbol].Count() != 1 || BindingAlreadyTyped(symbol)) continue;
+                    definitions[symbol].Count() != 1 || BindingAlreadyTyped(symbol) ||
+                    IsOmittedOptionBinding(symbol) || EmptyOptionParameters.Contains(symbol)) continue;
+                var actuals = sites.Arguments.Select(arguments => arguments[ordinal]).ToArray();
+                if (!formals.TryAdd(symbol, new(host, function, actuals, sites.Calls))) return;
+                foreach (var (call, actual) in sites.Calls.Zip(actuals))
+                    if (actual != 0 && incoming[actual] == 1 && incoming[call] == 1 && Parents.at(actual) == call &&
+                        !destinations.TryAdd(actual, symbol)) ambiguous.Add(actual);
+            }
+        }
 
-                Node target = default;
-                var actuals = new Dictionary<int, Node>();
-                bool absent = false;
-                if (!sites.Arguments.All(arguments => AcceptActual(arguments[ordinal])) || !absent || target.symbol == 0)
-                    continue;
-                var calls = new List<int>();
-                if (!names[symbol].All(AcceptRead) || calls.Count == 0) continue;
-                ScheduledListCallbackSites.Add(target.symbol,
-                    new(target, calls.ToArray(), calls.Select(call => new[] { N(call).children }).ToArray()));
-                scheduledCallbackPresence.Add(symbol, host);
-                ProjectedCallbackArguments.Add(symbol);
-                ProjectedCallbackBindings.Add(symbol);
-                foreach (var (argument, function) in actuals)
-                    ProjectedCallbackOptionValues.Add(argument, (default, function));
-                TypedCallbackTargets.Add(target.symbol);
-                VoidCallbackTargets.Add(target.symbol);
-                foreach (int call in calls)
-                {
-                    TypedCallbackCalls.Add(call, target);
-                    DirectCallbackCalls.Add(call);
-                    ElidedScheduledCallbackReads.Add(N(call).left);
-                }
+        foreach (int seed in formals.Keys)
+        {
+            if (!Captured.Contains(seed) || scheduledCallbackPresence.ContainsKey(seed) ||
+                !names[seed].Any(read => GuardedInvocation(read, seed) != 0)) continue;
+            Node target = default;
+            var leaves = new Dictionary<int, Node>();
+            var calls = new HashSet<int>();
+            var members = new HashSet<int> { seed };
+            var pending = new Queue<int>();
+            pending.Enqueue(seed);
+            bool absent = false, valid = true;
+            while (valid && pending.TryDequeue(out int member))
+            {
+                valid = !BindingAlreadyTyped(member) &&
+                    formals[member].Actuals.All(actual => AcceptActual(actual, member)) &&
+                    names[member].All(read => AcceptRead(read, member));
+            }
+            if (!valid || !absent || target.symbol == 0 || calls.Count == 0) continue;
 
-                bool AcceptActual(int actual)
+            ScheduledListCallbackSites.Add(target.symbol,
+                new(target, calls.ToArray(), calls.Select(call => new[] { N(call).children }).ToArray()));
+            foreach (int member in members)
+            {
+                var formal = formals[member];
+                scheduledCallbackPresence.Add(member, formal.Host);
+                ProjectedCallbackArguments.Add(member);
+                ProjectedCallbackBindings.Add(member);
+                foreach (int call in formal.Calls) scheduledCallbackCallOwners[call] = formal.Function;
+            }
+            foreach (var (argument, function) in leaves)
+                ProjectedCallbackOptionValues.Add(argument, (default, function));
+            TypedCallbackTargets.Add(target.symbol);
+            VoidCallbackTargets.Add(target.symbol);
+            foreach (int call in calls)
+            {
+                TypedCallbackCalls.Add(call, target);
+                DirectCallbackCalls.Add(call);
+                ElidedScheduledCallbackReads.Add(N(call).left);
+            }
+
+            void Follow(int symbol)
+            {
+                if (members.Add(symbol)) pending.Enqueue(symbol);
+            }
+
+            bool AcceptActual(int actual, int destination)
+            {
+                if (actual == 0) { absent = true; return true; }
+                if (ambiguous.Contains(actual) || destinations.GetValueOrDefault(actual) != destination ||
+                    ProjectedCallbackOptionValues.ContainsKey(actual)) return false;
+                if (IsExplicitUndefined(actual, c))
                 {
-                    if (actual == 0) { absent = true; return true; }
-                    if (incoming[actual] != 1 || ProjectedCallbackOptionValues.ContainsKey(actual)) return false;
-                    if (IsExplicitUndefined(actual, c))
-                    {
-                        absent = true;
-                        actuals.TryAdd(actual, default);
-                        return true;
-                    }
-                    var value = N(actual);
-                    if (value is not { kind: NodeKind.FunctionValue, symbol: not 0, left: not 0,
-                            right: 0, third: 0, fourth: 0, children: 0, constant: false } ||
-                        Owner(actual) != 0 || ScheduledListCallbackSites.ContainsKey(value.symbol) ||
-                        TypedCallbackTargets.Contains(value.symbol) || names.Contains(value.symbol) ||
-                        values[value.symbol].Count() != 1 || Parents.at(value.left) != actual ||
-                        get_symbol(value.symbol, c).function != value.left) return false;
-                    var function = N(value.left);
-                    if (function is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0,
-                            fourth: 0, children: not 0, internal_continuation: false } ||
-                        function.symbol != value.symbol || !HasOnlyBareReturns(function.left, c) ||
-                        target.symbol != 0 && target.symbol != function.symbol) return false;
-                    var formal = N(function.children);
-                    if (formal.next != 0 || !OrdinaryForwardingParameter(formal) ||
-                        formal.type == 0 || get_type(formal.type, c).kind != TypeKind.Array) return false;
-                    target = function;
-                    actuals.TryAdd(actual, function);
+                    absent = true;
+                    leaves.TryAdd(actual, default);
                     return true;
                 }
-
-                bool AcceptRead(int read)
+                var value = N(actual);
+                if (value.kind == NodeKind.Name && formals.ContainsKey(value.symbol))
                 {
-                    int parent = Parents.at(read);
-                    var use = N(parent);
-                    if (incoming[read] != 1 || parent == 0 || incoming[parent] != 1 || use.left != read) return false;
-                    if (use.kind == NodeKind.If) return true;
-                    if (use is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0, children: not 0 } ||
-                        N(use.children) is { kind: NodeKind.Spread } or { next: not 0 } ||
-                        N(Parents.at(parent)) is not { kind: NodeKind.Expression } statement ||
-                        statement.left != parent || TypedCallbackCalls.ContainsKey(parent) ||
-                        !schedulers.TryGetValue(Owner(parent), out int scheduler)) return false;
-                    // The registration runs only in this true arm. The formal
-                    // has no writes, so the later invocation has the same target.
-                    for (int child = scheduler, ancestor = Parents.at(child); ancestor != 0;
-                         child = ancestor, ancestor = Parents.at(child))
-                    {
-                        if (incoming[ancestor] != 1) return false;
-                        var guard = N(ancestor);
-                        if (guard.kind == NodeKind.Function) return false;
-                        if (guard.kind != NodeKind.If || guard.right != child ||
-                            N(guard.left) is not { kind: NodeKind.Name } condition || condition.symbol != symbol) continue;
-                        calls.Add(parent);
-                        return true;
-                    }
-                    return false;
+                    Follow(value.symbol);
+                    return true;
                 }
+                if (value is not { kind: NodeKind.FunctionValue, symbol: not 0, left: not 0,
+                        right: 0, third: 0, fourth: 0, children: 0, constant: false } ||
+                    Owner(actual) != 0 || ScheduledListCallbackSites.ContainsKey(value.symbol) ||
+                    TypedCallbackTargets.Contains(value.symbol) || names.Contains(value.symbol) ||
+                    values[value.symbol].Count() != 1 || Parents.at(value.left) != actual ||
+                    get_symbol(value.symbol, c).function != value.left) return false;
+                var function = N(value.left);
+                if (function is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0,
+                        fourth: 0, children: not 0, internal_continuation: false } ||
+                    function.symbol != value.symbol || !HasOnlyBareReturns(function.left, c) ||
+                    target.symbol != 0 && target.symbol != function.symbol) return false;
+                var formal = N(function.children);
+                if (formal.next != 0 || !OrdinaryForwardingParameter(formal) ||
+                    formal.type == 0 || get_type(formal.type, c).kind != TypeKind.Array) return false;
+                target = function;
+                leaves.TryAdd(actual, function);
+                return true;
             }
+
+            bool AcceptRead(int read, int symbol)
+            {
+                if (ambiguous.Contains(read)) return false;
+                if (destinations.TryGetValue(read, out int destination))
+                {
+                    Follow(destination);
+                    return true;
+                }
+                int parent = Parents.at(read);
+                if (incoming[read] != 1 || parent == 0 || incoming[parent] != 1 || N(parent).left != read) return false;
+                if (N(parent).kind == NodeKind.If) return true;
+                int call = GuardedInvocation(read, symbol);
+                return call != 0 && calls.Add(call);
+            }
+        }
+
+        int GuardedInvocation(int read, int symbol)
+        {
+            int parent = Parents.at(read);
+            var use = N(parent);
+            if (incoming[read] != 1 || parent == 0 || incoming[parent] != 1 || use.left != read ||
+                use is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0, children: not 0 } ||
+                N(use.children) is { kind: NodeKind.Spread } or { next: not 0 } ||
+                N(Parents.at(parent)) is not { kind: NodeKind.Expression } statement ||
+                statement.left != parent || TypedCallbackCalls.ContainsKey(parent) ||
+                !schedulers.TryGetValue(Owner(parent), out int scheduler)) return 0;
+            // The registration runs only in this true arm. The formal
+            // has no writes, so the later invocation has the same target.
+            for (int child = scheduler, ancestor = Parents.at(child); ancestor != 0;
+                 child = ancestor, ancestor = Parents.at(child))
+            {
+                if (incoming[ancestor] != 1) return 0;
+                var guard = N(ancestor);
+                if (guard.kind == NodeKind.Function) return 0;
+                if (guard.kind == NodeKind.If && guard.right == child &&
+                    N(guard.left) is { kind: NodeKind.Name } condition && condition.symbol == symbol) return parent;
+            }
+            return 0;
         }
     }
 
     void ValidateScheduledListCallbacks(Compiler c)
     {
+        var classFunctions = scheduledCallbackCallOwners.Values.Where(symbol => !RootFunctions.ContainsKey(symbol)).ToHashSet();
+        if (scheduledCallbackCallOwners.Any(entry => !HasOriginalTarget(entry.Key, entry.Value)))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A forwarded callback needs its original call target.");
+        if (classFunctions.Count != 0 && PlainClasses.ClassMethodCalls.Any(call =>
+                classFunctions.Contains(PlainClasses.Calls[call]) && !scheduledCallbackCallOwners.ContainsKey(call)))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A forwarded callback needs closed class call sites.");
         if (ScheduledListCallbackSites.Values.Any(sites => !PlainClasses.Lists.ContainsKey(
                 get_node(sites.Function.children, c).symbol)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A scheduled callback needs a proven record list argument.");
+
+        bool HasOriginalTarget(int call, int function)
+        {
+            if (!RootFunctions.ContainsKey(function))
+                return PlainClasses.ClassMethodCalls.Contains(call) && PlainClasses.Calls.GetValueOrDefault(call) == function;
+            var callee = get_node(get_node(call, c).left, c);
+            return callee.kind == NodeKind.Name && (callee.symbol == function ||
+                ModuleFunctionAliases.GetValueOrDefault(callee.symbol).symbol == function);
+        }
     }
 }
