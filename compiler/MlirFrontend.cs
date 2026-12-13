@@ -3603,6 +3603,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             Effect(logArguments.Packed ? "__tsnet_log_packed_arguments" : "__tsnet_log_arguments", logArguments.Value); return new("", "void");
                         }
                         var value = Expression(n.children);
+                        if (value.Type == PrimitiveValueStorage)
+                        {
+                            Effect("__tsnet_log_string", ConsoleText(value, n));
+                            return new("", "void");
+                        }
                         if (value.Addition != null) value = Convert(value, "!tsnet.value", n);
                         if (owner.NoDynamic && (value.Missing || value.Type == "void"))
                         {
@@ -3950,7 +3955,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         EmitVoidReturn();
                         break;
                     }
-                    EmitReturn(n.left != 0 ? Expression(n.left) :
+                    EmitReturn(owner.StorageType(function.Value) == PrimitiveValueStorage
+                        ? PrimitiveReturn(n.left, function.Value) : n.left != 0 ? Expression(n.left) :
                         owner.captures.PlainClasses.BareRowReturns.Contains(id)
                             ? MissingRecord(owner.StorageType(function.Value)) : MissingReturn(function.Value), function.Value);
                     break;

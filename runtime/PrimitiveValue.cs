@@ -29,6 +29,15 @@ public readonly struct PrimitiveValue
         _ => "undefined"
     };
 
+    public static string ConsoleText(PrimitiveValue value) => value.tag switch
+    {
+        Tag.Null => "null",
+        Tag.Number => Js.MlirConsoleNumberText(value.number),
+        Tag.String => value.text,
+        Tag.Boolean => value.number != 0 ? "true" : "false",
+        _ => "undefined"
+    };
+
     public static double AsNumber(PrimitiveValue value) => value.number;
     public static double ToNumber(PrimitiveValue value) => value.tag == Tag.String
         ? Js.MlirParseNumber(value.text) : NonStringNumber(value);

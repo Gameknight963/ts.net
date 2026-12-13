@@ -339,10 +339,10 @@ internal sealed partial class MlirCapturePlan
             result.PlanByteLengthNumberArguments(c);
             result.PlanNumberStringArrayResults(c);
             result.PlanMixedArrayMethodParameters(c);
+            result.PlanClosedScalarReturns(c);
             result.PlanPrimitiveLocals(c);
             result.PlanNumberStringArrayIterations(c);
             result.PlanStringPredicates(c);
-            result.PlanClosedScalarReturns(c);
             result.TrimLocalArrowCaptures(c);
         }
         if (!result.Enabled) return result;
