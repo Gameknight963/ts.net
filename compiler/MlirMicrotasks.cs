@@ -224,6 +224,12 @@ internal sealed partial class MlirCapturePlan
             string storage = ScalarClosureStorage(binding.Storage, c);
             MlirPlainClasses.Field[] rowLayout = null;
             int arrayLiteral = 0;
+            if (PlainClasses.PendingScheduledRecordLists.Contains(symbol))
+            {
+                storage = PlainClasses.SparseRecordLists.Contains(symbol)
+                    ? MlirPlainClasses.NumericRecordMapStorage : "!tsnet.clr_record_list";
+                rowLayout = PlainClasses.Lists[symbol];
+            }
             if (binding.IsParameter)
             {
                 if (storage == null || !OrdinaryForwardingParameter(binding.Source) ||
@@ -239,13 +245,7 @@ internal sealed partial class MlirCapturePlan
                 if (block != body && (Parents.at(block) != body || !IsDeclaratorGroup(block, incoming, c))) continue;
                 if (storage == null)
                 {
-                    if (PlainClasses.PendingScheduledSparseRecordLists.Contains(symbol))
-                    {
-                        storage = MlirPlainClasses.NumericRecordMapStorage;
-                        rowLayout = PlainClasses.Lists[symbol];
-                    }
-                    else
-                        storage = ScheduledArrayStorage(binding.Storage, incoming, c, out arrayLiteral);
+                    storage = ScheduledArrayStorage(binding.Storage, incoming, c, out arrayLiteral);
                     if (storage == null || !reads.All(read =>
                             MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true))) continue;
                 }
@@ -318,7 +318,7 @@ internal sealed partial class MlirCapturePlan
                         (field.Storage == StringArrayStorage ? StringArrayLiterals : NumericArrayLiterals).Add(literal);
                 }
                 VisitorStateFields.Add(symbol, field);
-                PlainClasses.PendingScheduledSparseRecordLists.Remove(symbol);
+                PlainClasses.PendingScheduledRecordLists.Remove(symbol);
                 Captured.Remove(symbol);
             }
             foreach (int target in targets)

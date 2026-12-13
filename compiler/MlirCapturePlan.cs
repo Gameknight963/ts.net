@@ -447,8 +447,8 @@ internal sealed partial class MlirCapturePlan
             }
             else if (omittedGuards == null && result.Enabled && result.FindGetterBranches(c) is { Count: > 0 } proved)
                 return Create(c, typedModuleStorage, proved);
-            if (result.PlainClasses.PendingScheduledSparseRecordLists.Count != 0)
-                throw new MlirTypedRejectionException("Dynamic code is disabled. A sparse record array capture requires a runtime lexical frame.");
+            if (result.PlainClasses.PendingScheduledRecordLists.Count != 0)
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A record list capture requires a runtime lexical frame.");
         }
         if (!result.Enabled) return result;
         // All declaration objects are created once per entry run. Even a direct

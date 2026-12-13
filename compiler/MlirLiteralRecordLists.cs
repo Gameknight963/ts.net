@@ -19,7 +19,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> RecordListReverseReceivers = [];
     internal readonly Dictionary<int, int?> RecordListWrites = [];
     internal readonly HashSet<int> SparseRecordLists = [];
-    internal readonly HashSet<int> PendingScheduledSparseRecordLists = [];
+    internal readonly HashSet<int> PendingScheduledRecordLists = [];
     internal readonly HashSet<int> SparseRecordLiterals = [];
     internal readonly HashSet<int> OptionalRecordListResults = [];
     internal readonly HashSet<int> UndefinedRecordListReturns = [];
@@ -35,6 +35,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly HashSet<int> UndefinedReturns = [];
         internal readonly HashSet<int> NullableValues = [];
         internal readonly HashSet<int> PresentChoices = [];
+        internal readonly HashSet<int> ScheduledParameters = [];
     }
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, HashSet<int> Copies,
@@ -707,13 +708,16 @@ internal sealed partial class MlirPlainClasses
                 defaultListBindings.UnionWith(flow.Bindings.Keys);
             }
 
-            bool CanBindList(int symbol, bool moduleBinding = false) => !defaultListBindings.Contains(symbol) &&
-                (moduleBinding || !captures.Captured.Contains(symbol)) && !captures.StaticBindings.ContainsKey(symbol) &&
+            bool CanBindList(int symbol, bool moduleBinding = false, bool scheduledParameter = false) =>
+                !defaultListBindings.Contains(symbol) &&
+                (moduleBinding || scheduledParameter || !captures.Captured.Contains(symbol)) &&
+                !captures.StaticBindings.ContainsKey(symbol) &&
                 !captures.TypedArrayBindings.ContainsKey(symbol) && !Lists.ContainsKey(symbol) &&
                 !LocalInstances.ContainsKey(symbol);
 
-            bool AddListBinding(int symbol, bool moduleBinding) =>
-                symbol != list && CanBindList(symbol, moduleBinding) && flow.Bindings.TryAdd(symbol, moduleBinding);
+            bool AddListBinding(int symbol, bool moduleBinding, bool scheduledParameter = false) =>
+                symbol != list && CanBindList(symbol, moduleBinding, scheduledParameter) &&
+                flow.Bindings.TryAdd(symbol, moduleBinding);
 
             bool AssignListLocal(int assignment, int destination)
             {
@@ -791,12 +795,15 @@ internal sealed partial class MlirPlainClasses
                 int symbol = parameter.symbol;
                 argumentBindings.Add(reference, symbol);
                 if (requiredArguments.ContainsKey(symbol)) return true;
+                bool scheduledParameter = captures.Captured.Contains(symbol) &&
+                    captures.IsScheduledRecordCallCandidate(target.Sites.Function.symbol);
                 if (parameter.constant || !OrdinaryForwardingParameter(parameter) || parameter.type == 0 ||
                     get_type(parameter.type, c).kind is not (TypeKind.Array or TypeKind.Any) &&
                         !captures.ClosedArrayParameters.Contains(symbol) ||
                     declarations[symbol].Count() != 1 ||
                     !captures.Declarations.TryGetValue(parameterId, out var declaration) || !declaration.IsParameter ||
-                    !AddListBinding(symbol, false)) return false;
+                    !AddListBinding(symbol, false, scheduledParameter)) return false;
+                if (scheduledParameter) flow.ScheduledParameters.Add(symbol);
                 requiredArguments.Add(symbol, target.Sites.Arguments.Select(arguments => arguments[position]).ToArray());
                 TrackLocalCall(target.Sites);
                 // Record all writes now so a use of the parameter cannot be
@@ -1187,7 +1194,7 @@ internal sealed partial class MlirPlainClasses
         {
             Lists.Add(list.Symbol, layout);
             if (list.ScheduledCapture)
-                PendingScheduledSparseRecordLists.Add(list.Symbol);
+                PendingScheduledRecordLists.Add(list.Symbol);
             else if (!list.Module && captures.Captured.Contains(list.Symbol))
                 captures.LocalRecordCaptures.Add(list.Symbol);
         }
@@ -1215,6 +1222,7 @@ internal sealed partial class MlirPlainClasses
             foreach (var (symbol, moduleAlias) in flow.Bindings)
             {
                 Lists.Add(symbol, layout);
+                if (flow.ScheduledParameters.Contains(symbol)) PendingScheduledRecordLists.Add(symbol);
                 if (moduleAlias)
                 {
                     ModuleLists.Add(symbol);

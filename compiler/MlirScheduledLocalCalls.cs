@@ -110,4 +110,6 @@ internal sealed partial class MlirCapturePlan
 
     internal bool IsScheduledLocalCall(int symbol) =>
         RecursiveImmediateEntries.ContainsKey(symbol) || ScheduledLocalHelpers.Contains(symbol);
+
+    internal bool IsScheduledRecordCallCandidate(int symbol) => scheduledRecordCallCandidates.ContainsKey(symbol);
 }
