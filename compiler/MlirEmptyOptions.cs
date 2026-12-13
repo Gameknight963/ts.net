@@ -204,18 +204,7 @@ internal sealed partial class MlirCapturePlan
 
         // Keep prototype-dependent reads on the ordinary path if the source
         // can get or modify a prototype explicitly.
-        bool MayExposePrototype() => exposesPrototype ??= ids.Any(node =>
-        {
-            var access = N(node);
-            int name = access.kind switch
-            {
-                NodeKind.Property => access.name,
-                NodeKind.String => get_token(access.token, c).text,
-                _ => 0
-            };
-            return name != 0 && (is_text(name, "prototype", c) || is_text(name, "__proto__", c) ||
-                is_text(name, "getPrototypeOf", c) || is_text(name, "setPrototypeOf", c));
-        });
+        bool MayExposePrototype() => exposesPrototype ??= MayExposeObjectPrototype(c);
 
         (int Statement, int Read, bool Taken, int AbsentKey) FindGuard(int id)
         {
@@ -244,6 +233,23 @@ internal sealed partial class MlirCapturePlan
                 N(literal).kind != NodeKind.String) return default;
             return (id, test.left, is_text(get_token(N(literal).token, c).text, "object", c) != negated, 0);
         }
+    }
+
+    internal static bool MayExposeObjectPrototype(Compiler c)
+    {
+        for (int id = 1; id <= c.node_store.count(); id++)
+        {
+            var access = get_node(id, c);
+            int name = access.kind switch
+            {
+                NodeKind.Property => access.name,
+                NodeKind.String => get_token(access.token, c).text,
+                _ => 0
+            };
+            if (name != 0 && (is_text(name, "prototype", c) || is_text(name, "__proto__", c) ||
+                is_text(name, "getPrototypeOf", c) || is_text(name, "setPrototypeOf", c))) return true;
+        }
+        return false;
     }
 
     void SelectEmptyOptions(IEnumerable<(int Symbol, OptionPlan Plan)> bindings, IEnumerable<int> guards)

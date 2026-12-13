@@ -11,7 +11,10 @@ internal sealed class MlirCallbackOptionsLowering(Compiler compiler, MlirCallbac
     readonly ClassFieldPlan originalFields = compiler.ClassFields;
 
     internal sealed record Formal(int Function, int Declaration, int[] Calls, int[] Actuals);
-    sealed record Routing(int Parameter, int Local, int Branch, int EmptyOptions, HashSet<int> Removed);
+    [Flags]
+    enum CallbackInputs { Unknown = 0, Present = 1, Absent = 2 }
+    sealed record Routing(int Parameter, int Local, int Branch, int EmptyOptions, HashSet<int> Removed,
+        CallbackInputs Inputs = CallbackInputs.Unknown);
 
     internal static MlirCallbackOptionsLowering TryCreate(Compiler c, MlirCapturePlan captures)
     {
@@ -31,16 +34,26 @@ internal sealed class MlirCallbackOptionsLowering(Compiler compiler, MlirCallbac
 
         var forwarded = formals.Values.Where(formal => ReadOnlyFormal(formal))
             .ToDictionary(formal => N(formal.Declaration).symbol);
-        var present = new HashSet<int>();
+        var known = new Dictionary<int, CallbackInputs>();
         bool changed;
         do
         {
             changed = false;
             foreach (var formal in forwarded.Values)
-                if (!present.Contains(formal.Declaration) && formal.Actuals.All(IsPresent))
-                    changed |= present.Add(formal.Declaration);
+            {
+                if (known.ContainsKey(formal.Declaration)) continue;
+                var inputs = CollectInputs(formal);
+                // A forwarded object default replaces undefined with an object.
+                if (inputs == CallbackInputs.Unknown ||
+                    inputs.HasFlag(CallbackInputs.Absent) && N(formal.Declaration).left != 0) continue;
+                known.Add(formal.Declaration, inputs);
+                changed = true;
+            }
         } while (changed);
-        plans = plans.Where(plan => formals[plan.Parameter].Actuals.All(IsPresent)).ToArray();
+        bool? exposesPrototype = null;
+        plans = plans.Select(plan => plan with { Inputs = CollectInputs(formals[plan.Parameter]) })
+            .Where(plan => plan.Inputs.HasFlag(CallbackInputs.Present) &&
+                (!plan.Inputs.HasFlag(CallbackInputs.Absent) || CanSkipObjectArm(N(plan.Branch).third))).ToArray();
         if (plans.Length == 0) return null;
 
         var used = new Dictionary<int, Formal>();
@@ -75,7 +88,7 @@ internal sealed class MlirCallbackOptionsLowering(Compiler compiler, MlirCallbac
                 c.node_store.put(plan.Parameter, parameter with
                 {
                     symbol = local.symbol, name = local.name, type = local.type, token = local.token,
-                    left = 0, constant = false
+                    left = 0, constant = plan.Inputs.HasFlag(CallbackInputs.Absent)
                 });
                 c.node_store.put(plan.Local, local with
                 {
@@ -171,19 +184,42 @@ internal sealed class MlirCallbackOptionsLowering(Compiler compiler, MlirCallbac
                 incoming[read] == 1 && MlirPlainClasses.ReadOnlyUse(read, c, captures.Parents));
         }
 
-        bool IsPresent(int id)
+        bool CanSkipObjectArm(int arm)
         {
+            if (arm == 0) return true;
+            var key = N(N(N(arm).left).left);
+            return !MlirPlainClasses.InheritedObjectProperty(get_token(key.token, c).text, c) &&
+                !(exposesPrototype ??= MlirCapturePlan.MayExposeObjectPrototype(c));
+        }
+
+        CallbackInputs CollectInputs(Formal formal)
+        {
+            var result = CallbackInputs.Unknown;
+            foreach (int actual in formal.Actuals)
+            {
+                var input = Input(actual);
+                if (input == CallbackInputs.Unknown) return input;
+                result |= input;
+            }
+            return result;
+        }
+
+        CallbackInputs Input(int id)
+        {
+            if (id == 0) return CallbackInputs.Absent;
+            if (incoming[id] != 1) return CallbackInputs.Unknown;
+            if (MlirCapturePlan.PureCallbackUndefined(id, c)) return CallbackInputs.Absent;
             var value = N(id);
-            if (id == 0 || incoming[id] != 1 || value.symbol == 0 ||
-                value.right != 0 || value.third != 0 || value.fourth != 0 || value.children != 0) return false;
+            if (value.symbol == 0 || value.right != 0 || value.third != 0 ||
+                value.fourth != 0 || value.children != 0) return CallbackInputs.Unknown;
             if (value.kind == NodeKind.FunctionValue)
                 return !value.constant && value.left != 0 && N(value.left).kind == NodeKind.Function &&
-                    N(value.left).symbol == value.symbol;
-            if (value.kind != NodeKind.Name || value.left != 0) return false;
+                    N(value.left).symbol == value.symbol ? CallbackInputs.Present : CallbackInputs.Unknown;
+            if (value.kind != NodeKind.Name || value.left != 0) return CallbackInputs.Unknown;
             return forwarded.TryGetValue(value.symbol, out var formal)
-                ? present.Contains(formal.Declaration)
+                ? known.GetValueOrDefault(formal.Declaration)
                 : captures.RootFunctions.ContainsKey(value.symbol) && !captures.WrittenFunctions.Contains(value.symbol) &&
-                    !definitions.Contains(value.symbol);
+                    !definitions.Contains(value.symbol) ? CallbackInputs.Present : CallbackInputs.Unknown;
         }
     }
 
