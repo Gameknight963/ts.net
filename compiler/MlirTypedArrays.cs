@@ -15,6 +15,8 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> StringArrayConstructions = [];
     internal readonly HashSet<int> StringArrayLiterals = [];
     internal readonly HashSet<int> OptionalStringArrayLocals = [];
+    internal readonly HashSet<int> ProjectedRegExpSplits = [];
+    internal readonly HashSet<int> ProjectedRegExpSplitBindings = [];
     readonly HashSet<int> stringArrayCalls = [];
     readonly HashSet<int> stringArrayConditionals = [];
 
@@ -90,12 +92,78 @@ internal sealed partial class MlirCapturePlan
         }
         if (RegExpConstructions.Count == 0) return;
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
+        int[] incoming = null;
+        ILookup<int, int> names = null;
         for (int id = 1; id <= c.node_store.count(); id++)
         {
             var call = get_node(id, c);
-            if (call.children != 0 && MethodReceiver(call, "split", c) != 0 &&
-                KnownRegExpCaptures(call.children, c, declarations) == PatternCaptures.WholeMatch)
+            if (call.children == 0 || MethodReceiver(call, "split", c) == 0) continue;
+            if (KnownRegExpCaptures(call.children, c, declarations) == PatternCaptures.WholeMatch)
                 WholeMatchSplitSeparators.Add(call.children);
+            if (get_node(call.children, c).next != 0 || OrdinaryCaptureCount(call.children) is not int captureCount) continue;
+            incoming ??= MlirPlainClasses.RecordIncomingEdges(c);
+            if (incoming[id] != 1 || incoming[call.children] != 1) continue;
+
+            // Indices 1 through captureCount belong to the first delimiter,
+            // including capture slots that contain undefined.
+            if (ReadsCapture(id, captureCount))
+            {
+                ProjectedRegExpSplits.Add(call.children);
+                continue;
+            }
+            int declaration = Parents.at(id);
+            if (Declarations.TryGetValue(declaration, out var binding) &&
+                binding is { Scope: > 0, IsParameter: false, IsVar: false, Source: { constant: true } local } &&
+                local.left == id && !Captured.Contains(local.symbol) && declarations[local.symbol].Count() == 1)
+            {
+                names ??= Enumerable.Range(1, c.node_store.count()).Where(node => get_node(node, c).kind == NodeKind.Name)
+                    .ToLookup(node => get_node(node, c).symbol);
+                if (names.Contains(local.symbol) && names[local.symbol].All(reference =>
+                    ReadsCapture(reference, captureCount) && BindingPrecedes(declaration, reference, incoming, c)))
+                {
+                    ProjectedRegExpSplits.Add(call.children);
+                    ProjectedRegExpSplitBindings.Add(local.symbol);
+                    RegExpMatchBindings.Add(local.symbol);
+                }
+            }
+        }
+
+        bool ReadsCapture(int receiver, int captureCount)
+        {
+            int id = Parents.at(receiver);
+            if (id == 0 || incoming[id] != 1 || incoming[receiver] != 1 ||
+                get_node(id, c) is not { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } read ||
+                read.left != receiver || get_node(read.right, c) is not { kind: NodeKind.Number } key ||
+                !MlirPlainClasses.ReadOnlyUse(id, c, Parents)) return false;
+            double index = number(get_token(key.token, c).text, c);
+            return index >= 1 && index <= captureCount && index == Math.Truncate(index);
+        }
+
+        int? OrdinaryCaptureCount(int id)
+        {
+            if (!RegExpConstructions.Contains(id)) return null;
+            var constructor = get_node(id, c);
+            if (constructor.children == 0 || get_node(constructor.children, c) is not { kind: NodeKind.String } pattern)
+                return null;
+            if (pattern.next != 0 && (get_node(pattern.next, c) is not { kind: NodeKind.String, next: 0 } flags ||
+                text_size(get_token(flags.token, c).text, c) != 0)) return null;
+
+            int text = get_token(pattern.token, c).text;
+            int end = text_size(text, c), count = 0;
+            bool characterClass = false;
+            for (int index = 0; index < end; index++)
+            {
+                int ch = text_byte(text, index, c);
+                if (ch == '\\') index++;
+                else if (characterClass) characterClass = ch != ']';
+                else if (ch == '[') characterClass = true;
+                else if (ch == '(')
+                {
+                    if (index + 1 == end || text_byte(text, index + 1, c) != '?') count++;
+                    else if (index + 2 == end || text_byte(text, index + 2, c) != ':') return null;
+                }
+            }
+            return count == 0 ? null : count;
         }
     }
 

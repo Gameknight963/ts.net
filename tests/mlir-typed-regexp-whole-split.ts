@@ -61,3 +61,36 @@ console.log(endsFirst.join(":"), endsSecond.join(":"));
 console.log(sharedEnd.split(/(\||a\|)/, 1).join(":"), sharedEnd.split(/(\||a\|)/, 2).join(":"));
 const sameCharacter = "zaa";
 console.log(sameCharacter.split(/(a|aa)/).join(":"), sameCharacter.split(/(aa|a)/).join(":"));
+
+function indexedCaptures(input: string): void {
+    const text = input, parts = text.split(/(x)(y)?/);
+    console.log(parts[4], parts[1], parts[0], parts[2], parts[3]);
+}
+indexedCaptures("prex-midxy-tail");
+indexedCaptures("plain");
+indexedCaptures("");
+
+function indexedSeparators(text: string): void {
+    const delimiter = /(\r\n|\n)/gy;
+    delimiter.lastIndex = 5;
+    console.log(text.split(delimiter)[1], delimiter.lastIndex);
+    console.log(text.split(/()/u)[2], text.split(/(s)/iu)[1], text.split(/(x|)/)[3]);
+    console.log(text.split(/x/)[0], text.split(/x/, 1)[1]);
+}
+indexedSeparators("\ud83d\ude00x\r\nx");
+
+function firstSplitCaptures(input: string): void {
+    const text = input, parts = text.split(/(x)(?:\(([()])\))?/);
+    console.log(parts[2], parts[1]);
+    console.log(text.split(/(a?)/)[1]);
+}
+firstSplitCaptures("firstx-nextx(()");
+firstSplitCaptures("prex(()tail");
+firstSplitCaptures("ba");
+firstSplitCaptures("");
+
+function laterSplitIndex(text: string): void {
+    const parts = text.split(/(x)/);
+    console.log(parts[3], parts[1]);
+}
+laterSplitIndex("axbx");

@@ -21,6 +21,8 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_match_input(!tsnet.regexp_match) -> !tsnet.string
           func.func private @__tsnet_match_capture(!tsnet.regexp_match, !tsnet.number) -> !tsnet.optional_string
           func.func private @__tsnet_match_capture_length(!tsnet.regexp_match, !tsnet.number) -> f64
+          func.func private @__tsnet_split_first_match(!tsnet.string, !tsnet.regexp) -> !tsnet.regexp_match
+          func.func private @__tsnet_split_capture(!tsnet.regexp_match, f64) -> !tsnet.optional_string
         """);
         if (captures.RegExpArrayLiterals.Count != 0)
             module.AppendLine("""
@@ -58,6 +60,8 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_match_input", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Input"));
         bindings.Add("__tsnet_match_capture", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Capture"));
         bindings.Add("__tsnet_match_capture_length", new("Tsnet.Runtime", "", "TypedRegExpMatch", "CaptureLength"));
+        bindings.Add("__tsnet_split_first_match", new("Tsnet.Runtime", "", "TypedRegExp", "SplitFirstMatch"));
+        bindings.Add("__tsnet_split_capture", new("Tsnet.Runtime", "", "TypedRegExpMatch", "SplitCapture"));
         bindings.Add("__tsnet_union_string", new("Tsnet.Runtime", "", "StringOrRegExp", "FromString"));
         bindings.Add("__tsnet_union_regexp", new("Tsnet.Runtime", "", "StringOrRegExp", "FromRegExp"));
         bindings.Add("__tsnet_union_typeof", new("Tsnet.Runtime", "", "StringOrRegExp", "TypeOf"));

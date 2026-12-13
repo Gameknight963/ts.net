@@ -155,8 +155,17 @@ internal sealed partial class MlirFrontend
         bool TryTypedStringIndex(Node node, out Value result)
         {
             result = default;
-            if (!owner.NoDynamic || node is not { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
-                !HasTypedStringReceiver(node.left)) return false;
+            if (!owner.NoDynamic || node is not { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 }) return false;
+            var source = N(node.left);
+            if (source.kind == NodeKind.Name && owner.captures.ProjectedRegExpSplitBindings.Contains(source.symbol) ||
+                source.kind == NodeKind.Call && owner.captures.ProjectedRegExpSplits.Contains(source.children) &&
+                    MlirCapturePlan.MethodReceiver(source, "split", C) != 0)
+            {
+                result = Unpack(Call("__tsnet_split_capture", "!tsnet.optional_string",
+                    Expression(node.left), Constant(number(get_token(N(node.right).token, C).text, C))));
+                return true;
+            }
+            if (!HasTypedStringReceiver(node.left)) return false;
             var key = N(node.right);
             if (key.kind != NodeKind.Undefined && (key.type == 0 || get_type(key.type, C).kind != TypeKind.Number) &&
                 (key.kind != NodeKind.Name || owner.captures.RegexCallbackScalars.GetValueOrDefault(key.symbol) != "f64")) return false;
@@ -216,6 +225,12 @@ internal sealed partial class MlirFrontend
                 if (receiver.Defined != null)
                     Effect("__tsnet_require_property_receiver", Defined(receiver), Literal(target.name));
                 var (separator, limit) = BoundedArguments(call.children, call, firstIsSeparator: true);
+                if (separator.Type == MlirCapturePlan.RegExpStorage &&
+                    owner.captures.ProjectedRegExpSplits.Contains(call.children))
+                {
+                    result = Call("__tsnet_split_first_match", MlirCapturePlan.RegExpMatchStorage, receiver, separator);
+                    return true;
+                }
                 string helper = separator.Type switch
                 {
                     MlirCapturePlan.RegExpStorage when owner.captures.WholeMatchSplitSeparators.Contains(call.children) =>

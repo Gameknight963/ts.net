@@ -50,6 +50,37 @@ public sealed class TypedRegExp
     public static TypedStringArray SplitWithWholeCapture(string text, TypedRegExp separator, double? limit) =>
         Js.SplitTypedRegExp(text, separator.engine, separator.foldInput, separator.unicode, limit, separator.pattern);
 
+    public static TypedRegExpMatch SplitFirstMatch(string text, TypedRegExp separator)
+    {
+        var engine = separator.engine;
+        bool canStopEarly = engine.MatchTimeout == Regex.InfiniteMatchTimeout;
+        if (text.Length == 0)
+        {
+            if (!canStopEarly) engine.IsMatch(text);
+            return default;
+        }
+
+        Match first = null;
+        int copied = 0, search = 0;
+        while (search < text.Length)
+        {
+            var match = engine.Match(text, search);
+            if (!match.Success || match.Index == text.Length) break;
+            int end = match.Index + match.Length;
+            if (end == copied)
+            {
+                search = match.Index + 1;
+                continue;
+            }
+            first ??= match;
+            if (canStopEarly) break;
+            // With a deadline, a later match can throw even if its captures go unread.
+            copied = end;
+            search = end;
+        }
+        return new TypedRegExpMatch(text, first);
+    }
+
     public static bool Test(TypedRegExp regex, string text)
     {
         string matchingText = regex.foldInput ? Js.FoldRegExpInput(text) : text;

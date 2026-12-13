@@ -23,6 +23,13 @@ public readonly struct TypedRegExpMatch
         return group == null ? null : Js.RegExpCaptureText(value.input, group);
     }
 
+    public static string SplitCapture(TypedRegExpMatch value, double index)
+    {
+        if (value.match == null) return null;
+        var group = value.match.Groups[(int)index];
+        return group.Success ? Js.RegExpCaptureText(value.input, group) : null;
+    }
+
     public static double CaptureLength(TypedRegExpMatch value, double? index)
     {
         var group = ReadGroup(value, index);
