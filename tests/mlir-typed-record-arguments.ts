@@ -1140,13 +1140,13 @@ function markLine(line: string): string {
     return line;
 }
 
-function measurePatchLines(patch: PatchLines, limit: number): number {
+function measurePatchLines(patch: PatchLines, limit: number, options: { bonus?: number } = {}): number {
     const hunks = patch.hunks;
     function measure(lines: string[], index: number): number {
         if (index >= limit || index >= lines.length) return 0;
         return lines[index].length + measure(lines, index + 1);
     }
-    let total = 0;
+    let total = options.bonus || 0;
     for (let index = 0; index < hunks.length; index++) {
         const hunk = hunks[index];
         total += measure(hunk.lines, 0);
@@ -1160,4 +1160,4 @@ console.log(measurePatchLines({ hunks: [
 ] }, 2));
 const patchLines: PatchLines = { hunks: [{ lines: [markLine("four"), markLine("five")] }] };
 const savedPatchLines = patchLines;
-console.log(measurePatchLines(savedPatchLines, 1), measurePatchLines(savedPatchLines, 2));
+console.log(measurePatchLines(savedPatchLines, 1, undefined), measurePatchLines(savedPatchLines, 2, {}));

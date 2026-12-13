@@ -164,7 +164,8 @@ internal sealed partial class MlirPlainClasses
     {
         Node N(int id) => get_node(id, c);
         var parameters = CallbackNodes(c, function.children).ToArray();
-        if (!parameters.All(id => OrdinaryForwardingParameter(N(id)) || supportsDefault?.Invoke(N(id)) == true)) return null;
+        if (!parameters.All(id => OrdinaryForwardingParameter(N(id)) ||
+            captures.EmptyOptionParameters.Contains(N(id).symbol) || supportsDefault?.Invoke(N(id)) == true)) return null;
         var sites = new List<int[]>();
         var callIds = new List<int>();
         foreach (int name in references ?? names[binding])
@@ -181,7 +182,8 @@ internal sealed partial class MlirPlainClasses
             {
                 var parameter = N(parameters[index]);
                 if (!parameter.constant || !(parameter.type != 0 && get_type(parameter.type, c).kind == TypeKind.Number ||
-                    OptionalRecordCandidate(parameter, c) || canOmit?.Invoke(parameter) == true))
+                    captures.EmptyOptionParameters.Contains(parameter.symbol) || OptionalRecordCandidate(parameter, c) ||
+                    canOmit?.Invoke(parameter) == true))
                     return null;
             }
             if (arguments.Length != parameters.Length) Array.Resize(ref arguments, parameters.Length);
