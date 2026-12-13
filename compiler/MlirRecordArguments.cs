@@ -1616,8 +1616,9 @@ internal sealed partial class MlirPlainClasses
             if (binding.Optional == null &&
                 access is { kind: NodeKind.Binary, right: not 0, third: 0, fourth: 0, children: 0 } &&
                 access.left == reference && is_text(get_token(access.token, c).text, "&&", c) &&
-                RecordReadName(N(access.right), c) != 0 &&
-                N(N(access.right).left) is { kind: NodeKind.Name } receiver && receiver.symbol == N(reference).symbol)
+                (get_type(N(access.right).type, c).kind == TypeKind.Boolean ||
+                 RecordReadName(N(access.right), c) != 0 &&
+                 N(N(access.right).left) is { kind: NodeKind.Name } receiver && receiver.symbol == N(reference).symbol))
             {
                 binding.ScalarShortCircuits.Add(id);
                 return;
@@ -2406,9 +2407,10 @@ internal sealed partial class MlirPlainClasses
                     ProvePresentRecordRead(binding, member.left);
             }
             if (component.SelectMany(binding => binding.ScalarShortCircuits).Any(id =>
-                !reads.Contains(N(id).right) || !fields.TryGetValue(RecordReadName(N(N(id).right), c), out var field) ||
+                get_type(N(N(id).right).type, c).kind != TypeKind.Boolean &&
+                (!reads.Contains(N(id).right) || !fields.TryGetValue(RecordReadName(N(N(id).right), c), out var field) ||
                 field.Storage is not ("f64" or "!tsnet.number" or "i1" or "!tsnet.optional_boolean" or
-                    "!tsnet.string" or "!tsnet.optional_string"))) continue;
+                    "!tsnet.string" or "!tsnet.optional_string")))) continue;
             if (component.Where(binding => binding.List != null).SelectMany(binding => binding.List.Sorts.Values)
                 .Any(sort => sort.Reads.Any(read => !fields.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number"))) continue;
             int requiredCount = layout.Length - optionalFields.Count;

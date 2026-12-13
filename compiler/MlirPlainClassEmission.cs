@@ -126,6 +126,23 @@ internal sealed partial class MlirFrontend
             return ReadClrField(receiver, field);
         }
 
+        Value RecordScalarShortCircuit(Node node, Value present)
+        {
+            var right = N(node.right);
+            if (get_type(right.type, C).kind == TypeKind.Boolean)
+            {
+                return Merge(present, WhenPresent, () => Boolean(false) with { Defined = Boolean(false).Name }, node);
+                Value WhenPresent()
+                {
+                    var value = Expression(node.right);
+                    if (value.Type != "i1" || value.Addition != null)
+                        throw RejectTyped(right, "The short-circuit result needs typed Boolean storage");
+                    return value;
+                }
+            }
+            return Merge(present, () => Expression(node.right), () => MissingScalarRecordProperty(node.right), node);
+        }
+
         Value MissingScalarRecordProperty(int id) =>
             owner.captures.PlainClasses.Reads[id].Storage switch
             {

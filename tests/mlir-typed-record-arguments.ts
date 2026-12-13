@@ -1205,6 +1205,18 @@ function sparseRecordKeys(index: number): void {
 }
 sparseRecordKeys(12);
 
+function checkSparsePath(index: number, limit: number): string {
+    const paths: (SparsePathRecord | undefined)[] = [{ position: 1 }];
+    paths[2] = { position: 9 };
+    paths[3] = undefined;
+    const path = paths[index];
+    const allowed = path && (console.log("checking", index), path.position + 1 < limit);
+    if (allowed === undefined) return "missing";
+    return allowed === false ? "no" : "yes";
+}
+
+console.log(checkSparsePath(0, 5), checkSparsePath(2, 5), checkSparsePath(3, 5), checkSparsePath(-1, 5));
+
 function capturedOptionsRecord(): void {
     const change = (count: number): void => { options.count = count; };
     const options = { count: 0 };

@@ -3315,7 +3315,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         if (owner.captures.ByteLengthNumberFallbacks.Contains(id))
                             return ByteLengthNumberFallback(value, condition, n, n.right);
                         if (owner.captures.PlainClasses.RecordScalarShortCircuits.Contains(id))
-                            return Merge(condition, () => Expression(n.right), () => MissingScalarRecordProperty(n.right), n);
+                            return RecordScalarShortCircuit(n, condition);
                         if (!numericLogicalResult)
                             return op == "&&" ? Merge(condition, () => Expression(n.right), () => value, n)
                                 : Merge(condition, () => value, () => Expression(n.right), n);

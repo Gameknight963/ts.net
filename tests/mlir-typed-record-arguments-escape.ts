@@ -322,3 +322,12 @@ const observedLink: ObservedLink = { count: 2, formerLink: beforeObservedLink };
 const observedLinkAlias = observedLink;
 labelAndUnlinkObservedRecord(observedLink);
 console.log(Object.keys(observedLinkAlias).join(","), observedLinkAlias.label);
+
+function checkNullableRecord(missing: boolean): string {
+    const record: { count: number } | null = missing ? null : { count: 2 };
+    const allowed = record && record.count > 3;
+    if (allowed === null) return "null";
+    return allowed === undefined ? "undefined" : allowed ? "yes" : "no";
+}
+
+console.log(checkNullableRecord(true), checkNullableRecord(false));
