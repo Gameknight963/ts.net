@@ -4,8 +4,6 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
-    internal readonly Dictionary<int, Field[]> StringArrayRecordSelections = [];
-
     void SelectStringArrayRecord(MlirLexicalBinding binding, Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, int[] incoming)
     {
@@ -24,7 +22,7 @@ internal sealed partial class MlirPlainClasses
 
         foreach (var (id, fields) in records) RecordLiterals.Add(id, fields);
         foreach (var (id, field) in reads) Reads.Add(id, field);
-        foreach (var (id, fields) in selections) StringArrayRecordSelections.Add(id, fields);
+        foreach (var (id, fields) in selections) RecordFieldSelections.Add(id, fields);
         captures.StringArrayLiterals.UnionWith(arrays.Where(id => N(id).kind == NodeKind.Array));
         Instances.Add(symbol, layout);
         captures.Captured.Remove(symbol);

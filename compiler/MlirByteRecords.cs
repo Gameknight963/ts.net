@@ -96,7 +96,7 @@ internal sealed partial class MlirCapturePlan
         {
             if (N(id) is not { kind: NodeKind.Index or NodeKind.ChainIndex, object_keys_proof: true } ||
                 ByteRecordReads.Contains(id) || PlainClasses.TupleMapReads.Contains(id) ||
-                PlainClasses.ComputedRecordFieldIndices.Contains(id) ||
+                PlainClasses.ComputedRecordFieldIndices.Contains(id) || PlainClasses.RecordFieldSelections.ContainsKey(id) ||
                 IsReplacementStringIndex(N(id), c)) continue;
             if (!InsideOmittedBody(id))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A computed read could expose a constructor used by a builtin test.");

@@ -6,21 +6,57 @@ internal sealed partial class MlirPlainClasses
 {
     internal readonly Dictionary<int, Field[]> ComputedRecordWrites = [];
     internal readonly HashSet<int> ComputedRecordFieldIndices = [];
+    internal readonly Dictionary<int, Field[]> RecordFieldSelections = [];
+
+    void PublishSelection(int read, Field[] fields)
+    {
+        Reads.Add(read, fields[0]);
+        RecordFieldSelections.Add(read, fields);
+    }
 
     static int[] FiniteRecordKeys(int index, Compiler c, Vector<int> parents, int[] incoming,
-        ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations)
+        ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, Func<int, int[]> closedArguments = null) =>
+        FiniteStringValues(get_node(index, c).right, c, parents, incoming, declarations, closedArguments, 8)?.Order().ToArray();
+
+    static HashSet<int> FiniteStringValues(int key, Compiler c, Vector<int> parents, int[] incoming,
+        ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, Func<int, int[]> closedArguments, int depth)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
-        int key = N(index).right;
-        if (N(key) is not { kind: NodeKind.Name, symbol: not 0 } read || incoming[key] != 1 ||
-            declarations[read.symbol].Count() != 1) return null;
-        var (_, declaration) = declarations[read.symbol].Single();
-        if (declaration is not { IsParameter: false, IsVar: false, Source: { constant: true, left: not 0 } source })
+        if (depth == 0 || key == 0 || incoming[key] != 1) return null;
+        var read = N(key);
+        int literal = StringLiteral(key);
+        if (literal != 0) return [literal];
+        if (read.kind == NodeKind.Conditional)
+        {
+            var yes = Analyze(read.right);
+            var no = Analyze(read.third);
+            if (yes == null || no == null) return null;
+            yes.UnionWith(no);
+            return yes.Count <= 4 ? yes : null;
+        }
+        if (read is not { kind: NodeKind.Name, symbol: not 0 } || declarations[read.symbol].Count() != 1)
             return null;
+        var (_, declaration) = declarations[read.symbol].Single();
+        HashSet<int> possible;
+        if (declaration is { IsParameter: false, IsVar: false, Source: { constant: true, left: not 0 } source })
+            possible = Analyze(source.left);
+        else if (declaration.IsParameter && closedArguments?.Invoke(read.symbol) is { Length: > 0 } arguments)
+        {
+            possible = [];
+            foreach (int argument in arguments)
+            {
+                if (Analyze(argument) is not {} argumentKeys)
+                {
+                    possible = null;
+                    break;
+                }
+                possible.UnionWith(argumentKeys);
+            }
+        }
+        else return null;
 
-        var possible = LiteralChoices(source.left, 8);
         var excluded = new HashSet<int>();
-        for (int child = index, parent = parents.at(child); parent != 0; child = parent, parent = parents.at(child))
+        for (int child = key, parent = parents.at(child); parent != 0; child = parent, parent = parents.at(child))
         {
             if (incoming[child] != 1) break;
             var node = N(parent);
@@ -41,7 +77,10 @@ internal sealed partial class MlirPlainClasses
         }
         if (possible == null) return null;
         possible.ExceptWith(excluded);
-        return possible.Count is > 0 and <= 4 ? possible.Order().ToArray() : null;
+        return possible.Count is > 0 and <= 4 ? possible : null;
+
+        HashSet<int> Analyze(int expression) =>
+            FiniteStringValues(expression, c, parents, incoming, declarations, closedArguments, depth - 1);
 
         bool ContainsStatement(int first, int child)
         {
@@ -55,17 +94,6 @@ internal sealed partial class MlirPlainClasses
             ? get_token(literal.token, c).text : 0;
 
         bool SameBinding(int id) => N(id) is { kind: NodeKind.Name } name && name.symbol == read.symbol;
-
-        HashSet<int> LiteralChoices(int id, int budget)
-        {
-            if (budget == 0 || id == 0) return null;
-            if (StringLiteral(id) is int value && value != 0) return [value];
-            var node = N(id);
-            if (node.kind != NodeKind.Conditional || LiteralChoices(node.right, budget - 1) is not {} yes ||
-                LiteralChoices(node.third, budget - 1) is not {} no) return null;
-            yes.UnionWith(no);
-            return yes;
-        }
 
         (int Name, bool Equal) Comparison(Node condition, bool taken)
         {

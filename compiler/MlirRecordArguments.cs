@@ -113,6 +113,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly List<int> ReceiverAssertions = [];
         internal readonly List<int> Assignments = [];
         internal readonly Dictionary<int, int[]> ComputedAssignments = [];
+        internal readonly Dictionary<int, int[]> ComputedReads = [];
         internal readonly List<int> Deletes = [];
         internal readonly List<int> Patterns = [];
         internal readonly List<int> ScalarShortCircuits = [];
@@ -134,7 +135,7 @@ internal sealed partial class MlirPlainClasses
     sealed record RecordFieldMap(RecordBinding Output, Dictionary<int, bool> Bindings,
         HashSet<int> Returns, List<int> Indices, List<int> Lengths);
     sealed record LinkedRecordUses(Dictionary<int, Field> Reads, Dictionary<int, Field[]> ComparisonOperands,
-        List<int> Assertions);
+        List<int> Assertions, Dictionary<int, (Field[] Fields, bool Self)> Selections);
     sealed record MappedListHolder(RecordBinding Owner, RecordBinding Source, int Spread, int Field, int Value);
 
     static int SoleReturn(Node function, Compiler c)
@@ -1104,6 +1105,57 @@ internal sealed partial class MlirPlainClasses
         var directCalls = FindRootCallSites(c, captures, names, functionValues, incoming)
             .Concat(captures.ProvisionalVisitorHelpers.Values.Select(helper => helper.Arrow.Sites))
             .Where(site => !captures.IsUncalledPrivateArrow(site.Function, c)).ToArray();
+        ILookup<int, RootCallSites> finiteKeyCallSites = null;
+        var finiteKeyArguments = new Dictionary<int, int[]>();
+        int[] FiniteKeyArguments(int symbol)
+        {
+            if (!finiteKeyArguments.TryGetValue(symbol, out var arguments))
+                finiteKeyArguments.Add(symbol, arguments = FindArguments());
+            return arguments;
+
+            int[] FindArguments()
+            {
+                if (captures.Captured.Contains(symbol) || declarations[symbol].Count() != 1) return null;
+                var (id, binding) = declarations[symbol].Single();
+                if (!binding.IsParameter || binding.Source.constant || !OrdinaryForwardingParameter(binding.Source) ||
+                    !names[symbol].All(read => incoming[read] == 1 && ReadOnlyUse(read, c, captures.Parents))) return null;
+                int owner = N(ReturnOwner(id)).symbol;
+                if (!captures.RootFunctions.ContainsKey(owner)) return null;
+                finiteKeyCallSites ??= directCalls.ToLookup(site => site.Function.symbol);
+                if (finiteKeyCallSites[owner].Count() != 1) return null;
+                var sites = finiteKeyCallSites[owner].Single();
+                int position = 0;
+                foreach (int parameter in Nodes(sites.Function.children))
+                {
+                    if (parameter == id) return sites.Arguments.Select(actuals => actuals[position]).ToArray();
+                    position++;
+                }
+                return null;
+            }
+        }
+
+        int[] ComputedReadKeys(int id)
+        {
+            var access = N(id);
+            return access is { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                RecordReadName(access, c) == 0 && ReadOnlyUse(id, c, captures.Parents)
+                ? FiniteRecordKeys(id, c, captures.Parents, incoming, declarations, FiniteKeyArguments)
+                : null;
+        }
+
+        Field[] NumericSelections(int[] keys, Func<int, Field> getField)
+        {
+            var fields = new Field[keys.Length];
+            for (int index = 0; index < keys.Length; index++)
+            {
+                int name = keys[index];
+                var field = getField(name);
+                if (field is not { Storage: "!tsnet.number" or "f64", OwnKeyFlag: 0, Optional: false } ||
+                    InheritedObjectProperty(name, c)) return null;
+                fields[index] = field;
+            }
+            return fields;
+        }
         if (fieldMaps.Count != 0)
         {
             var sites = directCalls.GroupBy(group => group.Function.symbol)
@@ -1728,6 +1780,11 @@ internal sealed partial class MlirPlainClasses
                 binding.Reads.Add(id);
                 return;
             }
+            if (access.left == reference && ComputedReadKeys(id) is {} readKeys)
+            {
+                binding.ComputedReads.Add(id, readKeys);
+                return;
+            }
             if (canDestructureArrays && CanDestructureRecord(id, reference, access, c, captures))
             {
                 binding.Patterns.Add(id);
@@ -1892,6 +1949,15 @@ internal sealed partial class MlirPlainClasses
                     continue;
                 }
                 int name = RecordReadName(access, c);
+                if (access.left == receiver && name == 0 && ComputedReadKeys(member) is {} keys)
+                {
+                    Field Find(int key) => childLayout == null ? fields.GetValueOrDefault(key) :
+                        Array.Find(childLayout, candidate => candidate.Name == key);
+                    if (Reads.ContainsKey(member) || NumericSelections(keys, Find) is not {} selected)
+                        return false;
+                    uses.Selections.Add(member, (selected, childLayout == null));
+                    continue;
+                }
                 var target = childLayout == null ? fields.GetValueOrDefault(name) :
                     Array.Find(childLayout, item => item.Name == name);
                 if (access.left != receiver || target == null || Reads.ContainsKey(member)) return false;
@@ -2013,7 +2079,9 @@ internal sealed partial class MlirPlainClasses
             binding.HasMissingInput && !binding.HasUntrackedMissingInput;
         bool NullReceiversAreGuarded(RecordBinding binding)
         {
-            if (binding.Reads.Count == 0 && binding.Assignments.Count == 0) return true;
+            var accesses = binding.Reads.Concat(binding.Assignments)
+                .Concat(binding.ComputedReads.Keys).Concat(binding.ComputedAssignments.Keys).ToHashSet();
+            if (accesses.Count == 0) return true;
             if (binding.Lexical is not { IsParameter: false, Scope: > 0 } lexical) return false;
             var tests = new Dictionary<int, bool>();
             foreach (int reference in names[lexical.Storage.symbol])
@@ -2022,7 +2090,6 @@ internal sealed partial class MlirPlainClasses
                 if (test != 0 && incoming[test] == 1) tests.TryAdd(test, presentOnTrue);
             }
             int declaration = declarations[lexical.Storage.symbol].Single().Key;
-            var accesses = binding.Reads.Concat(binding.Assignments).ToHashSet();
             return captures.ReadsHaveValue(declaration, false, accesses, [], c, incoming,
                 presenceOnTrue: test => tests.TryGetValue(test, out bool present) ? present : null,
                 clears: binding.Rebindings);
@@ -2525,6 +2592,8 @@ internal sealed partial class MlirPlainClasses
                     !fields.TryGetValue(name, out var field) || field.Storage is not ("!tsnet.number" or "f64") ||
                     field.Optional || field.OwnKeyFlag != 0 || optionalFields.ContainsKey(name) ||
                     InheritedObjectProperty(name, c))))) continue;
+            if (component.Any(binding => binding.ComputedReads.Values.Any(keys =>
+                NumericSelections(keys, name => fields.GetValueOrDefault(name)) == null))) continue;
             if (component.Any(binding => binding.Patterns.Count != 0))
             {
                 if (component.Any(binding => binding.List != null || binding.Missing.Count != 0)) continue;
@@ -2547,7 +2616,7 @@ internal sealed partial class MlirPlainClasses
             {
                 var linkedReads = new List<int>();
                 var linkedWrites = new List<int>();
-                links = new([], [], []);
+                links = new([], [], [], []);
                 if (!CollectLinkedUses(reads, fields, linkedReads, linkedWrites, links)) continue;
                 root.Reads.AddRange(linkedReads);
                 root.Assignments.AddRange(linkedWrites);
@@ -2820,6 +2889,14 @@ internal sealed partial class MlirPlainClasses
                 Reads.Add(read, field);
                 if (field.Storage is SelfRecordField or NestedRecordField) RecursiveRecordReads.Add(read);
             }
+            foreach (var (read, selection) in links.Selections)
+            {
+                // The enclosing layout may have promoted numeric fields since the linked use was validated.
+                var selected = selection.Self
+                    ? selection.Fields.Select(field => layouts[valid[root]].First(current => current.Name == field.Name)).ToArray()
+                    : selection.Fields;
+                PublishSelection(read, selected);
+            }
             foreach (var (operand, layout) in links.ComparisonOperands)
                 linkedComparisonOperands.Add(operand, layout);
         }
@@ -3033,6 +3110,8 @@ internal sealed partial class MlirPlainClasses
                 ComputedRecordWrites.Add(id, keys.Select(name => layout.First(field => field.Name == name)).ToArray());
                 ComputedRecordFieldIndices.Add(N(id).left);
             }
+            foreach (var (id, keys) in binding.ComputedReads)
+                PublishSelection(id, keys.Select(name => layout.First(field => field.Name == name)).ToArray());
             foreach (int id in binding.Deletes)
                 RecursiveFieldDeletes.Add(id, layout.First(field => field.Name == RecordReadName(N(N(id).left), c)));
             foreach (var (literal, sourceFields) in binding.Literals)
