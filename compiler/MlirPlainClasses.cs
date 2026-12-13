@@ -1247,7 +1247,7 @@ internal sealed partial class MlirPlainClasses
                 int source = receiver;
                 int propertyId = Parent(receiver);
                 if (propertyId == 0 || incoming[receiver] != 1 || incoming[propertyId] != 1) return false;
-                if (captures.WeakMapKeys.Contains(receiver)) return true;
+                if (captures.WeakMapKeys.Contains(receiver) || captures.WeakMapKeyArguments.Contains(receiver)) return true;
                 var property = N(propertyId);
                 // The wrapper keeps the same checker type and cannot change
                 // the layout proved for the receiver underneath it.
@@ -1489,6 +1489,8 @@ internal sealed partial class MlirPlainClasses
                 {
                     if (!BindPayload(parent, use.Layout, 48)) return;
                 }
+                else if (incoming[use.Syntax] == 1 && (captures.WeakMapKeys.Contains(use.Syntax) ||
+                    captures.WeakMapKeyArguments.Contains(use.Syntax))) continue;
                 else if (consumer.kind == NodeKind.Call && consumer.left != use.Syntax)
                 {
                     payloadCallSites ??= FindRootCallSites(c, captures, names, functionValues, incoming)

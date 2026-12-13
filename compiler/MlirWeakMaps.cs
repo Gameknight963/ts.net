@@ -1,3 +1,4 @@
+using Tsnet.Mlir;
 using static Tsnet.Compiler.CompilerFunctions;
 
 namespace Tsnet.Compiler;
@@ -8,6 +9,8 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, string> WeakMapConstructions = [];
     internal readonly Dictionary<int, (string Method, string ValueType)> WeakMapCalls = [];
     internal readonly HashSet<int> WeakMapKeys = [];
+    internal readonly HashSet<int> WeakMapKeyArguments = [];
+    readonly Dictionary<int, int[]> weakMapKeyParameters = [];
 
     void PlanWeakMaps(Compiler c)
     {
@@ -94,6 +97,65 @@ internal sealed partial class MlirCapturePlan
                 }
                 return false;
             }
+        }
+    }
+
+    void PlanWeakMapKeyArguments(Compiler c)
+    {
+        if (WeakMapKeys.Count == 0) return;
+        Node N(int id) => get_node(id, c);
+        var ids = Enumerable.Range(1, c.node_store.count());
+        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
+        foreach (var (function, _, sites) in MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming))
+        {
+            int position = 0;
+            for (int id = function.children; id != 0; id = N(id).next, position++)
+            {
+                var parameter = N(id);
+                int symbol = parameter.symbol;
+                if (!OrdinaryForwardingParameter(parameter) || parameter.constant || Captured.Contains(symbol) ||
+                    declarations[symbol].Count() != 1 || !declarations[symbol].Single().IsParameter ||
+                    !names.Contains(symbol) || !names[symbol].All(WeakMapKeys.Contains)) continue;
+
+                var arguments = sites.Select(site => site[position]).ToArray();
+                if (arguments.Any(argument => argument == 0 || incoming[argument] != 1 ||
+                    N(argument).kind is not (NodeKind.Name or NodeKind.Construct or NodeKind.ResolveThis or NodeKind.Property)))
+                    continue;
+                weakMapKeyParameters.Add(symbol, arguments);
+                WeakMapKeyArguments.UnionWith(arguments);
+            }
+        }
+    }
+
+    void ResolveWeakMapKeyParameters(Compiler c)
+    {
+        foreach (var (symbol, arguments) in weakMapKeyParameters)
+        {
+            var layout = ArgumentLayout(arguments[0]);
+            // Reuse the original instance representation, including any class-specific fields.
+            if (layout == null || !arguments.All(argument => ReferenceEquals(layout, ArgumentLayout(argument))))
+                continue;
+            if (!PlainClasses.LocalInstances.TryAdd(symbol, layout) &&
+                !ReferenceEquals(PlainClasses.LocalInstances[symbol], layout))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A WeakMap key parameter has incompatible CLR layouts.");
+        }
+
+        MlirPlainClasses.Field[] ArgumentLayout(int id)
+        {
+            if (PlainClasses.Constructions.TryGetValue(id, out var construction)) return construction.Fields;
+            var argument = get_node(id, c);
+            return argument.kind switch
+            {
+                NodeKind.Name => PlainClasses.Instances.GetValueOrDefault(argument.symbol) ??
+                    PlainClasses.LocalInstances.GetValueOrDefault(argument.symbol),
+                NodeKind.ResolveThis when !argument.constant =>
+                    PlainClasses.Receivers.GetValueOrDefault(get_node(argument.left, c).symbol),
+                NodeKind.Property => PlainClasses.Reads.GetValueOrDefault(id)?.Nested,
+                _ => null
+            };
         }
     }
 }

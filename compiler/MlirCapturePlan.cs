@@ -288,6 +288,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanDirectArrows(c);
             result.PlanWeakMaps(c);
             result.PlanModuleFunctionAliases(c);
+            result.PlanWeakMapKeyArguments(c);
             result.PlanOptionProperties(c);
             result.PlanTypedArrays(c);
             int knownMaps = result.StringMaps.Count;
@@ -366,6 +367,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanClosedScalarReturns(c, earlyStringJoins: true);
             result.PlainClasses.SelectFunctionConstructors(c, result);
             result.PlainClasses.SelectPrototypeRecords(c, result);
+            result.ResolveWeakMapKeyParameters(c);
             result.PlanTypedScheduledCalls(c);
             result.PlanScheduledCallCandidates(c);
             if (result.scheduledArrayCaptureCandidates.Count != 0)
