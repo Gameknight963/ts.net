@@ -315,6 +315,7 @@ internal sealed partial class MlirPlainClasses
         var selfListProjections = new HashSet<(RecordBinding Owner, int Name)>();
         var nestedNames = new HashSet<int>();
         var emptyListFields = new List<(RecordBinding Owner, Field Field)>();
+        var pendingListFields = new Queue<(RecordBinding Owner, Field Field, int Budget)>();
         var nestedListWrites = new HashSet<int>();
         var nestedListOwners = new Dictionary<int, RecordBinding>();
         var nestedFields = new Dictionary<RecordBinding, Dictionary<int, RecordBinding>>();
@@ -659,14 +660,13 @@ internal sealed partial class MlirPlainClasses
                         emptyListFields.Add((binding, field));
                         continue;
                     }
-                    if (!recursiveLiterals.TryAdd(field.Initializer, binding))
+                    if (nestedElements.TryGetValue((binding, field.Name), out var elements))
                     {
-                        binding.Unsupported = true;
-                        return;
+                        if (!AddListLiteral(binding, field, elements, budget)) return;
                     }
-                    var elements = RecursiveElements(binding);
-                    foreach (int item in Nodes(N(field.Initializer).children))
-                        AddInput(elements, item, budget - 1);
+                    else if (nestedNames.Contains(field.Name))
+                        pendingListFields.Enqueue((binding, field, budget));
+                    else if (!AddListLiteral(binding, field, null, budget)) return;
                 }
                 binding.Literals.Add(id, fields);
                 binding.HasDeletionHint |= node.right != 0;
@@ -704,6 +704,34 @@ internal sealed partial class MlirPlainClasses
             }
             else
                 binding.Unsupported = true;
+        }
+
+        bool AddListLiteral(RecordBinding owner, Field field, RecordBinding elements, int budget)
+        {
+            if (!recursiveLiterals.TryAdd(field.Initializer, elements ?? owner))
+            {
+                owner.Unsupported = true;
+                return false;
+            }
+            if (elements == null) elements = RecursiveElements(owner);
+            else nestedListOwners.Add(field.Initializer, owner);
+            foreach (int item in Nodes(N(field.Initializer).children))
+                AddInput(elements, item, budget - 1);
+            return true;
+        }
+
+        RecordBinding NestedElementsThroughAliases(RecordBinding owner, int name)
+        {
+            var owners = new List<RecordBinding> { owner };
+            var visited = new HashSet<RecordBinding> { owner };
+            for (int i = 0; i < owners.Count; i++)
+            {
+                var binding = owners[i];
+                if (nestedElements.TryGetValue((binding, name), out var elements)) return elements;
+                foreach (var alias in binding.Connected)
+                    if (visited.Add(alias)) owners.Add(alias);
+            }
+            return null;
         }
 
         int LinkedPropertyRead(int input)
@@ -977,6 +1005,24 @@ internal sealed partial class MlirPlainClasses
             if (binding.Optional is {} optional)
                 foreach (int reference in names[symbol])
                     if (CollectOptionalRecordUse(binding, optional, reference)) consumed.Add(reference);
+
+        // A literal can reach a nested field through an alias or parameter.
+        // Finish these inputs before checking all reads of their elements.
+        int deferred = 0;
+        while (pendingListFields.TryDequeue(out var pending))
+        {
+            var child = NestedElementsThroughAliases(pending.Owner, pending.Field.Name);
+            if (child == null && deferred < pendingListFields.Count)
+            {
+                pendingListFields.Enqueue(pending);
+                deferred++;
+            }
+            else
+            {
+                AddListLiteral(pending.Owner, pending.Field, child, pending.Budget);
+                deferred = 0;
+            }
+        }
 
         foreach (var (symbol, binding) in bindings)
         {
@@ -1644,7 +1690,10 @@ internal sealed partial class MlirPlainClasses
                     children.Any(child => InheritedObjectProperty(child.Key, c) || requiredByteFields.Contains(child.Key) ||
                     !valid.ContainsKey(child.Value) || !layouts.ContainsKey(valid[child.Value]) ||
                     literals.Any(literal => literal.Value.Any(field => field.Name == child.Key &&
-                        (field.Storage != SelfListField || N(field.Initializer).children != 0))) ||
+                        (field.Storage != SelfListField || N(field.Initializer).children != 0 &&
+                            (!nestedListOwners.ContainsKey(field.Initializer) ||
+                             !valid.TryGetValue(recursiveLiterals[field.Initializer], out var elements) ||
+                             elements != valid[child.Value])))) ||
                     optionalFields.ContainsKey(child.Key)))
                     continue;
                 foreach (var child in children)

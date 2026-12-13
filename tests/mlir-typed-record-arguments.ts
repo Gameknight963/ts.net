@@ -1132,3 +1132,32 @@ function updateLiteralLabel(replace: boolean): number {
 
 console.log(updateLabel("", false), updateLabel("new", false), updateLabel("old", true));
 console.log(updateLiteralLabel(false), updateLiteralLabel(true));
+
+type PatchLines = { hunks: { lines: string[] }[] };
+
+function markLine(line: string): string {
+    console.log("line", line);
+    return line;
+}
+
+function measurePatchLines(patch: PatchLines, limit: number): number {
+    const hunks = patch.hunks;
+    function measure(lines: string[], index: number): number {
+        if (index >= limit || index >= lines.length) return 0;
+        return lines[index].length + measure(lines, index + 1);
+    }
+    let total = 0;
+    for (let index = 0; index < hunks.length; index++) {
+        const hunk = hunks[index];
+        total += measure(hunk.lines, 0);
+    }
+    return total;
+}
+
+console.log(measurePatchLines({ hunks: [
+    { lines: [markLine("one"), markLine("two")] },
+    { lines: [markLine("three")] }
+] }, 2));
+const patchLines: PatchLines = { hunks: [{ lines: [markLine("four"), markLine("five")] }] };
+const savedPatchLines = patchLines;
+console.log(measurePatchLines(savedPatchLines, 1), measurePatchLines(savedPatchLines, 2));
