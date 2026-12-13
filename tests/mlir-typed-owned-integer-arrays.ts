@@ -203,3 +203,27 @@ function observeIntegerStore(source: Int32Array, destination: Uint16Array, key: 
 
 observeIntegerStore(new Int32Array([-2]), new Uint16Array(1), 0);
 observeIntegerStore(new Int32Array(), new Uint16Array(1), 0);
+
+function fixedLengthLoop(size: number): number {
+    const words = new Uint16Array(size);
+    let sum = 0;
+    for (let i = 0; i < words.length; ++i) {
+        if (i === 1) continue;
+        if (i === 4) break;
+        words[i & 7] = i + 10;
+        sum += words[i];
+    }
+    return sum;
+}
+
+function changingLengthLoop(): number {
+    let words = new Uint16Array(4);
+    let count = 0;
+    for (let i = 0; i < words.length; ++i) {
+        ++count;
+        words = new Uint16Array(1);
+    }
+    return count;
+}
+
+console.log(fixedLengthLoop(0), fixedLengthLoop(3), fixedLengthLoop(8), changingLengthLoop());

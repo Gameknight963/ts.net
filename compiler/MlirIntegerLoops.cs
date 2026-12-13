@@ -19,7 +19,7 @@ internal sealed partial class MlirFrontend
             var upper = get_node(condition.right, compiler);
             if (upper.kind == NodeKind.Number) {
                 if (!il_int_result(condition.right, compiler) || number(get_token(upper.token, compiler).text, compiler) < 0) continue;
-            } else {
+            } else if (!FixedArrayLength(upper)) {
                 if (upper.kind != NodeKind.Name || !captures.Bindings.TryGetValue(upper.symbol, out var limit) ||
                     !limit.Storage.constant || limit.IsVar || limit.IsParameter || captures.Captured.Contains(upper.symbol) ||
                     StorageType(limit.Storage) != "f64") continue;
@@ -28,7 +28,8 @@ internal sealed partial class MlirFrontend
                 if (body.kind == NodeKind.Block && body.children != 0) body = get_node(body.children, compiler);
                 if (body.kind != NodeKind.Expression || body.next != 0) continue;
             }
-            int symbol = CountedLoopHeader(id, compiler, _ => true, _ => false, allowLength: false, out int declaration);
+            int symbol = CountedLoopHeader(id, compiler, _ => true, _ => false,
+                allowLength: upper.kind == NodeKind.Property, out int declaration);
             if (symbol == 0) continue;
             var binding = get_node(declaration, compiler);
             if (binding.kind != NodeKind.Variable || binding.constant || binding.left == 0 ||
@@ -84,6 +85,21 @@ internal sealed partial class MlirFrontend
 
         foreach (var (id, candidate) in integerLoops.ToArray()) {
             if (invalid.Contains(candidate.Symbol)) integerLoops.Remove(id);
+        }
+
+        bool FixedArrayLength(Node upper)
+        {
+            if (!NoDynamic || upper is not
+                { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                !is_text(upper.name, text_length, compiler) ||
+                get_node(upper.left, compiler) is not { kind: NodeKind.Name, symbol: not 0 } array ||
+                !captures.Bindings.TryGetValue(array.symbol, out var binding) ||
+                binding.IsVar || binding.IsParameter || !binding.Source.constant ||
+                captures.Captured.Contains(array.symbol) || captures.LocalArrowArrayReferences.Contains(array.symbol))
+                return false;
+            // Raw CLR arrays have a fixed length. ArrayBuffer views can change
+            // length even when the binding itself is const.
+            return MlirCapturePlan.OwnedIntegerStorage(captures.OwnedArrayValueStorage(upper.left, compiler));
         }
     }
 

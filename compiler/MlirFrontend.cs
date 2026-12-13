@@ -4129,6 +4129,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             try { EmitIntegerLoop(n, induction.Symbol, bound, check, body, increment, done, before); }
                             finally { classAppendReferences = null; checkedClassConstruction = 0; }
                             emitted = true;
+                        } else if (limit.kind == NodeKind.Property) {
+                            // Evaluate the ordinary length read, including its
+                            // initialization and receiver checks, at loop entry.
+                            var length = NumericValue(Expression(induction.Limit), limit);
+                            var bound = Instruction($"arith.fptosi {length.Name} : f64 to i32", "i32");
+                            EmitIntegerLoop(n, induction.Symbol, bound, check, body, increment, done, before);
+                            emitted = true;
                         } else if (initialized.Contains(limit.symbol)) {
                             EmitGuardedIntegerLoop(id, n, induction.Symbol, induction.Limit, done, increment, before);
                         }

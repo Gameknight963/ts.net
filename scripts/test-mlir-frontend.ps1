@@ -1302,6 +1302,11 @@ try {
                     throw "Expected integer reads for bitwise operands on $family arrays"
                 }
             }
+            $fixedLoop=[regex]::Match($typedOutput,'(?ms)^  func.func @fixedLengthLoop_f\d+\(.*?^  \}').Value
+            $changingLoop=[regex]::Match($typedOutput,'(?ms)^  func.func @changingLengthLoop_f\d+\(.*?^  \}').Value
+            if($fixedLoop -notmatch 'arith.cmpi slt' -or $changingLoop -notmatch 'arith.cmpf olt'){
+                throw 'Expected an integer counter only for the fixed array length'
+            }
         }
         if($fixture -eq 'mlir-typed-owned-array-destructuring'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
