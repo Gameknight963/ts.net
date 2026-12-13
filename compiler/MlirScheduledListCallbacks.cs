@@ -49,22 +49,39 @@ internal sealed partial class MlirCapturePlan
         }
         if (formals.Count == 0) return;
         var hosts = formals.Values.Select(formal => formal.Host).ToHashSet();
-        var aliases = new Dictionary<int, (int Initializer, int Source)>();
+        var locals = new Dictionary<int, int[]>();
+        var localWrites = new HashSet<int>();
         foreach (var (id, binding) in Declarations)
         {
             if (binding.IsParameter || binding.IsVar || binding.Scope <= 0 ||
-                binding.Source is not { kind: NodeKind.Variable, constant: true, left: not 0,
-                    right: 0, third: 0, fourth: 0, children: 0 } alias ||
-                definitions[alias.symbol].Count() != 1 || Captured.Contains(alias.symbol) ||
-                BindingAlreadyTyped(alias.symbol) || IsOmittedOptionBinding(alias.symbol) ||
-                N(alias.left) is not { kind: NodeKind.Name, symbol: not 0 } source ||
-                incoming[id] != 1 || incoming[alias.left] != 1 || Parents.at(alias.left) != id) continue;
+                binding.Source is not { kind: NodeKind.Variable, left: not 0,
+                    right: 0, third: 0, fourth: 0, children: 0 } local ||
+                definitions[local.symbol].Count() != 1 || Captured.Contains(local.symbol) ||
+                BindingAlreadyTyped(local.symbol) || IsOmittedOptionBinding(local.symbol) ||
+                !LocalCallbackValue(local.left) || incoming[id] != 1 ||
+                incoming[local.left] != 1 || Parents.at(local.left) != id) continue;
             int host = Owner(id);
             if (!hosts.Contains(host) || !InsideFunctionBody(id, host, incoming, c) ||
-                !names[alias.symbol].All(read => Owner(read) == host && BindingPrecedes(id, read, incoming, c))) continue;
-            aliases.Add(alias.symbol, (alias.left, source.symbol));
+                !names[local.symbol].All(read => Owner(read) == host && BindingPrecedes(id, read, incoming, c))) continue;
+            var inputs = new List<int> { local.left };
+            if (!local.constant)
+                foreach (int read in names[local.symbol])
+                {
+                    int assignmentId = Parents.at(read);
+                    var assignment = N(assignmentId);
+                    if (!PlainAssignment(assignment, c) || assignment.left != read ||
+                        incoming[assignmentId] != 1 || incoming[assignment.right] != 1 ||
+                        Parents.at(assignment.right) != assignmentId || !LocalCallbackValue(assignment.right)) continue;
+                    int statementId = Parents.at(assignmentId);
+                    if (statementId == 0 || incoming[statementId] != 1 ||
+                        N(statementId) is not { kind: NodeKind.Expression, left: var value } || value != assignmentId) continue;
+                    localWrites.Add(read);
+                    inputs.Add(assignment.right);
+                }
+            locals.Add(local.symbol, inputs.ToArray());
+            foreach (int input in inputs)
+                if (!destinations.TryAdd(input, local.symbol)) ambiguous.Add(input);
         }
-        var aliasInitializers = aliases.ToDictionary(entry => entry.Value.Initializer, entry => entry.Key);
 
         foreach (int seed in formals.Keys)
         {
@@ -112,12 +129,8 @@ internal sealed partial class MlirCapturePlan
 
             bool AcceptInputs(int member)
             {
-                if (formals.TryGetValue(member, out var formal))
-                    return formal.Actuals.All(actual => AcceptActual(actual, member));
-                int source = aliases[member].Source;
-                if (!formals.ContainsKey(source) && !aliases.ContainsKey(source)) return false;
-                Follow(source);
-                return true;
+                var inputs = formals.TryGetValue(member, out var formal) ? formal.Actuals : locals[member];
+                return inputs.All(input => AcceptActual(input, member));
             }
 
             bool AcceptActual(int actual, int destination)
@@ -132,7 +145,7 @@ internal sealed partial class MlirCapturePlan
                     return true;
                 }
                 var value = N(actual);
-                if (value.kind == NodeKind.Name && (formals.ContainsKey(value.symbol) || aliases.ContainsKey(value.symbol)))
+                if (value.kind == NodeKind.Name && (formals.ContainsKey(value.symbol) || locals.ContainsKey(value.symbol)))
                 {
                     Follow(value.symbol);
                     return true;
@@ -159,11 +172,7 @@ internal sealed partial class MlirCapturePlan
             bool AcceptRead(int read, int symbol)
             {
                 if (ambiguous.Contains(read)) return false;
-                if (aliasInitializers.TryGetValue(read, out int alias))
-                {
-                    Follow(alias);
-                    return true;
-                }
+                if (localWrites.Contains(read)) return true;
                 if (destinations.TryGetValue(read, out int destination))
                 {
                     Follow(destination);
@@ -172,10 +181,14 @@ internal sealed partial class MlirCapturePlan
                 int parent = Parents.at(read);
                 if (incoming[read] != 1 || parent == 0 || incoming[parent] != 1 || N(parent).left != read) return false;
                 if (N(parent).kind == NodeKind.If) return true;
-                int call = GuardedInvocation(read, symbol);
+                int call = formals.ContainsKey(symbol) ? GuardedInvocation(read, symbol) : 0;
                 return call != 0 && calls.Add(call);
             }
         }
+
+        bool LocalCallbackValue(int id) => N(id) is
+            { kind: NodeKind.Name, symbol: not 0, left: 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+            N(id) is { kind: NodeKind.Undefined, right: 0, third: 0, fourth: 0, children: 0 } && IsExplicitUndefined(id, c);
 
         int GuardedInvocation(int read, int symbol)
         {

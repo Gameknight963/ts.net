@@ -37,8 +37,17 @@ class Relay {
 
     go(count: number, callback?: Visitor): Row[] | undefined {
         const first: Visitor | undefined = callback;
-        const second: Visitor | undefined = first;
-        return this.send(count, second);
+        let second: Visitor | undefined;
+        if (count < 0) second = first;
+        for (let i = 0; i < 2; i++) {
+            let copy: Visitor | undefined;
+            if (count < 0 && i === 0) copy = first;
+            if (count < 0) this.send(count - i - 1, copy);
+        }
+        const result = this.send(count, second);
+        second = undefined;
+        if (count < 0) this.send(count - 1, second);
+        return result;
     }
 }
 
