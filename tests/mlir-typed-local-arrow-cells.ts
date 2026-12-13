@@ -302,6 +302,9 @@ class EmptySettingsReader {
     run(settings: CapturedSettings, early: boolean): number {
         let total = 0;
         const finish = (): number => this.score(settings) + total;
+        if (false) {
+            setTimeout(() => { console.log(settings.step); }, 0);
+        }
         if (early) return finish();
         let calls = 0;
         const advance = (): number => {

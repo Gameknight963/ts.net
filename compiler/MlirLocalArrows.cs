@@ -61,11 +61,12 @@ internal sealed partial class MlirCapturePlan
         var ids = Enumerable.Range(1, c.node_store.count());
         var nameIds = ids.Where(id => N(id).kind == NodeKind.Name).ToArray();
         if (nameIds.Any(id => is_text(N(id).name, "eval", c))) return;
-        var names = nameIds.ToLookup(id => N(id).symbol);
-        var namesByOwner = nameIds.ToLookup(Owner);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var liveNames = nameIds.Where(id => !InEarlyDeadBranch(id, c, incoming)).ToArray();
+        var names = liveNames.ToLookup(id => N(id).symbol);
+        var namesByOwner = liveNames.ToLookup(Owner);
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
-        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var functions = new Dictionary<int, LocalFunctionCandidate>();
 
         foreach (var (id, declaration) in candidates)

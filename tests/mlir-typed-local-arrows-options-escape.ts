@@ -72,3 +72,12 @@ const optionsPrototype = Object.getPrototypeOf({}) as MembershipOptions;
 optionsPrototype.callback = membershipCallback;
 try { console.log(inspectEmptyOptions()); }
 finally { delete optionsPrototype.callback; }
+
+function readScheduledOptions(options: { step?: number }, later: boolean): number {
+    const read = (): number => options.step ?? 3;
+    if (later) {
+        setTimeout(() => { console.log(options.step); }, 0);
+    }
+    return read();
+}
+console.log(readScheduledOptions({ step: 8 }, true));
