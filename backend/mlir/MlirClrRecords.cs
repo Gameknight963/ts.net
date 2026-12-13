@@ -30,6 +30,7 @@ internal static partial class MlirAssemblyEmitter
         readonly Dictionary<(int Element, bool Ordered, bool Numeric), MapType> maps = [];
         readonly Dictionary<int, int> listGetRanges = [];
         readonly Dictionary<int, int> listIndexOf = [];
+        readonly Dictionary<int, int> listReverses = [];
         int objectConstructor, errorConstructor, genericList, openListType;
         int genericMap, genericOrderedMap;
 
@@ -116,6 +117,14 @@ internal static partial class MlirAssemblyEmitter
             if (listIndexOf.TryGetValue(list.Type, out int method)) return method;
             method = plan.Method(6, list.Type, "IndexOf", -6, [-17], flags: 1);
             listIndexOf.Add(list.Type, method);
+            return method;
+        }
+
+        internal int Reverse(ListType list)
+        {
+            if (listReverses.TryGetValue(list.Type, out int method)) return method;
+            method = plan.Method(6, list.Type, "Reverse", -1, [], flags: 1);
+            listReverses.Add(list.Type, method);
             return method;
         }
 

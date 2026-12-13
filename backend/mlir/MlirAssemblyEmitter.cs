@@ -1915,6 +1915,15 @@ internal static partial class MlirAssemblyEmitter
                             Ins(0x6f, clrRecords.IndexOf(ClrList(list)));
                             break;
                         }
+                        case "tsnet.clr_list_reverse":
+                        {
+                            Arity(1, 0);
+                            var list = f.Values[op.Operands[0]].Type;
+                            if (list.Kind != Kind.ClrRecordList) throw Unsupported("Expected a CLR record list");
+                            Load(op.Operands[0]);
+                            Ins(0x6f, clrRecords.Reverse(ClrList(list)));
+                            break;
+                        }
                         case "tsnet.clr_list_write":
                         {
                             Arity(3, 0);

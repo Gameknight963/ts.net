@@ -881,6 +881,13 @@ internal sealed partial class MlirFrontend
             var target = N(call.left);
             if (target.kind != NodeKind.Property || target.left == 0 || target.right != 0 || target.third != 0 ||
                 target.fourth != 0) return false;
+            if (owner.captures.PlainClasses.RecordListReverseReceivers.Contains(target.left))
+            {
+                result = Expression(target.left);
+                RequireRecordListReceiver(target.left, result, () => Literal(target.name));
+                Line($"\"tsnet.clr_list_reverse\"({result.Name}) : ({result.Type}) -> ()");
+                return true;
+            }
             if (owner.captures.ByteJoinReceivers.Contains(target.left))
             {
                 var bytes = Expression(target.left);

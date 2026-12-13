@@ -15,6 +15,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> SingletonListWrites = [];
     internal readonly Dictionary<int, int> FixedRecordArrays = [];
     internal readonly HashSet<int> RecordListCopies = [];
+    internal readonly HashSet<int> RecordListReverseReceivers = [];
     internal readonly Dictionary<int, int?> RecordListWrites = [];
     internal readonly HashSet<int> SparseRecordLists = [];
     internal readonly HashSet<int> SparseRecordLiterals = [];
@@ -28,7 +29,7 @@ internal sealed partial class MlirPlainClasses
         RecordMap Map, NestedRows Rows = null, RecordListOwner Owner = null, RecordListFlow Flow = null,
         Dictionary<int, RecordMap> CopyMaps = null, Dictionary<int, RecordPredicate> Predicates = null,
         MlirCapturePlan.SingletonListNormalization Normalization = default, int NullableItem = 0, bool Sparse = false,
-        HashSet<int> Iterations = null);
+        HashSet<int> Iterations = null, HashSet<int> ReverseReceivers = null);
     readonly List<RecordList> literalLists = [];
 
     internal static bool IsAbsentSparseRecordItem(int id, Compiler c) =>
@@ -426,6 +427,7 @@ internal sealed partial class MlirPlainClasses
             var sorts = new Dictionary<int, RecordSort>();
             var predicates = new Dictionary<int, RecordPredicate>();
             var iterations = new HashSet<int>();
+            var reversals = new HashSet<int>();
             var deferredItems = new List<int>();
             var replacements = new Dictionary<int, int?>();
             var flow = new RecordListFlow([], [], [], [], [], defaultArguments != null);
@@ -595,6 +597,15 @@ internal sealed partial class MlirPlainClasses
                         PlanRecordPredicate(call, reference, some, c, captures, incoming) is not {} predicate ||
                         !predicates.TryAdd(call, predicate)) return;
                 }
+                else if (member.kind == NodeKind.Property && member.right == 0 && is_text(member.name, "reverse", c))
+                {
+                    int call = Parent(id);
+                    if (call == 0 || incoming[call] != 1 ||
+                        N(call) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0, children: 0 } operation ||
+                        operation.left != id) return;
+                    reversals.Add(reference);
+                    pending.Enqueue(call);
+                }
                 else if (member.kind == NodeKind.Property && member.right == 0 && is_text(member.name, "sort", c))
                 {
                     int call = Parent(id);
@@ -617,7 +628,8 @@ internal sealed partial class MlirPlainClasses
                 records.Keys.Any(PrototypeCreations.ContainsKey))) return;
             foreach (var (assignment, index) in replacements)
                 if (index is int offset ? offset >= MinimumCount(assignment) : !BoundedPostIncrement(assignment)) return;
-            bool hasTypedUse = indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 || iterations.Count != 0 ||
+            bool hasTypedUse = indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
+                iterations.Count != 0 || reversals.Count != 0 ||
                 (flow.HasDefault || normalization.Assignment != 0 || initialStore != 0 || suppliedArguments != null) &&
                 (lengths.Count != 0 || pushes.Count != 0) ||
                 visitorCapture && pushes.Count != 0 ||
@@ -637,11 +649,11 @@ internal sealed partial class MlirPlainClasses
                 flow.Bindings.Count == 0 && map == null && deferredItems.Count == 0 &&
                 binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 &&
                 sorts.Count == 0 && replacements.Count == 0 && copyMaps.Count == 0 && predicates.Count == 0 &&
-                iterations.Count == 0 && layout.All(field => field.Storage == "!tsnet.number")) return;
-            if (iterations.Count != 0 && deferredItems.Any(item => N(item).kind == NodeKind.Index)) return;
+                iterations.Count == 0 && reversals.Count == 0 && layout.All(field => field.Storage == "!tsnet.number")) return;
+            if ((iterations.Count != 0 || reversals.Count != 0) && deferredItems.Any(item => N(item).kind == NodeKind.Index)) return;
             literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies, sorts,
                 deferredItems, replacements, map, Flow: flow, CopyMaps: copyMaps, Predicates: predicates,
-                Normalization: normalization, NullableItem: nullableItem, Iterations: iterations));
+                Normalization: normalization, NullableItem: nullableItem, Iterations: iterations, ReverseReceivers: reversals));
             if (flow.HasDefault)
             {
                 defaultListBindings.Add(list);
@@ -985,7 +997,7 @@ internal sealed partial class MlirPlainClasses
     static int FixedRecordCount(RecordList list) => list is
         { Module: true, DeferredItems.Count: 0, Pushes.Count: 0, Copies.Count: 0, Sorts.Count: 0, Replacements.Count: 0,
           Flow: null or { Bindings.Count: 0 }, CopyMaps: null or { Count: 0 }, Predicates: null or { Count: 0 },
-          Iterations: null or { Count: 0 } }
+          Iterations: null or { Count: 0 }, ReverseReceivers: null or { Count: 0 } }
         ? list.Records.Count : 0;
 
     static bool HasBoundedFixedRecordIndex(RecordList list, Node read, Compiler c)
@@ -1080,6 +1092,7 @@ internal sealed partial class MlirPlainClasses
         ListLengths.UnionWith(list.Lengths);
         ListPushes.UnionWith(list.Pushes);
         if (list.Iterations != null) RecordListIterations.UnionWith(list.Iterations);
+        if (list.ReverseReceivers != null) RecordListReverseReceivers.UnionWith(list.ReverseReceivers);
         foreach (int id in list.Indices) ListReads.Add(id, layout);
         foreach (var (id, index) in list.Replacements) RecordListWrites.Add(id, index);
         NullableListReads.UnionWith(list.Indices);

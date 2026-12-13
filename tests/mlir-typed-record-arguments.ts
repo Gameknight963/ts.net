@@ -1270,6 +1270,18 @@ for (const link of collectedLinks) console.log(link.count);
 console.log(collectionEnd.priorLink ? "still linked" : "unlinked");
 console.log(linkCollector.collect(collectionStart.priorLink).length);
 
+function reverseRecordAliases(): void {
+    const records = [{ count: 1 }, { count: 2 }];
+    const alias = records;
+    const reversed = records.reverse();
+    reversed.push({ count: 3 });
+    console.log(alias.length, alias[0].count, alias[1].count, records[2].count);
+}
+reverseRecordAliases();
+const moduleReverseRecords = [{ count: 4 }, { count: 5 }];
+moduleReverseRecords.reverse();
+console.log(moduleReverseRecords[0].count);
+
 function iterateGrowingRecords(): void {
     const records: { count: number }[] = [{ count: 1 }];
     for (const record of records) {

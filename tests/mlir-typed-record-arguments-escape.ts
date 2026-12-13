@@ -304,3 +304,10 @@ class EscapingRecordList {
 const escapingRecordList = new EscapingRecordList();
 console.log(escapingRecordList.rows(5)[0].count);
 console.log(Object.keys(escapingRecordList.rows(6)).join(","));
+
+function customRecordReverse(): number {
+    const records = [{ count: 1 }, { count: 2 }];
+    records.reverse = () => [{ count: 9 }];
+    return records.reverse()[0].count;
+}
+console.log(customRecordReverse());

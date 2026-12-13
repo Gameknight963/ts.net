@@ -403,4 +403,12 @@ public:
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
 };
+class ClrListReverseOp : public RecordOp<ClrListReverseOp, mlir::OpTrait::OneOperand, mlir::OpTrait::ZeroResults> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrListReverseOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_list_reverse"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
+    mlir::LogicalResult verify();
+};
 }
