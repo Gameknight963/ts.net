@@ -1164,6 +1164,13 @@ inspectLinkedPosition(linkedFirst, false);
 inspectLinkedPosition(linkedMerged, false);
 inspectLinkedPosition(linkedSecond, false);
 
+console.log(linkedSecond.currentStep!.priorStep!.count,
+    linkedMergedAgain.currentStep!.priorStep === linkedMerged.currentStep,
+    linkedMergedAgain.currentStep === linkedSecond.currentStep,
+    linkedFirst.currentStep!.priorStep === linkedMerged.currentStep!.priorStep);
+try { console.log(linkedStart.currentStep!.priorStep!.count); }
+catch { console.log("missing intermediate step"); }
+
 interface TextRecord { label?: string }
 
 function updateLabel(label: string, clear: boolean): string {

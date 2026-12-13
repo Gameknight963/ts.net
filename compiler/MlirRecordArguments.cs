@@ -131,6 +131,8 @@ internal sealed partial class MlirPlainClasses
     sealed record RecursiveListUse(int Field, int Assertion, RecordBinding Owner, RecordBinding Elements, bool ArrayTest);
     sealed record RecordFieldMap(RecordBinding Output, Dictionary<int, bool> Bindings,
         HashSet<int> Returns, List<int> Indices, List<int> Lengths);
+    sealed record LinkedRecordUses(Dictionary<int, Field> Reads, Dictionary<int, Field[]> ComparisonOperands,
+        List<int> Assertions);
     sealed record MappedListHolder(RecordBinding Owner, RecordBinding Source, int Spread, int Field, int Value);
 
     static int SoleReturn(Node function, Compiler c)
@@ -1666,48 +1668,62 @@ internal sealed partial class MlirPlainClasses
         }
 
         bool CollectLinkedUses(int[] reads, Dictionary<int, Field> fields, List<int> linkedReads, List<int> linkedWrites,
-            List<int> assertions)
+            LinkedRecordUses uses)
         {
-            var pending = new Queue<int>(reads);
-            while (pending.TryDequeue(out int id))
+            var pending = new Queue<(int Read, Field Field, Field[] ReceiverLayout)>(
+                reads.Select(id => (id, fields[RecordReadName(N(id), c)], (Field[])null)));
+            while (pending.TryDequeue(out var entry))
             {
+                var (id, field, receiverLayout) = entry;
                 if (recursiveListReceiverLinks.Contains(id)) continue;
-                var field = fields[RecordReadName(N(id), c)];
-                if (field.Storage != SelfRecordField)
+                if (field.Storage is not (SelfRecordField or NestedRecordField))
                 {
                     if (linkedReceivers.Contains(id)) return false;
                     continue;
                 }
+                var childLayout = field.Storage == NestedRecordField ? field.Nested : receiverLayout;
                 int receiver = id;
                 int member = captures.Parents.at(receiver);
                 while (incoming[member] == 1 && N(member) is { kind: NodeKind.Assert } assertion && assertion.left == receiver &&
                        is_text(get_token(assertion.token, c).text, "non-null assertion", c))
                 {
-                    assertions.Add(member);
+                    uses.Assertions.Add(member);
                     receiver = member;
                     member = captures.Parents.at(receiver);
                 }
                 if (IsTruthRead(receiver)) continue;
                 if (linkedInputs.GetValueOrDefault(id) == receiver) continue;
 
+                if (incoming[member] != 1) return false;
                 var access = N(member);
-                if (incoming[member] != 1 || access.left != receiver ||
-                    !fields.ContainsKey(RecordReadName(access, c)) || Reads.ContainsKey(member)) return false;
+                if (childLayout != null && access is { kind: NodeKind.Binary, left: not 0, right: not 0,
+                    third: 0, fourth: 0, children: 0 } && (access.left == receiver || access.right == receiver) &&
+                    (is_text(get_token(access.token, c).text, "===", c) || is_text(get_token(access.token, c).text, "!==", c)))
+                {
+                    uses.ComparisonOperands.Add(receiver, childLayout);
+                    continue;
+                }
+                int name = RecordReadName(access, c);
+                var target = childLayout == null ? fields.GetValueOrDefault(name) :
+                    Array.Find(childLayout, item => item.Name == name);
+                if (access.left != receiver || target == null || Reads.ContainsKey(member)) return false;
 
                 int parent = captures.Parents.at(member);
                 var write = N(parent);
                 if (access.kind == NodeKind.Property && write.left == member && MlirCapturePlan.PlainAssignment(write, c))
                 {
-                    if (incoming[parent] != 1 || Writes.ContainsKey(parent) || !ScalarAssignmentFits(write, fields)) return false;
+                    if (childLayout != null || incoming[parent] != 1 || Writes.ContainsKey(parent) ||
+                        !ScalarAssignmentFits(write, fields)) return false;
                     linkedWrites.Add(parent);
                 }
                 else
                 {
                     if (!ReadOnlyUse(member, c, captures.Parents) &&
-                        (fields[RecordReadName(access, c)].Storage != SelfRecordField ||
+                        (target.Storage is not (SelfRecordField or NestedRecordField) ||
                          !ReadOnlyUse(member, c, captures.Parents, stopAtOuterProperty: true))) return false;
-                    linkedReads.Add(member);
-                    pending.Enqueue(member);
+                    if (childLayout == null) linkedReads.Add(member);
+                    else uses.Reads.Add(member, target);
+                    pending.Enqueue((member, target, childLayout));
                 }
             }
             return true;
@@ -1901,6 +1917,7 @@ internal sealed partial class MlirPlainClasses
         var copiedFields = new Dictionary<int, Field[]>();
         var mapLayouts = fieldMaps.Keys.Select(call => recursiveUses[call].Elements).ToHashSet();
         ResolveNestedFieldLayouts();
+        var linkedUses = new Dictionary<RecordBinding, LinkedRecordUses>();
         foreach (var component in LayoutOrder())
         {
             var root = component[0];
@@ -2065,7 +2082,6 @@ internal sealed partial class MlirPlainClasses
                         literals.Any(literal => literal.Value.Any(field => field.Name == child.Key &&
                             field.Storage != NestedRecordField && !(field.Storage == missingField &&
                                 MlirCapturePlan.IsExplicitUndefined(field.Initializer, c)))) ||
-                        reads.Any(read => RecordReadName(N(read), c) == child.Key && !recordReads.Contains(read)) ||
                         assignments.Any(write => N(N(write).left).name == child.Key) ||
                         !optionalFields.TryAdd(child.Key, new(child.Key, 0, NestedRecordField, layouts[childRoot]))))
                     continue;
@@ -2322,16 +2338,15 @@ internal sealed partial class MlirPlainClasses
                 patterns.Add(root, selectedPatterns);
             }
 
-            if (selfFields.Count != 0)
+            LinkedRecordUses links = null;
+            if (selfFields.Count != 0 || recordChildren != null)
             {
                 var linkedReads = new List<int>();
                 var linkedWrites = new List<int>();
-                var assertions = new List<int>();
-                if (!CollectLinkedUses(reads, fields, linkedReads, linkedWrites, assertions)) continue;
+                links = new([], [], []);
+                if (!CollectLinkedUses(reads, fields, linkedReads, linkedWrites, links)) continue;
                 root.Reads.AddRange(linkedReads);
                 root.Assignments.AddRange(linkedWrites);
-                RecordAssertions.UnionWith(assertions);
-                RecursiveRecordReads.UnionWith(assertions);
             }
             else if (reads.Any(linkedReceivers.Contains)) continue;
 
@@ -2393,6 +2408,7 @@ internal sealed partial class MlirPlainClasses
                         ? fieldsFromSource.Select(source => layout.First(field => field.Name == source.Name)).ToArray()
                         : fieldsFromSource);
             layouts.Add(root, layout);
+            if (links != null) linkedUses.Add(root, links);
             if (droppedFields)
                 foreach (var (id, literalFields) in literals) projectedLiterals.Add(id, literalFields);
             nullableBindings.UnionWith(nullable);
@@ -2585,6 +2601,28 @@ internal sealed partial class MlirPlainClasses
                     changed |= layouts.Remove(root);
         }
         while (changed);
+
+        var linkedComparisonOperands = new Dictionary<int, Field[]>();
+        foreach (var (root, links) in linkedUses)
+        {
+            if (!HasLayout(root)) continue;
+            RecordAssertions.UnionWith(links.Assertions);
+            RecursiveRecordReads.UnionWith(links.Assertions);
+            foreach (var (read, field) in links.Reads)
+            {
+                Reads.Add(read, field);
+                if (field.Storage is SelfRecordField or NestedRecordField) RecursiveRecordReads.Add(read);
+            }
+            foreach (var (operand, layout) in links.ComparisonOperands)
+                linkedComparisonOperands.Add(operand, layout);
+        }
+        foreach (var (operand, layout) in linkedComparisonOperands)
+        {
+            int id = captures.Parents.at(operand);
+            var comparison = N(id);
+            if (comparison.left == operand && linkedComparisonOperands.GetValueOrDefault(comparison.right) == layout)
+                RecordComparisons.Add(id);
+        }
 
         DenseStringArrayProof stringDensity = null;
         ILookup<RecordBinding, RecordBinding> layoutComponents = null;
