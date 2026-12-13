@@ -713,9 +713,15 @@ internal sealed partial class MlirPlainClasses
                     !Marker(property.fourth, "1") || !privateMethods.TryAdd(property.symbol, functionId)) return;
             }
             if (!brands.SetEquals(privateMethods.Keys)) return;
-            if ((staticGetters.Count != 0 || staticMethods.Count != 0) &&
-                names[inner.symbol].Any(read => read != staticRead && read != resultRead))
-                return;
+            int[] innerConstructorReferences = [];
+            if (staticGetters.Count != 0 || staticMethods.Count != 0)
+            {
+                // These methods are entered only after the outer class slot is initialized.
+                innerConstructorReferences = names[inner.symbol].Where(read => read != staticRead && read != resultRead).ToArray();
+                if (innerConstructorReferences.Any(read =>
+                    N(Parent(read)) is not { kind: NodeKind.Construct } invocation || invocation.left != read ||
+                    !staticMethods.ContainsValue(CallbackOwner(read, c, captures)))) return;
+            }
             if (constructorRecordFields.Count > 1 && !ShareRecordResetLayouts()) return;
 
             bool ShareRecordResetLayouts()
@@ -809,7 +815,8 @@ internal sealed partial class MlirPlainClasses
             var staticReads = new Dictionary<int, (int ClassSymbol, int GetterSymbol)>();
             var staticCalls = new Dictionary<int, (int ClassSymbol, int MethodSymbol)>();
             foreach (int classSite in classSites.Keys)
-            foreach (int reference in names[N(classSite).symbol])
+            foreach (int reference in classSite == id
+                ? names[N(classSite).symbol].Concat(innerConstructorReferences) : names[N(classSite).symbol])
             {
                 int useId = Parent(reference);
                 if (useId == 0 || incoming[reference] != 1 || incoming[useId] != 1) return;
@@ -1619,6 +1626,7 @@ internal sealed partial class MlirPlainClasses
                 if (arguments.Length != 0) ClassFactoryArguments.Add(classSite, arguments);
                 captures.Captured.Remove(symbol);
             }
+            if (innerConstructorReferences.Length != 0) captures.Captured.Remove(inner.symbol);
             if (baseDefinition != null)
             {
                 int baseSymbol = N(baseDeclaration).symbol;
