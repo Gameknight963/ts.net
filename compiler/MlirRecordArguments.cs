@@ -95,7 +95,7 @@ internal sealed partial class MlirPlainClasses
 
     sealed class RecordBinding(MlirLexicalBinding lexical = null, int result = 0, RecordList list = null,
         OptionalRecordParameter optional = null, bool allReturnsPresent = false, bool hasDefault = false,
-        bool recursiveListElements = false)
+        bool recursiveListElements = false, bool nestedRecord = false)
     {
         internal readonly MlirLexicalBinding Lexical = lexical;
         internal readonly int Result = result;
@@ -104,6 +104,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly bool AllReturnsPresent = allReturnsPresent;
         internal readonly bool HasDefault = hasDefault;
         internal readonly bool RecursiveListElements = recursiveListElements;
+        internal readonly bool NestedRecord = nestedRecord;
         internal readonly List<RecordBinding> Connected = [];
         internal readonly List<RecordBinding> ValueInputs = [];
         internal readonly Dictionary<int, Field[]> Literals = list?.Records ?? [];
@@ -744,24 +745,30 @@ internal sealed partial class MlirPlainClasses
                 packedPrimitive: value => captures.IsPackedPrimitive(value, c)) is { } fields &&
                 !RecordLiterals.ContainsKey(id))
             {
-                var links = fields.Where(field => field.Storage == SelfRecordField).ToArray();
-                // In an assignment a self link reads the old value of the local.
-                if (links.Any(field => incoming[field.Initializer] != 1 || consumed.Contains(field.Initializer) ||
-                    Origin(field.Initializer) == binding && !rebindsLocal))
+                foreach (var field in fields.Where(field => field.Storage == SelfRecordField))
                 {
-                    binding.Unsupported = true;
-                    return;
-                }
-                foreach (var field in links)
-                {
-                    consumed.Add(field.Initializer);
-                    Connect(binding, Origin(field.Initializer));
+                    int initializer = field.Initializer;
+                    var receiver = Origin(initializer) ?? SelfFieldReceiver(initializer);
+                    // A rebinding can read the old value of the local.
+                    if (incoming[initializer] != 1 || receiver == null || consumed.Contains(initializer) ||
+                        receiver == binding && !rebindsLocal)
+                    {
+                        binding.Unsupported = true;
+                        return;
+                    }
+                    if (N(initializer).kind == NodeKind.Name) consumed.Add(initializer);
+                    else if (!RegisterLinkedRead(initializer, initializer, receiver))
+                    {
+                        binding.Unsupported = true;
+                        return;
+                    }
+                    Connect(binding, receiver);
                 }
                 foreach (var field in fields.Where(field => field.Storage == NestedRecordField))
                 {
                     var key = (binding, field.Name);
                     if (!nestedRecords.TryGetValue(key, out var child))
-                        nestedRecords.Add(key, child = new());
+                        nestedRecords.Add(key, child = new(nestedRecord: true));
                     AddInput(child, field.Initializer, budget - 1);
                 }
                 foreach (var field in fields.Where(field => field.Storage == SelfListField))
@@ -910,20 +917,34 @@ internal sealed partial class MlirPlainClasses
         bool AddLinkedInput(RecordBinding destination, int input)
         {
             int read = LinkedPropertyRead(input);
-            if (read == 0 || incoming[read] != 1) return false;
+            if (read == 0) return false;
             var access = N(read);
-            if (incoming[access.left] != 1 ||
-                Origin(access.left) is not {} receiver ||
-                consumed.Contains(access.left) || read != input && consumed.Contains(read)) return false;
-            consumed.Add(read);
-            consumed.Add(access.left);
-            receiver.Reads.Add(read);
-            linkedInputs.Add(read, input);
+            if (Origin(access.left) is not {} receiver || !RegisterLinkedRead(read, input, receiver)) return false;
             if (NestedRecordNames().Contains(RecordReadName(access, c)))
                 pendingRecordReads.Add((receiver, read, destination));
             else Connect(destination, receiver);
             destination.MayReceiveMissingRecord = true;
             return true;
+        }
+
+        bool RegisterLinkedRead(int read, int input, RecordBinding receiver)
+        {
+            int source = N(read).left;
+            if (incoming[read] != 1 || incoming[source] != 1 ||
+                consumed.Contains(source) || read != input && consumed.Contains(read)) return false;
+            consumed.Add(read);
+            consumed.Add(source);
+            receiver.Reads.Add(read);
+            linkedInputs.Add(read, input);
+            return true;
+        }
+
+        RecordBinding SelfFieldReceiver(int id)
+        {
+            if (N(id) is not { kind: NodeKind.Property } access || !CouldBeRecord(access) ||
+                LinkedPropertyRead(id) != id) return null;
+            int member = captures.Parents.at(id);
+            return member != 0 && access.name == N(member).name ? Origin(access.left) : null;
         }
 
         static bool IsMissing(Node node) => node.kind == NodeKind.Undefined &&
@@ -948,7 +969,8 @@ internal sealed partial class MlirPlainClasses
                       ? SelfListField : null) ??
                   (DistinctRecordField(id) ? NestedRecordField : null) ??
                   (N(id).kind == NodeKind.Name && Origin(id) is {} source &&
-                      (source.Lexical is { IsParameter: false } || directRecordParameters.Contains(source))
+                      (source.Lexical is { IsParameter: false } || directRecordParameters.Contains(source)) ||
+                      SelfFieldReceiver(id) != null
                       ? SelfRecordField : null);
 
         bool DistinctRecordField(int id)
@@ -2101,7 +2123,7 @@ internal sealed partial class MlirPlainClasses
             if (recursive && copies != null) continue;
             if (recursive && (selfFields.Overlaps(selfListFields) ||
                 selfFields.Concat(selfListFields).Any(name => InheritedObjectProperty(name, c) || optionalFields.ContainsKey(name)) ||
-                component.Any(binding => (binding.List == null && !binding.RecursiveListElements &&
+                component.Any(binding => (binding.List == null && !binding.RecursiveListElements && !binding.NestedRecord &&
                     binding.Lexical is not { IsParameter: false } &&
                     !directRecordParameters.Contains(binding) && !directRecordResults.Contains(binding)) ||
                     HasMissingInputOtherThanTrackedReturn(binding) ||

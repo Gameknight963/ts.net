@@ -216,3 +216,10 @@ observeNestedOwnKey({ position: 0 });
 observeNestedOwnKey({ position: 0, last: undefined });
 observeNestedOwnKey({ position: 0, last: null });
 observeNestedOwnKey({ position: 0, last: { count: 2 } });
+
+interface NullableLinkedRecord { count: number; priorStep: NullableLinkedRecord | null | undefined; }
+function copyNullableLinkedRecord(last: NullableLinkedRecord): NullableLinkedRecord {
+    return { count: last.count + 1, priorStep: last.priorStep };
+}
+const nullableLinkedRecord = copyNullableLinkedRecord({ count: 1, priorStep: null });
+console.log(nullableLinkedRecord.count, nullableLinkedRecord.priorStep === null);

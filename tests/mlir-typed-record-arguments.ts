@@ -1140,6 +1140,30 @@ console.log(nestedRecordCount(nestedRecordSeed), nestedRecordCount(nestedRecordO
     nestedRecordCount(nestedRecordEnd), nestedRecordCount(nestedRecordFresh), uncheckedNestedRecord(nestedRecordEnd));
 try { uncheckedNestedRecord(nestedRecordSeed); } catch { console.log("missing nested record"); }
 
+interface LinkedStep { count: number; priorStep?: LinkedStep; }
+interface LinkedPosition { offset: number; currentStep: LinkedStep | undefined; }
+function advanceLinkedPosition(position: LinkedPosition, coalesce: boolean): LinkedPosition {
+    const last = position.currentStep;
+    if (last && coalesce) {
+        return { offset: position.offset + 1, currentStep: { count: last.count + 1, priorStep: last.priorStep } };
+    }
+    return { offset: position.offset + 1, currentStep: { count: 1, priorStep: last } };
+}
+function inspectLinkedPosition(position: LinkedPosition, bump: boolean): void {
+    const last = position.currentStep;
+    if (last && last.priorStep && bump) last.priorStep.count = last.priorStep.count + 5;
+    console.log(position.offset, last ? last.count : 0, last && last.priorStep ? last.priorStep.count : 0);
+}
+const linkedStart: LinkedPosition = { offset: 0, currentStep: undefined };
+const linkedFirst = advanceLinkedPosition(linkedStart, false);
+const linkedMerged = advanceLinkedPosition(linkedFirst, true);
+const linkedSecond = advanceLinkedPosition(linkedMerged, false);
+const linkedMergedAgain = advanceLinkedPosition(linkedSecond, true);
+inspectLinkedPosition(linkedMergedAgain, true);
+inspectLinkedPosition(linkedFirst, false);
+inspectLinkedPosition(linkedMerged, false);
+inspectLinkedPosition(linkedSecond, false);
+
 interface TextRecord { label?: string }
 
 function updateLabel(label: string, clear: boolean): string {
