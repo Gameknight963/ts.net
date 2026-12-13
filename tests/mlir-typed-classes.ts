@@ -649,3 +649,25 @@ const copiedWindow = new CopiedWindow(retainedViewOptions);
 const emptyCopiedWindow = new CopiedWindow();
 windowBacking[1] = 21;
 console.log(retainedView.first(), copiedWindow.first(), emptyCopiedWindow.first());
+
+function normalizeLine(text: string): string { return text.trim(); }
+
+class LineReader {
+    normalize = normalizeLine;
+    readonly prefix = "line ";
+    read(text: string): string { return this.prefix + this.normalize(text); }
+}
+
+class OtherLineReader {
+    trim = normalizeLine;
+}
+
+const lineReaders: LineReader[] = [new LineReader()];
+console.log(lineReaders[0].normalize(" a "), lineReaders[0].read(" b "),
+    new OtherLineReader().trim(" c "), normalizeLine(" d "));
+function argumentEffect(): string {
+    console.log("evaluated argument");
+    return " e ";
+}
+try { lineReaders[1].normalize(argumentEffect()); }
+catch { console.log("missing reader"); }

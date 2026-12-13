@@ -402,3 +402,12 @@ console.log(retainer.first(), writer.mark);
 const missingBytes = { bytes: undefined };
 const missingReader = new RetainedOptionsReader(missingBytes);
 console.log("bytes" in missingBytes, missingReader.first());
+
+function increase(value: number): number { return value + 1; }
+function double(value: number): number { return value * 2; }
+class ReplacesOwnFunction {
+    callback = increase;
+    constructor() { this.callback = double; }
+}
+const replacedFunction = new ReplacesOwnFunction();
+console.log(replacedFunction.callback(10), replacedFunction.callback === double);

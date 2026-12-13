@@ -202,6 +202,7 @@ internal sealed partial class MlirPlainClasses
         bool hasEval = names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c));
         var hasDefinedNumber = DefinedRecordNumbers(c, captures, names, declarations, incoming, hasEval);
         HashSet<int> valueReturningFunctions = null;
+        var erasedFunctionInitializers = new Dictionary<int, HashSet<int>>();
 
         void SelectClass(int id)
         {
@@ -318,6 +319,8 @@ internal sealed partial class MlirPlainClasses
             if (fieldReceiver == 0) return;
             int receiverSymbol = N(fieldReceiver).symbol;
             var fields = new Dictionary<int, Field>();
+            var publicMethods = new Dictionary<int, int>();
+            var functionInitializers = new List<int>();
             var payloadLiterals = new Dictionary<int, Field[]>();
             var payloadBindings = new Dictionary<int, (MlirLexicalBinding Binding, Field[] Layout)>();
             var payloadInputs = new Dictionary<int, Field[]>();
@@ -355,8 +358,20 @@ internal sealed partial class MlirPlainClasses
                         !Marker(field.right, "undefined") || !initialBrands.Add(field.symbol)) return;
                     continue;
                 }
-                if (field.third != 0 || field.name == 0) return;
+                if (field.third != 0 || field.name == 0 || publicMethods.ContainsKey(field.name)) return;
                 var initializer = N(field.right);
+                if (!beforeRegExp && !ownedArrayLayoutsOnly && !hasEval &&
+                    initializer.kind == NodeKind.Name && captures.RootFunctions.TryGetValue(initializer.symbol, out var target))
+                {
+                    if (target is not { left: not 0, right: 0, fourth: 0, internal_continuation: false } ||
+                        captures.WrittenFunctions.Contains(target.symbol) || declarations.Contains(target.symbol) ||
+                        functionValues.Contains(target.symbol) || incoming[field.right] != 1 || Parent(field.right) != fieldId ||
+                        !IsFieldName(field.name) || InheritedObjectProperty(field.name, c) || fields.ContainsKey(field.name) ||
+                        !List(target.children).Select(N).All(OrdinaryForwardingParameter)) return;
+                    publicMethods.Add(field.name, get_symbol(target.symbol, c).function);
+                    functionInitializers.Add(field.right);
+                    continue;
+                }
                 if (c.ClassArrayFieldHints.TryGetValue(fieldId, out var family))
                 {
                     if (!ownedArrayLayoutsOnly || hasEval || !IsFieldName(field.name) ||
@@ -557,7 +572,6 @@ internal sealed partial class MlirPlainClasses
                 }
             }
             if (uninitializedFields.Count != 0) return;
-            var publicMethods = new Dictionary<int, int>();
             var privateMethods = new Dictionary<int, int>();
             var voidFunctions = new HashSet<int>();
             var staticGetters = new Dictionary<int, int>();
@@ -1184,6 +1198,10 @@ internal sealed partial class MlirPlainClasses
                     List(invocation.children).Any(arg => N(arg).kind == NodeKind.Spread) ||
                     !MethodArgumentsFit(List(firstParameter).Select(N).ToArray(), List(invocation.children).Count(), c))
                     return false;
+                if (captures.RootFunctions.ContainsKey(method.symbol) &&
+                    (incoming[callId] > 1 || invocation.right != 0 || invocation.third != 0 || invocation.fourth != 0 ||
+                     property.third != 0 || property.children != 0))
+                    return false;
                 if (property.fourth != 0) privateReferences.Add(property.fourth);
                 MarkNullableReceiver();
                 return calls.TryAdd(callId, N(functionId).symbol);
@@ -1573,6 +1591,13 @@ internal sealed partial class MlirPlainClasses
                 captures.ProjectedCallbackOptionValues.Add(value, (signature, default));
             captures.Captured.ExceptWith(instanceSymbols);
             captures.Captured.ExceptWith(brands);
+            foreach (int initializer in functionInitializers)
+            {
+                int symbol = N(initializer).symbol;
+                if (!erasedFunctionInitializers.TryGetValue(symbol, out var erased))
+                    erasedFunctionInitializers.Add(symbol, erased = []);
+                erased.Add(initializer);
+            }
 
             bool InConstructor(int syntax)
             {
@@ -1582,6 +1607,12 @@ internal sealed partial class MlirPlainClasses
             }
         }
         foreach (int candidate in candidates) SelectClass(candidate);
+        // The source references remain visible to analyses that need a complete
+        // set of direct call sites. Only the runtime storage requirement goes away.
+        foreach (var (symbol, erased) in erasedFunctionInitializers)
+            if (names[symbol].All(read => erased.Contains(read) ||
+                Parent(read) != 0 && N(Parent(read)) is { kind: NodeKind.Call } call && call.left == read))
+                captures.Captured.Remove(symbol);
 
         bool ScalarCallbackKind(Node node) => node.type != 0 &&
             get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String;
