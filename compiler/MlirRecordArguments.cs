@@ -2400,21 +2400,23 @@ internal sealed partial class MlirPlainClasses
 
         DenseStringArrayProof stringDensity = null;
         ILookup<RecordBinding, RecordBinding> layoutComponents = null;
+        var densePredicateLayouts = new Dictionary<RecordBinding, bool>();
         foreach (var (root, layout) in layouts)
-            foreach (var field in DenseRecordStringFields(root, layout, allowListElements: false))
+            foreach (var field in DenseRecordStringFields(root, layout, requireDenseRows: true))
                 DenseStringArrayFieldReads.UnionWith(field.Reads);
 
         IEnumerable<(int Name, int[] Reads)> DenseRecordStringFields(RecordBinding root, Field[] layout,
-            bool allowListElements)
+            bool requireDenseRows)
         {
             if (!layout.Any(field => field.Storage == MlirCapturePlan.StringArrayStorage) ||
                 layout.Any(field => field.RowLayout != null || field.Storage is SelfRecordField or SelfListField))
                 yield break;
             layoutComponents ??= valid.ToLookup(entry => entry.Value, entry => entry.Key);
             var component = layoutComponents[root];
-            if (component.Any(binding => binding.List != null || binding.RecursiveListElements && !allowListElements ||
+            if (component.Any(binding => binding.List != null ||
                     binding.Patterns.Count != 0 || binding.StoredInTuple || binding.HasDeletionHint ||
-                    copiedInputs[binding].Any()))
+                    copiedInputs[binding].Any()) ||
+                requireDenseRows && component.Any(binding => binding.RecursiveListElements) && !DensePredicateLayout(root))
                 yield break;
             var literals = component.SelectMany(binding => binding.Literals).ToArray();
             if (literals.Length == 0 || literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) ||
@@ -2667,7 +2669,6 @@ internal sealed partial class MlirPlainClasses
             Lists.Add(symbol, layouts[valid[child]]);
             RecursiveListFields.UnionWith(alias.Reads);
         }
-        var densePredicateLayouts = new Dictionary<RecordBinding, bool>();
         foreach (var (operation, use) in recursiveUses)
         {
             if (!HasLayout(use.Elements) || !HasLayout(use.Owner)) continue;
@@ -2692,7 +2693,7 @@ internal sealed partial class MlirPlainClasses
                     {
                         var root = valid[use.Elements];
                         var layout = layouts[root];
-                        var denseStringFields = DenseRecordStringFields(root, layout, allowListElements: true)
+                        var denseStringFields = DenseRecordStringFields(root, layout, requireDenseRows: false)
                             .Select(field => field.Name).ToHashSet();
                         if (layout.Any(field => field.Optional || field.OwnKeyFlag != 0 ||
                                 field.Storage is not ("!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string" or
