@@ -23,3 +23,32 @@ console.log(total(0));
 console.log(append(4), total(1));
 try { read(1.5); } catch { console.log("fractional index"); }
 try { read(2); } catch { console.log("missing index"); }
+
+function buildEntries(count: number): Entry[] {
+    const result: Entry[] = [];
+    for (let i: number = 0; i < count; ++i)
+        result.push({ value: i + 10, label: "built" });
+    return result;
+}
+
+function readReturned(): number {
+    return returnedEntries[0].value + returnedEntries[0].label.length;
+}
+
+try { readReturned(); } catch { console.log("returned array not initialized"); }
+const returnedEntries: Entry[] = buildEntries(2);
+const sharedEntries = returnedEntries;
+console.log(readReturned());
+console.log(sharedEntries[1].value, sharedEntries[1].label);
+
+const suppliedEntries: Entry[] = [{ value: 9, label: "given" }];
+
+function readDefault(rows: Entry[] = []): number {
+    return rows.length === 0 ? 0 : rows[0].value + rows[0].label.length;
+}
+
+function readSupplied(): number {
+    return suppliedEntries[0].value;
+}
+
+console.log(readDefault(suppliedEntries), readDefault(), readSupplied());

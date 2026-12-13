@@ -691,13 +691,13 @@ internal sealed partial class MlirPlainClasses
                 defaultListBindings.UnionWith(flow.Bindings.Keys);
             }
 
-            bool CanBindList(int symbol) => !defaultListBindings.Contains(symbol) &&
-                !captures.Captured.Contains(symbol) && !captures.StaticBindings.ContainsKey(symbol) &&
+            bool CanBindList(int symbol, bool moduleBinding = false) => !defaultListBindings.Contains(symbol) &&
+                (moduleBinding || !captures.Captured.Contains(symbol)) && !captures.StaticBindings.ContainsKey(symbol) &&
                 !captures.TypedArrayBindings.ContainsKey(symbol) && !Lists.ContainsKey(symbol) &&
                 !LocalInstances.ContainsKey(symbol);
 
             bool AddListBinding(int symbol, bool moduleBinding) =>
-                symbol != list && CanBindList(symbol) && flow.Bindings.TryAdd(symbol, moduleBinding);
+                symbol != list && CanBindList(symbol, moduleBinding) && flow.Bindings.TryAdd(symbol, moduleBinding);
 
             bool AssignListLocal(int assignment, int destination)
             {
@@ -1197,7 +1197,11 @@ internal sealed partial class MlirPlainClasses
             foreach (var (symbol, moduleAlias) in flow.Bindings)
             {
                 Lists.Add(symbol, layout);
-                if (moduleAlias) ModuleLists.Add(symbol);
+                if (moduleAlias)
+                {
+                    ModuleLists.Add(symbol);
+                    captures.Captured.Remove(symbol);
+                }
             }
         }
         if (list.Module)
