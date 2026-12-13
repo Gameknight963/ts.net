@@ -35,7 +35,7 @@ internal sealed partial class MlirCapturePlan
             if (StringArrayConstructions.Contains(id) || StringArrayLiterals.Contains(id) ||
                 OwnedArrayAssertions.Contains(id) && StringArrayLiterals.Contains(node.left) ||
                 stringArrayCalls.Contains(id) || ByteRecordKeyCalls.Contains(id) || stringArrayConditionals.Contains(id) ||
-                node.kind == NodeKind.Call && FilledStringMaps.ContainsKey(node.children) ||
+                node.kind == NodeKind.Call && StringMaps.ContainsKey(node.children) ||
                 PlainClasses.Reads.GetValueOrDefault(id)?.Storage == StringArrayStorage ||
                 !requirePresent && StringRowReads.Contains(id) ||
                 node.kind == NodeKind.Name && TypedArrayBindings.GetValueOrDefault(node.symbol) == StringArrayStorage &&
@@ -691,9 +691,9 @@ internal sealed partial class MlirFrontend
         bool TryTypedArrayMethodCall(Node call, out Value result)
         {
             result = default;
-            if (owner.captures.FilledStringMaps.TryGetValue(call.children, out var mapping))
+            if (owner.captures.StringMaps.TryGetValue(call.children, out var mapping))
             {
-                result = EmitFilledStringMap(mapping);
+                result = EmitStringMap(mapping);
                 return true;
             }
             var target = N(call.left);

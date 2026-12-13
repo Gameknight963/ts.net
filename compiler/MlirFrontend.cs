@@ -1919,7 +1919,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             owner.module.Append("  ^").Append(done).Append('(').Append(result.Name).Append(": ").Append(result.Type);
             if (result.Defined != null) owner.module.Append(", ").Append(result.Defined).Append(": i1");
             owner.module.AppendLine("):");
-            terminated = false; return result;
+            terminated = false;
+            return first.Defined == null && second.Defined == null && !first.Missing && !second.Missing
+                ? result with { Defined = null } : result;
         }
         bool IsVar(Node node) => node.fourth != 0 && N(node.fourth).kind == NodeKind.String && owner.Op(N(node.fourth)) == "var";
         bool MissingInitializer(Node node) => node.left != 0 && N(node.left).kind == NodeKind.Undefined &&

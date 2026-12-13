@@ -264,6 +264,9 @@ internal sealed partial class MlirCapturePlan
             result.PlanModuleFunctionAliases(c);
             result.PlanOptionProperties(c);
             result.PlanTypedArrays(c);
+            int knownMaps = result.StringMaps.Count;
+            result.PlanStringArrayCallbacks(c, mapping: true);
+            if (result.StringMaps.Count != knownMaps) result.PlanTypedArrays(c);
             result.PlanTextDecoders(c);
             result.PlanTextEncoders(c);
             result.PlanClosedDates(c);
@@ -346,7 +349,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanClosedScalarReturns(c);
             result.PlanPrimitiveLocals(c);
             result.PlanNumberStringArrayIterations(c);
-            result.PlanStringPredicates(c);
+            result.PlanStringArrayCallbacks(c, mapping: false);
             result.TrimLocalArrowCaptures(c);
         }
         if (!result.Enabled) return result;

@@ -4,24 +4,27 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
-    internal sealed record StringPredicate(int Source, int Function, int Test, int Value, int Index, bool Some);
-    internal readonly Dictionary<int, StringPredicate> StringPredicates = [];
+    internal sealed record StringArrayCallback(int Source, int Function, int Expression, int Value, int Index, bool Some);
+    internal readonly Dictionary<int, StringArrayCallback> StringPredicates = [];
 
-    void PlanStringPredicates(Compiler c)
+    void PlanStringArrayCallbacks(Compiler c, bool mapping)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         var ids = Enumerable.Range(1, c.node_store.count());
-        var calls = ids.Select(id => (Id: id, Some: MethodReceiver(N(id), "some", c), Every: MethodReceiver(N(id), "every", c)))
-            .Where(call => call.Some != 0 || call.Every != 0).ToArray();
+        var calls = ids.Select(id =>
+        {
+            int some = mapping ? 0 : MethodReceiver(N(id), "some", c);
+            return (Id: id, Some: some != 0,
+                Source: some != 0 ? some : MethodReceiver(N(id), mapping ? "map" : "every", c));
+        }).Where(call => call.Source != 0).ToArray();
         if (calls.Length == 0) return;
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
-        var candidates = new Dictionary<int, StringPredicate>();
-        foreach (var (id, some, every) in calls)
+        var candidates = new Dictionary<int, StringArrayCallback>();
+        foreach (var (id, some, source) in calls)
         {
-            int source = some != 0 ? some : every;
             var call = N(id);
             var arrow = N(call.children);
-            if (incoming[id] != 1 || incoming[source] != 1 ||
+            if (incoming[id] != 1 || incoming[source] != 1 || StringMaps.ContainsKey(call.children) ||
                 !IsTypedStringArrayExpression(source, c, requirePresent: true) ||
                 arrow is not { kind: NodeKind.FunctionValue, left: not 0, right: 0, third: 0, fourth: 0,
                     children: 0, constant: false, next: 0 } ||
@@ -30,7 +33,7 @@ internal sealed partial class MlirCapturePlan
             var fn = N(arrow.left);
             if (fn is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0,
                     constant: false, internal_continuation: false } ||
-                fn.symbol != arrow.symbol || !Scalar(fn, TypeKind.Boolean)) continue;
+                fn.symbol != arrow.symbol || !Scalar(fn, mapping ? TypeKind.String : TypeKind.Boolean)) continue;
             var value = N(fn.children);
             var index = N(value.next);
             if (fn.children != 0 && (!OrdinaryForwardingParameter(value) || !Scalar(value, TypeKind.String)) ||
@@ -39,8 +42,8 @@ internal sealed partial class MlirCapturePlan
             var body = N(fn.left);
             var result = body.kind == NodeKind.Block ? N(body.children) : body;
             if (result is not { kind: NodeKind.Return, left: not 0, next: 0 } ||
-                !ClosedPredicate(result.left, value.symbol, index.symbol)) continue;
-            candidates.Add(id, new(source, fn.symbol, result.left, value.symbol, index.symbol, some != 0));
+                !ClosedCallback(result.left, value.symbol, index.symbol)) continue;
+            candidates.Add(id, new(source, fn.symbol, result.left, value.symbol, index.symbol, some));
         }
         if (candidates.Count == 0) return;
 
@@ -52,12 +55,16 @@ internal sealed partial class MlirCapturePlan
         {
             if (!density.IsDenseSource(predicate.Source, terminals)) continue;
             PlainClasses.ErasedFunctions.Add(predicate.Function);
-            StringPredicates.Add(id, predicate);
+            if (mapping)
+                StringMaps.Add(N(id).children, new(predicate.Source, predicate.Expression, predicate.Value,
+                    predicate.Index, StringInput: true));
+            else
+                StringPredicates.Add(id, predicate);
         }
 
         bool Scalar(Node node, TypeKind kind) => node.type != 0 && get_type(node.type, c).kind == kind;
 
-        bool ClosedPredicate(int expression, int value, int index)
+        bool ClosedCallback(int expression, int value, int index)
         {
             var pending = new Stack<int>();
             pending.Push(expression);
@@ -95,7 +102,7 @@ internal sealed partial class MlirFrontend
 {
     sealed partial class Body
     {
-        Value EmitStringPredicate(MlirCapturePlan.StringPredicate predicate)
+        Value EmitStringPredicate(MlirCapturePlan.StringArrayCallback predicate)
         {
             var array = Expect(Expression(predicate.Source), StringArrayStorage, N(predicate.Source));
             var length = Call("__tsnet_string_array_iteration_length", "i32", array);
@@ -117,7 +124,7 @@ internal sealed partial class MlirFrontend
             }
             if (predicate.Index != 0) packedValues.Add(predicate.Index, FromInt32(index, unsigned: true));
             Value passed;
-            try { passed = Condition(predicate.Test); }
+            try { passed = Condition(predicate.Expression); }
             finally
             {
                 if (predicate.Value != 0) packedValues.Remove(predicate.Value);

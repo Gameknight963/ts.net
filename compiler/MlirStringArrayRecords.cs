@@ -38,7 +38,7 @@ internal sealed partial class MlirPlainClasses
                 for (int item = value.children; item != 0; item = N(item).next)
                     if (incoming[item] != 1 || N(item).kind != NodeKind.String) return null;
             }
-            else if (value.kind != NodeKind.Call || !captures.FilledStringMaps.ContainsKey(value.children))
+            else if (value.kind != NodeKind.Call || !captures.StringMaps.ContainsKey(value.children))
                 return null;
             arrays.Add(id);
             return MlirCapturePlan.StringArrayStorage;

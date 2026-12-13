@@ -4,8 +4,8 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
-    internal sealed record FilledStringMap(int Source, int Expression, int Value, int Index);
-    internal readonly Dictionary<int, FilledStringMap> FilledStringMaps = [];
+    internal sealed record StringMap(int Source, int Expression, int Value, int Index, bool StringInput = false);
+    internal readonly Dictionary<int, StringMap> StringMaps = [];
 
     void PlanFilledStringMaps(Compiler c)
     {
@@ -18,7 +18,7 @@ internal sealed partial class MlirCapturePlan
         foreach (int id in candidates)
         {
             var call = N(id);
-            if (incoming[id] != 1 || FilledStringMaps.ContainsKey(call.children)) continue;
+            if (incoming[id] != 1 || StringMaps.ContainsKey(call.children)) continue;
             int source = MethodReceiver(call, "map", c);
             var fill = N(source);
             int construction = MethodReceiver(fill, "fill", c);
@@ -54,7 +54,7 @@ internal sealed partial class MlirCapturePlan
 
             NumericArrayConstructions.Add(construction);
             PlainClasses.ErasedFunctions.Add(function.symbol);
-            FilledStringMaps.Add(call.children, new(source, exit.left, readsValue ? value.symbol : 0, index.symbol));
+            StringMaps.Add(call.children, new(source, exit.left, readsValue ? value.symbol : 0, index.symbol));
         }
 
         bool ClosedExpression(int entry, Node value, Node index, out bool readsValue)
@@ -89,10 +89,11 @@ internal sealed partial class MlirFrontend
 {
     sealed partial class Body
     {
-        Value EmitFilledStringMap(MlirCapturePlan.FilledStringMap mapping)
+        Value EmitStringMap(MlirCapturePlan.StringMap mapping)
         {
-            var source = Expect(Expression(mapping.Source), NumericArrayStorage, N(mapping.Source));
-            var length = Call("__tsnet_numeric_array_length", "f64", source);
+            string storage = mapping.StringInput ? StringArrayStorage : NumericArrayStorage;
+            var source = Expect(Expression(mapping.Source), storage, N(mapping.Source));
+            var length = Call(mapping.StringInput ? "__tsnet_string_array_length" : "__tsnet_numeric_array_length", "f64", source);
             var result = NewStringArray(length);
             string check = Label(), body = Label(), done = Label();
             var index = new Value("%v" + nextValue++, "f64");
@@ -104,9 +105,17 @@ internal sealed partial class MlirFrontend
             Mark(body);
             var key = Pack(index);
             if (mapping.Value != 0)
-                packedValues.Add(mapping.Value, Unpack(Call("__tsnet_read_numeric_array", "!tsnet.number", source, key)));
+                packedValues.Add(mapping.Value, mapping.StringInput
+                    ? Unpack(Call("__tsnet_read_string_array", "!tsnet.optional_string", source, key)) with { Defined = null }
+                    : Unpack(Call("__tsnet_read_numeric_array", "!tsnet.number", source, key)));
             if (mapping.Index != 0) packedValues.Add(mapping.Index, index);
-            try { Effect("__tsnet_write_string_array", result, key, Pack(StringOperand(mapping.Expression))); }
+            try
+            {
+                var item = StringOperand(mapping.Expression);
+                if (mapping.StringInput && item.Defined != null)
+                    throw RejectTyped(N(mapping.Expression), "The mapped string may be undefined");
+                Effect("__tsnet_write_string_array", result, key, Pack(item));
+            }
             finally
             {
                 if (mapping.Value != 0) packedValues.Remove(mapping.Value);
