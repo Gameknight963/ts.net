@@ -124,18 +124,18 @@ internal sealed partial class MlirCapturePlan
             if (function is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0,
                 constant: false, internal_continuation: false } || function.symbol != value.symbol) continue;
 
-            var arguments = new List<int>();
-            int parameter = function.children, argument = call.children;
-            while (argument != 0 && parameter != 0 &&
-                OrdinaryForwardingParameter(N(parameter)) && N(argument).kind != NodeKind.Spread)
-            {
-                arguments.Add(argument);
-                argument = N(argument).next;
-                parameter = N(parameter).next;
-            }
-            if (parameter != 0 || argument != 0) continue;
-            ImmediateArrows.Add(function.symbol, new(function, [id], [arguments.ToArray()]));
+            if (MlirPlainClasses.OrdinaryCallSites(c, this, value.symbol, function, names, incoming,
+                    canOmit: SupportsDefault, supportsDefault: SupportsDefault, references: [call.left]) is not { } sites ||
+                MlirPlainClasses.CallbackNodes(c, function.children)
+                    .Where((formal, index) => sites.Arguments[0][index] == 0).Any(formal => !SupportsDefault(N(formal))))
+                continue;
+            SelectStringDefaults(c, function, sites.Calls, names);
+            ImmediateArrows.Add(function.symbol, sites);
         }
+
+        bool SupportsDefault(Node parameter) => MlirPlainClasses.OrdinaryDefaultParameter(parameter) &&
+            (StringDefault(parameter, c) || parameter.type != 0 &&
+                get_type(parameter.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String);
     }
 }
 

@@ -39,3 +39,12 @@ console.log(hash(0), hash(8), hash(11), hash(63));
 
 function evaluatedArgument(value: number): number { console.log("argument", value); return value; }
 console.log(((left: number, right: number): number => left - right)(evaluatedArgument(6), evaluatedArgument(4)));
+
+function noteString(value: string): string { console.log(value); return value; }
+
+const defaultedString = ((first: string = noteString("default"), second: string = "missing") => first + second)(
+    undefined, noteString("supplied"));
+console.log(defaultedString);
+console.log(((text = noteString("unexpected default")) => text)("explicit"));
+console.log(((first: number = 3, second: number = first + 1) => first * second)());
+console.log(((flag: boolean = true) => !flag)(undefined));
