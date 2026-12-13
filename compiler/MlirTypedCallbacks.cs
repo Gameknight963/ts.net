@@ -120,6 +120,22 @@ internal sealed partial class MlirPlainClasses
     static int[] ConstructorArguments(Compiler c, int first, int emptyOptions) =>
         emptyOptions != 0 ? [emptyOptions, first] : CallbackNodes(c, first).ToArray();
 
+    internal IEnumerable<RootCallSites> ClosedClassCallSites(Compiler c, MlirCapturePlan captures,
+        ILookup<int, int> names, int[] incoming)
+    {
+        foreach (var group in ClassMethodCalls.ToLookup(call => Calls[call]))
+        {
+            var function = get_node(get_symbol(group.Key, c).function, c);
+            if (function.right != 0 || function.internal_continuation) continue;
+            int first = function.fourth == 0 ? function.children : get_node(function.fourth, c).next;
+            if (first == 0) continue;
+            var references = group.Select(call => get_node(call, c).left);
+            if (OrdinaryCallSites(c, captures, group.Key, function with { children = first }, names, incoming,
+                canOmit: parameter => CanOmitMethodParameter(parameter, c), references: references) is {} sites)
+                yield return sites;
+        }
+    }
+
     internal IEnumerable<RootCallSites> ClosedConstructorCallSites(Compiler c, Func<int, bool> includesParameter)
     {
         foreach (var group in Constructions.Where(entry => entry.Value.Body != 0).ToLookup(entry => entry.Value.Body))

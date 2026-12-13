@@ -57,6 +57,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, int> ConstantFieldReads = [];
     internal readonly Dictionary<int, Field> Writes = [];
     internal readonly Dictionary<int, int> Calls = [];
+    internal readonly HashSet<int> ClassMethodCalls = [];
     internal readonly Dictionary<int, int> SuperReceivers = [];
     internal readonly Dictionary<int, int> InstanceGetterReads = [];
     internal readonly Dictionary<int, int[]> FixedFunctionFieldReferences = [];
@@ -1675,7 +1676,11 @@ internal sealed partial class MlirPlainClasses
                 }
                 else LocalInstances.Add(symbol, entry.Layout);
             }
-            foreach (var (methodCall, method) in calls) Calls.Add(methodCall, method);
+            foreach (var (methodCall, method) in calls)
+            {
+                Calls.Add(methodCall, method);
+                if (methodReceivers.ContainsKey(method)) ClassMethodCalls.Add(methodCall);
+            }
             foreach (var (read, getter) in getterReads) InstanceGetterReads.Add(read, getter);
             foreach (var (callbackCall, targets) in arrayCallbackCalls) ArrayCallbackCalls.Add(callbackCall, targets);
             foreach (var (slot, field) in checkedArrays) ArrayFields.Add(slot, field);

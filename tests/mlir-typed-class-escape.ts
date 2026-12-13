@@ -430,3 +430,13 @@ class SettableScore {
 const settable = new SettableScore();
 settable.score = 4;
 console.log(settable.score);
+
+class MixedValueBase<T> {
+    equal(left: T, right: T): boolean { return left === right; }
+}
+class MixedValueComparer extends MixedValueBase<string | number> {
+    check(): boolean {
+        return this.equal("yes", "yes") && super.equal(7, 7) && !super.equal(7, "7");
+    }
+}
+console.log(new MixedValueComparer().check());

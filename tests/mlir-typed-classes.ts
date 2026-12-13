@@ -718,3 +718,33 @@ class FixedScoringPolicy extends ScoringPolicy {
     override score: number = 8;
 }
 console.log(new FixedScoringPolicy().choose());
+
+class GenericTextBase<T> {
+    equal(left: T, right: T): boolean {
+        return (left as string).toLowerCase() === (right as string).toLowerCase();
+    }
+}
+class GenericTextComparer extends GenericTextBase<string> {
+    override equal(left: string, right: string): boolean {
+        return super.equal(left.trim(), right.trim());
+    }
+}
+const genericComparer = new GenericTextComparer();
+console.log(genericComparer.equal(" A ", "a"), genericComparer.equal("a", "ab"));
+
+interface CompareOptions { ignoreCase: boolean; }
+class OptionTextBase {
+    equal(left: string, right: string, options: CompareOptions): boolean {
+        return options.ignoreCase ? left.toLowerCase() === right.toLowerCase() : left === right;
+    }
+}
+class OptionTextComparer extends OptionTextBase {
+    override equal(left: string, right: string, options: CompareOptions): boolean {
+        return super.equal(left.trim(), right.trim(), options);
+    }
+}
+const optionComparers: OptionTextComparer[] = [new OptionTextComparer()];
+console.log(optionComparers[0].equal(" A ", "a", { ignoreCase: true }),
+    optionComparers[0].equal(" A ", "a", { ignoreCase: false }));
+try { optionComparers[1].equal(argumentEffect(), "a", { ignoreCase: true }); }
+catch { console.log("missing comparer"); }

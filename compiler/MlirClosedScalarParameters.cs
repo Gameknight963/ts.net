@@ -28,7 +28,9 @@ internal sealed partial class MlirCapturePlan
         var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
         var omittedInputs = new Dictionary<int, int[]>();
         var parameterOwners = new Dictionary<int, int>();
-        foreach (var (function, _, arguments) in MlirPlainClasses.FindRootCallSites(c, this, names, functions, incoming))
+        var callSites = MlirPlainClasses.FindRootCallSites(c, this, names, functions, incoming)
+            .Concat(PlainClasses.ClosedClassCallSites(c, this, names, incoming));
+        foreach (var (function, _, arguments) in callSites)
         {
             if (arguments.Length == 0) continue;
             int position = 0;

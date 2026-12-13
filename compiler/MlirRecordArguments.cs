@@ -1029,7 +1029,8 @@ internal sealed partial class MlirPlainClasses
                     canOmit: OrdinaryDefaultParameter, supportsDefault: OrdinaryDefaultParameter)
                 .Where(site => SupportsDefaults(site.Function)))
                 .DistinctBy(site => site.Function.symbol);
-        var otherRecordSites = recordCalls.Concat(ClosedConstructorCallSites(c, parameter =>
+        var otherRecordSites = recordCalls.Concat(ClosedClassCallSites(c, captures, names, incoming))
+            .Concat(ClosedConstructorCallSites(c, parameter =>
             ConstructorRecordParameters.Contains(N(parameter).symbol)))
             .Where(site => !captures.IsUncalledPrivateArrow(site.Function, c) &&
                 !captures.RecordCopyFunctions.Contains(site.Function.symbol)).ToArray();
