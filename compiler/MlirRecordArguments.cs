@@ -217,7 +217,8 @@ internal sealed partial class MlirPlainClasses
                 captures.TypedCallbackBindings.ContainsKey(node.symbol) || rowOwners.Contains(node.symbol) ||
                 source.Scope == 0 && !flatModule.Contains(id) ||
                 source.Scope != 0 && captures.Captured.Contains(node.symbol) &&
-                    !(source.IsParameter && !node.constant && captures.CapturedOnlyByLocalArrows(node.symbol) ||
+                    !(source.IsParameter && !node.constant && (captures.CapturedOnlyByLocalArrows(node.symbol) ||
+                        captures.ScheduledRecordCaptureCandidates.Contains(node.symbol)) ||
                         mutableLocal || capturedConstLocal) ||
                 Instances.ContainsKey(node.symbol) || LocalInstances.ContainsKey(node.symbol))
                 continue;
@@ -2944,7 +2945,12 @@ internal sealed partial class MlirPlainClasses
                 LocalInstances.Add(symbol, layout);
                 if (tupleRecordAliases.TryGetValue(symbol, out int tuplePattern))
                     AuditedTupleRecordBindings.Add(symbol, tuplePattern);
-                if (captures.Captured.Contains(symbol)) captures.LocalRecordCaptures.Add(symbol);
+                if (captures.Captured.Contains(symbol))
+                {
+                    if (captures.ScheduledRecordCaptureCandidates.Contains(symbol))
+                        captures.PendingScheduledRecordParameters.Add(symbol);
+                    else captures.LocalRecordCaptures.Add(symbol);
+                }
                 if (visitorReaders.TryGetValue(symbol, out var readers)) ProvisionalVisitorRecordCaptures.Add(symbol, readers);
             }
             if (binding.Lexical != null && nullableBindings.Contains(binding))

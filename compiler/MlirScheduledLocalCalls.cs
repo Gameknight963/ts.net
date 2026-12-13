@@ -9,6 +9,8 @@ internal sealed partial class MlirCapturePlan
     readonly Dictionary<int, MlirPlainClasses.RootCallSites> scheduledRecordCallCandidates = [];
     readonly HashSet<int> scheduledArrayCaptureCandidates = [];
     readonly HashSet<int> pendingScheduledArrayParameters = [];
+    internal readonly HashSet<int> ScheduledRecordCaptureCandidates = [];
+    internal readonly HashSet<int> PendingScheduledRecordParameters = [];
 
     Dictionary<int, (int Binding, MlirPlainClasses.RootCallSites Sites)> FindScheduledLocalCalls(
         Compiler c, int[] incoming, int[] references, IReadOnlyDictionary<int, int> schedulers,
@@ -110,18 +112,22 @@ internal sealed partial class MlirCapturePlan
         }
         PlanScheduledListCallbacks(c, routes, immediate);
 
-        if (!PlainClasses.HasClassArrayMethods) return;
         var reads = routes.References.ToLookup(id => get_node(id, c).symbol);
         foreach (var (id, binding) in Declarations)
         {
             var parameter = binding.Source;
             if (!binding.IsParameter || !Captured.Contains(parameter.symbol) ||
                 CapturedOnlyByLocalArrows(parameter.symbol) || !OrdinaryForwardingParameter(parameter) ||
-                parameter.type == 0 || get_type(parameter.type, c).kind != TypeKind.Array) continue;
+                parameter.type == 0) continue;
+            var kind = get_type(parameter.type, c).kind;
+            bool array = PlainClasses.HasClassArrayMethods && kind == TypeKind.Array;
+            bool record = !parameter.constant && kind is TypeKind.Shape or TypeKind.Any;
+            if (!array && !record) continue;
             int host = scalar_owner(id, Parents, c);
             if (host == 0 || FindScheduledCaptureReaders(c, routes, immediate, helpers, reads[parameter.symbol],
                 host, id, isParameter: true) is not { Count: > 0 }) continue;
-            scheduledArrayCaptureCandidates.Add(parameter.symbol);
+            if (array) scheduledArrayCaptureCandidates.Add(parameter.symbol);
+            else ScheduledRecordCaptureCandidates.Add(parameter.symbol);
         }
     }
 

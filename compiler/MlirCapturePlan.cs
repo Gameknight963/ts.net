@@ -456,6 +456,8 @@ internal sealed partial class MlirCapturePlan
             result.ValidateScheduledListCallbacks(c);
             if (result.pendingScheduledArrayParameters.Count != 0)
                 throw new MlirTypedRejectionException("Dynamic code is disabled. An array parameter needs proven scheduled callback state.");
+            if (result.PendingScheduledRecordParameters.Count != 0)
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A record parameter needs proven scheduled callback state.");
             if (result.PlainClasses.PendingScheduledRecordLists.Count != 0)
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A record list capture requires a runtime lexical frame.");
         }
