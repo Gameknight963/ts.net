@@ -5,13 +5,14 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal readonly HashSet<int> EmptyOptionParameters = [];
+    internal readonly HashSet<int> EmptyOptionLocals = [];
     internal readonly HashSet<int> AbsentOptionReads = [];
     internal readonly HashSet<int> EmptyOptionArguments = [];
     readonly Dictionary<int, bool> optionBranches = [];
     readonly HashSet<int> optionGuardReads = [];
     readonly List<ScheduledEmptyOptions> scheduledEmptyOptions = [];
 
-    sealed record OptionPlan(int[] Actuals, bool DefaultsToEmpty, bool OptionalWithoutDefault)
+    sealed record OptionPlan(int[] Actuals, bool DefaultsToEmpty, bool OptionalWithoutDefault, bool IsLocal = false)
     {
         internal readonly HashSet<int> Links = [];
         internal readonly HashSet<int> SuppliedFields = [];
@@ -21,7 +22,7 @@ internal sealed partial class MlirCapturePlan
         internal bool HasMissingEntry;
     }
 
-    sealed record ScheduledEmptyOptions((int Symbol, OptionPlan Plan)[] Parameters, int[] Captures, int[] Guards);
+    sealed record ScheduledEmptyOptions((int Symbol, OptionPlan Plan)[] Bindings, int[] Captures, int[] Guards);
 
     static bool EmptyOptionObject(Node node) => node is
         { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false };
@@ -75,6 +76,24 @@ internal sealed partial class MlirCapturePlan
                     alwaysOmitted.Add(symbol);
                 position++;
             }
+        }
+
+        // A local literal connects all the formals that receive it. An
+        // unclassified use of the local prevents erasing the whole component.
+        foreach (int argument in plans.Values.SelectMany(plan => plan.Actuals).ToArray())
+        {
+            if (argument == 0 || N(argument) is not { kind: NodeKind.Name, symbol: not 0 } name ||
+                plans.ContainsKey(name.symbol) || Captured.Contains(name.symbol) ||
+                BindingAlreadyTyped(name.symbol) || declarations[name.symbol].Count() != 1) continue;
+            var (declaration, binding) = declarations[name.symbol].Single();
+            if (binding.Scope <= 0 || binding.IsParameter || binding.IsVar ||
+                binding.Source is not { kind: NodeKind.Variable, constant: true, left: not 0,
+                    right: 0, third: 0, fourth: 0, children: 0 } local ||
+                incoming[local.left] != 1 || Parents.at(local.left) != declaration || !EmptyObject(local.left)) continue;
+            int owner = scalar_owner(declaration, Parents, c);
+            if (owner == 0 || !names[name.symbol].All(read => scalar_owner(read, Parents, c) == owner &&
+                    BindingPrecedes(declaration, read, incoming, c))) continue;
+            plans.Add(name.symbol, new([], false, false, IsLocal: true) { HasEntry = true });
         }
 
         var guards = ids.Select(FindGuard).Where(guard => guard.Read != 0)
@@ -162,6 +181,7 @@ internal sealed partial class MlirCapturePlan
 
             bool AuditReads(int symbol)
             {
+                if (plans[symbol].IsLocal) return names[symbol].All(forwards.ContainsKey);
                 // A missing value can share the empty-object representation
                 // only when every use immediately normalizes it with a default.
                 if (plans[symbol].HasMissingEntry)
@@ -226,11 +246,16 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
-    void SelectEmptyOptions(IEnumerable<(int Symbol, OptionPlan Plan)> parameters, IEnumerable<int> guards)
+    void SelectEmptyOptions(IEnumerable<(int Symbol, OptionPlan Plan)> bindings, IEnumerable<int> guards)
     {
         optionGuardReads.UnionWith(guards);
-        foreach (var (symbol, plan) in parameters)
+        foreach (var (symbol, plan) in bindings)
         {
+            if (plan.IsLocal)
+            {
+                EmptyOptionLocals.Add(symbol);
+                continue;
+            }
             AbsentOptionReads.UnionWith(plan.Reads);
             EmptyOptionParameters.Add(symbol);
             EmptyOptionArguments.UnionWith(plan.Actuals);
@@ -243,12 +268,12 @@ internal sealed partial class MlirCapturePlan
     {
         if (scheduledEmptyOptions.Count == 0) return;
         var names = routes.References.ToLookup(id => get_node(id, c).symbol);
-        foreach (var (parameters, captures, guards) in scheduledEmptyOptions)
+        foreach (var (bindings, captures, guards) in scheduledEmptyOptions)
         {
-            if (parameters.Any(parameter => BindingAlreadyTyped(parameter.Symbol) ||
-                    IsOmittedOptionBinding(parameter.Symbol) || ClosedScalarParameters.ContainsKey(parameter.Symbol)) ||
+            if (bindings.Any(binding => BindingAlreadyTyped(binding.Symbol) ||
+                    IsOmittedOptionBinding(binding.Symbol) || ClosedScalarParameters.ContainsKey(binding.Symbol)) ||
                 !captures.All(ScheduledCapture)) continue;
-            SelectEmptyOptions(parameters, guards);
+            SelectEmptyOptions(bindings, guards);
             FoldedShapeGuardReads.UnionWith(guards);
             foreach (int declaration in captures) Captured.Remove(Declarations[declaration].Storage.symbol);
         }

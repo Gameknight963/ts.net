@@ -2122,6 +2122,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Variable:
                     if (owner.StaticBindingType(n.symbol) == null &&
                         !owner.captures.OmittedOptionAliases.Contains(n.symbol) &&
+                        !owner.captures.EmptyOptionLocals.Contains(n.symbol) &&
                         !owner.captures.ModuleArrows.ContainsKey(n.symbol) &&
                         !owner.captures.ModuleFunctionAliases.ContainsKey(n.symbol) &&
                         !owner.captures.TypedMicrotaskAliases.ContainsKey(n.symbol) &&
@@ -2384,7 +2385,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value Read(Node node)
         {
             if (owner.captures.IsOmittedOptionBinding(node.symbol)) return Undefined();
-            if (owner.captures.EmptyOptionParameters.Contains(node.symbol))
+            if (owner.captures.EmptyOptionParameters.Contains(node.symbol) || owner.captures.EmptyOptionLocals.Contains(node.symbol))
                 throw RejectTyped(node, "An empty options object needs a runtime value here");
             if (ClosureMethod is { } closure)
             {
@@ -3935,7 +3936,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Variable:
                 {
-                    if (owner.captures.OmittedOptionAliases.Contains(n.symbol)) break;
+                    if (owner.captures.OmittedOptionAliases.Contains(n.symbol) || owner.captures.EmptyOptionLocals.Contains(n.symbol)) break;
                     if (owner.captures.ElidedLocalFunctionBindings.Contains(n.symbol)) break;
                     if (owner.captures.PlainClasses.ErasedConstructorDeclarations.Contains(id)) break;
                     if (owner.captures.TypedMicrotaskAliases.TryGetValue(n.symbol, out bool moduleMicrotaskAlias) &&

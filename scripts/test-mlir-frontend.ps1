@@ -498,6 +498,7 @@ try {
         'mlir-scheduled-array-parameters','mlir-scheduled-array-parameters-escape',
         'mlir-scheduled-receivers','mlir-scheduled-receiver-escape',
         'mlir-scheduled-empty-options','mlir-scheduled-empty-options-escape',
+        'mlir-local-empty-options','mlir-local-empty-options-mutation',
         'mlir-scheduled-sparse-records','mlir-scheduled-sparse-records-escape','mlir-scheduled-sparse-records-tdz',
         'mlir-scheduled-record-results','mlir-scheduled-record-results-escape',
         'mlir-scheduled-record-parameters','mlir-scheduled-record-parameters-escape',
@@ -549,6 +550,7 @@ try {
                 'mlir-scheduled-array-reassignment','mlir-scheduled-array-parameters-escape',
                 'mlir-scheduled-receiver-escape',
                 'mlir-scheduled-empty-options-escape',
+                'mlir-local-empty-options-mutation',
                 'mlir-scheduled-sparse-records-escape','mlir-scheduled-sparse-records-tdz',
                 'mlir-scheduled-record-results-escape',
                 'mlir-scheduled-record-parameters-escape',
@@ -634,6 +636,20 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation must emit the same scheduled list callback'
+            }
+        }
+        if($fixture -eq 'mlir-local-empty-options'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $runBody=[regex]::Match($typedOutput,'(?ms)^  func.func private @LocalOptionsPrinter_run_f\d+\(.*?^  \}').Value
+            if(!$runBody -or $runBody -match '"tsnet\.clr_record_new"' -or
+                $typedOutput -notmatch 'func\.func private @LocalOptionsPrinter_later_f\d+\([^\r\n]*!tsnet\.optional_boolean' -or
+                $typedOutput -notmatch 'func\.call @printNow_f\d+\([^\r\n]*\) : \(!tsnet\.optional_boolean\)' -or
+                $typedOutput -match 'func\.call @__tsnet_(frame_|object\(|call_)'){
+                throw 'Expected the shared empty options local to require no object'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation must emit the same local options calls'
             }
         }
         if($fixture -eq 'mlir-scheduled-empty-options'){
