@@ -399,7 +399,8 @@ internal sealed partial class MlirCapturePlan
     void FinalizeLocalArrows(Compiler c, bool afterRecordArguments = false)
     {
         if (afterRecordArguments && !LocalRecordCaptures.Overlaps(Captured) &&
-            !OmittedParameters.Overlaps(Captured) && !LocalCallbackCaptures.Overlaps(Captured) &&
+            !OmittedParameters.Overlaps(Captured) && !EmptyOptionParameters.Overlaps(Captured) &&
+            !LocalCallbackCaptures.Overlaps(Captured) &&
             localArrowGroups.Count == 0 && localRecordCalls.Count == 0 &&
             !localArrowScalarArrayCandidates.Keys.Any(Captured.Contains) && !capturedScalarArrayParameters.Overlaps(Captured) &&
             !localArrowReaders.Keys.Any(symbol => Captured.Contains(symbol) && HasReceiver(symbol))) return;
@@ -420,7 +421,8 @@ internal sealed partial class MlirCapturePlan
             Bindings.TryGetValue(symbol, out var receiver) && receiver.IsParameter &&
             !PlainClasses.Constructors.Contains(get_node(receiver.Scope, c).symbol);
         bool UsesDirectValue(int symbol) => HasReceiver(symbol) || LocalRecordCaptures.Contains(symbol) ||
-            OmittedParameters.Contains(symbol) || LocalCallbackCaptures.Contains(symbol) || HasScalarArray(symbol) ||
+            OmittedParameters.Contains(symbol) || EmptyOptionParameters.Contains(symbol) ||
+            LocalCallbackCaptures.Contains(symbol) || HasScalarArray(symbol) ||
             capturedScalarArrayParameters.Contains(symbol);
         bool HasScalarArray(int symbol) =>
             localArrowScalarArrayCandidates.TryGetValue(symbol, out var candidate) &&
@@ -444,6 +446,7 @@ internal sealed partial class MlirCapturePlan
             (!LocalArrowFunctions.TryGetValue(arrow.Sites.Function.symbol, out var selected) || ReferenceEquals(selected, arrow)) &&
             arrow.Captures.All(node => get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String ||
                 HasIntegerArray(node) || HasRecord(node) || HasReceiver(node.symbol) || OmittedParameters.Contains(node.symbol) ||
+                EmptyOptionParameters.Contains(node.symbol) ||
                 LocalCallbackCaptures.Contains(node.symbol) || HasScalarArray(node.symbol) ||
                 capturedScalarArrayParameters.Contains(node.symbol)) &&
             arrow.Captures.Count(HasIntegerArray) <= 1)
@@ -614,8 +617,10 @@ internal sealed partial class MlirCapturePlan
 
     void SelectDirectLocalFunction(int binding, LocalArrow arrow)
     {
-        if (arrow.Captures.Any(capture => OmittedParameters.Contains(capture.symbol)))
-            arrow = arrow with { Captures = arrow.Captures.Where(capture => !OmittedParameters.Contains(capture.symbol)).ToArray() };
+        bool ErasedCapture(Node capture) =>
+            OmittedParameters.Contains(capture.symbol) || EmptyOptionParameters.Contains(capture.symbol);
+        if (arrow.Captures.Any(ErasedCapture))
+            arrow = arrow with { Captures = arrow.Captures.Where(capture => !ErasedCapture(capture)).ToArray() };
         ElidedLocalFunctionBindings.Add(binding);
         UpdateDirectLocalFunction(arrow);
     }

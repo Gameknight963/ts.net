@@ -42,10 +42,10 @@ internal sealed partial class MlirCapturePlan
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
         var plans = new Dictionary<int, OptionPlan>();
-        var sites = classMethods ? PlainClasses.ClosedClassCallSites(c, this, names, incoming) :
-            MlirPlainClasses.FindRootCallSites(c, this, names,
-                ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol), incoming,
-                canOmit: EmptyDefault, supportsDefault: EmptyDefault);
+        var roots = MlirPlainClasses.FindRootCallSites(c, this, names,
+            ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol), incoming,
+            canOmit: EmptyDefault, supportsDefault: EmptyDefault, includeFixedFunctionFields: classMethods);
+        var sites = classMethods ? PlainClasses.ClosedClassCallSites(c, this, names, incoming).Concat(roots) : roots;
         foreach (var (function, _, calls) in sites)
         {
             int position = 0;
@@ -55,7 +55,8 @@ internal sealed partial class MlirCapturePlan
                 int symbol = parameter.symbol;
                 bool hasDefault = EmptyDefault(parameter);
                 if (Candidate(parameter) && (!hasDefault || incoming[parameter.left] == 1) &&
-                    !Captured.Contains(symbol) && declarations[symbol].Count() == 1)
+                    (!Captured.Contains(symbol) || classMethods && CapturedOnlyByLocalArrows(symbol)) &&
+                    declarations[symbol].Count() == 1)
                     plans.TryAdd(symbol, new(calls.Select(call => call[position]).ToArray(), hasDefault));
                 position++;
             }
@@ -109,6 +110,7 @@ internal sealed partial class MlirCapturePlan
             if (component.Any(member => plans[member].Invalid) ||
                 !component.Any(member => plans[member].HasEntry)) continue;
             var supplied = component.SelectMany(member => plans[member].SuppliedFields).ToHashSet();
+            if (supplied.Count != 0 && component.Any(Captured.Contains)) continue;
             foreach (int member in component)
             {
                 var plan = plans[member];

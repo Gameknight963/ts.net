@@ -20,3 +20,11 @@ console.log(forward("target,other,target"));
 console.log(forward("target,other,target", {
     compare: (actual: string, expected: string): boolean => actual !== expected
 }));
+
+class ObserveCapturedOptions {
+    run(options: { limit?: number }): number {
+        const observe = (): number => Object.keys(options).length + (options.limit ?? 1);
+        return observe();
+    }
+}
+console.log(new ObserveCapturedOptions().run({}), new ObserveCapturedOptions().run({ limit: 4 }));

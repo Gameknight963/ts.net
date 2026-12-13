@@ -285,3 +285,33 @@ class IndexedArrayWrites {
 const indexedArrayWrites = new IndexedArrayWrites();
 const originalRows = ["old"];
 console.log(indexedArrayWrites.change(originalRows, "new"), originalRows[0], indexedArrayWrites.sum([2, 5]));
+
+interface CapturedSettings {
+    step?: number;
+    compare?: (left: number, right: number) => number;
+}
+
+function scoreCapturedSettings(settings: CapturedSettings): number {
+    if (settings.compare) return settings.compare(1, 2);
+    return settings.step ?? 2;
+}
+
+class EmptySettingsReader {
+    score = scoreCapturedSettings;
+
+    run(settings: CapturedSettings, early: boolean): number {
+        let total = 0;
+        const finish = (): number => this.score(settings) + total;
+        if (early) return finish();
+        let calls = 0;
+        const advance = (): number => {
+            calls++;
+            total += settings.step ?? 3;
+            return finish() + calls;
+        };
+        return advance();
+    }
+}
+
+const emptySettingsReader = new EmptySettingsReader();
+console.log(emptySettingsReader.run({}, true), emptySettingsReader.run({}, false));
