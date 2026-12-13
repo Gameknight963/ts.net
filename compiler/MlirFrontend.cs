@@ -1634,7 +1634,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (plainAssignment)
             {
                 string receiver = reference.Receiver.Type;
-                value = reference.Numeric && discardResult && owner.NoDynamic && IsLogicalExpression(node.right) &&
+                value = discardResult && CanWriteIntegerBits(reference) &&
+                    TryReadBitwiseArrayOperand(N(node.right), out var bits) ? bits
+                    : reference.Numeric && discardResult && owner.NoDynamic && IsLogicalExpression(node.right) &&
                     (receiver == Uint32ArrayStorage || MlirCapturePlan.OwnedIntegerStorage(receiver) || MlirCapturePlan.ArrayViewStorage(receiver))
                     ? NumericLogicalOperand(node.right)
                     : receiver == StringArrayStorage && reference.Numeric ? StringOperand(node.right) : Expression(node.right);

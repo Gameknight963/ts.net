@@ -811,6 +811,10 @@ internal sealed partial class MlirFrontend
             return true;
         }
 
+        static bool CanWriteIntegerBits(Reference reference) => reference.Numeric &&
+            reference.Receiver.Type is MlirCapturePlan.Uint16ArrayStorage or MlirCapturePlan.Int32ArrayStorage &&
+            reference.Key.Defined == null && reference.Key.Int32Source != null;
+
         void TypedArrayWrite(Reference reference, Value value, Node node)
         {
             if (!reference.Numeric)
@@ -829,6 +833,12 @@ internal sealed partial class MlirFrontend
             if (reference.Receiver.Type == StringArrayStorage)
             {
                 Effect("__tsnet_write_string_array", reference.Receiver, Pack(reference.Key), Pack(StringArrayElement(value, node)));
+                return;
+            }
+            if (CanWriteIntegerBits(reference) && value.Defined == null && value.Int32Source != null)
+            {
+                Effect($"__tsnet_write_{IntegerArrayFamily(reference.Receiver.Type)}_bits_at",
+                    reference.Receiver, new(reference.Key.Int32Source, "i32"), new(value.Int32Source, "i32"));
                 return;
             }
             var scalar = Convert(value, "f64", node);

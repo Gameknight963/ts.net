@@ -183,3 +183,23 @@ function readWord(words: Uint16Array, key: number, unsigned: boolean): number {
 const indexedWords = new Uint16Array([0, 65535]);
 console.log(readWord(indexedWords, 0, true), readWord(indexedWords, 1, false), readWord(indexedWords, 2, false),
     readWord(indexedWords, -1, false), readWord(indexedWords, -1, true), readWord(indexedWords, 2147483648, true));
+
+function copyIntegerElements(source: Int32Array, destination: Uint16Array, key: number): void {
+    destination[key | 0] = source[1];
+    destination[1 & key] = source[0.5];
+    destination[2 | key] = source[-1];
+    source[1 | key] = destination[0];
+    destination[-1 | key] = source[value()];
+    console.log(destination[0], destination[1], destination[2], source[1]);
+}
+
+copyIntegerElements(new Int32Array([0, -2]), new Uint16Array([7, 7, 7]), 4);
+copyIntegerElements(new Int32Array([0, -2]), new Uint16Array([7, 7, 7]), 1);
+
+function observeIntegerStore(source: Int32Array, destination: Uint16Array, key: number): void {
+    const result: number = (destination[key | 0] = source[key]);
+    console.log(result, destination[0]);
+}
+
+observeIntegerStore(new Int32Array([-2]), new Uint16Array(1), 0);
+observeIntegerStore(new Int32Array(), new Uint16Array(1), 0);

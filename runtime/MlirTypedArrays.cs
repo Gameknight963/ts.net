@@ -283,6 +283,18 @@ public static partial class Js
         (uint)index < (uint)values.Length ? values[index] : 0;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void MlirWriteUint16BitsAt(ushort[] values, int index, int value)
+    {
+        if ((uint)index < (uint)values.Length) values[index] = unchecked((ushort)value);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void MlirWriteInt32BitsAt(int[] values, int index, int value)
+    {
+        if ((uint)index < (uint)values.Length) values[index] = value;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void MlirWriteUint8Array(byte[] values, double key, double value)
     {
         int index = BytePosition(values, key);
