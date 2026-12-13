@@ -142,7 +142,7 @@ internal sealed partial class MlirPlainClasses
 
     internal static IEnumerable<RootCallSites> FindRootCallSites(Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, int> functionValues, int[] incoming,
-        Func<Node, bool> canOmit = null, Func<Node, bool> supportsDefault = null)
+        Func<Node, bool> canOmit = null, Func<Node, bool> supportsDefault = null, bool includeFixedFunctionFields = false)
     {
         foreach (var sites in captures.ModuleArrows.Values) yield return sites;
         foreach (var sites in captures.ImmediateArrows.Values) yield return sites;
@@ -153,6 +153,9 @@ internal sealed partial class MlirPlainClasses
                 functionValues.Contains(symbol)) continue;
             var references = captures.ModuleFunctionAliasCalls.TryGetValue(symbol, out var calls)
                 ? calls.Select(call => get_node(call, c).left) : null;
+            if (includeFixedFunctionFields &&
+                captures.PlainClasses.FixedFunctionFieldReferences.TryGetValue(symbol, out var fieldReferences))
+                references = fieldReferences;
             if (OrdinaryCallSites(c, captures, symbol, function, names, incoming, canOmit, supportsDefault, references) is {} sites)
                 yield return sites;
         }

@@ -55,6 +55,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, int> ConstantFieldReads = [];
     internal readonly Dictionary<int, Field> Writes = [];
     internal readonly Dictionary<int, int> Calls = [];
+    internal readonly Dictionary<int, int[]> FixedFunctionFieldReferences = [];
     internal readonly Dictionary<int, Node[]> ArrayCallbackCalls = [];
     internal readonly Dictionary<int, ArrayField> ArrayFields = [];
     internal readonly Dictionary<int, (int ClassSymbol, int GetterSymbol)> StaticGetterReads = [];
@@ -1607,12 +1608,17 @@ internal sealed partial class MlirPlainClasses
             }
         }
         foreach (int candidate in candidates) SelectClass(candidate);
-        // The source references remain visible to analyses that need a complete
-        // set of direct call sites. Only the runtime storage requirement goes away.
+        if (erasedFunctionInitializers.Count == 0) return;
+        var fieldReferences = Calls.Where(call => erasedFunctionInitializers.ContainsKey(call.Value))
+            .ToLookup(call => call.Value, call => N(call.Key).left);
         foreach (var (symbol, erased) in erasedFunctionInitializers)
-            if (names[symbol].All(read => erased.Contains(read) ||
-                Parent(read) != 0 && N(Parent(read)) is { kind: NodeKind.Call } call && call.left == read))
-                captures.Captured.Remove(symbol);
+        {
+            var reads = names[symbol].Where(read => !erased.Contains(read)).ToArray();
+            if (!reads.All(read => Parent(read) != 0 && N(Parent(read)) is { kind: NodeKind.Call } call && call.left == read))
+                continue;
+            captures.Captured.Remove(symbol);
+            FixedFunctionFieldReferences.Add(symbol, reads.Concat(fieldReferences[symbol]).ToArray());
+        }
 
         bool ScalarCallbackKind(Node node) => node.type != 0 &&
             get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String;

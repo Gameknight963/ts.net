@@ -407,7 +407,8 @@ internal sealed partial class MlirCapturePlan
         {
             var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
             var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(ReturnOwner);
-            foreach (var sites in MlirPlainClasses.FindRootCallSites(compiler, this, names, functionValues, incoming))
+            foreach (var sites in MlirPlainClasses.FindRootCallSites(compiler, this, names, functionValues, incoming,
+                includeFixedFunctionFields: true))
             {
                 var function = sites.Function;
                 if (!HasStringArrayElements(function, compiler) || OwnedArrayReturns.ContainsKey(function.symbol) ||

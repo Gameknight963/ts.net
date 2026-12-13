@@ -1012,6 +1012,9 @@ internal sealed partial class MlirPlainClasses
         }
         RegisterTupleRecordInputs();
         var recordCalls = directCalls.AsEnumerable();
+        if (FixedFunctionFieldReferences.Count != 0)
+            recordCalls = recordCalls.Concat(FindRootCallSites(c, captures, names, functionValues, incoming,
+                includeFixedFunctionFields: true).Where(site => FixedFunctionFieldReferences.ContainsKey(site.Function.symbol)));
         bool HasScalarDefault(Node parameter) => OrdinaryDefaultParameter(parameter) && parameter.type != 0 &&
             get_type(parameter.type, c).kind is TypeKind.Boolean or TypeKind.Number;
         bool SupportsDefaults(Node function)

@@ -671,3 +671,11 @@ function argumentEffect(): string {
 }
 try { lineReaders[1].normalize(argumentEffect()); }
 catch { console.log("missing reader"); }
+
+function splitLine(text: string, options: { delimiter: string }): string[] {
+    return text.split(options.delimiter);
+}
+class DelimitedLineReader { split = splitLine; }
+const delimitedReader = new DelimitedLineReader();
+const tokens: string[] = delimitedReader.split("a:b:c", { delimiter: ":" });
+console.log(tokens.length, tokens[1], splitLine("d/e", { delimiter: "/" })[0]);
