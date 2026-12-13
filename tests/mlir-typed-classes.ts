@@ -679,3 +679,16 @@ class DelimitedLineReader { split = splitLine; }
 const delimitedReader = new DelimitedLineReader();
 const tokens: string[] = delimitedReader.split("a:b:c", { delimiter: ":" });
 console.log(tokens.length, tokens[1], splitLine("d/e", { delimiter: "/" })[0]);
+
+class ScalarBase {
+    compute(value: number): number { return this.adjust(value); }
+    adjust(value: number): number { return value + 1; }
+}
+class ScalarDerived extends ScalarBase {
+    multiplier: number = 2;
+    override adjust(value: number): number { return super.adjust(value) * this.multiplier; }
+}
+const inherited = new ScalarDerived();
+console.log(inherited.compute(4), inherited.adjust(8));
+inherited.multiplier = 3;
+console.log(inherited.compute(5));

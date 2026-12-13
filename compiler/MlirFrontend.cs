@@ -3106,6 +3106,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.ClassValue: return ClassValue(n);
                 case NodeKind.SuperBase:
                 {
+                    if (owner.captures.PlainClasses.SuperReceivers.TryGetValue(id, out int typedReceiver))
+                        return Expression(typedReceiver);
                     var home = Convert(Expression(n.left), "!tsnet.value", n);
                     var receiver = Convert(Expression(n.right), "!tsnet.value", n);
                     return Call("__tsnet_super_base", "!tsnet.value", home, receiver, Boolean(n.constant));

@@ -411,3 +411,13 @@ class ReplacesOwnFunction {
 }
 const replacedFunction = new ReplacesOwnFunction();
 console.log(replacedFunction.callback(10), replacedFunction.callback === double);
+
+class StatefulBase {
+    count = 0;
+    constructor() { ++this.count; }
+    read(): number { return this.count; }
+}
+class StatefulDerived extends StatefulBase {
+    override read(): number { return super.read() + 2; }
+}
+console.log(new StatefulDerived().read());

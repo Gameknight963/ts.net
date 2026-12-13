@@ -14,6 +14,8 @@ internal sealed partial class MlirPlainClasses
     internal sealed record FactoryArgument(int Parameter, string Storage, int Expression);
     internal sealed record ArrayField(string Storage, int Initializer, int[] Reads, int[] Writes);
     readonly record struct RetainedOptions(int Parameter, int Position, int Reference, int Source, int Empty, Field[] Layout);
+    sealed record ClassDefinition(int Factory, int Fields, int Statics, Node Binding, Node Class,
+        int StaticRead, int ResultRead, HashSet<int> Brands);
     internal readonly HashSet<int> ErasedFunctions = [];
     internal readonly Dictionary<int, Field> PayloadArrayInitializers = [];
     internal readonly Dictionary<int, string> PayloadArraySlots = [];
@@ -55,6 +57,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, int> ConstantFieldReads = [];
     internal readonly Dictionary<int, Field> Writes = [];
     internal readonly Dictionary<int, int> Calls = [];
+    internal readonly Dictionary<int, int> SuperReceivers = [];
     internal readonly Dictionary<int, int[]> FixedFunctionFieldReferences = [];
     internal readonly Dictionary<int, Node[]> ArrayCallbackCalls = [];
     internal readonly Dictionary<int, ArrayField> ArrayFields = [];
@@ -205,6 +208,60 @@ internal sealed partial class MlirPlainClasses
         HashSet<int> valueReturningFunctions = null;
         var erasedFunctionInitializers = new Dictionary<int, HashSet<int>>();
 
+        ClassDefinition ReadClassDefinition(Node call)
+        {
+            if (call.children != 0) return null;
+            int factoryId = SoleFunction(call.left);
+            if (factoryId == 0) return null;
+            var factory = N(factoryId);
+            if (factory.children != 0 || factory.left == 0 || N(factory.left).kind != NodeKind.Block) return null;
+            int innerId = N(factory.left).children;
+            var brands = new HashSet<int>();
+            while (innerId != 0 && N(innerId).kind == NodeKind.Variable &&
+                is_text(get_symbol(N(innerId).symbol, c).name, "$private", c))
+            {
+                var brand = N(innerId);
+                if (brand.symbol == 0 || brand.right != 0 || brand.third != 0 || brand.fourth != 0 ||
+                    !Marker(brand.left, "undefined") || !brands.Add(brand.symbol)) return null;
+                innerId = brand.next;
+            }
+            if (innerId == 0) return null;
+            var inner = N(innerId);
+            if (inner.kind != NodeKind.Variable || inner.left == 0 || inner.next == 0) return null;
+            var klass = N(inner.left);
+            if (klass.kind != NodeKind.ClassValue || klass.left == 0 || !Marker(klass.fourth, "instance")) return null;
+            var staticInit = N(inner.next);
+            if (staticInit.kind != NodeKind.ClassStatic || !IsName(staticInit.left, inner.symbol) ||
+                staticInit.right == 0 || staticInit.next == 0) return null;
+            var returned = N(staticInit.next);
+            if (returned.kind != NodeKind.Return || !IsName(returned.left, inner.symbol) || returned.next != 0) return null;
+            int fields = SoleFunction(klass.left), statics = SoleFunction(staticInit.right);
+            if (fields == 0 || statics == 0 || N(fields).left == 0 || N(statics).left == 0) return null;
+            if (N(N(fields).left).kind != NodeKind.Block || N(N(statics).left) is not { kind: NodeKind.Block, children: 0 })
+                return null;
+            return new(factoryId, fields, statics, inner, klass, staticInit.left, returned.left, brands);
+        }
+
+        ClassDefinition ReadBase(int reference, int derivedDeclaration, out int declaration)
+        {
+            declaration = 0;
+            if (hasEval || N(reference) is not { kind: NodeKind.Name, symbol: not 0 } read ||
+                incoming[reference] != 1 || !names[read.symbol].SequenceEqual([reference]) ||
+                declarations[read.symbol].Count() != 1) return null;
+            int site = declarations[read.symbol].Single().Key;
+            if (!Binding(site) || captures.Declarations[site].IsVar || root[site] >= root[derivedDeclaration] ||
+                ClassDeclarations.ContainsKey(site) || N(site) is not { kind: NodeKind.Variable, left: not 0 } binding)
+                return null;
+            var call = N(binding.left);
+            if (call is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } || !HasOp(call, "class definition") ||
+                ReadClassDefinition(call) is not {} definition || definition.Class.third != 0 || definition.Class.right != 0 ||
+                definition.Brands.Count != 0 || N(N(definition.Fields).left).children != 0 ||
+                names[definition.Binding.symbol].Any(read => read != definition.StaticRead && read != definition.ResultRead))
+                return null;
+            declaration = site;
+            return definition;
+        }
+
         void SelectClass(int id)
         {
             var declaration = N(id);
@@ -277,27 +334,16 @@ internal sealed partial class MlirPlainClasses
                 }
                 call = N(ReturnedClassDefinition(returningFactory));
             }
-            if (call.children != 0) return;
-            int factoryId = SoleFunction(call.left);
-            if (factoryId == 0) return;
-            var factory = N(factoryId);
-            if (factory.children != 0 || factory.left == 0 || N(factory.left).kind != NodeKind.Block) return;
-            int innerId = N(factory.left).children;
-            var brands = new HashSet<int>();
-            while (innerId != 0 && N(innerId).kind == NodeKind.Variable &&
-                is_text(get_symbol(N(innerId).symbol, c).name, "$private", c))
+            if (ReadClassDefinition(call) is not {} definition) return;
+            var (factoryId, fieldsId, staticsId, inner, klass, staticRead, resultRead, brands) = definition;
+            int baseDeclaration = 0;
+            ClassDefinition baseDefinition = null;
+            if (klass.third != 0)
             {
-                var brand = N(innerId);
-                if (brand.symbol == 0 || brand.right != 0 || brand.third != 0 || brand.fourth != 0 ||
-                    !Marker(brand.left, "undefined") || !brands.Add(brand.symbol)) return;
-                innerId = brand.next;
+                if (beforeRegExp || ownedArrayLayoutsOnly || returningFactory != 0 || klass.right != 0) return;
+                baseDefinition = ReadBase(klass.third, id, out baseDeclaration);
+                if (baseDefinition == null) return;
             }
-            if (innerId == 0) return;
-            var inner = N(innerId);
-            if (inner.kind != NodeKind.Variable || inner.left == 0 || inner.next == 0) return;
-            var klass = N(inner.left);
-            if (klass.kind != NodeKind.ClassValue || klass.left == 0 ||
-                klass.third != 0 || !Marker(klass.fourth, "instance")) return;
             if (beforeRegExp && (returningFactory != 0 || !List(klass.children).Any(member =>
             {
                 var property = N(member);
@@ -306,16 +352,7 @@ internal sealed partial class MlirPlainClasses
                 int method = SoleFunction(property.left);
                 return method != 0 && get_type(N(method).type, c).kind is TypeKind.Shape or TypeKind.Any or TypeKind.Unknown;
             }))) return;
-            var staticInit = N(inner.next);
-            if (staticInit.kind != NodeKind.ClassStatic || !IsName(staticInit.left, inner.symbol) ||
-                staticInit.right == 0 || staticInit.next == 0) return;
-            var returned = N(staticInit.next);
-            if (returned.kind != NodeKind.Return || !IsName(returned.left, inner.symbol) || returned.next != 0) return;
-            int fieldsId = SoleFunction(klass.left), staticsId = SoleFunction(staticInit.right);
-            if (fieldsId == 0 || staticsId == 0 || N(fieldsId).left == 0 || N(staticsId).left == 0) return;
             var fieldBody = N(N(fieldsId).left);
-            var staticBody = N(N(staticsId).left);
-            if (fieldBody.kind != NodeKind.Block || staticBody.kind != NodeKind.Block || staticBody.children != 0) return;
             int fieldReceiver = N(fieldsId).fourth;
             if (fieldReceiver == 0) return;
             int receiverSymbol = N(fieldReceiver).symbol;
@@ -578,8 +615,12 @@ internal sealed partial class MlirPlainClasses
             var staticGetters = new Dictionary<int, int>();
             var gettersNeedingTypes = new HashSet<int>();
             var methodReceivers = new Dictionary<int, int>();
+            var baseMethods = new Dictionary<int, int>();
+            var baseMethodSymbols = new HashSet<int>();
             if (constructorBody != 0) methodReceivers.Add(constructorBody, constructorReceiver);
-            foreach (int methodId in List(klass.children))
+            var namedMembers = List(klass.children).Select(member => (member, inherited: false))
+                .Concat(List(baseDefinition?.Class.children ?? 0).Select(member => (member, inherited: true)));
+            foreach (var (methodId, inherited) in namedMembers)
             {
                 var property = N(methodId);
                 if (property.kind != NodeKind.Property || property.name == 0 ||
@@ -592,6 +633,7 @@ internal sealed partial class MlirPlainClasses
                 bool scalar = resultKind is TypeKind.Number or TypeKind.Boolean or TypeKind.String;
                 if (fn.third != 0 || fn.fourth != 0 && (fn.fourth != fn.children || N(fn.fourth).name != 0 || receiver == 0) ||
                     !methodReceivers.TryAdd(fn.symbol, receiver)) return;
+                if (inherited && (property.constant || property.fourth != 0 || fn.right != 0 || fn.internal_continuation)) return;
                 if (property.constant)
                 {
                     if (returningFactory != 0 || hasEval || property.right != 0 || property.fourth != 0 ||
@@ -620,14 +662,21 @@ internal sealed partial class MlirPlainClasses
                     param.left != 0 || param.right != 0 || param.third != 0)) return;
                 if (property.fourth == 0)
                 {
-                    if (property.right != 0 || fields.ContainsKey(property.name) ||
+                    if (property.right != 0) return;
+                    if (inherited)
+                    {
+                        if (!baseMethods.TryAdd(property.name, functionId)) return;
+                        baseMethodSymbols.Add(fn.symbol);
+                        if (!fields.ContainsKey(property.name)) publicMethods.TryAdd(property.name, functionId);
+                    }
+                    else if (fields.ContainsKey(property.name) ||
                         !publicMethods.TryAdd(property.name, functionId)) return;
                 }
                 else if (!brands.Contains(property.symbol) || !IsName(property.right, property.symbol) ||
                     !Marker(property.fourth, "1") || !privateMethods.TryAdd(property.symbol, functionId)) return;
             }
             if (!brands.SetEquals(privateMethods.Keys)) return;
-            if (staticGetters.Count != 0 && names[inner.symbol].Any(read => read != staticInit.left && read != returned.left))
+            if (staticGetters.Count != 0 && names[inner.symbol].Any(read => read != staticRead && read != resultRead))
                 return;
             if (constructorRecordFields.Count > 1 && !ShareRecordResetLayouts()) return;
 
@@ -1164,7 +1213,7 @@ internal sealed partial class MlirPlainClasses
                 else if (!ReadOnlyUse(propertyId, c, captures.Parents, stopAtOuterProperty: field.ArraySlot != 0 || PayloadArray(field))) return false;
                 return reads.TryAdd(propertyId, field);
             }
-            bool Use(int receiver, bool allowPrivate)
+            bool Use(int receiver, bool allowPrivate, bool lexicalSuper = false)
             {
                 int source = receiver;
                 int propertyId = Parent(receiver);
@@ -1183,12 +1232,13 @@ internal sealed partial class MlirPlainClasses
                 }
                 if (property.kind != NodeKind.Property || property.left != receiver || property.right != 0 || property.name == 0)
                     return false;
-                if (property.fourth == 0 && fields.TryGetValue(property.name, out var field))
+                if (!lexicalSuper && property.fourth == 0 && fields.TryGetValue(property.name, out var field))
                 {
                     MarkNullableReceiver();
                     return UseField(receiver, propertyId, field);
                 }
-                int functionId = property.fourth == 0 ? publicMethods.GetValueOrDefault(property.name) :
+                int functionId = lexicalSuper ? baseMethods.GetValueOrDefault(property.name) :
+                    property.fourth == 0 ? publicMethods.GetValueOrDefault(property.name) :
                     allowPrivate ? privateMethods.GetValueOrDefault(N(property.fourth).symbol) : 0;
                 int callId = Parent(propertyId);
                 if (functionId == 0 || callId == 0) return false;
@@ -1199,9 +1249,9 @@ internal sealed partial class MlirPlainClasses
                     List(invocation.children).Any(arg => N(arg).kind == NodeKind.Spread) ||
                     !MethodArgumentsFit(List(firstParameter).Select(N).ToArray(), List(invocation.children).Count(), c))
                     return false;
-                if (captures.RootFunctions.ContainsKey(method.symbol) &&
+                if ((lexicalSuper || captures.RootFunctions.ContainsKey(method.symbol)) &&
                     (incoming[callId] > 1 || invocation.right != 0 || invocation.third != 0 || invocation.fourth != 0 ||
-                     property.third != 0 || property.children != 0))
+                     property.third != 0 || property.children != 0 || property.fourth != 0))
                     return false;
                 if (property.fourth != 0) privateReferences.Add(property.fourth);
                 MarkNullableReceiver();
@@ -1356,16 +1406,31 @@ internal sealed partial class MlirPlainClasses
                     !Use(construction, false)) return;
             foreach (int symbol in instanceSymbols.Concat(localInstances))
                 if (!names[symbol].All(reference => listItems.Contains(reference) || Use(reference, false))) return;
-            foreach (int receiver in methodReceivers.Values)
+            var superReceivers = new Dictionary<int, int>();
+            var superHomes = new HashSet<int>();
+            foreach (var (method, receiver) in methodReceivers)
             {
                 if (receiver == 0) continue;
                 foreach (int reference in names[receiver])
                 {
                     int resolve = Parent(reference);
+                    if (baseDefinition != null && !baseMethodSymbols.Contains(method) && resolve != 0 &&
+                        N(resolve) is { kind: NodeKind.SuperBase, constant: false, third: 0, fourth: 0, children: 0 } super &&
+                        super.right == reference && IsName(super.left, inner.symbol))
+                    {
+                        if (incoming[reference] != 1 || incoming[super.left] != 1 || Parent(super.left) != resolve ||
+                            CallbackOwner(reference, c, captures) != get_symbol(method, c).function ||
+                            !Use(resolve, false, lexicalSuper: true)) return;
+                        superReceivers.Add(resolve, reference);
+                        superHomes.Add(super.left);
+                        continue;
+                    }
                     if (resolve == 0 || incoming[reference] != 1 || N(resolve).kind != NodeKind.ResolveThis || N(resolve).constant ||
                         N(resolve).left != reference || !Use(resolve, true)) return;
                 }
             }
+            if (baseDefinition != null &&
+                names[inner.symbol].Any(read => read != staticRead && read != resultRead && !superHomes.Contains(read))) return;
             foreach (int brand in brands)
                 if (!names[brand].All(reference => privateReferences.Contains(reference) ||
                     Parent(reference) != 0 && (N(Parent(reference)).kind == NodeKind.ClassField && N(Parent(reference)).fourth == reference ||
@@ -1487,6 +1552,16 @@ internal sealed partial class MlirPlainClasses
                 ClassDeclarations.Add(classSite, symbol);
                 if (arguments.Length != 0) ClassFactoryArguments.Add(classSite, arguments);
                 captures.Captured.Remove(symbol);
+            }
+            if (baseDefinition != null)
+            {
+                int baseSymbol = N(baseDeclaration).symbol;
+                ClassDeclarations.Add(baseDeclaration, baseSymbol);
+                captures.Captured.Remove(baseSymbol);
+                captures.Captured.Remove(inner.symbol);
+                foreach (int fn in new[] { baseDefinition.Factory, baseDefinition.Fields, baseDefinition.Statics })
+                    ErasedFunctions.Add(N(fn).symbol);
+                foreach (var (super, receiver) in superReceivers) SuperReceivers.Add(super, receiver);
             }
             captures.Captured.ExceptWith(factoryParameters.Keys);
             if (returningFactory != 0) ErasedFunctions.Add(N(returningFactory).symbol);
