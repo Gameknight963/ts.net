@@ -48,3 +48,20 @@ function countFractional(): number {
 }
 
 console.log(countDynamic(0), countDynamic(2.25), countFractional());
+
+interface AssembledRow { label: string; score: number }
+
+function assembleRows(): AssembledRow[] {
+    const rows: Partial<AssembledRow>[] = [];
+    const first: Partial<AssembledRow> = {};
+    first.label = "first";
+    rows.push(first as AssembledRow);
+    first.score = 4;
+    const second: Partial<AssembledRow> = {};
+    second.label = "second";
+    rows.push(second);
+    return rows as AssembledRow[];
+}
+
+const assembled = assembleRows();
+console.log(assembled.length, assembled[0].label, assembled[0].score, assembled[1].score === undefined);

@@ -10,3 +10,11 @@ function run(): number {
 }
 
 console.log(run());
+
+function missingItem(): void {
+    const records: { value: number }[] = [{ value: 1 }];
+    records.push(undefined as unknown as { value: number });
+    console.log(records.length, records[1] === undefined);
+}
+
+missingItem();

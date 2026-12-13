@@ -16,7 +16,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Node> RecordSortComparators = [];
     internal sealed record RecordSort(Node Comparator, int[] Reads, int Capture);
     sealed record RecordListFlow(HashSet<int> Results, Dictionary<int, bool> Bindings,
-        HashSet<int> SuppliedLiterals, bool HasDefault);
+        HashSet<int> SuppliedLiterals, HashSet<int> Assertions, bool HasDefault);
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, HashSet<int> Copies,
         Dictionary<int, RecordSort> Sorts, List<int> DeferredItems, Dictionary<int, int?> Replacements,
@@ -300,7 +300,7 @@ internal sealed partial class MlirPlainClasses
             var sorts = new Dictionary<int, RecordSort>();
             var deferredItems = new List<int>();
             var replacements = new Dictionary<int, int?>();
-            var flow = new RecordListFlow([], [], [], defaultArguments != null);
+            var flow = new RecordListFlow([], [], [], [], defaultArguments != null);
             var requiredArguments = new Dictionary<int, int[]>();
             var requiredReturns = new Dictionary<int, int[]>();
             var checkedValues = new HashSet<int>();
@@ -320,7 +320,8 @@ internal sealed partial class MlirPlainClasses
                     else fields = LiteralFields(item, c);
                     if (fields == null)
                     {
-                        if (N(item).kind is not (NodeKind.Name or NodeKind.Object or NodeKind.Call)) return false;
+                        if (N(item).kind is not (NodeKind.Name or NodeKind.Object or NodeKind.Call) &&
+                            !RecordAsAssertion(N(item), c)) return false;
                         deferredItems.Add(item);
                         continue;
                     }
@@ -366,6 +367,11 @@ internal sealed partial class MlirPlainClasses
                 if (member.kind == NodeKind.Return)
                 {
                     if (!FollowReturns(FunctionOwner(id), reference)) return;
+                }
+                else if (RecordAsAssertion(member, c, list: true))
+                {
+                    flow.Assertions.Add(id);
+                    pending.Enqueue(id);
                 }
                 else if (member.kind == NodeKind.Variable && captures.Declarations.TryGetValue(id, out var alias))
                 {
@@ -805,6 +811,7 @@ internal sealed partial class MlirPlainClasses
         {
             if (flow.HasDefault) DefaultRecordParameters.Add(list.Symbol);
             foreach (int literal in flow.SuppliedLiterals) ListLiterals.Add(literal, layout);
+            RecordAssertions.UnionWith(flow.Assertions);
             foreach (int function in flow.Results) ListResults.Add(function, layout);
             foreach (var (symbol, moduleAlias) in flow.Bindings)
             {

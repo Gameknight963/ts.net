@@ -39,6 +39,16 @@ internal sealed partial class MlirPlainClasses
             ? get_token(key.token, c).text : 0;
     }
 
+    static bool RecordAsAssertion(Node node, Compiler c, bool list = false)
+    {
+        if (node is not { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0,
+                children: 0, constant: false, type: not 0 } ||
+            !is_text(get_token(node.token, c).text, "as", c)) return false;
+        var type = get_type(node.type, c);
+        return list ? type is { kind: TypeKind.Array, element: not 0 } &&
+            get_type(type.element, c).kind == TypeKind.Shape : type.kind == TypeKind.Shape;
+    }
+
     // The assertion identifies a candidate receiver. Its layout and presence still need proof.
     internal static int RecordReceiverNameNode(int receiver, int[] incoming, Compiler c)
     {
@@ -541,7 +551,12 @@ internal sealed partial class MlirPlainClasses
                 return;
             }
             var node = N(id);
-            if (Origin(id) is { } input)
+            if (RecordAsAssertion(node, c))
+            {
+                binding.ReceiverAssertions.Add(id);
+                AddInput(binding, node.left, budget - 1, rebindsLocal);
+            }
+            else if (Origin(id) is { } input)
             {
                 Connect(binding, input);
                 binding.HasOtherValueInput |= node.kind != NodeKind.Name;
@@ -937,6 +952,9 @@ internal sealed partial class MlirPlainClasses
                     break;
                 case NodeKind.Conditional:
                     present = PresentListItem(item.right, budget - 1) && PresentListItem(item.third, budget - 1);
+                    break;
+                case NodeKind.Assert when RecordAsAssertion(item, c):
+                    present = PresentListItem(item.left, budget - 1);
                     break;
                 default:
                     present = false;
