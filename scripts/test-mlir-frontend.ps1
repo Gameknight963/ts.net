@@ -486,6 +486,7 @@ try {
         'mlir-typed-record-list-destructuring-iterator',
         'mlir-typed-closed-string-parameters','mlir-typed-closed-string-parameters-mixed',
         'mlir-typed-local-arrows-options-escape',
+        'mlir-typed-local-receiver','mlir-typed-local-receiver-escape',
         'mlir-typed-string-array-predicates','mlir-typed-string-array-predicates-escape',
         'mlir-typed-record-copies','mlir-typed-record-copies-prototype',
         'mlir-typed-tuple-record-forwarding','mlir-typed-tuple-record-forwarding-missing','mlir-typed-tuple-record-arrays',
@@ -519,6 +520,7 @@ try {
                 'mlir-typed-nested-predicates-capture',
                 'mlir-typed-array-guards-negated-mixed',
                 'mlir-typed-nested-predicate-other-field',
+                'mlir-typed-local-receiver-escape',
                 'mlir-typed-singleton-list-parameter-reassigned',
                 'mlir-typed-regexp-match-result','mlir-typed-regexp-match-override',
                 'mlir-typed-mapped-field-predicates-sparse',
@@ -1268,6 +1270,21 @@ try {
                 $typedOutput -notmatch 'tsnet.clr_record_write' -or
                 $typedOutput -match 'tsnet.make_function|tsnet.clr_delegate|func.call @__tsnet_(frame_|function_)'){
                 throw 'Expected local arrows to share typed fields through direct calls'
+            }
+        }
+        if($fixture -eq 'mlir-typed-local-receiver'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $step=[regex]::Match($typedOutput,'(?ms)^  func.func (?:private )?@step_f\d+\(.*?^  \}').Value
+            if($step -notmatch '@step_f\d+\(%capture\d+: !tsnet\.clr_record<' -or
+                $step -notmatch '"tsnet\.clr_record_write"\(%capture\d+,' -or
+                $step -notmatch 'func.call @Counter_read_f\d+\(%capture\d+\)' -or
+                $typedOutput -notmatch 'func.call @step_f\d+\(%capture\d+,' -or
+                $typedOutput -match 'tsnet.make_function|tsnet.clr_delegate|func.call @__tsnet_(frame_|function_|resolve_this)'){
+                throw 'Expected direct local calls that pass the typed receiver'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation must emit the same receiver captures'
             }
         }
         if($fixture -eq 'mlir-typed-local-arrows'){

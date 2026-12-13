@@ -101,7 +101,9 @@ internal sealed partial class MlirCapturePlan
                 if (enclosing.fourth != enclosing.children || receiver is not
                     { kind: NodeKind.Variable, symbol: not 0, name: 0, constant: false, left: 0, right: 0, third: 0, fourth: 0, children: 0 } ||
                     !is_text(get_token(receiver.token, c).text, "this", c) ||
-                    namesByOwner[value.left].Any(read => N(read).symbol == receiver.symbol)) continue;
+                    namesByOwner[value.left].Any(read => N(read).symbol == receiver.symbol &&
+                        (!arrow || N(Parent(read)) is not { kind: NodeKind.ResolveThis, constant: false } resolve ||
+                            resolve.left != read))) continue;
             }
 
             functions.Add(local.symbol, new(id, owner, value.left, sites));
@@ -356,7 +358,8 @@ internal sealed partial class MlirCapturePlan
         if (afterRecordArguments && !LocalRecordCaptures.Overlaps(Captured) &&
             !OmittedParameters.Overlaps(Captured) && !LocalCallbackCaptures.Overlaps(Captured) &&
             localArrowGroups.Count == 0 && localRecordCalls.Count == 0 &&
-            !localArrowScalarArrayCandidates.Keys.Any(Captured.Contains)) return;
+            !localArrowScalarArrayCandidates.Keys.Any(Captured.Contains) &&
+            !localArrowReaders.Keys.Any(symbol => Captured.Contains(symbol) && HasReceiver(symbol))) return;
 
         if (afterRecordArguments)
             foreach (int symbol in LocalRecordCaptures.Where(Captured.Contains))
@@ -370,7 +373,10 @@ internal sealed partial class MlirCapturePlan
             return OwnedIntegerStorage(storage) ||
                 ArrayViewStorage(storage) && !localArrowReferenceCandidates.Contains(node.symbol);
         }
-        bool UsesDirectValue(int symbol) => LocalRecordCaptures.Contains(symbol) ||
+        bool HasReceiver(int symbol) => localArrowReaders.ContainsKey(symbol) && PlainClasses.Receivers.ContainsKey(symbol) &&
+            Bindings.TryGetValue(symbol, out var receiver) && receiver.IsParameter &&
+            !PlainClasses.Constructors.Contains(get_node(receiver.Scope, c).symbol);
+        bool UsesDirectValue(int symbol) => HasReceiver(symbol) || LocalRecordCaptures.Contains(symbol) ||
             OmittedParameters.Contains(symbol) || LocalCallbackCaptures.Contains(symbol) || HasScalarArray(symbol);
         bool HasScalarArray(int symbol) =>
             localArrowScalarArrayCandidates.TryGetValue(symbol, out var candidate) &&
@@ -393,7 +399,7 @@ internal sealed partial class MlirCapturePlan
             !PlainClasses.ErasedFunctions.Contains(arrow.Sites.Function.symbol) &&
             (!LocalArrowFunctions.TryGetValue(arrow.Sites.Function.symbol, out var selected) || ReferenceEquals(selected, arrow)) &&
             arrow.Captures.All(node => get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String ||
-                HasIntegerArray(node) || HasRecord(node) || OmittedParameters.Contains(node.symbol) ||
+                HasIntegerArray(node) || HasRecord(node) || HasReceiver(node.symbol) || OmittedParameters.Contains(node.symbol) ||
                 LocalCallbackCaptures.Contains(node.symbol) || HasScalarArray(node.symbol)) &&
             arrow.Captures.Count(HasIntegerArray) <= 1)
             .Select(arrow => arrow.Sites.Function.symbol).ToHashSet();
