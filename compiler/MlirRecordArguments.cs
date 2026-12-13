@@ -1158,6 +1158,17 @@ internal sealed partial class MlirPlainClasses
                     }
                     else origin.Unsupported = true;
                 }
+                else if (N(item).kind == NodeKind.Index && elementOrigins.TryGetValue(item, out var source) &&
+                    consumed.Add(item))
+                {
+                    // An indexed read can be undefined and still occupy an array slot.
+                    // Share the row layout without making the destination list nullable.
+                    Connect(origin, source);
+                    listAliasInputs.Add(item);
+                    if (!indexedSpreadInputs.TryGetValue(origin, out var sources))
+                        indexedSpreadInputs.Add(origin, sources = []);
+                    sources.Add(source);
+                }
                 else if (!PresentListItem(item)) origin.Unsupported = true;
                 else AddInput(origin, item);
             }

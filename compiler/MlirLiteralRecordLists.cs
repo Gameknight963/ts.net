@@ -197,13 +197,21 @@ internal sealed partial class MlirPlainClasses
             OrdinaryDefaultParameter(entry.Value.Source) && OrdinaryArray(entry.Value.Source.left, empty: true) &&
             !captures.TypedArrayBindings.ContainsKey(entry.Value.Storage.symbol) &&
             declarations[entry.Value.Storage.symbol].Count() == 1).ToArray();
+        var suppliedParameters = captures.Declarations.Values.Where(binding => binding.IsParameter &&
+            !binding.Source.constant && OrdinaryForwardingParameter(binding.Source) &&
+            declarations[binding.Storage.symbol].Count() == 1 && !captures.Captured.Contains(binding.Storage.symbol) &&
+            !captures.TypedArrayBindings.ContainsKey(binding.Storage.symbol) &&
+            (captures.ClosedArrayParameters.Contains(binding.Storage.symbol) ||
+             binding.Storage.type != 0 && get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } type &&
+             get_type(type.element, c).kind is TypeKind.Shape or TypeKind.Any)).Select(binding => binding.Storage.symbol).ToHashSet();
         var assigned = captures.Declarations.Values.Where(binding => UninitializedListBinding(binding) &&
             !captures.Captured.Contains(binding.Storage.symbol) && !Lists.ContainsKey(binding.Storage.symbol) &&
             declarations[binding.Storage.symbol].Count() == 1 && binding.Storage.type != 0 &&
             get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } array &&
             get_type(array.element, c).kind is TypeKind.Shape or TypeKind.Any).ToArray();
         if (candidates.Length == 0 && fieldCandidates.Length == 0 && stringArrayRecords.Length == 0 &&
-            defaults.Length == 0 && assigned.Length == 0 && captures.SingletonListParameters.Count == 0) return;
+            defaults.Length == 0 && assigned.Length == 0 && captures.SingletonListParameters.Count == 0 &&
+            suppliedParameters.Count == 0) return;
 
         int Parent(int id) => captures.Parents.at(id);
         var ids = Enumerable.Range(1, c.node_store.count());
@@ -294,6 +302,29 @@ internal sealed partial class MlirPlainClasses
             if (PlanRecordListFields(binding, literals, c, captures, names, declarations, incoming, density) is {} lists)
                 literalLists.AddRange(lists);
         }
+        if (suppliedParameters.Count != 0)
+        {
+            // These lists have no local initializer. Every caller supplies a
+            // literal, and the function can read or forward it to a local alias.
+            var functionsUsingArguments = ids.Where(id => N(id).kind == NodeKind.Arguments).Select(FunctionOwner).ToHashSet();
+            foreach (var site in DirectCalls().Values)
+            {
+                if (functionsUsingArguments.Contains(get_symbol(site.Function.symbol, c).function)) continue;
+                int position = 0;
+                foreach (int declaration in CallbackNodes(c, site.Function.children))
+                {
+                    int ordinal = position++;
+                    int symbol = N(declaration).symbol;
+                    if (!suppliedParameters.Contains(symbol) || Lists.ContainsKey(symbol) ||
+                        captures.StaticBindings.ContainsKey(symbol) || LocalInstances.ContainsKey(symbol) ||
+                        literalLists.Any(list => list.Symbol == symbol || list.Flow?.Bindings.ContainsKey(symbol) == true) ||
+                        !captures.Declarations.TryGetValue(declaration, out var binding) || !binding.IsParameter) continue;
+                    var actuals = site.Arguments.Select(arguments => arguments[ordinal]).ToArray();
+                    if (actuals.Length != 0 && actuals.All(argument => argument != 0 && OrdinaryArray(argument)))
+                        SelectList(binding, visitorCapture: false, suppliedArguments: actuals);
+                }
+            }
+        }
 
         int FunctionOwner(int id)
         {
@@ -315,13 +346,15 @@ internal sealed partial class MlirPlainClasses
             MlirCapturePlan.IsExplicitUndefined(source.left, c);
 
         void SelectList(MlirLexicalBinding binding, bool visitorCapture, HashSet<int> defaultArguments = null,
-            MlirCapturePlan.SingletonListNormalization normalization = default, int initialStore = 0)
+            MlirCapturePlan.SingletonListNormalization normalization = default, int initialStore = 0,
+            int[] suppliedArguments = null)
         {
             int list = binding.Storage.symbol;
             int literal = initialStore != 0 ? N(initialStore).right : normalization.Assignment != 0
                 ? normalization.Literal : binding.Source.left;
+            var sourceLiteral = literal == 0 ? default : N(literal);
             int nullableItem = normalization.Input;
-            int initializerItem = N(literal).children;
+            int initializerItem = sourceLiteral.children;
             if (initialStore != 0 && initializerItem != 0 && N(initializerItem) is { kind: NodeKind.Name, next: 0 } singletonParameter &&
                 captures.ClosedRecordParameters.Contains(singletonParameter.symbol))
                 nullableItem = initializerItem;
@@ -359,6 +392,7 @@ internal sealed partial class MlirPlainClasses
                     if (fields == null)
                     {
                         if (N(item).kind is not (NodeKind.Name or NodeKind.Object or NodeKind.Call) &&
+                            !(suppliedArguments != null && N(item).kind == NodeKind.Index) &&
                             !RecordAsAssertion(N(item), c)) return false;
                         deferredItems.Add(item);
                         continue;
@@ -377,7 +411,7 @@ internal sealed partial class MlirPlainClasses
             }
 
             RecordMap map = null;
-            if (N(literal).kind == NodeKind.Call)
+            if (sourceLiteral.kind == NodeKind.Call)
             {
                 density ??= new(c, captures, names, declarations, incoming);
                 map = PlanRecordMap(literal, c, captures, names, declarations, incoming, density);
@@ -386,7 +420,7 @@ internal sealed partial class MlirPlainClasses
                 foreach (var field in layout) fieldsByName.Add(field.Name, field);
                 records.Add(map.Element, layout);
             }
-            else if (!IncludeItems(N(literal).children)) return;
+            else if (!IncludeItems(sourceLiteral.children)) return;
             var pending = initialStore == 0 ? new Queue<int>(names[list]) : new Queue<int>();
             if (initialStore != 0)
             {
@@ -394,6 +428,7 @@ internal sealed partial class MlirPlainClasses
                 checkedValues.Add(literal);
             }
             if (flow.HasDefault && (incoming[literal] != 1 || !defaultArguments.All(IncludeSuppliedList))) return;
+            if (suppliedArguments != null && !suppliedArguments.All(IncludeSuppliedList)) return;
             while (pending.TryDequeue(out int reference))
             {
                 if (reference == normalization.Input || reference == normalization.Target ||
@@ -415,13 +450,14 @@ internal sealed partial class MlirPlainClasses
                         if (!AssignListLocal(id, member.left)) return;
                         continue;
                     }
+                    if (suppliedArguments != null) return;
                     if (member.kind != NodeKind.Call ||
                         !(flow.HasDefault && defaultArguments.Contains(reference)) && !PassListArgument(id, reference)) return;
                     continue;
                 }
                 if (member.kind == NodeKind.Return)
                 {
-                    if (!FollowReturns(FunctionOwner(id), reference)) return;
+                    if (suppliedArguments != null || !FollowReturns(FunctionOwner(id), reference)) return;
                 }
                 else if (RecordAsAssertion(member, c, list: true))
                 {
@@ -445,7 +481,7 @@ internal sealed partial class MlirPlainClasses
                     if (ReadOnly(id)) indices.Add(id);
                     else
                     {
-                        if (nullableItem != 0) return;
+                        if (nullableItem != 0 || suppliedArguments != null) return;
                         int assignment = Parent(id);
                         var write = N(assignment);
                         if (binding.Scope == 0 || N(reference).symbol != list ||
@@ -459,6 +495,7 @@ internal sealed partial class MlirPlainClasses
                 else if (member.kind == NodeKind.Property && member.right == 0 &&
                     is_text(member.name, "length", c) && ReadOnly(id))
                     lengths.Add(id);
+                else if (suppliedArguments != null) return;
                 else if (member.kind == NodeKind.Property && member.right == 0 && is_text(member.name, "push", c))
                 {
                     int call = Parent(id);
@@ -517,7 +554,8 @@ internal sealed partial class MlirPlainClasses
             foreach (var (assignment, index) in replacements)
                 if (index is int offset ? offset >= MinimumCount(assignment) : !BoundedPostIncrement(assignment)) return;
             bool hasTypedUse = indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
-                (flow.HasDefault || normalization.Assignment != 0 || initialStore != 0) && (lengths.Count != 0 || pushes.Count != 0) ||
+                (flow.HasDefault || normalization.Assignment != 0 || initialStore != 0 || suppliedArguments != null) &&
+                (lengths.Count != 0 || pushes.Count != 0) ||
                 visitorCapture && pushes.Count != 0 ||
                 (flow.Results.Count != 0 || flow.Bindings.Count != 0 || CapturedList(binding) && pushes.Count != 0) &&
                 lengths.Count != 0 || copyMaps.Count != 0 || predicates.Count != 0;
@@ -531,7 +569,8 @@ internal sealed partial class MlirPlainClasses
             if (flow.HasDefault && deferredItems.Count != 0) return;
             // Fixed numeric records already have a lowering that can eliminate
             // list storage and checked index conversions.
-            if (initialStore == 0 && !flow.HasDefault && flow.Results.Count == 0 && flow.Bindings.Count == 0 && map == null && deferredItems.Count == 0 &&
+            if (initialStore == 0 && !flow.HasDefault && suppliedArguments == null && flow.Results.Count == 0 &&
+                flow.Bindings.Count == 0 && map == null && deferredItems.Count == 0 &&
                 binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 &&
                 sorts.Count == 0 && replacements.Count == 0 && copyMaps.Count == 0 && predicates.Count == 0 &&
                 layout.All(field => field.Storage == "!tsnet.number")) return;
@@ -674,7 +713,7 @@ internal sealed partial class MlirPlainClasses
 
             long MinimumCount(int before)
             {
-                long minimum = map == null ? ItemCount(N(literal).children) : 0;
+                long minimum = map == null ? ItemCount(sourceLiteral.children) : 0;
                 foreach (int push in pushes)
                     if (N(N(N(push).left).left).symbol == list && Standalone(push) &&
                         captures.BindingPrecedes(Parent(push), before, incoming, c))
@@ -960,7 +999,7 @@ internal sealed partial class MlirPlainClasses
             int count = FixedRecordCount(list);
             if (count != 0) FixedRecordArrays.Add(list.Literal, count);
         }
-        if (list.Rows == null)
+        if (list.Rows == null && list.Literal != 0)
         {
             if (list.Map == null) ListLiterals.Add(list.Literal, layout);
             else PublishRecordMap(list.Literal, list.Map, layout);
