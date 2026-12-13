@@ -1247,21 +1247,25 @@ const startingPointer: StartingPointer = { offset: 1, currentPart: undefined };
 const createdPointer = createStartingPart(startingPointer);
 console.log(createdPointer.offset, createdPointer.currentPart!.size);
 
-interface CollectedLink { count: number; previous?: CollectedLink; }
+interface CollectedLink { count: number; priorLink?: CollectedLink; }
 function collectLinks(cursor: CollectedLink | undefined): CollectedLink[] {
     const collected: CollectedLink[] = [];
+    let next;
     while (cursor) {
         collected.push(cursor);
-        cursor = cursor.previous;
+        next = cursor.priorLink;
+        delete cursor.priorLink;
+        cursor = next;
     }
     return collected;
 }
 const collectionStart: CollectedLink = { count: 1 };
-const collectionEnd: CollectedLink = { count: 2, previous: collectionStart };
+const collectionEnd: CollectedLink = { count: 2, priorLink: collectionStart };
 const collectedLinks = collectLinks(collectionEnd);
 collectionStart.count = 5;
 for (const link of collectedLinks) console.log(link.count);
-console.log(collectLinks(collectionStart.previous).length);
+console.log(collectionEnd.priorLink ? "still linked" : "unlinked");
+console.log(collectLinks(collectionStart.priorLink).length);
 
 function iterateGrowingRecords(): void {
     const records: { count: number }[] = [{ count: 1 }];

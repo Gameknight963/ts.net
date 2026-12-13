@@ -1362,14 +1362,7 @@ internal sealed partial class MlirPlainClasses
 
         foreach (var (list, item, argument) in guardedPushes)
         {
-            int symbol = item.Lexical.Storage.symbol;
-            int declaration = declarations[symbol].Single().Key;
-            int owner = ReturnOwner(declaration);
-            if (owner == 0 || !captures.ReadsHaveValue(item.Lexical.IsParameter ? 0 : declaration, false,
-                [argument], [], c, incoming, parameterBody: item.Lexical.IsParameter ? N(owner).left : 0,
-                presenceOnTrue: condition => condition != 0 && N(condition) is { kind: NodeKind.Name } name &&
-                    name.symbol == symbol ? true : null,
-                clears: item.Optional?.Rebindings ?? item.Rebindings) || !consumed.Add(argument))
+            if (!ProvePresentRecordRead(item, argument) || !consumed.Add(argument))
             {
                 list.Unsupported = true;
                 continue;
@@ -1520,6 +1513,19 @@ internal sealed partial class MlirPlainClasses
         }
 
         bool UnauditedListIndex(int id) => consumed.Contains(id) && !listAliasInputs.Contains(id);
+
+        bool ProvePresentRecordRead(RecordBinding binding, int read)
+        {
+            if (binding.Lexical is not {} lexical || captures.Captured.Contains(lexical.Storage.symbol)) return false;
+            int symbol = lexical.Storage.symbol;
+            int declaration = declarations[symbol].Single().Key;
+            int owner = ReturnOwner(declaration);
+            return owner != 0 && captures.ReadsHaveValue(lexical.IsParameter ? 0 : declaration, false,
+                [read], [], c, incoming, parameterBody: lexical.IsParameter ? N(owner).left : 0,
+                presenceOnTrue: condition => condition != 0 && N(condition) is { kind: NodeKind.Name } name &&
+                    name.symbol == symbol ? true : null,
+                clears: binding.Optional?.Rebindings ?? binding.Rebindings);
+        }
 
         bool CollectOptionalRecordUse(RecordBinding binding, OptionalRecordParameter optional, int reference)
         {
@@ -2034,7 +2040,8 @@ internal sealed partial class MlirPlainClasses
             if (storedInTuple && component.Any(binding => binding.HasMissingInput || binding.MayReceiveMissingRecord))
                 continue;
             if (component.Any(binding => binding.List is { DeferredItems.Count: > 0 }) &&
-                component.Any(binding => binding.HasMissingInput || binding.List is { } source && source.Indices.Any(UnauditedListIndex))) continue;
+                component.Any(binding => binding.HasMissingInput && !HasTrackedLocalUndefined(binding) ||
+                    binding.List is { } source && source.Indices.Any(UnauditedListIndex))) continue;
             var nullable = component.Where(binding => binding.MayReceiveMissingRecord).ToHashSet();
             if (component.Any(binding => binding.HasDefault) &&
                 (nullable.Count != 0 || component.Any(binding => binding.HasMissingInput || binding.Optional?.MayBeMissing == true)))
@@ -2252,7 +2259,7 @@ internal sealed partial class MlirPlainClasses
                 component.Any(binding => (binding.List == null && !binding.RecursiveListElements && !binding.NestedRecord &&
                     binding.Lexical is not { IsParameter: false } &&
                     !directRecordParameters.Contains(binding) && !directRecordResults.Contains(binding)) ||
-                    HasMissingInputOtherThanTrackedReturn(binding) ||
+                    HasMissingInputOtherThanTrackedReturn(binding) && !HasTrackedLocalUndefined(binding) ||
                     binding.List is { } list && list.Indices.Any(UnauditedListIndex) ||
                     binding.Patterns.Count != 0))) continue;
             bool droppedFields = false;
@@ -2394,7 +2401,8 @@ internal sealed partial class MlirPlainClasses
                 var receiver = N(member.left);
                 if (receiver.kind == NodeKind.Index && !HasBoundedFixedRecordIndex(binding.List, receiver, c))
                     return false;
-                return !nullable.Contains(binding) || InPresentBranch(id, binding);
+                return !nullable.Contains(binding) || InPresentBranch(id, binding) ||
+                    ProvePresentRecordRead(binding, member.left);
             }
             if (component.SelectMany(binding => binding.ScalarShortCircuits).Any(id =>
                 !reads.Contains(N(id).right) || !fields.TryGetValue(RecordReadName(N(N(id).right), c), out var field) ||
@@ -2423,7 +2431,7 @@ internal sealed partial class MlirPlainClasses
                 continue;
             bool hasTrackedLocalUndefined = component.Any(HasTrackedLocalUndefined);
             bool UnsupportedMissingWrite(RecordBinding binding) => recursive
-                ? HasMissingInputOtherThanTrackedReturn(binding)
+                ? HasMissingInputOtherThanTrackedReturn(binding) && !HasTrackedLocalUndefined(binding)
                 : !hasNullInput && binding.Missing.Count != 0 && (!hasTrackedLocalUndefined ||
                     binding.HasMissingInput && (!IsMutableRecordLocal(binding) || binding.HasUntrackedMissingInput));
             if (assignments.Length != 0 &&

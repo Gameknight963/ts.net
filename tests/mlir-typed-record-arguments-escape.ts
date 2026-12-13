@@ -282,3 +282,14 @@ function customRecordIterator(): number {
     }
 }
 console.log(customRecordIterator());
+
+interface DeletableCursor { count: number; previous?: DeletableCursor; }
+function unlinkAfterAdvancing(cursor: DeletableCursor | undefined): void {
+    if (cursor) {
+        cursor = cursor.previous;
+        // @ts-expect-error The cursor can be missing after advancing.
+        delete cursor.previous;
+    }
+}
+try { unlinkAfterAdvancing({ count: 1 }); }
+catch (error) { console.log(error instanceof TypeError); }
