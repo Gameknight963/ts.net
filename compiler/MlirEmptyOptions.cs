@@ -17,13 +17,17 @@ internal sealed partial class MlirCapturePlan
         internal bool HasEntry;
     }
 
+    static bool EmptyOptionObject(Node node) => node is
+        { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false };
+
+    static bool EmptyOptionDefault(Node parameter, Compiler c) =>
+        MlirPlainClasses.OrdinaryDefaultParameter(parameter) && EmptyOptionObject(get_node(parameter.left, c));
+
     void PlanOptionProperties(Compiler c)
     {
         Node N(int id) => get_node(id, c);
-        bool EmptyObject(int id) => id != 0 && N(id) is
-            { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false };
-        bool EmptyDefault(Node p) => OrdinaryForwardingParameter(p with { left = 0 }) &&
-            p.constant && EmptyObject(p.left);
+        bool EmptyObject(int id) => id != 0 && EmptyOptionObject(N(id));
+        bool EmptyDefault(Node p) => EmptyOptionDefault(p, c);
         if (!Declarations.Values.Any(binding => binding.IsParameter && EmptyDefault(binding.Source))) return;
 
         var ids = Enumerable.Range(1, c.node_store.count());

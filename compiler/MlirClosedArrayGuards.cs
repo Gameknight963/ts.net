@@ -209,7 +209,7 @@ internal sealed partial class MlirCapturePlan
             if (!binding.IsParameter) return Shape(binding.Source.left, remaining - 1);
 
             functionsUsingArguments ??= ids.Where(id => N(id).kind == NodeKind.Arguments).Select(EnclosingFunction).ToHashSet();
-            if (functionsUsingArguments.Contains(owner) ||
+            if (!OrdinaryForwardingParameter(binding.Source) || functionsUsingArguments.Contains(owner) ||
                 ClosedFunction(N(owner).symbol) is not {} sites ||
                 get_symbol(sites.Function.symbol, c).function != owner) return null;
             var parameters = MlirPlainClasses.CallbackNodes(c, sites.Function.children).ToArray();
@@ -223,7 +223,10 @@ internal sealed partial class MlirCapturePlan
         MlirPlainClasses.RootCallSites? ClosedFunction(int symbol) =>
             symbol == 0 || values.Contains(symbol) || !RootFunctions.TryGetValue(symbol, out var function) ||
             function.right != 0 || function.fourth != 0 || function.internal_continuation || declarations.Contains(symbol)
-                ? null : MlirPlainClasses.OrdinaryCallSites(c, this, symbol, function, names, incoming);
+                ? null : MlirPlainClasses.OrdinaryCallSites(c, this, symbol, function, names, incoming,
+                    canOmit: EmptyDefault, supportsDefault: EmptyDefault);
+
+        bool EmptyDefault(Node parameter) => EmptyOptionDefault(parameter, c);
 
         ClosedShape? ReturnShape(int id, Node call, int remaining)
         {
