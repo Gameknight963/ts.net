@@ -1161,3 +1161,16 @@ console.log(measurePatchLines({ hunks: [
 const patchLines: PatchLines = { hunks: [{ lines: [markLine("four"), markLine("five")] }] };
 const savedPatchLines = patchLines;
 console.log(measurePatchLines(savedPatchLines, 1, undefined), measurePatchLines(savedPatchLines, 2, {}));
+
+function chooseRecord(text: string, skipThrough: number): number {
+    function attempt(position: number): { selected: number } | undefined {
+        console.log("attempt", position);
+        if (position === 0) return (text && (attempt(1) || attempt(2))) || attempt(3);
+        if (position <= skipThrough) return undefined;
+        return { selected: position };
+    }
+    const result = attempt(0);
+    return result ? result.selected : -1;
+}
+
+console.log(chooseRecord("line", 0), chooseRecord("line", 1), chooseRecord("", 1), chooseRecord("line", 3));

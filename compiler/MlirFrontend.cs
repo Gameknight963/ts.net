@@ -3277,6 +3277,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return CompareRecords(n, op == "!==");
                     if (op is "&&" or "||")
                     {
+                        if (owner.captures.PlainClasses.GuardedRecordChoices.TryGetValue(id, out var choice))
+                        {
+                            var left = N(n.left);
+                            var candidate = Merge(Condition(left.left), () => Expression(left.right),
+                                () => MissingRecord(owner.PlainClassType(choice)), left);
+                            return Merge(Truthy(candidate, left), () => candidate, () => Expression(n.right), n);
+                        }
                         if (op == "||" && owner.captures.EmptyOptionReads.Contains(n.left))
                             return Expression(n.right);
                         if (owner.captures.OwnedArrayFallbacks.Contains(id)) return OwnedArrayFallback(n);

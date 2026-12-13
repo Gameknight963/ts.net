@@ -15,6 +15,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field[]> MissingRecords = [];
     internal readonly HashSet<int> RecordComparisons = [];
     internal readonly HashSet<int> RecordScalarShortCircuits = [];
+    internal readonly Dictionary<int, Field[]> GuardedRecordChoices = [];
     internal readonly HashSet<int> OptionalRecordParameters = [];
     internal readonly HashSet<int> DefaultRecordParameters = [];
     internal readonly HashSet<int> RecordArrayTruthReads = [];
@@ -110,6 +111,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly List<int> Deletes = [];
         internal readonly List<int> Patterns = [];
         internal readonly List<int> ScalarShortCircuits = [];
+        internal readonly List<int> GuardedChoices = [];
         internal readonly HashSet<int> Missing = [];
         internal readonly HashSet<int> Comparisons = [];
         internal bool HasMissingInput;
@@ -688,6 +690,20 @@ internal sealed partial class MlirPlainClasses
                 optional.GuardReferences.Add(node.left);
                 Connect(binding, source);
                 binding.HasOtherValueInput = true;
+                AddInput(binding, node.right, budget - 1);
+            }
+            else if (node is { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                is_text(get_token(node.token, c).text, "||", c))
+            {
+                var left = N(node.left);
+                if (left is { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                    is_text(get_token(left.token, c).text, "&&", c) &&
+                    incoming[node.left] == 1 && captures.Parents.at(node.left) == id && consumed.Add(node.left))
+                {
+                    binding.GuardedChoices.Add(id);
+                    AddInput(binding, left.right, budget - 1);
+                }
+                else AddInput(binding, node.left, budget - 1);
                 AddInput(binding, node.right, budget - 1);
             }
             else if (IsMissing(node))
@@ -2324,6 +2340,7 @@ internal sealed partial class MlirPlainClasses
             foreach (int missing in binding.Missing) MissingRecords.TryAdd(missing, layout);
             RecordComparisons.UnionWith(binding.Comparisons);
             RecordScalarShortCircuits.UnionWith(binding.ScalarShortCircuits);
+            foreach (int choice in binding.GuardedChoices) GuardedRecordChoices.Add(choice, layout);
         }
 
         foreach (var sites in localRecordSites)
