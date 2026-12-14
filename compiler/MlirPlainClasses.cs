@@ -2685,12 +2685,40 @@ internal sealed partial class MlirPlainClasses
             Field DescribeListField(Node property)
             {
                 int initializer = property.left;
-                if (N(initializer) is not { kind: NodeKind.Call, type: not 0 } call ||
-                    get_type(call.type, c).kind != TypeKind.Array || InheritedObjectProperty(property.name, c)) return null;
+                var value = N(initializer);
+                if (value.kind is not (NodeKind.Call or NodeKind.Name) || value.type == 0 ||
+                    InheritedObjectProperty(property.name, c)) return null;
+                var type = get_type(value.type, c).kind;
+                if (type != TypeKind.Array && (value.kind != NodeKind.Name || type != TypeKind.Any)) return null;
                 producerListFields ??= [];
                 if (!producerListFields.TryGetValue(initializer, out var rows))
-                    producerListFields.Add(initializer, rows = DescribeReturnedList(initializer));
+                    producerListFields.Add(initializer, rows = value.kind == NodeKind.Call
+                        ? DescribeReturnedList(initializer) : DescribeListParameter(initializer, value.symbol));
                 return rows == null ? null : new(property.name, initializer, NestedListField, RowLayout: rows);
+            }
+
+            Field[] DescribeListParameter(int read, int symbol)
+            {
+                if (incoming[read] != 1 || captures.Captured.Contains(symbol) || declarations[symbol].Count() != 1 ||
+                    !ListParameters().TryGetValue(symbol, out var site)) return null;
+                var (declaration, binding) = declarations[symbol].Single();
+                bool hasDefault = EmptyArrayDefault(site.Parameter, c);
+                if (!binding.IsParameter || !hasDefault && !OrdinaryForwardingParameter(site.Parameter) ||
+                    CallbackOwner(read, c, captures) != CallbackOwner(declaration, c, captures) ||
+                    names[symbol].Any(use => !captures.InDeadBranch(use, c, incoming) &&
+                        !ReadOnlyUse(use, c, captures.Parents, stopAtOuterProperty: true))) return null;
+
+                Field[] layout = null;
+                foreach (int input in site.Inputs)
+                {
+                    // Empty arrays can use the inferred layout, but cannot establish it.
+                    if (hasDefault && RecordDefaultArgumentMissing(input, c) ||
+                        incoming[input] == 1 && EmptyRecordListLiteral(N(input))) continue;
+                    var rows = DescribeReturnedList(input);
+                    if (rows == null || layout != null && !SameFieldLayout(layout, rows)) return null;
+                    layout ??= rows;
+                }
+                return layout;
             }
 
             Field[] DescribeReturnedList(int call)

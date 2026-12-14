@@ -1068,7 +1068,8 @@ internal sealed partial class MlirPlainClasses
                 if (requiredArguments.ContainsKey(symbol)) return true;
                 bool scheduledParameter = captures.Captured.Contains(symbol) &&
                     captures.IsScheduledRecordCallCandidate(target.Sites.Function.symbol);
-                bool hasDefault = classOrigin != null && ClassMethodCalls.Contains(call) && EmptyArrayDefault(parameter, c);
+                bool classMethod = ClassMethodCalls.Contains(call);
+                bool hasDefault = classMethod && EmptyArrayDefault(parameter, c);
                 if (!hasDefault && (parameter.constant || !OrdinaryForwardingParameter(parameter)) || parameter.type == 0 ||
                     get_type(parameter.type, c).kind is not (TypeKind.Array or TypeKind.Any) &&
                         !captures.ClosedArrayParameters.Contains(symbol) ||
@@ -1083,7 +1084,7 @@ internal sealed partial class MlirPlainClasses
                     flow.ForwardedDefaultParameters.Add(symbol);
                     arguments = arguments.Where(argument => !RecordDefaultArgumentMissing(argument, c)).ToArray();
                 }
-                if (classOrigin != null)
+                if (classOrigin != null || classMethod)
                     foreach (int argument in arguments)
                     {
                         if (incoming[argument] == 1 && EmptyRecordListLiteral(N(argument)))
@@ -1091,7 +1092,7 @@ internal sealed partial class MlirPlainClasses
                             flow.SuppliedLiterals.Add(argument);
                             checkedValues.Add(argument);
                         }
-                        else if (incoming[argument] == 1 && N(argument) is { kind: NodeKind.Name } local &&
+                        else if (classOrigin != null && incoming[argument] == 1 && N(argument) is { kind: NodeKind.Name } local &&
                             declarations[local.symbol].Count() == 1 &&
                             declarations[local.symbol].Single().Value is {} binding && LocalConstant(binding) &&
                             incoming[binding.Source.left] == 1 && EmptyRecordListLiteral(N(binding.Source.left)) &&

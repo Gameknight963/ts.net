@@ -606,6 +606,7 @@ try {
         'mlir-typed-class-list-forwarded-record-results','mlir-typed-class-list-forwarded-record-results-missing',
         'mlir-typed-class-list-child-initializers','mlir-typed-class-list-child-initializers-missing',
         'mlir-typed-class-list-optional-child-lists','mlir-typed-class-list-optional-child-lists-own-keys',
+        'mlir-typed-queued-list-parameters','mlir-typed-queued-list-parameters-null',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
         'mlir-typed-class-list-record-producers',
         'mlir-typed-guarded-mutable-records','mlir-typed-guarded-mutable-records-missing',
@@ -740,6 +741,7 @@ try {
                 'mlir-typed-class-list-forwarded-record-results-missing',
                 'mlir-typed-class-list-child-initializers-missing',
                 'mlir-typed-class-list-optional-child-lists-own-keys',
+                'mlir-typed-queued-list-parameters-null',
                 'mlir-typed-guarded-mutable-records-missing',
                 'mlir-typed-guarded-mutable-records-live-extension',
                 'mlir-typed-class-list-arguments-other-source',
@@ -1255,6 +1257,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different optional child lists'
+            }
+        }
+        if($fixture -eq 'mlir-typed-queued-list-parameters'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $enqueue=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Parser_enqueue_f\d+\(.*?^  \}').Value
+            if($enqueue -notmatch '@Parser_enqueue_f\d+\([^\r\n]+: !tsnet\.clr_record_list<[^\r\n]+\) -> !tsnet\.clr_record_list<' -or
+                $enqueue -notmatch '"tsnet\.clr_record_write"[^\r\n]+field = "\\74\\6F\\6B\\65\\6E\\73"[^\r\n]+!tsnet\.clr_record_list<' -or
+                $enqueue -notmatch '"tsnet\.clr_list_new"\(' -or $typedOutput -match 'func.call @__tsnet_(method_|frame_)'){
+                throw 'Expected enqueue to accept, store and return the typed list with a fresh default'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different queued lists'
             }
         }
         if($fixture -in @('mlir-typed-mixed-string-record-rows','mlir-typed-returned-token-list')){
