@@ -229,8 +229,9 @@ internal sealed partial class MlirPlainClasses
 
             bool optional = source.IsParameter && OptionalRecordCandidate(node, c);
             bool hasDefault = source.IsParameter && OrdinaryDefaultParameter(node) && DefaultRecordInitializer(node.left);
+            bool parameterPattern = source.IsParameter && RecordPatternParameter(node, c);
             if (source.IsParameter
-                ? !optional && !hasDefault && (!OrdinaryForwardingParameter(node) || node.constant)
+                ? !parameterPattern && !optional && !hasDefault && (!OrdinaryForwardingParameter(node) || node.constant)
                 : source.IsVar || !node.constant && !mutableLocal && (source.Scope <= 0 || N(node.left).kind != NodeKind.Index) ||
                     node.fourth != 0 || node.left == 0 ||
                     N(node.left).kind is not (NodeKind.Object or NodeKind.Name or NodeKind.Call or NodeKind.Conditional or NodeKind.Index) &&
@@ -239,8 +240,10 @@ internal sealed partial class MlirPlainClasses
                     !(mutableLocal && MlirCapturePlan.IsExplicitUndefined(node.left, c)) &&
                     !ExposedClosureRecordReads.ContainsKey(node.left) &&
                     !(node.constant && source.Scope > 0 && CanProjectRecord(node.left, source.Storage))) continue;
-            bindings.Add(node.symbol, new(source, optional: optional ? new(N(ReturnOwner(id)).left) : null,
-                hasDefault: hasDefault));
+            var binding = new RecordBinding(source, optional: optional ? new(N(ReturnOwner(id)).left) : null,
+                hasDefault: hasDefault);
+            if (parameterPattern) binding.Patterns.Add(node.right);
+            bindings.Add(node.symbol, binding);
             if (mutableLocal) mutableLocals.Add(node.symbol, id);
             if (capturedConstLocal) capturedConstLocals.Add(node.symbol, id);
         }
@@ -1102,7 +1105,7 @@ internal sealed partial class MlirPlainClasses
         }
 
         var argumentInputs = new List<(RecordBinding Binding, int Syntax)>();
-        var directCalls = FindRootCallSites(c, captures, names, functionValues, incoming)
+        var directCalls = FindRootCallSites(c, captures, names, functionValues, incoming, supportsRecordPatterns: true)
             .Concat(captures.ProvisionalVisitorHelpers.Values.Select(helper => helper.Arrow.Sites))
             .Where(site => !captures.IsUncalledPrivateArrow(site.Function, c)).ToArray();
         ILookup<int, RootCallSites> finiteKeyCallSites = null;
@@ -1235,10 +1238,10 @@ internal sealed partial class MlirPlainClasses
         if (bindings.Values.Any(binding => binding.HasDefault) ||
             captures.RootFunctions.Values.Any(SupportsDefaults))
             recordCalls = recordCalls.Concat(FindRootCallSites(c, captures, names, functionValues, incoming,
-                    canOmit: OrdinaryDefaultParameter, supportsDefault: OrdinaryDefaultParameter)
+                    canOmit: OrdinaryDefaultParameter, supportsDefault: OrdinaryDefaultParameter, supportsRecordPatterns: true)
                 .Where(site => SupportsDefaults(site.Function)))
                 .DistinctBy(site => site.Function.symbol);
-        var otherRecordSites = recordCalls.Concat(ClosedClassCallSites(c, captures, names, incoming))
+        var otherRecordSites = recordCalls.Concat(ClosedClassCallSites(c, captures, names, incoming, supportsRecordPatterns: true))
             .Concat(ClosedConstructorCallSites(c, parameter =>
             ConstructorRecordParameters.Contains(N(parameter).symbol)))
             .Where(site => !captures.IsUncalledPrivateArrow(site.Function, c) &&
@@ -2597,6 +2600,8 @@ internal sealed partial class MlirPlainClasses
             if (component.Any(binding => binding.Patterns.Count != 0))
             {
                 if (component.Any(binding => binding.List != null || binding.Missing.Count != 0)) continue;
+                if (component.Any(binding => binding.Lexical?.IsParameter == true &&
+                    binding.Patterns.Contains(binding.Lexical.Source.right) && nullable.Contains(binding))) continue;
                 var selectedPatterns = new Dictionary<int, RecordPatternField[]>();
                 foreach (int pattern in component.SelectMany(binding => binding.Patterns))
                 {

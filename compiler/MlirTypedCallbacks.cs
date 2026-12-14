@@ -121,7 +121,7 @@ internal sealed partial class MlirPlainClasses
         emptyOptions != 0 ? [emptyOptions, first] : CallbackNodes(c, first).ToArray();
 
     internal IEnumerable<RootCallSites> ClosedClassCallSites(Compiler c, MlirCapturePlan captures,
-        ILookup<int, int> names, int[] incoming)
+        ILookup<int, int> names, int[] incoming, bool supportsRecordPatterns = false)
     {
         foreach (var group in ClassMethodCalls.ToLookup(call => Calls[call]))
         {
@@ -132,7 +132,7 @@ internal sealed partial class MlirPlainClasses
             bool DefaultOptions(Node parameter) => DefaultMethodOptions(parameter, c);
             if (OrdinaryCallSites(c, captures, group.Key, function with { children = first }, names, incoming,
                 canOmit: parameter => CanOmitMethodParameter(parameter, c) || DefaultOptions(parameter),
-                supportsDefault: DefaultOptions, references: references) is {} sites)
+                supportsDefault: DefaultOptions, references: references, supportsRecordPatterns: supportsRecordPatterns) is {} sites)
                 yield return sites;
         }
     }
@@ -159,7 +159,8 @@ internal sealed partial class MlirPlainClasses
 
     internal static IEnumerable<RootCallSites> FindRootCallSites(Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, int> functionValues, int[] incoming,
-        Func<Node, bool> canOmit = null, Func<Node, bool> supportsDefault = null, bool includeFixedFunctionFields = false)
+        Func<Node, bool> canOmit = null, Func<Node, bool> supportsDefault = null, bool includeFixedFunctionFields = false,
+        bool supportsRecordPatterns = false)
     {
         foreach (var sites in captures.ModuleArrows.Values) yield return sites;
         foreach (var sites in captures.ImmediateArrows.Values) yield return sites;
@@ -173,19 +174,21 @@ internal sealed partial class MlirPlainClasses
             if (includeFixedFunctionFields &&
                 captures.PlainClasses.FixedFunctionFieldReferences.TryGetValue(symbol, out var fieldReferences))
                 references = fieldReferences;
-            if (OrdinaryCallSites(c, captures, symbol, function, names, incoming, canOmit, supportsDefault, references) is {} sites)
+            if (OrdinaryCallSites(c, captures, symbol, function, names, incoming, canOmit, supportsDefault, references,
+                supportsRecordPatterns) is {} sites)
                 yield return sites;
         }
     }
 
     internal static RootCallSites? OrdinaryCallSites(Compiler c, MlirCapturePlan captures, int binding, Node function,
         ILookup<int, int> names, int[] incoming, Func<Node, bool> canOmit = null, Func<Node, bool> supportsDefault = null,
-        IEnumerable<int> references = null)
+        IEnumerable<int> references = null, bool supportsRecordPatterns = false)
     {
         Node N(int id) => get_node(id, c);
         var parameters = CallbackNodes(c, function.children).ToArray();
         if (!parameters.All(id => OrdinaryForwardingParameter(N(id)) ||
-            captures.EmptyOptionParameters.Contains(N(id).symbol) || supportsDefault?.Invoke(N(id)) == true)) return null;
+            captures.EmptyOptionParameters.Contains(N(id).symbol) || supportsDefault?.Invoke(N(id)) == true ||
+            supportsRecordPatterns && RecordPatternParameter(N(id), c))) return null;
         var sites = new List<int[]>();
         var callIds = new List<int>();
         foreach (int name in references ?? names[binding])

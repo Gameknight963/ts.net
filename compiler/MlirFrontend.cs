@@ -2304,7 +2304,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         argument = Merge(missing, () => Expression(p.left), () => argument with { Defined = null }, p);
                     }
                     Store(p.symbol, argument, initialize: true); initialized.Add(p.symbol);
-                    if (p.right != 0) BindingPattern(p.right, Convert(argument, "!tsnet.value", p));
+                    if (p.right != 0)
+                    {
+                        if (owner.captures.PlainClasses.RecordPatterns.TryGetValue(p.right, out var fields))
+                            BindRecordPattern(fields, argument);
+                        else BindingPattern(p.right, Convert(argument, "!tsnet.value", p));
+                    }
                 }
                 if (owner.captures.Enabled) EnterScope(-FunctionId, parameterFrame: Environment());
                 InitializeVars();

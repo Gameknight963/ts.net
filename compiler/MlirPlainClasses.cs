@@ -756,10 +756,10 @@ internal sealed partial class MlirPlainClasses
                     if (!valueReturningFunctions.Contains(functionId))
                         voidFunctions.Add(fn.symbol);
                 }
-                if (List(firstParameter).Select(N).Any(param => param.kind != NodeKind.Variable ||
+                if (List(firstParameter).Select(N).Any(param => !RecordPatternParameter(param, c) && (param.kind != NodeKind.Variable ||
                     param.right != 0 || param.third != 0 ||
                     (param.left != 0 || param.constant && !CanOmitMethodParameter(param, c) &&
-                        !OptionalRecordCandidate(param, c)) && !DefaultMethodOptions(param, c)))
+                        !OptionalRecordCandidate(param, c)) && !DefaultMethodOptions(param, c))))
                     return;
                 if (ownedArrayLayoutsOnly && !hasArrayMethodParameter && property.third == 0 &&
                     List(firstParameter).Any(c.ArrayParameterHints.ContainsKey) &&
