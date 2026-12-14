@@ -297,14 +297,23 @@ internal sealed partial class MlirPlainClasses
                 var fallback = plan.Defaults[N(parameter).symbol];
                 int function = get_symbol(sites.Function.symbol, c).function;
                 if (!methodMembers.TryGetValue(function, out var member)) continue;
-                var alternatives = sites.Calls.Select((call, index) => (Call: call,
-                    Class: KnownInstanceClass(sites.Arguments[index][fallback.Position]))).ToArray();
+                var alternatives = sites.Calls.Select((call, index) =>
+                {
+                    int argument = sites.Arguments[index][fallback.Position];
+                    int target = KnownInstanceClass(argument);
+                    if (target != 0) return (Call: call, Class: target, GuardMissing: false);
+                    var field = plan.Reads.GetValueOrDefault(argument);
+                    return field != null && MlirCapturePlan.IsExplicitUndefined(field.Field.Initializer, c)
+                        ? (Call: call, Class: field.Target, GuardMissing: true)
+                        : (Call: call, Class: 0, GuardMissing: false);
+                }).ToArray();
                 // Keep an ordinary entry for the default class and for sites
                 // whose value is not known present before lowering.
-                if (alternatives.All(site => site.Class != 0 && site.Class != fallback.Target)) continue;
+                if (alternatives.All(site => site.Class != 0 && site.Class != fallback.Target && !site.GuardMissing)) continue;
                 foreach (var group in alternatives.Where(site => site.Class != 0 && site.Class != fallback.Target)
-                    .ToLookup(site => site.Class, site => site.Call))
-                    variants.Add(new(member.Class, member.Property, function, parameter, group.ToArray()));
+                    .GroupBy(site => site.Class))
+                    variants.Add(new(member.Class, member.Property, function, parameter,
+                        group.Select(site => site.Call).ToArray(), group.Any(site => site.GuardMissing)));
             }
         return plan;
 

@@ -1727,6 +1727,8 @@ internal sealed partial class MlirPlainClasses
                     if (propertyId == 0 || incoming[propertyId] != 1) return false;
                     property = N(propertyId);
                 }
+                if (!lexicalSuper && RecordPresenceTest(receiver, c, captures.Parents).Condition != 0)
+                    return true;
                 if (!lexicalSuper && property.kind == NodeKind.Call && property.left != receiver)
                     return ForwardInstance(source, receiver, propertyId);
                 if (property.kind != NodeKind.Property || property.left != receiver || property.right != 0 || property.name == 0)
