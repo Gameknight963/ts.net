@@ -614,7 +614,7 @@ internal sealed partial class MlirPlainClasses
                         !fields.TryAdd(field.name, link.Field)) return;
                     continue;
                 }
-                if (nominal && linked.ExternalRecordFields.TryGetValue((nominalSymbol, field.name), out var external))
+                if (linked.ExternalRecordFields.TryGetValue((nominalSymbol, field.name), out var external))
                 {
                     if (!IsFieldName(field.name) || !fields.TryAdd(field.name, external)) return;
                     continue;

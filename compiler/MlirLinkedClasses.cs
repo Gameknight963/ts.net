@@ -294,8 +294,8 @@ internal sealed partial class MlirPlainClasses
             {
                 if (!AddField(owner, child.name, target)) return new();
                 plan.Classes.Add(owner);
+                plan.Classes.Add(target);
             }
-            plan.Classes.Add(target);
             // The seed only proposes a layout. SelectClass checks every store and use.
             plan.ExternalRecordFields.TryAdd((target, destination.name), new(destination.name, field.right, null, layout));
             plan.ExternalRecordStores.Add(id);

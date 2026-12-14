@@ -50,7 +50,9 @@ type RootRules = { block: { newline: RegExp } };
 
 class RootTokenizer {
     rules!: RootRules;
+    unusedState!: { text: string };
     space(input: string): boolean { return this.rules.block.newline.test(input); }
+    unusedRootText(): string { return this.unusedState.text; }
 }
 
 const initialized = new RootTokenizer();
