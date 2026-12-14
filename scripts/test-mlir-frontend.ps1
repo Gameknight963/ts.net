@@ -1118,6 +1118,11 @@ try {
                     throw "Expected $method to store the typed list row directly in the state field"
                 }
             }
+            $fresh=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Lexer_useFresh_f\d+\(.*?^  \}').Value
+            if($fresh -notmatch '"tsnet\.clr_list_new"[^\r\n]+ -> !tsnet\.clr_record_list<' -or
+                $fresh -notmatch 'func\.call @Lexer_save_f\d+\('){
+                throw 'Expected each explicit empty list to be created at its call site'
+            }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different saved list fields'

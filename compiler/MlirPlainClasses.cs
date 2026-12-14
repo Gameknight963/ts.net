@@ -2432,8 +2432,11 @@ internal sealed partial class MlirPlainClasses
                         else if (binding.IsParameter && parameters.TryGetValue(local.symbol, out var inputs))
                         {
                             foreach (int input in inputs)
-                                if (!EmptyArrayDefault(binding.Source, c) || !RecordDefaultArgumentMissing(input, c))
-                                    pending.Push(input);
+                            {
+                                if (EmptyArrayDefault(binding.Source, c) && RecordDefaultArgumentMissing(input, c) ||
+                                    incoming[input] == 1 && EmptyRecordListLiteral(N(input))) continue;
+                                pending.Push(input);
+                            }
                         }
                         else return null;
                     }

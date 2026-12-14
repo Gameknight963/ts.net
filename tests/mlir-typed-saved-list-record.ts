@@ -32,7 +32,11 @@ class Lexer {
     clear(): void { this.state.lastToken = undefined; }
     lastRaw(): string { return this.tokens.at(-1)?.raw ?? "empty"; }
 
-    private save(tokens: Token[] = []): void {
+    private save(note: string, tokens: Token[] = []): void {
+        if (note) {
+            tokens.push({ type: note, raw: note });
+            console.log("fresh size", tokens.length);
+        }
         const forwarded = tokens;
         this.relay(forwarded);
     }
@@ -41,11 +45,12 @@ class Lexer {
         this.state.lastToken = tokens.at(-1);
     }
 
-    useDefault(): void { this.save(); }
+    useDefault(): void { this.save(""); }
+    useFresh(note: string): void { this.save(note, []); }
 
     replaceThenRestore(): void {
         const saved = this.state.lastToken;
-        this.save(this.tokens);
+        this.save("", this.tokens);
         console.log("temporary", this.kind());
         this.state.lastToken = saved;
     }
@@ -68,4 +73,8 @@ lexer.remember(123);
 console.log(lexer.describe(), lexer.kind());
 lexer.remember(0);
 lexer.useDefault();
+console.log(lexer.describe(), lexer.lastRaw());
+lexer.useFresh("first fresh list");
+console.log(lexer.describe(), lexer.lastRaw());
+lexer.useFresh("second fresh list");
 console.log(lexer.describe(), lexer.lastRaw());

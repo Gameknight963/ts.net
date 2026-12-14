@@ -64,8 +64,10 @@ internal sealed partial class MlirPlainClasses
     readonly List<RecordList> literalLists = [];
 
     internal static bool EmptyArrayDefault(Node parameter, Compiler c) =>
-        OrdinaryDefaultParameter(parameter) && get_node(parameter.left, c) is
-            { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false };
+        OrdinaryDefaultParameter(parameter) && EmptyRecordListLiteral(get_node(parameter.left, c));
+
+    static bool EmptyRecordListLiteral(Node node) => node is
+        { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false };
 
     internal static bool IsAbsentSparseRecordItem(int id, Compiler c) =>
         get_node(id, c) is { kind: NodeKind.Undefined, left: 0, right: 0, third: 0, fourth: 0, children: 0 } item &&
@@ -1034,6 +1036,13 @@ internal sealed partial class MlirPlainClasses
                     flow.ForwardedDefaultParameters.Add(symbol);
                     arguments = arguments.Where(argument => !RecordDefaultArgumentMissing(argument, c)).ToArray();
                 }
+                if (classOrigin != null)
+                    foreach (int argument in arguments)
+                        if (incoming[argument] == 1 && EmptyRecordListLiteral(N(argument)))
+                        {
+                            flow.SuppliedLiterals.Add(argument);
+                            checkedValues.Add(argument);
+                        }
                 if (captures.ScheduledListCallbackSites.ContainsKey(target.Sites.Function.symbol))
                 {
                     foreach (int argument in arguments)
