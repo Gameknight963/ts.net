@@ -9,6 +9,7 @@ internal sealed partial class MlirPlainClasses
         int[] Reads, NestedPredicate[] Children)
     {
         internal bool Filter { get; init; }
+        internal int[] BorrowedReceivers { get; init; } = [];
     }
     internal sealed record NestedPredicate(int Call, int Source, RecordPredicate Records);
     internal readonly Dictionary<int, (RecordPredicate Predicate, Field[] Layout)> RecordPredicates = [];
@@ -46,6 +47,7 @@ internal sealed partial class MlirPlainClasses
 
         var reads = new List<int>();
         var children = new List<NestedPredicate>();
+        var borrowedReceivers = new HashSet<int>();
         var pending = new Stack<int>();
         pending.Push(exit.left);
         while (pending.TryPop(out int current))
@@ -57,6 +59,12 @@ internal sealed partial class MlirPlainClasses
                 return null;
             if (node.kind == NodeKind.Call && !ConsoleLog(node))
             {
+                if (captures.RegExpTests.Contains(current) &&
+                    DirectRegExpReceiver(MlirCapturePlan.MethodReceiver(node, "test", c)))
+                {
+                    pending.Push(node.children);
+                    continue;
+                }
                 int someSource = MlirCapturePlan.MethodReceiver(node, "some", c);
                 int receiver = someSource != 0 ? someSource : MlirCapturePlan.MethodReceiver(node, "every", c);
                 var field = N(receiver);
@@ -94,7 +102,8 @@ internal sealed partial class MlirPlainClasses
         }
         if (captures.Captured.Contains(item.symbol) && !children.Any(child => child.Records == null))
             return null;
-        return new(source, function.symbol, exit.left, item.symbol, index.symbol, some, reads.ToArray(), children.ToArray());
+        return new(source, function.symbol, exit.left, item.symbol, index.symbol, some, reads.ToArray(), children.ToArray())
+            { BorrowedReceivers = borrowedReceivers.ToArray() };
 
         bool ConsoleLog(Node call)
         {
@@ -102,6 +111,39 @@ internal sealed partial class MlirPlainClasses
             int receiver = MlirCapturePlan.MethodReceiver(call, "log", c);
             return N(receiver) is { kind: NodeKind.Name, symbol: 0 } console && is_text(console.name, "console", c);
         }
+
+        bool DirectRegExpReceiver(int id)
+        {
+            var classes = captures.PlainClasses;
+            while (id != 0 && incoming[id] == 1)
+            {
+                var access = N(id);
+                if (access.kind == NodeKind.Name) return access.symbol != 0;
+                if (access is { kind: NodeKind.ResolveThis, constant: false, left: not 0 })
+                {
+                    var receiver = N(access.left);
+                    int owner = FunctionOwner(source, c, captures);
+                    if (incoming[access.left] != 1 || receiver.kind != NodeKind.Name ||
+                        !classes.Receivers.ContainsKey(receiver.symbol) || N(N(owner).fourth).symbol != receiver.symbol)
+                        return false;
+                    borrowedReceivers.Add(access.left);
+                    return true;
+                }
+                if (access is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                    !classes.Reads.TryGetValue(id, out var field) || field.MethodSymbol != 0 ||
+                    classes.InstanceGetterReads.ContainsKey(id) || classes.StaticGetterReads.ContainsKey(id) ||
+                    classes.ConstantFieldReads.ContainsKey(id) || classes.RecordVariantReads.ContainsKey(id))
+                    return false;
+                id = access.left;
+            }
+            return false;
+        }
+    }
+
+    static int FunctionOwner(int id, Compiler c, MlirCapturePlan captures)
+    {
+        while (id != 0 && get_node(id, c).kind != NodeKind.Function) id = captures.Parents.at(id);
+        return id;
     }
 
     void PublishRecordPredicate(int call, RecordPredicate predicate, Field[] layout, Compiler c)
@@ -123,6 +165,17 @@ internal sealed partial class MlirPlainClasses
         var borrowed = new Dictionary<int, (int Function, HashSet<int> Reads)>();
         foreach (var (predicate, _) in RecordPredicates.Values)
         {
+            foreach (int read in predicate.BorrowedReceivers)
+            {
+                int symbol = get_node(read, c).symbol;
+                if (!captures.Captured.Contains(symbol)) continue;
+                if (!borrowed.TryGetValue(symbol, out var receiver))
+                {
+                    receiver = (FunctionOwner(predicate.Source, c, captures), []);
+                    borrowed.Add(symbol, receiver);
+                }
+                receiver.Reads.Add(read);
+            }
             if (!captures.Captured.Contains(predicate.Item)) continue;
             var reads = new HashSet<int>();
             foreach (var child in predicate.Children)
@@ -137,9 +190,7 @@ internal sealed partial class MlirPlainClasses
             var node = get_node(id, c);
             if (node.kind != NodeKind.Name || !borrowed.TryGetValue(node.symbol, out var binding) ||
                 binding.Reads.Contains(id)) continue;
-            int owner = captures.Parents.at(id);
-            while (owner != 0 && get_node(owner, c).kind != NodeKind.Function) owner = captures.Parents.at(owner);
-            if (owner != binding.Function)
+            if (FunctionOwner(id, c, captures) != binding.Function)
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A nested predicate captures a record outside its array read.");
         }
         captures.Captured.ExceptWith(borrowed.Keys);
