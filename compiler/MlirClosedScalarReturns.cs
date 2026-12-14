@@ -117,7 +117,8 @@ internal sealed partial class MlirCapturePlan
         Node N(int id) => get_node(id, c);
         var candidates = new List<(MlirPlainClasses.RootCallSites Sites, int[] Exits, Dictionary<int, string> Parameters)>();
         var scalarCalls = new Dictionary<int, string>();
-        foreach (var sites in PlainClasses.ClosedClassCallSites(c, this, names, incoming))
+        foreach (var sites in PlainClasses.ClosedClassCallSites(c, this, names, incoming,
+            supportsRecordPatterns: !earlyStringJoins))
         {
             var function = sites.Function;
             int symbol = function.symbol;
@@ -146,6 +147,10 @@ internal sealed partial class MlirCapturePlan
                     continue;
                 string storage = ClosedScalarParameters.GetValueOrDefault(parameter.symbol);
                 if (storage is "f64" or "i1" or "!tsnet.string") parameters.Add(parameter.symbol, storage);
+                if (PlainClasses.RecordPatterns.TryGetValue(parameter.right, out var pattern))
+                    foreach (var binding in pattern)
+                        if (RecordScalarStorage(binding.Field) is {} fieldStorage)
+                            parameters.Add(binding.Symbol, fieldStorage);
             }
             candidates.Add((sites, exits, parameters));
         }
@@ -216,9 +221,27 @@ internal sealed partial class MlirCapturePlan
                 NodeKind.Boolean when Literal(result) => "i1",
                 NodeKind.String when Literal(result) => "!tsnet.string",
                 NodeKind.Name => parameters.GetValueOrDefault(result.symbol),
+                NodeKind.Property when PlainClasses.Reads.TryGetValue(id, out var field) &&
+                    !PlainClasses.RecordFieldSelections.ContainsKey(id) &&
+                    !PlainClasses.RecordChoiceReads.ContainsKey(id) &&
+                    !PlainClasses.RecordVariantReads.ContainsKey(id) &&
+                    !PlainClasses.ConstantFieldReads.ContainsKey(id) => RecordScalarStorage(field),
                 _ => null
             };
         }
+
+        // Scalar return storage selects the payload. The return ABI still
+        // carries the presence bit for fields that can be undefined.
+        string RecordScalarStorage(MlirPlainClasses.Field field) =>
+            field is { Nested: null, ArraySlot: 0, StoredClosure: 0, RecordSnapshot: 0, RowLayout: null,
+                Alternative: null, MethodSymbol: 0 } && field.CallbackSignature.symbol == 0
+                ? PayloadFieldStorage(field) switch
+                {
+                    "f64" or "!tsnet.number" => "f64",
+                    "i1" or "!tsnet.optional_boolean" => "i1",
+                    "!tsnet.string" or "!tsnet.optional_string" => "!tsnet.string",
+                    _ => null
+                } : null;
 
         static bool Literal(Node node) => node is { left: 0, right: 0, third: 0, fourth: 0, children: 0 };
     }
