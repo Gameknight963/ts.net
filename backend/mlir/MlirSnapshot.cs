@@ -16,6 +16,7 @@ public sealed record MlirModuleSnapshot
     public required ImmutableArray<MlirNamedAttribute> Attributes { get; init; }
     public required ImmutableArray<MlirFunction> Functions { get; init; }
     public ImmutableArray<MlirRecordField> ClassLayouts { get; init; } = [];
+    public ImmutableArray<MlirRecordField> ClassListBases { get; init; } = [];
 }
 public sealed record MlirFunction
 {

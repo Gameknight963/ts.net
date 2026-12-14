@@ -42,6 +42,7 @@ static class TypedCodeChecks
         CheckDelegates(session);
         CheckRecursiveRecords(session);
         CheckLinkedClasses(session);
+        CheckClassListBases(session);
         CheckFreshRecordFields(session);
         CheckFreshRecordArguments(session);
         CheckRecordListFieldPresence(session);
@@ -996,6 +997,101 @@ static class TypedCodeChecks
             return;
         }
         throw new InvalidOperationException("The verifier accepted a recursive field write of another layout");
+    }
+
+    static void CheckClassListBases(MlirSession session)
+    {
+        CheckClassListBase(session, namedToken: true);
+        CheckClassListBase(session, namedToken: false);
+    }
+
+    static void CheckClassListBase(MlirSession session, bool namedToken)
+    {
+        const string tokens = """!tsnet.clr_class<"Tokens">""";
+        const string fields = $"{{owner = {tokens}}}";
+        const string record = $"!tsnet.clr_record<{fields}>";
+        string token = namedToken ? """!tsnet.clr_class<"Token">""" : record;
+        string list = namedToken ? $"!tsnet.clr_list<{token}>" : $"!tsnet.clr_record_list<{fields}>";
+        string tokenDefinition = namedToken ? $"Token = {record}," : "";
+        const string link = "!tsnet.clr_record<{href = !tsnet.string}>";
+        const string links = "!tsnet.clr_record_map<{href = !tsnet.string}>";
+        string copy = namedToken ? "" : $$"""
+              func.func @copy(%items: {{list}}) -> {{list}} {
+                %copy = "tsnet.clr_list_copy"(%items) : ({{list}}) -> {{list}}
+                return %copy : {{list}}
+              }
+            """;
+        string source = $$"""
+            module attributes {tsnet.class_layouts = {
+              {{tokenDefinition}}
+              Tokens = !tsnet.clr_record<{links = {{links}}}>
+            }, tsnet.class_list_bases = {Tokens = {{list}}} } {
+              func.func @asList(%tokens: {{tokens}}) -> {{list}} {
+                %list = "tsnet.clr_list_upcast"(%tokens) : ({{tokens}}) -> {{list}}
+                return %list : {{list}}
+              }
+              func.func @append(%items: {{list}}, %item: {{token}}) {
+                "tsnet.clr_list_append"(%items, %item) : ({{list}}, {{token}}) -> ()
+                return
+              }
+              func.func @create() -> {{tokens}} {
+                %tokens = "tsnet.clr_record_new"() : () -> {{tokens}}
+                %links = "tsnet.clr_record_map_new"() : () -> {{links}}
+                %link = "tsnet.clr_record_new"() : () -> {{link}}
+                %name = "tsnet.string_constant"() {value = "__proto__"} : () -> !tsnet.string
+                %href = "tsnet.string_constant"() {value = "/plain"} : () -> !tsnet.string
+                "tsnet.clr_record_write"(%link, %href) {field = "href"} : ({{link}}, !tsnet.string) -> ()
+                "tsnet.clr_record_map_write"(%links, %name, %link) : ({{links}}, !tsnet.string, {{link}}) -> ()
+                "tsnet.clr_record_write"(%tokens, %links) {field = "links"} : ({{tokens}}, {{links}}) -> ()
+                %list = func.call @asList(%tokens) : ({{tokens}}) -> {{list}}
+                %token = "tsnet.clr_record_new"() : () -> {{token}}
+                "tsnet.clr_record_write"(%token, %tokens) {field = "owner"} : ({{token}}, {{tokens}}) -> ()
+                func.call @append(%list, %token) : ({{list}}, {{token}}) -> ()
+                return %tokens : {{tokens}}
+              }
+              func.func @href(%tokens: {{tokens}}, %name: !tsnet.string) -> !tsnet.string {
+                %links = "tsnet.clr_record_read"(%tokens) {field = "links"} : ({{tokens}}) -> {{links}}
+                %link = "tsnet.clr_record_map_read"(%links, %name) : ({{links}}, !tsnet.string) -> {{link}}
+                %href = "tsnet.clr_record_read"(%link) {field = "href"} : ({{link}}) -> !tsnet.string
+                return %href : !tsnet.string
+              }
+              {{copy}}
+            }
+            """;
+        foreach (string pipeline in new[] { "builtin.module()", MlirSession.TypedDefaultPipeline })
+        {
+            var context = new AssemblyLoadContext("ClassListBases", isCollectible: true);
+            try
+            {
+                var bytes = session.CompileAssembly(source, "ClassListBases", pipeline: pipeline, noDynamic: true);
+                var program = context.LoadFromStream(new MemoryStream(bytes)).GetType("Program", true)!;
+                var decorated = program.GetMethod("create")!.Invoke(null, null)!;
+                var view = program.GetMethod("asList")!;
+                var ordinary = (System.Collections.IList)view.Invoke(null, [decorated])!;
+                if (decorated.GetType().BaseType != view.ReturnType || !ReferenceEquals(decorated, ordinary) ||
+                    ordinary.Count != 1 || ordinary[0] is not {} row ||
+                    !ReferenceEquals(decorated, row.GetType().GetField("owner")!.GetValue(row)) ||
+                    (string?)program.GetMethod("href")!.Invoke(null, [decorated, "__proto__"]) != "/plain")
+                    throw new InvalidOperationException("The CLR list upcast lost the list identity, elements or attached links");
+                if (!namedToken)
+                {
+                    var copied = (System.Collections.IList)program.GetMethod("copy")!.Invoke(null, [ordinary])!;
+                    if (ReferenceEquals(ordinary, copied) || copied.GetType() != view.ReturnType ||
+                        copied.Count != 1 || !ReferenceEquals(copied[0], row))
+                        throw new InvalidOperationException("A list copy must produce an ordinary list sharing the original elements");
+                }
+            }
+            finally { context.Unload(); }
+        }
+
+        string wrongBase = source.Replace($"tsnet.class_list_bases = {{Tokens = {list}}}",
+            "tsnet.class_list_bases = {Tokens = !tsnet.clr_list<!tsnet.string_array>}", StringComparison.Ordinal);
+        try { session.CompileAssembly(wrongBase, "WrongListBase", pipeline: "builtin.module()", noDynamic: true); }
+        catch (MlirException error) when (error.Diagnostics.Contains("declared list base", StringComparison.Ordinal))
+        {
+            return;
+        }
+        throw new InvalidOperationException("The verifier accepted an upcast to a different CLR list base");
     }
 
     static void CheckLinkedClasses(MlirSession session)

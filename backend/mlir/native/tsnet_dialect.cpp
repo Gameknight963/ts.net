@@ -24,7 +24,7 @@ struct Inliner : mlir::DialectInlinerInterface {
             NumberPackOp, NumberPayloadOp, NumberDefinedOp, RecordNumberReadOp, RecordNumberProbeOp,
             BooleanPackOp, BooleanPayloadOp, BooleanDefinedOp, StringPackOp, StringPayloadOp, StringDefinedOp, ProvenStringOp, ProvenNumberOp,
             ErrorNewOp, ErrorBaseOp, ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
-            ClrListAppendOp, ClrListReadOp, ClrListWriteOp, ClrListIndexOfOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp, ClrListReverseOp, ClrListRemoveLastOp,
+            ClrListUpcastOp, ClrListAppendOp, ClrListReadOp, ClrListWriteOp, ClrListIndexOfOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp, ClrListReverseOp, ClrListRemoveLastOp,
             RecordListResultPackOp, RecordListResultListOp, RecordListResultFlagOp,
             ClrRecordMapNewOp, ClrRecordMapReadOp, ClrRecordMapWriteOp, ClrRecordMapKeysOp, ClrWeakMapNewOp, ClrWeakMapCallOp,
             ClrDelegateOp, ClrDelegateCallOp, ClrDelegateNullOp, ClrDelegatePresentOp,
@@ -50,7 +50,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addOperations<TryCatchOp, LeaveProtectedOp>();
     addOperations<ErrorNewOp, ErrorBaseOp>();
     addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
-        ClrListAppendOp, ClrListReadOp, ClrListWriteOp, ClrListIndexOfOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp, ClrListReverseOp, ClrListRemoveLastOp>();
+        ClrListUpcastOp, ClrListAppendOp, ClrListReadOp, ClrListWriteOp, ClrListIndexOfOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp, ClrListReverseOp, ClrListRemoveLastOp>();
     addOperations<ClrDelegateOp, ClrDelegateCallOp, ClrDelegateNullOp, ClrDelegatePresentOp,
         ClrNumberDelegateOp, ClrNumberDelegateCallOp, ClrNumberResolveOp>();
     addOperations<ClrRecordMapNewOp, ClrRecordMapReadOp, ClrRecordMapWriteOp, ClrRecordMapKeysOp>();
@@ -352,7 +352,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
         mlir::Type element;
         if (mlir::failed(parser.parseLess()) || mlir::failed(parser.parseType(element)) ||
             mlir::failed(parser.parseGreater())) return {};
-        if (!mlir::isa<ClrRecordType, ClrRecordListType, ClrListType, StringArrayType>(element)) {
+        if (!mlir::isa<ClrClassType, ClrRecordType, ClrRecordListType, ClrListType, StringArrayType>(element)) {
             parser.emitError(parser.getNameLoc(), "CLR list requires a supported reference element type");
             return {};
         }
@@ -384,7 +384,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
             return value.isF64() || value.isSignlessInteger(1) ||
                 mlir::isa<NumberType, StringType, OptionalBooleanType, OptionalStringType, ClrNumberResolverType,
                     RegExpType, RegExpArrayType, ClrDelegateType, ClrClassType, ClrRecordType, ClrRecordListType, ClrListType,
-                    ClrNumericRecordMapType,
+                    ClrRecordMapType, ClrNumericRecordMapType,
                     StringArrayType, NumericArrayType, NumberStringArrayType, Uint8ArrayType, Uint16ArrayType, Int32ArrayType,
                     ByteRecordType, ByteViewType, Uint16ViewType, StringOrByteViewType, PrimitiveValueType, ErrorType>(value);
         })) {
@@ -699,6 +699,19 @@ mlir::LogicalResult ClrListNewOp::verify() {
         if (op->getAttrs().size() != 1 || !capacity || !capacity.getType().isSignlessInteger(32) || capacity.getInt() < 0)
             return emitOpError("capacity must be a nonnegative i32 constant");
     }
+    return mlir::success();
+}
+mlir::LogicalResult ClrListUpcastOp::verify() {
+    auto *op = getOperation();
+    auto source = mlir::dyn_cast<ClrClassType>(op->getOperand(0).getType());
+    auto result = op->getResult(0).getType();
+    auto module = op->getParentOfType<mlir::ModuleOp>();
+    auto bases = module ? module->getAttrOfType<mlir::DictionaryAttr>(classListBasesAttr) : mlir::DictionaryAttr{};
+    auto layouts = module ? module->getAttrOfType<mlir::DictionaryAttr>(classLayoutsAttr) : mlir::DictionaryAttr{};
+    auto base = source && bases ? bases.getAs<mlir::TypeAttr>(source.getClassName().getValue()) : mlir::TypeAttr{};
+    if (!op->getAttrs().empty() || !mlir::isa<ClrListType, ClrRecordListType>(result) ||
+        !base || base.getValue() != result || !layouts || !layouts.get(source.getClassName().getValue()))
+        return emitOpError("result must match the CLR class's declared list base");
     return mlir::success();
 }
 static ClrRecordType recordMapElement(mlir::Type type) {

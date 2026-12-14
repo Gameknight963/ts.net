@@ -267,26 +267,32 @@ std::string tsnetSnapshot(mlir::ModuleOp module) {
         functions.push_back(FunctionExporter().run(function));
     }
     Array layouts;
+    Array listBases;
     llvm::SmallVector<mlir::NamedAttribute> moduleAttrs;
     for (auto attr : module->getAttrs()) {
-        if (attr.getName().strref() != tsnet::classLayoutsAttr) {
+        bool listBase = attr.getName().strref() == tsnet::classListBasesAttr;
+        if (!listBase && attr.getName().strref() != tsnet::classLayoutsAttr) {
             moduleAttrs.push_back(attr);
             continue;
         }
         auto declarations = mlir::dyn_cast<mlir::DictionaryAttr>(attr.getValue());
-        if (!declarations) throw std::runtime_error("CLR class layouts require a dictionary");
+        if (!declarations) throw std::runtime_error("CLR class metadata requires a dictionary");
         for (auto declaration : declarations) {
             auto value = mlir::dyn_cast<mlir::TypeAttr>(declaration.getValue());
-            auto layout = value ? mlir::dyn_cast<tsnet::ClrRecordType>(value.getValue()) : tsnet::ClrRecordType{};
             auto name = declaration.getName().strref();
-            if (!layout || name.empty() || name.contains('\0'))
-                throw std::runtime_error("CLR class layouts require names and record field types");
-            layouts.push_back(Object{{"nameHex", hex(name)}, {"type", type(layout)}});
+            if (!value || name.empty() || name.contains('\0'))
+                throw std::runtime_error("CLR class metadata requires names and types");
+            auto declaredType = value.getValue();
+            if (listBase ? !mlir::isa<tsnet::ClrListType, tsnet::ClrRecordListType>(declaredType)
+                         : !mlir::isa<tsnet::ClrRecordType>(declaredType))
+                throw std::runtime_error("CLR classes require record layouts and CLR list bases");
+            (listBase ? listBases : layouts).push_back(Object{{"nameHex", hex(name)}, {"type", type(declaredType)}});
         }
     }
     Object snapshot{{"version", 3}, {"indexBits", 64}, {"attributes", attributes(moduleAttrs)},
         {"functions", std::move(functions)}};
     if (!layouts.empty()) snapshot["classLayouts"] = std::move(layouts);
+    if (!listBases.empty()) snapshot["classListBases"] = std::move(listBases);
     std::string text; llvm::raw_string_ostream out(text); out << Value(std::move(snapshot));
     return text;
 }

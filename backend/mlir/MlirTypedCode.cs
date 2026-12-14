@@ -9,12 +9,13 @@ internal static partial class MlirAssemblyEmitter
 {
     static Function[] ValidateTypedCode(Function[] functions, Dictionary<string, Function> byName,
         IReadOnlyDictionary<string, MlirExternalBinding>? bindings, bool useRuntimeEntry,
-        IReadOnlyDictionary<string, MlirType> classLayouts)
+        IReadOnlyDictionary<string, MlirType> classLayouts, IReadOnlyDictionary<string, MlirType> classListBases)
     {
         if (useRuntimeEntry) throw new MlirTypedRejectionException("Dynamic code is disabled. The JavaScript runtime entry is unavailable.");
 
         var externals = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (name, layout) in classLayouts) CheckType(layout, name, null);
+        foreach (var (name, listBase) in classListBases) CheckType(listBase, name, null);
         foreach (var function in functions)
         {
             if (function.Source.Blocks.IsEmpty) continue;
@@ -72,7 +73,7 @@ internal static partial class MlirAssemblyEmitter
             "tsnet.record_list_result_pack" or "tsnet.record_list_result_list" or "tsnet.record_list_result_flag" or
             "tsnet.clr_record_map_new" or "tsnet.clr_record_map_read" or "tsnet.clr_record_map_write" or "tsnet.clr_record_map_keys" or
             "tsnet.clr_weak_map_new" or "tsnet.clr_weak_map_call" or
-            "tsnet.clr_list_new" or "tsnet.clr_list_append" or "tsnet.clr_list_read" or "tsnet.clr_list_write" or "tsnet.clr_list_index_of" or
+            "tsnet.clr_list_new" or "tsnet.clr_list_upcast" or "tsnet.clr_list_append" or "tsnet.clr_list_read" or "tsnet.clr_list_write" or "tsnet.clr_list_index_of" or
             "tsnet.clr_list_count" or "tsnet.clr_list_copy" or "tsnet.clr_list_sort" or "tsnet.clr_list_reverse" or
             "tsnet.clr_list_remove_last" or
             "tsnet.clr_number_delegate" or "tsnet.clr_number_delegate_call" or "tsnet.clr_number_resolve" or

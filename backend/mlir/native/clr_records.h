@@ -36,6 +36,7 @@ public:
 };
 
 inline constexpr llvm::StringLiteral classLayoutsAttr = "tsnet.class_layouts";
+inline constexpr llvm::StringLiteral classListBasesAttr = "tsnet.class_list_bases";
 
 class ErrorType : public mlir::Type::TypeBase<ErrorType, mlir::Type, RecordStorage,
     mlir::MemRefElementTypeInterface::Trait> {
@@ -372,6 +373,14 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrListNewOp)
     static llvm::StringRef getOperationName() { return "tsnet.clr_list_new"; }
     static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { static const llvm::StringRef names[] = {"capacity"}; return names; }
+    mlir::LogicalResult verify();
+};
+class ClrListUpcastOp : public RecordOp<ClrListUpcastOp, mlir::OpTrait::OneOperand, mlir::OpTrait::OneResult> {
+public:
+    using Op::Op;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrListUpcastOp)
+    static llvm::StringRef getOperationName() { return "tsnet.clr_list_upcast"; }
+    static llvm::ArrayRef<llvm::StringRef> getAttributeNames() { return {}; }
     mlir::LogicalResult verify();
 };
 class ClrWeakMapNewOp : public RecordOp<ClrWeakMapNewOp, mlir::OpTrait::ZeroOperands, mlir::OpTrait::OneResult> {

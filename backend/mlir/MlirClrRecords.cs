@@ -52,10 +52,12 @@ internal static partial class MlirAssemblyEmitter
             return record;
         }
 
-        internal void DefineClasses(IReadOnlyDictionary<string, MlirType> layouts)
+        internal void DefineClasses(IReadOnlyDictionary<string, MlirType> layouts,
+            IReadOnlyDictionary<string, MlirType> listBases, Func<Storage, ListType> listStorage)
         {
-            // Publish all type handles before encoding field signatures.
-            var classes = new List<(RecordType Record, RecordLayout Layout)>();
+            // A list base may use another generated type as its element. Reserve
+            // every type handle before resolving bases or encoding field signatures.
+            var classes = new List<(RecordLayout Key, RecordLayout Layout, int Handle, string Name)>();
             foreach (var (name, definition) in layouts)
             {
                 if (definition.Kind != "clr_record" || name.Length == 0)
@@ -64,21 +66,32 @@ internal static partial class MlirAssemblyEmitter
                 if (layout.Fields.Any(field => field.Storage.Kind is
                     Kind.ClrRecordSelf or Kind.ClrRecordSelfList or Kind.ClrRecordSelfOrderedMap))
                     throw Unsupported("Use the CLR class name for self references");
-                var record = DefineRecord(0);
-                records.Add((new RecordLayout([], name), 0), record);
-                classes.Add((record, layout));
+                int handle = plan.ReserveType();
+                var key = new RecordLayout([], name);
+                classes.Add((key, layout, handle, "__record" + records.Count));
+                records.Add((key, 0), new(handle, 0, new(StringComparer.Ordinal)));
             }
-            foreach (var (record, layout) in classes)
-                AddFields(record, layout, layout.Fields.Select(field => fieldType(field.Storage)).ToArray());
+            foreach (var (key, _, handle, name) in classes)
+            {
+                var list = listBases.TryGetValue(key.ClassName!, out var listBase)
+                    ? listStorage(MlirAssemblyEmitter.Type(listBase)) : null;
+                records[(key, 0)] = DefineRecord(0, handle, name, list);
+            }
+            foreach (var (key, layout, _, _) in classes)
+                AddFields(records[(key, 0)], layout, layout.Fields.Select(field => fieldType(field.Storage)).ToArray());
         }
 
-        RecordType DefineRecord(int baseError)
+        RecordType DefineRecord(int baseError, int reservedType = 0, string? name = null, ListType? list = null)
         {
-            int type = plan.DefineType("__record" + records.Count, baseError == 0 ? objectType : baseError, flags: 0x100);
+            int parent = list?.Type ?? (baseError == 0 ? objectType : baseError);
+            int type = reservedType == 0 ? plan.DefineType("__record" + records.Count, parent, flags: 0x100)
+                : plan.DefineType(reservedType, name!, parent, flags: 0x100);
             int[] parameters = baseError == 0 ? [] : [-4, -2];
             int constructor = plan.Method(5, type, ".ctor", -1, parameters, flags: 0x1886);
             plan.Instruction(constructor, 0xfe09, 0);
-            if (baseError == 0)
+            if (list != null)
+                plan.Instruction(constructor, 0x28, list.Constructor);
+            else if (baseError == 0)
             {
                 if (objectConstructor == 0) objectConstructor = plan.Method(6, objectType, ".ctor", -1, [], flags: 1);
                 plan.Instruction(constructor, 0x28, objectConstructor);

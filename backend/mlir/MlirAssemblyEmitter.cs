@@ -234,6 +234,12 @@ internal static partial class MlirAssemblyEmitter
         IReadOnlyDictionary<string, MlirType> classLayouts = module.ClassLayouts.IsDefaultOrEmpty ?
             ImmutableDictionary<string, MlirType>.Empty :
             module.ClassLayouts.ToDictionary(layout => Text(layout.NameHex), layout => layout.Type, StringComparer.Ordinal);
+        IReadOnlyDictionary<string, MlirType> classListBases = module.ClassListBases.IsDefaultOrEmpty ?
+            ImmutableDictionary<string, MlirType>.Empty :
+            module.ClassListBases.ToDictionary(layout => Text(layout.NameHex), layout => layout.Type, StringComparer.Ordinal);
+        if (classListBases.Any(entry => !classLayouts.ContainsKey(entry.Key) ||
+            entry.Value.Kind is not ("clr_list" or "clr_record_list")))
+            throw Unsupported("A CLR class list base requires a declared class and list storage");
         var functions = module.Functions.Select(f => new Function(f)).ToArray();
         if (functions.Any(f => f.Output.Kind == Kind.ClrArrayReference ||
             f.Source.Blocks.IsEmpty && f.Inputs.Any(type => type.Kind == Kind.ClrArrayReference)))
@@ -244,7 +250,7 @@ internal static partial class MlirAssemblyEmitter
                 if (!function.Source.Blocks.IsEmpty)
                     function.Source = new ClrStorageLowering(function, byName, bindings).Lower(noDynamic);
         if (noDynamic)
-            functions = ValidateTypedCode(functions, byName, bindings, useRuntimeEntry, classLayouts);
+            functions = ValidateTypedCode(functions, byName, bindings, useRuntimeEntry, classLayouts, classListBases);
         var stopFlow = noDynamic && optimizeStops ? FindStopFlow(functions, entryFunction, bindings) : null;
         using var plan = new Plan(assemblyName);
         int obj = plan.Ref("System.Runtime", "System", "Object");
@@ -401,7 +407,7 @@ internal static partial class MlirAssemblyEmitter
             _ => storage.IlType
         };
         clrRecords = new(plan, obj, IlType);
-        clrRecords.DefineClasses(classLayouts);
+        clrRecords.DefineClasses(classLayouts, classListBases, ClrList);
         var recordSorts = new Dictionary<int, int>();
         var recordMapKeys = new Dictionary<int, int>();
         int genericRecordSort = 0;
@@ -1802,6 +1808,16 @@ internal static partial class MlirAssemblyEmitter
                             Arity(0, 1);
                             Ins(0x73, clrRecords.Record(Result().Layout!).Constructor);
                             break;
+                        case "tsnet.clr_list_upcast":
+                        {
+                            Arity(1, 1);
+                            var source = f.Values[op.Operands[0]].Type;
+                            if (source is not { Kind: Kind.ClrRecord, Layout.ClassName: { } name } ||
+                                !classListBases.TryGetValue(name, out var listBase) || Type(listBase) != Result())
+                                throw Unsupported("Expected an upcast to the declared CLR list base");
+                            Load(op.Operands[0]);
+                            break;
+                        }
                         case "tsnet.clr_record_missing":
                             Arity(0, 1);
                             if (Result().Kind is not (Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrList or Kind.ByteRecord))
@@ -2438,7 +2454,13 @@ internal static partial class MlirAssemblyEmitter
             foreach (int argument in arguments) writer.Write(argument);
             return id;
         }
-        public int DefineType(string name, int parent, int flags = 0x181) { int id = Command(2); writer.Write(flags); Text(name); writer.Write(parent); return id; }
+        public int ReserveType() => next++;
+        public int DefineType(string name, int parent, int flags = 0x181) => DefineType(ReserveType(), name, parent, flags);
+        public int DefineType(int id, string name, int parent, int flags)
+        {
+            writer.Write(2); writer.Write(id); writer.Write(flags); Text(name); writer.Write(parent);
+            return id;
+        }
         public int Field(int owner, int type, string name, int flags = 0x11)
         {
             int id = Command(4); writer.Write(owner); writer.Write(flags); writer.Write(type); Text(name); return id;
