@@ -563,6 +563,7 @@ try {
         'mlir-typed-constructor-class-options','mlir-typed-constructor-class-options-observed',
         'mlir-typed-static-array-parameters','mlir-typed-static-array-parameters-replaced',
         'mlir-typed-static-scalar-results','mlir-typed-static-scalar-results-mixed','mlir-typed-static-scalar-results-missing',
+        'mlir-typed-static-local-string-results','mlir-typed-static-local-string-results-mixed',
         'mlir-typed-class-scalar-record-results','mlir-typed-class-scalar-record-results-mixed',
         'mlir-typed-class-computed-string-results','mlir-typed-class-computed-string-results-missing',
         'mlir-typed-static-optional-record','mlir-typed-static-constructor-options','mlir-typed-static-constructor-options-mutation',
@@ -648,6 +649,7 @@ try {
                 'mlir-typed-constructor-class-options-observed',
                 'mlir-typed-static-array-parameters-replaced',
                 'mlir-typed-static-scalar-results-mixed','mlir-typed-static-scalar-results-missing',
+                'mlir-typed-static-local-string-results-mixed',
                 'mlir-typed-class-scalar-record-results-mixed',
                 'mlir-typed-class-computed-string-results-missing',
                 'mlir-typed-static-constructor-options-mutation',
@@ -886,6 +888,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different class method results'
+            }
+        }
+        if($fixture -eq 'mlir-typed-static-local-string-results'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            foreach($method in @('parse', 'render', 'first')){
+                if($typedOutput -notmatch "func\.func private @Parser_${method}_f\d+\([^\r\n]+ -> !tsnet\.optional_string"){
+                    throw "Expected a typed string local returned by $method"
+                }
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different local string results'
             }
         }
         if($fixture -eq 'mlir-typed-static-scalar-results'){

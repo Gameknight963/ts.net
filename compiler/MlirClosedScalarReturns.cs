@@ -118,6 +118,7 @@ internal sealed partial class MlirCapturePlan
         Node N(int id) => get_node(id, c);
         var candidates = new List<(MlirPlainClasses.RootCallSites Sites, int[] Exits, Dictionary<int, string> Parameters)>();
         var scalarCalls = new Dictionary<int, string>();
+        ILookup<int, KeyValuePair<int, MlirLexicalBinding>> localDeclarations = null;
         foreach (var sites in PlainClasses.ClosedClassCallSites(c, this, names, incoming,
             supportsRecordPatterns: !earlyStringJoins))
         {
@@ -163,8 +164,9 @@ internal sealed partial class MlirCapturePlan
             for (int index = candidates.Count - 1; index >= 0; index--)
             {
                 var (sites, exits, parameters) = candidates[index];
-                string storage = ResultStorage(exits[0], parameters);
-                if (storage == null || !exits.All(exit => ResultStorage(exit, parameters) == storage)) continue;
+                int function = get_symbol(sites.Function.symbol, c).function;
+                string storage = ResultStorage(exits[0], parameters, function);
+                if (storage == null || !exits.All(exit => ResultStorage(exit, parameters, function) == storage)) continue;
                 ClosedScalarReturns.Add(sites.Function.symbol, storage);
                 foreach (int call in sites.Calls) scalarCalls.Add(call, storage);
                 candidates.RemoveAt(index);
@@ -174,7 +176,7 @@ internal sealed partial class MlirCapturePlan
 
         return scalarCalls;
 
-        string ResultStorage(int id, Dictionary<int, string> parameters)
+        string ResultStorage(int id, Dictionary<int, string> parameters, int function)
         {
             while (incoming[id] == 1 && N(id) is
                 { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } assertion &&
@@ -202,7 +204,7 @@ internal sealed partial class MlirCapturePlan
                 NodeKind.Boolean when Literal(result) => "i1",
                 NodeKind.String when Literal(result) => "!tsnet.string",
                 NodeKind.Binary or NodeKind.Conditional when PresentString(id, 48) => "!tsnet.string",
-                NodeKind.Name => parameters.GetValueOrDefault(result.symbol),
+                NodeKind.Name => parameters.GetValueOrDefault(result.symbol) ?? LocalStorage(id, result.symbol, function),
                 NodeKind.Property when PlainClasses.Reads.TryGetValue(id, out var field) &&
                     !PlainClasses.RecordFieldSelections.ContainsKey(id) &&
                     !PlainClasses.RecordChoiceReads.ContainsKey(id) &&
@@ -210,6 +212,25 @@ internal sealed partial class MlirCapturePlan
                     !PlainClasses.ConstantFieldReads.ContainsKey(id) => RecordScalarStorage(field),
                 _ => null
             };
+        }
+
+        string LocalStorage(int read, int symbol, int function)
+        {
+            if (Captured.Contains(symbol) || LocalArrowCells.ContainsKey(symbol) || BindingAlreadyTyped(symbol) ||
+                StringOrByteViewLocals.Contains(symbol)) return null;
+            localDeclarations ??= Declarations.ToLookup(entry => entry.Value.Storage.symbol);
+            var entries = localDeclarations[symbol];
+            if (entries.Count() != 1) return null;
+            var (declaration, binding) = entries.Single();
+            if (binding is not { Scope: > 0, IsParameter: false, IsVar: false, Source:
+                { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } } ||
+                !InsideFunctionBody(declaration, function, incoming, c) ||
+                !BindingPrecedes(declaration, read, incoming, c)) return null;
+            if (ClosedScalarLocals.TryGetValue(symbol, out string storage)) return storage;
+            // Stores already check the local's representation. The return
+            // carries the slot's presence bit, even for a declared string.
+            return binding.Storage.type != 0 && get_type(binding.Storage.type, c).kind == TypeKind.String
+                ? "!tsnet.string" : null;
         }
 
         bool PresentString(int id, int budget)
