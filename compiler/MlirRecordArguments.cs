@@ -552,6 +552,7 @@ internal sealed partial class MlirPlainClasses
 
             bool HasDistinctElements(int reference, Node member)
             {
+                if (HasClassListField(reference)) return true;
                 var type = member.type == 0 ? default : get_type(member.type, c);
                 if (type is { kind: TypeKind.Array, element: not 0 })
                 {
@@ -802,7 +803,30 @@ internal sealed partial class MlirPlainClasses
         bool IsNumericIndex(int id) => id != 0 && N(id).type != 0 && get_type(N(id).type, c).kind == TypeKind.Number;
         bool IsRecordArray(int id) => c.RecordArrayPropertyHints.Contains(ListField(id)) ||
             N(id).type != 0 && get_type(N(id).type, c) is { kind: TypeKind.Array, element: not 0 } array &&
-            get_type(array.element, c).kind is (TypeKind.Shape or TypeKind.Any);
+            get_type(array.element, c).kind is (TypeKind.Shape or TypeKind.Any) ||
+            HasClassListField(ListField(id));
+
+        bool HasClassListField(int id)
+        {
+            var access = N(id);
+            int name = RecordReadName(access, c);
+            if (name == 0 || access.type == 0 || get_type(access.type, c).kind != TypeKind.Any ||
+                incoming[access.left] != 1) return false;
+            int receiver = access.left;
+            if (N(receiver) is { kind: NodeKind.Name } local)
+            {
+                if (!bindings.TryGetValue(local.symbol, out var binding) ||
+                    binding.Lexical is not { IsVar: false, IsParameter: false, Source: { constant: true, left: not 0 } source } ||
+                    captures.Captured.Contains(local.symbol) || declarations[local.symbol].Count() != 1) return false;
+                int declaration = declarations[local.symbol].Single().Key;
+                if (ReturnOwner(declaration) != ReturnOwner(receiver) ||
+                    !captures.BindingPrecedes(declaration, receiver, incoming, c)) return false;
+                receiver = source.left;
+            }
+            return incoming[receiver] == 1 && elementOrigins.TryGetValue(receiver, out var origin) &&
+                origin.List is {} list && classRecordListLayouts.TryGetValue(list.Literal, out var layout) &&
+                layout.Fields.Any(field => field.Name == name && field.RowLayout != null);
+        }
 
         void AddInput(RecordBinding binding, int id, int budget = 64, bool rebindsLocal = false)
         {
@@ -2612,7 +2636,9 @@ internal sealed partial class MlirPlainClasses
                     literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) ||
                         N(literal.Key) is not { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false }))
                     continue;
-                var rowFields = OptionalLiteralListFields(literals.Select(literal => literal.Value).ToArray(), c);
+                // The nested-list check above already verified and installed the child slots.
+                var rowFields = OptionalLiteralListFields(literals.Select(literal => children == null ? literal.Value :
+                    literal.Value.Where(field => !children.ContainsKey(field.Name)).ToArray()).ToArray(), c);
                 if (rowFields == null || rowFields.Keys.Any(optionalFields.ContainsKey)) continue;
                 foreach (var (name, field) in rowFields) optionalFields.Add(name, field);
                 optionalLiteralFields = [..rowFields.Keys];

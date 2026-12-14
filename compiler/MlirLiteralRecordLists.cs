@@ -122,7 +122,16 @@ internal sealed partial class MlirPlainClasses
         var optional = new Dictionary<int, Field>();
         foreach (var group in rows.SelectMany(row => row).GroupBy(field => field.Name))
         {
-            string first = group.First().Storage;
+            var representative = group.First();
+            string first = representative.Storage;
+            if (first == NestedListField)
+            {
+                if (representative.RowLayout == null || InheritedObjectProperty(group.Key, c) ||
+                    group.Any(field => !SameField(field, representative))) return null;
+                if (group.Count() != rows.Count)
+                    optional.Add(group.Key, representative with { Initializer = 0 });
+                continue;
+            }
             if (group.Count() == rows.Count && group.All(field => field.Storage == first)) continue;
             string storage = OptionalCopyStorage(first);
             if (storage == null || InheritedObjectProperty(group.Key, c) ||

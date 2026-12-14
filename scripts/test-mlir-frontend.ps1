@@ -605,6 +605,7 @@ try {
         'mlir-typed-saved-list-record-local-override',
         'mlir-typed-class-list-forwarded-record-results','mlir-typed-class-list-forwarded-record-results-missing',
         'mlir-typed-class-list-child-initializers','mlir-typed-class-list-child-initializers-missing',
+        'mlir-typed-class-list-optional-child-lists','mlir-typed-class-list-optional-child-lists-own-keys',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
         'mlir-typed-class-list-record-producers',
         'mlir-typed-guarded-mutable-records','mlir-typed-guarded-mutable-records-missing',
@@ -738,6 +739,7 @@ try {
                 'mlir-typed-saved-list-record-local-override',
                 'mlir-typed-class-list-forwarded-record-results-missing',
                 'mlir-typed-class-list-child-initializers-missing',
+                'mlir-typed-class-list-optional-child-lists-own-keys',
                 'mlir-typed-guarded-mutable-records-missing',
                 'mlir-typed-guarded-mutable-records-live-extension',
                 'mlir-typed-class-list-arguments-other-source',
@@ -1240,6 +1242,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different child lists'
+            }
+        }
+        if($fixture -eq 'mlir-typed-class-list-optional-child-lists'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $length=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Lexer_readChildLength_f\d+\(.*?^  \}').Value
+            $childRead='"tsnet\.clr_record_read"[^\r\n]+field = "\\74\\6F\\6B\\65\\6E\\73"[^\r\n]+ -> !tsnet\.clr_record_list<'
+            if($length -notmatch $childRead -or $length -notmatch 'func\.call @__tsnet_require_property_receiver\(' -or
+                $length -notmatch '"tsnet\.clr_list_count"\(' -or $typedOutput -match 'func.call @__tsnet_(method_|frame_)'){
+                throw 'Expected a typed child list read with a receiver check for an omitted field'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different optional child lists'
             }
         }
         if($fixture -in @('mlir-typed-mixed-string-record-rows','mlir-typed-returned-token-list')){
