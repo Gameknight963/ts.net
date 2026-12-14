@@ -62,7 +62,8 @@ internal sealed partial class MlirPlainClasses
 
     internal static bool CanOmitMethodParameter(Node parameter, Compiler c) =>
         parameter is { kind: NodeKind.Variable, constant: true, type: not 0 } &&
-        OrdinaryForwardingParameter(parameter) && get_type(parameter.type, c).kind is TypeKind.Number or TypeKind.Boolean;
+        (ScalarLiteralDefault(parameter, c) || OrdinaryForwardingParameter(parameter) &&
+            get_type(parameter.type, c).kind is TypeKind.Number or TypeKind.Boolean);
 
     internal static bool DefaultMethodOptions(Node parameter, Compiler c) =>
         parameter.type != 0 && get_type(parameter.type, c).kind is TypeKind.Any or TypeKind.Shape &&
@@ -982,7 +983,7 @@ internal sealed partial class MlirPlainClasses
                         voidFunctions.Add(fn.symbol);
                 }
                 if (List(firstParameter).Select(N).Any(param => !RecordPatternParameter(param, c) &&
-                    !HasClassDefault(param) && (param.kind != NodeKind.Variable ||
+                    !HasClassDefault(param) && !ScalarLiteralDefault(param, c) && (param.kind != NodeKind.Variable ||
                     param.right != 0 || param.third != 0 ||
                     (param.left != 0 || param.constant && !CanOmitMethodParameter(param, c) &&
                         !OptionalRecordCandidate(param, c)) && !DefaultMethodOptions(param, c) && !EmptyArrayDefault(param, c))))
@@ -1011,7 +1012,7 @@ internal sealed partial class MlirPlainClasses
             bool StaticParameter(int id)
             {
                 var parameter = N(id);
-                return OptionalRecordCandidate(parameter, c) || EmptyArrayDefault(parameter, c) ||
+                return OptionalRecordCandidate(parameter, c) || EmptyArrayDefault(parameter, c) || ScalarLiteralDefault(parameter, c) ||
                     OrdinaryForwardingParameter(parameter) && !parameter.constant && parameter.type != 0 &&
                     (get_type(parameter.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Array ||
                      c.ArrayParameterHints.ContainsKey(id));

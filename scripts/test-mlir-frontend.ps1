@@ -587,6 +587,7 @@ try {
         'mlir-typed-record-parameters-destructuring','mlir-typed-record-parameters-destructuring-getter',
         'mlir-typed-list-parameter-destructuring',
         'mlir-typed-method-default-record-lists','mlir-typed-method-default-record-lists-null',
+        'mlir-typed-method-default-scalars-null',
         'mlir-typed-union-record-lists','mlir-typed-union-record-lists-widened',
         'mlir-typed-union-record-lists-optional','mlir-typed-union-record-lists-optional-own-keys',
         'mlir-typed-union-record-lists-optional-prototype',
@@ -646,6 +647,7 @@ try {
                 'mlir-typed-record-parameters-destructuring-getter',
                 'mlir-typed-union-record-lists-widened',
                 'mlir-typed-method-default-record-lists-null',
+                'mlir-typed-method-default-scalars-null',
                 'mlir-typed-union-record-lists-optional-own-keys','mlir-typed-union-record-lists-optional-prototype',
                 'mlir-typed-optional-record-pattern-fields-inherited',
                 'mlir-typed-generic-class-construction-mixed',
@@ -1199,9 +1201,9 @@ try {
         }
         if($fixture -eq 'mlir-typed-method-default-record-lists'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
-            $methods=[regex]::Matches($typedOutput,'func\.func private @Builder_add_f\d+\([^\r\n]+!tsnet\.clr_record_list<')
+            $methods=[regex]::Matches($typedOutput,'func\.func private @Builder_add_f\d+\([^\r\n]+!tsnet\.clr_record_list<[^\r\n]+!tsnet\.number, [^\r\n]+!tsnet\.optional_boolean\)')
             if($methods.Count -ne 2 -or $typedOutput -match 'func\.call @__tsnet_is_undefined\('){
-                throw 'Expected typed list parameters in both the instance and static methods'
+                throw 'Expected typed list, number, and boolean parameters in both methods'
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){

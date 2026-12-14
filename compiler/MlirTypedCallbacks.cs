@@ -130,7 +130,7 @@ internal sealed partial class MlirPlainClasses
             if (function.right != 0 || function.internal_continuation) continue;
             int first = function.fourth == 0 ? function.children : get_node(function.fourth, c).next;
             var references = group.Select(call => get_node(call, c).left);
-            bool SupportedDefault(Node parameter) => DefaultMethodOptions(parameter, c) ||
+            bool SupportedDefault(Node parameter) => DefaultMethodOptions(parameter, c) || ScalarLiteralDefault(parameter, c) ||
                 supportsListDefaults && EmptyArrayDefault(parameter, c);
             if (OrdinaryCallSites(c, captures, group.Key, function with { children = first }, names, incoming,
                 canOmit: parameter => CanOmitMethodParameter(parameter, c) || SupportedDefault(parameter),
@@ -226,6 +226,11 @@ internal sealed partial class MlirPlainClasses
 
     internal static bool OrdinaryDefaultParameter(Node parameter) =>
         parameter.left != 0 && parameter.constant && OrdinaryForwardingParameter(parameter with { left = 0 });
+
+    internal static bool ScalarLiteralDefault(Node parameter, Compiler c) =>
+        OrdinaryDefaultParameter(parameter) && parameter.type != 0 &&
+        (get_type(parameter.type, c).kind, get_node(parameter.left, c).kind) is
+            (TypeKind.Number, NodeKind.Number) or (TypeKind.Boolean, NodeKind.Boolean);
 
     internal static IEnumerable<int> CallbackNodes(Compiler c, int first)
     {
