@@ -1,0 +1,56 @@
+export {};
+type Token = { raw: string; tokens?: Token[] };
+type Job = { text: string; tokens: Token[] };
+type Heading = { raw: string; tokens: Token[] };
+
+class Lexer {
+    private queue: Job[];
+    private headings: Heading[];
+    constructor() {
+        this.queue = [];
+        this.headings = [];
+    }
+    private enqueue(text: string, tokens: Token[] = []): Token[] {
+        this.queue.push({ text, tokens });
+        return tokens;
+    }
+    private scan(text: string, tokens: Token[] = []): Token[] {
+        try {
+            this.scanInner(text, tokens);
+            const separate = [{ raw: text, width: text.length, tokens: [{ raw: "separate", tokens: [{ raw: "leaf" }] }] }];
+            return separate;
+        } finally {
+            console.log("scan cleanup", text);
+        }
+    }
+    private scanInner(text: string, tokens: Token[]): Token[] {
+        if (text.length === 1) {
+            tokens.push({ raw: text });
+        } else if (text.length > 1) {
+            tokens.push(this.link(text));
+        }
+        return tokens;
+    }
+    private link(text: string): Token {
+        return { raw: text, tokens: this.scan(text.slice(1)) };
+    }
+    private drain(): void {
+        for (let i = 0; i < this.queue.length; i++) {
+            const job = this.queue[i];
+            this.scan(job.text, job.tokens);
+        }
+    }
+    parse(text: string): void {
+        this.headings.push({ raw: text, tokens: this.enqueue(text) });
+        this.drain();
+        const root = this.headings.at(-1);
+        if (!root) return;
+        const token = root.tokens[0];
+        const child = token.tokens![0];
+        console.log(token.raw, child.raw, child.tokens![0].raw);
+    }
+}
+
+const lexer = new Lexer();
+lexer.parse("abc");
+lexer.parse("xyz");

@@ -120,16 +120,17 @@ internal sealed partial class MlirPlainClasses
         _ => null
     };
 
-    static Dictionary<int, Field> OptionalLiteralListFields(IReadOnlyCollection<Field[]> rows, Compiler c)
+    static Dictionary<int, Field> OptionalLiteralListFields(IReadOnlyCollection<Field[]> rows, Compiler c,
+        bool allowSelfLists = false)
     {
         var optional = new Dictionary<int, Field>();
         foreach (var group in rows.SelectMany(row => row).GroupBy(field => field.Name))
         {
             var representative = group.First();
             string first = representative.Storage;
-            if (first == NestedListField)
+            if (first == NestedListField || allowSelfLists && first == SelfListField)
             {
-                if (representative.RowLayout == null || InheritedObjectProperty(group.Key, c) ||
+                if (first == NestedListField && representative.RowLayout == null || InheritedObjectProperty(group.Key, c) ||
                     group.Any(field => !SameField(field, representative))) return null;
                 if (group.Count() != rows.Count)
                     optional.Add(group.Key, representative with { Initializer = 0 });
@@ -815,11 +816,14 @@ internal sealed partial class MlirPlainClasses
                         !(flow.HasDefault && defaultArguments.Contains(reference)) && !PassListArgument(id, reference)) return;
                     continue;
                 }
-                if (binding is { Scope: > 0 } && member is
+                if (member is
                     { kind: NodeKind.Property, name: not 0, right: 0, children: 0, constant: false } &&
                     incoming[Parent(id)] == 1 &&
                     N(Parent(id)) is { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false } &&
-                    !InheritedObjectProperty(member.name, c))
+                    !InheritedObjectProperty(member.name, c) &&
+                    (binding is { Scope: > 0 } || fieldArguments != null && N(reference).kind == NodeKind.Call &&
+                        ListCallsById().TryGetValue(reference, out var result) &&
+                        requiredReturns.ContainsKey(result.Sites.Function.symbol)))
                 {
                     flow.FieldInitializers.Add(reference);
                     continue;

@@ -418,6 +418,7 @@ internal sealed partial class MlirPlainClasses
         var listOrigins = new List<RecordBinding>();
         var pendingStoredListFields = new HashSet<(int Receiver, int Field)>();
         var listFieldInitializers = new Dictionary<int, (RecordBinding Source, RecordBinding Owner)>();
+        var returnedSelfListInitializers = new HashSet<int>();
         var initializerNames = new HashSet<int>();
         var possibleInitializedFields = new Dictionary<(RecordBinding Owner, int Name), RecordBinding>();
         var initializedFields = new Dictionary<(RecordBinding Owner, int Name), RecordBinding>();
@@ -2652,15 +2653,18 @@ internal sealed partial class MlirPlainClasses
             HashSet<int> optionalLiteralFields = null;
             if (component.Any(binding => binding.List is { DifferentLiteralRows: true }))
             {
-                if (storedInTuple || recursive || sourceInputs.Length != 0 || copies != null ||
+                if (storedInTuple || selfFields.Count != 0 || sourceInputs.Length != 0 || copies != null ||
+                    literals.Any(literal => literal.Value.Any(field => selfListFields.Contains(field.Name) &&
+                        (field.Storage != SelfListField || !returnedSelfListInitializers.Contains(field.Initializer)))) ||
                     component.Any(binding => binding.Deletes.Count != 0 || binding.ComputedAssignments.Count != 0) ||
                     (exposesObjectPrototype ??= MlirCapturePlan.MayExposeObjectPrototype(c)) ||
                     literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) ||
                         N(literal.Key) is not { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false }))
                     continue;
                 // The nested-list check above already verified and installed the child slots.
-                var rowFields = OptionalLiteralListFields(literals.Select(literal => children == null ? literal.Value :
-                    literal.Value.Where(field => !children.ContainsKey(field.Name)).ToArray()).ToArray(), c);
+                var rowFields = OptionalLiteralListFields(literals.Select(literal =>
+                    literal.Value.Where(field => children?.ContainsKey(field.Name) != true &&
+                        !selfListFields.Contains(field.Name)).ToArray()).ToArray(), c);
                 if (rowFields == null || rowFields.Keys.Any(optionalFields.ContainsKey)) continue;
                 foreach (var (name, field) in rowFields) optionalFields.Add(name, field);
                 optionalLiteralFields = [..rowFields.Keys];
@@ -3117,6 +3121,7 @@ internal sealed partial class MlirPlainClasses
                     recursiveFields[index] = fields[index] with { Storage = SelfListField };
                     owner.Literals[literal] = recursiveFields;
                     returnedSelfLists.Add((ids[owner], name));
+                    returnedSelfListInitializers.Add(initializer);
                 }
                 var byComponent = groups.Where(group => !returnedSelfLists.Contains(group.Key))
                     .ToLookup(group => group.Key.Component);

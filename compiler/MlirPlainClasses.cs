@@ -2842,10 +2842,12 @@ internal sealed partial class MlirPlainClasses
 
             Field[] DescribeListFromWrites(int list, int field)
             {
+                var formals = new HashSet<int>();
+                int[] pushes = ChildListPushes(list, field, formals).ToArray();
                 var plan = PlanClosedRecordList(0, 0, 0, nested: false, [], c, captures, names, declarations, incoming,
                     density: null, allowDifferentRows: true,
                     describeProducer: item => DescribeListProducer(item, DescribeChildLiteral),
-                    forwardedPushes: () => ChildListPushes(list, field));
+                    forwardedPushes: () => pushes);
                 return plan == null ? null : ClassListElementLayout(plan);
 
                 Field[] DescribeChildLiteral(int literal) => LiteralFields(literal, c, leafStorage: ProducerStringStorage,
@@ -2858,7 +2860,12 @@ internal sealed partial class MlirPlainClasses
                     if (value.kind != NodeKind.Call || value.type == 0 || get_type(value.type, c).kind != TypeKind.Array ||
                         InheritedObjectProperty(property.name, c)) return null;
                     var rows = DescribeReturnedList(initializer, allowQueuedReturn: false);
-                    return rows == null ? null : new(property.name, initializer, NestedListField, RowLayout: rows);
+                    if (rows != null) return new(property.name, initializer, NestedListField, RowLayout: rows);
+                    // This only proposes a row layout. The record graph must prove the exact returned list.
+                    if (FindProducerFunction(initializer, out var target) &&
+                        List(target.children).Any(parameter => formals.Contains(N(parameter).symbol)))
+                        return new(property.name, initializer, SelfListField);
+                    return null;
                 }
             }
 
@@ -2903,7 +2910,7 @@ internal sealed partial class MlirPlainClasses
                         .Select(input => (Input: input, Symbol: entry.Key)))
                     .ToLookup(entry => entry.Input, entry => entry.Symbol);
 
-            IEnumerable<int> ChildListPushes(int list, int field)
+            IEnumerable<int> ChildListPushes(int list, int field, HashSet<int> formals)
             {
                 var pending = new Queue<int>(ChildListReferences(list, field));
                 var visited = new HashSet<int>();
@@ -2928,6 +2935,7 @@ internal sealed partial class MlirPlainClasses
                     // The class omission replay rechecks captures before choosing the final list flow.
                     if (captures.Captured.Contains(symbol) &&
                         !CapturesInSkippedOptions(declarations[symbol].Single().Key, symbol)) return;
+                    if (declaration == 0) formals.Add(symbol);
                     foreach (int use in names[symbol])
                         if (declaration == 0 || captures.BindingPrecedes(declaration, use, incoming, c) &&
                             CallbackOwner(declaration, c, captures) == CallbackOwner(use, c, captures))
@@ -3197,7 +3205,7 @@ internal sealed partial class MlirPlainClasses
                 var rows = plan.Records.Values.Concat(plan.ProducerRows).ToArray();
                 var layout = rows[0];
                 if (!plan.DifferentLiteralRows) return layout;
-                var optional = OptionalLiteralListFields(rows, c);
+                var optional = OptionalLiteralListFields(rows, c, allowSelfLists: true);
                 return optional == null ? null : layout.Where(member => !optional.ContainsKey(member.Name))
                     .Concat(optional.Values).ToArray();
             }
