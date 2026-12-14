@@ -58,7 +58,7 @@ internal sealed partial class MlirPlainClasses
         Dictionary<int, RecordMap> CopyMaps = null, Dictionary<int, RecordPredicate> Predicates = null,
         MlirCapturePlan.SingletonListNormalization Normalization = default, int NullableItem = 0, bool Sparse = false,
         HashSet<int> Iterations = null, HashSet<int> ReverseReceivers = null, bool ScheduledCapture = false,
-        HashSet<int> Pops = null, bool WeakMap = false, HashSet<int> AtReads = null);
+        HashSet<int> Pops = null, bool WeakMap = false, HashSet<int> AtReads = null, bool DifferentLiteralRows = false);
     readonly List<RecordList> literalLists = [];
 
     internal static bool IsAbsentSparseRecordItem(int id, Compiler c) =>
@@ -617,6 +617,7 @@ internal sealed partial class MlirPlainClasses
             var requiredStores = new Dictionary<int, int[]>();
             var argumentBindings = new Dictionary<int, int>();
             var checkedValues = new HashSet<int>();
+            bool differentLiteralRows = false;
 
             bool IncludeItems(int first, bool requireFields = false)
             {
@@ -648,7 +649,10 @@ internal sealed partial class MlirPlainClasses
                     }
                     else if (fields.Length != layout.Length || fields.Any(field =>
                         !fieldsByName.TryGetValue(field.Name, out var expected) || expected.Storage != field.Storage))
-                        return false;
+                    {
+                        if (!requireLiteralFields) return false;
+                        differentLiteralRows = true;
+                    }
                     if (!records.TryAdd(initializer, fields)) return false;
                 }
                 return true;
@@ -843,6 +847,8 @@ internal sealed partial class MlirPlainClasses
             flow.Results.UnionWith(requiredReturns.Keys);
             if (classMethods != null) flow.Results.UnionWith(classMethods);
             if (!ValidateNullableUses() || !ValidateCompletionUses()) return;
+            if (differentLiteralRows && (deferredItems.Count != 0 || copyMaps.Count != 0 ||
+                predicates.Count != 0 || sorts.Count != 0 || records.Keys.Any(PrototypeCreations.ContainsKey))) return;
             if (copyMaps.Count != 0 && (replacements.Count != 0 || deferredItems.Count != 0 ||
                 records.Keys.Any(PrototypeCreations.ContainsKey))) return;
             if (predicates.Count != 0 && (flow.HasDefault || replacements.Count != 0 ||
@@ -878,7 +884,7 @@ internal sealed partial class MlirPlainClasses
             literalLists.Add(new(list, literal, binding?.Scope == 0, records, lengths, pushes, indices, copies, sorts,
                 deferredItems, replacements, map, Flow: flow, CopyMaps: copyMaps, Predicates: predicates,
                 Normalization: normalization, NullableItem: nullableItem, Iterations: iterations, ReverseReceivers: reversals,
-                Pops: pops, WeakMap: weakMap != null, AtReads: atReads));
+                Pops: pops, WeakMap: weakMap != null, AtReads: atReads, DifferentLiteralRows: differentLiteralRows));
             if (classOrigin != null) returnedClassListBindings.UnionWith(flow.Bindings.Keys);
             if (flow.HasDefault)
             {

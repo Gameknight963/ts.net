@@ -586,6 +586,8 @@ try {
         'mlir-typed-record-parameters-destructuring','mlir-typed-record-parameters-destructuring-getter',
         'mlir-typed-list-parameter-destructuring',
         'mlir-typed-union-record-lists','mlir-typed-union-record-lists-widened',
+        'mlir-typed-union-record-lists-optional','mlir-typed-union-record-lists-optional-own-keys',
+        'mlir-typed-union-record-lists-optional-prototype',
         'mlir-typed-optional-record-pattern-fields','mlir-typed-optional-record-pattern-fields-inherited',
         'mlir-typed-generic-class-construction','mlir-typed-generic-class-construction-mixed',
         'mlir-typed-class-method-arguments','mlir-typed-class-method-mixed-arguments',
@@ -641,6 +643,7 @@ try {
                 'mlir-typed-linked-regexp-profile-helpers-escape',
                 'mlir-typed-record-parameters-destructuring-getter',
                 'mlir-typed-union-record-lists-widened',
+                'mlir-typed-union-record-lists-optional-own-keys','mlir-typed-union-record-lists-optional-prototype',
                 'mlir-typed-optional-record-pattern-fields-inherited',
                 'mlir-typed-generic-class-construction-mixed',
                 'mlir-typed-class-method-mixed-arguments',
@@ -1157,11 +1160,21 @@ try {
                 throw 'Default and typed-only compilation emitted different linked class code'
             }
         }
-        if($fixture -eq 'mlir-typed-union-record-lists'){
+        if($fixture -in @('mlir-typed-union-record-lists','mlir-typed-union-record-lists-optional')){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             foreach($operation in @('list_append','list_read','record_read','record_write')){
                 if(!$typedOutput.Contains("`"tsnet.clr_$operation`"")){
                     throw "Expected a typed $operation operation"
+                }
+            }
+            if($fixture.EndsWith('-optional')){
+                foreach($storage in @('optional_string','optional_boolean','number')){
+                    if($typedOutput -notmatch "`"tsnet\.clr_record_read`"[^\r\n]+ -> !tsnet\.$storage "){
+                        throw "Expected a typed record field read yielding $storage"
+                    }
+                }
+                if($typedOutput -notmatch 'func\.call @readText_f\d+\([^\r\n]+!tsnet\.clr_record<'){
+                    throw 'Expected a direct call with the mixed row layout'
                 }
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
