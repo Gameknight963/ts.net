@@ -3467,11 +3467,13 @@ internal sealed partial class MlirPlainClasses
             if (densePredicateLayouts.TryGetValue(key, out bool dense)) return dense;
             var literals = recursiveLiterals.Where(entry => valid.GetValueOrDefault(entry.Value) == root)
                 .Select(entry => entry.Key).ToHashSet();
+            var inputs = sourceListWrites.Values.Select(store => store.Source).Distinct()
+                .Where(source => valid.GetValueOrDefault(source) == root).ToArray();
             int[] maps = fieldMaps.Where(entry => valid.GetValueOrDefault(entry.Value.Output) == root)
                 .Select(entry => entry.Key).ToArray();
             layoutComponents ??= valid.ToLookup(entry => entry.Value, entry => entry.Key);
-            dense = literals.Count != 0 &&
-                !sourceListWrites.Values.Any(store => valid.GetValueOrDefault(store.Source) == root) &&
+            dense = (literals.Count != 0 || inputs.Length != 0) &&
+                inputs.All(input => DenseSourceList(input.List)) &&
                 !nestedListWrites.Any(write => literals.Contains(N(write).right) && N(N(write).right).children != 0) &&
                 (maps.Length == 0 || allowMaps && layoutComponents[root].All(binding => binding.List == null)) &&
                 literals.All(literal => Nodes(N(literal).children).All(item => PresentListItem(item))) &&
@@ -3481,6 +3483,16 @@ internal sealed partial class MlirPlainClasses
             if (dense) requiredDenseMaps.UnionWith(maps);
             densePredicateLayouts.Add(key, dense);
             return dense;
+
+            bool DenseSourceList(RecordList list) =>
+                list is { Module: false, Sparse: false, NullableItem: 0, WeakMap: false, Map: null,
+                    Normalization.Assignment: 0, Replacements.Count: 0, CopyMaps: null or { Count: 0 },
+                    Flow: { HasDefault: false, SuppliedLiterals.Count: 0 } } &&
+                !classRecordListLayouts.ContainsKey(list.Literal) &&
+                N(list.Literal) is { kind: NodeKind.Array } literal &&
+                Nodes(literal.children).All(item => PresentListItem(item)) &&
+                list.DeferredItems.All(item => PresentListItem(item)) &&
+                list.Pushes.All(call => Nodes(N(call).children).All(item => PresentListItem(item)));
         }
 
         void PublishPredicateTree(int call, RecordPredicate predicate, RecordBinding root, Field[] layout)

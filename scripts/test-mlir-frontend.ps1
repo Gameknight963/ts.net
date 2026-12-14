@@ -591,6 +591,7 @@ try {
         'mlir-typed-class-record-lists','mlir-typed-class-record-lists-early-read',
         'mlir-typed-class-list-field-initializers','mlir-typed-class-list-field-initializers-prototype',
         'mlir-typed-nested-list-stores','mlir-typed-nested-list-stores-optional',
+        'mlir-typed-nested-list-stores-sparse',
         'mlir-typed-saved-list-record','mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
         'mlir-typed-saved-list-record-local-override',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
@@ -713,6 +714,7 @@ try {
                 'mlir-typed-class-record-lists-early-read',
                 'mlir-typed-class-list-field-initializers-prototype',
                 'mlir-typed-nested-list-stores-optional',
+                'mlir-typed-nested-list-stores-sparse',
                 'mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
                 'mlir-typed-saved-list-record-local-override',
                 'mlir-typed-guarded-mutable-records-missing',
@@ -1195,8 +1197,9 @@ try {
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func.call @tokenize_f\d+\([^\r\n]*\) -> !tsnet\.clr_record_list' -or
                 $typedOutput -notmatch '"tsnet\.clr_record_write"\([^\r\n]*!tsnet\.clr_record_list' -or
+                $typedOutput -notmatch '"tsnet\.clr_list_read"\([^\r\n]*\) : \(!tsnet\.clr_record_list' -or
                 $typedOutput -match 'func.call @__tsnet_(method_|call_)'){
-                throw 'Expected a typed returned list to be stored directly in a record field'
+                throw 'Expected typed list stores and dense predicate reads'
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
