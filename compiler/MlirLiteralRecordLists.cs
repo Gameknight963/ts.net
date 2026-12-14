@@ -482,7 +482,7 @@ internal sealed partial class MlirPlainClasses
                     return site != 0 && captures.InsideFunctionBody(site, owner, incoming, c);
                 })) continue;
                 SelectList(binding, captures.Captured.Contains(symbol),
-                    sites.Arguments.Select(arguments => arguments[position]).ToHashSet());
+                    sites.Arguments.Select(arguments => arguments[position]).ToHashSet(), defaultSite: sites);
             }
         }
         foreach (var (declaration, binding) in candidates)
@@ -649,7 +649,8 @@ internal sealed partial class MlirPlainClasses
             MlirCapturePlan.SingletonListNormalization normalization = default, int initialStore = 0,
             int[] suppliedArguments = null, MlirCapturePlan.WeakMapListPlan weakMap = null,
             RecordList classOrigin = null, int[] classMethods = null, IEnumerable<int> classUses = null,
-            bool requireLiteralFields = false, bool inferStoredRows = false, int[] fieldArguments = null)
+            bool requireLiteralFields = false, bool inferStoredRows = false, int[] fieldArguments = null,
+            RootCallSites defaultSite = default)
         {
             int list = binding?.Storage.symbol ?? 0;
             var attachment = ListAttachments.GetValueOrDefault(list);
@@ -985,7 +986,10 @@ internal sealed partial class MlirPlainClasses
                 get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } array &&
                 get_type(array.element, c).kind == TypeKind.Any && prototypePushArguments.Count == 0 &&
                 !deferredItems.Any(item => N(item).kind == NodeKind.Call)) return;
-            if (flow.HasDefault && deferredItems.Count != 0) return;
+            if (flow.HasDefault && deferredItems.Count != 0 &&
+                (flow.FieldInitializers.Count == 0 || flow.OptionalResults.Contains(defaultSite.Function.symbol) ||
+                 !requiredReturns.TryGetValue(defaultSite.Function.symbol, out var defaultReturns) ||
+                 !defaultReturns.All(value => N(value) is { kind: NodeKind.Name } name && name.symbol == list))) return;
             // Fixed numeric records already have a lowering that can eliminate
             // list storage and checked index conversions.
             if (initialStore == 0 && !flow.HasDefault && suppliedArguments == null && flow.Results.Count == 0 &&
@@ -1159,6 +1163,9 @@ internal sealed partial class MlirPlainClasses
                 N(argument) is { kind: NodeKind.Number, next: 0, left: 0, right: 0, third: 0, fourth: 0, children: 0 } value &&
                 number(get_token(value.token, c).text, c) == 0;
 
+            RootCallSites ResultSites(int symbol) => defaultSite.Calls != null && defaultSite.Function.symbol == symbol
+                ? defaultSite : ListCallSites().GetValueOrDefault(symbol);
+
             bool FollowReturns(int function, int reference)
             {
                 if (function == 0) return false;
@@ -1169,7 +1176,8 @@ internal sealed partial class MlirPlainClasses
                     ListResults.ContainsKey(symbol) || RecordResults.ContainsKey(symbol) ||
                     captures.OwnedArrayReturns.ContainsKey(symbol) || captures.ReturnedClosureFactories.ContainsKey(symbol) ||
                     captures.ByteRecordReturns.Contains(symbol) || captures.ErrorResults.Contains(symbol)) return false;
-                if (!ListCallSites().TryGetValue(symbol, out var sites)) return false;
+                var sites = ResultSites(symbol);
+                if (sites.Calls == null) return false;
                 returns ??= ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(FunctionOwner);
                 var exits = RecordReturnExpressions(target, c, captures, returns, incoming);
                 if (exits.Length == 0 || exits.Any(exit => MlirCapturePlan.IsExplicitUndefined(exit, c)))
@@ -1212,7 +1220,7 @@ internal sealed partial class MlirPlainClasses
                 // Follow absence from the calls that can actually return it.
                 if (mapReads.Length == 0 && flow.OptionalResults.Count == 0 && flow.MissingScheduledArguments.Count == 0)
                     return true;
-                var values = new Queue<int>(flow.OptionalResults.SelectMany(symbol => ListCallSites()[symbol].Calls));
+                var values = new Queue<int>(flow.OptionalResults.SelectMany(symbol => ResultSites(symbol).Calls));
                 foreach (int read in mapReads) values.Enqueue(read);
                 foreach (int parameter in flow.MissingScheduledArguments.Values.Distinct())
                     foreach (int read in names[parameter])
@@ -1251,7 +1259,7 @@ internal sealed partial class MlirPlainClasses
                         {
                             int symbol = N(FunctionOwner(id)).symbol;
                             if (flow.OptionalResults.Add(symbol))
-                                foreach (int call in ListCallSites()[symbol].Calls) values.Enqueue(call);
+                                foreach (int call in ResultSites(symbol).Calls) values.Enqueue(call);
                             continue;
                         }
                         if (consumer.kind == NodeKind.Variable && flow.Bindings.ContainsKey(consumer.symbol))
@@ -1299,7 +1307,7 @@ internal sealed partial class MlirPlainClasses
                         int symbol = N(FunctionOwner(id)).symbol;
                         if (!requiredReturns.ContainsKey(symbol)) return false;
                         if (flow.CompletionResults.Add(symbol))
-                            foreach (int call in ListCallSites()[symbol].Calls) values.Enqueue(call);
+                            foreach (int call in ResultSites(symbol).Calls) values.Enqueue(call);
                         continue;
                     }
                     if (consumer.kind == NodeKind.Variable &&

@@ -1362,7 +1362,9 @@ try {
         if($fixture -eq 'mlir-typed-recursive-returned-lists'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             $parse=[regex]::Match($typedOutput,'(?ms)^  func\.func @parse_f\d+\(.*?^  \}').Value
-            if([regex]::Matches($parse,'func\.call @parse_f\d+\([^\r\n]+ -> !tsnet\.clr_record_list<').Count -ne 1 -or
+            if($parse -notmatch '@parse_f\d+\([^\r\n]+: !tsnet\.clr_record_list<[^\r\n]+ -> !tsnet\.clr_record_list<' -or
+                $parse -notmatch '"tsnet\.clr_list_new"\(\)' -or
+                [regex]::Matches($parse,'func\.call @parse_f\d+\([^\r\n]+ -> !tsnet\.clr_record_list<').Count -ne 1 -or
                 $parse -notmatch '"tsnet\.clr_record_write"[^\r\n]+field = "\\63\\68\\69\\6C\\64\\72\\65\\6E"[^\r\n]+"self_list"' -or
                 $parse -match 'func\.call @__tsnet_(method_|frame_|property_get)'){
                 throw 'Expected the recursive call result to be stored in the typed child-list field'
