@@ -377,6 +377,7 @@ internal sealed partial class MlirCapturePlan
                 result.PlanTypedArrays(c);
                 result.PlanClosedScalarReturns(c, earlyStringJoins: true);
             }
+            result.PlainClasses.FindListAttachments(c, result);
             result.PlainClasses.SelectLiteralLists(c, result);
             result.PlanTypedClosures(c);
             result.PlanTypedPromises(c);
@@ -384,6 +385,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanProvisionalLocalStringArrays(c);
             result.PlainClasses.SelectRecordArguments(c, result);
             result.PlainClasses.SelectNullPrototypeRecordMaps(c, result);
+            result.PlainClasses.ValidateListAttachments();
             if (result.SingletonListParameters.Values.Any(plan => !result.PlainClasses.SingletonListWrites.Contains(plan.Assignment)))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A singleton list needs a proven record layout and read-only uses.");
             result.ValidateArrayGuardRecordReads(c);

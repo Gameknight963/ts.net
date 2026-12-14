@@ -1,11 +1,13 @@
 using static Tsnet.Compiler.CompilerFunctions;
+using Tsnet.Mlir;
 
 namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
-    internal readonly HashSet<int> RecordMapReads = [];
-    internal readonly HashSet<int> RecordMapMembershipTests = [];
+    internal readonly Dictionary<int, Field[]> RecordMapReads = [];
+    internal readonly Dictionary<int, Field[]> RecordMapMembershipTests = [];
+    internal readonly HashSet<int> RecordMapTruthReads = [];
 
     internal void SelectNullPrototypeRecordMaps(Compiler c, MlirCapturePlan captures)
     {
@@ -14,7 +16,14 @@ internal sealed partial class MlirPlainClasses
         int[] incoming = null;
         var candidates = captures.Declarations.Select(pair =>
             (Declaration: pair.Key, Binding: pair.Value,
-                Creation: NullPrototypeRecordMapCall(pair.Value.Source.left, c, ref incoming)))
+                Attachment: ListAttachments.GetValueOrDefault(pair.Value.Storage.symbol)))
+            .Where(candidate => candidate.Attachment == null || Lists.ContainsKey(candidate.Binding.Storage.symbol))
+            .Select(candidate =>
+            {
+                int initializer = candidate.Attachment == null ? candidate.Binding.Source.left : N(candidate.Attachment.Assignment).right;
+                return (candidate.Declaration, candidate.Binding, candidate.Attachment, Initializer: initializer,
+                    Creation: NullPrototypeRecordMapCall(initializer, c, ref incoming));
+            })
             .Where(candidate => candidate.Creation != 0).ToArray();
         if (candidates.Length == 0) return;
 
@@ -25,7 +34,7 @@ internal sealed partial class MlirPlainClasses
         var declarationCounts = captures.Declarations.Values.ToLookup(binding => binding.Storage.symbol);
         var moduleDeclarations = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
 
-        foreach (var (declaration, binding, _) in candidates)
+        foreach (var (declaration, binding, attachment, initializer, _) in candidates)
         {
             int symbol = binding.Storage.symbol;
             bool module = binding.Scope == 0;
@@ -37,7 +46,9 @@ internal sealed partial class MlirPlainClasses
             var writes = new List<int>();
             var reads = new List<int>();
             var membership = new List<int>();
-            if (!names[symbol].All(MapUse) || entries.Count == 0) continue;
+            var truthReads = new List<int>();
+            IEnumerable<int> receivers = attachment == null ? names[symbol] : attachment.Reads;
+            if (!receivers.All(MapUse) || entries.Count == 0) continue;
             var layout = entries.Values.First();
             if (!entries.Values.All(fields => SameFieldLayout(layout, fields))) continue;
 
@@ -47,8 +58,20 @@ internal sealed partial class MlirPlainClasses
             if (!reads.All(UseLookup)) continue;
 
             var mapLayout = new TupleMapLayout(layout, Ordered: false);
-            TupleMaps.Add(symbol, mapLayout);
-            TupleMapCreations.Add(binding.Source.left, mapLayout);
+            TupleMapCreations.Add(initializer, mapLayout);
+            if (attachment != null)
+            {
+                if (SparseRecordLists.Contains(symbol) || CompletionListBindings.Contains(symbol) ||
+                    FixedRecordArrays.ContainsKey(attachment.Literal) || !ListLiterals.ContainsKey(attachment.Literal))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. An attached dictionary needs a resizable typed list.");
+                var field = new Field(N(attachment.Member).name, 0, "!tsnet.clr_record_map", RowLayout: layout);
+                ListAttachmentFields.Add(symbol, field);
+                AttachedListCreations.Add(binding.Source.left, symbol);
+                ListAttachmentWrites.Add(attachment.Assignment, field);
+                foreach (int id in attachment.Reads) ListAttachmentReads.Add(id, field);
+            }
+            else
+                TupleMaps.Add(symbol, mapLayout);
             if (module)
             {
                 ModuleTupleMaps.Add(symbol);
@@ -59,13 +82,19 @@ internal sealed partial class MlirPlainClasses
             foreach (var (id, field) in fieldReads) Reads.Add(id, field);
             NullableRecordBindings.UnionWith(lookupBindings);
             RecursiveRecordReads.UnionWith(reads);
-            RecordMapReads.UnionWith(reads);
-            RecordMapMembershipTests.UnionWith(membership);
+            foreach (int id in reads) RecordMapReads.Add(id, layout);
+            foreach (int id in membership) RecordMapMembershipTests.Add(id, layout);
+            RecordMapTruthReads.UnionWith(truthReads);
             TupleMapWrites.UnionWith(writes);
 
             bool MapUse(int reference)
             {
-                if (incoming[reference] != 1 || !Precedes(declaration, reference, module)) return false;
+                if (incoming[reference] != 1 || attachment == null && !Precedes(declaration, reference, module)) return false;
+                if (IsTruthRead(reference, c, captures.Parents, incoming))
+                {
+                    truthReads.Add(reference);
+                    return true;
+                }
                 int accessId = Parent(reference);
                 var access = N(accessId);
                 if (HasOwnCall(accessId) && access.children == reference && StringKey(N(reference).next))

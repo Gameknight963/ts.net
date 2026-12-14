@@ -218,6 +218,7 @@ internal sealed partial class MlirPlainClasses
             (entry.Value.Scope > 0 || module.Contains(entry.Key))).Where(entry =>
         {
             var binding = entry.Value;
+            if (ListAttachments.ContainsKey(binding.Storage.symbol)) return true;
             return binding.Storage.type != 0 && binding.Source.left != 0 &&
                 (N(binding.Source.left).kind == NodeKind.Array || binding.Scope > 0 && N(binding.Source.left).kind == NodeKind.Call) &&
                 get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } type &&
@@ -340,9 +341,14 @@ internal sealed partial class MlirPlainClasses
         }
         foreach (var (declaration, binding) in candidates)
         {
-            var type = get_type(binding.Storage.type, c);
             int symbol = binding.Storage.symbol;
             if (defaultListBindings.Contains(symbol)) continue;
+            if (ListAttachments.ContainsKey(symbol))
+            {
+                SelectList(binding, visitorCapture: false);
+                continue;
+            }
+            var type = get_type(binding.Storage.type, c);
             bool visitorCapture = false;
             if (binding.Scope > 0 && captures.Captured.Contains(symbol) && !CapturedList(binding))
             {
@@ -478,8 +484,9 @@ internal sealed partial class MlirPlainClasses
             int[] suppliedArguments = null, MlirCapturePlan.WeakMapListPlan weakMap = null)
         {
             int list = binding.Storage.symbol;
+            var attachment = ListAttachments.GetValueOrDefault(list);
             int literal = weakMap != null ? 0 : initialStore != 0 ? N(initialStore).right : normalization.Assignment != 0
-                ? normalization.Literal : binding.Source.left;
+                ? normalization.Literal : attachment?.Literal ?? binding.Source.left;
             var sourceLiteral = literal == 0 ? default : N(literal);
             int nullableItem = normalization.Input;
             int initializerItem = sourceLiteral.children;
@@ -573,6 +580,8 @@ internal sealed partial class MlirPlainClasses
                 int id = Parent(reference);
                 if (id == 0 || incoming[reference] != 1 || incoming[id] != 1) return;
                 var member = N(id);
+                if (attachment != null && member.left == reference &&
+                    (id == attachment.Member || attachment.Reads.Contains(id))) continue;
                 if (weakMap?.Inputs.Contains(reference) == true) continue;
                 if (IsTruthRead(reference, c, captures.Parents, incoming)) continue;
                 if (TrueComparison(id) is {} test && test.Value == reference)
@@ -737,7 +746,7 @@ internal sealed partial class MlirPlainClasses
             if (pops.Count != 0 && replacements.Count != 0) return;
             foreach (var (assignment, index) in replacements)
                 if (index is int offset ? offset >= MinimumCount(assignment) : !BoundedPostIncrement(assignment)) return;
-            bool hasTypedUse = weakMap != null || indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
+            bool hasTypedUse = attachment != null || weakMap != null || indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
                 iterations.Count != 0 || reversals.Count != 0 || pops.Count != 0 || atReads.Count != 0 ||
                 (flow.HasDefault || normalization.Assignment != 0 || initialStore != 0 || suppliedArguments != null) &&
                 (lengths.Count != 0 || pushes.Count != 0) ||

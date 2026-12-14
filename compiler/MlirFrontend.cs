@@ -136,12 +136,21 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (get_type(parameter.type, compiler).kind == TypeKind.Boolean)
                         compatibilityBooleanParameters.Add(parameter.symbol);
         var linkedClasses = captures.PlainClasses.LinkedClassLayouts;
-        if (linkedClasses.Count == 0) module.AppendLine("module {");
+        var attachments = captures.PlainClasses.ListAttachmentFields;
+        if (linkedClasses.Count == 0 && attachments.Count == 0) module.AppendLine("module {");
         else
         {
             module.AppendLine("module attributes {tsnet.class_layouts = {");
             module.AppendLine(string.Join(",\n", linkedClasses.OrderBy(entry => entry.Value)
-                .Select(entry => $"  class{entry.Value} = !tsnet.clr_record<{PlainClassFields(entry.Key)}>")));
+                .Select(entry => $"  class{entry.Value} = !tsnet.clr_record<{PlainClassFields(entry.Key)}>")
+                .Concat(attachments.OrderBy(entry => entry.Key).Select(entry =>
+                    $"  {AttachedListName(entry.Key)} = !tsnet.clr_record<{{{string.Join(", ", PlainClassFieldDeclarations(entry.Value))}}}>"))));
+            if (attachments.Count != 0)
+            {
+                module.AppendLine("}, tsnet.class_list_bases = {");
+                module.AppendLine(string.Join(",\n", attachments.Keys.Order().Select(symbol =>
+                    $"  {AttachedListName(symbol)} = {PlainClassType(captures.PlainClasses.Lists[symbol], list: true)}")));
+            }
             module.AppendLine("} } {");
         }
         if (captures.NumberPromiseResolves.Count != 0 || captures.NumberPromiseConstructors.Count != 0 || captures.NumberPromiseAll.Count != 0)
@@ -498,6 +507,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     string StorageType(Node node)
     {
         if (captures.EmptyOptionParameters.Contains(node.symbol)) return "i1";
+        if (captures.PlainClasses.ListAttachmentFields.ContainsKey(node.symbol)) return AttachedListType(node.symbol);
         if (captures.PlainClasses.TupleMaps.TryGetValue(node.symbol, out var tupleMap)) return TupleMapType(tupleMap);
         if (captures.ByteRecordBindings.Contains(node.symbol) ||
             node.kind == NodeKind.Function && captures.ByteRecordReturns.Contains(node.symbol)) return ByteRecordStorage;
@@ -3064,8 +3074,19 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (owner.captures.PlainClasses.TupleMapCreations.TryGetValue(id, out var tupleMapFields))
                 return CreateTupleMap(id, tupleMapFields);
             if (owner.captures.PlainClasses.TupleMapReads.Contains(id)) return ReadTupleMap(N(id));
-            if (owner.captures.PlainClasses.RecordMapReads.Contains(id)) return LookupRecordMap(N(id));
-            if (owner.captures.PlainClasses.RecordMapMembershipTests.Contains(id)) return TestRecordMapMembership(N(id));
+            if (owner.captures.PlainClasses.RecordMapReads.TryGetValue(id, out var mapEntry)) return LookupRecordMap(N(id), mapEntry);
+            if (owner.captures.PlainClasses.RecordMapMembershipTests.TryGetValue(id, out var membershipEntry))
+                return TestRecordMapMembership(N(id), membershipEntry);
+            if (owner.captures.PlainClasses.RecordMapTruthReads.Contains(id)) return Boolean(true);
+            if (owner.captures.PlainClasses.AttachedListCreations.TryGetValue(id, out int attachedList))
+            {
+                string type = AttachedListType(attachedList);
+                return Instruction($"\"tsnet.clr_record_new\"() : () -> {type}", type);
+            }
+            if (owner.captures.PlainClasses.ListAttachmentReads.TryGetValue(id, out var attachmentRead))
+                return ReadClrField(Read(N(N(id).left)), attachmentRead);
+            if (owner.captures.PlainClasses.ListAttachmentWrites.TryGetValue(id, out var attachmentWrite))
+                return InitializeListAttachment(N(id), attachmentWrite);
             if (owner.captures.PlainClasses.TupleMapPayloadReads.TryGetValue(id, out var payload))
                 return ReadClrField(Read(N(id)), payload);
             if (owner.captures.PlainClasses.TupleMapDirectoryReads.TryGetValue(id, out var directory))
@@ -3197,6 +3218,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Name:
                 {
                     var value = Read(n);
+                    if (owner.captures.PlainClasses.ListAttachmentFields.ContainsKey(n.symbol))
+                        return ReadAttachedListItems(n, value);
                     if (owner.captures.PrimitiveNumericComparisonReads.Contains(id))
                         return Call("__tsnet_primitive_nonstring_number", "f64", value);
                     if (owner.captures.PrimitiveReads.TryGetValue(id, out var primitive))

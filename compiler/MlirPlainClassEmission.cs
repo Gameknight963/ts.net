@@ -34,6 +34,7 @@ internal sealed partial class MlirFrontend
         field.RowLayout != null ? field.Storage switch
         {
             NumericRecordMap => NumericRecordMapType(PlainClassType(field.RowLayout, list: true)),
+            "!tsnet.clr_record_map" => $"!tsnet.clr_record_map<{PlainClassFields(field.RowLayout)}>",
             "!tsnet.clr_record_list" => PlainClassType(field.RowLayout, list: true),
             _ => NestedRowType(field.RowLayout)
         } :

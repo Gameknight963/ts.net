@@ -731,24 +731,24 @@ internal sealed partial class MlirFrontend
 
         Value ReadTupleMap(Node access)
         {
-            var tuple = LookupRecordMap(access);
+            var tuple = LookupRecordMap(access, owner.captures.PlainClasses.TupleMaps[N(access.left).symbol].Fields);
             Effect("__tsnet_require_iterable_value", Not(RecordsEqual(tuple, MissingRecord(tuple.Type))));
             return tuple;
         }
 
-        Value LookupRecordMap(Value map, int symbol, Value key)
+        Value LookupRecordMap(Value map, MlirPlainClasses.Field[] layout, Value key)
         {
-            string type = owner.PlainClassType(owner.captures.PlainClasses.TupleMaps[symbol].Fields);
+            string type = owner.PlainClassType(layout);
             return Instruction($"\"tsnet.clr_record_map_read\"({map.Name}, {key.Name}) : ({map.Type}, {key.Type}) -> {type}", type);
         }
 
-        Value LookupRecordMap(Node access) =>
-            LookupRecordMap(Expression(access.left), N(access.left).symbol, TupleMapKey(access));
+        Value LookupRecordMap(Node access, MlirPlainClasses.Field[] layout) =>
+            LookupRecordMap(Expression(access.left), layout, TupleMapKey(access));
 
-        Value TestRecordMapMembership(Node call)
+        Value TestRecordMapMembership(Node call, MlirPlainClasses.Field[] layout)
         {
             int receiver = call.children;
-            var record = LookupRecordMap(Expression(receiver), N(receiver).symbol,
+            var record = LookupRecordMap(Expression(receiver), layout,
                 StringOperandOr(N(receiver).next, "undefined"));
             return Not(RecordsEqual(record, MissingRecord(record.Type)));
         }
