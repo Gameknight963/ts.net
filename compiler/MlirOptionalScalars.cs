@@ -17,9 +17,11 @@ internal sealed partial class MlirFrontend
                 if (N(comparison.left) is { kind: NodeKind.Undefined, left: 0 }) return comparison.left;
                 if (N(comparison.right) is { kind: NodeKind.Undefined, left: 0 }) return comparison.right;
                 if (N(comparison.left).kind == NodeKind.Null &&
-                    owner.captures.IsNumberStringIndexedRead(N(comparison.right), C)) return comparison.left;
+                    (owner.captures.IsNumberStringIndexedRead(N(comparison.right), C) ||
+                     owner.captures.IsPackedPrimitive(comparison.right, C))) return comparison.left;
                 if (N(comparison.right).kind == NodeKind.Null &&
-                    owner.captures.IsNumberStringIndexedRead(N(comparison.left), C)) return comparison.right;
+                    (owner.captures.IsNumberStringIndexedRead(N(comparison.left), C) ||
+                     owner.captures.IsPackedPrimitive(comparison.left, C))) return comparison.right;
             }
             return 0;
         }

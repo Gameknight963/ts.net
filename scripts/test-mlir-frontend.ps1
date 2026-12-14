@@ -544,6 +544,7 @@ try {
         'mlir-typed-class-instance-fields','mlir-typed-class-instance-field-reassignment',
         'mlir-typed-linked-classes','mlir-typed-linked-class-reassignment',
         'mlir-typed-shared-constructor-options','mlir-typed-shared-constructor-options-rebound',
+        'mlir-typed-constructor-null-options','mlir-typed-constructor-null-options-object',
         'mlir-typed-record-parameters-destructuring','mlir-typed-record-parameters-destructuring-getter',
         'mlir-typed-generic-class-construction','mlir-typed-generic-class-construction-mixed',
         'mlir-typed-class-method-arguments','mlir-typed-class-method-mixed-arguments',
@@ -590,6 +591,7 @@ try {
                 'mlir-typed-default-class-argument-null',
                 'mlir-typed-class-method-variants-replaced',
                 'mlir-typed-shared-constructor-options-rebound',
+                'mlir-typed-constructor-null-options-object',
                 'mlir-typed-guarded-function-variants-escape','mlir-typed-guarded-function-variants-union',
                 'mlir-typed-nested-string-field-map-sparse','mlir-typed-nested-string-field-map-undefined',
                 'mlir-typed-nested-string-map-other-field','mlir-typed-nested-string-map-write',
@@ -688,6 +690,17 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different class field code'
+            }
+        }
+        if($fixture -eq 'mlir-typed-constructor-null-options'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch '"tsnet\.clr_record_read"\([^\r\n]+ -> !tsnet\.primitive_value' -or
+                $typedOutput -notmatch 'func\.call @__tsnet_primitive_null\('){
+                throw 'Expected typed null storage in constructor options'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different null options'
             }
         }
         if($fixture -eq 'mlir-typed-shared-constructor-options'){
