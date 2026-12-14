@@ -199,7 +199,7 @@ internal sealed partial class MlirCapturePlan
         var recordChoiceReads = new Dictionary<int, MlirPlainClasses.RecordChoiceRead>();
         var variantReads = new Dictionary<int, MlirPlainClasses.RecordVariantRead>();
         var variantInputLayouts = new Dictionary<int, MlirPlainClasses.Field[]>();
-        var variantInputs = new Dictionary<int, bool>();
+        var variantInputs = new Dictionary<int, int>();
         var variantConditionalStores = new HashSet<int>();
         var variantNames = new Dictionary<string, int>();
         var regexRecordStores = new Dictionary<int, MlirPlainClasses.Field[]>();
@@ -1032,23 +1032,26 @@ internal sealed partial class MlirCapturePlan
                     if (layout == null || !PresentVariantSource(source, budget)) return null;
                     if (!layouts.Any(previous => MlirPlainClasses.SameFieldLayout(previous, layout)))
                         layouts.Add(layout);
-                    if (layouts.Count > 2) return null;
                     inputs.TryAdd(source, layout);
                 }
-                if (layouts.Count != 2) return null;
+                if (layouts.Count < 2) return null;
                 foreach (var (source, layout) in inputs) variantInputLayouts.TryAdd(source, layout);
-                string label = "__tsnet_variant_" + propertyNode.name;
                 var members = List(N(holder).children).Select(id => N(id).name).ToArray();
-                while (members.Any(name => name != 0 && is_text(name, label, c))) label += "_";
-                if (!variantNames.TryGetValue(label, out int alternate))
+                MlirPlainClasses.Field alternatives = null;
+                for (int index = layouts.Count - 1; index > 0; index--)
                 {
-                    byte[] bytes = System.Text.Encoding.UTF8.GetBytes(label);
-                    int start = c.source.length();
-                    c.source.append(bytes);
-                    variantNames.Add(label, alternate = source_text(start, bytes.Length, c));
+                    string label = $"__tsnet_variant_{propertyNode.name}_{index}";
+                    while (members.Any(name => name != 0 && is_text(name, label, c))) label += "_";
+                    if (!variantNames.TryGetValue(label, out int alternate))
+                    {
+                        byte[] bytes = System.Text.Encoding.UTF8.GetBytes(label);
+                        int start = c.source.length();
+                        c.source.append(bytes);
+                        variantNames.Add(label, alternate = source_text(start, bytes.Length, c));
+                    }
+                    alternatives = new(alternate, 0, null, layouts[index], Alternative: alternatives);
                 }
-                return new(propertyNode.name, propertyNode.left, null, layouts[0],
-                    Alternative: new(alternate, 0, null, layouts[1]));
+                return new(propertyNode.name, propertyNode.left, null, layouts[0], Alternative: alternatives);
             }
 
             bool PresentVariantSource(int id, int budget)
@@ -1118,13 +1121,13 @@ internal sealed partial class MlirCapturePlan
 
         bool RequireVariantInput(int syntax, MlirPlainClasses.Field field)
         {
+            var slots = MlirPlainClasses.RecordVariantSlots(field).ToArray();
             foreach (int input in VariantArms(syntax))
             {
                 if (!variantInputLayouts.TryGetValue(input, out var layout)) return false;
-                bool alternative = !MlirPlainClasses.SameFieldLayout(field.Nested, layout);
-                if (alternative && !MlirPlainClasses.SameFieldLayout(field.Alternative.Nested, layout)) return false;
-                if (!variantInputs.TryAdd(input, alternative) && variantInputs[input] != alternative) return false;
-                requiredRecords.Add((input, alternative ? field.Alternative.Nested : field.Nested));
+                int slot = Array.FindIndex(slots, item => MlirPlainClasses.SameFieldLayout(item.Nested, layout));
+                if (slot < 0 || !variantInputs.TryAdd(input, slot) && variantInputs[input] != slot) return false;
+                requiredRecords.Add((input, slots[slot].Nested));
             }
             if (N(syntax).kind == NodeKind.Conditional)
             {
@@ -1354,11 +1357,12 @@ internal sealed partial class MlirCapturePlan
                 if (assignment is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } ||
                     assignment.left != property || incoming[write] != 1 ||
                     !MlirPlainClasses.ReadOnlyUse(write, c, Parents, stopAtOuterProperty: true)) return false;
-                var first = field.Nested.FirstOrDefault(item => item.Name == assignment.name);
-                var second = field.Alternative.Nested.FirstOrDefault(item => item.Name == assignment.name);
-                return first is { Optional: false, MethodSymbol: 0, OwnKeyFlag: 0, StoredClosure: 0 } &&
-                    second is { Optional: false, OwnKeyFlag: 0 } && MlirPlainClasses.CompatiblePayloadCopy([first], [second]) &&
-                    variantReads.TryAdd(write, new(field, first, second)) && UseRecordProperty(write, first);
+                var members = MlirPlainClasses.RecordVariantSlots(field)
+                    .Select(slot => slot.Nested.FirstOrDefault(item => item.Name == assignment.name)).ToArray();
+                var first = members[0];
+                return members.All(member => member is { Optional: false, MethodSymbol: 0, OwnKeyFlag: 0, StoredClosure: 0 } &&
+                        MlirPlainClasses.CompatiblePayloadCopy([first], [member])) &&
+                    variantReads.TryAdd(write, new(field, members)) && UseRecordProperty(write, first);
             }
             if (assignment.left == property && OrdinaryRecordAssignment(assignment))
             {

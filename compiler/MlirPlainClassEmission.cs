@@ -23,9 +23,8 @@ internal sealed partial class MlirFrontend
 
     IEnumerable<string> PlainClassFieldDeclarations(MlirPlainClasses.Field field)
     {
-        yield return $"\"{LiteralBytes(field.Name)}\" = {ClrFieldType(field)}";
-        if (field.Alternative is {} alternative)
-            yield return $"\"{LiteralBytes(alternative.Name)}\" = {ClrFieldType(alternative)}";
+        foreach (var slot in MlirPlainClasses.RecordVariantSlots(field))
+            yield return $"\"{LiteralBytes(slot.Name)}\" = {ClrFieldType(slot)}";
         if (field.OwnKeyFlag != 0) yield return $"\"{LiteralBytes(field.OwnKeyFlag)}\" = i1";
     }
 
@@ -97,18 +96,23 @@ internal sealed partial class MlirFrontend
             int holderSource = N(member.left).left;
             var holder = Expression(holderSource);
             RequireClassReadReceiver(holderSource, holder, plan.Slot.Name);
-            var first = ReadClrField(holder, plan.Slot with { Alternative = null });
-            var firstPresent = Not(RecordsEqual(first, MissingRecord(first.Type)));
-            return Merge(firstPresent,
-                () => ReadClrField(first, plan.First),
-                () => ReadClrField(ReadClrField(holder, plan.Slot.Alternative), plan.Second), member);
+            var slots = MlirPlainClasses.RecordVariantSlots(plan.Slot).ToArray();
+            return ReadActiveSlot(0);
+
+            Value ReadActiveSlot(int index)
+            {
+                var record = ReadClrField(holder, slots[index]);
+                if (index == slots.Length - 1) return ReadClrField(record, plan.Members[index]);
+                var present = Not(RecordsEqual(record, MissingRecord(record.Type)));
+                return Merge(present, () => ReadClrField(record, plan.Members[index]),
+                    () => ReadActiveSlot(index + 1), member);
+            }
         }
 
         void WriteRecordVariant(Value receiver, MlirPlainClasses.Field slot, int source, Node node, int target = 0)
         {
             var input = N(source);
-            var first = slot with { Alternative = null };
-            var second = slot.Alternative;
+            var slots = MlirPlainClasses.RecordVariantSlots(slot).ToArray();
             if (input.kind != NodeKind.Conditional)
             {
                 Store(source);
@@ -131,17 +135,17 @@ internal sealed partial class MlirFrontend
 
             void Store(int expression)
             {
-                bool alternate = owner.captures.PlainClasses.RecordVariantInputs[expression];
+                int active = owner.captures.PlainClasses.RecordVariantInputs[expression];
                 var value = Expression(expression);
                 if (target != 0 && MayBeMissingRecordReceiver(target))
                 {
                     var missing = RecordsEqual(receiver, MissingRecord(receiver.Type));
                     Effect("__tsnet_require_field_receiver", Not(missing), Literal(slot.Name));
                 }
-                var live = alternate ? second : first;
-                var inactive = alternate ? first : second;
-                WriteClrField(receiver, live, value, node);
-                WriteClrField(receiver, inactive, MissingRecord(owner.ClrFieldType(inactive)), node);
+                WriteClrField(receiver, slots[active], value, node);
+                for (int index = 0; index < slots.Length; index++)
+                    if (index != active)
+                        WriteClrField(receiver, slots[index], MissingRecord(owner.ClrFieldType(slots[index])), node);
             }
         }
 

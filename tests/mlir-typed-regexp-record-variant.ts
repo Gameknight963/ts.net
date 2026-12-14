@@ -28,9 +28,23 @@ catch { console.log("gfm not initialized"); }
 update(true);
 
 const gfm = { ...normal, main: { tag: /^b/ }, url: /^https:/ };
+const pedantic = { ...normal, main: { tag: /^c/ }, fences: disabled };
 
 console.log(initialize(true));
 update(true);
+
+function cycle(): void {
+    const options = { profile: normal };
+    console.log(options.profile.main.tag.source);
+    options.profile = gfm;
+    console.log(options.profile.main.tag.source);
+    options.profile = pedantic;
+    console.log(options.profile.main.tag.source);
+    options.profile = normal;
+    console.log(options.profile.main.tag.source);
+}
+
+cycle();
 
 function mutateSource(useGfm: boolean): string {
     const options = { profile: useGfm ? gfm : normal };

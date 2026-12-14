@@ -18,9 +18,15 @@ internal sealed partial class MlirPlainClasses
     internal readonly record struct RecordChoiceRead(int Symbol, Field First, Field Second);
     internal readonly Dictionary<int, RecordChoice> LocalRecordChoices = [];
     internal readonly Dictionary<int, RecordChoiceRead> RecordChoiceReads = [];
-    internal readonly record struct RecordVariantRead(Field Slot, Field First, Field Second);
+    internal readonly record struct RecordVariantRead(Field Slot, Field[] Members);
     internal readonly Dictionary<int, RecordVariantRead> RecordVariantReads = [];
-    internal readonly Dictionary<int, bool> RecordVariantInputs = [];
+    internal readonly Dictionary<int, int> RecordVariantInputs = [];
+
+    internal static IEnumerable<Field> RecordVariantSlots(Field field)
+    {
+        for (; field != null; field = field.Alternative)
+            yield return field.Alternative == null ? field : field with { Alternative = null };
+    }
     readonly record struct RetainedOptions(int Parameter, int Position, int Reference, int Source, int Fallback, Field[] Layout);
     readonly HashSet<int> sharedPayloadBindings = [];
     readonly HashSet<int> requiredSharedFallbackReads = [];
