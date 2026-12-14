@@ -3351,6 +3351,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return ProducerResult(RuntimeConstruct(target, n.children, numericArray), n);
                 }
                 case NodeKind.Array:
+                    int spreadText = owner.NoDynamic ? owner.captures.TypedStringSpread(n, C) : 0;
+                    if (spreadText != 0)
+                        return Call("__tsnet_spread_string_array", StringArrayStorage, Pack(StringOperand(spreadText)));
                     if (owner.captures.FixedViewArrayLiterals.TryGetValue(id, out var viewArray))
                         return CreateFixedArray(n, viewArray.Storage);
                     if (owner.captures.StringRowListLiterals.Contains(id))

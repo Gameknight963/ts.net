@@ -26,6 +26,22 @@ public sealed class TypedStringArray
 
     public static bool IsMissing(TypedStringArray array) => array == null;
 
+    public static TypedStringArray SpreadText(string text)
+    {
+        Js.RequireIterableValue(text != null);
+        int count = 0;
+        for (int offset = 0; offset < text.Length; offset += Iteration.Step(text, offset)) count++;
+        var elements = new string[count];
+        int cursor = 0;
+        for (int i = 0; i < elements.Length; i++)
+        {
+            int step = Iteration.Step(text, cursor);
+            elements[i] = step == 1 ? Iteration.CodeUnit(text[cursor]) : text.Substring(cursor, step);
+            cursor += step;
+        }
+        return FromDense(elements);
+    }
+
     public static TypedStringArray Split(string text, string separator, double? limit)
     {
         uint count = limit.HasValue ? unchecked((uint)Js.ToInt32(limit.Value)) : uint.MaxValue;

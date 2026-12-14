@@ -156,6 +156,7 @@ internal sealed partial class MlirPlainClasses
         {
             if (id == 0 || incoming[id] != 1) return false;
             var value = N(id);
+            if (captures.TypedStringSpread(value, c) != 0) return true;
             if (captures.StringArrayLiterals.Contains(id))
                 return Arguments(value.children).All(argument => N(argument).kind == NodeKind.String);
             if (!OrdinaryCall(value)) return false;

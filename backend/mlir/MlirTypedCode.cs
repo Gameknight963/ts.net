@@ -300,6 +300,7 @@ internal static partial class MlirAssemblyEmitter
                 "Missing" => Signature(Kind.StringArray),
                 "IsMissing" => Signature(Kind.Boolean, Kind.StringArray),
                 "Split" => Signature(Kind.StringArray, Kind.String, Kind.OptionalString, Kind.Number),
+                "SpreadText" => Signature(Kind.StringArray, Kind.OptionalString),
                 "Slice" => Signature(Kind.StringArray, Kind.StringArray, Kind.Number, Kind.Number),
                 "At" => Signature(Kind.OptionalString, Kind.StringArray, Kind.Number),
                 "Includes" => Signature(Kind.Boolean, Kind.StringArray, Kind.OptionalString, Kind.Number),

@@ -41,6 +41,7 @@ internal sealed partial class MlirCapturePlan
                 continue;
             }
             if (StringArrayConstructions.Contains(id) || StringArrayLiterals.Contains(id) ||
+                TypedStringSpread(node, c) != 0 ||
                 OwnedArrayAssertions.Contains(id) && StringArrayLiterals.Contains(node.left) ||
                 stringArrayCalls.Contains(id) || ByteRecordKeyCalls.Contains(id) || stringArrayConditionals.Contains(id) ||
                 node.kind == NodeKind.Call && StringMaps.ContainsKey(node.children) ||
@@ -59,6 +60,16 @@ internal sealed partial class MlirCapturePlan
             id = StringArraySliceReceiver(node, c);
         }
         return false;
+    }
+
+    internal int TypedStringSpread(Node node, Compiler c)
+    {
+        if (node is not { kind: NodeKind.Array, children: not 0 } ||
+            get_node(node.children, c) is not { kind: NodeKind.Spread, left: not 0, right: 0, third: 0,
+                fourth: 0, children: 0, next: 0 } spread) return 0;
+        var source = get_node(spread.left, c);
+        return (source.type != 0 && get_type(source.type, c).kind == TypeKind.String) ||
+            IsRegExpStringRead(spread.left) ? spread.left : 0;
     }
 
     internal static bool StringArrayAssertion(Node node, Compiler c) =>
