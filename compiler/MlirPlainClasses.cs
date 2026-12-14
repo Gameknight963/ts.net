@@ -298,6 +298,10 @@ internal sealed partial class MlirPlainClasses
                 .SelectMany(sites => sites.Calls.Select((call, index) => (call, sites, index)))
                 .ToLookup(entry => entry.call, entry => (entry.sites, entry.index));
         int Parent(int id) => captures.Parents.at(id);
+        ILookup<int, int> memberAccesses = null;
+        IEnumerable<int> MemberAccesses(int name) => (memberAccesses ??= Enumerable.Range(1, c.node_store.count())
+            .Where(id => N(id) is { kind: NodeKind.Property, name: not 0 } && N(Parent(id)).kind != NodeKind.ClassValue)
+            .ToLookup(id => N(id).name))[name];
         bool Binding(int id) => root.ContainsKey(id) && captures.Declarations.TryGetValue(id, out var declaration) &&
             declaration.Scope == 0 && declarations[declaration.Storage.symbol].Count() == 1;
         bool Marker(int id, string op) => id != 0 && HasOp(N(id), op) && N(id).left == 0 &&
@@ -569,6 +573,27 @@ internal sealed partial class MlirPlainClasses
             var callbackCalls = new Dictionary<int, Node>();
             var arrayCallbackFields = new Dictionary<int, Node[]>();
             var arrayCallbackCalls = new Dictionary<int, Node[]>();
+            var unusedMethods = new HashSet<int>();
+            bool canOmitMembers = !beforeRegExp && !ownedArrayLayoutsOnly && !hasEval && !nominal &&
+                returningFactory == 0 && baseDefinition == null;
+            var classMemberNames = canOmitMembers ? List(klass.children).Select(member => N(member).name).ToHashSet() : null;
+            if (canOmitMembers)
+            {
+                // The class and receiver use checks below still have to rule
+                // out computed access, reflection and escaping instances.
+                var fieldNames = List(fieldBody.children).Select(field => N(field).name).ToHashSet();
+                foreach (int member in List(klass.children))
+                {
+                    var property = N(member);
+                    if (property is not { kind: NodeKind.Property, constant: false, name: not 0, left: not 0,
+                        right: 0, third: 0, fourth: 0, symbol: 0, children: 0 } ||
+                        fieldNames.Contains(property.name) || MemberAccesses(property.name).Any()) continue;
+                    int method = SoleFunction(property.left);
+                    if (method != 0 && N(method) is { right: 0, internal_continuation: false } function &&
+                        !names.Contains(function.symbol) && !HasNestedFunctions(method))
+                        unusedMethods.Add(method);
+                }
+            }
             foreach (int fieldId in List(fieldBody.children))
             {
                 var field = N(fieldId);
@@ -631,6 +656,9 @@ internal sealed partial class MlirPlainClasses
                 }
                 if (!hasEval && initializer.kind == NodeKind.Undefined && Marker(field.right, "undefined"))
                 {
+                    if (canOmitMembers && IsFieldName(field.name) && !classMemberNames.Contains(field.name) &&
+                        MemberAccesses(field.name).All(access => unusedMethods.Contains(CallbackOwner(access, c, captures))))
+                        continue;
                     if (!IsFieldName(field.name) || !fields.TryAdd(field.name, new(field.name, field.right, null))) return;
                     uninitializedFields.Add(field.name);
                     continue;
@@ -892,6 +920,11 @@ internal sealed partial class MlirPlainClasses
                 int functionId = SoleFunction(property.left);
                 if (functionId == 0) return;
                 var fn = N(functionId);
+                if (unusedMethods.Contains(functionId))
+                {
+                    if (!publicMethods.TryAdd(property.name, functionId)) return;
+                    continue;
+                }
                 int receiver = fn.fourth == 0 ? 0 : N(fn.fourth).symbol;
                 var resultKind = get_type(fn.type, c).kind;
                 bool scalar = resultKind is TypeKind.Number or TypeKind.Boolean or TypeKind.String;
@@ -2436,6 +2469,7 @@ internal sealed partial class MlirPlainClasses
             foreach (int fn in new[] { factoryId, fieldsId, staticsId })
                 ErasedFunctions.Add(N(fn).symbol);
             foreach (int method in unusedStatics) ErasedFunctions.Add(N(method).symbol);
+            foreach (int method in unusedMethods) ErasedFunctions.Add(N(method).symbol);
             if (constructorBody != 0) Constructors.Add(constructorBody);
             else if (constructorId != 0) ErasedFunctions.Add(N(constructorId).symbol);
             VoidFunctions.UnionWith(voidFunctions);
