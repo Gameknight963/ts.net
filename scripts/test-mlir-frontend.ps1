@@ -2076,6 +2076,7 @@ try {
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func.call @Punctuation_test_f\d+\(' -or
                 $typedOutput -notmatch 'func.call @__tsnet_regexp_test\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_regexp_exec\(' -or
                 $typedOutput -match 'func.call @__tsnet_(method_|call_|is_undefined)'){
                 throw 'Expected a direct method call with a typed string default and regex test'
             }

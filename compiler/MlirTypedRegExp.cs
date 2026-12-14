@@ -703,7 +703,7 @@ internal sealed partial class MlirCapturePlan
             var call = N(id);
             int receiver = MethodReceiver(call, "match", c);
             if (receiver == 0 || incoming[id] != 1 || call.children != argument || N(argument).next != 0 ||
-                !StringArgument(receiver) || !Constructor(argument) || !BooleanUse(id, uniquePath: true))
+                !TypedString(receiver) || !Constructor(argument) || !BooleanUse(id, uniquePath: true))
                 return false;
             int pattern = N(argument).children;
             if (pattern == 0 || N(pattern).kind != NodeKind.String) return false;
@@ -714,7 +714,7 @@ internal sealed partial class MlirCapturePlan
         {
             var call = N(id);
             return call.children == argument && N(argument).next == 0 && incoming[id] == 1 &&
-                StringArgument(MethodReceiver(call, "match", c));
+                TypedString(MethodReceiver(call, "match", c));
         }
 
         bool MatchInputsHavePlainFlags()
