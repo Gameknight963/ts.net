@@ -103,6 +103,29 @@ internal sealed partial class MlirPlainClasses
     internal static bool SameFieldLayout(Field[] left, Field[] right) =>
         left.Length == right.Length && left.All(field => right.Any(other => SameField(field, other)));
 
+    static string OptionalCopyStorage(string storage) => storage switch
+    {
+        "f64" or "!tsnet.number" => "!tsnet.number",
+        "i1" or "!tsnet.optional_boolean" => "!tsnet.optional_boolean",
+        "!tsnet.string" or "!tsnet.optional_string" => "!tsnet.optional_string",
+        _ => null
+    };
+
+    static Dictionary<int, Field> OptionalLiteralListFields(IReadOnlyCollection<Field[]> rows, Compiler c)
+    {
+        var optional = new Dictionary<int, Field>();
+        foreach (var group in rows.SelectMany(row => row).GroupBy(field => field.Name))
+        {
+            string first = group.First().Storage;
+            if (group.Count() == rows.Count && group.All(field => field.Storage == first)) continue;
+            string storage = OptionalCopyStorage(first);
+            if (storage == null || InheritedObjectProperty(group.Key, c) ||
+                group.Any(field => OptionalCopyStorage(field.Storage) != storage)) return null;
+            optional.Add(group.Key, new(group.Key, 0, storage));
+        }
+        return optional;
+    }
+
     static bool SameField(Field field, Field other) =>
         field.Name == other.Name && field.Storage == other.Storage && field.MethodSymbol == other.MethodSymbol &&
         field.StoredClosure == other.StoredClosure && field.ArraySlot == other.ArraySlot &&
@@ -603,7 +626,7 @@ internal sealed partial class MlirPlainClasses
             if (initialStore != 0 && initializerItem != 0 && N(initializerItem) is { kind: NodeKind.Name, next: 0 } singletonParameter &&
                 captures.ClosedRecordParameters.Contains(singletonParameter.symbol))
                 nullableItem = initializerItem;
-            Field[] layout = classOrigin?.Records.Values.First();
+            Field[] layout = classOrigin == null ? null : classRecordListLayouts[classOrigin.Literal].Fields;
             var fieldsByName = layout == null ? new Dictionary<int, Field>() : layout.ToDictionary(field => field.Name);
             var records = new Dictionary<int, Field[]>(classOrigin?.Records ?? []);
             var lengths = new HashSet<int>(classOrigin?.Lengths ?? []);
@@ -625,7 +648,10 @@ internal sealed partial class MlirPlainClasses
             var requiredStores = new Dictionary<int, int[]>();
             var argumentBindings = new Dictionary<int, int>();
             var checkedValues = new HashSet<int>();
-            bool differentLiteralRows = false;
+            bool differentLiteralRows = classOrigin?.DifferentLiteralRows == true;
+            var requiredClassFields = differentLiteralRows
+                ? layout.Where(field => classOrigin.Records.Values.All(row => row.Any(item => item.Name == field.Name))).ToArray()
+                : [];
 
             bool IncludeItems(int first, bool requireFields = false)
             {
@@ -658,7 +684,11 @@ internal sealed partial class MlirPlainClasses
                     else if (fields.Length != layout.Length || fields.Any(field =>
                         !fieldsByName.TryGetValue(field.Name, out var expected) || expected.Storage != field.Storage))
                     {
-                        if (!requireLiteralFields) return false;
+                        if (!requireLiteralFields &&
+                            (classOrigin is not { DifferentLiteralRows: true } ||
+                             fields.Any(field => !fieldsByName.TryGetValue(field.Name, out var expected) ||
+                                field.Storage != expected.Storage && OptionalCopyStorage(field.Storage) != expected.Storage) ||
+                             requiredClassFields.Any(field => fields.All(item => item.Name != field.Name)))) return false;
                         differentLiteralRows = true;
                     }
                     if (!records.TryAdd(initializer, fields)) return false;

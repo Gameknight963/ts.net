@@ -2462,21 +2462,10 @@ internal sealed partial class MlirPlainClasses
                     literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) ||
                         N(literal.Key) is not { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false }))
                     continue;
-                foreach (var group in literals.SelectMany(literal => literal.Value).GroupBy(field => field.Name))
-                {
-                    if (group.Count() == literals.Length && group.All(field => field.Storage == group.First().Storage))
-                        continue;
-                    string storage = OptionalCopyStorage(group.First().Storage);
-                    if (storage == null || InheritedObjectProperty(group.Key, c) ||
-                        group.Any(field => !CopyStorageFits(field.Storage, storage)) ||
-                        !optionalFields.TryAdd(group.Key, new(group.Key, 0, storage)))
-                    {
-                        conflictingScalars = true;
-                        break;
-                    }
-                    (optionalLiteralFields ??= []).Add(group.Key);
-                }
-                if (conflictingScalars) continue;
+                var rowFields = OptionalLiteralListFields(literals.Select(literal => literal.Value).ToArray(), c);
+                if (rowFields == null || rowFields.Keys.Any(optionalFields.ContainsKey)) continue;
+                foreach (var (name, field) in rowFields) optionalFields.Add(name, field);
+                optionalLiteralFields = [..rowFields.Keys];
             }
             // Infer missing pattern fields from the same closed literal inputs
             // that determine the record layout.
@@ -2785,14 +2774,6 @@ internal sealed partial class MlirPlainClasses
             if (CopyStorageFits(second, first)) return first;
             return CopyScalar(first) && CopyScalar(second) ? primitiveField : null;
         }
-
-        static string OptionalCopyStorage(string storage) => storage switch
-        {
-            "f64" or "!tsnet.number" => "!tsnet.number",
-            "i1" or "!tsnet.optional_boolean" => "!tsnet.optional_boolean",
-            "!tsnet.string" or "!tsnet.optional_string" => "!tsnet.optional_string",
-            _ => null
-        };
 
         int NewOwnKeyFlag(int field, int[] reservedNames)
         {

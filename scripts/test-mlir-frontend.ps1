@@ -579,6 +579,7 @@ try {
         'mlir-typed-list-attached-dictionaries','mlir-typed-list-attached-dictionaries-escape',
         'mlir-typed-class-record-lists','mlir-typed-class-record-lists-early-read',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
+        'mlir-typed-class-union-record-lists','mlir-typed-class-union-record-lists-own-keys',
         'mlir-typed-class-record-list-missing-write',
         'mlir-typed-class-list-returns','mlir-typed-class-list-returns-sparse-write',
         'mlir-typed-class-list-attachments','mlir-typed-class-list-attachments-escape',
@@ -676,6 +677,7 @@ try {
                 'mlir-typed-list-attached-dictionaries-escape',
                 'mlir-typed-class-record-lists-early-read',
                 'mlir-typed-class-list-arguments-other-source',
+                'mlir-typed-class-union-record-lists-own-keys',
                 'mlir-typed-class-list-returns-sparse-write',
                 'mlir-typed-class-list-attachments-escape',
                 'mlir-typed-forwarded-link-dictionaries-mixed',
@@ -1015,6 +1017,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different class list returns'
+            }
+        }
+        if($fixture -eq 'mlir-typed-class-union-record-lists'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.call @Renderer_join_f\d+\([^\r\n]+!tsnet\.clr_record_list<' -or
+                $typedOutput -notmatch '"tsnet\.clr_record_read"[^\r\n]+ -> !tsnet\.optional_string ' -or
+                $typedOutput -notmatch '"tsnet\.clr_record_read"[^\r\n]+ -> !tsnet\.optional_boolean '){
+                throw 'Expected direct calls and optional fields on class-owned list records'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different class-owned union lists'
             }
         }
         if($fixture -eq 'mlir-typed-class-list-arguments'){

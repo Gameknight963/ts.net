@@ -793,7 +793,7 @@ internal sealed partial class MlirPlainClasses
                                 }
                                 if (constructorListAttachments.ContainsKey(name)) continue;
                                 if (declared is { kind: TypeKind.Array, element: not 0 } &&
-                                    get_type(declared.element, c).kind == TypeKind.Shape &&
+                                    get_type(declared.element, c).kind is TypeKind.Shape or TypeKind.Any &&
                                     ConstructorFieldWrites(name).FirstOrDefault(EmptyRecordListStore) is not 0 and var listWrite)
                                 {
                                     constructorRecordLists.Add(name, listWrite);
@@ -2369,11 +2369,18 @@ internal sealed partial class MlirPlainClasses
                 }
                 var plan = PlanClosedRecordList(0, 0, attachment?.Literal ?? N(write).right, nested: false,
                     fieldReads.Except(returned).Except(forwarded).Except(attachmentReceivers),
-                    c, captures, names, declarations, incoming, density: null);
+                    c, captures, names, declarations, incoming, density: null, allowDifferentRows: attachment == null);
                 if (plan == null) return;
                 int[] resets = writes.Where(entry => entry.Key != write && ReferenceEquals(entry.Value, field))
                     .Select(entry => entry.Key).ToArray();
                 var elementLayout = plan.Records.Values.First();
+                if (plan.DifferentLiteralRows)
+                {
+                    var optional = OptionalLiteralListFields(plan.Records.Values, c);
+                    if (optional == null) return;
+                    elementLayout = elementLayout.Where(member => !optional.ContainsKey(member.Name))
+                        .Concat(optional.Values).ToArray();
+                }
                 if (attachment == null) fields[name] = field = field with { RowLayout = elementLayout };
                 writes[write] = field;
                 foreach (int reset in resets) writes[reset] = field;

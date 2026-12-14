@@ -112,7 +112,7 @@ internal sealed partial class MlirPlainClasses
     static RecordList PlanClosedRecordList(int symbol, int declaration, int literal, bool nested, IEnumerable<int> receivers,
         Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
-        int[] incoming, DenseStringArrayProof density, RecordListOwner holder = null)
+        int[] incoming, DenseStringArrayProof density, RecordListOwner holder = null, bool allowDifferentRows = false)
     {
         var maps = new Dictionary<int, RecordMap>();
         var records = new Dictionary<int, Field[]>();
@@ -123,6 +123,7 @@ internal sealed partial class MlirPlainClasses
         var atReads = new HashSet<int>();
         var pops = new HashSet<int>();
         Field[] layout = null;
+        bool differentLiteralRows = false;
         Node N(int id) => id == 0 ? default : get_node(id, c);
         int Parent(int id) => captures.Parents.at(id);
         bool ReadOnly(int id) => ReadOnlyUse(id, c, captures.Parents, stopAtOuterProperty: true);
@@ -185,14 +186,19 @@ internal sealed partial class MlirPlainClasses
                     if (incoming[value] != 1) return null;
                     fields = LiteralFields(value, c, leafStorage: id => OptionalStringStorage(id, c));
                 }
-                if (fields == null || layout != null && !SameFieldLayout(layout, fields) ||
-                    !records.TryAdd(element, fields)) return null;
+                if (fields == null || !records.TryAdd(element, fields)) return null;
+                if (layout != null && !SameFieldLayout(layout, fields))
+                {
+                    if (!allowDifferentRows) return null;
+                    differentLiteralRows = true;
+                }
                 layout ??= fields;
             }
             pushes.Add(invocation);
         }
         return layout == null ? null : new(symbol, literal, false, records, lengths, pushes, elements,
-            [], [], [], [], null, nested ? new(rows, maps) : null, holder, Pops: pops, AtReads: atReads);
+            [], [], [], [], null, nested ? new(rows, maps) : null, holder, Pops: pops, AtReads: atReads,
+            DifferentLiteralRows: differentLiteralRows);
 
         bool Member(int id, int receiver) => id != 0 && incoming[id] == 1 &&
             N(id) is { third: 0, fourth: 0, children: 0 } member && member.left == receiver;
