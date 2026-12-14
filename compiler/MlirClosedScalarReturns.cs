@@ -14,7 +14,8 @@ internal sealed partial class MlirCapturePlan
     {
         if (earlyStringJoins && !PlainClasses.HasClassArrayMethods) return;
         bool hasRootCandidates = RootFunctions.Values.Any(function => get_type(function.type, c).kind == TypeKind.Any);
-        if (!hasRootCandidates && PlainClasses.ClassMethodCalls.Count == 0) return;
+        if (!hasRootCandidates && PlainClasses.ClassMethodCalls.Count == 0 &&
+            PlainClasses.StaticMethodsNeedingReturnTypes.Count == 0) return;
 
         Node N(int id) => get_node(id, c);
         var ids = Enumerable.Range(1, c.node_store.count());
@@ -116,12 +117,19 @@ internal sealed partial class MlirCapturePlan
     {
         Node N(int id) => get_node(id, c);
         var candidates = new List<(MlirPlainClasses.RootCallSites Sites, int[] Exits, Dictionary<int, string> Parameters)>();
+        var scalarCalls = new Dictionary<int, string>();
         foreach (var sites in PlainClasses.ClosedClassCallSites(c, this, names, incoming))
         {
             var function = sites.Function;
             int symbol = function.symbol;
+            if (ClosedScalarReturns.TryGetValue(symbol, out var knownReturn))
+            {
+                if (knownReturn is "f64" or "i1" or "!tsnet.string")
+                    foreach (int call in sites.Calls) scalarCalls.Add(call, knownReturn);
+                continue;
+            }
             if (get_type(function.type, c).kind is not (TypeKind.Any or TypeKind.Unknown) ||
-                PlainClasses.VoidFunctions.Contains(symbol) || ClosedScalarReturns.ContainsKey(symbol) ||
+                PlainClasses.VoidFunctions.Contains(symbol) ||
                 PlainClasses.RecordResults.ContainsKey(symbol) || PlainClasses.ListResults.ContainsKey(symbol) ||
                 OwnedArrayReturns.ContainsKey(symbol) || RegExpReturns.Contains(symbol) ||
                 ByteRecordReturns.Contains(symbol) || ErrorResults.Contains(symbol) ||
@@ -143,7 +151,6 @@ internal sealed partial class MlirCapturePlan
             candidates.Add((sites, exits, parameters));
         }
 
-        var scalarCalls = new Dictionary<int, string>();
         bool changed;
         do
         {

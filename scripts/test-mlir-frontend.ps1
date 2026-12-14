@@ -548,6 +548,7 @@ try {
         'mlir-typed-constructor-null-options-presence',
         'mlir-typed-constructor-class-options','mlir-typed-constructor-class-options-observed',
         'mlir-typed-static-array-parameters','mlir-typed-static-array-parameters-replaced',
+        'mlir-typed-static-scalar-results','mlir-typed-static-scalar-results-mixed','mlir-typed-static-scalar-results-missing',
         'mlir-typed-record-parameters-destructuring','mlir-typed-record-parameters-destructuring-getter',
         'mlir-typed-generic-class-construction','mlir-typed-generic-class-construction-mixed',
         'mlir-typed-class-method-arguments','mlir-typed-class-method-mixed-arguments',
@@ -598,6 +599,7 @@ try {
                 'mlir-typed-constructor-null-options-presence',
                 'mlir-typed-constructor-class-options-observed',
                 'mlir-typed-static-array-parameters-replaced',
+                'mlir-typed-static-scalar-results-mixed','mlir-typed-static-scalar-results-missing',
                 'mlir-typed-guarded-function-variants-escape','mlir-typed-guarded-function-variants-union',
                 'mlir-typed-nested-string-field-map-sparse','mlir-typed-nested-string-field-map-undefined',
                 'mlir-typed-nested-string-map-other-field','mlir-typed-nested-string-map-write',
@@ -696,6 +698,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different class field code'
+            }
+        }
+        if($fixture -eq 'mlir-typed-static-scalar-results'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.func private @Joiner_join_f\d+\([^\r\n]+\) -> !tsnet\.optional_string' -or
+                $typedOutput -notmatch 'func\.func private @Formatter_format_f\d+\([^\r\n]+\) -> !tsnet\.optional_string' -or
+                $typedOutput -notmatch 'func\.func private @Formatter_flag_f\d+\([^\r\n]+\) -> !tsnet\.optional_boolean'){
+                throw 'Expected typed return values from joins, forwarded calls, and boolean branches'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different static return values'
             }
         }
         if($fixture -eq 'mlir-typed-static-array-parameters'){

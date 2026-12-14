@@ -88,6 +88,7 @@ internal sealed partial class MlirPlainClasses
         StaticMethodCalls.Select(call => KeyValuePair.Create(call.Key, call.Value.MethodSymbol))
             .Concat(staticMethodAliasCalls);
     internal readonly HashSet<int> StaticGettersNeedingReturnTypes = [];
+    internal readonly HashSet<int> StaticMethodsNeedingReturnTypes = [];
 
     internal void ValidateClassFieldConstructions(Compiler c, MlirCapturePlan captures)
     {
@@ -97,6 +98,8 @@ internal sealed partial class MlirPlainClasses
             throw new MlirTypedRejectionException("Dynamic code is disabled. A shared options record needs a proven layout at every use.");
         if (!requiredPayloadFactoryCalls.IsSubsetOf(provedPayloadFactoryCalls))
             throw new MlirTypedRejectionException("Dynamic code is disabled. An options factory needs a proven result layout at every call.");
+        if (StaticMethodsNeedingReturnTypes.Any(method => !captures.ClosedScalarReturns.ContainsKey(method)))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A static method needs a proven scalar return type.");
         if (!requiredLinkedClasses.SetEquals(LinkedClassLayouts.Values) ||
             !requiredLinkedReads.All(Reads.ContainsKey) || !requiredLinkedWrites.All(Writes.ContainsKey) ||
             !requiredLinkedWrites.IsSubsetOf(provedLinkedWriteValues) ||
@@ -735,6 +738,7 @@ internal sealed partial class MlirPlainClasses
             var voidFunctions = new HashSet<int>();
             var staticGetters = new Dictionary<int, int>();
             var staticMethods = new Dictionary<int, int>();
+            var staticMethodsNeedingTypes = new HashSet<int>();
             var gettersNeedingTypes = new HashSet<int>();
             var methodReceivers = new Dictionary<int, int>();
             var baseMethods = new Dictionary<int, int>();
@@ -766,7 +770,12 @@ internal sealed partial class MlirPlainClasses
                     if (property.third == 0)
                     {
                         var parameters = List(fn.children).ToArray();
-                        if (baseDefinition != null || !scalar || !parameters.All(StaticParameter)) return;
+                        if (baseDefinition != null || !parameters.All(StaticParameter)) return;
+                        if (!scalar)
+                        {
+                            if (resultKind is not (TypeKind.Any or TypeKind.Unknown)) return;
+                            staticMethodsNeedingTypes.Add(fn.symbol);
+                        }
                         if (ownedArrayLayoutsOnly && parameters.Any(c.ArrayParameterHints.ContainsKey))
                             hasArrayMethodParameter = true;
                         staticMethods.Add(property.name, functionId);
@@ -2093,6 +2102,7 @@ internal sealed partial class MlirPlainClasses
                 captures.Captured.Remove(symbol);
             }
             StaticGettersNeedingReturnTypes.UnionWith(gettersNeedingTypes);
+            StaticMethodsNeedingReturnTypes.UnionWith(staticMethodsNeedingTypes);
             foreach (int symbol in instanceSymbols) Instances.Add(symbol, layout);
             foreach (int symbol in localInstances) LocalInstances.Add(symbol, layout);
             foreach (int symbol in helperParameters.Keys) LocalInstances.Add(symbol, layout);
