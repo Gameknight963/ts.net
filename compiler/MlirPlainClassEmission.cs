@@ -91,24 +91,26 @@ internal sealed partial class MlirFrontend
             }
         }
 
-        Value ReadRecordVariantField(Node member, MlirPlainClasses.RecordVariantRead plan) =>
-            WithRecordVariantField(member, plan, (record, field) => ReadClrField(record, field));
+        Value ReadRecordVariantField(Node member, MlirPlainClasses.RecordVariantRead plan, int[] possibleSlots = null) =>
+            WithRecordVariantField(member, plan, (record, field) => ReadClrField(record, field), possibleSlots);
 
         Value WithRecordVariantField(Node member, MlirPlainClasses.RecordVariantRead plan,
-            Func<Value, MlirPlainClasses.Field, Value> read)
+            Func<Value, MlirPlainClasses.Field, Value> read, int[] possibleSlots = null)
         {
             int holderSource = N(member.left).left;
             var holder = Expression(holderSource);
             RequireClassReadReceiver(holderSource, holder, plan.Slot.Name);
             var slots = MlirPlainClasses.RecordVariantSlots(plan.Slot).ToArray();
+            int count = possibleSlots?.Length ?? slots.Length;
             return ReadActiveSlot(0);
 
             Value ReadActiveSlot(int index)
             {
-                var record = ReadClrField(holder, slots[index]);
-                if (index == slots.Length - 1) return read(record, plan.Members[index]);
+                int slot = possibleSlots == null ? index : possibleSlots[index];
+                var record = ReadClrField(holder, slots[slot]);
+                if (index == count - 1) return read(record, plan.Members[slot]);
                 var present = Not(RecordsEqual(record, MissingRecord(record.Type)));
-                return Merge(present, () => read(record, plan.Members[index]),
+                return Merge(present, () => read(record, plan.Members[slot]),
                     () => ReadActiveSlot(index + 1), member);
             }
         }

@@ -26,6 +26,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> RegExpTruthMatches = [];
     internal readonly HashSet<int> RegExpExecs = [];
     internal readonly Dictionary<int, (MlirPlainClasses.RecordVariantRead Plan, bool Exec)> VariantRegExpCalls = [];
+    internal readonly Dictionary<int, (MlirPlainClasses.RecordVariantRead Plan, int[] Slots)> GuardedRegExpReads = [];
     internal readonly HashSet<int> StringRegExpMatches = [];
     internal readonly HashSet<int> RegExpMatchBindings = [];
     internal readonly HashSet<int> RegExpMatchAssertions = [];
@@ -202,6 +203,8 @@ internal sealed partial class MlirCapturePlan
         var recordChoiceReads = new Dictionary<int, MlirPlainClasses.RecordChoiceRead>();
         var variantReads = new Dictionary<int, MlirPlainClasses.RecordVariantRead>();
         var variantCalls = new Dictionary<int, (MlirPlainClasses.RecordVariantRead Plan, bool Exec)>();
+        var guardedReads = new Dictionary<int, MlirPlainClasses.RecordVariantRead>();
+        var guardedSlots = new Dictionary<int, int[]>();
         var variantInputLayouts = new Dictionary<int, MlirPlainClasses.Field[]>();
         var variantInputs = new Dictionary<int, int>();
         var variantConditionalStores = new HashSet<int>();
@@ -422,6 +425,7 @@ internal sealed partial class MlirCapturePlan
         RegExpTruthMatches.UnionWith(truthMatches);
         RegExpExecs.UnionWith(execs);
         foreach (var (call, plan) in variantCalls) VariantRegExpCalls.Add(call, plan);
+        foreach (var (read, slots) in guardedSlots) GuardedRegExpReads.Add(read, (guardedReads[read], slots));
         StringRegExpMatches.UnionWith(stringMatches);
         RegExpWrites.UnionWith(writes);
         foreach (var (id, layout) in recordLiterals) PlainClasses.RecordLiterals.Add(id, layout);
@@ -1429,7 +1433,18 @@ internal sealed partial class MlirCapturePlan
                     members.Any(member => member?.Nested != null) &&
                     members.All(member => member is { Optional: false, OwnKeyFlag: 0, MethodSymbol: 0, StoredClosure: 0,
                         Alternative: null } && (member.Storage == RegExpStorage || member.Nested != null)))
-                    return UseVariantRegExpCall(write, new(field, members));
+                {
+                    var plan = new MlirPlainClasses.RecordVariantRead(field, members);
+                    var consumer = N(Parent(write));
+                    if (consumer is { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } &&
+                        consumer.left == write)
+                    {
+                        guardedReads.Add(write, plan);
+                        pending.Enqueue(write);
+                        return true;
+                    }
+                    return UseVariantRegExpCall(write, plan);
+                }
                 var first = members[0];
                 return members.All(member => member is { Optional: false, MethodSymbol: 0, OwnKeyFlag: 0, StoredClosure: 0 } &&
                         MlirPlainClasses.CompatiblePayloadCopy([first], [member])) &&
@@ -1483,6 +1498,142 @@ internal sealed partial class MlirCapturePlan
                 call.left == methodId && incoming[id] == 1 && N(call.children).next == 0 &&
                 (Scalar(call.children, TypeKind.String) || RequireMatchCapture(call.children)) &&
                 variantCalls.TryAdd(id, (plan, exec));
+        }
+
+        int[] ProveGuardedRegExpRead(int read, MlirPlainClasses.RecordVariantRead closing,
+            Dictionary<int, RegExpMatchMember> matchReads)
+        {
+            int closingHolder = VariantHolder(read);
+            foreach (var (call, (opening, exec)) in variantCalls)
+            {
+                if (!exec || !ReferenceEquals(opening.Slot, closing.Slot) ||
+                    !SameHolder(VariantHolder(N(N(call).left).left), closingHolder)) continue;
+                var slots = Enumerable.Range(0, opening.Members.Length)
+                    .Where(slot => opening.Members[slot].Storage == RegExpStorage).ToArray();
+                if (slots.Length == 0 || slots.Any(slot => closing.Members[slot].Storage != RegExpStorage))
+                    continue;
+                int declaration = Parent(call);
+                var binding = N(declaration);
+                if (binding is not { kind: NodeKind.Variable, symbol: not 0 } || binding.left != call ||
+                    !Stable(N(call).children)) continue;
+                foreach (int guard in List(binding.next))
+                {
+                    var branch = N(guard);
+                    if (branch is not { kind: NodeKind.If, left: not 0, right: not 0, third: 0 } ||
+                        !OnMissing(branch.left, binding.symbol) ||
+                        !MlirPlainClasses.AlwaysReturnsOrThrows(branch.right, c) ||
+                        !StableInterval(declaration, guard) || !StableInterval(guard, Parent(read))) continue;
+                    if (names[binding.symbol].All(use => MlirPlainClasses.ReadOnlyUse(use, c, Parents,
+                        stopAtOuterProperty: true) || BindingPrecedes(guard, use, incoming, c)))
+                        return slots;
+                }
+            }
+            return null;
+
+            int VariantHolder(int member) => N(N(member).left).left;
+
+            bool SameHolder(int first, int second)
+            {
+                var left = N(first);
+                var right = N(second);
+                if (left.kind == NodeKind.Name && right.kind == NodeKind.Name)
+                    return left.symbol == right.symbol && recordBindings.ContainsKey(left.symbol) &&
+                        declarations[left.symbol].Count() == 1 && declarations[left.symbol].Single().Value.Source.constant;
+                if (!regexRecordRootReads.Contains(first) || !regexRecordRootReads.Contains(second) ||
+                    left.kind != NodeKind.Property || right.kind != NodeKind.Property || left.name != right.name)
+                    return false;
+                var leftThis = N(left.left);
+                var rightThis = N(right.left);
+                return leftThis is { kind: NodeKind.ResolveThis, constant: false } &&
+                    rightThis is { kind: NodeKind.ResolveThis, constant: false } &&
+                    N(leftThis.left) is { kind: NodeKind.Name, symbol: not 0 } receiver &&
+                    N(rightThis.left) is { kind: NodeKind.Name } other && receiver.symbol == other.symbol;
+            }
+
+            bool OnMissing(int condition, int symbol)
+            {
+                var node = N(condition);
+                if (node.kind == NodeKind.Unary && Op(node, "!")) return IsBinding(node.left);
+                return node.kind == NodeKind.Binary && Op(node, "===") &&
+                    (IsBinding(node.left) && N(node.right).kind == NodeKind.Null ||
+                        IsBinding(node.right) && N(node.left).kind == NodeKind.Null);
+
+                bool IsBinding(int id) => N(id) is { kind: NodeKind.Name } name && name.symbol == symbol;
+            }
+
+            bool StableInterval(int start, int end)
+            {
+                if (!BindingPrecedes(start, end, incoming, c)) return false;
+                // Check the path into nested blocks one prefix at a time.
+                int block = Parent(start);
+                while (Parent(end) != block)
+                {
+                    int parent = Parent(end);
+                    var syntax = N(parent);
+                    if (syntax.kind == NodeKind.Block)
+                    {
+                        if (!StablePrefix(syntax.children, end)) return false;
+                    }
+                    else if (syntax.kind != NodeKind.If || (end != syntax.right && end != syntax.third) ||
+                        !Stable(syntax.left))
+                        return false;
+                    end = parent;
+                }
+                return StablePrefix(N(start).next, end);
+            }
+
+            bool StablePrefix(int first, int end)
+            {
+                for (int id = first; id != 0; id = N(id).next)
+                {
+                    if (id == end) return true;
+                    if (!Stable(id)) return false;
+                }
+                return false;
+            }
+
+            bool Stable(int id)
+            {
+                if (id == 0) return true;
+                var node = N(id);
+                switch (node.kind)
+                {
+                    case NodeKind.Name: case NodeKind.Number: case NodeKind.String:
+                    case NodeKind.Boolean: case NodeKind.Null: case NodeKind.Undefined:
+                    case NodeKind.ResolveThis: case NodeKind.Variable: case NodeKind.Assert:
+                    case NodeKind.Unary when Op(node, "!") || Op(node, "typeof") || Op(node, "void"):
+                    case NodeKind.Conditional:
+                    case NodeKind.Array: case NodeKind.Block: case NodeKind.If:
+                        return Stable(node.left) && Stable(node.right) && Stable(node.third) &&
+                            Stable(node.fourth) && List(node.children).All(Stable);
+                    case NodeKind.Binary:
+                        return (Op(node, "||") || Op(node, "&&") || Op(node, "??") ||
+                            Op(node, "===") || Op(node, "!==") ||
+                            NumericExpression(node.left) && NumericExpression(node.right)) &&
+                            Stable(node.left) && Stable(node.right);
+                    case NodeKind.Spread:
+                        return matchReads.TryGetValue(node.left, out var capture) &&
+                            capture is RegExpMatchMember.Capture or RegExpMatchMember.OptionalCapture or
+                                RegExpMatchMember.Input && Stable(node.left);
+                    case NodeKind.Index:
+                        return matchReads.ContainsKey(id) && Stable(node.left) && Stable(node.right);
+                    case NodeKind.Property:
+                        if (variantReads.ContainsKey(id)) return Stable(VariantHolder(id));
+                        return (recordReads.ContainsKey(id) || regexRecordRootReads.Contains(id) ||
+                            matchReads.ContainsKey(id) || reads.ContainsKey(id) ||
+                            is_text(node.name, "length", c) &&
+                                (N(node.left).kind == NodeKind.Array || StringArgument(node.left))) && Stable(node.left);
+                    case NodeKind.Call:
+                        int receiver = N(node.left).left;
+                        if (variantCalls.ContainsKey(id)) receiver = VariantHolder(receiver);
+                        else if (!execs.Contains(id) && !tests.Contains(id) && !stringMatches.Contains(id)) return false;
+                        return Stable(receiver) && List(node.children).All(Stable);
+                    default:
+                        return false;
+                }
+            }
+
+            bool NumericExpression(int id) => id != 0 && N(id).type != 0 && get_type(N(id).type, c).kind == TypeKind.Number;
         }
 
         bool OrdinaryRecordAssignment(Node node) =>
@@ -1622,6 +1773,12 @@ internal sealed partial class MlirCapturePlan
             if (stores.Any(pair => !matchBindings.Contains(pair.Value) || !matchValues.Contains(N(pair.Key).right)) ||
                 requiredMatchCaptures.Any(id => !members.TryGetValue(id, out var member) || member != RegExpMatchMember.Capture))
                 return false;
+            foreach (var (read, plan) in guardedReads)
+            {
+                var slots = ProveGuardedRegExpRead(read, plan, members);
+                if (slots == null) return false;
+                guardedSlots.Add(read, slots);
+            }
             RegExpMatchBindings.UnionWith(matchBindings);
             RegExpMatchAssertions.UnionWith(assertions);
             RegExpMatchPatterns.UnionWith(patterns);
