@@ -19,6 +19,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_regexp_exec(!tsnet.regexp, !tsnet.string) -> !tsnet.regexp_match
           func.func private @__tsnet_match_missing() -> !tsnet.regexp_match
           func.func private @__tsnet_match_present(!tsnet.regexp_match) -> i1
+          func.func private @__tsnet_match_require_iterable(!tsnet.regexp_match)
           func.func private @__tsnet_match_length(!tsnet.regexp_match) -> f64
           func.func private @__tsnet_match_index(!tsnet.regexp_match) -> f64
           func.func private @__tsnet_match_input(!tsnet.regexp_match) -> !tsnet.string
@@ -60,6 +61,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_regexp_exec", new("Tsnet.Runtime", "", "TypedRegExp", "Exec"));
         bindings.Add("__tsnet_match_missing", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Missing"));
         bindings.Add("__tsnet_match_present", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Present"));
+        bindings.Add("__tsnet_match_require_iterable", new("Tsnet.Runtime", "", "TypedRegExpMatch", "RequireIterable"));
         bindings.Add("__tsnet_match_length", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Length"));
         bindings.Add("__tsnet_match_index", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Index"));
         bindings.Add("__tsnet_match_input", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Input"));
@@ -187,6 +189,24 @@ internal sealed partial class MlirFrontend
             var regex = TrySharedRegExpOperand(node.children, out var literal) ? literal : Expression(node.children);
             return exec ? Call("__tsnet_regexp_exec", MlirCapturePlan.RegExpMatchStorage, regex, text)
                 : Call("__tsnet_regexp_test", "i1", regex, text);
+        }
+
+        void BindRegExpMatchPattern(Node pattern)
+        {
+            var match = Expression(pattern.left);
+            Effect("__tsnet_match_require_iterable", match);
+            int index = 0;
+            for (int child = pattern.children; child != 0; child = N(child).next, index++)
+            {
+                var binding = N(child);
+                if (binding.kind == NodeKind.Undefined) continue;
+                var value = Unpack(Call("__tsnet_match_capture", "!tsnet.optional_string", match, Pack(Constant(index))));
+                if (binding.left != 0)
+                    value = Merge(Defined(value), () => value with { Defined = null },
+                        () => StringOperand(binding.left), binding);
+                Store(binding.symbol, value, initialize: true);
+                initialized.Add(binding.symbol);
+            }
         }
 
         Value ReadTypedRegExpMatch(Node node, MlirCapturePlan.RegExpMatchMember member, bool captureLength = false)

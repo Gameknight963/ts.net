@@ -22,6 +22,13 @@ public readonly struct TypedRegExpMatch
     public static TypedRegExpMatch Missing() => default;
 
     public static bool Present(TypedRegExpMatch value) => value.match != null || value.splitCaptures != null;
+
+    public static void RequireIterable(TypedRegExpMatch value)
+    {
+        if (!Present(value))
+            throw Js.MakeThrown(new JsCaughtError("TypeError",
+                "object null is not iterable (cannot read property Symbol(Symbol.iterator))"));
+    }
     public static double Length(TypedRegExpMatch value)
     {
         Require(value, "length");

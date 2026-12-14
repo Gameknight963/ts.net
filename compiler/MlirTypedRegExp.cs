@@ -28,6 +28,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> StringRegExpMatches = [];
     internal readonly HashSet<int> RegExpMatchBindings = [];
     internal readonly HashSet<int> RegExpMatchAssertions = [];
+    internal readonly HashSet<int> RegExpMatchPatterns = [];
     internal readonly Dictionary<int, int> RegExpNullComparisons = [];
     internal readonly Dictionary<int, int> RegExpMissingCaptures = [];
     internal readonly Dictionary<int, RegExpMatchMember> RegExpMatchReads = [];
@@ -1467,6 +1468,7 @@ internal sealed partial class MlirCapturePlan
             var matchValues = new HashSet<int>();
             var matchBindings = new HashSet<int>();
             var assertions = new HashSet<int>();
+            var patterns = new HashSet<int>();
             var comparisons = new Dictionary<int, int>();
             var missingCaptures = new Dictionary<int, int>();
             var members = new Dictionary<int, RegExpMatchMember>();
@@ -1512,6 +1514,12 @@ internal sealed partial class MlirCapturePlan
                     continue;
                 }
                 if (BooleanUse(id) || use.kind == NodeKind.Expression && use.left == id) continue;
+                if (use.kind == NodeKind.Destructure && use.left == id)
+                {
+                    if (!MatchPattern(parent, use)) return false;
+                    patterns.Add(parent);
+                    continue;
+                }
                 bool optionalCapture = use is
                     { kind: NodeKind.OptionalChain, constant: false, right: 0, children: not 0 } &&
                     incoming[use.children] == 1 && N(use.children) is
@@ -1543,10 +1551,32 @@ internal sealed partial class MlirCapturePlan
                 return false;
             RegExpMatchBindings.UnionWith(matchBindings);
             RegExpMatchAssertions.UnionWith(assertions);
+            RegExpMatchPatterns.UnionWith(patterns);
             foreach (var (id, operand) in comparisons) RegExpNullComparisons.Add(id, operand);
             foreach (var (id, operand) in missingCaptures) RegExpMissingCaptures.Add(id, operand);
             foreach (var (id, member) in members) RegExpMatchReads.Add(id, member);
             return true;
+
+            bool MatchPattern(int patternId, Node pattern)
+            {
+                if (pattern is not { constant: false, right: 0, third: 0, fourth: 0 } ||
+                    incoming[patternId] != 1 || N(Parent(patternId)).kind != NodeKind.Block) return false;
+                foreach (int child in List(pattern.children))
+                {
+                    var binding = N(child);
+                    if (incoming[child] != 1) return false;
+                    if (binding is { kind: NodeKind.Undefined, constant: true, left: 0 } && Op(binding, "hole"))
+                        continue;
+                    if (binding is not { kind: NodeKind.Binding, constant: false, symbol: not 0,
+                        right: 0, third: 0, fourth: 0, children: 0 } ||
+                        !Declarations.TryGetValue(child, out var declaration) ||
+                        declaration is not { Scope: > 0, IsParameter: false, IsVar: false } ||
+                        declarations[binding.symbol].Count() != 1 || Captured.Contains(binding.symbol) ||
+                        !Scalar(child, TypeKind.String) || binding.left != 0 && !Scalar(binding.left, TypeKind.String))
+                        return false;
+                }
+                return true;
+            }
         }
 
         bool BooleanUse(int id, bool uniquePath = false)

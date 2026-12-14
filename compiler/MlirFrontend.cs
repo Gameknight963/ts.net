@@ -4209,7 +4209,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.ForOf: case NodeKind.ForIn:
                     IterationStatement(id, n); break;
                 case NodeKind.Destructure:
-                    if (!TryRecordPattern(id, n)) BindingPattern(id, Convert(Expression(n.left), "!tsnet.value", n));
+                    if (owner.captures.RegExpMatchPatterns.Contains(id)) BindRegExpMatchPattern(n);
+                    else if (!TryRecordPattern(id, n)) BindingPattern(id, Convert(Expression(n.left), "!tsnet.value", n));
                     break;
                 case NodeKind.Label:
                 {
