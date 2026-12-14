@@ -439,6 +439,7 @@ internal sealed partial class MlirPlainClasses
         var nestedFields = new Dictionary<RecordBinding, Dictionary<int, RecordBinding>>();
         var nestedRecordFields = new Dictionary<RecordBinding, Dictionary<int, RecordBinding>>();
         var recursiveUses = new Dictionary<int, RecursiveListUse>();
+        var listFieldArguments = new List<(int Read, RecordBinding Source, RecordBinding Owner)>();
         var fieldMaps = new Dictionary<int, RecordFieldListResult>();
         var fieldFilters = new Dictionary<int, RecordFieldListResult>();
         var fieldPredicates = new Dictionary<int, RecordPredicate>();
@@ -527,11 +528,11 @@ internal sealed partial class MlirPlainClasses
             return elements;
         }
 
-        RecordBinding ListFieldElements(RecordBinding owner, int reference)
+        RecordBinding ListFieldElements(RecordBinding owner, int reference, bool knownChild = false)
         {
             var member = N(reference);
             var key = (owner, member.name);
-            if (!HasDistinctElements(reference, member))
+            if (!knownChild && !HasDistinctElements(reference, member))
             {
                 if (initializerNames.Contains(member.name))
                 {
@@ -764,7 +765,26 @@ internal sealed partial class MlirPlainClasses
             RegisterRecursiveUse(id, operation, needle, new(field, assertion, owner, elements, arrayTest));
             RegisterFieldListCall(id, elements, mapReceiver != 0, predicate);
         }
-        var recursiveFieldReads = recursiveUses.Values.Select(use => use.Field).ToHashSet();
+        foreach (var source in listOrigins.Where(origin => origin.List.Flow is { FieldArguments.Length: > 0 }))
+        {
+            foreach (int read in source.List.Flow.FieldArguments)
+            {
+                var field = N(read);
+                int receiver = field.left;
+                if (Origin(receiver) is not {} owner || !consumed.Add(receiver))
+                {
+                    source.Unsupported = true;
+                    continue;
+                }
+                if (N(receiver).kind == NodeKind.Index) listAliasInputs.Add(receiver);
+                owner.Reads.Add(read);
+                recursiveFieldNames.Add(field.name);
+                Connect(source, ListFieldElements(owner, read, knownChild: true));
+                listFieldArguments.Add((read, source, owner));
+            }
+        }
+        var recursiveFieldReads = recursiveUses.Values.Select(use => use.Field)
+            .Concat(listFieldArguments.Select(argument => argument.Read)).ToHashSet();
 
         void RegisterFieldListCall(int id, RecordBinding elements, bool map, RecordPredicate predicate)
         {
@@ -3272,6 +3292,13 @@ internal sealed partial class MlirPlainClasses
                 !SameFieldLayout(rows, layouts[valid[source]]))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A list initializer needs a proven field layout.");
         }
+        foreach (var (read, source, owner) in listFieldArguments)
+        {
+            if (!HasLayout(source)) continue;
+            if (!HasLayout(owner) || layouts[valid[owner]].FirstOrDefault(field => field.Name == N(read).name) is not
+                { RowLayout: {} rows, Optional: false, OwnKeyFlag: 0 } || !SameFieldLayout(rows, layouts[valid[source]]))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A list argument needs a present typed field.");
+        }
 
         if (mappedListHolders.Count != mappedListFields.Count)
             throw new MlirTypedRejectionException("Dynamic code is disabled. A mapped list must initialize a typed record field.");
@@ -3634,6 +3661,7 @@ internal sealed partial class MlirPlainClasses
                 .Select(entry => entry.Key).ToArray();
             layoutComponents ??= valid.ToLookup(entry => entry.Value, entry => entry.Key);
             dense = (literals.Count != 0 || inputs.Length != 0) &&
+                !layoutComponents[root].Any(binding => binding.List?.Flow is { FieldArguments.Length: > 0 }) &&
                 inputs.All(input => DenseSourceList(input.List)) &&
                 !nestedListWrites.Any(write => literals.Contains(N(write).right) && N(N(write).right).children != 0) &&
                 (maps.Length == 0 || allowMaps && layoutComponents[root].All(binding => binding.List == null)) &&

@@ -10,6 +10,7 @@ internal sealed partial class MlirPlainClasses
     readonly Dictionary<int, ClassRecordListLayout> classRecordListLayouts = [];
     readonly HashSet<int> provedClassListRowStores = [];
     readonly List<(RecordList List, int[] ReturningMethods, int[] ForwardedReads)> classRecordListFlows = [];
+    readonly List<int[]> classChildListArguments = [];
     internal readonly Dictionary<int, Field[]> NestedRowBindings = [];
     internal readonly Dictionary<int, Field[]> NestedRowLiterals = [];
     internal readonly Dictionary<int, Field[]> NestedRowReads = [];

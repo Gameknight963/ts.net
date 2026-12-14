@@ -53,6 +53,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly HashSet<int> ForwardedDefaultParameters = [];
         internal readonly HashSet<int> FieldStores = [];
         internal readonly HashSet<int> FieldInitializers = [];
+        internal int[] FieldArguments { get; init; } = [];
         internal bool HasFieldDestinations => FieldStores.Count != 0 || FieldInitializers.Count != 0;
     }
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
@@ -385,7 +386,8 @@ internal sealed partial class MlirPlainClasses
             get_type(array.element, c).kind is TypeKind.Shape or TypeKind.Any).ToArray();
         if (candidates.Length == 0 && sparseCandidates.Length == 0 && fieldCandidates.Length == 0 && stringArrayRecords.Length == 0 &&
             defaults.Length == 0 && assigned.Length == 0 && captures.SingletonListParameters.Count == 0 &&
-            suppliedParameters.Count == 0 && captures.WeakMapListPlans.Count == 0 && classRecordListFlows.Count == 0) return;
+            suppliedParameters.Count == 0 && captures.WeakMapListPlans.Count == 0 && classRecordListFlows.Count == 0 &&
+            classChildListArguments.Count == 0) return;
 
         int Parent(int id) => captures.Parents.at(id);
         var ids = Enumerable.Range(1, c.node_store.count());
@@ -439,6 +441,9 @@ internal sealed partial class MlirPlainClasses
                         classUses: uses.Concat(forwarded));
             }
         }
+        foreach (var arguments in classChildListArguments)
+            if (arguments.All(read => ClassMethodCalls.Contains(Parent(read))))
+                SelectList(null, visitorCapture: false, fieldArguments: arguments);
         foreach (var binding in stringArrayRecords)
             SelectStringArrayRecord(binding, c, captures, names, declarations, incoming);
         foreach (var (symbol, normalization) in captures.SingletonListParameters)
@@ -643,12 +648,12 @@ internal sealed partial class MlirPlainClasses
             MlirCapturePlan.SingletonListNormalization normalization = default, int initialStore = 0,
             int[] suppliedArguments = null, MlirCapturePlan.WeakMapListPlan weakMap = null,
             RecordList classOrigin = null, int[] classMethods = null, IEnumerable<int> classUses = null,
-            bool requireLiteralFields = false, bool inferStoredRows = false)
+            bool requireLiteralFields = false, bool inferStoredRows = false, int[] fieldArguments = null)
         {
             int list = binding?.Storage.symbol ?? 0;
             var attachment = ListAttachments.GetValueOrDefault(list);
             int literal = classOrigin?.Literal ?? (weakMap != null ? 0 : initialStore != 0 ? N(initialStore).right : normalization.Assignment != 0
-                ? normalization.Literal : attachment?.Literal ?? binding.Source.left);
+                ? normalization.Literal : attachment?.Literal ?? binding?.Source.left ?? 0);
             var sourceLiteral = literal == 0 ? default : N(literal);
             bool suppliedEmpty = suppliedArguments != null && suppliedArguments.All(argument => EmptyRecordListLiteral(N(argument)));
             int nullableItem = normalization.Input;
@@ -674,7 +679,10 @@ internal sealed partial class MlirPlainClasses
             var reversals = new HashSet<int>();
             var deferredItems = new List<int>(classOrigin?.DeferredItems ?? []);
             var replacements = new Dictionary<int, int?>();
-            var flow = new RecordListFlow([], [], [], [], [], defaultArguments != null);
+            var flow = new RecordListFlow([], [], [], [], [], defaultArguments != null)
+            {
+                FieldArguments = fieldArguments ?? [],
+            };
             var requiredArguments = new Dictionary<int, int[]>();
             var requiredReturns = new Dictionary<int, int[]>();
             var requiredStores = new Dictionary<int, int[]>();
@@ -699,7 +707,8 @@ internal sealed partial class MlirPlainClasses
                         fields = PrototypeCreations[initializer].Layout;
                     }
                     else fields = LiteralFields(item, c,
-                        leafStorage: classOrigin == null && !inferStoredRows ? null : value => OptionalStringStorage(value, c));
+                        leafStorage: classOrigin == null && !inferStoredRows && fieldArguments == null
+                            ? null : value => OptionalStringStorage(value, c));
                     if (fields == null)
                     {
                         if (requireFields) return false;
@@ -741,7 +750,8 @@ internal sealed partial class MlirPlainClasses
             }
             else if (!IncludeItems(sourceLiteral.children, requireLiteralFields)) return;
             int[] mapReads = weakMap?.Calls.Where(call => call.Value == "get").Select(call => call.Key).ToArray() ?? [];
-            var pending = classOrigin != null ? new Queue<int>(classUses) : weakMap != null ? new Queue<int>(mapReads) :
+            var pending = fieldArguments != null ? new Queue<int>(fieldArguments) :
+                classOrigin != null ? new Queue<int>(classUses) : weakMap != null ? new Queue<int>(mapReads) :
                 initialStore == 0 ? new Queue<int>(names[list]) : new Queue<int>();
             if (initialStore != 0)
             {
@@ -952,18 +962,20 @@ internal sealed partial class MlirPlainClasses
                 return;
             foreach (var (assignment, index) in replacements)
                 if (index is int offset ? offset >= MinimumCount(assignment) : !BoundedPostIncrement(assignment)) return;
-            bool hasTypedUse = classOrigin != null || attachment != null || weakMap != null || indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
+            bool hasTypedUse = fieldArguments != null || classOrigin != null || attachment != null ||
+                weakMap != null || indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
                 iterations.Count != 0 || reversals.Count != 0 || pops.Count != 0 || atReads.Count != 0 ||
                 (flow.HasDefault || normalization.Assignment != 0 || initialStore != 0 || suppliedArguments != null) &&
                 (lengths.Count != 0 || pushes.Count != 0) ||
                 visitorCapture && pushes.Count != 0 ||
                 (flow.Results.Count != 0 || flow.Bindings.Count != 0 || CapturedList(binding) && pushes.Count != 0) &&
                 lengths.Count != 0 || copyMaps.Count != 0 || predicates.Count != 0 || flow.HasFieldDestinations;
-            // A later push through the field can provide the row layout for these empty arrays.
+            // A field's other uses can provide the row layout for an empty initializer or field argument.
             bool emptyFieldSource = layout == null && flow.FieldInitializers.Count != 0 && sorts.Count == 0 &&
                 weakMap == null && (literal == 0 || EmptyRecordListLiteral(sourceLiteral)) &&
                 flow.SuppliedLiterals.All(input => EmptyRecordListLiteral(N(input)));
-            if (!hasTypedUse || deferredItems.Count == 0 && !emptyFieldSource &&
+            bool layoutFromField = fieldArguments != null && sorts.Count == 0;
+            if (!hasTypedUse || deferredItems.Count == 0 && !emptyFieldSource && !layoutFromField &&
                 (layout == null || sorts.Values.Any(sort => sort.Reads.Any(read =>
                     !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number")))) return;
             if (!inferStoredRows && predicates.Count == 0 && binding != null && CanInferFactoryList(binding) && binding.Storage.type != 0 &&
@@ -984,7 +996,7 @@ internal sealed partial class MlirPlainClasses
                 deferredItems, replacements, map, Flow: flow, CopyMaps: copyMaps, Predicates: predicates,
                 Normalization: normalization, NullableItem: nullableItem, Iterations: iterations, ReverseReceivers: reversals,
                 Pops: pops, WeakMap: weakMap != null, AtReads: atReads, DifferentLiteralRows: differentLiteralRows));
-            if (classOrigin != null) returnedClassListBindings.UnionWith(flow.Bindings.Keys);
+            if (classOrigin != null || fieldArguments != null) returnedClassListBindings.UnionWith(flow.Bindings.Keys);
             if (flow.HasDefault)
             {
                 defaultListBindings.Add(list);

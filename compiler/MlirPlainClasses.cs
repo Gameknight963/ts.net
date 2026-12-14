@@ -2321,6 +2321,7 @@ internal sealed partial class MlirPlainClasses
             }
 
             Dictionary<int, (Node Parameter, int[] Inputs)> listParameterInputs = null;
+            ILookup<int, int> childListFormals = null;
             ILookup<int, (Node Parameter, int[] Inputs)> forwardedLocals = null;
             ILookup<int, int> forwardedPushes = null;
 
@@ -2665,7 +2666,7 @@ internal sealed partial class MlirPlainClasses
                     !captures.ReadsHaveValue(0, false, beforeInitialization, [write], c, incoming,
                         parameterBody: N(constructorId).left, requiredOnExit: true)) return;
             }
-            var classListPlans = new List<(RecordList Plan, ClassRecordListLayout Layout, int[] ForwardedReads)>();
+            var classListPlans = new List<(int Field, RecordList Plan, ClassRecordListLayout Layout, int[] ForwardedReads)>();
             var classAttachmentPlans = new List<(int Id, ListAttachment Attachment, int[] FieldReads)>();
             ILookup<int, int> ListReturnStatements() =>
                 classListReturnStatements ??= Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Return)
@@ -2735,7 +2736,7 @@ internal sealed partial class MlirPlainClasses
                 return plan == null ? null : ClassListElementLayout(plan);
             }
 
-            IEnumerable<int> ChildListPushes(int list, int field)
+            IEnumerable<int> ChildListReferences(int list, int field)
             {
                 var parentLayout = fields[list];
                 foreach (int read in reads.Where(entry => ReferenceEquals(entry.Value, parentLayout)).Select(entry => entry.Key))
@@ -2764,12 +2765,44 @@ internal sealed partial class MlirPlainClasses
                         var member = N(child);
                         if (incoming[use] != 1 || incoming[child] != 1 || member.left != use ||
                             RecordReadName(member, c) != field) continue;
-                        int method = Parent(child);
-                        int operation = Parent(method);
-                        if (incoming[method] == 1 && incoming[operation] == 1 &&
-                            MlirCapturePlan.MethodReceiver(N(operation), "push", c) == child)
-                            yield return operation;
+                        yield return child;
                     }
+                }
+            }
+
+            ILookup<int, int> ChildListFormals() =>
+                childListFormals ??= ListParameters().Where(entry => OrdinaryForwardingParameter(entry.Value.Parameter) ||
+                        EmptyArrayDefault(entry.Value.Parameter, c))
+                    .SelectMany(entry => entry.Value.Inputs.Where(input => input != 0)
+                        .Select(input => (Input: input, Symbol: entry.Key)))
+                    .ToLookup(entry => entry.Input, entry => entry.Symbol);
+
+            IEnumerable<int> ChildListPushes(int list, int field)
+            {
+                var pending = new Queue<int>(ChildListReferences(list, field));
+                var visited = new HashSet<int>();
+                var symbols = new HashSet<int>();
+                while (pending.TryDequeue(out int read))
+                {
+                    if (!visited.Add(read) || incoming[read] != 1 || captures.InDeadBranch(read, c, incoming)) continue;
+                    int parent = Parent(read);
+                    int call = Parent(parent);
+                    if (incoming[parent] != 1) continue;
+                    if (incoming[call] == 1 && MlirCapturePlan.MethodReceiver(N(call), "push", c) == read)
+                        yield return call;
+                    if (LocalConstant(parent) && N(parent).left == read)
+                        AddReferences(N(parent).symbol, parent);
+                    foreach (int symbol in ChildListFormals()[read]) AddReferences(symbol, 0);
+                }
+
+                void AddReferences(int symbol, int declaration)
+                {
+                    if (declarations[symbol].Count() != 1 || captures.Captured.Contains(symbol) ||
+                        !symbols.Add(symbol)) return;
+                    foreach (int use in names[symbol])
+                        if (declaration == 0 || captures.BindingPrecedes(declaration, use, incoming, c) &&
+                            CallbackOwner(declaration, c, captures) == CallbackOwner(use, c, captures))
+                            pending.Enqueue(use);
                 }
             }
 
@@ -3003,7 +3036,7 @@ internal sealed partial class MlirPlainClasses
                 if (write != 0) writes[write] = field;
                 foreach (int reset in resets) writes[reset] = field;
                 foreach (int read in fieldReads) reads[read] = field;
-                classListPlans.Add((plan, new(elementLayout, resets.Select(reset => N(reset).right).ToArray(),
+                classListPlans.Add((name, plan, new(elementLayout, resets.Select(reset => N(reset).right).ToArray(),
                     returningMethods.ToArray()), forwarded.ToArray()));
             }
             foreach (var witness in listRowStores.Values)
@@ -3054,11 +3087,19 @@ internal sealed partial class MlirPlainClasses
                 .ToHashSet();
             Field[] layout = fields.Values.Where(field => !constantFields.Contains(field)).ToArray();
             if (arrayCallbackFields.Values.Any(targets => !arrayCallbackCalls.ContainsValue(targets))) return;
-            foreach (var (plan, listLayout, forwarded) in classListPlans)
+            foreach (var (field, plan, listLayout, forwarded) in classListPlans)
             {
                 classRecordListLayouts.Add(plan.Literal, listLayout);
                 if (plan.ForwardedPushes == null && listLayout.Methods.Length == 0 && forwarded.Length == 0) literalLists.Add(plan);
                 else classRecordListFlows.Add((plan, listLayout.Methods, forwarded));
+                foreach (var child in listLayout.Fields.Where(child => child is
+                    { RowLayout: not null, Optional: false, OwnKeyFlag: 0 }))
+                {
+                    int[] arguments = ChildListReferences(field, child.Name)
+                        .Where(reference => N(reference).kind == NodeKind.Property &&
+                            ChildListFormals().Contains(reference)).ToArray();
+                    if (arguments.Length != 0) classChildListArguments.Add(arguments);
+                }
             }
             foreach (var (row, witness) in listRowStores) ClassListRowStores.Add(row, witness.List);
             foreach (var (attachmentId, attachment, fieldReads) in classAttachmentPlans)
