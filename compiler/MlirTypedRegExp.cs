@@ -197,7 +197,7 @@ internal sealed partial class MlirCapturePlan
         var variantInputLayouts = new Dictionary<int, MlirPlainClasses.Field[]>();
         var variantInputs = new Dictionary<int, bool>();
         var variantConditionalStores = new HashSet<int>();
-        var variantNames = new Dictionary<int, int>();
+        var variantNames = new Dictionary<string, int>();
         var requiredRecords = new List<(int Id, MlirPlainClasses.Field[] Layout)>();
         var recordMethods = new HashSet<int>();
         var recordMethodCalls = new Dictionary<int, int>();
@@ -986,20 +986,7 @@ internal sealed partial class MlirCapturePlan
                 if (N(propertyNode.left).kind is not (NodeKind.Object or NodeKind.Name or NodeKind.Property or
                     NodeKind.Conditional or NodeKind.Assert)) return null;
                 var producers = new List<int> { propertyNode.left };
-                foreach (int name in names[binding.symbol])
-                {
-                    int access = Parent(name);
-                    var member = N(access);
-                    if (incoming[name] != 1 || incoming[access] != 1 ||
-                        EnclosingFunction(name) != EnclosingFunction(declaration) ||
-                        !BindingPrecedes(declaration, name, incoming, c) ||
-                        member is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } ||
-                        member.left != name) return null;
-                    int store = Parent(access);
-                    var assignment = N(store);
-                    if (member.name == propertyNode.name && assignment.left == access && OrdinaryRecordAssignment(assignment))
-                        producers.Add(assignment.right);
-                }
+                if (!CollectVariantProducers(binding.symbol, propertyNode.name, producers)) return null;
                 if (producers.Count == 1 && N(producers[0]).kind != NodeKind.Conditional) return null;
 
                 var layouts = new List<MlirPlainClasses.Field[]>();
@@ -1016,15 +1003,15 @@ internal sealed partial class MlirCapturePlan
                 }
                 if (layouts.Count != 2) return null;
                 foreach (var (source, layout) in inputs) variantInputLayouts.TryAdd(source, layout);
-                if (!variantNames.TryGetValue(property, out int alternate))
+                string label = "__tsnet_variant_" + propertyNode.name;
+                var members = List(N(holder).children).Select(id => N(id).name).ToArray();
+                while (members.Any(name => name != 0 && is_text(name, label, c))) label += "_";
+                if (!variantNames.TryGetValue(label, out int alternate))
                 {
-                    string label = "__tsnet_variant_" + property;
-                    var members = List(N(holder).children).Select(id => N(id).name).ToArray();
-                    while (members.Any(name => name != 0 && is_text(name, label, c))) label += "_";
                     byte[] bytes = System.Text.Encoding.UTF8.GetBytes(label);
                     int start = c.source.length();
                     c.source.append(bytes);
-                    variantNames.Add(property, alternate = source_text(start, bytes.Length, c));
+                    variantNames.Add(label, alternate = source_text(start, bytes.Length, c));
                 }
                 return new(propertyNode.name, propertyNode.left, null, layouts[0],
                     Alternative: new(alternate, 0, null, layouts[1]));
@@ -1045,6 +1032,45 @@ internal sealed partial class MlirCapturePlan
                         is { Nested: not null, Alternative: null, Optional: false, OwnKeyFlag: 0 } &&
                     PresentVariantSource(value.left, budget - 1);
             }
+        }
+
+        bool CollectVariantProducers(int symbol, int field, List<int> producers)
+        {
+            var visited = new HashSet<int>();
+            var work = new Queue<int>();
+            work.Enqueue(symbol);
+            while (work.TryDequeue(out int current))
+            {
+                if (!visited.Add(current)) continue;
+                if (declarations[current].Count() != 1 || Captured.Contains(current)) return false;
+                var (declaration, binding) = declarations[current].Single();
+                if (binding is not { IsVar: false, Scope: > 0 } ||
+                    !binding.IsParameter && !binding.Source.constant) return false;
+                int function = EnclosingFunction(declaration);
+                foreach (int read in names[current])
+                {
+                    int access = Parent(read);
+                    var use = N(access);
+                    if (incoming[read] != 1 || incoming[access] != 1 || EnclosingFunction(read) != function ||
+                        !binding.IsParameter && !BindingPrecedes(declaration, read, incoming, c)) return false;
+                    if (use is { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } && use.left == read)
+                    {
+                        var assignment = N(Parent(access));
+                        if (use.name == field && assignment.left == access && OrdinaryRecordAssignment(assignment))
+                            producers.Add(assignment.right);
+                    }
+                    else if (use is { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } &&
+                        use.left == read && Declarations.TryGetValue(access, out var alias) &&
+                        alias is { IsParameter: false, IsVar: false })
+                        work.Enqueue(use.symbol);
+                    else if (use.kind == NodeKind.Call && use.left != read &&
+                        ClosedParameter(access, read, out int parameter, out _) &&
+                        declarations[parameter].Count() == 1 && declarations[parameter].Single().Value.IsParameter)
+                        work.Enqueue(parameter);
+                    else return false;
+                }
+            }
+            return true;
         }
 
         IEnumerable<int> VariantArms(int syntax)

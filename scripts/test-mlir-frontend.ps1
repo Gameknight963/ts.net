@@ -534,6 +534,7 @@ try {
         'mlir-typed-regexp-record-rule','mlir-typed-regexp-record-rule-missing-member',
         'mlir-typed-regexp-record-choice','mlir-typed-regexp-record-choice-incompatible',
         'mlir-typed-regexp-record-variant','mlir-typed-regexp-record-variant-incompatible',
+        'mlir-typed-regexp-profile-helpers','mlir-typed-regexp-profile-helpers-incompatible',
         'mlir-typed-class-static-methods','mlir-typed-class-static-methods-mutation',
         'mlir-typed-class-unused-static-getter','mlir-typed-class-unused-static-getter-escape',
         'mlir-typed-class-static-construction','mlir-typed-class-static-construction-alias',
@@ -604,6 +605,7 @@ try {
                 'mlir-typed-regexp-record-rule-missing-member',
                 'mlir-typed-regexp-record-choice-incompatible',
                 'mlir-typed-regexp-record-variant-incompatible',
+                'mlir-typed-regexp-profile-helpers-incompatible',
                 'mlir-typed-class-static-methods-mutation',
                 'mlir-typed-class-unused-static-getter-escape',
                 'mlir-typed-class-static-construction-alias',
@@ -1978,6 +1980,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different profile storage'
+            }
+        }
+        if($fixture -eq 'mlir-typed-regexp-profile-helpers'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            foreach($method in 'forward','replace','read'){
+                if($typedOutput -notmatch "func.call @${method}_f\d+\([^\r\n]+ : \(!tsnet\.clr_record<"){
+                    throw "Expected a typed record passed to $method"
+                }
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different profile helper code'
             }
         }
         if($fixture -eq 'mlir-typed-string-replace'){
