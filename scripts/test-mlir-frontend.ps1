@@ -550,6 +550,7 @@ try {
         'mlir-typed-static-array-parameters','mlir-typed-static-array-parameters-replaced',
         'mlir-typed-static-scalar-results','mlir-typed-static-scalar-results-mixed','mlir-typed-static-scalar-results-missing',
         'mlir-typed-static-optional-record','mlir-typed-static-constructor-options','mlir-typed-static-constructor-options-mutation',
+        'mlir-typed-static-constructor-options-live',
         'mlir-typed-record-parameters-destructuring','mlir-typed-record-parameters-destructuring-getter',
         'mlir-typed-generic-class-construction','mlir-typed-generic-class-construction-mixed',
         'mlir-typed-class-method-arguments','mlir-typed-class-method-mixed-arguments',
@@ -602,6 +603,7 @@ try {
                 'mlir-typed-static-array-parameters-replaced',
                 'mlir-typed-static-scalar-results-mixed','mlir-typed-static-scalar-results-missing',
                 'mlir-typed-static-constructor-options-mutation',
+                'mlir-typed-static-constructor-options-live',
                 'mlir-typed-guarded-function-variants-escape','mlir-typed-guarded-function-variants-union',
                 'mlir-typed-nested-string-field-map-sparse','mlir-typed-nested-string-field-map-undefined',
                 'mlir-typed-nested-string-map-other-field','mlir-typed-nested-string-map-write',
@@ -708,6 +710,9 @@ try {
                 ($fixture -eq 'mlir-typed-static-constructor-options' -and
                  $typedOutput -notmatch 'func\.call @Parser_constructor_f\d+\(')){
                 throw 'Expected typed options on a static method and a direct constructor call when forwarding'
+            }
+            if($fixture -eq 'mlir-typed-static-constructor-options' -and $typedOutput -match '@Parser_parseInline_f\d+\('){
+                throw 'Expected the unused static method to be omitted'
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){

@@ -12,6 +12,12 @@ class Parser {
         const parser = new Parser(options);
         return parser.render(words);
     }
+
+    static parseInline(words: string[], options?: Options): unknown {
+        const parser = new Parser(options);
+        if (words.length === 0) return false;
+        return parser.render(words);
+    }
 }
 
 const parse = Parser.parse;

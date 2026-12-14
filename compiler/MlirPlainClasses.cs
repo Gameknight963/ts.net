@@ -241,6 +241,10 @@ internal sealed partial class MlirPlainClasses
         }
         var declarations = captures.Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         ILookup<int, (RootCallSites Sites, int Index)> closedHelperSites = null;
+        HashSet<int> nestedFunctionOwners = null;
+        bool HasNestedFunctions(int method) => (nestedFunctionOwners ??= List(c.functions)
+            .Concat(functionValues.SelectMany(group => group))
+            .Select(function => CallbackOwner(captures.Parents.at(function), c, captures)).ToHashSet()).Contains(method);
         ILookup<int, (RootCallSites Sites, int Index)> ClosedHelperSites() =>
             closedHelperSites ??= FindRootCallSites(c, captures, names, functionValues, incoming)
                 .Where(sites => captures.RootFunctions.ContainsKey(sites.Function.symbol) ||
@@ -950,6 +954,7 @@ internal sealed partial class MlirPlainClasses
             var staticReads = new Dictionary<int, (int ClassSymbol, int GetterSymbol)>();
             var staticCalls = new Dictionary<int, (int ClassSymbol, int MethodSymbol)>();
             var staticAliases = new Dictionary<int, (int ClassSymbol, Node Method)>();
+            var constructorSites = new List<(int ClassSite, int Use)>();
             int declaredInstanceType = N(klass.fourth).type;
             if (declaredInstanceType == 0) return;
             foreach (int classSite in classSites.Keys)
@@ -988,8 +993,22 @@ internal sealed partial class MlirPlainClasses
                         continue;
                     }
                 }
-                int instanceId = Parent(useId);
                 if (use.kind != NodeKind.Construct || use.left != reference || use.type == 0) return;
+                constructorSites.Add((classSite, useId));
+            }
+
+            // All class-name uses have been checked. Static methods with no
+            // call or alias cannot run, so their constructors have no callers.
+            var referencedStatics = staticCalls.Values.Select(call => call.MethodSymbol)
+                .Concat(staticAliases.Values.Select(alias => alias.Method.symbol)).ToHashSet();
+            var unusedStatics = staticMethods.Values.Where(method =>
+                !referencedStatics.Contains(N(method).symbol) && !names.Contains(N(method).symbol) &&
+                !HasNestedFunctions(method)).ToHashSet();
+            foreach (var (classSite, useId) in constructorSites)
+            {
+                if (unusedStatics.Count != 0 && unusedStatics.Contains(CallbackOwner(useId, c, captures))) continue;
+                var use = N(useId);
+                int instanceId = Parent(useId);
                 if (use.type != declaredInstanceType)
                 {
                     // The exact constructor binding fixes the class. Generic
@@ -2093,6 +2112,7 @@ internal sealed partial class MlirPlainClasses
             if (returningFactory != 0) ErasedFunctions.Add(N(returningFactory).symbol);
             foreach (int fn in new[] { factoryId, fieldsId, staticsId })
                 ErasedFunctions.Add(N(fn).symbol);
+            foreach (int method in unusedStatics) ErasedFunctions.Add(N(method).symbol);
             if (constructorBody != 0) Constructors.Add(constructorBody);
             else if (constructorId != 0) ErasedFunctions.Add(N(constructorId).symbol);
             VoidFunctions.UnionWith(voidFunctions);
@@ -2137,7 +2157,8 @@ internal sealed partial class MlirPlainClasses
                 captures.Captured.Remove(symbol);
             }
             StaticGettersNeedingReturnTypes.UnionWith(gettersNeedingTypes);
-            StaticMethodsNeedingReturnTypes.UnionWith(staticMethodsNeedingTypes);
+            StaticMethodsNeedingReturnTypes.UnionWith(staticMethodsNeedingTypes.Where(method =>
+                !unusedStatics.Contains(get_symbol(method, c).function)));
             foreach (int symbol in instanceSymbols) Instances.Add(symbol, layout);
             foreach (int symbol in localInstances) LocalInstances.Add(symbol, layout);
             foreach (int symbol in helperParameters.Keys) LocalInstances.Add(symbol, layout);
@@ -2156,9 +2177,10 @@ internal sealed partial class MlirPlainClasses
             foreach (int index in indices) ListReads.Add(index, layout);
             foreach (var (method, receiver) in methodReceivers)
             {
+                int functionId = get_symbol(method, c).function;
+                if (unusedStatics.Contains(functionId)) continue;
                 Methods.Add(method);
                 if (receiver != 0) Receivers.Add(receiver, layout);
-                int functionId = get_symbol(method, c).function;
                 if (instanceGetters.Contains(functionId)) continue;
                 var function = N(functionId);
                 HasClassArrayMethods |= get_type(function.type, c).kind == TypeKind.Array ||
