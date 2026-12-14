@@ -96,6 +96,13 @@ internal sealed partial class MlirPlainClasses
             ? (condition, !negated) : default;
     }
 
+    static bool IsIfAssignment(int assignment, Compiler c, Vector<int> parents, int[] incoming)
+    {
+        int branch = parents.at(assignment);
+        return branch != 0 && incoming[branch] == 1 &&
+            get_node(branch, c) is { kind: NodeKind.If } test && test.left == assignment;
+    }
+
     sealed class OptionalRecordParameter(int body)
     {
         internal readonly int Body = body;
@@ -1474,8 +1481,10 @@ internal sealed partial class MlirPlainClasses
                         break;
                     }
                 }
+                bool condition = IsMutableRecordLocal(binding) && !captures.Captured.Contains(symbol) &&
+                    IsIfAssignment(id, c, captures.Parents, incoming);
                 if (incoming[reference] != 1 || incoming[id] != 1 ||
-                    !captures.DiscardedAssignment(id, c, incoming) || !consumed.Add(reference))
+                    !condition && !captures.DiscardedAssignment(id, c, incoming) || !consumed.Add(reference))
                 {
                     binding.Unsupported = true;
                     break;
@@ -1662,8 +1671,8 @@ internal sealed partial class MlirPlainClasses
             int owner = ReturnOwner(declaration);
             return owner != 0 && captures.ReadsHaveValue(lexical.IsParameter ? 0 : declaration, false,
                 [read], [], c, incoming, parameterBody: lexical.IsParameter ? N(owner).left : 0,
-                presenceOnTrue: condition => condition != 0 && N(condition) is { kind: NodeKind.Name } name &&
-                    name.symbol == symbol ? true : null,
+                presenceOnTrue: condition => condition != 0 && (binding.Rebindings.Contains(condition) ||
+                    N(condition) is { kind: NodeKind.Name } name && name.symbol == symbol) ? true : null,
                 clears: binding.Optional?.Rebindings ?? binding.Rebindings);
         }
 
@@ -2148,7 +2157,8 @@ internal sealed partial class MlirPlainClasses
             }
             int declaration = declarations[lexical.Storage.symbol].Single().Key;
             return captures.ReadsHaveValue(declaration, false, accesses, [], c, incoming,
-                presenceOnTrue: test => tests.TryGetValue(test, out bool present) ? present : null,
+                presenceOnTrue: test => binding.Rebindings.Contains(test) ? true :
+                    tests.TryGetValue(test, out bool present) ? present : null,
                 clears: binding.Rebindings);
         }
         var copySources = recordCopyInputs.ToDictionary(input => input, input => Origin(input));

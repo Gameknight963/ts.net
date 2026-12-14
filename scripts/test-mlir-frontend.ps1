@@ -582,6 +582,7 @@ try {
         'mlir-typed-saved-list-record-local-override',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
         'mlir-typed-class-list-record-producers',
+        'mlir-typed-guarded-mutable-records','mlir-typed-guarded-mutable-records-missing',
         'mlir-typed-class-list-guarded-producers','mlir-typed-class-list-guarded-producers-unguarded',
         'mlir-typed-class-list-guarded-producers-destructuring',
         'mlir-typed-class-union-record-lists','mlir-typed-class-union-record-lists-own-keys',
@@ -684,6 +685,7 @@ try {
                 'mlir-typed-class-record-lists-early-read',
                 'mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
                 'mlir-typed-saved-list-record-local-override',
+                'mlir-typed-guarded-mutable-records-missing',
                 'mlir-typed-class-list-arguments-other-source',
                 'mlir-typed-class-list-guarded-producers-unguarded',
                 'mlir-typed-class-union-record-lists-own-keys',
@@ -1071,6 +1073,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different guarded record pushes'
+            }
+        }
+        if($fixture -eq 'mlir-typed-guarded-mutable-records'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $body=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Lexer_append_f\d+\(.*?^  \}').Value
+            if([regex]::Matches($body,'func\.call @readToken_f\d+\([^\r\n]+ -> !tsnet\.clr_record<').Count -ne 2 -or
+                [regex]::Matches($body,'"tsnet\.clr_list_append"').Count -ne 2 -or
+                $body -match 'func\.call @__tsnet_(?:call|invoke|truthy)\('){
+                throw 'Expected two typed producer calls with guarded record appends'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different mutable record guards'
             }
         }
         if($fixture -eq 'mlir-typed-class-list-record-producers'){

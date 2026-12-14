@@ -101,7 +101,12 @@ internal sealed partial class MlirCapturePlan
             {
                 if (followKnownBranches && KnownBranches.TryGetValue(id, out bool taken))
                     return Walk(taken ? node.right : node.third, ref assigned);
-                if (!ReadsAreAssigned(node.left, assigned)) return false;
+                if (clears?.Contains(node.left) == true)
+                {
+                    // The RHS reads the old value, but neither branch inherits its presence.
+                    if (!WalkExpression(node.left, ref assigned)) return false;
+                }
+                else if (!ReadsAreAssigned(node.left, assigned)) return false;
                 bool? present = presenceOnTrue?.Invoke(node.left);
                 var yes = assigned || present == true;
                 var no = assigned || present == false;

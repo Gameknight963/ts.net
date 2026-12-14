@@ -2640,12 +2640,13 @@ internal sealed partial class MlirPlainClasses
                 classListReturnStatements ??= Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Return)
                     .ToLookup(id => CallbackOwner(id, c, captures));
 
-            (int Literal, Field[] Fields)[] DescribeListProducer(int item)
+            (int Literal, Field[] Fields)[] DescribeListProducer(int item) => DescribeProducer(item, 48);
+
+            (int Literal, Field[] Fields)[] DescribeProducer(int source, int budget)
             {
-                int source = item;
-                for (int budget = 48; ; budget--)
+                for (; ; budget--)
                 {
-                    if (budget == 0 || incoming[source] != 1) return [];
+                    if (budget <= 0 || incoming[source] != 1) return [];
                     var reference = N(source);
                     if (RecordAsAssertion(reference, c))
                     {
@@ -2657,9 +2658,10 @@ internal sealed partial class MlirPlainClasses
                         return [];
                     var (declaration, binding) = declarations[reference.symbol].Single();
                     if (binding is not { IsVar: false, IsParameter: false, Scope: > 0,
-                            Source: { kind: NodeKind.Variable, constant: true, left: not 0 } local } ||
+                            Source: { kind: NodeKind.Variable, left: not 0 } local } ||
                         CallbackOwner(declaration, c, captures) != CallbackOwner(source, c, captures) ||
                         !captures.BindingPrecedes(declaration, source, incoming, c)) return [];
+                    if (!local.constant) return DescribeMutableProducer(declaration, local, budget - 1);
                     source = local.left;
                 }
                 if (N(source).kind == NodeKind.Object)
@@ -2695,6 +2697,34 @@ internal sealed partial class MlirPlainClasses
                         LiteralFields(exit, c, leafStorage: value => OptionalStringStorage(value, c)) is not {} exitFields)
                         return [];
                     rows.Add((exit, exitFields));
+                }
+                return rows.ToArray();
+            }
+
+            (int Literal, Field[] Fields)[] DescribeMutableProducer(int declaration, Node local, int budget)
+            {
+                if (budget == 0) return [];
+                var inputs = new List<int> { local.left };
+                foreach (int reference in names[local.symbol])
+                {
+                    if (SkipOptionUse(reference) || captures.InDeadBranch(reference, c, incoming)) continue;
+                    int store = Parent(reference);
+                    var assignment = N(store);
+                    if (assignment.left != reference || assignment.kind is not (NodeKind.Assign or NodeKind.Update)) continue;
+                    if (incoming[reference] != 1 || incoming[store] != 1 ||
+                        !MlirCapturePlan.PlainAssignment(assignment, c) ||
+                        !captures.BindingPrecedes(declaration, reference, incoming, c) ||
+                        !(captures.DiscardedAssignment(store, c, incoming) ||
+                            IsIfAssignment(store, c, captures.Parents, incoming))) return [];
+                    inputs.Add(assignment.right);
+                }
+                var rows = new List<(int Literal, Field[] Fields)>();
+                foreach (int input in inputs)
+                {
+                    if (MlirCapturePlan.IsExplicitUndefined(input, c)) continue;
+                    var described = DescribeProducer(input, budget);
+                    if (described.Length == 0) return [];
+                    rows.AddRange(described);
                 }
                 return rows.ToArray();
             }
