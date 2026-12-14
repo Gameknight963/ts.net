@@ -82,3 +82,39 @@ const first = new Lexer();
 const second = new Lexer();
 console.log(first.add("", ""), first.add("word", "tail"), first.add("again", ""), second.add("other", ""));
 console.log(first.textAt(0), first.textAt(1), first.textAt(2), second.textAt(0));
+
+class LinkedTokenizer {
+    lexer!: LinkedLexer;
+
+    scan(text: string): Entry | undefined {
+        if (text !== "") return { text: this.lexer.prefix + text };
+    }
+}
+
+class LinkedLexer {
+    readonly tokenizer: LinkedTokenizer;
+    readonly prefix: string;
+    private entries: Entry[];
+
+    constructor(prefix: string) {
+        this.prefix = prefix;
+        this.entries = [];
+        this.tokenizer = new LinkedTokenizer();
+        this.tokenizer.lexer = this;
+    }
+
+    add(text: string): number {
+        const value = this.tokenizer.scan(text);
+        if (value) this.entries.push(value);
+        return this.entries.length;
+    }
+
+    textAt(index: number): string {
+        return this.entries[index].text;
+    }
+}
+
+const linkedFirst = new LinkedLexer("a:");
+const linkedSecond = new LinkedLexer("b:");
+console.log(linkedFirst.add(""), linkedFirst.add("word"), linkedSecond.add("other"));
+console.log(linkedFirst.textAt(0), linkedSecond.textAt(0));

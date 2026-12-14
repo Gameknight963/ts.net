@@ -2330,6 +2330,11 @@ internal sealed partial class MlirPlainClasses
                 if (N(source) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } invocation ||
                     incoming[source] != 1 || incoming[invocation.left] != 1) return [];
                 var witnesses = ClosedHelperSites()[source];
+                // A linked receiver's class audits this call when it selects its layout.
+                if (!witnesses.Any() && nominal && N(invocation.left) is { kind: NodeKind.Property } member &&
+                    reads.TryGetValue(member.left, out var receiver) &&
+                    linked.Reads.TryGetValue(member.left, out var link) && ReferenceEquals(receiver, link.Field))
+                    witnesses = ClassMethodSites()[source];
                 Node function;
                 if (witnesses.Count() == 1)
                     function = witnesses.Single().Sites.Function;
