@@ -184,7 +184,13 @@ public sealed class TypedStringArray
         return value;
     }
 
-    public static bool TryAppendRange(TypedStringArray destination, TypedStringArray source, double start, double end)
+    public static bool TryAppendRange(TypedStringArray destination, TypedStringArray source, double start, double end) =>
+        TryAppendRange(destination, source, start, end, omitEmpty: false);
+
+    public static bool TryAppendNonEmptyRange(TypedStringArray destination, TypedStringArray source, double start, double end) =>
+        TryAppendRange(destination, source, start, end, omitEmpty: true);
+
+    static bool TryAppendRange(TypedStringArray destination, TypedStringArray source, double start, double end, bool omitEmpty)
     {
         if (destination == null || source == null || ReferenceEquals(destination, source) ||
             !(start >= 0 && end > start && end <= source.storage.Elements.Length) ||
@@ -194,13 +200,32 @@ public sealed class TypedStringArray
         ref var output = ref destination.storage.Elements;
         if (end > input.Dense.Length || output.Length > output.Dense.Length ||
             ReferenceEquals(input.Dense, output.Dense)) return false;
-        int count = (int)(end - start);
+        var items = input.Dense.AsSpan((int)start, (int)(end - start));
+        int count = items.Length;
+        if (omitEmpty && count > output.Dense.Length - (int)output.Length)
+        {
+            // Reserve once without allocating space for a mostly empty source.
+            count = 0;
+            foreach (string item in items)
+                if (!string.IsNullOrEmpty(item)) count++;
+        }
         long length = (long)output.Length + count;
         if (length > Array.MaxLength) return false;
         if (length > output.Dense.Length)
             output.Reserve((int)Math.Min(Array.MaxLength, Math.Max(length, Math.Max(4, 2L * output.Dense.Length))));
-        input.Dense.AsSpan((int)start, count).CopyTo(output.Dense.AsSpan((int)output.Length));
-        output.Length = (uint)length;
+        int position = (int)output.Length;
+        if (omitEmpty)
+        {
+            var dense = output.Dense;
+            foreach (string item in items)
+                if (!string.IsNullOrEmpty(item)) dense[position++] = item;
+            output.Length = (uint)position;
+        }
+        else
+        {
+            items.CopyTo(output.Dense.AsSpan(position));
+            output.Length = (uint)length;
+        }
         return true;
     }
 }

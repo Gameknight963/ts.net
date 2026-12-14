@@ -306,7 +306,8 @@ internal static partial class MlirAssemblyEmitter
                 "Read" => Signature(Kind.OptionalString, Kind.StringArray, Kind.Number),
                 "Write" => Signature(Kind.Void, Kind.StringArray, Kind.Number, Kind.OptionalString),
                 "Push" => Signature(Kind.Double, Kind.StringArray, Kind.OptionalString),
-                "TryAppendRange" => Signature(Kind.Boolean, Kind.StringArray, Kind.StringArray, Kind.Double, Kind.Double),
+                "TryAppendRange" or "TryAppendNonEmptyRange" =>
+                    Signature(Kind.Boolean, Kind.StringArray, Kind.StringArray, Kind.Double, Kind.Double),
                 "Pop" => Signature(Kind.OptionalString, Kind.StringArray),
                 "Join" => Signature(Kind.String, Kind.StringArray, Kind.String),
                 "RequireReceiver" => Signature(Kind.StringArray, Kind.StringArray, Kind.String),

@@ -85,3 +85,30 @@ function appendStrings(): void {
     console.log(wide.length, wide[10000], wide[10001]);
 }
 appendStrings();
+
+function appendNonEmpty(): void {
+    const filtered: string[] = ["prefix"];
+    const withHoles: string[] = new Array<string>(4);
+    withHoles[1] = "";
+    withHoles[2] = "dense";
+    for (let i = 0; i < withHoles.length; ++i) {
+        if (withHoles[i]) filtered.push(withHoles[i]);
+    }
+    withHoles[0.5] = "fractional";
+    for (let i = 0.5; i < 2.5; ++i) {
+        if (withHoles[i]) filtered.push(withHoles[i]);
+    }
+    withHoles[10000] = "sparse";
+    for (let i = 9999; i < 10002; ++i) {
+        if (withHoles[i]) filtered.push(withHoles[i]);
+    }
+    const empty: string[] = ["", ""];
+    for (let i = 0; i < empty.length; ++i) {
+        if (empty[i]) filtered.push(empty[i]);
+    }
+    for (let i = 0; i < 2; ++i) {
+        if (filtered[i]) filtered.push(filtered[i]);
+    }
+    console.log(filtered.join("|"), filtered.length);
+}
+appendNonEmpty();

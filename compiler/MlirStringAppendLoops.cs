@@ -24,15 +24,26 @@ internal sealed partial class MlirFrontend
                 step is not { kind: NodeKind.Update, left: not 0, right: 0 } ||
                 owner.Op(step) != "++" || !Counter(step.left)) return false;
 
-            var body = N(loop.fourth);
-            var statement = body.kind == NodeKind.Block ? N(body.children) : body;
+            var statement = SingleStatement(loop.fourth);
+            int filter = 0;
+            if (statement is { kind: NodeKind.If, left: not 0, right: not 0, third: 0, fourth: 0, children: 0, next: 0 })
+            {
+                filter = statement.left;
+                statement = SingleStatement(statement.right);
+            }
             if (statement is not { kind: NodeKind.Expression, left: not 0, next: 0 }) return false;
             var call = N(statement.left);
             int destination = MlirCapturePlan.MethodReceiver(call, "push", C);
             if (destination == 0 || !SingleArgument(call.children) || !StringArrayName(destination)) return false;
             var read = N(call.children);
-            if (read is not { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
-                !StringArrayName(read.left) || !Counter(read.right)) return false;
+            if (!IndexedString(read)) return false;
+            if (filter != 0)
+            {
+                var test = N(filter);
+                int output = N(destination).symbol;
+                if (!IndexedString(test) || N(test.left).symbol != N(read.left).symbol ||
+                    !slots.ContainsKey(output) || Captured(output)) return false;
+            }
 
             int bound = condition.right;
             var limit = N(bound);
@@ -48,7 +59,7 @@ internal sealed partial class MlirFrontend
             Line($"cf.cond_br {hasItems.Name}, ^{tryCopy}, ^{done}");
 
             Mark(tryCopy);
-            var copied = Call("__tsnet_try_append_string_range", "i1",
+            var copied = Call(filter == 0 ? "__tsnet_try_append_string_range" : "__tsnet_try_append_nonempty_string_range", "i1",
                 Expression(destination), Expression(read.left), initial, end);
             Line($"cf.cond_br {copied.Name}, ^{done}, ^{fallback}");
 
@@ -63,6 +74,16 @@ internal sealed partial class MlirFrontend
             return true;
 
             bool Counter(int syntax) => N(syntax) is { kind: NodeKind.Name } name && name.symbol == binding.symbol;
+
+            Node SingleStatement(int syntax)
+            {
+                var node = N(syntax);
+                return node is { kind: NodeKind.Block, next: 0 } ? N(node.children) : node;
+            }
+
+            bool IndexedString(Node node) => node is
+                { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                StringArrayName(node.left) && Counter(node.right);
 
             bool NumberInput(int syntax)
             {
