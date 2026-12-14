@@ -41,6 +41,7 @@ type irBuilder struct {
 
 	moduleObjectInitializers map[*ast.Node][]moduleObjectInitializer
 	moduleObjectReads        map[*ast.Node]int
+	omittedClassMethods      map[*ast.Node]bool
 
 	nativeShapeViews      map[*checker.Type]bool
 	sourceTexts           map[int]int

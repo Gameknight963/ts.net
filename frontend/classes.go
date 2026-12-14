@@ -485,6 +485,9 @@ func (b *irBuilder) classValue(n *ast.Node) int {
 	staticFields := b.classInitializer(n, true, allClassFields)
 	last := 0
 	for _, member := range n.Members() {
+		if b.omittedClassMethods[member] {
+			continue
+		}
 		b.superSymbol, b.superStatic = previousSuper, previousStatic
 		storedDecorators := b.storeMemberDecorators(n, member)
 		b.superSymbol, b.superStatic = binding, false

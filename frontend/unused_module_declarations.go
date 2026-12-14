@@ -143,6 +143,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 	if len(unused) == 0 {
 		return nil, nil
 	}
+	omittedClassMethods := b.unusedClassMethods(entry, files)
 
 	var pending []*ast.Node
 	seenSymbols := map[*ast.Symbol]bool{}
@@ -202,7 +203,8 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 	visit = func(node *ast.Node) bool {
 		// A class base or a generic instantiation can refer to a runtime
 		// value even though the checker classifies the node as a type node.
-		if seenNodes[node] || (ast.IsTypeNode(node) && node.Kind != ast.KindExpressionWithTypeArguments) {
+		if seenNodes[node] || omittedClassMethods[node] ||
+			(ast.IsTypeNode(node) && node.Kind != ast.KindExpressionWithTypeArguments) {
 			return false
 		}
 		seenNodes[node] = true
@@ -267,6 +269,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 		}
 	}
 	b.directNamespaceCalls = directCalls
+	b.omittedClassMethods = omittedClassMethods
 	b.prepareModuleObjectReads(files, unused, objectFields, projections)
 	return unused, pureNamespaces
 }
