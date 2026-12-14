@@ -543,6 +543,7 @@ try {
         'mlir-typed-class-helper-arguments','mlir-typed-class-helper-mixed-arguments',
         'mlir-typed-class-instance-fields','mlir-typed-class-instance-field-reassignment',
         'mlir-typed-linked-classes','mlir-typed-linked-class-reassignment',
+        'mlir-typed-shared-constructor-options','mlir-typed-shared-constructor-options-rebound',
         'mlir-typed-record-parameters-destructuring','mlir-typed-record-parameters-destructuring-getter',
         'mlir-typed-generic-class-construction','mlir-typed-generic-class-construction-mixed',
         'mlir-typed-class-method-arguments','mlir-typed-class-method-mixed-arguments',
@@ -588,6 +589,7 @@ try {
                 'mlir-typed-class-method-mixed-arguments',
                 'mlir-typed-default-class-argument-null',
                 'mlir-typed-class-method-variants-replaced',
+                'mlir-typed-shared-constructor-options-rebound',
                 'mlir-typed-guarded-function-variants-escape','mlir-typed-guarded-function-variants-union',
                 'mlir-typed-nested-string-field-map-sparse','mlir-typed-nested-string-field-map-undefined',
                 'mlir-typed-nested-string-map-other-field','mlir-typed-nested-string-map-write',
@@ -686,6 +688,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different class field code'
+            }
+        }
+        if($fixture -eq 'mlir-typed-shared-constructor-options'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $slot=[regex]::Match($typedOutput,'func\.call @makeDefaults_f\d+\([^\r\n]*\r?\n\s*"tsnet\.static_initialize"\([^\r\n]+\{slot = "(\d+)"\}').Groups[1].Value
+            if(!$slot -or [regex]::Matches($typedOutput,'func\.call @makeDefaults_f\d+\(').Count -ne 2 -or
+                [regex]::Matches($typedOutput,('"tsnet\.static_read"\(\) \{slot = "' + $slot + '"\}')).Count -ne 3){
+                throw 'Expected one shared typed defaults slot and a separate factory call for explicit options'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different constructor defaults'
             }
         }
         if($fixture -eq 'mlir-typed-linked-classes'){

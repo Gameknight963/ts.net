@@ -14,7 +14,13 @@ internal sealed partial class MlirPlainClasses
         int CallbackFirstOptions = 0);
     internal sealed record FactoryArgument(int Parameter, string Storage, int Expression);
     internal sealed record ArrayField(string Storage, int Initializer, int[] Reads, int[] Writes);
-    readonly record struct RetainedOptions(int Parameter, int Position, int Reference, int Source, int Empty, Field[] Layout);
+    readonly record struct RetainedOptions(int Parameter, int Position, int Reference, int Source, int Fallback, Field[] Layout);
+    readonly HashSet<int> sharedPayloadBindings = [];
+    readonly HashSet<int> requiredSharedFallbackReads = [];
+    readonly HashSet<int> provedSharedFallbackReads = [];
+    readonly HashSet<int> sharedPayloadFactories = [];
+    readonly HashSet<int> requiredPayloadFactoryCalls = [];
+    readonly HashSet<int> provedPayloadFactoryCalls = [];
     sealed record ClassDefinition(int Factory, int Fields, int Statics, Node Binding, Node Class,
         int StaticRead, int ResultRead, HashSet<int> Brands);
     internal readonly HashSet<int> ErasedFunctions = [];
@@ -82,6 +88,10 @@ internal sealed partial class MlirPlainClasses
     {
         if (unclaimedClassFieldConstructions.Count != 0)
             throw new MlirTypedRejectionException("Dynamic code is disabled. A class field needs a proven class layout.");
+        if (!requiredSharedFallbackReads.IsSubsetOf(provedSharedFallbackReads))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A shared options record needs a proven layout at every use.");
+        if (!requiredPayloadFactoryCalls.IsSubsetOf(provedPayloadFactoryCalls))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. An options factory needs a proven result layout at every call.");
         if (!requiredLinkedClasses.SetEquals(LinkedClassLayouts.Values) ||
             !requiredLinkedReads.All(Reads.ContainsKey) || !requiredLinkedWrites.All(Writes.ContainsKey) ||
             !requiredLinkedWrites.IsSubsetOf(provedLinkedWriteValues) ||
@@ -438,6 +448,8 @@ internal sealed partial class MlirPlainClasses
             var payloadLiterals = new Dictionary<int, Field[]>();
             var payloadBindings = new Dictionary<int, (MlirLexicalBinding Binding, Field[] Layout)>();
             var payloadInputs = new Dictionary<int, Field[]>();
+            var payloadFactories = new Dictionary<int, (RootCallSites Sites, Field[] Layout)>();
+            var payloadFactoryCalls = new HashSet<int>();
             var payloadArrayInitializers = new Dictionary<int, Field>();
             var payloadSlots = new Dictionary<int, string>();
             var equivalentPayloadSlots = new HashSet<(int, int)>();
@@ -448,6 +460,7 @@ internal sealed partial class MlirPlainClasses
             var emptyRecordAssertions = new HashSet<int>();
             var optionalPayloadParameters = new HashSet<int>();
             var deferredPayloadUses = new List<(int Syntax, Field[] Layout)>();
+            var sharedFallbackReads = new HashSet<int>();
             var initialBrands = new HashSet<int>();
             var uninitializedFields = new HashSet<int>();
             var arrayFields = new List<Field>();
@@ -1113,7 +1126,8 @@ internal sealed partial class MlirPlainClasses
                 var fallback = N(syntax);
                 return incoming[syntax] == 1 &&
                     fallback is { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
-                    HasOp(fallback, "||") && incoming[fallback.right] == 1 && EmptyPayloadLiteral(fallback.right)
+                    HasOp(fallback, "||") && incoming[fallback.right] == 1 &&
+                    N(fallback.right).kind is NodeKind.Object or NodeKind.Name
                     ? RecordReceiverNameNode(fallback.left, incoming, c) : 0;
             }
 
@@ -1122,6 +1136,21 @@ internal sealed partial class MlirPlainClasses
 
             Field[] ConstructorPayloadLayout(int syntax, int declaredType)
             {
+                // Follow bindings for the layout only. The emitter still
+                // reads the original fallback at the short-circuit branch.
+                int budget = 48;
+                while (N(syntax) is { kind: NodeKind.Name } name)
+                {
+                    if (budget-- == 0 || declarations[name.symbol].Count() != 1 ||
+                        declarations[name.symbol].Single().Value is not
+                            { Scope: 0, IsVar: false, IsParameter: false, Source: { left: not 0 } binding }) return null;
+                    syntax = binding.left;
+                }
+                if (N(syntax).kind == NodeKind.Call)
+                {
+                    if (!PayloadFactory(syntax, out _, out int result)) return null;
+                    syntax = result;
+                }
                 var literal = PayloadLiteral(syntax);
                 if (literal == null) return null;
                 var shape = get_type(declaredType, c);
@@ -1154,6 +1183,17 @@ internal sealed partial class MlirPlainClasses
                 }).ToArray();
             }
 
+            bool PayloadFactory(int call, out RootCallSites sites, out int result)
+            {
+                sites = default;
+                result = 0;
+                var witnesses = ClosedHelperSites()[call];
+                if (witnesses.Count() != 1) return false;
+                sites = witnesses.Single().Sites;
+                result = SoleReturn(sites.Function, c);
+                return N(result).kind == NodeKind.Object;
+            }
+
             void MatchPayloadSlot(Field field, Field other)
             {
                 int left = field.PayloadSlot, right = other.PayloadSlot;
@@ -1162,14 +1202,15 @@ internal sealed partial class MlirPlainClasses
                 else equivalentPayloadSlots.Add((left, right));
             }
 
-            bool MatchPayloadLayout(Field[] left, Field[] right)
+            bool MatchPayloadLayout(Field[] left, Field[] right, bool shared = false)
             {
                 if (!SameFieldLayout(left, right)) return false;
                 foreach (var field in left)
                 {
                     var other = right.First(member => member.Name == field.Name);
+                    if (shared && field.Optional != other.Optional) return false;
                     MatchPayloadSlot(field, other);
-                    if (field.Nested != null) MatchPayloadLayout(field.Nested, other.Nested);
+                    if (field.Nested != null && !MatchPayloadLayout(field.Nested, other.Nested, shared)) return false;
                 }
                 return true;
             }
@@ -1185,7 +1226,9 @@ internal sealed partial class MlirPlainClasses
                 var source = N(declarationId);
                 if (payloadBindings.TryGetValue(source.symbol, out var existing))
                     return MatchPayloadLayout(existing.Layout, layout);
-                if (source.kind != NodeKind.Variable || !source.constant || source.left == 0 || source.fourth != 0 ||
+                if (sharedPayloadBindings.Contains(source.symbol))
+                    return MatchPayloadLayout(Instances[source.symbol], layout, shared: true);
+                if (source.kind != NodeKind.Variable || source.left == 0 || source.fourth != 0 ||
                     !captures.Declarations.TryGetValue(declarationId, out var lexical) ||
                     lexical.IsVar || lexical.IsParameter || !Binding(declarationId) && !LocalConstant(declarationId) ||
                     Instances.ContainsKey(source.symbol) || LocalInstances.ContainsKey(source.symbol)) return false;
@@ -1276,7 +1319,7 @@ internal sealed partial class MlirPlainClasses
                 if (payloadInputs.TryGetValue(syntax, out var existing)) return MatchPayloadLayout(existing, expected);
                 payloadInputs.Add(syntax, expected);
                 if (retainedOptions.TryGetValue(syntax, out var option))
-                    return MatchPayloadLayout(option.Layout, expected) && AcceptPayloadInput(option.Empty, expected, budget - 1);
+                    return MatchPayloadLayout(option.Layout, expected) && AcceptPayloadInput(option.Fallback, expected, budget - 1);
                 if (emptyRecordAssertions.Contains(syntax))
                     return AcceptPayloadInput(N(syntax).left, expected, budget - 1);
                 var value = N(syntax);
@@ -1324,6 +1367,18 @@ internal sealed partial class MlirPlainClasses
                 {
                     var binding = declarations[value.symbol];
                     return binding.Count() == 1 && BindPayload(binding.Single().Key, expected, budget);
+                }
+                if (value.kind == NodeKind.Call && PayloadFactory(syntax, out var sites, out int result))
+                {
+                    int symbol = sites.Function.symbol;
+                    payloadFactoryCalls.Add(syntax);
+                    if (payloadFactories.TryGetValue(symbol, out var factory))
+                        return MatchPayloadLayout(factory.Layout, expected, shared: true);
+                    if (sharedPayloadFactories.Contains(symbol))
+                        return MatchPayloadLayout(RecordResults[symbol], expected, shared: true);
+                    if (RecordResults.ContainsKey(symbol)) return false;
+                    payloadFactories.Add(symbol, (sites, expected));
+                    return AcceptPayloadInput(result, expected, budget - 1);
                 }
                 // Resolve field reads and assignment results after collecting the class uses.
                 return value.kind is NodeKind.Property or NodeKind.Assign;
@@ -1773,8 +1828,17 @@ internal sealed partial class MlirPlainClasses
                     continue;
                 }
                 int parent = Parent(use.Syntax);
-                if (N(use.Syntax).kind != NodeKind.Name || incoming[use.Syntax] != 1 || incoming[parent] != 1 ||
-                    N(parent).kind != NodeKind.Construct || !List(N(parent).children).Contains(use.Syntax) ||
+                var reference = N(use.Syntax);
+                if (reference.kind != NodeKind.Name || incoming[use.Syntax] != 1 || incoming[parent] != 1) return;
+                if (N(parent).right == use.Syntax && RetainedOptionReference(parent) != 0 &&
+                    payloadBindings.TryGetValue(reference.symbol, out var defaults) && defaults.Binding.Scope == 0)
+                {
+                    // Another constructor may use the same module record.
+                    // Require that constructor to prove this exact read too.
+                    sharedFallbackReads.Add(use.Syntax);
+                    continue;
+                }
+                if (N(parent).kind != NodeKind.Construct || !List(N(parent).children).Contains(use.Syntax) ||
                     !payloadConstructorArguments.TryAdd(use.Syntax, use.Layout)) return;
             }
             foreach (var (syntax, expected) in payloadInputs)
@@ -1913,9 +1977,18 @@ internal sealed partial class MlirPlainClasses
             VoidFunctions.UnionWith(voidFunctions);
             ConstructorRecordParameters.UnionWith(recordParameters);
             OptionalRecordParameters.UnionWith(optionalPayloadParameters);
+            requiredSharedFallbackReads.UnionWith(sharedFallbackReads);
+            provedPayloadFactoryCalls.UnionWith(payloadFactoryCalls);
+            foreach (var (symbol, factory) in payloadFactories)
+            {
+                RecordResults.Add(symbol, factory.Layout);
+                sharedPayloadFactories.Add(symbol);
+                requiredPayloadFactoryCalls.UnionWith(factory.Sites.Calls);
+            }
             foreach (var option in retainedOptions.Values)
             {
                 OptionalRecordParameters.Add(N(option.Reference).symbol);
+                provedSharedFallbackReads.Add(option.Fallback);
                 if (option.Source != option.Reference) RecordAssertions.Add(option.Source);
             }
             if (routing is {} normalized)
@@ -2011,6 +2084,7 @@ internal sealed partial class MlirPlainClasses
                 if (entry.Binding.Scope == 0)
                 {
                     Instances.Add(symbol, entry.Layout);
+                    sharedPayloadBindings.Add(symbol);
                     captures.Captured.Remove(symbol);
                 }
                 else LocalInstances.Add(symbol, entry.Layout);
