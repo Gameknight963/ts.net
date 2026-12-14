@@ -604,6 +604,7 @@ internal sealed partial class MlirPlainClasses
                 var owners = methodCandidates.SelectMany(candidate => candidate.Bodies.Select(body => (body, candidate.Bodies[0])))
                     .ToDictionary(pair => pair.body, pair => pair.Item2);
                 var callees = methodCandidates.SelectMany(candidate => MemberAccesses(candidate.Name)
+                    .Where(CanCallMethod)
                     .Select(access => (Caller: owners.GetValueOrDefault(UniqueEnclosingFunction(access)), Callee: candidate.Bodies[0])))
                     .ToLookup(use => use.Caller, use => use.Callee);
                 var reachable = new HashSet<int>();
@@ -616,6 +617,11 @@ internal sealed partial class MlirPlainClasses
                     unusedMethods.Add(candidate.Bodies[0]);
                     if (candidate.Bodies.Length > 1) unusedMethodBodies.UnionWith(candidate.Bodies);
                 }
+
+                // Ordinary methods can only be bound as direct callees. The
+                // receiver audit still rejects other observations of a method.
+                bool CanCallMethod(int access) => incoming[access] != 1 ||
+                    N(Parent(access)) is { kind: NodeKind.Call } call && call.left == access;
 
                 int[] OmissionBodies(int method)
                 {

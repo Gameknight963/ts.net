@@ -50,3 +50,6 @@ console.log("a|b".replace(/\|/g, (match, offset, input) => {
     let index = offset;
     return --index >= 0 && input[index] === "a" ? ":" : match;
 }));
+
+const unrelated = { diagnosticMessage: "unrelated record" };
+console.log(unrelated.diagnosticMessage.toUpperCase());
