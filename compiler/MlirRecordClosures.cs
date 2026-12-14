@@ -1485,7 +1485,8 @@ internal sealed partial class MlirCapturePlan
         CallbackBooleanLocals.Contains(symbol) ||
         TypedCallbackBindings.ContainsKey(symbol) || ProjectedCallbackBindings.Contains(symbol) ||
         ReturnedClosureBindings.ContainsKey(symbol) || TypedArrayBindings.ContainsKey(symbol) ||
-        PlainClasses.Instances.ContainsKey(symbol) || PlainClasses.LocalInstances.ContainsKey(symbol);
+        PlainClasses.Instances.ContainsKey(symbol) || PlainClasses.LocalInstances.ContainsKey(symbol) ||
+        PlainClasses.LocalRecordChoices.ContainsKey(symbol);
 
     void PlanMutableReturnedClosures(Compiler c)
     {

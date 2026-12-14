@@ -190,6 +190,9 @@ internal sealed partial class MlirCapturePlan
         var recordReads = new Dictionary<int, MlirPlainClasses.Field>();
         var recordWrites = new Dictionary<int, MlirPlainClasses.Field>();
         var recordAssignments = new HashSet<int>();
+        var pendingRecordChoices = new HashSet<int>();
+        var localRecordChoices = new Dictionary<int, MlirPlainClasses.RecordChoice>();
+        var recordChoiceReads = new Dictionary<int, MlirPlainClasses.RecordChoiceRead>();
         var requiredRecords = new List<(int Id, MlirPlainClasses.Field[] Layout)>();
         var recordMethods = new HashSet<int>();
         var recordMethodCalls = new Dictionary<int, int>();
@@ -366,7 +369,7 @@ internal sealed partial class MlirCapturePlan
         // the complete set before publishing any of the representations.
         foreach (var argument in methodArguments)
             if (!BindKnownArgument(argument.Call, argument.Value, argument.Layout)) return;
-        if (pending.Count != 0 || recordWork.Count != 0 || arrayWork.Count != 0) return;
+        if (pending.Count != 0 || recordWork.Count != 0 || arrayWork.Count != 0 || pendingRecordChoices.Count != 0) return;
         if (!arrayValues.IsSubsetOf(Reachable(arrayLiterals, arrayFlow))) return;
         foreach (var (method, sites) in recordMethodSites)
             if (functionResults.Contains(method))
@@ -405,6 +408,8 @@ internal sealed partial class MlirCapturePlan
         foreach (var (symbol, layout) in recordResults) PlainClasses.RecordResults.Add(symbol, layout);
         foreach (var (id, initializers) in recordInitializers) PlainClasses.RecordInitializers.Add(id, initializers);
         foreach (var (id, field) in recordReads) PlainClasses.Reads.Add(id, field);
+        foreach (var (symbol, choice) in localRecordChoices) PlainClasses.LocalRecordChoices.Add(symbol, choice);
+        foreach (var (id, choice) in recordChoiceReads) PlainClasses.RecordChoiceReads.Add(id, choice);
         foreach (var (id, field) in recordWrites) PlainClasses.Writes.Add(id, field);
         PlainClasses.Methods.UnionWith(recordMethods);
         foreach (var (call, method) in recordMethodCalls) PlainClasses.Calls.Add(call, method);
@@ -1056,9 +1061,16 @@ internal sealed partial class MlirCapturePlan
             if (consumer.kind == NodeKind.Conditional && (consumer.right == id || consumer.third == id))
             {
                 int other = consumer.right == id ? consumer.third : consumer.right;
-                requiredRecords.Add((other, layout));
                 if (N(other).kind == NodeKind.Object && !AddRecordLiteral(other)) return false;
-                return QueueRecord(parent, layout);
+                if (!recordValues.TryGetValue(consumer.right, out var first) ||
+                    !recordValues.TryGetValue(consumer.third, out var second))
+                {
+                    pendingRecordChoices.Add(parent);
+                    return true;
+                }
+                pendingRecordChoices.Remove(parent);
+                return MlirPlainClasses.SameFieldLayout(first, second)
+                    ? QueueRecord(parent, first) : BindRecordChoice(parent, first, second);
             }
             if (consumer.right == id && OrdinaryRecordAssignment(consumer))
             {
@@ -1073,21 +1085,61 @@ internal sealed partial class MlirCapturePlan
             if (consumer is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } ||
                 consumer.left != id || incoming[parent] != 1 ||
                 layout.FirstOrDefault(field => field.Name == consumer.name) is not { } field) return false;
-            int write = Parent(parent);
+            return UseRecordProperty(parent, field);
+        }
+
+        bool BindRecordChoice(int conditional, MlirPlainClasses.Field[] first, MlirPlainClasses.Field[] second)
+        {
+            int declarationId = Parent(conditional);
+            var declaration = N(declarationId);
+            if (incoming[conditional] != 1 || N(conditional) is not
+                { left: not 0, right: not 0, third: not 0, fourth: 0, children: 0 } || declaration is not
+                { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } ||
+                declaration.left != conditional || !Declarations.TryGetValue(declarationId, out var binding) ||
+                binding is not { IsVar: false, IsParameter: false, Scope: > 0 } ||
+                declarations[declaration.symbol].Count() != 1 || Captured.Contains(declaration.symbol) ||
+                BindingAlreadyTyped(declaration.symbol) || recordBindings.ContainsKey(declaration.symbol)) return false;
+            int function = EnclosingFunction(declarationId);
+            if (function == 0 || N(function) is not { right: 0, internal_continuation: false }) return false;
+            if (!localRecordChoices.TryAdd(declaration.symbol, new(first, second))) return true;
+
+            foreach (int read in names[declaration.symbol])
+            {
+                int property = Parent(read);
+                var member = N(property);
+                if (incoming[read] != 1 || incoming[property] != 1 || EnclosingFunction(read) != function ||
+                    !BindingPrecedes(declarationId, read, incoming, c) ||
+                    member is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } ||
+                    member.left != read || !MlirPlainClasses.ReadOnlyUse(property, c, Parents, stopAtOuterProperty: true))
+                    return false;
+                var left = first.FirstOrDefault(field => field.Name == member.name);
+                var right = second.FirstOrDefault(field => field.Name == member.name);
+                if (left == null || right == null || left.MethodSymbol != 0 || left.StoredClosure != 0 ||
+                    left.Optional || right.Optional || left.OwnKeyFlag != 0 || right.OwnKeyFlag != 0 ||
+                    !MlirPlainClasses.CompatiblePayloadCopy([left], [right]) ||
+                    !recordChoiceReads.TryAdd(property, new(declaration.symbol, left, right)) ||
+                    !UseRecordProperty(property, left)) return false;
+            }
+            return true;
+        }
+
+        bool UseRecordProperty(int property, MlirPlainClasses.Field field)
+        {
+            int write = Parent(property);
             var assignment = N(write);
-            if (assignment.left == parent && OrdinaryRecordAssignment(assignment))
+            if (assignment.left == property && OrdinaryRecordAssignment(assignment))
             {
                 if (field.Nested == null || incoming[write] != 1 || PlainClasses.Writes.ContainsKey(write) ||
                     !recordWrites.TryAdd(write, field)) return false;
                 requiredRecords.Add((assignment.right, field.Nested));
                 return N(assignment.right).kind != NodeKind.Object || AddRecordLiteral(assignment.right);
             }
-            if (field.MethodSymbol != 0) return UseRecordMethod(parent, field.MethodSymbol);
-            if (!recordReads.TryAdd(parent, field)) return false;
-            if (field.StoredClosure != 0) return UseStoredClosure(parent, field.StoredClosure);
-            if (field.Nested != null) return QueueRecord(parent, field.Nested);
-            if (field.Storage != RegExpStorage) return MlirPlainClasses.ReadOnlyUse(parent, c, Parents);
-            pending.Enqueue(parent);
+            if (field.MethodSymbol != 0) return UseRecordMethod(property, field.MethodSymbol);
+            if (!recordReads.TryAdd(property, field)) return false;
+            if (field.StoredClosure != 0) return UseStoredClosure(property, field.StoredClosure);
+            if (field.Nested != null) return QueueRecord(property, field.Nested);
+            if (field.Storage != RegExpStorage) return MlirPlainClasses.ReadOnlyUse(property, c, Parents);
+            pending.Enqueue(property);
             return true;
         }
 

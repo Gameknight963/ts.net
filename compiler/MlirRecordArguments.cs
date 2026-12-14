@@ -224,7 +224,8 @@ internal sealed partial class MlirPlainClasses
                     !(source.IsParameter && !node.constant && (captures.CapturedOnlyByLocalArrows(node.symbol) ||
                         captures.ScheduledRecordCaptureCandidates.Contains(node.symbol)) ||
                         mutableLocal || capturedConstLocal) ||
-                Instances.ContainsKey(node.symbol) || LocalInstances.ContainsKey(node.symbol))
+                Instances.ContainsKey(node.symbol) || LocalInstances.ContainsKey(node.symbol) ||
+                LocalRecordChoices.ContainsKey(node.symbol))
                 continue;
 
             bool optional = source.IsParameter && OptionalRecordCandidate(node, c);

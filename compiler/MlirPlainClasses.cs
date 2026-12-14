@@ -14,6 +14,10 @@ internal sealed partial class MlirPlainClasses
         int CallbackFirstOptions = 0);
     internal sealed record FactoryArgument(int Parameter, string Storage, int Expression);
     internal sealed record ArrayField(string Storage, int Initializer, int[] Reads, int[] Writes);
+    internal sealed record RecordChoice(Field[] First, Field[] Second);
+    internal readonly record struct RecordChoiceRead(int Symbol, Field First, Field Second);
+    internal readonly Dictionary<int, RecordChoice> LocalRecordChoices = [];
+    internal readonly Dictionary<int, RecordChoiceRead> RecordChoiceReads = [];
     readonly record struct RetainedOptions(int Parameter, int Position, int Reference, int Source, int Fallback, Field[] Layout);
     readonly HashSet<int> sharedPayloadBindings = [];
     readonly HashSet<int> requiredSharedFallbackReads = [];
@@ -141,7 +145,7 @@ internal sealed partial class MlirPlainClasses
         }
     }
 
-    static bool CompatiblePayloadCopy(Field[] source, Field[] destination)
+    internal static bool CompatiblePayloadCopy(Field[] source, Field[] destination)
     {
         if (!SameFieldLayout(source, destination)) return false;
         foreach (var field in source)

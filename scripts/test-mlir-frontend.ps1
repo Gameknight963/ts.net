@@ -532,6 +532,7 @@ try {
         'mlir-typed-unused-object-field','mlir-typed-unused-object-field-mutation','mlir-typed-unused-closure-factory',
         'mlir-typed-string-match','mlir-typed-string-match-global','mlir-typed-string-match-hooks',
         'mlir-typed-regexp-record-rule','mlir-typed-regexp-record-rule-missing-member',
+        'mlir-typed-regexp-record-choice','mlir-typed-regexp-record-choice-incompatible',
         'mlir-typed-class-static-methods','mlir-typed-class-static-methods-mutation',
         'mlir-typed-class-unused-static-getter','mlir-typed-class-unused-static-getter-escape',
         'mlir-typed-class-static-construction','mlir-typed-class-static-construction-alias',
@@ -600,6 +601,7 @@ try {
                 'mlir-typed-unused-object-spread-effects','mlir-typed-unused-object-field-mutation',
                 'mlir-typed-string-match-global','mlir-typed-string-match-hooks',
                 'mlir-typed-regexp-record-rule-missing-member',
+                'mlir-typed-regexp-record-choice-incompatible',
                 'mlir-typed-class-static-methods-mutation',
                 'mlir-typed-class-unused-static-getter-escape',
                 'mlir-typed-class-static-construction-alias',
@@ -1950,6 +1952,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different rule record code'
+            }
+        }
+        if($fixture -eq 'mlir-typed-regexp-record-choice'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'cf\.br[^\r\n]+ : !tsnet\.clr_record<[^\r\n]+>, !tsnet\.clr_record<' -or
+                ([regex]::Matches($typedOutput,'func.call @choose_f\d+\(')).Count -ne 1 -or
+                $typedOutput -notmatch 'func.call @__tsnet_regexp_test\('){
+                throw 'Expected both typed record references and a single condition evaluation'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different record choice code'
             }
         }
         if($fixture -eq 'mlir-typed-string-replace'){

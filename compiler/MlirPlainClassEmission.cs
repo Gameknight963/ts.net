@@ -42,6 +42,53 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
+        readonly record struct RecordChoiceValue(Value Condition, Value First, Value Second, int FirstSource, int SecondSource);
+        readonly Dictionary<int, RecordChoiceValue> localRecordChoices = [];
+
+        void InitializeRecordChoice(Node binding, MlirPlainClasses.RecordChoice plan)
+        {
+            var choice = N(binding.left);
+            var condition = Condition(choice.left);
+            string firstType = owner.PlainClassType(plan.First);
+            string secondType = owner.PlainClassType(plan.Second);
+            string yes = Label(), no = Label(), done = Label();
+            var before = initialized;
+            Line($"cf.cond_br {condition.Name}, ^{yes}, ^{no}");
+
+            Mark(yes);
+            initialized = new(before);
+            var first = Expect(Expression(choice.right), firstType, choice);
+            var missingSecond = MissingRecord(secondType);
+            Line($"cf.br ^{done}({first.Name}, {missingSecond.Name} : {firstType}, {secondType})");
+
+            Mark(no);
+            initialized = new(before);
+            var second = Expect(Expression(choice.third), secondType, choice);
+            var missingFirst = MissingRecord(firstType);
+            Line($"cf.br ^{done}({missingFirst.Name}, {second.Name} : {firstType}, {secondType})");
+
+            initialized = before;
+            first = new Value("%v" + nextValue++, firstType);
+            second = new Value("%v" + nextValue++, secondType);
+            owner.module.AppendLine($"  ^{done}({first.Name}: {firstType}, {second.Name}: {secondType}):");
+            terminated = false;
+            localRecordChoices.Add(binding.symbol, new(condition, first, second, choice.right, choice.third));
+        }
+
+        Value ReadChosenRecordField(Node member, MlirPlainClasses.RecordChoiceRead plan)
+        {
+            var choice = localRecordChoices[plan.Symbol];
+            return Merge(choice.Condition,
+                () => Read(choice.FirstSource, choice.First, plan.First),
+                () => Read(choice.SecondSource, choice.Second, plan.Second), member);
+
+            Value Read(int source, Value receiver, MlirPlainClasses.Field field)
+            {
+                RequireClassReadReceiver(source, receiver, field.Name);
+                return ReadClrField(receiver, field);
+            }
+        }
+
         MlirPlainClasses.ClosureObject ClosureMethod =>
             function is { } fn ? owner.captures.PlainClasses.ClosureMethods.GetValueOrDefault(fn.symbol) : null;
 

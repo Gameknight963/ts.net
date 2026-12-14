@@ -2186,6 +2186,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         !owner.captures.TypedMicrotaskAliases.ContainsKey(n.symbol) &&
                         !owner.captures.ElidedLocalFunctionBindings.Contains(n.symbol) &&
                         !owner.captures.OwnedArrayConstructorAliases.Contains(n.symbol) &&
+                        !owner.captures.PlainClasses.LocalRecordChoices.ContainsKey(n.symbol) &&
                         !owner.captures.PlainClasses.Instances.ContainsKey(n.symbol) &&
                         !owner.captures.PlainClasses.ErasedConstructorDeclarations.Contains(id) &&
                         !owner.captures.PlainClasses.ClassDeclarations.ContainsKey(id)) Slot(n);
@@ -3887,6 +3888,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.StringRowListLengths.Contains(id)) return ClrListCount(Expression(n.left));
                     if (owner.captures.NumberPromiseListLengths.Contains(id))
                         return ClrListCount(Expression(n.left));
+                    if (owner.captures.PlainClasses.RecordChoiceReads.TryGetValue(id, out var chosenRecordField))
+                        return ReadChosenRecordField(n, chosenRecordField);
                     if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var field))
                         return ReadRecordProperty(id, n, field);
                     if (owner.Text(n.name) == "length" && n.fourth == 0 && HasTypedStringReceiver(n.left))
@@ -4059,6 +4062,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.NullishOptionInitializers.TryGetValue(id, out int nullishBase))
                     {
                         DiscardExpression(nullishBase);
+                        break;
+                    }
+                    if (owner.captures.PlainClasses.LocalRecordChoices.TryGetValue(n.symbol, out var recordChoice))
+                    {
+                        InitializeRecordChoice(n, recordChoice);
                         break;
                     }
                     if (owner.captures.UnusedWeakMapDeclarations.Contains(id)) break;
