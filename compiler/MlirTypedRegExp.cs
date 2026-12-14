@@ -851,7 +851,7 @@ internal sealed partial class MlirCapturePlan
             if (PlainClasses.UnusedStaticMembers.Count == 0 && replayUnusedInstanceBodies is not { Count: > 0 }) return true;
             var node = N(id);
             if (replayUnusedInstanceBodies is { Count: > 0 } omitted &&
-                (omitted.Contains(EnclosingFunction(id)) || node.kind == NodeKind.FunctionValue && omitted.Contains(node.left)))
+                (replayUnusedInstanceSyntax(id) || node.kind == NodeKind.FunctionValue && omitted.Contains(node.left)))
                 return false;
             return !(node.kind == NodeKind.FunctionValue && PlainClasses.UnusedStaticMembers.Contains(node.symbol)) &&
                 !PlainClasses.UnusedStaticMembers.Contains(N(EnclosingFunction(id)).symbol);

@@ -11,8 +11,12 @@ class Tokenizer<Context> {
         return depth > 0 ? this.dormantDiagnostic(depth - 1) : this.diagnosticMessage(depth);
     }
     diagnosticMessage(depth: number): string {
-        const unusedRead = () => depth < 0 ? this.dormantDiagnostic(0) : this.unusedSettings.message;
-        return unusedRead();
+        while (depth > 0) {
+            const unusedRead = () => this.dormantDiagnostic(0);
+            if (depth === 1) break;
+            return unusedRead();
+        }
+        return this.unusedSettings.message;
     }
 }
 

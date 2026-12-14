@@ -184,6 +184,17 @@ internal sealed partial class MlirPlainClasses
         return true;
     }
 
+    internal static Func<int, int> UniqueSyntaxOwners(Compiler c, Vector<int> parents, int[] syntaxIncoming)
+    {
+        var moduleRoots = CallbackNodes(c, c.statements).ToHashSet();
+        return access =>
+        {
+            for (int id = access; id != 0 && syntaxIncoming[id] == 1 && !moduleRoots.Contains(id); id = parents.at(id))
+                if (get_node(id, c).kind == NodeKind.Function) return id;
+            return 0;
+        };
+    }
+
     internal static Func<int, bool> DefinedRecordNumbers(Compiler c, MlirCapturePlan captures, ILookup<int, int> names,
         ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations, int[] incoming, bool hasEval)
     {
@@ -288,6 +299,7 @@ internal sealed partial class MlirPlainClasses
         ILookup<int, (RootCallSites Sites, int Index)> closedHelperSites = null;
         ILookup<int, int> classListReturnStatements = null;
         HashSet<int> nestedFunctionOwners = null;
+        Func<int, int> syntaxOwner = null;
         bool HasNestedFunctions(int method) => (nestedFunctionOwners ??= List(c.functions)
             .Concat(functionValues.SelectMany(group => group))
             .Select(function => CallbackOwner(captures.Parents.at(function), c, captures)).ToHashSet()).Contains(method);
@@ -648,9 +660,9 @@ internal sealed partial class MlirPlainClasses
             }
             int UniqueEnclosingFunction(int access)
             {
-                for (int id = access; id != 0 && incoming[id] == 1; id = Parent(id))
-                    if (N(id).kind == NodeKind.Function) return id;
-                return 0;
+                // Break and continue target a loop without making its body shared syntax.
+                syntaxOwner ??= UniqueSyntaxOwners(c, captures.Parents, RecordIncomingEdges(c));
+                return syntaxOwner(access);
             }
             foreach (int fieldId in List(fieldBody.children))
             {

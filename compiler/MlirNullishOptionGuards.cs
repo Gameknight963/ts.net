@@ -72,6 +72,7 @@ internal sealed partial class MlirCapturePlan
 {
     sealed record ClassOmissionReplay(IReadOnlyDictionary<int, int> NullishConditions, HashSet<int> UnusedBodies);
     HashSet<int> replayUnusedInstanceBodies;
+    Func<int, bool> replayUnusedInstanceSyntax;
 
     internal static HashSet<int> ClosedInlineFunctions(Compiler c, ILookup<int, int> names,
         ILookup<int, int> values, int[] incoming)
@@ -92,9 +93,14 @@ internal sealed partial class MlirCapturePlan
         foreach (int body in replayUnusedInstanceBodies)
             PlainClasses.ErasedFunctions.Add(get_node(body, c).symbol);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        if (replayUnusedInstanceBodies.Count != 0)
+        {
+            var owner = MlirPlainClasses.UniqueSyntaxOwners(c, Parents, incoming);
+            replayUnusedInstanceSyntax = id => replayUnusedInstanceBodies.Contains(owner(id));
+        }
         var skippedOptions = omissions.NullishConditions.Count != 0
             ? PlanDeadNullishOptionUses(c, omissions.NullishConditions, incoming) : null;
-        return id => MlirPlainClasses.InNullishOptionBranch(id, replayUnusedInstanceBodies, c, this, incoming) ||
+        return id => replayUnusedInstanceSyntax?.Invoke(id) == true ||
             skippedOptions?.Invoke(id) == true;
     }
 
