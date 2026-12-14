@@ -2,7 +2,14 @@ export {};
 
 class Tokenizer<Context> {
     lexer!: Lexer;
+    private unusedSettings!: { message: string };
     scan(bytes: number): number { return forward(this.lexer, observe(bytes)); }
+    dormantDiagnostic(depth: number): string {
+        return depth > 0 ? this.dormantDiagnostic(depth - 1) : this.diagnosticMessage(depth);
+    }
+    diagnosticMessage(depth: number): string {
+        return depth < 0 ? this.dormantDiagnostic(0) : this.unusedSettings.message;
+    }
 }
 
 class Lexer {

@@ -577,7 +577,7 @@ internal sealed partial class MlirPlainClasses
             var arrayCallbackFields = new Dictionary<int, Node[]>();
             var arrayCallbackCalls = new Dictionary<int, Node[]>();
             var unusedMethods = new HashSet<int>();
-            bool canOmitMembers = !beforeRegExp && !ownedArrayLayoutsOnly && !hasEval && !nominal &&
+            bool canOmitMembers = !beforeRegExp && !ownedArrayLayoutsOnly && !hasEval &&
                 returningFactory == 0 && baseDefinition == null;
             var classMemberNames = canOmitMembers ? List(klass.children).Select(member => N(member).name).ToHashSet() : null;
             if (canOmitMembers)
@@ -585,16 +585,34 @@ internal sealed partial class MlirPlainClasses
                 // The class and receiver use checks below still have to rule
                 // out computed access, reflection and escaping instances.
                 var fieldNames = List(fieldBody.children).Select(field => N(field).name).ToHashSet();
+                var methodCandidates = new List<(int Name, int Body)>();
                 foreach (int member in List(klass.children))
                 {
                     var property = N(member);
                     if (property is not { kind: NodeKind.Property, constant: false, name: not 0, left: not 0,
                         right: 0, third: 0, fourth: 0, symbol: 0, children: 0 } ||
-                        fieldNames.Contains(property.name) || MemberAccesses(property.name).Any()) continue;
+                        fieldNames.Contains(property.name)) continue;
                     int method = SoleFunction(property.left);
                     if (method != 0 && N(method) is { right: 0, internal_continuation: false } function &&
                         !names.Contains(function.symbol) && !HasNestedFunctions(method))
-                        unusedMethods.Add(method);
+                        methodCandidates.Add((property.name, method));
+                }
+                var bodies = methodCandidates.Select(candidate => candidate.Body).ToHashSet();
+                var callees = methodCandidates.SelectMany(candidate => MemberAccesses(candidate.Name)
+                    .Select(access => (Caller: OmissionCandidateCaller(access), Callee: candidate.Body)))
+                    .ToLookup(use => use.Caller, use => use.Callee);
+                var reachable = new HashSet<int>();
+                var pending = new Queue<int>(callees[0]);
+                while (pending.TryDequeue(out int method))
+                    if (reachable.Add(method))
+                        foreach (int callee in callees[method]) pending.Enqueue(callee);
+                unusedMethods.UnionWith(bodies.Except(reachable));
+
+                int OmissionCandidateCaller(int access)
+                {
+                    for (int id = access; id != 0 && incoming[id] == 1; id = Parent(id))
+                        if (N(id).kind == NodeKind.Function) return bodies.Contains(id) ? id : 0;
+                    return 0;
                 }
             }
             foreach (int fieldId in List(fieldBody.children))
@@ -1844,7 +1862,7 @@ internal sealed partial class MlirPlainClasses
             bool BindMethodCall(int propertyId, int functionId, bool strict, out int callId)
             {
                 callId = Parent(propertyId);
-                if (functionId == 0 || callId == 0) return false;
+                if (functionId == 0 || callId == 0 || unusedMethods.Contains(functionId)) return false;
                 var property = N(propertyId);
                 var invocation = N(callId);
                 var method = N(functionId);
