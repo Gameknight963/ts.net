@@ -493,16 +493,27 @@ internal static partial class MlirAssemblyEmitter
         foreach (var function in functions) FindCallableTargets(function.Source.Blocks);
         instanceCaptureTargets.ExceptWith(otherSymbolUses);
         int nullableType = 0;
+        int NullableType(Kind payload)
+        {
+            if (nullableType == 0)
+                nullableType = plan.Ref("System.Runtime", "System", "Nullable`1", valueType: true);
+            return plan.GenericType(nullableType, IlType(new(payload)));
+        }
+        var nullableConstructors = new Dictionary<Kind, int>();
+        int NullableConstructor(Kind payload)
+        {
+            if (nullableConstructors.TryGetValue(payload, out int method)) return method;
+            method = plan.Method(6, NullableType(payload), ".ctor", -1, [-17], flags: 1);
+            nullableConstructors.Add(payload, method);
+            return method;
+        }
         var nullableProjections = new Dictionary<(Kind Payload, bool ReadPayload), int>();
         int NullableProjection(Kind payload, bool readPayload)
         {
             var key = (payload, readPayload);
             if (nullableProjections.TryGetValue(key, out int method)) return method;
-            if (nullableType == 0)
-                nullableType = plan.Ref("System.Runtime", "System", "Nullable`1", valueType: true);
-            int type = plan.GenericType(nullableType, IlType(new(payload)));
             // GetValueOrDefault's return type is the declaring type's !0.
-            method = plan.Method(6, type, readPayload ? "GetValueOrDefault" : "get_HasValue",
+            method = plan.Method(6, NullableType(payload), readPayload ? "GetValueOrDefault" : "get_HasValue",
                 readPayload ? -17 : -2, [], flags: 1);
             nullableProjections.Add(key, method);
             return method;
@@ -952,10 +963,7 @@ internal static partial class MlirAssemblyEmitter
             {
                 index = 0;
                 if (!definitions.TryGetValue(id, out var pack) || pack.Name != "tsnet.number_pack" ||
-                    pack.Operands.Length != 2 || f.Values[pack.Operands[1]].Type != new Storage(Kind.Boolean) ||
-                    !definitions.TryGetValue(pack.Operands[1], out var presence) || presence.Name != "arith.constant" ||
-                    presence.Attributes.Length != 1 || Text(presence.Attributes[0].NameHex) != "value" ||
-                    presence.Attributes[0].Value is not { Kind: "integer", Width: 1 } flag || Bits(flag) != 1 ||
+                    pack.Operands.Length != 2 || !IsTrueConstant(pack.Operands[1]) ||
                     f.Values[pack.Operands[0]].Type != new Storage(Kind.Double) ||
                     !definitions.TryGetValue(pack.Operands[0], out var convert) || convert.Name != "arith.sitofp" ||
                     convert.Operands.Length != 1 || f.Values[convert.Operands[0]].Type != new Storage(Kind.Int32))
@@ -963,6 +971,10 @@ internal static partial class MlirAssemblyEmitter
                 index = convert.Operands[0];
                 return true;
             }
+            bool IsTrueConstant(int id) =>
+                f.Values[id].Type == new Storage(Kind.Boolean) &&
+                definitions.TryGetValue(id, out var constant) && constant is { Name: "arith.constant", Attributes: [var attribute] } &&
+                Text(attribute.NameHex) == "value" && attribute.Value is { Kind: "integer", Width: 1 } flag && Bits(flag) == 1;
             bool TryEmitStringArrayRead(Function callee, MlirOperation call)
             {
                 if (callee.Inputs is not [{ Kind: Kind.StringArray }, { Kind: Kind.Number }] ||
@@ -1391,6 +1403,12 @@ internal static partial class MlirAssemblyEmitter
                             {
                                 Ins(0xfe0d, f.Values[op.Operands[0]].Slot); // ldloca for the nullable instance call.
                                 Ins(0x28, NullableProjection(payload, readPayload));
+                                break;
+                            }
+                            if (pack && payload != Kind.String && IsTrueConstant(op.Operands[1]))
+                            {
+                                Load(op.Operands[0]);
+                                Ins(0x73, NullableConstructor(payload));
                                 break;
                             }
                             foreach (int operand in op.Operands) Load(operand);

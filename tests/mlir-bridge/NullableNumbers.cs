@@ -40,6 +40,16 @@ static class NullableNumbers
                 %result = arith.select %pick, %payload, %fallback : f64
                 return %result : f64
               }
+              func.func @present_number(%input: f64) -> !tsnet.number {
+                %true = arith.constant true
+                %result = "tsnet.number_pack"(%input, %true) : (f64, i1) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+              func.func @present_boolean(%input: i1) -> !tsnet.optional_boolean {
+                %true = arith.constant true
+                %result = "tsnet.boolean_pack"(%input, %true) : (i1, i1) -> !tsnet.optional_boolean
+                return %result : !tsnet.optional_boolean
+              }
               func.func @missing_payload(%input: f64) -> f64 {
                 %false = arith.constant false
                 %number = "tsnet.number_pack"(%input, %false) : (f64, i1) -> !tsnet.number
@@ -77,14 +87,19 @@ static class NullableNumbers
                 var projection = type.GetMethod("projection")!.CreateDelegate<Func<double, bool, double>>();
                 var choose = type.GetMethod("choose")!.CreateDelegate<Func<double, bool, double, double>>();
                 var independent = type.GetMethod("independent")!.CreateDelegate<Func<double, bool, bool, double, double>>();
+                var presentNumber = type.GetMethod("present_number")!.CreateDelegate<Func<double, double?>>();
+                var presentBoolean = type.GetMethod("present_boolean")!.CreateDelegate<Func<bool, bool?>>();
                 var missingPayload = type.GetMethod("missing_payload")!.CreateDelegate<Func<double, double>>();
                 if (roundtrip(null).HasValue) throw new Exception("Missing number became defined");
                 if (mixed(3, 7) != 3 || mixed(3, null).HasValue || mixed(null, 7) != 0)
                     throw new Exception("Packing independent payload and presence changed");
+                if (presentBoolean(false) != false || presentBoolean(true) != true)
+                    throw new Exception("A constant presence flag changed a present boolean");
                 foreach (double value in new[] { -0.0, 0.0, 3.5, double.NaN, double.PositiveInfinity })
                 {
                     if (BitConverter.DoubleToInt64Bits(roundtrip(value)!.Value) != BitConverter.DoubleToInt64Bits(value) ||
                         BitConverter.DoubleToInt64Bits(pack(value, true)!.Value) != BitConverter.DoubleToInt64Bits(value) ||
+                        BitConverter.DoubleToInt64Bits(presentNumber(value)!.Value) != BitConverter.DoubleToInt64Bits(value) ||
                         pack(value, false).HasValue ||
                         BitConverter.DoubleToInt64Bits(choose(value, true, -7)) != BitConverter.DoubleToInt64Bits(value) ||
                         choose(value, false, -7) != -7 || independent(value, false, true, -7) != 0 ||
