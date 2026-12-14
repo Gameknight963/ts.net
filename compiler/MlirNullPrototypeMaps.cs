@@ -16,12 +16,14 @@ internal sealed partial class MlirPlainClasses
         int[] incoming = null;
         var candidates = captures.Declarations.Select(pair =>
             (Declaration: pair.Key, Binding: pair.Value,
-                Attachment: ListAttachments.GetValueOrDefault(pair.Value.Storage.symbol)))
+                Id: pair.Value.Storage.symbol, Attachment: ListAttachments.GetValueOrDefault(pair.Value.Storage.symbol)))
             .Where(candidate => candidate.Attachment == null || Lists.ContainsKey(candidate.Binding.Storage.symbol))
+            .Concat(ClassListAttachments.Select(pair =>
+                (Declaration: 0, Binding: (MlirLexicalBinding)null, Id: pair.Key, Attachment: pair.Value)))
             .Select(candidate =>
             {
                 int initializer = candidate.Attachment == null ? candidate.Binding.Source.left : N(candidate.Attachment.Assignment).right;
-                return (candidate.Declaration, candidate.Binding, candidate.Attachment, Initializer: initializer,
+                return (candidate.Declaration, candidate.Binding, candidate.Id, candidate.Attachment, Initializer: initializer,
                     Creation: NullPrototypeRecordMapCall(initializer, c, ref incoming));
             })
             .Where(candidate => candidate.Creation != 0).ToArray();
@@ -30,17 +32,26 @@ internal sealed partial class MlirPlainClasses
         var creations = candidates.Select(candidate => candidate.Creation).ToHashSet();
         var ids = Enumerable.Range(1, c.node_store.count());
         if (ids.Any(ExposesObject)) return;
+        bool classAttachmentsObservable = false;
+        if (ClassListAttachments.Count != 0)
+        {
+            var known = ListAttachments.Values.Concat(ClassListAttachments.Values)
+                .SelectMany(attachment => attachment.Reads).ToHashSet();
+            classAttachmentsObservable = CanObserveListPrototype(c, known.Contains);
+        }
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         var declarationCounts = captures.Declarations.Values.ToLookup(binding => binding.Storage.symbol);
         var moduleDeclarations = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
 
-        foreach (var (declaration, binding, attachment, initializer, _) in candidates)
+        foreach (var (declaration, binding, symbol, attachment, initializer, _) in candidates)
         {
-            int symbol = binding.Storage.symbol;
-            bool module = binding.Scope == 0;
-            if (binding is not { IsVar: false, IsParameter: false, Source: { kind: NodeKind.Variable, constant: true } } ||
-                declarationCounts[symbol].Count() != 1 || TupleMaps.ContainsKey(symbol) ||
-                (module ? !moduleDeclarations.Contains(declaration) : captures.Captured.Contains(symbol))) continue;
+            bool classAttachment = binding == null;
+            bool module = binding?.Scope == 0;
+            if (classAttachment && classAttachmentsObservable) continue;
+            if (!classAttachment &&
+                (binding is not { IsVar: false, IsParameter: false, Source: { kind: NodeKind.Variable, constant: true } } ||
+                 declarationCounts[symbol].Count() != 1 || TupleMaps.ContainsKey(symbol) ||
+                 (module ? !moduleDeclarations.Contains(declaration) : captures.Captured.Contains(symbol)))) continue;
 
             var entries = new Dictionary<int, Field[]>();
             var writes = new List<int>();
@@ -62,11 +73,12 @@ internal sealed partial class MlirPlainClasses
             if (attachment != null)
             {
                 if (SparseRecordLists.Contains(symbol) || CompletionListBindings.Contains(symbol) ||
-                    FixedRecordArrays.ContainsKey(attachment.Literal) || !ListLiterals.ContainsKey(attachment.Literal))
+                    FixedRecordArrays.ContainsKey(attachment.Literal) || !ListLiterals.TryGetValue(attachment.Literal, out var elements))
                     throw new MlirTypedRejectionException("Dynamic code is disabled. An attached dictionary needs a resizable typed list.");
                 var field = new Field(N(attachment.Member).name, 0, "!tsnet.clr_record_map", RowLayout: layout);
                 ListAttachmentFields.Add(symbol, field);
-                AttachedListCreations.Add(binding.Source.left, symbol);
+                ListAttachmentElements.Add(symbol, elements);
+                AttachedListCreations.Add(classAttachment ? -symbol : binding.Source.left, symbol);
                 ListAttachmentWrites.Add(attachment.Assignment, field);
                 foreach (int id in attachment.Reads) ListAttachmentReads.Add(id, field);
             }

@@ -6,12 +6,50 @@ internal sealed partial class MlirPlainClasses
 {
     internal sealed record ListAttachment(int Literal, int Assignment, int Member, int[] Reads);
     internal readonly Dictionary<int, ListAttachment> ListAttachments = [];
+    readonly Dictionary<int, ListAttachment> ClassListAttachments = [];
+    internal readonly Dictionary<int, int> ClassAttachedListReads = [];
     internal readonly Dictionary<int, Field> ListAttachmentFields = [];
+    internal readonly Dictionary<int, Field[]> ListAttachmentElements = [];
     internal readonly Dictionary<int, int> AttachedListCreations = [];
     internal readonly Dictionary<int, Field> ListAttachmentReads = [];
     internal readonly Dictionary<int, Field> ListAttachmentWrites = [];
     static readonly string[] ListMemberNames = ["length", "at", "push", "pop", "slice", "map", "some",
         "every", "reverse", "sort", "indexOf", "find", "findIndex", "includes", "filter", "reduce", "forEach"];
+
+    internal static string AttachedListName(int id) => id < 0 ? $"attached_field_list_{-id}" : $"attached_list_{id}";
+    internal static string AttachedListType(int id) => $"!tsnet.clr_class<\"{AttachedListName(id)}\">";
+    static bool SafeAttachmentName(int name, Compiler c) => !InheritedObjectProperty(name, c) &&
+        !ListMemberNames.Any(key => is_text(name, key, c));
+
+    static int EmptyAttachedListLiteral(int id, Compiler c, int[] incoming)
+    {
+        while (get_node(id, c) is { kind: NodeKind.Assert, constant: false, left: not 0, right: 0, third: 0,
+                fourth: 0, children: 0 } assertion && incoming[id] == 1 &&
+            is_text(get_token(assertion.token, c).text, "as", c))
+            id = assertion.left;
+        return get_node(id, c) is { kind: NodeKind.Array, constant: false, left: 0, right: 0, third: 0,
+            fourth: 0, children: 0 } && incoming[id] == 1 ? id : 0;
+    }
+
+    static bool CanObserveListPrototype(Compiler c, Func<int, bool> knownDictionary)
+    {
+        foreach (int id in Enumerable.Range(1, c.node_store.count()))
+        {
+            var node = get_node(id, c);
+            int name = node.kind switch
+            {
+                NodeKind.BuiltinNamespace => get_token(node.token, c).text,
+                NodeKind.Name when node.symbol == 0 => node.name,
+                _ => 0
+            };
+            if (name != 0 && (is_text(name, "Array", c) || is_text(name, "Reflect", c))) return true;
+            // The Object namespace itself is checked during dictionary selection.
+            int member = RecordReadName(node, c);
+            if (member != 0 && (is_text(member, "prototype", c) ||
+                is_text(member, "__proto__", c) && !knownDictionary(node.left))) return true;
+        }
+        return false;
+    }
 
     internal void FindListAttachments(Compiler c, MlirCapturePlan captures)
     {
@@ -30,15 +68,10 @@ internal sealed partial class MlirPlainClasses
                 N(assignment.left) is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0,
                     children: 0, name: not 0, constant: false } member ||
                 N(member.left) is not { kind: NodeKind.Name } receiver || receiver.symbol != source.symbol ||
-                !SafeAttachmentName(member.name)) continue;
+                !SafeAttachmentName(member.name, c)) continue;
             if (NullPrototypeRecordMapCall(assignment.right, c, ref incoming) == 0) continue;
-            int literal = source.left;
-            while (N(literal) is { kind: NodeKind.Assert, constant: false, left: not 0, right: 0, third: 0,
-                    fourth: 0, children: 0 } assertion && incoming[literal] == 1 &&
-                is_text(get_token(assertion.token, c).text, "as", c))
-                literal = assertion.left;
-            if (N(literal) is not { kind: NodeKind.Array, constant: false, left: 0, right: 0, third: 0,
-                    fourth: 0, children: 0 } || incoming[literal] != 1 ||
+            int literal = EmptyAttachedListLiteral(source.left, c, incoming);
+            if (literal == 0 ||
                 !captures.BindingPrecedes(declaration, member.left, incoming, c) ||
                 incoming[assignment.left] != 1 || incoming[statement.left] != 1 ||
                 incoming[source.next] != 1) continue;
@@ -47,7 +80,13 @@ internal sealed partial class MlirPlainClasses
         if (candidates.Count == 0) return;
 
         var ids = Enumerable.Range(1, c.node_store.count());
-        if (ids.Any(CanObserveArrayPrototype)) return;
+        if (CanObserveListPrototype(c, reference =>
+        {
+            var dictionary = N(reference);
+            return candidates.Any(candidate =>
+                RecordReadName(dictionary, c) == N(candidate.Member).name &&
+                N(dictionary.left) is { kind: NodeKind.Name } root && root.symbol == candidate.Symbol);
+        })) return;
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         foreach (var (symbol, literal, statement, assignment, member) in candidates)
         {
@@ -63,54 +102,37 @@ internal sealed partial class MlirPlainClasses
             if (reads.Length != 0) ListAttachments.Add(symbol, new(literal, assignment, member, reads));
         }
 
-        bool SafeAttachmentName(int name) => !InheritedObjectProperty(name, c) &&
-            !ListMemberNames.Any(key => is_text(name, key, c));
-
-        bool CanObserveArrayPrototype(int id)
-        {
-            var node = N(id);
-            int name = node.kind switch
-            {
-                NodeKind.BuiltinNamespace => get_token(node.token, c).text,
-                NodeKind.Name when node.symbol == 0 => node.name,
-                _ => 0
-            };
-            if (name != 0 && (is_text(name, "Array", c) || is_text(name, "Reflect", c))) return true;
-            // The Object namespace itself is checked during dictionary selection.
-            int member = RecordReadName(node, c);
-            if (member == 0) return false;
-            if (is_text(member, "prototype", c)) return true;
-            if (!is_text(member, "__proto__", c)) return false;
-            var dictionary = N(node.left);
-            return !candidates.Any(candidate =>
-                RecordReadName(dictionary, c) == N(candidate.Member).name &&
-                N(dictionary.left) is { kind: NodeKind.Name } root && root.symbol == candidate.Symbol);
-        }
     }
 
     internal void ValidateListAttachments()
     {
-        if (ListAttachments.Keys.Any(symbol => Lists.ContainsKey(symbol) && !ListAttachmentFields.ContainsKey(symbol)))
+        if (ListAttachments.Keys.Any(symbol => Lists.ContainsKey(symbol) && !ListAttachmentFields.ContainsKey(symbol)) ||
+            ClassListAttachments.Keys.Any(id => !ListAttachmentFields.ContainsKey(id)))
             throw new Tsnet.Mlir.MlirTypedRejectionException("Dynamic code is disabled. An attached dictionary needs a proven layout at every use.");
     }
 }
 
 internal sealed partial class MlirFrontend
 {
-    static string AttachedListName(int symbol) => $"attached_list_{symbol}";
-    static string AttachedListType(int symbol) => $"!tsnet.clr_class<\"{AttachedListName(symbol)}\">";
-
     sealed partial class Body
     {
-        Value ReadAttachedListItems(Node node, Value list)
+        Value ReadListWithAttachment(int id)
         {
-            string type = owner.PlainClassType(owner.captures.PlainClasses.Lists[node.symbol], list: true);
+            var node = N(id);
+            return owner.captures.PlainClasses.ClassAttachedListReads.ContainsKey(id)
+                ? ReadRecordProperty(id, node, owner.captures.PlainClasses.Reads[id])
+                : Read(node);
+        }
+
+        Value UpcastAttachedList(int attachment, Value list)
+        {
+            string type = owner.PlainClassType(owner.captures.PlainClasses.ListAttachmentElements[attachment], list: true);
             return Instruction($"\"tsnet.clr_list_upcast\"({list.Name}) : ({list.Type}) -> {type}", type);
         }
 
         Value InitializeListAttachment(Node assignment, MlirPlainClasses.Field field)
         {
-            var list = Read(N(N(assignment.left).left));
+            var list = ReadListWithAttachment(N(assignment.left).left);
             var dictionary = Expression(assignment.right);
             WriteClrField(list, field, dictionary, assignment);
             return dictionary;

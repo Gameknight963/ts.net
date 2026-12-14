@@ -523,6 +523,7 @@ internal sealed partial class MlirPlainClasses
             var presentCallbackFields = new HashSet<int>();
             var constructorRecordFields = new Dictionary<int, int>();
             var constructorRecordLists = new Dictionary<int, int>();
+            var constructorListAttachments = new Dictionary<int, ListAttachment>();
             var classFields = new Dictionary<int, int>();
             var callbackParameters = new Dictionary<int, Node>();
             var missingCallbackValues = new Dictionary<int, Node>();
@@ -711,6 +712,15 @@ internal sealed partial class MlirPlainClasses
                             if (storage == null)
                             {
                                 var declared = get_type(get_field(member, c).type, c);
+                                foreach (int candidate in ConstructorFieldWrites(name))
+                                {
+                                    if (FindClassListAttachment(candidate, name) is not {} attachment) continue;
+                                    constructorRecordLists.Add(name, candidate);
+                                    constructorListAttachments.Add(name, attachment);
+                                    fields[name] = field with { Storage = AttachedListType(-N(candidate).right) };
+                                    break;
+                                }
+                                if (constructorListAttachments.ContainsKey(name)) continue;
                                 if (declared is { kind: TypeKind.Array, element: not 0 } &&
                                     get_type(declared.element, c).kind == TypeKind.Shape &&
                                     ConstructorFieldWrites(name).FirstOrDefault(EmptyRecordListStore) is not 0 and var listWrite)
@@ -794,6 +804,27 @@ internal sealed partial class MlirPlainClasses
                         return (layout, write);
                     }
                     return default;
+                }
+
+                ListAttachment FindClassListAttachment(int write, int fieldName)
+                {
+                    int literal = EmptyAttachedListLiteral(N(write).right, c, incoming);
+                    int statement = N(Parent(write)).next;
+                    if (literal == 0 || statement == 0 || N(statement) is not { kind: NodeKind.Expression, left: not 0 } followed ||
+                        incoming[statement] != 1 || incoming[followed.left] != 1 ||
+                        !MlirCapturePlan.PlainAssignment(N(followed.left), c)) return null;
+                    var assignment = N(followed.left);
+                    var member = N(assignment.left);
+                    if (member is not { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0,
+                            fourth: 0, children: 0, constant: false } ||
+                        !SafeAttachmentName(member.name, c) || incoming[assignment.left] != 1 || incoming[member.left] != 1 ||
+                        N(member.left) is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0,
+                            fourth: 0, children: 0 } list || list.name != fieldName ||
+                        N(list.left) is not { kind: NodeKind.ResolveThis, constant: false } receiver ||
+                        !IsName(receiver.left, thisSymbol) ||
+                        NullPrototypeRecordMapCall(assignment.right, c, ref incoming) == 0)
+                        return null;
+                    return new(literal, followed.left, assignment.left, []);
                 }
             }
             if (uninitializedFields.Count != 0) return;
@@ -1567,7 +1598,8 @@ internal sealed partial class MlirPlainClasses
                 if (constructorRecordLists.TryGetValue(field.Name, out int listInitializer))
                 {
                     if (write.kind is NodeKind.Assign or NodeKind.Update && write.left == propertyId)
-                        return (writeId == listInitializer || EmptyRecordListStore(writeId)) &&
+                        return (writeId == listInitializer ||
+                            !constructorListAttachments.ContainsKey(field.Name) && EmptyRecordListStore(writeId)) &&
                             writes.TryAdd(writeId, field);
                     return property is { third: 0, fourth: 0, children: 0 } && reads.TryAdd(propertyId, field);
                 }
@@ -2145,6 +2177,7 @@ internal sealed partial class MlirPlainClasses
                         parameterBody: N(constructorId).left, requiredOnExit: true)) return;
             }
             var classListPlans = new List<(RecordList Plan, ClassRecordListLayout Layout)>();
+            var classAttachmentPlans = new List<(int Id, ListAttachment Attachment, int[] FieldReads)>();
             foreach (var (name, write) in constructorRecordLists)
             {
                 var field = fields[name];
@@ -2153,6 +2186,35 @@ internal sealed partial class MlirPlainClasses
                 if (!writes.ContainsKey(write) ||
                     !captures.ReadsHaveValue(0, false, beforeInitialization, [write], c, incoming,
                         parameterBody: N(constructorId).left, requiredOnExit: true)) return;
+                var attachment = constructorListAttachments.GetValueOrDefault(name);
+                var attachmentReceivers = new HashSet<int>();
+                if (attachment != null)
+                {
+                    int initialReceiver = N(attachment.Member).left;
+                    if (!fieldReads.Contains(initialReceiver)) return;
+                    attachmentReceivers.Add(initialReceiver);
+                    var attachmentReads = new List<int>();
+                    int key = N(attachment.Member).name;
+                    foreach (int read in fieldReads)
+                    {
+                        if (read == initialReceiver) continue;
+                        int member = Parent(read);
+                        var access = N(member);
+                        if (access.left != read || RecordReadName(access, c) != key) continue;
+                        var method = N(CallbackOwner(read, c, captures));
+                        if (incoming[member] != 1 || !methodReceivers.TryGetValue(method.symbol, out int receiver) ||
+                            N(N(read).left) is not { kind: NodeKind.ResolveThis, constant: false } target ||
+                            !IsName(target.left, receiver)) return;
+                        attachmentReceivers.Add(read);
+                        attachmentReads.Add(member);
+                    }
+                    var beforeAttachment = attachmentReads.Concat(memberInvocations).Where(InConstructor).ToHashSet();
+                    if (attachmentReads.Count == 0 ||
+                        !captures.ReadsHaveValue(0, false, beforeAttachment, [attachment.Assignment], c, incoming,
+                            parameterBody: N(constructorId).left, requiredOnExit: true)) return;
+                    attachment = attachment with { Reads = attachmentReads.ToArray() };
+                    classAttachmentPlans.Add((-N(write).right, attachment, fieldReads));
+                }
                 var returned = fieldReads.Where(read =>
                     N(Parent(read)) is { kind: NodeKind.Return } exit && exit.left == read).ToHashSet();
                 var returningMethods = new List<int>();
@@ -2168,16 +2230,18 @@ internal sealed partial class MlirPlainClasses
                     if (exits.Length == 0 || !exits.ToHashSet().SetEquals(group)) return;
                     returningMethods.Add(method.symbol);
                 }
-                var plan = PlanClosedRecordList(0, 0, N(write).right, nested: false, fieldReads.Where(read => !returned.Contains(read)),
+                var plan = PlanClosedRecordList(0, 0, attachment?.Literal ?? N(write).right, nested: false,
+                    fieldReads.Where(read => !returned.Contains(read) && !attachmentReceivers.Contains(read)),
                     c, captures, names, declarations, incoming, density: null);
                 if (plan == null) return;
                 int[] resets = writes.Where(entry => entry.Key != write && ReferenceEquals(entry.Value, field))
                     .Select(entry => entry.Key).ToArray();
-                fields[name] = field = field with { RowLayout = plan.Records.Values.First() };
+                var elementLayout = plan.Records.Values.First();
+                if (attachment == null) fields[name] = field = field with { RowLayout = elementLayout };
                 writes[write] = field;
                 foreach (int reset in resets) writes[reset] = field;
                 foreach (int read in fieldReads) reads[read] = field;
-                classListPlans.Add((plan, new(field.RowLayout, resets.Select(reset => N(reset).right).ToArray(),
+                classListPlans.Add((plan, new(elementLayout, resets.Select(reset => N(reset).right).ToArray(),
                     returningMethods.ToArray())));
             }
             foreach (var option in classOptions)
@@ -2208,6 +2272,11 @@ internal sealed partial class MlirPlainClasses
                 classRecordListLayouts.Add(plan.Literal, listLayout);
                 if (listLayout.Methods.Length == 0) literalLists.Add(plan);
                 else classRecordListReturns.Add((plan, listLayout.Methods));
+            }
+            foreach (var (attachmentId, attachment, fieldReads) in classAttachmentPlans)
+            {
+                ClassListAttachments.Add(attachmentId, attachment);
+                foreach (int read in fieldReads) ClassAttachedListReads.Add(read, attachmentId);
             }
             foreach (var (method, sites) in methodArgumentSites)
                 requiredMethodArgumentSites.TryAdd(method, sites);
