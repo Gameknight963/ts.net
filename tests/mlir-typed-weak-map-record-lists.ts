@@ -68,6 +68,12 @@ class KeyOwner {
         this.key = new LinkedKey();
         this.key.owner = this;
     }
+    #push(text: string): void {
+        pushLinked(this.key, text);
+    }
+    push(text: string): void {
+        this.#push(text);
+    }
 }
 
 const linkedStacks = new WeakMap<object, Frame[]>();
@@ -86,6 +92,6 @@ const rightOwner = new KeyOwner();
 pushLinked(leftOwner.key, "left");
 pushLinked(rightOwner.key, "right");
 leftOwner.key.owner = rightOwner;
-pushLinked(leftOwner.key, "still left");
+leftOwner.push("still left");
 console.log(getLinked(leftOwner.key), getLinked(rightOwner.key));
 console.log(linkedStacks.delete(leftOwner.key), getLinked(leftOwner.key), getLinked(rightOwner.key));

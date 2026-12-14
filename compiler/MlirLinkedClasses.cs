@@ -57,6 +57,8 @@ internal sealed partial class MlirPlainClasses
         var declaredFields = new Dictionary<(int Class, int Name), Node>();
         var initializers = new Dictionary<(int Class, int Name), int>();
         var receivers = new Dictionary<int, int>();
+        // Private methods can use links already found by the class scan.
+        var privateReceivers = new Dictionary<int, int>();
         var instanceMethods = new Dictionary<(int Class, int Name), int>();
         var methodMembers = new Dictionary<int, (int Class, int Property)>();
         foreach (var (symbol, definition) in classes)
@@ -72,24 +74,34 @@ internal sealed partial class MlirPlainClasses
                     cls.symbol != symbol && classes.ContainsKey(cls.symbol))
                     initializers.Add((symbol, field.name), cls.symbol);
             }
-            RegisterReceiver(soleFunction(definition.Class.right));
+            RegisterReceiver(soleFunction(definition.Class.right), receivers);
             foreach (int id in CallbackNodes(c, definition.Class.children))
             {
                 var method = N(id);
                 if (method is not { kind: NodeKind.Property, name: not 0, left: not 0,
-                    right: 0, third: 0, fourth: 0, children: 0, constant: false }) continue;
+                    third: 0, children: 0, constant: false }) continue;
+                bool privateMethod = method.fourth != 0;
+                if (privateMethod)
+                {
+                    var brand = N(method.right);
+                    var mode = N(method.fourth);
+                    if (!definition.Brands.Contains(method.symbol) || brand.kind != NodeKind.Name || brand.symbol != method.symbol ||
+                        mode is not { left: 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                        !is_text(get_token(mode.token, c).text, "1", c)) continue;
+                }
+                else if (method.right != 0) continue;
                 int function = soleFunction(method.left);
                 if (function == 0) continue;
-                if (instanceMethods.TryAdd((symbol, method.name), function))
+                if (!privateMethod && instanceMethods.TryAdd((symbol, method.name), function))
                     methodMembers.TryAdd(function, (definition.Binding.left, id));
-                RegisterReceiver(function);
+                RegisterReceiver(function, privateMethod ? privateReceivers : receivers);
             }
 
-            void RegisterReceiver(int id)
+            void RegisterReceiver(int id, Dictionary<int, int> targets)
             {
                 var function = N(id);
                 if (function.fourth != 0 && function.fourth == function.children)
-                    receivers.TryAdd(N(function.fourth).symbol, symbol);
+                    targets.TryAdd(N(function.fourth).symbol, symbol);
             }
         }
         int Owner(int id)
@@ -399,7 +411,8 @@ internal sealed partial class MlirPlainClasses
         int KnownInstanceClass(int source)
         {
             int receiver = Owner(source);
-            if (receiver != 0) return receivers.GetValueOrDefault(receiver);
+            if (receiver != 0)
+                return receivers.TryGetValue(receiver, out int owner) ? owner : privateReceivers.GetValueOrDefault(receiver);
             var node = N(source);
             return node.kind == NodeKind.Name ? constructedBindings.GetValueOrDefault(node.symbol) : ConstructedClass(node);
         }
