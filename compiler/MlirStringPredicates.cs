@@ -7,6 +7,7 @@ internal sealed partial class MlirCapturePlan
     internal sealed record StringArrayCallback(int Source, int Function, int Expression, int Value, int Index, bool Some,
         int[] SourceReads);
     internal readonly Dictionary<int, StringArrayCallback> StringPredicates = [];
+    readonly HashSet<int> inlinedStringCallbackReads = [];
 
     void PlanStringArrayCallbacks(Compiler c, bool mapping)
     {
@@ -20,7 +21,8 @@ internal sealed partial class MlirCapturePlan
         }).Where(call => call.Source != 0).ToArray();
         if (calls.Length == 0) return;
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
-        var candidates = new Dictionary<int, StringArrayCallback>();
+        var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
+        var candidates = new Dictionary<int, (StringArrayCallback Callback, int[] OuterReads)>();
         foreach (var (id, some, source) in calls)
         {
             var call = N(id);
@@ -43,16 +45,24 @@ internal sealed partial class MlirCapturePlan
             var body = N(fn.left);
             var result = body.kind == NodeKind.Block ? N(body.children) : body;
             if (result is not { kind: NodeKind.Return, left: not 0, next: 0 } ||
-                !ClosedCallback(id, source, result.left, value.symbol, index.symbol, out var sourceReads)) continue;
-            candidates.Add(id, new(source, fn.symbol, result.left, value.symbol, index.symbol, some, sourceReads));
+                !ClosedCallback(id, source, result.left, value.symbol, index.symbol, out var sourceReads,
+                    out var outerReads)) continue;
+            candidates.Add(id, (new(source, fn.symbol, result.left, value.symbol, index.symbol, some, sourceReads),
+                outerReads));
         }
         if (candidates.Count == 0) return;
 
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
-        var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var density = new MlirPlainClasses.DenseStringArrayProof(c, this, names, declarations, incoming);
-        var terminals = candidates.Values.Select(candidate => candidate.Source).ToHashSet();
-        foreach (var (id, predicate) in candidates)
+        ILookup<int, int> functionValues = null;
+        // An enclosing reference could alias a named source or a field. Only
+        // admit new captures when the callback receives a freshly made array.
+        var eligible = candidates.Where(entry => entry.Value.OuterReads == null ||
+            density.IsFreshDenseValue(entry.Value.Callback.Source) && UnobservedCallback(entry.Value.Callback.Function))
+            .ToArray();
+        var terminals = eligible.Select(entry => entry.Value.Callback.Source).ToHashSet();
+        var borrowed = new HashSet<int>();
+        foreach (var (id, (predicate, outerReads)) in eligible)
         {
             if (!density.IsDenseSource(predicate.Source, terminals)) continue;
             PlainClasses.ErasedFunctions.Add(predicate.Function);
@@ -61,14 +71,49 @@ internal sealed partial class MlirCapturePlan
                     predicate.Index, StringInput: true, SourceReads: predicate.SourceReads));
             else
                 StringPredicates.Add(id, predicate);
+            if (outerReads == null) continue;
+            inlinedStringCallbackReads.UnionWith(outerReads);
+            foreach (int read in outerReads) borrowed.Add(N(read).symbol);
+        }
+        if (borrowed.Count != 0 && !names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c)))
+            foreach (int symbol in borrowed)
+            {
+                var (id, binding) = declarations[symbol].Single();
+                int owner = FunctionOwner(id);
+                if (names[symbol].All(read => incoming[read] == 1 &&
+                    (inlinedStringCallbackReads.Contains(read) || FunctionOwner(read) == owner &&
+                        (binding.IsParameter ? InFunctionBody(read, owner) : BindingPrecedes(id, read, incoming, c)))))
+                    Captured.Remove(symbol);
+            }
+
+        bool UnobservedCallback(int symbol)
+        {
+            functionValues ??= ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
+            return symbol != 0 && !names.Contains(symbol) && functionValues[symbol].Count() == 1;
         }
 
         bool Scalar(Node node, TypeKind kind) => node.type != 0 && get_type(node.type, c).kind == kind;
 
-        bool ClosedCallback(int call, int source, int expression, int value, int index, out int[] sourceReads)
+        int FunctionOwner(int id)
+        {
+            while (id != 0 && N(id).kind != NodeKind.Function) id = Parents.at(id);
+            return id;
+        }
+
+        bool InFunctionBody(int id, int owner)
+        {
+            while (id != 0 && Parents.at(id) != owner) id = Parents.at(id);
+            return id != 0 && id == N(owner).left;
+        }
+
+        bool ClosedCallback(int call, int source, int expression, int value, int index, out int[] sourceReads,
+            out int[] outerReads)
         {
             sourceReads = null;
+            outerReads = null;
             List<int> reads = null;
+            List<int> outer = null;
+            int owner = FunctionOwner(call);
             bool allowFieldRead = mapping ? PlainClasses.RequiredStringFieldMaps.Contains(call) :
                 PlainClasses.RequiredStringFieldPredicates.Contains(call);
             var sourceMember = N(source);
@@ -85,8 +130,9 @@ internal sealed partial class MlirCapturePlan
                     if (node.symbol != value && node.symbol != index)
                     {
                         int read = SourceFieldRead(id, node);
-                        if (read == 0) return false;
-                        (reads ??= []).Add(read);
+                        if (read != 0) (reads ??= []).Add(read);
+                        else if (CanBorrow(node.symbol)) (outer ??= []).Add(id);
+                        else return false;
                     }
                 }
                 if (node.left != 0) pending.Push(node.left);
@@ -97,7 +143,20 @@ internal sealed partial class MlirCapturePlan
                     pending.Push(child);
             }
             sourceReads = reads?.ToArray();
+            outerReads = outer?.ToArray();
             return true;
+
+            bool CanBorrow(int symbol)
+            {
+                if (owner == 0 || N(owner) is { right: not 0 } or { internal_continuation: true } ||
+                    !InFunctionBody(call, owner) || declarations[symbol].Count() != 1) return false;
+                var (id, binding) = declarations[symbol].Single();
+                if (binding is not { Scope: > 0, IsVar: false } || FunctionOwner(id) != owner) return false;
+                return binding.IsParameter
+                    ? N(owner).fourth != id && OrdinaryForwardingParameter(binding.Source)
+                    : binding.Source is { kind: NodeKind.Variable, constant: true, left: not 0 } &&
+                        BindingPrecedes(id, call, incoming, c);
+            }
 
             int SourceFieldRead(int id, Node name)
             {

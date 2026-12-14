@@ -451,6 +451,7 @@ try {
         'mlir-typed-options-with-default-callback','mlir-typed-options-with-inherited-callback',
         'mlir-typed-closed-array-guards','mlir-typed-closed-array-guards-mixed','mlir-typed-closed-array-guards-override',
         'mlir-typed-string-array-map','mlir-typed-string-array-map-holes','mlir-typed-string-array-map-override',
+        'mlir-typed-string-array-map-captures','mlir-typed-string-array-map-capture-escape',
         'mlir-typed-record-string-map','mlir-typed-record-string-map-sparse',
         'mlir-typed-string-field-checked-append','mlir-typed-string-field-unchecked-append',
         'mlir-typed-record-copy-map','mlir-typed-record-copy-map-mutation',
@@ -652,6 +653,7 @@ try {
                 'mlir-typed-linked-class-reassignment',
                 'mlir-typed-linked-record-fields-escape','mlir-typed-linked-record-fields-incompatible',
                 'mlir-typed-linked-rule-groups-incompatible',
+                'mlir-typed-string-array-map-capture-escape',
                 'mlir-typed-linked-regex-records-invalid',
                 'mlir-typed-linked-regexp-profiles-extra-store','mlir-typed-linked-regexp-profiles-escape',
                 'mlir-typed-linked-regexp-profile-helpers-escape',
@@ -2030,6 +2032,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation must emit the same string maps'
+            }
+        }
+        if($fixture -eq 'mlir-typed-string-array-map-captures'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.func @rewrite_f\d+\([^\r\n]*!tsnet\.clr_record' -or
+                $typedOutput -notmatch 'func.call @__tsnet_regexp_test\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_write_string_array_iteration\(' -or
+                $typedOutput -match 'func.call @__tsnet_(method_|call_)|func\.func @function__f\d+'){
+                throw 'Expected the string map to read its typed captures in the enclosing function'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different captured string maps'
             }
         }
         if($fixture -eq 'mlir-typed-closed-array-guards'){

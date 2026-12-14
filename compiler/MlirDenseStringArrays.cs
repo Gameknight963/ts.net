@@ -152,7 +152,7 @@ internal sealed partial class MlirPlainClasses
             }
         }
 
-        bool IsFreshDenseValue(int id)
+        internal bool IsFreshDenseValue(int id)
         {
             if (id == 0 || incoming[id] != 1) return false;
             var value = N(id);
