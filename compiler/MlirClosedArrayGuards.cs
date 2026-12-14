@@ -34,13 +34,7 @@ internal sealed partial class MlirCapturePlan
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var values = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
-        var inlineFunctions = values.Where(group => group.Count() == 1 && !names.Contains(group.Key))
-            .Select(group => group.Single())
-            .Where(id => incoming[id] == 1 && N(id) is
-                { symbol: not 0, left: not 0, right: 0, third: 0, fourth: 0, children: 0, constant: false } value &&
-                incoming[value.left] == 1 && get_symbol(value.symbol, c).function == value.left &&
-                N(value.left) is { kind: NodeKind.Function } function && function.symbol == value.symbol)
-            .Select(value => N(value).left).ToHashSet();
+        var inlineFunctions = ClosedInlineFunctions(c, names, values, incoming);
         var shapes = new Dictionary<int, ClosedShape>();
         var candidateRecordListReads = new HashSet<int>();
         var candidateModuleRecords = new HashSet<int>();

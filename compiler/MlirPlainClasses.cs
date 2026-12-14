@@ -2107,6 +2107,7 @@ internal sealed partial class MlirPlainClasses
                 if (!names[symbol].All(reference => listItems.Contains(reference) || Use(reference, false))) return;
             var nullishGuards = new List<NullishOptionGuard>();
             var skippedOptionBranches = new HashSet<int>();
+            HashSet<int> inlineOptionFunctions = null;
             if (constructorRecordFields.Count != 0)
                 foreach (int receiver in methodReceivers.Values.Where(symbol => symbol != 0))
                 foreach (int reference in names[receiver])
@@ -2122,13 +2123,16 @@ internal sealed partial class MlirPlainClasses
                             { Storage: MlirCapturePlan.PrimitiveValueStorage, Initializer: not 0 } leaf ||
                         N(leaf.Initializer).kind != NodeKind.Null ||
                         FindNullishOptionGuard(memberId, c, captures, names, incoming) is not {} guard ||
-                        !LocalConstant(guard.Declaration)) continue;
+                        guard.Declaration != 0 && !LocalConstant(guard.Declaration)) continue;
                     int owner = CallbackOwner(reference, c, captures);
-                    if (owner == 0 || HasNestedFunctions(owner) || HasVar(owner)) continue;
+                    if (owner == 0 || HasVar(owner) || guard.Declaration != 0 && HasNestedFunctions(owner)) continue;
+                    if (guard.Declaration == 0)
+                        inlineOptionFunctions ??= MlirCapturePlan.ClosedInlineFunctions(c, names, functionValues, incoming);
                     nullishGuards.Add(guard);
                     skippedOptionBranches.UnionWith(guard.Skipped);
                 }
-            bool SkipOptionUse(int syntax) => InNullishOptionBranch(syntax, skippedOptionBranches, c, captures, incoming);
+            bool SkipOptionUse(int syntax) =>
+                InNullishOptionBranch(syntax, skippedOptionBranches, c, captures, incoming, inlineOptionFunctions);
 
             var superReceivers = new Dictionary<int, int>();
             var superHomes = new HashSet<int>();
@@ -2584,7 +2588,8 @@ internal sealed partial class MlirPlainClasses
             {
                 if (!captures.KnownBranches.TryAdd(guard.Statement, false) && captures.KnownBranches[guard.Statement])
                     throw new MlirTypedRejectionException("Dynamic code is disabled. Branch proofs disagree.");
-                NullishOptionInitializers.Add(guard.Declaration, guard.Base);
+                if (guard.Declaration == 0) NullishOptionConditions.Add(guard.Statement, guard.Base);
+                else NullishOptionInitializers.Add(guard.Declaration, guard.Base);
                 NullishOptionBranches.Add(guard.Statement);
             }
             foreach (var (callId, target) in staticCalls) StaticMethodCalls.Add(callId, target);

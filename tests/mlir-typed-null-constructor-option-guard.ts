@@ -1,7 +1,7 @@
 export {};
 
 type Render = (this: { parser: Parser }, text: string) => string;
-type Options = { extensions?: { renderers: { text: Render } } | null };
+type Options = { extensions?: { renderers: { text: Render }; filters?: Render[] } | null };
 const defaults: Options = { extensions: null };
 
 class Parser {
@@ -18,7 +18,23 @@ class Parser {
         }
         return this.stamp(text);
     }
+    renderDirect(text: string): string {
+        if (this.options.extensions?.filters?.some((filter) => filter.call({ parser: this }, observe(text)))) {
+            return "extension";
+        } else if (text === "else") {
+            return "else arm";
+        }
+        const live = () => text + "!";
+        return this.stamp(live());
+    }
+}
+
+function observe(text: string): string {
+    console.log("extension argument", text);
+    return text;
 }
 
 console.log(new Parser().render("default"), new Parser({}).render("omitted"));
 console.log(new Parser({ extensions: null }).render("explicit"), new Parser().render("else"));
+console.log(new Parser().renderDirect("fallback"), new Parser({}).renderDirect("omitted"));
+console.log(new Parser({ extensions: null }).renderDirect("else"));

@@ -6,6 +6,7 @@ internal sealed partial class MlirPlainClasses
 {
     sealed record NullishOptionGuard(int Declaration, int Base, int Statement, int[] Skipped);
     internal readonly Dictionary<int, int> NullishOptionInitializers = [];
+    internal readonly Dictionary<int, int> NullishOptionConditions = [];
     internal readonly HashSet<int> NullishOptionBranches = [];
 
     static NullishOptionGuard FindNullishOptionGuard(int basis, Compiler c, MlirCapturePlan captures,
@@ -21,6 +22,9 @@ internal sealed partial class MlirPlainClasses
 
         int declarationId = Parent(chainId);
         var declaration = N(declarationId);
+        if (incoming[declarationId] == 1 && declaration.kind == NodeKind.If && declaration.left == chainId)
+            return new(0, basis, declarationId, SkippedNullishOptionRoots(declaration, c).ToArray());
+
         if (incoming[declarationId] != 1 ||
             declaration is not { kind: NodeKind.Variable, constant: true, next: not 0, right: 0, third: 0, fourth: 0 } ||
             declaration.left != chainId) return null;
@@ -46,15 +50,53 @@ internal sealed partial class MlirPlainClasses
         return new(declarationId, basis, statementId, skipped.ToArray());
     }
 
-    static bool InNullishOptionBranch(int id, HashSet<int> skipped, Compiler c,
-        MlirCapturePlan captures, int[] incoming)
+    internal static IEnumerable<int> SkippedNullishOptionRoots(Node statement, Compiler c) =>
+        CallbackNodes(c, get_node(statement.left, c).children).Append(statement.right).Where(id => id != 0);
+
+    internal static bool InNullishOptionBranch(int id, HashSet<int> skipped, Compiler c,
+        MlirCapturePlan captures, int[] incoming, HashSet<int> inlineFunctions = null)
     {
         if (skipped.Count == 0) return false;
         for (; id != 0 && incoming[id] == 1; id = captures.Parents.at(id))
         {
             if (skipped.Contains(id)) return true;
-            if (get_node(id, c).kind is NodeKind.Function or NodeKind.FunctionValue) break;
+            var node = get_node(id, c);
+            if (node.kind == NodeKind.Function && inlineFunctions?.Contains(id) != true ||
+                node.kind == NodeKind.FunctionValue && inlineFunctions?.Contains(node.left) != true) break;
         }
         return false;
+    }
+}
+
+internal sealed partial class MlirCapturePlan
+{
+    internal static HashSet<int> ClosedInlineFunctions(Compiler c, ILookup<int, int> names,
+        ILookup<int, int> values, int[] incoming)
+    {
+        Node N(int id) => get_node(id, c);
+        return values.Where(group => group.Count() == 1 && !names.Contains(group.Key))
+            .Select(group => group.Single())
+            .Where(id => incoming[id] == 1 && N(id) is
+                { symbol: not 0, left: not 0, right: 0, third: 0, fourth: 0, children: 0, constant: false } value &&
+                incoming[value.left] == 1 && get_symbol(value.symbol, c).function == value.left &&
+                N(value.left) is { kind: NodeKind.Function } function && function.symbol == value.symbol)
+            .Select(value => N(value).left).ToHashSet();
+    }
+
+    Func<int, bool> PlanDeadNullishOptionUses(Compiler c, IReadOnlyDictionary<int, int> conditions)
+    {
+        var skipped = conditions.Keys.SelectMany(id => MlirPlainClasses.SkippedNullishOptionRoots(get_node(id, c), c)).ToHashSet();
+        var nodes = Enumerable.Range(1, c.node_store.count());
+        var names = nodes.Where(id => get_node(id, c).kind == NodeKind.Name).ToLookup(id => get_node(id, c).symbol);
+        var values = nodes.Where(id => get_node(id, c).kind == NodeKind.FunctionValue).ToLookup(id => get_node(id, c).symbol);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var inlineFunctions = ClosedInlineFunctions(c, names, values, incoming);
+        bool Skipped(int id) => MlirPlainClasses.InNullishOptionBranch(id, skipped, c, this, incoming, inlineFunctions);
+        foreach (int function in inlineFunctions.Where(Skipped))
+        {
+            deadInlineFunctions.Add(function);
+            PlainClasses.ErasedFunctions.Add(get_node(function, c).symbol);
+        }
+        return Skipped;
     }
 }
