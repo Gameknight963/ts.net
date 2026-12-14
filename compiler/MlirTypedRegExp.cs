@@ -244,7 +244,7 @@ internal sealed partial class MlirCapturePlan
         var variantConditionalStores = new HashSet<int>();
         var variantNames = new Dictionary<string, int>();
         var regexRecordStores = new Dictionary<int, MlirPlainClasses.Field[]>();
-        var regexRecordRootReads = new HashSet<int>();
+        var regexRecordRootStores = new Dictionary<int, int>();
         var recordFlow = new List<(int From, int To)>();
         var nullableRecordUses = new HashSet<int>();
         var requiredRecords = new List<(int Id, MlirPlainClasses.Field[] Layout)>();
@@ -442,7 +442,7 @@ internal sealed partial class MlirCapturePlan
             if (functionResults.Contains(method))
                 foreach (int site in sites) regexFlow.Add((get_symbol(method, c).function, site));
         var missing = Reachable(arrayReads, regexFlow);
-        var missingRecords = Reachable(regexRecordRootReads, recordFlow);
+        var missingRecords = Reachable(regexRecordRootStores.Keys, recordFlow);
         if (needsPresent.Overlaps(missing)) return;
         if (missingRecords.Any(id => recordValues.ContainsKey(id) && !nullableRecordUses.Contains(id))) return;
         if (!MatchInputsHavePlainFlags()) return;
@@ -488,10 +488,10 @@ internal sealed partial class MlirCapturePlan
         foreach (var (id, choice) in variantReads) PlainClasses.RecordVariantReads.Add(id, choice);
         foreach (var (input, alternative) in variantInputs) PlainClasses.RecordVariantInputs.Add(input, alternative);
         foreach (var (store, layout) in regexRecordStores) PlainClasses.RegexRecordStores.Add(store, layout);
-        PlainClasses.RegexRecordRootReads.UnionWith(regexRecordRootReads);
+        foreach (var (read, store) in regexRecordRootStores) PlainClasses.RegexRecordRootStores.Add(read, store);
         // The class planner still owns the guards for the original field reads.
         PlainClasses.RecursiveRecordReads.UnionWith(missingRecords.Where(id =>
-            recordValues.ContainsKey(id) && !regexRecordRootReads.Contains(id)));
+            recordValues.ContainsKey(id) && !regexRecordRootStores.ContainsKey(id)));
         foreach (var (id, field) in recordWrites) PlainClasses.Writes.Add(id, field);
         PlainClasses.Methods.UnionWith(recordMethods);
         foreach (var (call, method) in recordMethodCalls) PlainClasses.Calls.Add(call, method);
@@ -673,7 +673,7 @@ internal sealed partial class MlirCapturePlan
             }
         }
 
-        static HashSet<int> Reachable(HashSet<int> roots, List<(int From, int To)> edges)
+        static HashSet<int> Reachable(ICollection<int> roots, List<(int From, int To)> edges)
         {
             var reached = new HashSet<int>(roots);
             if (reached.Count == 0) return reached;
@@ -799,6 +799,10 @@ internal sealed partial class MlirCapturePlan
             bool Resolve(int syntax, RegExpFieldPath path, int budget)
             {
                 var node = N(syntax);
+                // The class field holds the whole record. Continue through its store
+                // without consuming any of the fields in the path.
+                if (regexRecordRootStores.TryGetValue(syntax, out int store))
+                    return path != null && Check(N(store).right, path, budget - 1);
                 if (path == null && !recordReads.ContainsKey(syntax))
                 {
                     int origin = RegExpConstructionOrigin(syntax, c, declarations, recordReads, recordLiterals,
@@ -1500,8 +1504,7 @@ internal sealed partial class MlirCapturePlan
                         !regexRecordStores.TryAdd(parent, layout)) return false;
                     foreach (int root in PlainClasses.ProposedRegexRecordReads[target].Where(LiveSyntax))
                     {
-                        if (!QueueRecord(root, layout)) return false;
-                        regexRecordRootReads.Add(root);
+                        if (!regexRecordRootStores.TryAdd(root, parent) || !QueueRecord(root, layout)) return false;
                     }
                     return true;
                 }
@@ -1694,7 +1697,7 @@ internal sealed partial class MlirCapturePlan
                 if (left.kind == NodeKind.Name && right.kind == NodeKind.Name)
                     return left.symbol == right.symbol && recordBindings.ContainsKey(left.symbol) &&
                         declarations[left.symbol].Count() == 1 && declarations[left.symbol].Single().Value.Source.constant;
-                if (!regexRecordRootReads.Contains(first) || !regexRecordRootReads.Contains(second) ||
+                if (!regexRecordRootStores.ContainsKey(first) || !regexRecordRootStores.ContainsKey(second) ||
                     left.kind != NodeKind.Property || right.kind != NodeKind.Property || left.name != right.name)
                     return false;
                 var leftThis = N(left.left);
@@ -1774,7 +1777,7 @@ internal sealed partial class MlirCapturePlan
                         return matchReads.ContainsKey(id) && Stable(node.left) && Stable(node.right);
                     case NodeKind.Property:
                         if (variantReads.ContainsKey(id)) return Stable(VariantHolder(id));
-                        return (recordReads.ContainsKey(id) || regexRecordRootReads.Contains(id) ||
+                        return (recordReads.ContainsKey(id) || regexRecordRootStores.ContainsKey(id) ||
                             matchReads.ContainsKey(id) || reads.ContainsKey(id) ||
                             is_text(node.name, "length", c) &&
                                 (N(node.left).kind == NodeKind.Array || StringArgument(node.left))) && Stable(node.left);

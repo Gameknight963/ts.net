@@ -144,7 +144,9 @@ internal sealed partial class MlirPlainClasses
         if (!requiredExternalRecordStores.All(Writes.ContainsKey))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A linked class record field needs a proven layout at every store.");
         if (!RegexRecordStores.Keys.All(Writes.ContainsKey) ||
-            !RegexRecordRootReads.All(read => Reads.ContainsKey(read) && RecursiveRecordReads.Contains(read)))
+            RegexRecordRootStores.Any(entry => !RecursiveRecordReads.Contains(entry.Key) ||
+                !Reads.TryGetValue(entry.Key, out var read) || !Writes.TryGetValue(entry.Value, out var store) ||
+                !ReferenceEquals(read, store)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. An attached regex record needs a proven class field.");
         if (requiredMethodArgumentSites.Count != 0)
         {
@@ -1862,7 +1864,7 @@ internal sealed partial class MlirPlainClasses
                     if (write.kind is NodeKind.Assign or NodeKind.Update && write.left == propertyId)
                         return RegexRecordStores.TryGetValue(writeId, out var layout) &&
                             ReferenceEquals(field.Nested, layout) && writes.TryAdd(writeId, field);
-                    return RegexRecordRootReads.Contains(propertyId) && reads.TryAdd(propertyId, field);
+                    return RegexRecordRootStores.ContainsKey(propertyId) && reads.TryAdd(propertyId, field);
                 }
                 if (recordListInitializers.TryGetValue(field.Name, out int listInitializer))
                 {

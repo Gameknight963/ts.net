@@ -17,7 +17,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, ExternalRecordTarget> ProposedRegexRecordStores = [];
     internal ILookup<ExternalRecordTarget, int> ProposedRegexRecordReads;
     internal readonly Dictionary<int, Field[]> RegexRecordStores = [];
-    internal readonly HashSet<int> RegexRecordRootReads = [];
+    internal readonly Dictionary<int, int> RegexRecordRootStores = [];
 
     internal static string LinkedClassStorage(int symbol) => $"!tsnet.clr_class<\"class{symbol}\">";
 
