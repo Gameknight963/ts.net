@@ -294,17 +294,7 @@ internal sealed partial class MlirPlainClasses
             .ToLookup(id => N(id).symbol);
         var functionValues = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.FunctionValue)
             .ToLookup(id => N(id).symbol);
-        var incoming = new int[c.node_store.count() + 1];
-        for (int id = 1; id < incoming.Length; id++)
-        {
-            var node = N(id);
-            incoming[node.left]++;
-            incoming[node.right]++;
-            incoming[node.third]++;
-            incoming[node.fourth]++;
-            foreach (int child in List(node.children))
-                if (child != node.fourth) incoming[child]++;
-        }
+        var incoming = RecordIncomingEdges(c);
         var declarations = captures.Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         ILookup<int, (RootCallSites Sites, int Index)> closedHelperSites = null;
         ILookup<int, int> classListReturnStatements = null;
@@ -683,8 +673,7 @@ internal sealed partial class MlirPlainClasses
             }
             int UniqueEnclosingFunction(int access)
             {
-                // Break and continue target a loop without making its body shared syntax.
-                syntaxOwner ??= UniqueSyntaxOwners(c, captures.Parents, RecordIncomingEdges(c));
+                syntaxOwner ??= UniqueSyntaxOwners(c, captures.Parents, incoming);
                 return syntaxOwner(access);
             }
             bool PrivateMethod(Node property) => brands.Contains(property.symbol) &&

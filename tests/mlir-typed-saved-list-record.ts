@@ -50,8 +50,15 @@ class Lexer {
 
     useLocal(first: string, second: string): void {
         const local: Token[] = [];
-        this.save(first, local);
-        this.save(second, local);
+        let pass: number = 0;
+        while (pass < 2) {
+            if (pass++ === 0) {
+                this.save(first, local);
+                continue;
+            }
+            this.save(second, local);
+            break;
+        }
         console.log("local size", local.length);
         this.state.lastToken = local.at(0);
     }
