@@ -83,6 +83,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field> Writes = [];
     internal readonly Dictionary<int, int> Calls = [];
     internal readonly HashSet<int> ClassMethodCalls = [];
+    internal readonly HashSet<int> RecordCallsWithSurplus = [];
     internal bool HasClassArrayMethods { get; private set; }
     internal readonly Dictionary<int, int> SuperReceivers = [];
     internal readonly Dictionary<int, int> InstanceGetterReads = [];

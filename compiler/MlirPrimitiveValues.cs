@@ -237,7 +237,7 @@ internal sealed partial class MlirPlainClasses
         return false;
     }
 
-    static bool IsPrimitiveMissingComparison(Node expression, int value, Compiler c) =>
+    internal static bool IsPrimitiveMissingComparison(Node expression, int value, Compiler c) =>
         expression is { kind: NodeKind.Binary, third: 0, fourth: 0, children: 0 } &&
         (expression.left == value || expression.right == value) &&
         (is_text(get_token(expression.token, c).text, "===", c) ||
@@ -307,6 +307,7 @@ internal sealed partial class MlirFrontend
     void DeclarePrimitiveValues()
     {
         if (!captures.ClosedScalarParameters.ContainsValue(PrimitiveValueStorage) &&
+            !captures.ClosedScalarReturns.ContainsValue(PrimitiveValueStorage) &&
             captures.PrimitiveReturnCalls.Count == 0 &&
             captures.NumberStringArrayLiterals.Count == 0 && captures.PrimitiveLocals.Count == 0 &&
             captures.StringOrByteViewInitializers.Count == 0 &&

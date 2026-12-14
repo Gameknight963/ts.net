@@ -138,7 +138,7 @@ internal sealed partial class MlirPlainClasses
         List<int> Assertions, Dictionary<int, (Field[] Fields, bool Self)> Selections);
     sealed record MappedListHolder(RecordBinding Owner, RecordBinding Source, int Spread, int Field, int Value);
 
-    static int SoleReturn(Node function, Compiler c)
+    internal static int SoleReturn(Node function, Compiler c)
     {
         if (function.left == 0) return 0;
         var body = get_node(function.left, c);

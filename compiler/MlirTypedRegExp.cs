@@ -185,6 +185,7 @@ internal sealed partial class MlirCapturePlan
         var recordBindings = new Dictionary<int, MlirPlainClasses.Field[]>();
         var recordResults = new Dictionary<int, MlirPlainClasses.Field[]>();
         var recordLiterals = new Dictionary<int, MlirPlainClasses.Field[]>();
+        var recordAssertions = new HashSet<int>();
         var recordInitializers = new Dictionary<int, MlirPlainClasses.LiteralInitializer[]>();
         var recordReads = new Dictionary<int, MlirPlainClasses.Field>();
         var recordWrites = new Dictionary<int, MlirPlainClasses.Field>();
@@ -192,6 +193,7 @@ internal sealed partial class MlirCapturePlan
         var requiredRecords = new List<(int Id, MlirPlainClasses.Field[] Layout)>();
         var recordMethods = new HashSet<int>();
         var recordMethodCalls = new Dictionary<int, int>();
+        var surplusRecordCalls = new HashSet<int>();
         var recordMethodSites = new Dictionary<int, List<int>>();
         var storedClosureSites = new Dictionary<int, List<int>>();
         var waitingArguments = new Queue<(int Call, int Value, MlirPlainClasses.Field[] Layout)>();
@@ -399,12 +401,25 @@ internal sealed partial class MlirCapturePlan
         StringRegExpMatches.UnionWith(stringMatches);
         RegExpWrites.UnionWith(writes);
         foreach (var (id, layout) in recordLiterals) PlainClasses.RecordLiterals.Add(id, layout);
+        PlainClasses.RecordAssertions.UnionWith(recordAssertions);
         foreach (var (symbol, layout) in recordResults) PlainClasses.RecordResults.Add(symbol, layout);
         foreach (var (id, initializers) in recordInitializers) PlainClasses.RecordInitializers.Add(id, initializers);
         foreach (var (id, field) in recordReads) PlainClasses.Reads.Add(id, field);
         foreach (var (id, field) in recordWrites) PlainClasses.Writes.Add(id, field);
         PlainClasses.Methods.UnionWith(recordMethods);
         foreach (var (call, method) in recordMethodCalls) PlainClasses.Calls.Add(call, method);
+        PlainClasses.RecordCallsWithSurplus.UnionWith(surplusRecordCalls);
+        var nullMethods = recordMethods.Where(method =>
+            N(MlirPlainClasses.SoleReturn(N(get_symbol(method, c).function), c)) is { kind: NodeKind.Null, left: 0 }).ToHashSet();
+        foreach (int method in nullMethods) ClosedScalarReturns.Add(method, PrimitiveValueStorage);
+        foreach (var (call, method) in recordMethodCalls)
+        {
+            if (!nullMethods.Contains(method)) continue;
+            PrimitiveReturnCalls.Add(call);
+            int comparison = Parent(call);
+            if (incoming[comparison] == 1 && MlirPlainClasses.IsPrimitiveMissingComparison(N(comparison), call, c))
+                PrimitiveMissingComparisons.Add(comparison);
+        }
         foreach (var (symbol, layout) in recordBindings)
         {
             if (module.Contains(declarations[symbol].Single().Key))
@@ -935,6 +950,7 @@ internal sealed partial class MlirCapturePlan
                             binding.Source is { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 })
                             return DescribeRecord(binding.Source.left, budget - 1);
                     }
+                    if (PreservesRecord(node)) return DescribeRecord(node.left, budget - 1);
                     if (node is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 })
                         return DescribeRecord(node.left, budget - 1)?.FirstOrDefault(field => field.Name == node.name)?.Nested;
                     return null;
@@ -942,6 +958,10 @@ internal sealed partial class MlirCapturePlan
                 finally { visiting.Remove(value); }
             }
         }
+
+        bool PreservesRecord(Node node) =>
+            node is { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0, type: not 0 } &&
+            get_type(node.type, c).kind is TypeKind.Any or TypeKind.Unknown or TypeKind.Shape;
 
         int LiteralMethod(int initializer)
         {
@@ -1027,6 +1047,11 @@ internal sealed partial class MlirCapturePlan
                 N(Parent(parent)).kind == NodeKind.Object)
                 return AddRecordLiteral(Parent(parent));
             if (consumer.kind == NodeKind.Expression && consumer.left == id) return true;
+            if (consumer.left == id && PreservesRecord(consumer))
+            {
+                recordAssertions.Add(parent);
+                return QueueRecord(parent, layout);
+            }
             if (consumer.kind == NodeKind.Return && consumer.left == id) return BindRecordReturn(parent, layout);
             if (consumer.kind == NodeKind.Conditional && (consumer.right == id || consumer.third == id))
             {
@@ -1097,11 +1122,17 @@ internal sealed partial class MlirCapturePlan
             if (incoming[invocation] != 1 || call is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } ||
                 call.left != property || PlainClasses.Calls.ContainsKey(invocation)) return false;
             var function = N(get_symbol(method, c).function);
-            int parameter = function.children;
+            int parameter = function.fourth == function.children && function.fourth != 0
+                ? N(function.fourth).next : function.children;
             foreach (int arg in List(call.children))
             {
-                if (parameter == 0 || N(arg).kind == NodeKind.Spread) return false;
-                parameter = N(parameter).next;
+                if (N(arg).kind == NodeKind.Spread) return false;
+                if (parameter == 0)
+                {
+                    if (!MlirPlainClasses.CanDiscardSurplusMethodArguments(function, c)) return false;
+                    surplusRecordCalls.Add(invocation);
+                }
+                else parameter = N(parameter).next;
             }
             if (!List(parameter).All(id => N(id).constant) || !recordMethodCalls.TryAdd(invocation, method)) return false;
             if (!recordMethodSites.TryGetValue(method, out var sites)) recordMethodSites.Add(method, sites = []);
