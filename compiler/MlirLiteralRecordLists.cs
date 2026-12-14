@@ -539,7 +539,9 @@ internal sealed partial class MlirPlainClasses
             // These lists have no local initializer. Every caller supplies a
             // literal, and the function can read or forward it to a local alias.
             var functionsUsingArguments = ids.Where(id => N(id).kind == NodeKind.Arguments).Select(FunctionOwner).ToHashSet();
-            foreach (var site in DirectCalls().Values)
+            var classSites = ClosedClassCallSites(c, captures, names, incoming)
+                .Where(site => site.Calls.All(ClassMethodCalls.Contains));
+            foreach (var site in DirectCalls().Values.Concat(classSites))
             {
                 if (functionsUsingArguments.Contains(get_symbol(site.Function.symbol, c).function)) continue;
                 int position = 0;
@@ -552,7 +554,9 @@ internal sealed partial class MlirPlainClasses
                         literalLists.Any(list => list.Symbol == symbol || list.Flow?.Bindings.ContainsKey(symbol) == true) ||
                         !captures.Declarations.TryGetValue(declaration, out var binding) || !binding.IsParameter) continue;
                     var actuals = site.Arguments.Select(arguments => arguments[ordinal]).ToArray();
-                    if (actuals.Length != 0 && actuals.All(argument => argument != 0 && OrdinaryArray(argument)))
+                    bool classMethod = site.Calls.Any(ClassMethodCalls.Contains);
+                    if (actuals.Length != 0 && actuals.All(argument => argument != 0 &&
+                        OrdinaryArray(argument, empty: classMethod)))
                         SelectList(binding, visitorCapture: false, suppliedArguments: actuals);
                 }
             }
@@ -646,6 +650,7 @@ internal sealed partial class MlirPlainClasses
             int literal = classOrigin?.Literal ?? (weakMap != null ? 0 : initialStore != 0 ? N(initialStore).right : normalization.Assignment != 0
                 ? normalization.Literal : attachment?.Literal ?? binding.Source.left);
             var sourceLiteral = literal == 0 ? default : N(literal);
+            bool suppliedEmpty = suppliedArguments != null && suppliedArguments.All(argument => EmptyRecordListLiteral(N(argument)));
             int nullableItem = normalization.Input;
             int initializerItem = sourceLiteral.children;
             if (initialStore != 0 && initializerItem != 0 && N(initializerItem) is { kind: NodeKind.Name, next: 0 } singletonParameter &&
@@ -807,7 +812,7 @@ internal sealed partial class MlirPlainClasses
                 }
                 if (member.kind == NodeKind.Return)
                 {
-                    if (suppliedArguments != null || !FollowReturns(FunctionOwner(id), reference)) return;
+                    if (suppliedArguments != null && !suppliedEmpty || !FollowReturns(FunctionOwner(id), reference)) return;
                 }
                 else if (RecordAsAssertion(member, c, list: true))
                 {
@@ -954,7 +959,11 @@ internal sealed partial class MlirPlainClasses
                 visitorCapture && pushes.Count != 0 ||
                 (flow.Results.Count != 0 || flow.Bindings.Count != 0 || CapturedList(binding) && pushes.Count != 0) &&
                 lengths.Count != 0 || copyMaps.Count != 0 || predicates.Count != 0 || flow.HasFieldDestinations;
-            if (!hasTypedUse || deferredItems.Count == 0 &&
+            // A later push through the field can provide the row layout for these empty arrays.
+            bool emptyFieldSource = layout == null && flow.FieldInitializers.Count != 0 && sorts.Count == 0 &&
+                weakMap == null && (literal == 0 || EmptyRecordListLiteral(sourceLiteral)) &&
+                flow.SuppliedLiterals.All(input => EmptyRecordListLiteral(N(input)));
+            if (!hasTypedUse || deferredItems.Count == 0 && !emptyFieldSource &&
                 (layout == null || sorts.Values.Any(sort => sort.Reads.Any(read =>
                     !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number")))) return;
             if (!inferStoredRows && predicates.Count == 0 && binding != null && CanInferFactoryList(binding) && binding.Storage.type != 0 &&

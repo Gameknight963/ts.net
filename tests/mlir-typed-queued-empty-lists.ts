@@ -1,0 +1,52 @@
+export {};
+type Token = { type: "text"; raw: string; text: string };
+type Heading = { type: "heading"; raw: string; text: string; depth: number; tokens: Token[] };
+
+type State = { live: boolean; last?: Heading };
+class Lexer {
+    private tokens: Heading[];
+    private state: State;
+    private queue: { text: string; tokens: Token[] }[];
+
+    constructor() {
+        this.tokens = [];
+        this.state = { live: true };
+        this.queue = [];
+    }
+
+    private inline(text: string, tokens: Token[] = []): Token[] {
+        this.queue.push({ text, tokens });
+        return tokens;
+    }
+
+    private drain(): void {
+        for (let i: number = 0; i < this.queue.length; i++) {
+            const entry = this.queue[i];
+            entry.tokens.push({ type: "text", raw: entry.text, text: entry.text });
+        }
+    }
+
+    private heading(text: string): Heading {
+        return { type: "heading", raw: text, text, depth: 1, tokens: this.inline(text) };
+    }
+
+    countAndAppend(): string {
+        const first = this.tokens.at(0);
+        const last = this.tokens.at(-1);
+        if (!first || !last) return "empty";
+        first.tokens.push({ type: "text", raw: "extra", text: "extra" });
+        return first.tokens.length + ":" + last.tokens.length;
+    }
+
+    lex(text: string): string {
+        this.tokens.push(this.heading(text));
+        this.drain();
+        this.state.last = this.tokens.at(-1);
+        const heading = this.tokens.at(-1);
+        if (heading?.type === "heading") return heading.tokens[0].raw;
+        return this.state.last?.raw ?? "empty";
+    }
+}
+const lexer = new Lexer();
+console.log(lexer.lex("# first"), lexer.lex("# second"));
+console.log(lexer.countAndAppend());

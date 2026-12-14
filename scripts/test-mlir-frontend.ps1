@@ -607,6 +607,7 @@ try {
         'mlir-typed-class-list-child-initializers','mlir-typed-class-list-child-initializers-missing',
         'mlir-typed-class-list-optional-child-lists','mlir-typed-class-list-optional-child-lists-own-keys',
         'mlir-typed-queued-list-parameters','mlir-typed-queued-list-parameters-null',
+        'mlir-typed-queued-empty-lists','mlir-typed-queued-empty-lists-unrelated',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
         'mlir-typed-class-list-record-producers',
         'mlir-typed-guarded-mutable-records','mlir-typed-guarded-mutable-records-missing',
@@ -742,6 +743,7 @@ try {
                 'mlir-typed-class-list-child-initializers-missing',
                 'mlir-typed-class-list-optional-child-lists-own-keys',
                 'mlir-typed-queued-list-parameters-null',
+                'mlir-typed-queued-empty-lists-unrelated',
                 'mlir-typed-guarded-mutable-records-missing',
                 'mlir-typed-guarded-mutable-records-live-extension',
                 'mlir-typed-class-list-arguments-other-source',
@@ -1270,6 +1272,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different queued lists'
+            }
+        }
+        if($fixture -eq 'mlir-typed-queued-empty-lists'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $enqueue=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Lexer_inline_f\d+\(.*?^  \}').Value
+            $drain=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Lexer_drain_f\d+\(.*?^  \}').Value
+            if($enqueue -notmatch '"tsnet\.clr_list_new"\(' -or $enqueue -notmatch '"tsnet\.clr_record_write"[^\r\n]+field = "\\74\\6F\\6B\\65\\6E\\73"' -or
+                $drain -notmatch '"tsnet\.clr_list_append"\(' -or $typedOutput -match 'func.call @__tsnet_(method_|frame_)'){
+                throw 'Expected independently allocated typed lists shared by their queue entries and headings'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different initially empty queued lists'
             }
         }
         if($fixture -in @('mlir-typed-mixed-string-record-rows','mlir-typed-returned-token-list')){

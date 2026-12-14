@@ -2517,7 +2517,8 @@ internal sealed partial class MlirPlainClasses
                 }
             }
 
-            Dictionary<int, Field[]> producerListFields = null;
+            Dictionary<(int List, int Initializer), Field[]> producerListFields = null;
+            HashSet<int> activeReturnedLists = null;
             if (hasEval && payloadLiterals.Count != 0) return;
             InferSavedListRows();
             while (payloadUses.TryDequeue(out var use))
@@ -2670,34 +2671,40 @@ internal sealed partial class MlirPlainClasses
                 classListReturnStatements ??= Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Return)
                     .ToLookup(id => CallbackOwner(id, c, captures));
 
-            (int Literal, Field[] Fields)[] DescribeListProducer(int item)
+            (int Literal, Field[] Fields)[] DescribeListProducer(int item, int list)
             {
                 int remainingReturns = 128;
-                return DescribeProducer(item, 48, ref remainingReturns);
+                return DescribeProducer(item, list, 48, ref remainingReturns);
             }
 
             string ProducerStringStorage(int value) => captures.IsRegExpStringRead(value)
                 ? "!tsnet.optional_string" : OptionalStringStorage(value, c);
 
-            Field[] DescribeProducerLiteral(int literal) => LiteralFields(literal, c, leafStorage: ProducerStringStorage,
-                describeField: (_, property) => DescribeListField(N(property)));
+            Field[] DescribeProducerLiteral(int literal, int list) => LiteralFields(literal, c, leafStorage: ProducerStringStorage,
+                describeField: (_, property) => DescribeListField(N(property), list));
 
-            Field DescribeListField(Node property)
+            Field DescribeListField(Node property, int list)
             {
                 int initializer = property.left;
                 var value = N(initializer);
-                if (value.kind is not (NodeKind.Call or NodeKind.Name) || value.type == 0 ||
+                if (value.kind is not (NodeKind.Call or NodeKind.Name or NodeKind.Array) || value.type == 0 ||
                     InheritedObjectProperty(property.name, c)) return null;
                 var type = get_type(value.type, c).kind;
-                if (type != TypeKind.Array && (value.kind != NodeKind.Name || type != TypeKind.Any)) return null;
+                if (type != TypeKind.Array && (value.kind != NodeKind.Name || type != TypeKind.Any) &&
+                    !EmptyRecordListLiteral(value)) return null;
                 producerListFields ??= [];
-                if (!producerListFields.TryGetValue(initializer, out var rows))
-                    producerListFields.Add(initializer, rows = value.kind == NodeKind.Call
-                        ? DescribeReturnedList(initializer) : DescribeListParameter(initializer, value.symbol));
+                var key = (list, initializer);
+                if (!producerListFields.TryGetValue(key, out var rows))
+                    producerListFields.Add(key, rows = value.kind switch
+                    {
+                        NodeKind.Call => DescribeReturnedList(initializer),
+                        NodeKind.Name => DescribeListParameter(initializer, value.symbol, list, property.name),
+                        _ => EmptyRecordListLiteral(value) ? DescribeListFromWrites(list, property.name) : null,
+                    });
                 return rows == null ? null : new(property.name, initializer, NestedListField, RowLayout: rows);
             }
 
-            Field[] DescribeListParameter(int read, int symbol)
+            Field[] DescribeListParameter(int read, int symbol, int list, int field)
             {
                 if (incoming[read] != 1 || captures.Captured.Contains(symbol) || declarations[symbol].Count() != 1 ||
                     !ListParameters().TryGetValue(symbol, out var site)) return null;
@@ -2718,20 +2725,72 @@ internal sealed partial class MlirPlainClasses
                     if (rows == null || layout != null && !SameFieldLayout(layout, rows)) return null;
                     layout ??= rows;
                 }
-                return layout;
+                return layout ?? DescribeListFromWrites(list, field);
+            }
+
+            Field[] DescribeListFromWrites(int list, int field)
+            {
+                var plan = PlanClosedRecordList(0, 0, 0, nested: false, [], c, captures, names, declarations, incoming,
+                    density: null, allowDifferentRows: true, forwardedPushes: () => ChildListPushes(list, field));
+                return plan == null ? null : ClassListElementLayout(plan);
+            }
+
+            IEnumerable<int> ChildListPushes(int list, int field)
+            {
+                var parentLayout = fields[list];
+                foreach (int read in reads.Where(entry => ReferenceEquals(entry.Value, parentLayout)).Select(entry => entry.Key))
+                {
+                    int row = Parent(read);
+                    var access = N(row);
+                    if (incoming[read] != 1 || incoming[row] != 1 || access.left != read ||
+                        access.third != 0 || access.fourth != 0 || access.children != 0) continue;
+                    if (access.kind == NodeKind.Property)
+                    {
+                        int call = Parent(row);
+                        if (incoming[call] != 1 || N(call).left != row || !RecordListAtCall(N(call), c)) continue;
+                        row = call;
+                    }
+                    else if (access.kind != NodeKind.Index || N(access.right).type == 0 ||
+                        get_type(N(access.right).type, c).kind != TypeKind.Number) continue;
+                    int consumer = Parent(row);
+                    var uses = LocalConstant(consumer) && N(consumer).left == row &&
+                        !captures.Captured.Contains(N(consumer).symbol)
+                        ? names[N(consumer).symbol].Where(use => captures.BindingPrecedes(consumer, use, incoming, c) &&
+                            CallbackOwner(use, c, captures) == CallbackOwner(consumer, c, captures))
+                        : Enumerable.Repeat(row, 1);
+                    foreach (int use in uses)
+                    {
+                        int child = Parent(use);
+                        var member = N(child);
+                        if (incoming[use] != 1 || incoming[child] != 1 || member.left != use ||
+                            RecordReadName(member, c) != field) continue;
+                        int method = Parent(child);
+                        int operation = Parent(method);
+                        if (incoming[method] == 1 && incoming[operation] == 1 &&
+                            MlirCapturePlan.MethodReceiver(N(operation), "push", c) == child)
+                            yield return operation;
+                    }
+                }
             }
 
             Field[] DescribeReturnedList(int call)
             {
                 if (!FindProducerFunction(call, out var factory) ||
                     RecordReturnExpressions(factory, c, captures, ListReturnStatements(), incoming) is not [var exit] ||
-                    N(exit) is not { kind: NodeKind.Name, symbol: not 0 } result ||
+                    incoming[exit] != 1 || N(exit) is not { kind: NodeKind.Name, symbol: not 0 } result ||
                     declarations[result.symbol].Count() != 1 || captures.Captured.Contains(result.symbol))
                     return null;
                 var (declaration, binding) = declarations[result.symbol].Single();
+                if (binding.IsParameter)
+                {
+                    activeReturnedLists ??= [];
+                    if (activeReturnedLists.Count >= 48 || !activeReturnedLists.Add(factory.symbol)) return null;
+                    try { return DescribeQueuedReturn(result.symbol); }
+                    finally { activeReturnedLists.Remove(factory.symbol); }
+                }
                 int literal = binding.Source.left;
                 if (!LocalConstant(declaration) || !EmptyRecordListLiteral(N(literal)) ||
-                    incoming[literal] != 1 || incoming[exit] != 1 ||
+                    incoming[literal] != 1 ||
                     CallbackOwner(exit, c, captures) != CallbackOwner(declaration, c, captures) ||
                     !captures.BindingPrecedes(declaration, exit, incoming, c)) return null;
                 // The final list analysis still has to prove the initializer's layout at every call.
@@ -2741,7 +2800,31 @@ internal sealed partial class MlirPlainClasses
                 return plan == null ? null : ClassListElementLayout(plan);
             }
 
-            (int Literal, Field[] Fields)[] DescribeProducer(int source, int budget, ref int remainingReturns)
+            Field[] DescribeQueuedReturn(int symbol)
+            {
+                Field[] layout = null;
+                foreach (int read in names[symbol])
+                {
+                    if (captures.InDeadBranch(read, c, incoming)) continue;
+                    int property = Parent(read);
+                    var member = N(property);
+                    if (incoming[read] != 1 || incoming[property] != 1 || member.left != read ||
+                        RecordReadName(member, c) == 0 || InheritedObjectProperty(member.name, c)) continue;
+                    int literal = Parent(property);
+                    if (incoming[literal] != 1 || N(literal) is not
+                        { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false }) continue;
+                    int push = Parent(literal);
+                    var call = N(push);
+                    if (incoming[push] != 1 || call.children != literal || N(literal).next != 0 ||
+                        OwnedList(MlirCapturePlan.MethodReceiver(call, "push", c)) is not {} queue) continue;
+                    var child = DescribeListParameter(read, symbol, queue.Name, member.name);
+                    if (child == null || layout != null && !SameFieldLayout(layout, child)) return null;
+                    layout ??= child;
+                }
+                return layout;
+            }
+
+            (int Literal, Field[] Fields)[] DescribeProducer(int source, int list, int budget, ref int remainingReturns)
             {
                 for (; ; budget--)
                 {
@@ -2761,11 +2844,11 @@ internal sealed partial class MlirPlainClasses
                         !captures.BindingPrecedes(declaration, source, incoming, c)) return [];
                     if (captures.Captured.Contains(reference.symbol) &&
                         (local.constant || !CapturesInSkippedOptions(declaration, reference.symbol))) return [];
-                    if (!local.constant) return DescribeMutableProducer(declaration, local, budget - 1, ref remainingReturns);
+                    if (!local.constant) return DescribeMutableProducer(declaration, local, list, budget - 1, ref remainingReturns);
                     source = local.left;
                 }
                 if (N(source).kind == NodeKind.Object)
-                    return DescribeProducerLiteral(source) is {} fields
+                    return DescribeProducerLiteral(source, list) is {} fields
                         ? [(source, fields)] : [];
                 if (!FindProducerFunction(source, out var function)) return [];
                 int literal = SoleReturn(function, c);
@@ -2778,13 +2861,13 @@ internal sealed partial class MlirPlainClasses
                     if (incoming[exit] != 1) return [];
                     if (N(exit).kind == NodeKind.Object)
                     {
-                        if (DescribeProducerLiteral(exit) is not {} fields) return [];
+                        if (DescribeProducerLiteral(exit, list) is not {} fields) return [];
                         rows.Add((exit, fields));
                         continue;
                     }
                     // Share a budget across return branches of the same pushed value.
                     if (remainingReturns-- == 0) return [];
-                    var forwarded = DescribeProducer(exit, budget - 1, ref remainingReturns);
+                    var forwarded = DescribeProducer(exit, list, budget - 1, ref remainingReturns);
                     if (forwarded.Length == 0) return [];
                     rows.AddRange(forwarded);
                 }
@@ -2832,7 +2915,7 @@ internal sealed partial class MlirPlainClasses
                 return found;
             }
 
-            (int Literal, Field[] Fields)[] DescribeMutableProducer(int declaration, Node local, int budget, ref int remainingReturns)
+            (int Literal, Field[] Fields)[] DescribeMutableProducer(int declaration, Node local, int list, int budget, ref int remainingReturns)
             {
                 if (budget == 0) return [];
                 var inputs = new List<int> { local.left };
@@ -2853,7 +2936,7 @@ internal sealed partial class MlirPlainClasses
                 foreach (int input in inputs)
                 {
                     if (MlirCapturePlan.IsExplicitUndefined(input, c)) continue;
-                    var described = DescribeProducer(input, budget, ref remainingReturns);
+                    var described = DescribeProducer(input, list, budget, ref remainingReturns);
                     if (described.Length == 0) return [];
                     rows.AddRange(described);
                 }
@@ -2935,7 +3018,7 @@ internal sealed partial class MlirPlainClasses
 
             RecordList PlanClassList(int name, int literal, IEnumerable<int> receivers) =>
                 PlanClosedRecordList(0, 0, literal, nested: false, receivers, c, captures, names, declarations, incoming,
-                    density: null, allowDifferentRows: true, describeProducer: DescribeListProducer,
+                    density: null, allowDifferentRows: true, describeProducer: item => DescribeListProducer(item, name),
                     forwardedPushes: () => (forwardedPushes ??= FindForwardedPushes()
                         .ToLookup(push => push.Field, push => push.Call))[name]);
 
