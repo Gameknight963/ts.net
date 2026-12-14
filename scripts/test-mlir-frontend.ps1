@@ -585,6 +585,7 @@ try {
         'mlir-typed-nullable-string-records',
         'mlir-typed-record-parameters-destructuring','mlir-typed-record-parameters-destructuring-getter',
         'mlir-typed-list-parameter-destructuring',
+        'mlir-typed-union-record-lists','mlir-typed-union-record-lists-widened',
         'mlir-typed-optional-record-pattern-fields','mlir-typed-optional-record-pattern-fields-inherited',
         'mlir-typed-generic-class-construction','mlir-typed-generic-class-construction-mixed',
         'mlir-typed-class-method-arguments','mlir-typed-class-method-mixed-arguments',
@@ -639,6 +640,7 @@ try {
                 'mlir-typed-linked-regexp-profiles-extra-store','mlir-typed-linked-regexp-profiles-escape',
                 'mlir-typed-linked-regexp-profile-helpers-escape',
                 'mlir-typed-record-parameters-destructuring-getter',
+                'mlir-typed-union-record-lists-widened',
                 'mlir-typed-optional-record-pattern-fields-inherited',
                 'mlir-typed-generic-class-construction-mixed',
                 'mlir-typed-class-method-mixed-arguments',
@@ -1153,6 +1155,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different linked class code'
+            }
+        }
+        if($fixture -eq 'mlir-typed-union-record-lists'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            foreach($operation in @('list_append','list_read','record_read','record_write')){
+                if(!$typedOutput.Contains("`"tsnet.clr_$operation`"")){
+                    throw "Expected a typed $operation operation"
+                }
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different union record list code'
             }
         }
         if($fixture -eq 'mlir-typed-list-parameter-destructuring'){

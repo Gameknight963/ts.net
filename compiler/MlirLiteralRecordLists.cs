@@ -305,7 +305,8 @@ internal sealed partial class MlirPlainClasses
                 (get_type(type.element, c).kind == TypeKind.Shape ||
                  IsNestedRecordList(type.element, c) ||
                  get_type(type.element, c).kind == TypeKind.Any &&
-                 (prototypePushArguments.Count != 0 || CanInferFactoryList(binding))) &&
+                 (CanInferFactoryList(binding) || prototypePushArguments.Count != 0 ||
+                  NonemptyRecordArray(binding.Source.left))) &&
                 !Lists.ContainsKey(binding.Storage.symbol);
         }).ToArray();
         var sparseCandidates = captures.Declarations.Where(entry => ConstantBinding(entry.Value) &&
@@ -462,7 +463,11 @@ internal sealed partial class MlirPlainClasses
                     c, captures, names, declarations, incoming, density) is {} rows)
                     literalLists.Add(rows);
             }
-            else SelectList(binding, visitorCapture);
+            // The frontend also reports object unions as Any. For a new literal
+            // candidate, every initializer must prove its fields from the source.
+            else SelectList(binding, visitorCapture, requireLiteralFields:
+                get_type(type.element, c).kind == TypeKind.Any && !CanInferFactoryList(binding) &&
+                prototypePushArguments.Count == 0);
         }
         HashSet<int> scheduledHosts = null;
         foreach (var (declaration, binding) in sparseCandidates)
@@ -562,6 +567,9 @@ internal sealed partial class MlirPlainClasses
             { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0, constant: false } array &&
             (!empty || array.children == 0);
 
+        bool NonemptyRecordArray(int id) => OrdinaryArray(id) &&
+            N(id) is { children: not 0 } array && N(array.children).kind == NodeKind.Object;
+
         bool CanInferFactoryList(MlirLexicalBinding binding) =>
             LocalConstant(binding) && OrdinaryArray(binding.Source.left, empty: true) &&
             !captures.TypedArrayBindings.ContainsKey(binding.Storage.symbol);
@@ -574,7 +582,8 @@ internal sealed partial class MlirPlainClasses
         void SelectList(MlirLexicalBinding binding, bool visitorCapture, HashSet<int> defaultArguments = null,
             MlirCapturePlan.SingletonListNormalization normalization = default, int initialStore = 0,
             int[] suppliedArguments = null, MlirCapturePlan.WeakMapListPlan weakMap = null,
-            RecordList classOrigin = null, int[] classMethods = null, int[] classCalls = null)
+            RecordList classOrigin = null, int[] classMethods = null, int[] classCalls = null,
+            bool requireLiteralFields = false)
         {
             int list = binding?.Storage.symbol ?? 0;
             var attachment = ListAttachments.GetValueOrDefault(list);
@@ -609,7 +618,7 @@ internal sealed partial class MlirPlainClasses
             var argumentBindings = new Dictionary<int, int>();
             var checkedValues = new HashSet<int>();
 
-            bool IncludeItems(int first)
+            bool IncludeItems(int first, bool requireFields = false)
             {
                 for (int item = first; item != 0; item = N(item).next)
                 {
@@ -625,6 +634,7 @@ internal sealed partial class MlirPlainClasses
                         leafStorage: classOrigin == null ? null : value => OptionalStringStorage(value, c));
                     if (fields == null)
                     {
+                        if (requireFields) return false;
                         if (N(item).kind is not (NodeKind.Name or NodeKind.Object or NodeKind.Call) &&
                             !(suppliedArguments != null && N(item).kind == NodeKind.Index) &&
                             !RecordAsAssertion(N(item), c)) return false;
@@ -654,7 +664,7 @@ internal sealed partial class MlirPlainClasses
                 foreach (var field in layout) fieldsByName.Add(field.Name, field);
                 records.Add(map.Element, layout);
             }
-            else if (!IncludeItems(sourceLiteral.children)) return;
+            else if (!IncludeItems(sourceLiteral.children, requireLiteralFields)) return;
             int[] mapReads = weakMap?.Calls.Where(call => call.Value == "get").Select(call => call.Key).ToArray() ?? [];
             var pending = classOrigin != null ? new Queue<int>(classCalls) : weakMap != null ? new Queue<int>(mapReads) :
                 initialStore == 0 ? new Queue<int>(names[list]) : new Queue<int>();
