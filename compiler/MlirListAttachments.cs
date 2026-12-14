@@ -31,7 +31,7 @@ internal sealed partial class MlirPlainClasses
             fourth: 0, children: 0 } && incoming[id] == 1 ? id : 0;
     }
 
-    static bool CanObserveListPrototype(Compiler c, Func<int, bool> knownDictionary)
+    static IEnumerable<int> ListPrototypeReceivers(Compiler c)
     {
         foreach (int id in Enumerable.Range(1, c.node_store.count()))
         {
@@ -42,13 +42,16 @@ internal sealed partial class MlirPlainClasses
                 NodeKind.Name when node.symbol == 0 => node.name,
                 _ => 0
             };
-            if (name != 0 && (is_text(name, "Array", c) || is_text(name, "Reflect", c))) return true;
+            if (name != 0 && (is_text(name, "Array", c) || is_text(name, "Reflect", c)))
+            {
+                yield return 0;
+                yield break;
+            }
             // The Object namespace itself is checked during dictionary selection.
             int member = RecordReadName(node, c);
-            if (member != 0 && (is_text(member, "prototype", c) ||
-                is_text(member, "__proto__", c) && !knownDictionary(node.left))) return true;
+            if (member != 0 && (is_text(member, "prototype", c) || is_text(member, "__proto__", c)))
+                yield return node.left;
         }
-        return false;
     }
 
     internal void FindListAttachments(Compiler c, MlirCapturePlan captures)
@@ -80,13 +83,6 @@ internal sealed partial class MlirPlainClasses
         if (candidates.Count == 0) return;
 
         var ids = Enumerable.Range(1, c.node_store.count());
-        if (CanObserveListPrototype(c, reference =>
-        {
-            var dictionary = N(reference);
-            return candidates.Any(candidate =>
-                RecordReadName(dictionary, c) == N(candidate.Member).name &&
-                N(dictionary.left) is { kind: NodeKind.Name } root && root.symbol == candidate.Symbol);
-        })) return;
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         foreach (var (symbol, literal, statement, assignment, member) in candidates)
         {

@@ -32,22 +32,19 @@ internal sealed partial class MlirPlainClasses
         var creations = candidates.Select(candidate => candidate.Creation).ToHashSet();
         var ids = Enumerable.Range(1, c.node_store.count());
         if (ids.Any(ExposesObject)) return;
-        bool classAttachmentsObservable = false;
-        if (ClassListAttachments.Count != 0)
-        {
-            var known = ListAttachments.Values.Concat(ClassListAttachments.Values)
-                .SelectMany(attachment => attachment.Reads).ToHashSet();
-            classAttachmentsObservable = CanObserveListPrototype(c, known.Contains);
-        }
+        var attachmentReferences = ListAttachments.Where(entry => Lists.ContainsKey(entry.Key)).Select(entry => entry.Value)
+            .Concat(ClassListAttachments.Values)
+            .SelectMany(attachment => attachment.Reads).ToHashSet();
+        int[] prototypeReceivers = null;
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         var declarationCounts = captures.Declarations.Values.ToLookup(binding => binding.Storage.symbol);
         var moduleDeclarations = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
+        ILookup<int, (int Call, RootCallSites Group, int Index)> callArguments = null;
 
         foreach (var (declaration, binding, symbol, attachment, initializer, _) in candidates)
         {
             bool classAttachment = binding == null;
             bool module = binding?.Scope == 0;
-            if (classAttachment && classAttachmentsObservable) continue;
             if (!classAttachment &&
                 (binding is not { IsVar: false, IsParameter: false, Source: { kind: NodeKind.Variable, constant: true } } ||
                  declarationCounts[symbol].Count() != 1 || TupleMaps.ContainsKey(symbol) ||
@@ -58,8 +55,21 @@ internal sealed partial class MlirPlainClasses
             var reads = new List<int>();
             var membership = new List<int>();
             var truthReads = new List<int>();
+            var parameters = new HashSet<int>();
+            var requiredArguments = new HashSet<int>();
+            var validated = new HashSet<int>();
             IEnumerable<int> receivers = attachment == null ? names[symbol] : attachment.Reads;
-            if (!receivers.All(MapUse) || entries.Count == 0) continue;
+            var pending = new Queue<int>(receivers);
+            bool valid = true;
+            while (pending.TryDequeue(out int reference))
+                if (validated.Add(reference) && !MapUse(reference))
+                {
+                    valid = false;
+                    break;
+                }
+            if (!valid || entries.Count == 0 || !validated.IsSupersetOf(requiredArguments)) continue;
+            if (attachment != null && (prototypeReceivers ??= ListPrototypeReceivers(c).ToArray()).Any(
+                receiver => receiver == 0 || !attachmentReferences.Contains(receiver) && !validated.Contains(receiver))) continue;
             var layout = entries.Values.First();
             if (!entries.Values.All(fields => SameFieldLayout(layout, fields))) continue;
 
@@ -84,6 +94,7 @@ internal sealed partial class MlirPlainClasses
             }
             else
                 TupleMaps.Add(symbol, mapLayout);
+            foreach (int parameter in parameters) TupleMaps.Add(parameter, mapLayout);
             if (module)
             {
                 ModuleTupleMaps.Add(symbol);
@@ -101,7 +112,8 @@ internal sealed partial class MlirPlainClasses
 
             bool MapUse(int reference)
             {
-                if (incoming[reference] != 1 || attachment == null && !Precedes(declaration, reference, module)) return false;
+                if (incoming[reference] != 1 || attachment == null && !parameters.Contains(N(reference).symbol) &&
+                    !Precedes(declaration, reference, module)) return false;
                 if (IsTruthRead(reference, c, captures.Parents, incoming))
                 {
                     truthReads.Add(reference);
@@ -114,6 +126,8 @@ internal sealed partial class MlirPlainClasses
                     membership.Add(accessId);
                     return true;
                 }
+                if (access.kind == NodeKind.Call && access.left != reference)
+                    return ForwardMap(accessId, reference);
                 if (incoming[accessId] != 1 || access.left != reference ||
                     RecordReadName(access, c) == 0 &&
                     !(access is { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } &&
@@ -132,6 +146,33 @@ internal sealed partial class MlirPlainClasses
                 entries.Add(use.right, fields.Select(field => field.Storage == "!tsnet.string"
                     ? field with { Storage = "!tsnet.optional_string" } : field).ToArray());
                 writes.Add(parent);
+                return true;
+            }
+
+            bool ForwardMap(int call, int reference)
+            {
+                callArguments ??= MapCallArguments(FindRootCallSites(c, captures, names,
+                        ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol), incoming)
+                    .Concat(ClosedClassCallSites(c, captures, names, incoming))).ToLookup(site => site.Call);
+                if (callArguments[call].Count() != 1) return false;
+                var (_, group, index) = callArguments[call].Single();
+                int position = Array.IndexOf(group.Arguments[index], reference);
+                if (position < 0) return false;
+                int parameter = CallbackNodes(c, group.Function.children).ElementAt(position);
+                var formal = N(parameter);
+                int target = formal.symbol;
+                if (formal.constant || !OrdinaryForwardingParameter(formal) || formal.type == 0 ||
+                    get_type(formal.type, c).kind is not (TypeKind.Shape or TypeKind.Any) ||
+                    !captures.Declarations.TryGetValue(parameter, out var lexical) || !lexical.IsParameter ||
+                    declarationCounts[target].Count() != 1 || captures.Captured.Contains(target) ||
+                    captures.EmptyOptionParameters.Contains(target) || captures.OmittedParameters.Contains(target) ||
+                    captures.ProjectedCallbackArguments.Contains(target) || captures.TypedArrayBindings.ContainsKey(target) ||
+                    captures.TypedCallbackBindings.ContainsKey(target) || captures.ClosedScalarParameters.ContainsKey(target) ||
+                    TupleMaps.ContainsKey(target) || LocalInstances.ContainsKey(target) || Lists.ContainsKey(target) ||
+                    OptionalRecordParameters.Contains(target) || DefaultRecordParameters.Contains(target)) return false;
+                requiredArguments.UnionWith(group.Arguments.Select(arguments => arguments[position]));
+                if (parameters.Add(target))
+                    foreach (int use in names[target]) pending.Enqueue(use);
                 return true;
             }
 

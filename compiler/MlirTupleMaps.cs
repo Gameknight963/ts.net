@@ -35,6 +35,13 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> TupleMapUnwrapOperands = [];
     internal readonly Dictionary<int, int> TupleMapUnwraps = [];
 
+    static IEnumerable<(int Call, RootCallSites Group, int Index)> MapCallArguments(IEnumerable<RootCallSites> groups)
+    {
+        foreach (var group in groups)
+            for (int index = 0; index < group.Calls.Length; index++)
+                yield return (group.Calls[index], group, index);
+    }
+
     internal void PlanTupleMaps(Compiler c, MlirCapturePlan captures)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
@@ -573,9 +580,8 @@ internal sealed partial class MlirPlainClasses
         Dictionary<int, (RootCallSites Group, int Index)> DirectCalls()
         {
             var calls = new Dictionary<int, (RootCallSites, int)>();
-            foreach (var group in ClosedFunctions().Values)
-                for (int index = 0; index < group.Calls.Length; index++)
-                    calls.TryAdd(group.Calls[index], (group, index));
+            foreach (var (call, group, index) in MapCallArguments(ClosedFunctions().Values))
+                calls.TryAdd(call, (group, index));
             return calls;
         }
 
