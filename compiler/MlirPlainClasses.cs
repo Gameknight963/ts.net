@@ -596,7 +596,8 @@ internal sealed partial class MlirPlainClasses
             var callbackFields = new Dictionary<int, (int Argument, int Store, int Parameter, bool Optional)>();
             var presentCallbackFields = new HashSet<int>();
             var constructorRecordFields = new Dictionary<int, int>();
-            var constructorRecordLists = new Dictionary<int, int>();
+            // Zero denotes initialization at the field declaration.
+            var recordListInitializers = new Dictionary<int, int>();
             var constructorListAttachments = new Dictionary<int, ListAttachment>();
             var classFields = new Dictionary<int, int>();
             var callbackParameters = new Dictionary<int, Node>();
@@ -753,6 +754,14 @@ internal sealed partial class MlirPlainClasses
                     arrayFields.Add(arrayField);
                     continue;
                 }
+                if (!beforeRegExp && !ownedArrayLayoutsOnly && !hasEval && EmptyRecordListLiteral(initializer) &&
+                    incoming[field.right] == 1 && Parent(field.right) == fieldId && IsDeclaredRecordList(field.name))
+                {
+                    if (!IsFieldName(field.name) || !fields.TryAdd(field.name, new(field.name, field.right, "!tsnet.clr_record_list")))
+                        return;
+                    recordListInitializers.Add(field.name, 0);
+                    continue;
+                }
                 if (!hasEval && initializer.kind == NodeKind.Undefined && Marker(field.right, "undefined"))
                 {
                     if (canOmitMembers && IsFieldName(field.name) && !classMemberNames.Contains(field.name) &&
@@ -883,21 +892,19 @@ internal sealed partial class MlirPlainClasses
                             };
                             if (storage == null)
                             {
-                                var declared = get_type(get_field(member, c).type, c);
                                 foreach (int candidate in ConstructorFieldWrites(name))
                                 {
                                     if (FindClassListAttachment(candidate, name) is not {} attachment) continue;
-                                    constructorRecordLists.Add(name, candidate);
+                                    recordListInitializers.Add(name, candidate);
                                     constructorListAttachments.Add(name, attachment);
                                     fields[name] = field with { Storage = AttachedListType(-N(candidate).right) };
                                     break;
                                 }
                                 if (constructorListAttachments.ContainsKey(name)) continue;
-                                if (declared is { kind: TypeKind.Array, element: not 0 } &&
-                                    get_type(declared.element, c).kind is TypeKind.Shape or TypeKind.Any &&
+                                if (IsDeclaredRecordList(name) &&
                                     ConstructorFieldWrites(name).FirstOrDefault(EmptyRecordListStore) is not 0 and var listWrite)
                                 {
-                                    constructorRecordLists.Add(name, listWrite);
+                                    recordListInitializers.Add(name, listWrite);
                                     fields[name] = field with { Storage = "!tsnet.clr_record_list" };
                                     continue;
                                 }
@@ -1824,7 +1831,7 @@ internal sealed partial class MlirPlainClasses
                             ReferenceEquals(field.Nested, layout) && writes.TryAdd(writeId, field);
                     return RegexRecordRootReads.Contains(propertyId) && reads.TryAdd(propertyId, field);
                 }
-                if (constructorRecordLists.TryGetValue(field.Name, out int listInitializer))
+                if (recordListInitializers.TryGetValue(field.Name, out int listInitializer))
                 {
                     if (write.kind is NodeKind.Assign or NodeKind.Update && write.left == propertyId)
                         return (writeId == listInitializer ||
@@ -1942,6 +1949,13 @@ internal sealed partial class MlirPlainClasses
                     !ReadOnlyUse(propertyId, c, captures.Parents, stopAtOuterProperty: field.ArraySlot != 0 || PayloadArray(field))) return false;
                 return reads.TryAdd(propertyId, field);
             }
+            bool IsDeclaredRecordList(int name)
+            {
+                int member = CompilerFunctions.field(N(klass.fourth).type, name, c);
+                return member != 0 && get_type(get_field(member, c).type, c) is { kind: TypeKind.Array, element: not 0 } declared &&
+                    get_type(declared.element, c).kind is TypeKind.Shape or TypeKind.Any;
+            }
+
             bool EmptyRecordListStore(int id) => incoming[id] == 1 && MlirCapturePlan.PlainAssignment(N(id), c) &&
                 N(N(id).left) is { kind: NodeKind.Property, third: 0, fourth: 0, children: 0 } &&
                 N(N(id).right) is { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0, children: 0,
@@ -2312,7 +2326,7 @@ internal sealed partial class MlirPlainClasses
 
             void InferSavedListRows()
             {
-                if (constructorRecordLists.Count == 0 || constructorRecordFields.Count == 0) return;
+                if (recordListInitializers.Count == 0 || constructorRecordFields.Count == 0) return;
                 var candidateLists = new Dictionary<int, (RecordList Plan, Field[] Layout)>();
                 foreach (var (name, initialization) in constructorRecordFields)
                 {
@@ -2386,9 +2400,9 @@ internal sealed partial class MlirPlainClasses
                     bool forwarded = list == null;
                     if (forwarded) list = ForwardedList(receiver);
                     if (list == null) return false;
-                    int write = constructorRecordLists[list.Name];
+                    int write = recordListInitializers[list.Name];
                     var attachment = constructorListAttachments.GetValueOrDefault(list.Name);
-                    literal = attachment?.Literal ?? N(write).right;
+                    literal = attachment?.Literal ?? ClassListLiteral(list, write);
                     if (!candidateLists.TryGetValue(literal, out var candidate))
                     {
                         var uses = reads.Where(read => ReferenceEquals(read.Value, list)).Select(read => read.Key)
@@ -2407,7 +2421,9 @@ internal sealed partial class MlirPlainClasses
 
             Field OwnedList(int syntax) => reads.TryGetValue(syntax, out var field) &&
                 ReferenceEquals(fields.GetValueOrDefault(field.Name), field) &&
-                constructorRecordLists.ContainsKey(field.Name) ? field : null;
+                recordListInitializers.ContainsKey(field.Name) ? field : null;
+
+            int ClassListLiteral(Field field, int write) => write == 0 ? field.Initializer : N(write).right;
 
             Dictionary<int, (Node Parameter, int[] Inputs)> ListParameters() =>
                 listParameterInputs ??= ClosedClassCallSites(c, captures, names, incoming,
@@ -2763,14 +2779,14 @@ internal sealed partial class MlirPlainClasses
                 }
                 return rows.ToArray();
             }
-            foreach (var (name, write) in constructorRecordLists)
+            foreach (var (name, write) in recordListInitializers)
             {
                 var field = fields[name];
                 int[] fieldReads = reads.Where(read => ReferenceEquals(read.Value, field)).Select(read => read.Key).ToArray();
                 var beforeInitialization = fieldReads.Concat(memberInvocations).Where(InConstructor).ToHashSet();
-                if (!writes.ContainsKey(write) ||
+                if (write != 0 && (!writes.ContainsKey(write) ||
                     !captures.ReadsHaveValue(0, false, beforeInitialization, [write], c, incoming,
-                        parameterBody: N(constructorId).left, requiredOnExit: true)) return;
+                        parameterBody: N(constructorId).left, requiredOnExit: true))) return;
                 var attachment = constructorListAttachments.GetValueOrDefault(name);
                 var attachmentReceivers = new HashSet<int>();
                 if (attachment != null)
@@ -2813,7 +2829,7 @@ internal sealed partial class MlirPlainClasses
                     if (exits.Length == 0 || !exits.ToHashSet().SetEquals(group)) return;
                     returningMethods.Add(method.symbol);
                 }
-                var plan = PlanClassList(name, attachment?.Literal ?? N(write).right,
+                var plan = PlanClassList(name, attachment?.Literal ?? ClassListLiteral(field, write),
                     fieldReads.Except(returned).Except(forwarded).Except(attachmentReceivers));
                 if (plan == null) return;
                 int[] resets = writes.Where(entry => entry.Key != write && ReferenceEquals(entry.Value, field))
@@ -2821,7 +2837,7 @@ internal sealed partial class MlirPlainClasses
                 var elementLayout = ClassListElementLayout(plan);
                 if (elementLayout == null) return;
                 if (attachment == null) fields[name] = field = field with { RowLayout = elementLayout };
-                writes[write] = field;
+                if (write != 0) writes[write] = field;
                 foreach (int reset in resets) writes[reset] = field;
                 foreach (int read in fieldReads) reads[read] = field;
                 classListPlans.Add((plan, new(elementLayout, resets.Select(reset => N(reset).right).ToArray(),
@@ -2869,7 +2885,7 @@ internal sealed partial class MlirPlainClasses
 
             var writtenFields = assignments.Select(assignment => assignment.Field)
                 .Concat(writes.Values.Select(field => field.Name)).ToHashSet();
-            var constantFields = fields.Values.Where(field => field.Nested == null && field.FactoryParameter == 0 &&
+            var constantFields = fields.Values.Where(field => field.Nested == null && field.RowLayout == null && field.FactoryParameter == 0 &&
                 (!nominal || !linked.Fields.ContainsKey((nominalSymbol, field.Name))) &&
                 field.ArraySlot == 0 && N(field.Initializer).kind != NodeKind.Undefined && !writtenFields.Contains(field.Name))
                 .ToHashSet();
