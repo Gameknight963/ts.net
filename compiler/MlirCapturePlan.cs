@@ -333,18 +333,21 @@ internal sealed partial class MlirCapturePlan
             result.PlanIdentityCatches(c);
             result.PlanStaticBindings(c);
             result.FinalizeReturnedClosures();
+            int unusedStaticMembers = result.PlainClasses.UnusedStaticMembers.Count;
             classVariants?.Clear();
             result.PlainClasses.Select(c, result, variants: classVariants);
-            if (result.PlainClasses.PayloadRegExpInputs.Count != 0)
+            bool classRegExpInputs = result.PlainClasses.PayloadRegExpInputs.Count != 0;
+            if (classRegExpInputs && result.RegExpConstructions.Count != 0)
+                throw new MlirTypedRejectionException("Dynamic code is disabled. Class regex inputs need a common proof.");
+            if (result.RegExpConstructions.Count == 0 &&
+                (classRegExpInputs || result.PlainClasses.UnusedStaticMembers.Count > unusedStaticMembers))
             {
-                // A linked field can become provable after the first regex pass.
-                // Retry only when that pass published no storage decisions.
-                if (result.RegExpConstructions.Count != 0)
-                    throw new MlirTypedRejectionException("Dynamic code is disabled. Class regex inputs need a common proof.");
+                // The final class proof can establish regex fields or rule out uses in unused methods.
                 result.PlanTypedRegExp(c);
-                if (result.RegExpConstructions.Count == 0)
+                if (result.RegExpConstructions.Count != 0)
+                    result.PlanRegExpSplitArrays(c);
+                else if (classRegExpInputs)
                     throw new MlirTypedRejectionException("Dynamic code is disabled. Class regex inputs need proven values.");
-                result.PlanRegExpSplitArrays(c);
             }
             result.PlanOptionProperties(c, classMethods: true);
             var provedOmissions = result.FindOmittedGuards(c);

@@ -12,6 +12,10 @@ class Lexer {
         this.tokenizer = new Tokenizer<Lexer>();
         this.tokenizer.lexer = this;
     }
+    static get rules(): { tag: RegExp } {
+        console.log("unused getter ran");
+        return { tag: /^hidden/ };
+    }
     bump(bytes: number): number { return this.total += bytes; }
     lex(bytes: number): number { return this.tokenizer.scan(bytes); }
 }
@@ -30,3 +34,8 @@ first.tokenizer.lexer = second;
 console.log(first.lex(2), first.total, second.total);
 try { new Tokenizer<number>().scan(7); }
 catch { console.log("unset link"); }
+
+console.log("a|b".replace(/\|/g, (match, offset, input) => {
+    let index = offset;
+    return --index >= 0 && input[index] === "a" ? ":" : match;
+}));
