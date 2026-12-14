@@ -10,6 +10,7 @@ internal sealed partial class MlirCapturePlan
     internal const string StringOrRegExpStorage = "!tsnet.string_or_regexp";
     internal enum RegExpMember { Source, LastIndex }
     internal enum RegExpMatchMember { Capture, OptionalCapture, Index, Length, Input }
+    sealed record RegExpFieldPath(int Name, RegExpFieldPath Next);
     internal readonly HashSet<int> RegExpBindings = [];
     internal readonly HashSet<int> RegExpArrayLiterals = [];
     internal readonly HashSet<int> MissingRegExpValues = [];
@@ -336,7 +337,7 @@ internal sealed partial class MlirCapturePlan
             if (use.kind == NodeKind.Call && use.left != id)
             {
                 if (TruthOnlyStringMatch(parent, id)) { truthMatches.Add(parent); continue; }
-                if (TypedStringMatch(parent, id))
+                if (StringMatchCall(parent, id))
                 {
                     stringMatches.Add(parent);
                     needsPresent.Add(id);
@@ -394,6 +395,7 @@ internal sealed partial class MlirCapturePlan
         var missingRecords = Reachable(regexRecordRootReads, recordFlow);
         if (needsPresent.Overlaps(missing)) return;
         if (missingRecords.Any(id => recordValues.ContainsKey(id) && !nullableRecordUses.Contains(id))) return;
+        if (!MatchInputsHavePlainFlags()) return;
         if (functionResults.Overlaps(recordResults.Keys) ||
             !recordAssignments.IsSubsetOf(recordWrites.Keys) || !requiredValues.IsSubsetOf(values) || selectedCallbacks.Any(group =>
             group.Targets.Any(target => !functionResults.Contains(target.symbol))) || requiredRecords.Any(record =>
@@ -687,14 +689,74 @@ internal sealed partial class MlirCapturePlan
             return HasNoGlobalOrStickyFlag(argument);
         }
 
-        bool TypedStringMatch(int id, int argument)
+        bool StringMatchCall(int id, int argument)
         {
             var call = N(id);
-            if (call.children != argument || N(argument).next != 0 || incoming[id] != 1 ||
-                !StringArgument(MethodReceiver(call, "match", c))) return false;
-            int origin = RegExpConstructionOrigin(argument, c, declarations, recordReads, recordLiterals, recordInitializers);
-            // Global match returns an array of whole matches instead of a single match.
-            return origin != 0 && Constructor(origin) && HasNoGlobalOrStickyFlag(origin);
+            return call.children == argument && N(argument).next == 0 && incoming[id] == 1 &&
+                StringArgument(MethodReceiver(call, "match", c));
+        }
+
+        bool MatchInputsHavePlainFlags()
+        {
+            if (stringMatches.Count == 0) return true;
+            ILookup<int, int> predecessors = null;
+            HashSet<int> writtenFields = null;
+            var active = new HashSet<(int, RegExpFieldPath)>();
+            var complete = new HashSet<(int, RegExpFieldPath)>();
+            return stringMatches.All(call => Check(N(call).children, null, 64));
+
+            bool Check(int syntax, RegExpFieldPath path, int budget)
+            {
+                if (budget == 0 || syntax == 0) return false;
+                var key = (syntax, path);
+                if (complete.Contains(key)) return true;
+                if (!active.Add(key)) return false;
+                bool result = Resolve(syntax, path, budget);
+                active.Remove(key);
+                if (result) complete.Add(key);
+                return result;
+            }
+
+            bool Resolve(int syntax, RegExpFieldPath path, int budget)
+            {
+                var node = N(syntax);
+                if (path == null && !recordReads.ContainsKey(syntax))
+                {
+                    int origin = RegExpConstructionOrigin(syntax, c, declarations, recordReads, recordLiterals,
+                        recordInitializers, UnwrittenField);
+                    // A global match produces a list of whole matches rather than a single capture set.
+                    return origin != 0 && Constructor(origin) && HasNoGlobalOrStickyFlag(origin);
+                }
+                if (recordReads.TryGetValue(syntax, out var read))
+                {
+                    if (!UnwrittenField(read) || (path == null ? read.Storage != RegExpStorage : read.Nested == null))
+                        return false;
+                    return Check(node.left, new(read.Name, path), budget - 1);
+                }
+                if (node.kind == NodeKind.Object)
+                {
+                    if (!recordLiterals.TryGetValue(syntax, out var fields) ||
+                        recordInitializers.TryGetValue(syntax, out var steps) && steps.Any(step => step.SpreadSource != 0))
+                        return false;
+                    var field = fields.FirstOrDefault(candidate => candidate.Name == path.Name);
+                    return field != null && UnwrittenField(field) &&
+                        (path.Next == null ? field.Storage == RegExpStorage : field.Nested != null) &&
+                        Check(field.Initializer, path.Next, budget - 1);
+                }
+                if (PreservesRecord(node)) return Check(node.left, path, budget - 1);
+                if (node.kind is not (NodeKind.Name or NodeKind.Variable) ||
+                    !recordBindings.ContainsKey(node.symbol)) return false;
+                predecessors ??= recordFlow.ToLookup(edge => edge.To, edge => edge.From);
+                var inputs = predecessors[syntax].Distinct().ToArray();
+                return inputs.Length != 0 && inputs.All(input => Check(input, path, budget - 1));
+            }
+
+            bool UnwrittenField(MlirPlainClasses.Field field)
+            {
+                writtenFields ??= recordWrites.Values.Concat(PlainClasses.Writes.Values).Select(value => value.Name).ToHashSet();
+                return field is { Alternative: null, Optional: false, OwnKeyFlag: 0, MethodSymbol: 0, StoredClosure: 0 } &&
+                    !writtenFields.Contains(field.Name);
+            }
         }
 
         bool HasNoGlobalOrStickyFlag(int regex)
