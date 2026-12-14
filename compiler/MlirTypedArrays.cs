@@ -246,6 +246,7 @@ internal sealed partial class MlirCapturePlan
         PlanFilledStringMaps(compiler);
         var aliases = new Dictionary<int, List<(int Symbol, string RequiredStorage)>>();
         var pendingInitializers = new List<(int Symbol, int Expression, bool DeclaredStrings)>();
+        var pendingStringReassignments = new List<(int Symbol, List<int> Values)>();
         var pendingEmptyArrays = new List<(int Declaration, int Symbol, int Literal)>();
         var uninitializedLocals = new List<(int Symbol, int Declaration)>();
         var typed = new Queue<int>();
@@ -279,12 +280,16 @@ internal sealed partial class MlirCapturePlan
                     uninitializedLocals.Add((declaration.symbol, declarationId));
                     continue;
                 }
-                // Mutating an element keeps the same array layout. Rebinding
-                // the variable could bring in an array with different storage.
-                if (binding.Scope == 0 || get_type(declaration.type, compiler).kind != TypeKind.Array ||
-                    HasEval() || !Names()[declaration.symbol].All(read =>
-                        Incoming()[read] == 1 && MlirPlainClasses.ReadOnlyUse(read, compiler, Parents, stopAtOuterProperty: true)))
+                if (binding.Scope == 0 || get_type(declaration.type, compiler).kind != TypeKind.Array || HasEval())
                     continue;
+                if (!Names()[declaration.symbol].All(read =>
+                    Incoming()[read] == 1 && MlirPlainClasses.ReadOnlyUse(read, compiler, Parents, stopAtOuterProperty: true)))
+                {
+                    if (HasStringArrayElements(declaration, compiler) &&
+                        ReassignedStringValues(declarationId, declaration) is { Count: > 1 } values)
+                        pendingStringReassignments.Add((declaration.symbol, values));
+                    continue;
+                }
             }
 
             int expression = declaration.left;
@@ -422,7 +427,8 @@ internal sealed partial class MlirCapturePlan
             RootFunctions.Values.Any(function => HasStringArrayElements(function, compiler)) ||
             ModuleArrows.Values.Any(arrow => HasStringArrayElements(arrow.Function, compiler)) ||
             ImmediateArrows.Values.Any(arrow => HasStringArrayElements(arrow.Function, compiler));
-        if (!canReturnStrings && pendingInitializers.Count == 0 && uninitializedLocals.Count == 0) return;
+        if (!canReturnStrings && pendingInitializers.Count == 0 && uninitializedLocals.Count == 0 &&
+            pendingStringReassignments.Count == 0) return;
 
         var names = Names();
         if (HasEval()) return;
@@ -489,6 +495,15 @@ internal sealed partial class MlirCapturePlan
                 pendingInitializers.RemoveAt(i);
                 changed = true;
             }
+            for (int i = pendingStringReassignments.Count - 1; i >= 0; i--)
+            {
+                var (symbol, values) = pendingStringReassignments[i];
+                if (!SelectStringArrayValues(values, self: symbol)) continue;
+                Record(symbol, StringArrayStorage);
+                PropagateAliases();
+                pendingStringReassignments.RemoveAt(i);
+                changed = true;
+            }
             for (int i = pending.Count - 1; i >= 0; i--)
             {
                 var (sites, exits, declaredStrings) = pending[i];
@@ -511,6 +526,25 @@ internal sealed partial class MlirCapturePlan
                 changed = true;
             }
         } while (changed);
+
+        List<int> ReassignedStringValues(int declarationId, Node declaration)
+        {
+            var values = new List<int> { declaration.left };
+            var edges = Incoming();
+            foreach (int reference in Names()[declaration.symbol])
+            {
+                // A self-derived replacement can use the storage proved by the
+                // initializer only after that initializer has completed.
+                if (!BindingPrecedes(declarationId, reference, edges, compiler)) return null;
+                if (MlirPlainClasses.ReadOnlyUse(reference, compiler, Parents, stopAtOuterProperty: true)) continue;
+                int parent = Parents.at(reference);
+                var assignment = N(parent);
+                if (edges[parent] != 1 || !PlainAssignment(assignment, compiler) || assignment.left != reference)
+                    return null;
+                values.Add(assignment.right);
+            }
+            return values;
+        }
 
         int[] OptionalLocalWrites(int symbol, int declaration)
         {
@@ -549,7 +583,7 @@ internal sealed partial class MlirCapturePlan
             return true;
         }
 
-        bool SelectStringArrayValues(IEnumerable<int> roots)
+        bool SelectStringArrayValues(IEnumerable<int> roots, int self = 0)
         {
             var work = new Stack<int>(roots);
             var literals = new List<int>();
@@ -559,6 +593,7 @@ internal sealed partial class MlirCapturePlan
                 if (IsTypedStringArrayExpression(id, compiler, requirePresent: true)) continue;
                 var node = N(id);
                 if (incoming[id] != 1) return false;
+                if (self != 0 && node.kind == NodeKind.Name && node.symbol == self) continue;
                 if (node is { kind: NodeKind.Conditional, left: not 0, right: not 0, third: not 0, fourth: 0, children: 0 })
                 {
                     conditionals.Add(id);
