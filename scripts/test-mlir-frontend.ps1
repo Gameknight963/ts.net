@@ -532,6 +532,7 @@ try {
         'mlir-typed-unused-object-field','mlir-typed-unused-object-field-mutation',
         'mlir-typed-string-match','mlir-typed-string-match-global','mlir-typed-string-match-hooks',
         'mlir-typed-class-static-methods','mlir-typed-class-static-methods-mutation',
+        'mlir-typed-class-unused-static-getter','mlir-typed-class-unused-static-getter-escape',
         'mlir-typed-class-static-construction','mlir-typed-class-static-construction-alias',
         'mlir-typed-class-static-alias','mlir-typed-class-static-alias-mutation',
         'mlir-typed-tuple-map-bare-directories','mlir-typed-tuple-map-bare-directories-override',
@@ -595,6 +596,7 @@ try {
                 'mlir-typed-unused-object-spread-effects','mlir-typed-unused-object-field-mutation',
                 'mlir-typed-string-match-global','mlir-typed-string-match-hooks',
                 'mlir-typed-class-static-methods-mutation',
+                'mlir-typed-class-unused-static-getter-escape',
                 'mlir-typed-class-static-construction-alias',
                 'mlir-typed-class-static-alias-mutation',
                 'mlir-typed-tuple-map-bare-directories-override',
@@ -742,6 +744,17 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different static options'
+            }
+        }
+        if($fixture -eq 'mlir-typed-class-unused-static-getter'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func.call @Reader_read_f\d+\(' -or
+                $typedOutput -notmatch 'func.call @Reader_get_count_f\d+\(' -or $typedOutput -match '@Reader_get_rules_f\d+\('){
+                throw 'Expected only the reachable static members'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different static members'
             }
         }
         if($fixture -eq 'mlir-typed-static-scalar-results'){

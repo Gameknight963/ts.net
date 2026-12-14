@@ -831,6 +831,7 @@ internal sealed partial class MlirPlainClasses
             var privateMethods = new Dictionary<int, int>();
             var voidFunctions = new HashSet<int>();
             var staticGetters = new Dictionary<int, int>();
+            var gettersRequiringErasure = new HashSet<int>();
             var staticMethods = new Dictionary<int, int>();
             var staticMethodsNeedingTypes = new HashSet<int>();
             var gettersNeedingTypes = new HashSet<int>();
@@ -879,8 +880,10 @@ internal sealed partial class MlirPlainClasses
                         !staticGetters.TryAdd(property.name, fn.symbol)) return;
                     if (!scalar)
                     {
-                        if (!beforeRegExp || resultKind is not (TypeKind.Shape or TypeKind.Any or TypeKind.Unknown)) return;
-                        gettersNeedingTypes.Add(fn.symbol);
+                        if (beforeRegExp && resultKind is TypeKind.Shape or TypeKind.Any or TypeKind.Unknown)
+                            gettersNeedingTypes.Add(fn.symbol);
+                        else
+                            gettersRequiringErasure.Add(functionId);
                     }
                     continue;
                 }
@@ -1085,13 +1088,16 @@ internal sealed partial class MlirPlainClasses
                 constructorSites.Add((classSite, useId));
             }
 
-            // All class-name uses have been checked. Static methods with no
-            // call or alias cannot run, so their constructors have no callers.
+            // All class-name uses have been checked. Unreferenced static
+            // members cannot run, so their bodies need no typed layout.
             var referencedStatics = staticCalls.Values.Select(call => call.MethodSymbol)
-                .Concat(staticAliases.Values.Select(alias => alias.Method.symbol)).ToHashSet();
-            var unusedStatics = staticMethods.Values.Where(method =>
-                !referencedStatics.Contains(N(method).symbol) && !names.Contains(N(method).symbol) &&
-                !HasNestedFunctions(method)).ToHashSet();
+                .Concat(staticAliases.Values.Select(alias => alias.Method.symbol))
+                .Concat(staticReads.Values.Select(read => read.GetterSymbol)).ToHashSet();
+            var unusedStatics = staticMethods.Values
+                .Concat(staticGetters.Values.Select(getter => get_symbol(getter, c).function))
+                .Where(method => !referencedStatics.Contains(N(method).symbol) && !names.Contains(N(method).symbol) &&
+                    !HasNestedFunctions(method)).ToHashSet();
+            if (!gettersRequiringErasure.IsSubsetOf(unusedStatics)) return;
             foreach (var (classSite, useId) in constructorSites)
             {
                 if (unusedStatics.Count != 0 && unusedStatics.Contains(CallbackOwner(useId, c, captures))) continue;
@@ -1231,7 +1237,8 @@ internal sealed partial class MlirPlainClasses
                 field.Nested != null && field.Nested.Any(HasPayloadArrays);
             bool hasArrayFields = arrayCallbackFields.Count != 0 || arrayFields.Count != 0 || fields.Values.Any(HasPayloadArrays);
             // Discover closed calls before array storage analysis, even when only the parameters use arrays.
-            if (ownedArrayLayoutsOnly ? staticGetters.Count != 0 || !hasArrayFields && !hasArrayMethodParameter
+            if (ownedArrayLayoutsOnly ? staticGetters.Values.Any(getter => !unusedStatics.Contains(get_symbol(getter, c).function)) ||
+                !hasArrayFields && !hasArrayMethodParameter
                 : hasArrayFields) return;
             if ((beforeRegExp || ownedArrayLayoutsOnly) && !hasEval && retainedOptions.Count != 0 &&
                 ProposedLinks().SharedOptionClasses.Contains(nominalSymbol)) return;
@@ -2390,7 +2397,8 @@ internal sealed partial class MlirPlainClasses
                 captures.ModuleFunctionAliases.Add(symbol, alias.Method);
                 captures.Captured.Remove(symbol);
             }
-            StaticGettersNeedingReturnTypes.UnionWith(gettersNeedingTypes);
+            StaticGettersNeedingReturnTypes.UnionWith(gettersNeedingTypes.Where(getter =>
+                !unusedStatics.Contains(get_symbol(getter, c).function)));
             StaticMethodsNeedingReturnTypes.UnionWith(staticMethodsNeedingTypes.Where(method =>
                 !unusedStatics.Contains(get_symbol(method, c).function)));
             foreach (int symbol in instanceSymbols) Instances.Add(symbol, layout);
