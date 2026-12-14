@@ -6,8 +6,9 @@ internal sealed partial class MlirPlainClasses
 {
     sealed record RecordListOwner(int Literal, Field[] Fields, Dictionary<int, int> Reads, NestedRowReturn Result);
     sealed record NestedRows(List<int> Reads, Dictionary<int, RecordMap> Maps);
-    sealed record ClassRecordListLayout(Field[] Fields, int[] FreshLists);
+    sealed record ClassRecordListLayout(Field[] Fields, int[] FreshLists, int[] Methods);
     readonly Dictionary<int, ClassRecordListLayout> classRecordListLayouts = [];
+    readonly List<(RecordList List, int[] Methods)> classRecordListReturns = [];
     internal readonly Dictionary<int, Field[]> NestedRowBindings = [];
     internal readonly Dictionary<int, Field[]> NestedRowLiterals = [];
     internal readonly Dictionary<int, Field[]> NestedRowReads = [];
@@ -18,6 +19,8 @@ internal sealed partial class MlirPlainClasses
         {
             if (!ListLiterals.TryGetValue(literal, out var layout) || !SameFieldLayout(list.Fields, layout))
                 throw new Tsnet.Mlir.MlirTypedRejectionException("Dynamic code is disabled. A class list needs a matching record layout at every use.");
+            if (list.Methods.Any(method => !ListResults.TryGetValue(method, out var result) || !SameFieldLayout(layout, result)))
+                throw new Tsnet.Mlir.MlirTypedRejectionException("Dynamic code is disabled. A returned class list needs a typed layout at every call.");
             foreach (int initializer in list.FreshLists) ListLiterals.Add(initializer, layout);
         }
     }

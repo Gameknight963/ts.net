@@ -114,8 +114,8 @@ internal sealed partial class MlirPlainClasses
                 Writes.GetValueOrDefault(write)?.Nested is not {} destination ||
                 !CompatiblePayloadCopy(source, destination))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. An options assignment needs matching record layouts.");
-        if (StaticMethodsNeedingReturnTypes.Any(method => !captures.ClosedScalarReturns.ContainsKey(method)))
-            throw new MlirTypedRejectionException("Dynamic code is disabled. A static method needs a proven scalar return type.");
+        if (StaticMethodsNeedingReturnTypes.Any(method => !captures.ClosedScalarReturns.ContainsKey(method) && !ListResults.ContainsKey(method)))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A static method needs a proven return type.");
         if (!requiredLinkedClasses.SetEquals(LinkedClassLayouts.Values) ||
             !requiredLinkedReads.All(Reads.ContainsKey) || !requiredLinkedWrites.All(Writes.ContainsKey) ||
             !requiredLinkedWrites.IsSubsetOf(provedLinkedWriteValues) ||
@@ -268,6 +268,7 @@ internal sealed partial class MlirPlainClasses
         }
         var declarations = captures.Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         ILookup<int, (RootCallSites Sites, int Index)> closedHelperSites = null;
+        ILookup<int, int> classListReturnStatements = null;
         HashSet<int> nestedFunctionOwners = null;
         bool HasNestedFunctions(int method) => (nestedFunctionOwners ??= List(c.functions)
             .Concat(functionValues.SelectMany(group => group))
@@ -835,7 +836,7 @@ internal sealed partial class MlirPlainClasses
                         if (baseDefinition != null || !parameters.All(StaticParameter)) return;
                         if (!scalar)
                         {
-                            if (resultKind is not (TypeKind.Any or TypeKind.Unknown)) return;
+                            if (resultKind is not (TypeKind.Array or TypeKind.Any or TypeKind.Unknown)) return;
                             staticMethodsNeedingTypes.Add(fn.symbol);
                         }
                         if (ownedArrayLayoutsOnly && parameters.Any(c.ArrayParameterHints.ContainsKey))
@@ -2152,7 +2153,22 @@ internal sealed partial class MlirPlainClasses
                 if (!writes.ContainsKey(write) ||
                     !captures.ReadsHaveValue(0, false, beforeInitialization, [write], c, incoming,
                         parameterBody: N(constructorId).left, requiredOnExit: true)) return;
-                var plan = PlanClosedRecordList(0, 0, N(write).right, nested: false, fieldReads,
+                var returned = fieldReads.Where(read =>
+                    N(Parent(read)) is { kind: NodeKind.Return } exit && exit.left == read).ToHashSet();
+                var returningMethods = new List<int>();
+                foreach (var group in returned.GroupBy(read => CallbackOwner(read, c, captures)))
+                {
+                    var method = N(group.Key);
+                    if (method.symbol == 0 || !methodReceivers.ContainsKey(method.symbol) ||
+                        group.Key == constructorId || method.right != 0 || method.internal_continuation ||
+                        ListResults.ContainsKey(method.symbol)) return;
+                    classListReturnStatements ??= Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Return)
+                        .ToLookup(id => CallbackOwner(id, c, captures));
+                    var exits = RecordReturnExpressions(method, c, captures, classListReturnStatements, incoming);
+                    if (exits.Length == 0 || !exits.ToHashSet().SetEquals(group)) return;
+                    returningMethods.Add(method.symbol);
+                }
+                var plan = PlanClosedRecordList(0, 0, N(write).right, nested: false, fieldReads.Where(read => !returned.Contains(read)),
                     c, captures, names, declarations, incoming, density: null);
                 if (plan == null) return;
                 int[] resets = writes.Where(entry => entry.Key != write && ReferenceEquals(entry.Value, field))
@@ -2161,7 +2177,8 @@ internal sealed partial class MlirPlainClasses
                 writes[write] = field;
                 foreach (int reset in resets) writes[reset] = field;
                 foreach (int read in fieldReads) reads[read] = field;
-                classListPlans.Add((plan, new(field.RowLayout, resets.Select(reset => N(reset).right).ToArray())));
+                classListPlans.Add((plan, new(field.RowLayout, resets.Select(reset => N(reset).right).ToArray(),
+                    returningMethods.ToArray())));
             }
             foreach (var option in classOptions)
             {
@@ -2189,7 +2206,8 @@ internal sealed partial class MlirPlainClasses
             foreach (var (plan, listLayout) in classListPlans)
             {
                 classRecordListLayouts.Add(plan.Literal, listLayout);
-                literalLists.Add(plan);
+                if (listLayout.Methods.Length == 0) literalLists.Add(plan);
+                else classRecordListReturns.Add((plan, listLayout.Methods));
             }
             foreach (var (method, sites) in methodArgumentSites)
                 requiredMethodArgumentSites.TryAdd(method, sites);

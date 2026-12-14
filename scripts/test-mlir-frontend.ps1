@@ -559,6 +559,7 @@ try {
         'mlir-typed-link-dictionaries','mlir-typed-link-dictionaries-escape',
         'mlir-typed-list-attached-dictionaries','mlir-typed-list-attached-dictionaries-escape',
         'mlir-typed-class-record-lists','mlir-typed-class-record-lists-early-read',
+        'mlir-typed-class-list-returns','mlir-typed-class-list-returns-sparse-write',
         'mlir-typed-record-parameters-destructuring','mlir-typed-record-parameters-destructuring-getter',
         'mlir-typed-generic-class-construction','mlir-typed-generic-class-construction-mixed',
         'mlir-typed-class-method-arguments','mlir-typed-class-method-mixed-arguments',
@@ -620,6 +621,7 @@ try {
                 'mlir-typed-link-dictionaries-escape',
                 'mlir-typed-list-attached-dictionaries-escape',
                 'mlir-typed-class-record-lists-early-read',
+                'mlir-typed-class-list-returns-sparse-write',
                 'mlir-typed-guarded-function-variants-escape','mlir-typed-guarded-function-variants-union',
                 'mlir-typed-nested-string-field-map-sparse','mlir-typed-nested-string-field-map-undefined',
                 'mlir-typed-nested-string-map-other-field','mlir-typed-nested-string-map-write',
@@ -757,6 +759,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different static array calls'
+            }
+        }
+        if($fixture -eq 'mlir-typed-class-list-returns'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.func private @Lexer_result_f\d+\([^\r\n]+\) -> !tsnet\.clr_record_list' -or
+                $typedOutput -notmatch 'func\.func private @Lexer_lex_f\d+\([^\r\n]+\) -> !tsnet\.clr_record_list' -or
+                $typedOutput -notmatch 'func\.call @Parser_parse_f\d+\([^)]*\) : \(!tsnet\.clr_record_list' -or
+                $typedOutput -match '"tsnet\.clr_list_copy"'){
+                throw 'Expected the original record list to pass from Lexer to Parser'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different class list returns'
             }
         }
         if($fixture -eq 'mlir-typed-class-record-lists'){

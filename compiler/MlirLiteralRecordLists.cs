@@ -260,7 +260,7 @@ internal sealed partial class MlirPlainClasses
             get_type(array.element, c).kind is TypeKind.Shape or TypeKind.Any).ToArray();
         if (candidates.Length == 0 && sparseCandidates.Length == 0 && fieldCandidates.Length == 0 && stringArrayRecords.Length == 0 &&
             defaults.Length == 0 && assigned.Length == 0 && captures.SingletonListParameters.Count == 0 &&
-            suppliedParameters.Count == 0 && captures.WeakMapListPlans.Count == 0) return;
+            suppliedParameters.Count == 0 && captures.WeakMapListPlans.Count == 0 && classRecordListReturns.Count == 0) return;
 
         int Parent(int id) => captures.Parents.at(id);
         var ids = Enumerable.Range(1, c.node_store.count());
@@ -275,6 +275,7 @@ internal sealed partial class MlirPlainClasses
         ILookup<int, int> returns = null;
         int[] argumentUses = null;
         var defaultListBindings = new HashSet<int>();
+        var returnedClassListBindings = new HashSet<int>();
 
         Dictionary<int, RootCallSites> DirectCalls() =>
             directCalls ??= FindRootCallSites(c, captures, names,
@@ -302,6 +303,16 @@ internal sealed partial class MlirPlainClasses
         foreach (var (symbol, plan) in captures.WeakMapListPlans)
             SelectList(captures.Bindings[symbol], visitorCapture: false, weakMap: plan);
 
+        if (classRecordListReturns.Count != 0)
+        {
+            var calls = Calls.ToLookup(call => call.Value, call => call.Key);
+            foreach (var (origin, methods) in classRecordListReturns)
+            {
+                var uses = methods.SelectMany(method => calls[method]).ToArray();
+                if (uses.All(ClassMethodCalls.Contains))
+                    SelectList(null, visitorCapture: false, classOrigin: origin, classMethods: methods, classCalls: uses);
+            }
+        }
         foreach (var binding in stringArrayRecords)
             SelectStringArrayRecord(binding, c, captures, names, declarations, incoming);
         foreach (var (symbol, normalization) in captures.SingletonListParameters)
@@ -350,6 +361,7 @@ internal sealed partial class MlirPlainClasses
             }
             var type = get_type(binding.Storage.type, c);
             bool visitorCapture = false;
+            if (returnedClassListBindings.Contains(symbol)) continue;
             if (binding.Scope > 0 && captures.Captured.Contains(symbol) && !CapturedList(binding))
             {
                 int owner = FunctionOwner(declaration);
@@ -481,26 +493,27 @@ internal sealed partial class MlirPlainClasses
 
         void SelectList(MlirLexicalBinding binding, bool visitorCapture, HashSet<int> defaultArguments = null,
             MlirCapturePlan.SingletonListNormalization normalization = default, int initialStore = 0,
-            int[] suppliedArguments = null, MlirCapturePlan.WeakMapListPlan weakMap = null)
+            int[] suppliedArguments = null, MlirCapturePlan.WeakMapListPlan weakMap = null,
+            RecordList classOrigin = null, int[] classMethods = null, int[] classCalls = null)
         {
-            int list = binding.Storage.symbol;
+            int list = binding?.Storage.symbol ?? 0;
             var attachment = ListAttachments.GetValueOrDefault(list);
-            int literal = weakMap != null ? 0 : initialStore != 0 ? N(initialStore).right : normalization.Assignment != 0
-                ? normalization.Literal : attachment?.Literal ?? binding.Source.left;
+            int literal = classOrigin?.Literal ?? (weakMap != null ? 0 : initialStore != 0 ? N(initialStore).right : normalization.Assignment != 0
+                ? normalization.Literal : attachment?.Literal ?? binding.Source.left);
             var sourceLiteral = literal == 0 ? default : N(literal);
             int nullableItem = normalization.Input;
             int initializerItem = sourceLiteral.children;
             if (initialStore != 0 && initializerItem != 0 && N(initializerItem) is { kind: NodeKind.Name, next: 0 } singletonParameter &&
                 captures.ClosedRecordParameters.Contains(singletonParameter.symbol))
                 nullableItem = initializerItem;
-            Field[] layout = null;
-            var fieldsByName = new Dictionary<int, Field>();
-            var records = new Dictionary<int, Field[]>();
-            var lengths = new HashSet<int>();
-            var pushes = new HashSet<int>();
-            var pops = new HashSet<int>();
-            var atReads = new HashSet<int>();
-            var indices = new List<int>();
+            Field[] layout = classOrigin?.Records.Values.First();
+            var fieldsByName = layout == null ? new Dictionary<int, Field>() : layout.ToDictionary(field => field.Name);
+            var records = new Dictionary<int, Field[]>(classOrigin?.Records ?? []);
+            var lengths = new HashSet<int>(classOrigin?.Lengths ?? []);
+            var pushes = new HashSet<int>(classOrigin?.Pushes ?? []);
+            var pops = new HashSet<int>(classOrigin?.Pops ?? []);
+            var atReads = new HashSet<int>(classOrigin?.AtReads ?? []);
+            var indices = new List<int>(classOrigin?.Indices ?? []);
             var copies = new HashSet<int>();
             var copyMaps = new Dictionary<int, RecordMap>();
             var sorts = new Dictionary<int, RecordSort>();
@@ -528,7 +541,8 @@ internal sealed partial class MlirPlainClasses
                         initializer = prototype.Creation;
                         fields = PrototypeCreations[initializer].Layout;
                     }
-                    else fields = LiteralFields(item, c);
+                    else fields = LiteralFields(item, c,
+                        leafStorage: classOrigin == null ? null : value => OptionalStringStorage(value, c));
                     if (fields == null)
                     {
                         if (N(item).kind is not (NodeKind.Name or NodeKind.Object or NodeKind.Call) &&
@@ -562,7 +576,7 @@ internal sealed partial class MlirPlainClasses
             }
             else if (!IncludeItems(sourceLiteral.children)) return;
             int[] mapReads = weakMap?.Calls.Where(call => call.Value == "get").Select(call => call.Key).ToArray() ?? [];
-            var pending = weakMap != null ? new Queue<int>(mapReads) :
+            var pending = classOrigin != null ? new Queue<int>(classCalls) : weakMap != null ? new Queue<int>(mapReads) :
                 initialStore == 0 ? new Queue<int>(names[list]) : new Queue<int>();
             if (initialStore != 0)
             {
@@ -650,7 +664,7 @@ internal sealed partial class MlirPlainClasses
                         if (nullableItem != 0 || suppliedArguments != null) return;
                         int assignment = Parent(id);
                         var write = N(assignment);
-                        if (binding.Scope == 0 || N(reference).symbol != list ||
+                        if (binding is not { Scope: > 0 } || N(reference).symbol != list ||
                             write.left != id || !MlirCapturePlan.PlainAssignment(write, c) ||
                             !Standalone(assignment) || N(write.right).next != 0 || !IncludeItems(write.right)) return;
                         var index = LiteralIndex(member.right);
@@ -737,6 +751,7 @@ internal sealed partial class MlirPlainClasses
                 .Any(values => values.Any(value => !checkedValues.Contains(value))))
                 return;
             flow.Results.UnionWith(requiredReturns.Keys);
+            if (classMethods != null) flow.Results.UnionWith(classMethods);
             if (!ValidateNullableUses() || !ValidateCompletionUses()) return;
             if (copyMaps.Count != 0 && (replacements.Count != 0 || deferredItems.Count != 0 ||
                 records.Keys.Any(PrototypeCreations.ContainsKey))) return;
@@ -746,7 +761,7 @@ internal sealed partial class MlirPlainClasses
             if (pops.Count != 0 && replacements.Count != 0) return;
             foreach (var (assignment, index) in replacements)
                 if (index is int offset ? offset >= MinimumCount(assignment) : !BoundedPostIncrement(assignment)) return;
-            bool hasTypedUse = attachment != null || weakMap != null || indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
+            bool hasTypedUse = classOrigin != null || attachment != null || weakMap != null || indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
                 iterations.Count != 0 || reversals.Count != 0 || pops.Count != 0 || atReads.Count != 0 ||
                 (flow.HasDefault || normalization.Assignment != 0 || initialStore != 0 || suppliedArguments != null) &&
                 (lengths.Count != 0 || pushes.Count != 0) ||
@@ -756,7 +771,7 @@ internal sealed partial class MlirPlainClasses
             if (!hasTypedUse || deferredItems.Count == 0 &&
                 (layout == null || sorts.Values.Any(sort => sort.Reads.Any(read =>
                     !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number")))) return;
-            if (predicates.Count == 0 && CanInferFactoryList(binding) && binding.Storage.type != 0 &&
+            if (predicates.Count == 0 && binding != null && CanInferFactoryList(binding) && binding.Storage.type != 0 &&
                 get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } array &&
                 get_type(array.element, c).kind == TypeKind.Any && prototypePushArguments.Count == 0 &&
                 !deferredItems.Any(item => N(item).kind == NodeKind.Call)) return;
@@ -765,15 +780,16 @@ internal sealed partial class MlirPlainClasses
             // list storage and checked index conversions.
             if (initialStore == 0 && !flow.HasDefault && suppliedArguments == null && flow.Results.Count == 0 &&
                 flow.Bindings.Count == 0 && map == null && deferredItems.Count == 0 &&
-                binding.Scope > 0 && copies.Count == 0 && pushes.Count == 0 &&
+                binding is { Scope: > 0 } && copies.Count == 0 && pushes.Count == 0 &&
                 sorts.Count == 0 && replacements.Count == 0 && copyMaps.Count == 0 && predicates.Count == 0 &&
                 iterations.Count == 0 && reversals.Count == 0 && pops.Count == 0 && atReads.Count == 0 &&
                 layout.All(field => field.Storage == "!tsnet.number")) return;
             if ((iterations.Count != 0 || reversals.Count != 0) && deferredItems.Any(item => N(item).kind == NodeKind.Index)) return;
-            literalLists.Add(new(list, literal, binding.Scope == 0, records, lengths, pushes, indices, copies, sorts,
+            literalLists.Add(new(list, literal, binding?.Scope == 0, records, lengths, pushes, indices, copies, sorts,
                 deferredItems, replacements, map, Flow: flow, CopyMaps: copyMaps, Predicates: predicates,
                 Normalization: normalization, NullableItem: nullableItem, Iterations: iterations, ReverseReceivers: reversals,
                 Pops: pops, WeakMap: weakMap != null, AtReads: atReads));
+            if (classOrigin != null) returnedClassListBindings.UnionWith(flow.Bindings.Keys);
             if (flow.HasDefault)
             {
                 defaultListBindings.Add(list);
@@ -781,7 +797,7 @@ internal sealed partial class MlirPlainClasses
             }
 
             bool CanBindList(int symbol, bool moduleBinding = false, bool scheduledParameter = false) =>
-                !defaultListBindings.Contains(symbol) &&
+                !defaultListBindings.Contains(symbol) && !returnedClassListBindings.Contains(symbol) &&
                 (moduleBinding || scheduledParameter || !captures.Captured.Contains(symbol)) &&
                 !captures.StaticBindings.ContainsKey(symbol) &&
                 !captures.TypedArrayBindings.ContainsKey(symbol) && !Lists.ContainsKey(symbol) &&
