@@ -198,6 +198,8 @@ internal sealed partial class MlirCapturePlan
         var variantInputs = new Dictionary<int, bool>();
         var variantConditionalStores = new HashSet<int>();
         var variantNames = new Dictionary<string, int>();
+        var regexRecordStores = new Dictionary<int, MlirPlainClasses.Field[]>();
+        var regexRecordRootReads = new HashSet<int>();
         var requiredRecords = new List<(int Id, MlirPlainClasses.Field[] Layout)>();
         var recordMethods = new HashSet<int>();
         var recordMethodCalls = new Dictionary<int, int>();
@@ -417,6 +419,8 @@ internal sealed partial class MlirCapturePlan
         foreach (var (id, choice) in recordChoiceReads) PlainClasses.RecordChoiceReads.Add(id, choice);
         foreach (var (id, choice) in variantReads) PlainClasses.RecordVariantReads.Add(id, choice);
         foreach (var (input, alternative) in variantInputs) PlainClasses.RecordVariantInputs.Add(input, alternative);
+        foreach (var (store, layout) in regexRecordStores) PlainClasses.RegexRecordStores.Add(store, layout);
+        PlainClasses.RegexRecordRootReads.UnionWith(regexRecordRootReads);
         foreach (var (id, field) in recordWrites) PlainClasses.Writes.Add(id, field);
         PlainClasses.Methods.UnionWith(recordMethods);
         foreach (var (call, method) in recordMethodCalls) PlainClasses.Calls.Add(call, method);
@@ -1067,6 +1071,8 @@ internal sealed partial class MlirCapturePlan
                         ClosedParameter(access, read, out int parameter, out _) &&
                         declarations[parameter].Count() == 1 && declarations[parameter].Single().Value.IsParameter)
                         work.Enqueue(parameter);
+                    else if (use.right == read && PlainClasses.ProposedRegexRecordStores.ContainsKey(access) &&
+                        MlirPlainClasses.IsDiscardedExpression(access, c, this, incoming)) continue;
                     else return false;
                 }
             }
@@ -1220,6 +1226,20 @@ internal sealed partial class MlirCapturePlan
             }
             if (consumer.right == id && OrdinaryRecordAssignment(consumer))
             {
+                if (PlainClasses.ProposedRegexRecordStores.TryGetValue(parent, out var target) &&
+                    layout.Any(field => field.Alternative != null))
+                {
+                    if (!MlirPlainClasses.IsDiscardedExpression(parent, c, this, incoming) ||
+                        !regexRecordStores.TryAdd(parent, layout)) return false;
+                    foreach (int root in PlainClasses.ProposedRegexRecordReads[target])
+                    {
+                        var use = N(Parent(root));
+                        if (use is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } ||
+                            use.left != root || !QueueRecord(root, layout)) return false;
+                        regexRecordRootReads.Add(root);
+                    }
+                    return true;
+                }
                 recordAssignments.Add(parent);
                 return QueueRecord(parent, layout);
             }

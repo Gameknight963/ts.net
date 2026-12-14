@@ -13,6 +13,11 @@ internal sealed partial class MlirPlainClasses
     readonly Dictionary<int, int[]> requiredMethodArgumentSites = [];
     readonly HashSet<int> requiredClassDefaultReads = [];
     readonly HashSet<int> requiredExternalRecordStores = [];
+    internal readonly record struct ExternalRecordTarget(int Class, int Name);
+    internal readonly Dictionary<int, ExternalRecordTarget> ProposedRegexRecordStores = [];
+    internal ILookup<ExternalRecordTarget, int> ProposedRegexRecordReads;
+    internal readonly Dictionary<int, Field[]> RegexRecordStores = [];
+    internal readonly HashSet<int> RegexRecordRootReads = [];
 
     internal static string LinkedClassStorage(int symbol) => $"!tsnet.clr_class<\"class{symbol}\">";
 
@@ -36,12 +41,15 @@ internal sealed partial class MlirPlainClasses
         internal readonly Dictionary<int, int> PayloadCopies = [];
         internal readonly Dictionary<(int Class, int Name), Field> ExternalRecordFields = [];
         internal readonly HashSet<int> ExternalRecordStores = [];
+        internal readonly Dictionary<int, ExternalRecordTarget> ExternalRecordCandidates = [];
+        internal ILookup<ExternalRecordTarget, int> ExternalRecordCandidateReads;
+        internal readonly HashSet<(int Class, int Name)> AdoptedRegexFields = [];
         internal RootCallSites[] MethodSites = [];
     }
 
     static LinkedClassPlan FindClassUses(Compiler c, MlirCapturePlan captures,
         Dictionary<int, ClassDefinition> classes, Func<int, int> soleFunction, ILookup<int, int> names, int[] incoming,
-        List<MlirFunctionVariants.ClassMethodVariant> variants, Func<int, int> constantInitializer)
+        List<MlirFunctionVariants.ClassMethodVariant> variants, Func<int, int> constantInitializer, bool proposeRegexStores)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         var plan = new LinkedClassPlan();
@@ -256,14 +264,33 @@ internal sealed partial class MlirPlainClasses
                 !declaredFields.TryGetValue((target, destination.name), out var field) ||
                 !MlirCapturePlan.IsExplicitUndefined(field.right, c) || InheritedObjectProperty(destination.name, c) ||
                 plan.Fields.ContainsKey((target, destination.name))) continue;
-            if (DescribeClosedRecord(assignment.right, 16, c, constantInitializer,
-                leafStorage: syntax => PayloadRegExpStorage(syntax, c)) is not {} layout) continue;
+            if (proposeRegexStores)
+            {
+                plan.ExternalRecordCandidates.Add(id, new(target, destination.name));
+                continue;
+            }
+            bool adopted = captures.PlainClasses.RegexRecordStores.TryGetValue(id, out var layout);
+            layout ??= DescribeClosedRecord(assignment.right, 16, c, constantInitializer,
+                leafStorage: syntax => PayloadRegExpStorage(syntax, c));
+            if (layout == null) continue;
             if (!AddField(owner, child.name, target)) return new();
             plan.Classes.Add(owner);
             plan.Classes.Add(target);
             // The seed only proposes a layout. SelectClass checks every store and use.
             plan.ExternalRecordFields.TryAdd((target, destination.name), new(destination.name, field.right, null, layout));
             plan.ExternalRecordStores.Add(id);
+            if (adopted) plan.AdoptedRegexFields.Add((target, destination.name));
+        }
+        if (plan.ExternalRecordCandidates.Count != 0)
+        {
+            var targets = plan.ExternalRecordCandidates.Values.ToHashSet();
+            plan.ExternalRecordCandidateReads = Enumerable.Range(1, incoming.Length - 1)
+                .Where(id => incoming[id] == 1 && FieldRead(N(id)))
+                .Select(id => (Id: id, Target: new ExternalRecordTarget(
+                    receivers.GetValueOrDefault(Owner(N(id).left)), N(id).name)))
+                .Where(read => targets.Contains(read.Target) &&
+                    !(N(captures.Parents.at(read.Id)) is { kind: NodeKind.Assign } assignment && assignment.left == read.Id))
+                .ToLookup(read => read.Target, read => read.Id);
         }
         var constructedBindings = new Dictionary<int, int>();
         foreach (var group in captures.Declarations.Values.ToLookup(binding => binding.Storage.symbol))

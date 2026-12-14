@@ -132,6 +132,9 @@ internal sealed partial class MlirPlainClasses
             throw new MlirTypedRejectionException("Dynamic code is disabled. A linked class field needs a proven class layout.");
         if (!requiredExternalRecordStores.All(Writes.ContainsKey))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A linked class record field needs a proven layout at every store.");
+        if (!RegexRecordStores.Keys.All(Writes.ContainsKey) ||
+            !RegexRecordRootReads.All(read => Reads.ContainsKey(read) && RecursiveRecordReads.Contains(read)))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. An attached regex record needs a proven class field.");
         if (requiredMethodArgumentSites.Count != 0)
         {
             var incoming = RecordIncomingEdges(c);
@@ -339,9 +342,22 @@ internal sealed partial class MlirPlainClasses
                     ReadClassDefinition(call) is { Class: { third: 0 } } definition)
                     definitions.Add(binding.symbol, definition);
             }
-            return FindClassUses(c, captures, definitions, SoleFunction, names, incoming, variants, ConstantInitializer);
+            return FindClassUses(c, captures, definitions, SoleFunction, names, incoming, variants, ConstantInitializer,
+                proposeRegexStores: beforeRegExp);
         }
         var linked = new LinkedClassPlan();
+        if (beforeRegExp && !hasEval && candidates.Length != 0 &&
+            Enumerable.Range(1, incoming.Length - 1).Any(id => PayloadRegExpStorage(id, c) != null))
+        {
+            var proposals = ProposedLinks();
+            foreach (var group in proposals.ExternalRecordCandidates.GroupBy(site => site.Value))
+                if (group.Count() == 1)
+                {
+                    var site = group.Single();
+                    ProposedRegexRecordStores.Add(site.Key, site.Value);
+                }
+            ProposedRegexRecordReads = proposals.ExternalRecordCandidateReads;
+        }
         if (!beforeRegExp && !ownedArrayLayoutsOnly && !hasEval)
         {
             linked = ProposedLinks();
@@ -1645,6 +1661,13 @@ internal sealed partial class MlirPlainClasses
                 int writeId = Parent(propertyId);
                 var property = N(propertyId);
                 var write = writeId != 0 ? N(writeId) : default;
+                if (ExternalRecord(field) && linked.AdoptedRegexFields.Contains((nominalSymbol, field.Name)))
+                {
+                    if (write.kind is NodeKind.Assign or NodeKind.Update && write.left == propertyId)
+                        return RegexRecordStores.TryGetValue(writeId, out var layout) &&
+                            ReferenceEquals(field.Nested, layout) && writes.TryAdd(writeId, field);
+                    return RegexRecordRootReads.Contains(propertyId) && reads.TryAdd(propertyId, field);
+                }
                 if (constructorRecordLists.TryGetValue(field.Name, out int listInitializer))
                 {
                     if (write.kind is NodeKind.Assign or NodeKind.Update && write.left == propertyId)
