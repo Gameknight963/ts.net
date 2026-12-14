@@ -546,6 +546,7 @@ try {
         'mlir-typed-shared-constructor-options','mlir-typed-shared-constructor-options-rebound',
         'mlir-typed-constructor-null-options','mlir-typed-constructor-null-options-object',
         'mlir-typed-constructor-null-options-presence',
+        'mlir-typed-constructor-class-options','mlir-typed-constructor-class-options-observed',
         'mlir-typed-record-parameters-destructuring','mlir-typed-record-parameters-destructuring-getter',
         'mlir-typed-generic-class-construction','mlir-typed-generic-class-construction-mixed',
         'mlir-typed-class-method-arguments','mlir-typed-class-method-mixed-arguments',
@@ -594,6 +595,7 @@ try {
                 'mlir-typed-shared-constructor-options-rebound',
                 'mlir-typed-constructor-null-options-object',
                 'mlir-typed-constructor-null-options-presence',
+                'mlir-typed-constructor-class-options-observed',
                 'mlir-typed-guarded-function-variants-escape','mlir-typed-guarded-function-variants-union',
                 'mlir-typed-nested-string-field-map-sparse','mlir-typed-nested-string-field-map-undefined',
                 'mlir-typed-nested-string-map-other-field','mlir-typed-nested-string-map-write',
@@ -692,6 +694,20 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different class field code'
+            }
+        }
+        if($fixture -eq 'mlir-typed-constructor-class-options'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $constructor=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Parser_constructor_f\d+\(.*?^  \}').Value
+            if($constructor -notmatch '"tsnet\.clr_record_read"\([^\r\n]+ -> !tsnet\.clr_class<' -or
+                $constructor -notmatch '"tsnet\.clr_record_equal"' -or
+                $constructor -notmatch 'func\.call @Renderer_constructor_f\d+\(' -or
+                $typedOutput -notmatch 'func\.call @Renderer_render_f\d+\('){
+                throw 'Expected a nullable CLR renderer field and direct constructor and method calls'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different renderer options'
             }
         }
         if($fixture -eq 'mlir-typed-constructor-null-options'){

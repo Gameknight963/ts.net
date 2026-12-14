@@ -17,6 +17,8 @@ internal sealed partial class MlirPlainClasses
 
     sealed record LinkedField(int Target, Field Field);
     sealed record ClassDefault(int Source, int Target, int Method, int Position, bool MayBeMissing);
+    sealed record LinkedOption(int Record, int Member, int Field, int Store, int Test, int Copy, int CopyRead,
+        int Construction, int Target);
 
     sealed class LinkedClassPlan
     {
@@ -25,6 +27,8 @@ internal sealed partial class MlirPlainClasses
         internal readonly Dictionary<int, LinkedField> Writes = [];
         internal readonly Dictionary<int, LinkedField> Reads = [];
         internal readonly Dictionary<int, ClassDefault> Defaults = [];
+        internal readonly Dictionary<(int Owner, int Record, int Member), LinkedOption> Options = [];
+        internal readonly Dictionary<int, int> OptionConstructions = [];
         internal RootCallSites[] MethodSites = [];
     }
 
@@ -88,6 +92,57 @@ internal sealed partial class MlirPlainClasses
             .Where(id => incoming[id] == 1 && MlirCapturePlan.PlainAssignment(N(id), c)).ToArray();
         foreach (int id in assignments)
         {
+            var store = N(id);
+            var member = N(store.left);
+            var record = N(member.left);
+            int receiver = Owner(record.left);
+            if (!FieldRead(member) || !FieldRead(record) || InheritedObjectProperty(member.name, c) ||
+                !receivers.TryGetValue(receiver, out int owner) ||
+                !declaredFields.TryGetValue((owner, record.name), out var field) ||
+                !MlirCapturePlan.IsExplicitUndefined(field.right, c)) continue;
+            var choice = N(store.right);
+            if (incoming[store.left] != 1 || incoming[member.left] != 1 || incoming[store.right] != 1 ||
+                choice is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                !is_text(get_token(choice.token, c).text, "||", c) || !SameOption(choice.left))
+                continue;
+            int target = ConstructedClass(N(choice.right));
+            if (target == 0 || target == owner || incoming[choice.right] != 1) continue;
+            int statement = captures.Parents.at(id);
+            var first = N(statement);
+            var second = N(first.next);
+            int constructor = soleFunction(classes[owner].Class.right);
+            if (constructor == 0 || CallbackOwner(id, c, captures) != constructor ||
+                first.kind != NodeKind.Expression || first.left != id ||
+                second is not { kind: NodeKind.Expression, left: not 0 } ||
+                captures.Parents.at(statement) != captures.Parents.at(first.next)) continue;
+            var copy = N(second.left);
+            var destination = N(copy.left);
+            if (incoming[second.left] != 1 || !MlirCapturePlan.PlainAssignment(copy, c) ||
+                !SameOption(copy.right) || !FieldRead(destination) || Owner(destination.left) != receiver ||
+                destination.name == record.name ||
+                !declaredFields.TryGetValue((owner, destination.name), out var copyField) ||
+                !MlirCapturePlan.IsExplicitUndefined(copyField.right, c)) continue;
+            if (!AddField(owner, destination.name, target)) return new();
+            var option = new LinkedOption(record.name, member.name, destination.name, id, choice.left, second.left,
+                copy.right, choice.right, target);
+            var link = plan.Fields[(owner, destination.name)];
+            if (!plan.Options.TryAdd((owner, record.name, member.name), option) ||
+                !plan.OptionConstructions.TryAdd(choice.right, target) || !plan.Writes.TryAdd(second.left, link) ||
+                !plan.Reads.TryAdd(copy.right, link)) return new();
+            plan.Classes.Add(owner);
+            plan.Classes.Add(target);
+
+            bool SameOption(int syntax)
+            {
+                var access = N(syntax);
+                var basis = N(access.left);
+                return incoming[syntax] == 1 && FieldRead(access) && access.name == member.name &&
+                    incoming[access.left] == 1 && FieldRead(basis) && basis.name == record.name &&
+                    Owner(basis.left) == receiver;
+            }
+        }
+        foreach (int id in assignments)
+        {
             var assignment = N(id);
             var destination = N(assignment.left);
             var value = N(assignment.right);
@@ -133,7 +188,7 @@ internal sealed partial class MlirPlainClasses
             for (int id = 1; id < incoming.Length; id++)
             {
                 if (incoming[id] != 1 || !FieldRead(N(id))) continue;
-                if (Link(id) is {} link) plan.Reads.Add(id, link);
+                if (Link(id) is {} link) plan.Reads.TryAdd(id, link);
             }
         foreach (int id in assignments)
         {

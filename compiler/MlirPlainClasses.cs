@@ -279,6 +279,7 @@ internal sealed partial class MlirPlainClasses
             linked = FindClassUses(c, captures, definitions, SoleFunction, names, incoming, variants);
             requiredLinkedClasses.UnionWith(linked.Classes);
             requiredLinkedWrites.UnionWith(linked.Writes.Keys);
+            requiredLinkedConstructions.UnionWith(linked.OptionConstructions.Keys);
         }
         ILookup<int, (RootCallSites Sites, int Index)> classMethodSites = null;
         ILookup<int, (RootCallSites Sites, int Index)> ClassMethodSites() =>
@@ -286,6 +287,7 @@ internal sealed partial class MlirPlainClasses
                 .SelectMany(sites => sites.Calls.Select((call, index) => (call, sites, index)))
                 .ToLookup(entry => entry.call, entry => (entry.sites, entry.index));
         var methodSites = linked.MethodSites.ToDictionary(sites => sites.Function.symbol);
+        var linkedOptions = linked.Options.ToLookup(option => option.Key.Owner, option => option.Value);
         bool HasClassDefault(Node parameter) => linked.Defaults.ContainsKey(parameter.symbol);
         void SelectCandidate(int id)
         {
@@ -422,6 +424,7 @@ internal sealed partial class MlirPlainClasses
             var (factoryId, fieldsId, staticsId, inner, klass, staticRead, resultRead, brands) = definition;
             int nominalSymbol = N(id).symbol;
             bool nominal = linked.Classes.Contains(nominalSymbol);
+            var classOptions = linkedOptions[nominalSymbol];
             int baseDeclaration = 0;
             ClassDefinition baseDefinition = null;
             if (klass.third != 0)
@@ -703,7 +706,7 @@ internal sealed partial class MlirPlainClasses
                             N(property.left) is not { kind: NodeKind.ResolveThis, constant: false } receiver ||
                             !IsName(receiver.left, thisSymbol)) continue;
                         if (N(assignment.right).kind == NodeKind.Object)
-                            return (ConstructorPayloadLayout(assignment.right, declaredType), expression.left);
+                            return (ConstructorPayloadLayout(assignment.right, declaredType, name), expression.left);
                         int reference = RetainedOptionReference(assignment.right);
                         if (reference == 0) continue;
                         int symbol = N(reference).symbol;
@@ -713,7 +716,7 @@ internal sealed partial class MlirPlainClasses
                             !names[symbol].Where(read => routing?.Names.Contains(read) != true).SequenceEqual([reference]))
                             return default;
                         var fallback = N(assignment.right);
-                        var layout = ConstructorPayloadLayout(fallback.right, declaredType);
+                        var layout = ConstructorPayloadLayout(fallback.right, declaredType, name);
                         if (layout == null) return default;
                         retainedOptions.Add(assignment.right,
                             new(declarations[symbol].Single().Key, parameter.Position, reference, fallback.left, fallback.right, layout));
@@ -1137,7 +1140,7 @@ internal sealed partial class MlirPlainClasses
                     leafStorage: leafStorage, packedPrimitive: id => N(id).kind == NodeKind.Null ||
                         N(id).kind == NodeKind.Undefined && optionalUndefined?.Invoke(id) == true);
 
-            Field[] ConstructorPayloadLayout(int syntax, int declaredType)
+            Field[] ConstructorPayloadLayout(int syntax, int declaredType, int ownerField)
             {
                 // Follow bindings for the layout only. The emitter still
                 // reads the original fallback at the short-circuit branch.
@@ -1158,6 +1161,16 @@ internal sealed partial class MlirPlainClasses
                 if (literal == null) return null;
                 var shape = get_type(declaredType, c);
                 var fields = literal.ToList();
+                foreach (var option in classOptions)
+                {
+                    if (option.Record != ownerField) continue;
+                    int index = fields.FindIndex(field => field.Name == option.Member);
+                    int initializer = index < 0 ? 0 : fields[index].Initializer;
+                    if (initializer != 0 && N(initializer).kind != NodeKind.Null) return null;
+                    var field = new Field(option.Member, initializer, LinkedClassStorage(option.Target), Optional: true);
+                    if (index < 0) fields.Add(field);
+                    else fields[index] = field;
+                }
                 if (shape.kind == TypeKind.Shape)
                 {
                     for (int id = shape.fields; id != 0; id = get_field(id, c).next)
@@ -1334,11 +1347,20 @@ internal sealed partial class MlirPlainClasses
                 if (value.kind == NodeKind.Object)
                 {
                     var literal = PayloadLiteral(syntax, expected.Any(PayloadArray) ? ArrayFieldStorage : null,
-                        initializer => LiteralMember(initializer) is { Optional: true, Storage: MlirCapturePlan.PrimitiveValueStorage });
+                        initializer => LiteralMember(initializer) is { Optional: true } member &&
+                            (member.Storage == MlirCapturePlan.PrimitiveValueStorage ||
+                             NominalOption(member) && MlirCapturePlan.IsExplicitUndefined(initializer, c)));
                     if (literal == null) return false;
                     for (int index = 0; index < literal.Length; index++)
                     {
                         var field = literal[index];
+                        if (expected.FirstOrDefault(member => member.Name == field.Name && NominalOption(member)) is {} nominalField)
+                        {
+                            if (N(field.Initializer).kind != NodeKind.Null &&
+                                !MlirCapturePlan.IsExplicitUndefined(field.Initializer, c)) return false;
+                            literal[index] = nominalField with { Initializer = field.Initializer };
+                            continue;
+                        }
                         if (!MlirCapturePlan.OwnedIntegerStorage(field.Storage)) continue;
                         int slot = expected.FirstOrDefault(item => item.Name == field.Name)?.PayloadSlot ?? 0;
                         if (slot == 0) continue;
@@ -1395,6 +1417,7 @@ internal sealed partial class MlirPlainClasses
                 return value.kind is NodeKind.Property or NodeKind.Assign;
             }
             var classFieldCalls = new HashSet<int>();
+            bool NominalOption(Field field) => field.Storage?.StartsWith("!tsnet.clr_class<", StringComparison.Ordinal) == true;
             bool UseField(int receiver, int propertyId, Field field)
             {
                 int writeId = Parent(propertyId);
@@ -1407,6 +1430,16 @@ internal sealed partial class MlirPlainClasses
                         return linked.Writes.TryGetValue(writeId, out var assignment) &&
                             assignment == link && writes.TryAdd(writeId, field);
                     return reads.TryAdd(propertyId, field);
+                }
+                if (NominalOption(field))
+                {
+                    foreach (var option in classOptions)
+                    {
+                        if (field.Name != option.Member || field.Storage != LinkedClassStorage(option.Target)) continue;
+                        if (option.Store == writeId && write.left == propertyId) return writes.TryAdd(writeId, field);
+                        if (option.Test == propertyId || option.CopyRead == propertyId) return reads.TryAdd(propertyId, field);
+                    }
+                    return false;
                 }
                 if (classFields.TryGetValue(field.Name, out int childClass))
                 {
@@ -1563,6 +1596,8 @@ internal sealed partial class MlirPlainClasses
                 int source = receiver;
                 int propertyId = Parent(receiver);
                 if (propertyId == 0 || incoming[receiver] != 1 || incoming[propertyId] != 1) return false;
+                if (linked.OptionConstructions.TryGetValue(receiver, out int optionClass) && nominalSymbol == optionClass)
+                    return true;
                 if (captures.WeakMapKeys.Contains(receiver) || captures.WeakMapKeyArguments.Contains(receiver)) return true;
                 var property = N(propertyId);
                 if (nominal && property.right == receiver &&
@@ -1913,6 +1948,20 @@ internal sealed partial class MlirPlainClasses
                     .Concat(memberInvocations).Where(InConstructor).ToHashSet();
                 if (!writes.ContainsKey(write) ||
                     !captures.ReadsHaveValue(0, false, beforeInitialization, [write], c, incoming,
+                        parameterBody: N(constructorId).left, requiredOnExit: true)) return;
+            }
+            foreach (var option in classOptions)
+            {
+                // The short-circuit allocation may call other methods. The
+                // copy must still read from the record that received the store.
+                if (!constructorRecordFields.TryGetValue(option.Record, out int initialize) ||
+                    writes.Any(write => write.Key != initialize && ReferenceEquals(write.Value, fields[option.Record])) ||
+                    !writes.ContainsKey(option.Store) || !reads.ContainsKey(option.Test) ||
+                    !reads.ContainsKey(option.CopyRead) || !writes.ContainsKey(option.Copy)) return;
+                var field = fields[option.Field];
+                var priorReads = reads.Where(read => ReferenceEquals(read.Value, field)).Select(read => read.Key)
+                    .Concat(memberInvocations).Where(InConstructor).ToHashSet();
+                if (!captures.ReadsHaveValue(0, false, priorReads, [option.Copy], c, incoming,
                         parameterBody: N(constructorId).left, requiredOnExit: true)) return;
             }
 

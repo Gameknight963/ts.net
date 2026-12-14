@@ -1914,6 +1914,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (value.Type.StartsWith("!tsnet.clr_delegate<", StringComparison.Ordinal))
                 return Instruction($"\"tsnet.clr_delegate_present\"({value.Name}) : ({value.Type}) -> i1", "i1");
             if (value.Type == ByteRecordStorage || value.Type.StartsWith("!tsnet.clr_record<{", StringComparison.Ordinal) ||
+                value.Type.StartsWith("!tsnet.clr_class<", StringComparison.Ordinal) ||
                 value.Type.StartsWith("!tsnet.clr_record_list<{", StringComparison.Ordinal))
                 return Not(RecordsEqual(value, MissingRecord(value.Type)));
             if (value.Type == TextDecoderStorage) return Boolean(true);
