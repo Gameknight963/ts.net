@@ -103,8 +103,9 @@ internal sealed partial class MlirPlainClasses
         bool FieldRead(Node node) => node is
             { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0, fourth: 0, children: 0 };
 
-        var assignments = classes.Count < 2 ? [] : Enumerable.Range(1, incoming.Length - 1)
+        var ordinaryAssignments = classes.Count == 0 ? [] : Enumerable.Range(1, incoming.Length - 1)
             .Where(id => incoming[id] == 1 && MlirCapturePlan.PlainAssignment(N(id), c)).ToArray();
+        var assignments = classes.Count < 2 ? [] : ordinaryAssignments;
         HashSet<int> moduleDefaults = null;
         bool IsModuleDefault(int symbol) => (moduleDefaults ??= captures.Declarations.Values
             .Where(binding => binding.Scope == 0 && !binding.IsParameter && !binding.IsVar &&
@@ -250,18 +251,34 @@ internal sealed partial class MlirPlainClasses
             plan.Classes.Add(target);
             plan.PayloadCopies.Add(id, assignment.right);
         }
-        foreach (int id in assignments)
+        var constructedBindings = new Dictionary<int, int>();
+        foreach (var group in captures.Declarations.Values.ToLookup(binding => binding.Storage.symbol))
+        {
+            if (group.Count() != 1) continue;
+            var binding = group.Single();
+            if (binding.IsParameter || binding.IsVar || binding.Source is not
+                { kind: NodeKind.Variable, constant: true, left: not 0 }) continue;
+            int target = ConstructedClass(N(binding.Source.left));
+            if (target != 0) constructedBindings.Add(group.Key, target);
+        }
+        foreach (int id in ordinaryAssignments)
         {
             var assignment = N(id);
             var destination = N(assignment.left);
             var child = N(destination.left);
-            int receiver = Owner(child.left);
-            if (!FieldRead(destination) || !FieldRead(child) ||
-                incoming[assignment.left] != 1 || incoming[destination.left] != 1 || incoming[assignment.right] != 1 ||
-                !receivers.TryGetValue(receiver, out int owner) ||
+            if (!FieldRead(destination) || incoming[assignment.left] != 1 ||
+                incoming[destination.left] != 1 || incoming[assignment.right] != 1) continue;
+            int owner = 0;
+            int target;
+            if (child.kind == NodeKind.Name)
+            {
+                target = constructedBindings.GetValueOrDefault(child.symbol);
+                if (target == 0 || !IsDiscardedExpression(id, c, captures, incoming)) continue;
+            }
+            else if (!FieldRead(child) || !receivers.TryGetValue(Owner(child.left), out owner) ||
                 CallbackOwner(id, c, captures) != soleFunction(classes[owner].Class.right) ||
-                !initializers.TryGetValue((owner, child.name), out int target) ||
-                !declaredFields.TryGetValue((target, destination.name), out var field) ||
+                !initializers.TryGetValue((owner, child.name), out target)) continue;
+            if (!declaredFields.TryGetValue((target, destination.name), out var field) ||
                 !MlirCapturePlan.IsExplicitUndefined(field.right, c) || InheritedObjectProperty(destination.name, c) ||
                 plan.Fields.ContainsKey((target, destination.name))) continue;
             if (proposeRegexStores)
@@ -273,8 +290,11 @@ internal sealed partial class MlirPlainClasses
             layout ??= DescribeClosedRecord(assignment.right, 16, c, constantInitializer,
                 leafStorage: syntax => PayloadRegExpStorage(syntax, c));
             if (layout == null) continue;
-            if (!AddField(owner, child.name, target)) return new();
-            plan.Classes.Add(owner);
+            if (owner != 0)
+            {
+                if (!AddField(owner, child.name, target)) return new();
+                plan.Classes.Add(owner);
+            }
             plan.Classes.Add(target);
             // The seed only proposes a layout. SelectClass checks every store and use.
             plan.ExternalRecordFields.TryAdd((target, destination.name), new(destination.name, field.right, null, layout));
@@ -287,20 +307,10 @@ internal sealed partial class MlirPlainClasses
             plan.ExternalRecordCandidateReads = Enumerable.Range(1, incoming.Length - 1)
                 .Where(id => incoming[id] == 1 && FieldRead(N(id)))
                 .Select(id => (Id: id, Target: new ExternalRecordTarget(
-                    receivers.GetValueOrDefault(Owner(N(id).left)), N(id).name)))
+                    KnownInstanceClass(N(id).left), N(id).name)))
                 .Where(read => targets.Contains(read.Target) &&
                     !(N(captures.Parents.at(read.Id)) is { kind: NodeKind.Assign } assignment && assignment.left == read.Id))
                 .ToLookup(read => read.Target, read => read.Id);
-        }
-        var constructedBindings = new Dictionary<int, int>();
-        foreach (var group in captures.Declarations.Values.ToLookup(binding => binding.Storage.symbol))
-        {
-            if (group.Count() != 1) continue;
-            var binding = group.Single();
-            if (binding.IsParameter || binding.IsVar || binding.Source is not
-                { kind: NodeKind.Variable, constant: true, left: not 0 }) continue;
-            int target = ConstructedClass(N(binding.Source.left));
-            if (target != 0) constructedBindings.Add(group.Key, target);
         }
         if (plan.Classes.Count != 0)
             for (int id = 1; id < incoming.Length; id++)

@@ -45,3 +45,20 @@ console.log(second.scan(), first.index(), strict.scan());
 console.log(first.scan(), second.index());
 second.reset();
 console.log(first.index(), first.scan());
+
+type RootRules = { block: { newline: RegExp } };
+
+class RootTokenizer {
+    rules!: RootRules;
+    space(input: string): boolean { return this.rules.block.newline.test(input); }
+}
+
+const initialized = new RootTokenizer();
+const uninitialized = new RootTokenizer();
+try { initialized.space("\n"); }
+catch { console.log("before rule assignment"); }
+initialized.rules = { block: { newline: /^\n/ } };
+console.log(initialized.space("text"), initialized.space("\n"));
+console.log(initialized.rules.block.newline.test("\n"));
+try { uninitialized.space("\n"); }
+catch { console.log("other instance has no rules"); }
