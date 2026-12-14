@@ -550,6 +550,7 @@ try {
         'mlir-typed-string-match-record-arguments','mlir-typed-string-match-record-global','mlir-typed-string-match-record-replaced',
         'mlir-typed-string-match-linked-rules','mlir-typed-string-match-linked-sticky',
         'mlir-typed-regexp-match-fallbacks','mlir-typed-regexp-match-fallbacks-mixed',
+        'mlir-typed-regexp-match-arguments','mlir-typed-regexp-match-arguments-mutation',
         'mlir-typed-regexp-profile-helpers','mlir-typed-regexp-profile-helpers-incompatible',
         'mlir-typed-class-static-methods','mlir-typed-class-static-methods-mutation',
         'mlir-typed-class-unused-static-getter','mlir-typed-class-unused-static-getter-escape',
@@ -683,6 +684,7 @@ try {
                 'mlir-typed-string-match-record-global','mlir-typed-string-match-record-replaced',
                 'mlir-typed-string-match-linked-sticky',
                 'mlir-typed-regexp-match-fallbacks-mixed',
+                'mlir-typed-regexp-match-arguments-mutation',
                 'mlir-typed-class-static-methods-mutation',
                 'mlir-typed-class-unused-static-getter-escape',
                 'mlir-typed-regex-rules-constructor-escape',
@@ -2738,6 +2740,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different capture writes'
+            }
+        }
+        if($fixture -eq 'mlir-typed-regexp-match-arguments'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $forward=[regex]::Match($typedOutput,'(?ms)^  func\.func (?:private )?@forward_f\d+\(.*?^  \}').Value
+            if($forward -notmatch '@forward_f\d+\([^\r\n]*!tsnet\.regexp_match[^\r\n]*%arg_capture_written_\d+_4: i1' -or
+                $forward -notmatch 'func\.call @render_f\d+\([^\r\n]*%arg_capture_text_\d+_0' -or
+                $typedOutput -match 'func.call @__tsnet_(method_|frame_|box_)'){
+                throw 'Expected a typed match and scalar capture overrides forwarded to the helper'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different match arguments'
             }
         }
         if($fixture -eq 'mlir-typed-regexp-match-fallbacks'){

@@ -293,7 +293,7 @@ internal sealed partial class MlirFrontend
             {
                 int symbol = N(node.left).symbol;
                 if (MlirCapturePlan.RegExpCaptureIndex(keyId, C) is uint index &&
-                    owner.captures.MutableRegExpCaptures.TryGetValue(symbol, out var indices) && indices.Contains(index))
+                    CaptureOverrides(symbol).Contains(index))
                 {
                     return Merge(CaptureWritten(symbol, index), () => ReadOverride(index), ReadOriginal, node);
                 }
@@ -301,12 +301,7 @@ internal sealed partial class MlirFrontend
 
                 Value ReadOverride(uint index)
                 {
-                    var value = Instruction(
-                        $"memref.load %capture_override_{symbol}_{index}[%zero_index] : memref<1x!tsnet.string>", "!tsnet.string");
-                    value = value with
-                    {
-                        Defined = Instruction($"memref.load %capture_defined_{symbol}_{index}[%zero_index] : memref<1xi1>", "i1").Name
-                    };
+                    var value = CaptureOverride(symbol, index);
                     return captureLength ? StringLength(value) : value;
                 }
 
@@ -324,8 +319,7 @@ internal sealed partial class MlirFrontend
             {
                 var length = Call("__tsnet_match_length", "f64", receiver);
                 int symbol = N(node.left).symbol;
-                if (!owner.captures.MutableRegExpCaptures.TryGetValue(symbol, out var indices)) return length;
-                foreach (uint index in indices)
+                foreach (uint index in CaptureOverrides(symbol))
                 {
                     if (index == 0) continue;
                     var extent = Constant((double)index + 1);
@@ -338,7 +332,59 @@ internal sealed partial class MlirFrontend
             }
         }
 
-        Value CaptureWritten(int symbol, uint index) =>
-            Instruction($"memref.load %capture_written_{symbol}_{index}[%zero_index] : memref<1xi1>", "i1");
+        uint[] CaptureOverrides(int symbol) => owner.captures.MutableRegExpCaptures.GetValueOrDefault(symbol) ??
+            owner.captures.ForwardedRegExpCaptures.GetValueOrDefault(symbol) ?? [];
+
+        Value CaptureWritten(int symbol, uint index) => owner.captures.ForwardedRegExpCaptures.ContainsKey(symbol)
+            ? new($"%arg_capture_written_{symbol}_{index}", "i1")
+            : Instruction($"memref.load %capture_written_{symbol}_{index}[%zero_index] : memref<1xi1>", "i1");
+
+        Value CaptureOverride(int symbol, uint index)
+        {
+            if (owner.captures.ForwardedRegExpCaptures.ContainsKey(symbol))
+                return new($"%arg_capture_text_{symbol}_{index}", "!tsnet.string", Defined: $"%arg_capture_defined_{symbol}_{index}");
+            var value = Instruction(
+                $"memref.load %capture_override_{symbol}_{index}[%zero_index] : memref<1x!tsnet.string>", "!tsnet.string");
+            return value with
+            {
+                Defined = Instruction($"memref.load %capture_defined_{symbol}_{index}[%zero_index] : memref<1xi1>", "i1").Name,
+            };
+        }
+
+        IEnumerable<string> RegExpCaptureParameters(Node function)
+        {
+            if (owner.captures.ForwardedRegExpCaptures.Count == 0) yield break;
+            foreach (var parameter in owner.SourceParameters(function))
+            {
+                int symbol = parameter.symbol;
+                if (!owner.captures.ForwardedRegExpCaptures.TryGetValue(symbol, out var indices)) continue;
+                foreach (uint index in indices)
+                {
+                    yield return $"%arg_capture_written_{symbol}_{index}: i1";
+                    yield return $"%arg_capture_text_{symbol}_{index}: !tsnet.string";
+                    yield return $"%arg_capture_defined_{symbol}_{index}: i1";
+                }
+            }
+        }
+
+        void AppendRegExpCaptureArguments(Node[] parameters, List<int> inputIds, List<Value> arguments)
+        {
+            if (owner.captures.ForwardedRegExpCaptures.Count == 0) return;
+            for (int position = 0; position < parameters.Length; position++)
+            {
+                if (!owner.captures.ForwardedRegExpCaptures.TryGetValue(parameters[position].symbol, out var indices)) continue;
+                var actual = N(inputIds[position]);
+                int symbol = actual.kind == NodeKind.Name ? actual.symbol : 0;
+                var available = CaptureOverrides(symbol);
+                foreach (uint index in indices)
+                {
+                    bool hasSlot = available.Contains(index);
+                    var value = hasSlot ? CaptureOverride(symbol, index) : StringOperand(0);
+                    arguments.Add(hasSlot ? CaptureWritten(symbol, index) : Boolean(false));
+                    arguments.Add(value with { Defined = null });
+                    arguments.Add(Defined(value));
+                }
+            }
+        }
     }
 }

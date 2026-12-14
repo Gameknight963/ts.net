@@ -2269,6 +2269,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         .Concat(ClosureParameters())
                         .Concat(LocalArrowParameters(f))
                         .Concat(owner.Parameters(f).Select(p => $"%a{p.symbol}: {owner.ParameterType(p)}"))
+                        .Concat(RegExpCaptureParameters(f))
                         .Concat(owner.IgnoredCallbackParameters(f).Select((p, index) => $"%ignored{index}: {owner.ParameterType(p)}"))))
                     .Append(')');
                 if (!IsVoidTypedBody) owner.module.Append(" -> ").Append(owner.AbiType(f));
@@ -3980,6 +3981,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 else throw Error(n, "Missing required argument");
                 arguments.Add(DirectArgument(argument, parameter, n));
             }
+            // Source arguments can edit the match before the callee reads it.
+            AppendRegExpCaptureArguments(parameters, inputIds, arguments);
             bool voidFunction = owner.captures.PlainClasses.VoidFunctions.Contains(callee.symbol);
             if (owner.captures.VoidDirectArrows.Contains(callee.symbol) || voidFunction ||
                 owner.captures.VoidCallbackTargets.Contains(callee.symbol))

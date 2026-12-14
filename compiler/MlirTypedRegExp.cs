@@ -34,6 +34,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> RegExpMatchBindings = [];
     internal readonly HashSet<int> NullableRegExpMatchChoices = [];
     internal readonly Dictionary<int, uint[]> MutableRegExpCaptures = [];
+    internal readonly Dictionary<int, uint[]> ForwardedRegExpCaptures = [];
     internal readonly Dictionary<int, uint> RegExpCaptureWrites = [];
     internal readonly HashSet<int> RegExpMatchAssertions = [];
     internal readonly HashSet<int> RegExpMatchPatterns = [];
@@ -1861,6 +1862,8 @@ internal sealed partial class MlirCapturePlan
             var stores = new Dictionary<int, int>();
             var mutableCaptures = new Dictionary<int, HashSet<uint>>();
             var captureWrites = new Dictionary<int, uint>();
+            var matchArguments = new Dictionary<int, int>();
+            var matchParameters = new Dictionary<int, List<int>>();
             var matchSources = execs.Concat(variantCalls.Where(call => call.Value.Exec).Select(call => call.Key))
                 .Concat(stringMatches).ToHashSet();
             var work = new Queue<int>(matchSources);
@@ -1914,6 +1917,7 @@ internal sealed partial class MlirCapturePlan
                     continue;
                 }
                 if (BooleanUse(id) || use.kind == NodeKind.Expression && use.left == id) continue;
+                if (use.kind == NodeKind.Call && use.left != id && PassMatchArgument(parent, id)) continue;
                 if (use is { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
                     (use.left == id || use.right == id) && incoming[parent] == 1 &&
                     (use.kind == NodeKind.Nullish || use.kind == NodeKind.Binary && Op(use, "||")))
@@ -1972,9 +1976,15 @@ internal sealed partial class MlirCapturePlan
             }
             if (stores.Any(pair => !matchBindings.Contains(pair.Value) || !matchValues.Contains(N(pair.Key).right)) ||
                 matchFallbacks.Any(id => !matchValues.Contains(N(id).left) || !matchValues.Contains(N(id).right)) ||
-                (mutableCaptures.Count != 0 && (MayExposeObjectPrototype(c) || !mutableCaptures.Keys.All(UseLocalCaptureOverride))) ||
+                matchParameters.Any(parameter => parameter.Value.Any(input =>
+                    matchArguments.GetValueOrDefault(input) != parameter.Key || !matchValues.Contains(input))) ||
+                mutableCaptures.Keys.Any(matchParameters.ContainsKey) ||
                 requiredMatchCaptures.Any(id => !members.TryGetValue(id, out var member) || member != RegExpMatchMember.Capture))
                 return false;
+            var forwardedCaptures = ForwardedCaptureIndices();
+            if (mutableCaptures.Count != 0 && (MayExposeObjectPrototype(c) ||
+                !mutableCaptures.Keys.All(symbol => UseCaptureOverrides(symbol, parameter: false)) ||
+                !forwardedCaptures.Keys.All(symbol => UseCaptureOverrides(symbol, parameter: true)))) return false;
             foreach (var (read, plan) in guardedReads)
             {
                 var slots = ProveGuardedRegExpRead(read, plan, members);
@@ -1984,6 +1994,7 @@ internal sealed partial class MlirCapturePlan
             RegExpMatchBindings.UnionWith(matchBindings);
             NullableRegExpMatchChoices.UnionWith(nullChoices);
             foreach (var (symbol, indices) in mutableCaptures) MutableRegExpCaptures.Add(symbol, indices.Order().ToArray());
+            foreach (var (symbol, indices) in forwardedCaptures) ForwardedRegExpCaptures.Add(symbol, indices.Order().ToArray());
             foreach (var (write, index) in captureWrites) RegExpCaptureWrites.Add(write, index);
             RegExpMatchAssertions.UnionWith(assertions);
             RegExpMatchPatterns.UnionWith(patterns);
@@ -1992,15 +2003,51 @@ internal sealed partial class MlirCapturePlan
             foreach (var (id, member) in members) RegExpMatchReads.Add(id, member);
             return true;
 
-            bool UseLocalCaptureOverride(int symbol)
+            bool PassMatchArgument(int call, int actual)
+            {
+                // These helpers have no adapter or indirect caller using the source signature.
+                if (N(N(call).left) is not { kind: NodeKind.Name, symbol: not 0 } callee ||
+                    !RootFunctions.ContainsKey(callee.symbol) || ModuleArrowBindings.ContainsKey(callee.symbol) ||
+                    !ClosedParameter(call, actual, out int formal, out var supplied) ||
+                    declarations[formal].Count() != 1 || Captured.Contains(formal)) return false;
+                matchArguments.Add(actual, formal);
+                if (matchParameters.TryAdd(formal, supplied))
+                {
+                    if (!matchBindings.Add(formal)) return false;
+                    foreach (int read in names[formal]) work.Enqueue(read);
+                }
+                return true;
+            }
+
+            Dictionary<int, HashSet<uint>> ForwardedCaptureIndices()
+            {
+                var forwarded = new Dictionary<int, HashSet<uint>>();
+                if (mutableCaptures.Count == 0 || matchArguments.Count == 0) return forwarded;
+                var targets = matchArguments.Where(entry => N(entry.Key).kind == NodeKind.Name)
+                    .ToLookup(entry => N(entry.Key).symbol, entry => entry.Value);
+                var pending = new Queue<(int Symbol, uint Index)>(mutableCaptures.SelectMany(entry =>
+                    entry.Value.Select(index => (entry.Key, index))));
+                while (pending.TryDequeue(out var item))
+                    foreach (int target in targets[item.Symbol])
+                    {
+                        if (!forwarded.TryGetValue(target, out var indices)) forwarded.Add(target, indices = []);
+                        if (indices.Add(item.Index)) pending.Enqueue((target, item.Index));
+                    }
+                return forwarded;
+            }
+
+            bool UseCaptureOverrides(int symbol, bool parameter)
             {
                 if (declarations[symbol].Count() != 1 || !matchBindings.Contains(symbol) || Captured.Contains(symbol) ||
                     declarations[symbol].Single().Value.Scope <= 0) return false;
                 // Another reference to the match could observe the original
                 // capture. Audit every use before keeping it in a local slot.
-                int guardedAssignment = GuardedMatchAssignment(symbol);
-                int source = guardedAssignment != 0 ? N(guardedAssignment).right : declarations[symbol].Single().Value.Source.left;
-                if (!FreshMatch(source, 64)) return false;
+                int guardedAssignment = parameter ? 0 : GuardedMatchAssignment(symbol);
+                if (!parameter)
+                {
+                    int source = guardedAssignment != 0 ? N(guardedAssignment).right : declarations[symbol].Single().Value.Source.left;
+                    if (!FreshMatch(source, 64)) return false;
+                }
                 foreach (int read in names[symbol])
                 {
                     int parent = Parent(read);
@@ -2015,7 +2062,7 @@ internal sealed partial class MlirCapturePlan
                     }
                     int write = Parent(parent);
                     bool captureWrite = captureWrites.ContainsKey(write) && N(write).left == parent;
-                    if (captureWrite || comparisons.ContainsKey(parent) ||
+                    if (captureWrite || matchArguments.ContainsKey(read) || comparisons.ContainsKey(parent) ||
                         BooleanUse(read) || use.kind == NodeKind.Expression && use.left == read) continue;
                     return false;
                 }
