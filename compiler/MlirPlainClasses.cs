@@ -2895,7 +2895,8 @@ internal sealed partial class MlirPlainClasses
                 var symbols = new HashSet<int>();
                 while (pending.TryDequeue(out int read))
                 {
-                    if (!visited.Add(read) || incoming[read] != 1 || captures.InDeadBranch(read, c, incoming)) continue;
+                    if (!visited.Add(read) || incoming[read] != 1 || SkipOptionUse(read) ||
+                        captures.InDeadBranch(read, c, incoming)) continue;
                     int parent = Parent(read);
                     int call = Parent(parent);
                     if (incoming[parent] != 1) continue;
@@ -2908,8 +2909,10 @@ internal sealed partial class MlirPlainClasses
 
                 void AddReferences(int symbol, int declaration)
                 {
-                    if (declarations[symbol].Count() != 1 || captures.Captured.Contains(symbol) ||
-                        !symbols.Add(symbol)) return;
+                    if (declarations[symbol].Count() != 1 || !symbols.Add(symbol)) return;
+                    // The class omission replay rechecks captures before choosing the final list flow.
+                    if (captures.Captured.Contains(symbol) &&
+                        !CapturesInSkippedOptions(declarations[symbol].Single().Key, symbol)) return;
                     foreach (int use in names[symbol])
                         if (declaration == 0 || captures.BindingPrecedes(declaration, use, incoming, c) &&
                             CallbackOwner(declaration, c, captures) == CallbackOwner(use, c, captures))

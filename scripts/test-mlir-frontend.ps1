@@ -619,6 +619,7 @@ try {
         'mlir-typed-queued-list-parameters','mlir-typed-queued-list-parameters-null',
         'mlir-typed-queued-empty-lists','mlir-typed-queued-empty-lists-unrelated',
         'mlir-typed-queued-list-fill','mlir-typed-queued-list-fill-missing',
+        'mlir-typed-queued-list-null-extension',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
         'mlir-typed-class-list-record-producers',
         'mlir-typed-guarded-mutable-records','mlir-typed-guarded-mutable-records-missing',
@@ -1354,6 +1355,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different initially empty queued lists'
+            }
+        }
+        if($fixture -eq 'mlir-typed-queued-list-null-extension'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $worker=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Lexer__f\d+\([^\r\n]+: !tsnet\.clr_record_list<.*?^  \}').Value
+            if([regex]::Matches($worker,'"tsnet\.clr_list_append"\(').Count -ne 1 -or
+                $typedOutput -match 'func\.call @__tsnet_(method_|frame_|property_get)'){
+                throw 'Expected the private method to append directly to the queued list after skipping the null extension'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different code for the null queue extension'
             }
         }
         if($fixture -eq 'mlir-typed-queued-list-fill'){
