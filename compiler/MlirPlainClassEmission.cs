@@ -313,7 +313,7 @@ internal sealed partial class MlirFrontend
                             Line($"cf.cond_br {missing.Name}, ^{afterSpread}, ^{spread}");
                             Mark(spread);
                         }
-                        foreach (var field in step.SpreadFields)
+                        foreach (var field in step.FieldsToCopy ?? step.SpreadFields)
                         {
                             string after = null;
                             if (field.OwnKeyFlag != 0)

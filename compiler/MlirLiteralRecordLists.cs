@@ -8,7 +8,8 @@ internal sealed partial class MlirPlainClasses
     internal const string NumericRecordMapStorage = "!tsnet.clr_numeric_record_map";
     internal readonly Dictionary<int, Field[]> RecordLiterals = [];
     internal readonly record struct LiteralInitializer(Field Field, int SpreadSource = 0,
-        Field[] SpreadFields = null, int Discard = 0, int SetOwnKeyFlag = 0, bool SkipMissingSpread = false);
+        Field[] SpreadFields = null, int Discard = 0, int SetOwnKeyFlag = 0, bool SkipMissingSpread = false,
+        Field[] FieldsToCopy = null);
     internal readonly Dictionary<int, LiteralInitializer[]> RecordInitializers = [];
     internal readonly HashSet<int> NullableListReads = [];
     internal readonly HashSet<int> ModuleLists = [];
@@ -158,6 +159,7 @@ internal sealed partial class MlirPlainClasses
         var fields = new List<Field>();
         var fieldIndices = new Dictionary<int, int>();
         List<LiteralInitializer> ordered = null;
+        bool layoutChanged = false;
         // The frontend inserts an inert spread to keep the general path dictionary-backed.
         for (int child = deletionHint ? N(node.children).next : node.children; child != 0; child = N(child).next)
         {
@@ -209,8 +211,46 @@ internal sealed partial class MlirPlainClasses
             if (storage == null && nested == null && method == 0) return null;
             if (!IncludeInitializer(new(field.name, field.left, storage, nested, MethodSymbol: method))) return null;
         }
-        if (ordered != null) initializers[id] = ordered.ToArray();
+        if (ordered != null)
+        {
+            if (layoutChanged && !FilterReplacedSpreadFields()) return null;
+            initializers[id] = ordered.ToArray();
+        }
         return fields.ToArray();
+
+        bool FilterReplacedSpreadFields()
+        {
+            var lastWriters = new HashSet<int>();
+            var explicitWinners = new HashSet<int>();
+            for (int index = ordered.Count - 1; index >= 0; index--)
+            {
+                var step = ordered[index];
+                if (step.Field is {} direct)
+                {
+                    if (!SameField(direct, fields[fieldIndices[direct.Name]])) return false;
+                    if (lastWriters.Add(direct.Name)) explicitWinners.Add(direct.Name);
+                    continue;
+                }
+                var copies = new List<Field>();
+                foreach (var field in step.SpreadFields)
+                {
+                    lastWriters.Add(field.Name);
+                    var final = fields[fieldIndices[field.Name]];
+                    if (SameField(field, final))
+                    {
+                        copies.Add(field);
+                        continue;
+                    }
+                    // The source expression still runs. This data field is
+                    // replaced by an unconditional own initializer.
+                    if (!explicitWinners.Contains(field.Name) || field.Optional || field.OwnKeyFlag != 0 ||
+                        final.MethodSymbol != 0 || final.Optional || final.OwnKeyFlag != 0) return false;
+                }
+                if (copies.Count != step.SpreadFields.Length)
+                    ordered[index] = step with { FieldsToCopy = copies.ToArray() };
+            }
+            return true;
+        }
 
         bool IncludeInitializer(Field field)
         {
@@ -226,7 +266,8 @@ internal sealed partial class MlirPlainClasses
                 return true;
             }
             int index = fieldIndices[field.Name];
-            if (ordered == null || !SameField(fields[index], field)) return false;
+            if (ordered == null) return false;
+            layoutChanged |= !SameField(fields[index], field);
             fields[index] = field;
             return true;
         }
