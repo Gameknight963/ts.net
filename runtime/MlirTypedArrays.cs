@@ -310,6 +310,14 @@ public static partial class Js
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void MlirUpdateUint16Array(ushort[] values, double key, int delta)
+    {
+        int index = unchecked((int)key);
+        if ((uint)index < (uint)values.Length && index == key)
+            values[index] = unchecked((ushort)(values[index] + delta));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void MlirWriteInt32Array(int[] values, double key, double value)
     {
         int index = unchecked((int)key);

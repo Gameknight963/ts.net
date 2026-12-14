@@ -1702,6 +1702,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             bool plainAssignment = node.kind == NodeKind.Assign && op == "=";
             var target = N(node.left);
             var reference = PropertyReference(target, deferLengthCheck: plainAssignment);
+            if (discardResult && node.kind == NodeKind.Update && op is "++" or "--" &&
+                reference.Numeric && reference.Receiver.Type == MlirCapturePlan.Uint16ArrayStorage &&
+                (reference.Key.Defined == null || owner.captures.ArrayUpdatesWithUnobservedMissingKey.Contains(node.left)))
+            {
+                Effect("__tsnet_update_uint16_array", reference.Receiver, NumericValue(reference.Key, node),
+                    Integer(op == "++" ? 1 : -1));
+                return new("", "void");
+            }
             Value value;
             if (plainAssignment)
             {

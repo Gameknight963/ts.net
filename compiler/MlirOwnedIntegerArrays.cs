@@ -1826,6 +1826,8 @@ internal sealed partial class MlirFrontend
             module.AppendLine($"  func.func private @__tsnet_read_{family}_bits_at({type}, i32) -> i32");
             module.AppendLine($"  func.func private @__tsnet_write_{family}_bits_at({type}, i32, i32)");
             module.AppendLine($"  func.func private @__tsnet_write_{family}_array({type}, f64, f64)");
+            if (type == MlirCapturePlan.Uint16ArrayStorage)
+                module.AppendLine($"  func.func private @__tsnet_update_uint16_array({type}, f64, i32)");
         }
     }
 
@@ -1848,6 +1850,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_uint8_array_length", new("Tsnet.Runtime", "", "Js", "MlirUint8ArrayLength"));
         bindings.Add("__tsnet_new_uint8_array", new("Tsnet.Runtime", "", "Js", "MlirNewUint8Array"));
         bindings.Add("__tsnet_write_uint8_array", new("Tsnet.Runtime", "", "Js", "MlirWriteUint8Array"));
+        bindings.Add("__tsnet_update_uint16_array", new("Tsnet.Runtime", "", "Js", "MlirUpdateUint16Array"));
         foreach (var (_, family, runtimeName) in OwnedArrayFamilies)
         {
             BindPresence(family, runtimeName);

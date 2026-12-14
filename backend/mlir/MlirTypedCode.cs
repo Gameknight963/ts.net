@@ -445,6 +445,7 @@ internal static partial class MlirAssemblyEmitter
             "MlirReadUint16BitsAt" => Signature(Kind.Int32, Kind.Uint16Array, Kind.Int32),
             "MlirWriteUint16BitsAt" => Signature(Kind.Void, Kind.Uint16Array, Kind.Int32, Kind.Int32),
             "MlirWriteUint16Array" => Signature(Kind.Void, Kind.Uint16Array, Kind.Double, Kind.Double),
+            "MlirUpdateUint16Array" => Signature(Kind.Void, Kind.Uint16Array, Kind.Double, Kind.Int32),
             "MlirNewInt32Array" => Signature(Kind.Int32Array, Kind.Double),
             "MlirInt32ArrayLength" => Signature(Kind.Double, Kind.Int32Array),
             "MlirReadInt32Array" => Signature(Kind.Number, Kind.Int32Array, Kind.Double),

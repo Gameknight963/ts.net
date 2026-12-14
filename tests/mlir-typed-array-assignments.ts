@@ -185,3 +185,36 @@ const filledSearch: number[] = new Array<number>(70_000).fill(5);
 filledSearch[70_001] = 8;
 filledSearch.copyWithin(0, 70_000, 70_001);
 console.log(filledSearch.indexOf(5), filledSearch.indexOf(8), filledSearch.indexOf(missingSearchValue));
+
+let wordKeyReads = 0;
+function wordKey(value: number): number {
+    wordKeyReads++;
+    return value;
+}
+function updateWordCounters(): void {
+    const counters = new Uint16Array([65535, 0]);
+    counters[wordKey(-0)]++;
+    --counters[wordKey(1)];
+    const prefix = ++counters[1];
+    const postfix = counters[0]--;
+    counters[0] = 0;
+    --counters[0];
+    const wrappedDown = counters[0];
+    ++counters[-0];
+    ++counters[wordKey(0.5)];
+    ++counters[wordKey(-1)];
+    ++counters[wordKey(NaN)];
+    ++counters[wordKey(Infinity)];
+    ++counters[wordKey(2)];
+    console.log(prefix, postfix, wrappedDown, counters[0], counters[1], wordKeyReads);
+}
+function countBytes(): void {
+    const input = new Uint8Array([0]);
+    const counts = new Uint16Array(1);
+    for (let index = 0; index < 2; index++) {
+        ++counts[input[index]];
+    }
+    console.log(counts[0]);
+}
+updateWordCounters();
+countBytes();
