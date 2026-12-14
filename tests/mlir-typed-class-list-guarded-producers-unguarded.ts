@@ -3,8 +3,7 @@ export {};
 type Token = { text: string };
 
 function textToken(text: string): Token | undefined {
-    if (text === "") return undefined;
-    return { text };
+    if (text !== "") return { text };
 }
 
 class Queue {

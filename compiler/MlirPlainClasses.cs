@@ -2332,7 +2332,8 @@ internal sealed partial class MlirPlainClasses
                 if (witnesses.Count() != 1) return [];
                 var function = witnesses.Single().Sites.Function;
                 int literal = SoleReturn(function, c);
-                int[] exits = literal != 0 ? [literal] : RecordReturnExpressions(function, c, captures, ListReturnStatements(), incoming);
+                int[] exits = literal != 0 ? [literal] :
+                    RecordReturnExpressions(function, c, captures, ListReturnStatements(), incoming, out _);
                 var rows = new List<(int Literal, Field[] Fields)>();
                 foreach (int exit in exits)
                 {

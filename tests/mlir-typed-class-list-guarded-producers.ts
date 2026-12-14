@@ -3,11 +3,11 @@ export {};
 type Token = { type: "text"; text: string } | { type: "br" };
 
 function textToken(text: string): Token | undefined {
-    if (text === "") return undefined;
-    return { type: "text", text };
+    if (text !== "") return { type: "text", text };
 }
 
-function breakToken(): Token {
+function breakToken(enabled: boolean): Token | undefined {
+    if (!enabled) return;
     return { type: "br" };
 }
 
@@ -18,10 +18,11 @@ class Queue {
         this.tokens = [];
     }
 
-    add(text: string): void {
+    add(text: string, addBreak: boolean): void {
         const value = textToken(text);
         if (value) this.tokens.push(value);
-        this.tokens.push(breakToken());
+        const separator = breakToken(addBreak);
+        if (separator) this.tokens.push(separator);
     }
 
     length(): number {
@@ -35,7 +36,8 @@ class Queue {
 }
 
 const queue = new Queue();
-queue.add("");
-queue.add("one");
-queue.add("");
-console.log(queue.length(), queue.textAt(0), queue.textAt(1), queue.textAt(3));
+queue.add("", true);
+queue.add("one", false);
+queue.add("", false);
+queue.add("", true);
+console.log(queue.length(), queue.textAt(0), queue.textAt(1), queue.textAt(2));

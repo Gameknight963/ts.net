@@ -25,7 +25,8 @@ internal sealed partial class MlirFrontend
         Value MissingReturn(Node function) =>
             owner.captures.PlainClasses.CompletionListResults.Contains(function.symbol)
                 ? PackListCompletion(MissingRecord(CompletionListType(owner.StorageType(function))), Boolean(false))
-                : owner.captures.PlainClasses.OptionalRecordListResults.Contains(function.symbol)
+                : owner.captures.PlainClasses.OptionalRecordListResults.Contains(function.symbol) ||
+                    owner.captures.PlainClasses.ImplicitUndefinedRecordResults.Contains(function.symbol)
                 ? MissingRecord(owner.StorageType(function))
                 : owner.captures.ClosedScalarReturns.GetValueOrDefault(function.symbol) == "i1"
                 ? Boolean(false) with { Defined = Boolean(false).Name }

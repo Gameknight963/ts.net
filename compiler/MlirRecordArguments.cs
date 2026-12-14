@@ -23,6 +23,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> ArrayBitwiseShortCircuits = [];
     internal readonly HashSet<int> RecursiveRecordReads = [];
     internal readonly HashSet<int> NullableRecordBindings = [];
+    internal readonly HashSet<int> ImplicitUndefinedRecordResults = [];
     internal readonly HashSet<int> RecordStringLocals = [];
     internal readonly HashSet<int> PrimitiveRecordInputs = [];
     internal readonly Dictionary<int, HashSet<int>> ProvisionalVisitorRecordCaptures = [];
@@ -124,6 +125,7 @@ internal sealed partial class MlirPlainClasses
         internal bool HasMissingInput;
         internal bool HasNullInput;
         internal bool HasUntrackedMissingInput;
+        internal bool HasImplicitUndefinedReturn;
         internal bool MayReceiveMissingRecord;
         internal bool StoredInTuple;
         internal bool HasDeletionHint;
@@ -147,21 +149,29 @@ internal sealed partial class MlirPlainClasses
     }
 
     internal static int[] RecordReturnExpressions(Node function, Compiler c, MlirCapturePlan captures,
-        ILookup<int, int> returns, int[] incoming)
+        ILookup<int, int> returns, int[] incoming) =>
+        RecordReturnExpressions(function, c, captures, returns, incoming, out _, allowImplicitUndefined: false);
+
+    static int[] RecordReturnExpressions(Node function, Compiler c, MlirCapturePlan captures,
+        ILookup<int, int> returns, int[] incoming, out bool implicitUndefined, bool allowImplicitUndefined = true)
     {
+        implicitUndefined = false;
         int single = SoleReturn(function, c);
         if (single != 0) return [single];
-        if (!AlwaysReturnsOrThrows(function.left, c)) return [];
+        implicitUndefined = !AlwaysReturnsOrThrows(function.left, c);
+        if (implicitUndefined && !allowImplicitUndefined) return [];
         int owner = get_symbol(function.symbol, c).function;
         var expressions = new List<int>();
         foreach (int statement in returns[owner])
         {
             if (captures.InDeadClosedShapeBranch(statement, c, incoming)) continue;
             var node = get_node(statement, c);
-            if (node.left == 0 || incoming[statement] != 1) return [];
+            if (incoming[statement] != 1) return [];
             for (int parent = captures.Parents.at(statement); parent != owner; parent = captures.Parents.at(parent))
                 if (parent == 0 || get_node(parent, c).kind == NodeKind.Try) return [];
-            expressions.Add(node.left);
+            if (node.left != 0) expressions.Add(node.left);
+            else if (allowImplicitUndefined) implicitUndefined = true;
+            else return [];
         }
         return expressions.ToArray();
     }
@@ -1309,9 +1319,14 @@ internal sealed partial class MlirPlainClasses
                 captures.OwnedArrayReturns.ContainsKey(symbol) || captures.ByteRecordReturns.Contains(symbol) ||
                 captures.ClosedScalarReturns.ContainsKey(symbol) || RecordResults.ContainsKey(symbol) ||
                 rowResults.Contains(symbol)) return;
-            var expressions = RecordReturns(function);
+            var expressions = RecordReturnExpressions(function, c, captures, functionReturns, incoming, out bool implicitUndefined);
             if (expressions.Length == 0) return;
-            var result = new RecordBinding(result: symbol, allReturnsPresent: expressions.Length > 1);
+            var result = new RecordBinding(result: symbol, allReturnsPresent: expressions.Length > 1)
+            {
+                HasImplicitUndefinedReturn = implicitUndefined,
+                HasMissingInput = implicitUndefined,
+                MayReceiveMissingRecord = implicitUndefined
+            };
             results.Add(symbol, result);
             directRecordResults.Add(result);
             foreach (int expression in expressions) returned.Add((result, expression));
@@ -1607,7 +1622,7 @@ internal sealed partial class MlirPlainClasses
                     break;
                 case NodeKind.Call when resultCalls.TryGetValue(id, out var result) && directRecordResults.Contains(result):
                     factoryReturns ??= returned.ToLookup(site => site.Binding, site => site.Expression);
-                    present = factoryReturns.Contains(result) &&
+                    present = !result.HasImplicitUndefinedReturn && factoryReturns.Contains(result) &&
                         factoryReturns[result].All(exit => PresentListItem(exit, budget - 1));
                     break;
                 case NodeKind.Conditional:
@@ -2227,6 +2242,7 @@ internal sealed partial class MlirPlainClasses
                         !ReadAfterDeclaration(declarations[binding.Lexical.Storage.symbol].Single().Key, read))))) continue;
             }
             bool hasNullInput = component.Any(binding => binding.HasNullInput);
+            if (hasNullInput && component.Any(binding => binding.HasImplicitUndefinedReturn)) continue;
             // A shared missing reference is safe only when every consumer treats null and undefined alike.
             if (hasNullInput &&
                 (component.Any(binding =>
@@ -2671,7 +2687,7 @@ internal sealed partial class MlirPlainClasses
             if (component.Any(binding => binding.Patterns.Count != 0))
             {
                 bool listPatterns = component.Any(binding => binding.List != null);
-                var missing = component.Where(binding => binding.Missing.Count != 0).ToArray();
+                var missing = component.Where(binding => binding.Missing.Count != 0 || binding.HasImplicitUndefinedReturn).ToArray();
                 // Only the present value flows from a guarded push into the list.
                 if (missing.Length != 0 && (!listPatterns ||
                     missing.Any(binding => !MissingOnlyFromGuardedProducer(binding)) ||
@@ -3131,7 +3147,11 @@ internal sealed partial class MlirPlainClasses
                         PublishPredicateTree(call, predicate, root, layout);
                     }
             }
-            else if (binding.Result != 0) RecordResults.Add(binding.Result, layout);
+            else if (binding.Result != 0)
+            {
+                RecordResults.Add(binding.Result, layout);
+                if (binding.HasImplicitUndefinedReturn) ImplicitUndefinedRecordResults.Add(binding.Result);
+            }
             else if (binding.Lexical is { Scope: 0 })
             {
                 int symbol = binding.Lexical.Storage.symbol;
