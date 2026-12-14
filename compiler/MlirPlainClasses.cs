@@ -2506,7 +2506,7 @@ internal sealed partial class MlirPlainClasses
                     else return false;
                     var list = OwnedList(receiver);
                     bool forwarded = list == null;
-                    if (forwarded) list = ForwardedList(receiver);
+                    if (forwarded) list = ForwardedList(receiver, allowSuppliedLists: true);
                     if (list == null) return false;
                     int write = recordListInitializers[list.Name];
                     var attachment = constructorListAttachments.GetValueOrDefault(list.Name);
@@ -2540,7 +2540,7 @@ internal sealed partial class MlirPlainClasses
                         (Parameter: N(parameter), Inputs: site.Arguments.Select(actuals => actuals[position]).ToArray())))
                     .ToDictionary(entry => entry.Parameter.symbol);
 
-            Field ForwardedList(int receiver)
+            Field ForwardedList(int receiver, bool allowSuppliedLists = false)
             {
                 if (N(receiver).kind != NodeKind.Name) return null;
                 // This only seeds the layout. Final list selection audits all callers,
@@ -2566,6 +2566,9 @@ internal sealed partial class MlirPlainClasses
                     {
                         int initializer = binding.Source.left;
                         if (initializer == 0) return null;
+                        if (allowSuppliedLists && incoming[initializer] == 1 &&
+                            OrdinaryRecordListLiteral(N(initializer)) && N(initializer).children != 0)
+                            continue;
                         if (!EmptyRecordListLiteral(N(initializer)))
                             pending.Push(initializer);
                         else if (incoming[initializer] != 1) return null;
@@ -2591,7 +2594,8 @@ internal sealed partial class MlirPlainClasses
                     foreach (int input in site.Inputs)
                     {
                         if (EmptyArrayDefault(site.Parameter, c) && RecordDefaultArgumentMissing(input, c) ||
-                            incoming[input] == 1 && EmptyRecordListLiteral(N(input))) continue;
+                            incoming[input] == 1 && (EmptyRecordListLiteral(N(input)) ||
+                                allowSuppliedLists && OrdinaryRecordListLiteral(N(input)))) continue;
                         pending.Push(input);
                     }
                 }

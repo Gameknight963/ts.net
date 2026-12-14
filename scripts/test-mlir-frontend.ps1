@@ -612,6 +612,7 @@ try {
         'mlir-typed-regexp-list-field-replace','mlir-typed-regexp-list-field-replace-nonstring',
         'mlir-typed-saved-list-record','mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
         'mlir-typed-saved-list-record-local-override',
+        'mlir-typed-save-row-from-list-parameter','mlir-typed-save-row-from-list-parameter-incompatible',
         'mlir-typed-class-list-forwarded-record-results','mlir-typed-class-list-forwarded-record-results-missing',
         'mlir-typed-class-list-child-initializers','mlir-typed-class-list-child-initializers-missing',
         'mlir-typed-class-list-optional-child-lists','mlir-typed-class-list-optional-child-lists-own-keys',
@@ -757,6 +758,7 @@ try {
                 'mlir-typed-regexp-list-field-replace-nonstring',
                 'mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
                 'mlir-typed-saved-list-record-local-override',
+                'mlir-typed-save-row-from-list-parameter-incompatible',
                 'mlir-typed-class-list-forwarded-record-results-missing',
                 'mlir-typed-class-list-child-initializers-missing',
                 'mlir-typed-class-list-optional-child-lists-own-keys',
@@ -1245,6 +1247,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different optional list fields'
+            }
+        }
+        if($fixture -eq 'mlir-typed-save-row-from-list-parameter'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $sample=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Lexer_sample_f\d+\([^\r\n]+!tsnet\.clr_record_list<.*?^  \}').Value
+            if($sample -notmatch '"tsnet\.clr_list_read"[^\r\n]+null_on_missing = true' -or
+                $sample -notmatch '"tsnet\.clr_record_write"[^\r\n]+field = "\\6C\\61\\73\\74\\54\\6F\\6B\\65\\6E"[^\r\n]+!tsnet\.clr_record<' -or
+                $sample -match 'func\.call @__tsnet_(property_get|method_|frame_)'){
+                throw 'Expected the list parameter to supply the saved row directly'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different saved list rows'
             }
         }
         if($fixture -eq 'mlir-typed-saved-list-record'){

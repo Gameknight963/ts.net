@@ -70,8 +70,10 @@ internal sealed partial class MlirPlainClasses
     internal static bool EmptyArrayDefault(Node parameter, Compiler c) =>
         OrdinaryDefaultParameter(parameter) && EmptyRecordListLiteral(get_node(parameter.left, c));
 
-    static bool EmptyRecordListLiteral(Node node) => node is
-        { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false };
+    static bool OrdinaryRecordListLiteral(Node node) => node is
+        { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0, constant: false };
+
+    static bool EmptyRecordListLiteral(Node node) => OrdinaryRecordListLiteral(node) && node.children == 0;
 
     internal static bool IsAbsentSparseRecordItem(int id, Compiler c) =>
         get_node(id, c) is { kind: NodeKind.Undefined, left: 0, right: 0, third: 0, fourth: 0, children: 0 } item &&
@@ -628,9 +630,8 @@ internal sealed partial class MlirPlainClasses
                 Sparse: true, ScheduledCapture: scheduledCapture));
         }
 
-        bool OrdinaryArray(int id, bool empty = false) => N(id) is
-            { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0, constant: false } array &&
-            (!empty || array.children == 0);
+        bool OrdinaryArray(int id, bool empty = false) =>
+            empty ? EmptyRecordListLiteral(N(id)) : OrdinaryRecordListLiteral(N(id));
 
         bool NonemptyRecordArray(int id) => OrdinaryArray(id) &&
             N(id) is { children: not 0 } array && N(array.children).kind == NodeKind.Object;
@@ -724,7 +725,9 @@ internal sealed partial class MlirPlainClasses
                         foreach (var field in fields) fieldsByName.Add(field.Name, field);
                     }
                     else if (fields.Length != layout.Length || fields.Any(field =>
-                        !fieldsByName.TryGetValue(field.Name, out var expected) || expected.Storage != field.Storage))
+                        !fieldsByName.TryGetValue(field.Name, out var expected) ||
+                        expected.Storage != field.Storage && (classOrigin == null ||
+                            field.Storage != "!tsnet.string" || expected.Storage != "!tsnet.optional_string")))
                     {
                         if (!requireLiteralFields && !inferStoredRows &&
                             (classOrigin is not { DifferentLiteralRows: true } ||
@@ -1113,11 +1116,14 @@ internal sealed partial class MlirPlainClasses
                             flow.SuppliedLiterals.Add(argument);
                             checkedValues.Add(argument);
                         }
-                        else if (classOrigin != null && incoming[argument] == 1 && N(argument) is { kind: NodeKind.Name } local &&
-                            declarations[local.symbol].Count() == 1 &&
+                        else if (classOrigin != null && (OrdinaryArray(argument) ||
+                            N(argument) is { kind: NodeKind.Name } local && declarations[local.symbol].Count() == 1 &&
                             declarations[local.symbol].Single().Value is {} binding && LocalConstant(binding) &&
-                            incoming[binding.Source.left] == 1 && EmptyRecordListLiteral(N(binding.Source.left)) &&
-                            !IncludeSuppliedList(argument)) return false;
+                            OrdinaryArray(binding.Source.left)))
+                        {
+                            if (!IncludeSuppliedList(argument)) return false;
+                            if (OrdinaryArray(argument)) checkedValues.Add(argument);
+                        }
                     }
                 if (captures.ScheduledListCallbackSites.ContainsKey(target.Sites.Function.symbol))
                 {
