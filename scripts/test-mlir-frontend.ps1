@@ -620,6 +620,7 @@ try {
         'mlir-typed-queued-empty-lists','mlir-typed-queued-empty-lists-unrelated',
         'mlir-typed-queued-list-fill','mlir-typed-queued-list-fill-missing',
         'mlir-typed-queued-list-null-extension',
+        'mlir-typed-recursive-returned-lists','mlir-typed-recursive-returned-lists-different-rows',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
         'mlir-typed-class-list-record-producers',
         'mlir-typed-guarded-mutable-records','mlir-typed-guarded-mutable-records-missing',
@@ -766,6 +767,7 @@ try {
                 'mlir-typed-queued-list-parameters-null',
                 'mlir-typed-queued-empty-lists-unrelated',
                 'mlir-typed-queued-list-fill-missing',
+                'mlir-typed-recursive-returned-lists-different-rows',
                 'mlir-typed-guarded-mutable-records-missing',
                 'mlir-typed-guarded-mutable-records-live-extension',
                 'mlir-typed-class-list-arguments-other-source',
@@ -1355,6 +1357,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different initially empty queued lists'
+            }
+        }
+        if($fixture -eq 'mlir-typed-recursive-returned-lists'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $parse=[regex]::Match($typedOutput,'(?ms)^  func\.func @parse_f\d+\(.*?^  \}').Value
+            if([regex]::Matches($parse,'func\.call @parse_f\d+\([^\r\n]+ -> !tsnet\.clr_record_list<').Count -ne 1 -or
+                $parse -notmatch '"tsnet\.clr_record_write"[^\r\n]+field = "\\63\\68\\69\\6C\\64\\72\\65\\6E"[^\r\n]+"self_list"' -or
+                $parse -match 'func\.call @__tsnet_(method_|frame_|property_get)'){
+                throw 'Expected the recursive call result to be stored in the typed child-list field'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different recursive list code'
             }
         }
         if($fixture -eq 'mlir-typed-queued-list-null-extension'){

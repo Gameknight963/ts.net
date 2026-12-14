@@ -3098,7 +3098,28 @@ internal sealed partial class MlirPlainClasses
                     var fields = group.ToDictionary(field => field.Key.Name, field => field.First().Value);
                     foreach (var binding in components[group.Key]) nestedRecordFields.Add(binding, fields);
                 }
-                var byComponent = groups.ToLookup(group => group.Key.Component);
+                var returnedSelfLists = new HashSet<(int Component, int Name)>();
+                foreach (var (initializer, (source, owner)) in listFieldInitializers)
+                {
+                    if (owner == null || ids[owner] != ids[source]) continue;
+                    int property = captures.Parents.at(initializer);
+                    int name = N(property).name;
+                    int literal = captures.Parents.at(property);
+                    if (!nestedElements.TryGetValue((owner, name), out var elements) || ids[elements] != ids[owner] ||
+                        !owner.Literals.TryGetValue(literal, out var fields)) continue;
+                    int index = Array.FindIndex(fields, field => field.Name == name &&
+                        field.Initializer == initializer && field.Storage == NestedListField);
+                    if (index < 0) continue;
+
+                    // The list's elements share the enclosing row layout.
+                    // Preserve the original list-producing expression for emission.
+                    var recursiveFields = (Field[])fields.Clone();
+                    recursiveFields[index] = fields[index] with { Storage = SelfListField };
+                    owner.Literals[literal] = recursiveFields;
+                    returnedSelfLists.Add((ids[owner], name));
+                }
+                var byComponent = groups.Where(group => !returnedSelfLists.Contains(group.Key))
+                    .ToLookup(group => group.Key.Component);
                 foreach (var group in byComponent)
                 {
                     var fields = group.ToDictionary(field => field.Key.Name, field => field.First().Value);
@@ -3289,9 +3310,10 @@ internal sealed partial class MlirPlainClasses
         {
             if (!HasLayout(source)) continue;
             int name = N(captures.Parents.at(initializer)).name;
-            if (owner == null || !HasLayout(owner) ||
-                layouts[valid[owner]].FirstOrDefault(field => field.Name == name)?.RowLayout is not {} rows ||
-                !SameFieldLayout(rows, layouts[valid[source]]))
+            var field = owner != null && HasLayout(owner)
+                ? layouts[valid[owner]].FirstOrDefault(field => field.Name == name) : null;
+            if (field?.Storage == SelfListField ? valid[owner] != valid[source] :
+                field?.RowLayout is not {} rows || !SameFieldLayout(rows, layouts[valid[source]]))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A list initializer needs a proven field layout.");
         }
         foreach (var (read, source, owner) in listFieldArguments)
