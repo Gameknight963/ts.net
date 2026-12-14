@@ -629,7 +629,7 @@ try {
         'mlir-typed-guarded-mutable-records-live-extension',
         'mlir-typed-class-list-guarded-producers','mlir-typed-class-list-guarded-producers-unguarded',
         'mlir-typed-class-list-guarded-producers-destructuring',
-        'mlir-typed-class-union-record-lists','mlir-typed-class-union-record-lists-own-keys',
+        'mlir-typed-class-union-record-lists','mlir-typed-class-union-record-predicates','mlir-typed-class-union-record-lists-own-keys',
         'mlir-typed-class-record-list-missing-write',
         'mlir-typed-class-list-returns','mlir-typed-class-list-returns-sparse-write',
         'mlir-typed-class-list-attachments','mlir-typed-class-list-attachments-escape',

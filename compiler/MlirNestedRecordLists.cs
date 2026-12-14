@@ -134,6 +134,7 @@ internal sealed partial class MlirPlainClasses
         var pops = new HashSet<int>();
         var deferred = new List<int>();
         var producerRows = new Dictionary<int, Field[]>();
+        var predicates = new Dictionary<int, RecordPredicate>();
         Field[] layout = null;
         bool differentLiteralRows = false;
         Node N(int id) => id == 0 ? default : get_node(id, c);
@@ -172,6 +173,14 @@ internal sealed partial class MlirPlainClasses
                 atReads.Add(invocation);
                 continue;
             }
+            if (!nested && (Property(member, "some") || Property(member, "every")) &&
+                incoming[invocation] == 1 && N(invocation) is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } predicateCall &&
+                predicateCall.left == member &&
+                PlanRecordPredicate(invocation, reference, Property(member, "some"), c, captures, incoming) is {} predicate)
+            {
+                if (!predicates.TryAdd(invocation, predicate)) return null;
+                continue;
+            }
             if (!nested && Property(member, "pop") && incoming[invocation] == 1 &&
                 N(invocation) is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0, children: 0 } pop &&
                 pop.left == member && N(Parent(invocation)) is { kind: NodeKind.Expression } statement &&
@@ -197,6 +206,7 @@ internal sealed partial class MlirPlainClasses
         return layout == null ? null : new(symbol, literal, false, records, lengths, pushes, elements,
             [], [], deferred, [], null, nested ? new(rows, maps) : null, holder, Pops: pops, AtReads: atReads,
             DifferentLiteralRows: differentLiteralRows, ProducerRows: producerRows.Values.ToArray(),
+            Predicates: predicates.Count == 0 ? null : predicates,
             ForwardedPushes: plannedForwardedPushes);
 
         bool IncludePush(Node push)
