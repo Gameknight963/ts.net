@@ -524,7 +524,7 @@ try {
         'mlir-typed-record-list-pop','mlir-typed-record-list-pop-override',
         'mlir-typed-weak-map-record-lists','mlir-typed-weak-map-record-lists-escape',
         'mlir-typed-computed-record-writes','mlir-typed-computed-record-writes-escape',
-        'mlir-typed-record-list-at','mlir-typed-record-list-at-override',
+        'mlir-typed-record-list-at','mlir-typed-record-list-at-override','mlir-typed-optional-list-record-fields',
         'mlir-typed-nested-record-producer','mlir-typed-nested-record-producer-escape',
         'mlir-typed-computed-record-reads','mlir-typed-computed-record-reads-escape',
         'mlir-typed-unused-weak-map','mlir-typed-unused-weak-map-effects',
@@ -1091,6 +1091,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different field list arguments'
+            }
+        }
+        if($fixture -eq 'mlir-typed-optional-list-record-fields'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $projection=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Tokens_lastType_f\d+\(.*?^  \}').Value
+            if($projection -notmatch '"tsnet\.clr_list_read"[^\r\n]+null_on_missing = true' -or
+                $projection -notmatch '"tsnet\.clr_record_read"[^\r\n]+ -> !tsnet\.optional_string' -or
+                $projection -match 'func\.call @__tsnet_(?:get|call|invoke|nullish)\('){
+                throw 'Expected an optional typed field read from the list'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different optional list fields'
             }
         }
         if($fixture -eq 'mlir-typed-class-record-lists'){

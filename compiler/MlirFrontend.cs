@@ -3195,6 +3195,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.OptionalChain:
                     if (owner.captures.PlainClasses.RecordListAtReads.TryGetValue(id, out var optionalListAt))
                         return ReadRecordListAt(n, optionalListAt);
+                    if (owner.captures.PlainClasses.OptionalRecordScalarReads.TryGetValue(id, out var optionalField))
+                        return ReadOptionalRecordScalar(n, optionalField);
                     if (owner.captures.RegExpMatchReads.TryGetValue(id, out var optionalMatchCapture))
                         return ReadTypedRegExpMatch(n, optionalMatchCapture);
                     return TryTypedOptionalStringMethod(n, out var methodResult) ? methodResult : ProducerResult(OptionalChain(n).Value, n);

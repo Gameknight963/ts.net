@@ -16,6 +16,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, Field[]> MissingRecords = [];
     internal readonly HashSet<int> RecordComparisons = [];
     internal readonly HashSet<int> RecordScalarShortCircuits = [];
+    internal readonly Dictionary<int, Field> OptionalRecordScalarReads = [];
     internal readonly Dictionary<int, Field[]> GuardedRecordChoices = [];
     internal readonly HashSet<int> OptionalRecordParameters = [];
     internal readonly HashSet<int> DefaultRecordParameters = [];
@@ -111,6 +112,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly List<RecordBinding> ValueInputs = [];
         internal readonly Dictionary<int, Field[]> Literals = list?.Records ?? [];
         internal readonly List<int> Reads = [];
+        internal readonly List<int> OptionalScalarReads = [];
         internal readonly List<int> ReceiverAssertions = [];
         internal readonly List<int> Assignments = [];
         internal readonly Dictionary<int, int[]> ComputedAssignments = [];
@@ -1726,6 +1728,15 @@ internal sealed partial class MlirPlainClasses
                 return;
             }
             if (access.kind == NodeKind.Expression && access.left == reference) return;
+            if (access.left == reference &&
+                access is { kind: NodeKind.OptionalChain, constant: false, children: not 0, right: 0, third: 0, fourth: 0 } &&
+                incoming[id] == 1 && incoming[access.children] == 1 &&
+                N(access.children) is { kind: NodeKind.ChainProperty, constant: true, name: not 0,
+                    left: 0, right: 0, third: 0, children: 0, next: 0 })
+            {
+                binding.OptionalScalarReads.Add(id);
+                return;
+            }
             if (binding.Lexical != null && access.kind == NodeKind.Array && tupleInputs.Contains(reference))
             {
                 binding.StoredInTuple = true;
@@ -2268,6 +2279,7 @@ internal sealed partial class MlirPlainClasses
 
             var literals = component.SelectMany(binding => binding.Literals).ToArray();
             var reads = component.SelectMany(binding => binding.Reads).ToArray();
+            var optionalScalarReads = component.SelectMany(binding => binding.OptionalScalarReads).ToArray();
             var assignments = component.SelectMany(binding => binding.Assignments).ToArray();
             if (assignments.Any(id => NumericRecordFieldUpdate(N(id))) &&
                 literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) ||
@@ -2340,7 +2352,7 @@ internal sealed partial class MlirPlainClasses
                 // may read it through the same fields after proving presence.
                 if (storedInTuple || component.Count != 1 || assignments.Length != 0 || root.Literals.Count != 0 ||
                     root.Patterns.Count != 0 || root.Optional.Rebindings.Count != 0 ||
-                    root.Comparisons.Count != 0 ||
+                    root.Comparisons.Count != 0 || optionalScalarReads.Length != 0 ||
                     reads.Any(read => !CanReadBorrowedField(read, borrowed.Layout))) continue;
                 layouts.Add(root, borrowed.Layout);
                 valid.Add(root, root);
@@ -2453,6 +2465,7 @@ internal sealed partial class MlirPlainClasses
                 component.All(binding => binding.List == null && binding.Patterns.Count == 0))
             {
                 var observed = reads.Select(id => RecordReadName(N(id), c))
+                    .Concat(optionalScalarReads.Select(id => N(N(id).children).name))
                     .Concat(assignments.Select(id => N(N(id).left).name))
                     .Concat(component.SelectMany(binding => binding.Deletes).Select(id => RecordReadName(N(N(id).left), c)))
                     .ToHashSet();
@@ -2619,6 +2632,11 @@ internal sealed partial class MlirPlainClasses
                     "!tsnet.string" or "!tsnet.optional_string" or primitiveField)))
                 continue;
             var fields = layout.ToDictionary(field => field.Name);
+            if (optionalScalarReads.Length != 0 && (sourceInputs.Length != 0 ||
+                optionalScalarReads.Any(id => fields.GetValueOrDefault(N(N(id).children).name) is not
+                    { Optional: false, OwnKeyFlag: 0, Nested: null, ArraySlot: 0, MethodSymbol: 0, StoredClosure: 0,
+                        Storage: "f64" or "!tsnet.number" or "i1" or "!tsnet.optional_boolean" or
+                            "!tsnet.string" or "!tsnet.optional_string" }))) continue;
             if (component.Any(binding => binding.Deletes.Any(id => !CanDeleteField(id, binding))))
                 continue;
 
@@ -3177,6 +3195,8 @@ internal sealed partial class MlirPlainClasses
             if (binding.Optional != null) OptionalRecordParameters.Add(binding.Lexical.Source.symbol);
             if (binding.HasDefault) DefaultRecordParameters.Add(binding.Lexical.Source.symbol);
             RecordAssertions.UnionWith(binding.ReceiverAssertions);
+            foreach (int read in binding.OptionalScalarReads)
+                OptionalRecordScalarReads.Add(read, layout.First(field => field.Name == N(N(read).children).name));
             foreach (int read in binding.Reads)
             {
                 var field = layout.First(field => field.Name == RecordReadName(N(read), c));

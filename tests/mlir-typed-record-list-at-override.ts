@@ -9,8 +9,7 @@ try {
         return undefined;
     };
     const row = rows.at(0);
-    if (row) console.log(row.text);
-    else console.log("miss");
+    console.log(row?.text ?? "miss");
 } finally {
     prototype.at = original;
 }

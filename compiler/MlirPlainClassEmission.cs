@@ -259,16 +259,24 @@ internal sealed partial class MlirFrontend
                     return value;
                 }
             }
-            return Merge(present, () => Expression(node.right), () => MissingScalarRecordProperty(node.right), node);
+            var field = owner.captures.PlainClasses.Reads[node.right];
+            return Merge(present, () => Expression(node.right), () => MissingScalarRecordProperty(field, node), node);
         }
 
-        Value MissingScalarRecordProperty(int id) =>
-            owner.captures.PlainClasses.Reads[id].Storage switch
+        Value ReadOptionalRecordScalar(Node node, MlirPlainClasses.Field field)
+        {
+            var receiver = Expression(node.left);
+            var present = Not(RecordsEqual(receiver, MissingRecord(receiver.Type)));
+            return Merge(present, () => ReadClrField(receiver, field), () => MissingScalarRecordProperty(field, node), node);
+        }
+
+        Value MissingScalarRecordProperty(MlirPlainClasses.Field field, Node node) =>
+            field.Storage switch
             {
-                "f64" or "!tsnet.number" => OptionalNumberOperand(0, N(id)),
+                "f64" or "!tsnet.number" => OptionalNumberOperand(0, node),
                 "i1" or "!tsnet.optional_boolean" => Boolean(false) with { Defined = Boolean(false).Name },
                 "!tsnet.string" or "!tsnet.optional_string" => StringOperand(0),
-                _ => throw Error(N(id), "Expected a scalar record field")
+                _ => throw Error(node, "Expected a scalar record field")
             };
 
         Value ConstructPrototypeRecord(Node call, MlirPlainClasses.PrototypeCreation plan)
