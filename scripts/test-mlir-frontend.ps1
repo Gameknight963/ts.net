@@ -572,6 +572,8 @@ try {
         'mlir-typed-linked-classes','mlir-typed-linked-class-reassignment',
         'mlir-typed-linked-record-fields','mlir-typed-linked-record-fields-escape','mlir-typed-linked-record-fields-incompatible',
         'mlir-typed-linked-rule-groups','mlir-typed-linked-rule-groups-incompatible',
+        'mlir-typed-class-prototype-method-comparison','mlir-typed-class-prototype-method-mutation',
+        'mlir-typed-class-prototype-method-receiver',
         'mlir-typed-linked-regex-records','mlir-typed-linked-regex-records-invalid',
         'mlir-typed-linked-regexp-profiles','mlir-typed-linked-regexp-profiles-extra-store','mlir-typed-linked-regexp-profiles-escape',
         'mlir-typed-linked-regexp-profile-helpers','mlir-typed-linked-regexp-profile-helpers-escape',
@@ -707,6 +709,7 @@ try {
                 'mlir-typed-string-array-map-capture-escape',
                 'mlir-typed-string-spread-custom-iterator','mlir-typed-string-spread-custom-next',
                 'mlir-typed-string-array-map-statements-undefined',
+                'mlir-typed-class-prototype-method-mutation',
                 'mlir-typed-linked-regex-records-invalid',
                 'mlir-typed-linked-regexp-profiles-extra-store','mlir-typed-linked-regexp-profiles-escape',
                 'mlir-typed-linked-regexp-profile-helpers-escape',
@@ -899,6 +902,29 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different rule group code'
+            }
+        }
+        if($fixture -in 'mlir-typed-class-prototype-method-comparison','mlir-typed-class-prototype-method-receiver'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -match 'func\.call @__tsnet_(property_get|method_|frame_)' -or
+                $typedOutput -notmatch '"tsnet\.static_check"'){
+                throw 'Expected checked prototype comparisons without dynamic lookups'
+            }
+            if($fixture -eq 'mlir-typed-class-prototype-method-comparison' -and
+                $typedOutput -notmatch 'func\.call @__tsnet_match_require_numbered_capture_write\('){
+                throw 'Expected a typed regex capture write alongside the closed prototype comparisons'
+            }
+            if($fixture -eq 'mlir-typed-class-prototype-method-receiver'){
+                $prototypeFirst=[regex]::Match($typedOutput,'(?sm)func\.func private @Tokenizer_prototypeFirst_f\d+\(.*?^(?:  })').Value
+                $instanceFirst=[regex]::Match($typedOutput,'(?sm)func\.func private @Tokenizer_instanceFirst_f\d+\(.*?^(?:  })').Value
+                if($prototypeFirst -notmatch '(?s)"tsnet\.static_check".*func\.call @__tsnet_require_property_receiver\(' -or
+                    $instanceFirst -notmatch '(?s)func\.call @__tsnet_require_property_receiver\(.*"tsnet\.static_check"'){
+                    throw 'Expected class initialization and receiver checks in operand order'
+                }
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different prototype comparisons'
             }
         }
         if($fixture -eq 'mlir-typed-linked-regex-records'){

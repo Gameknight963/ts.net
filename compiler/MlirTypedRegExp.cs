@@ -2012,7 +2012,7 @@ internal sealed partial class MlirCapturePlan
                 requiredMatchCaptures.Any(id => !members.TryGetValue(id, out var member) || member != RegExpMatchMember.Capture))
                 return false;
             var forwardedCaptures = ForwardedCaptureIndices();
-            if (mutableCaptures.Count != 0 && (MayExposeObjectPrototype(c) ||
+            if (mutableCaptures.Count != 0 && (MayExposeObjectPrototype(c, PlainClasses.ProposedPrototypeMethodReads) ||
                 !mutableCaptures.Keys.All(symbol => UseCaptureOverrides(symbol, parameter: false)) ||
                 !forwardedCaptures.Keys.All(symbol => UseCaptureOverrides(symbol, parameter: true)))) return false;
             foreach (var (read, plan) in guardedReads)

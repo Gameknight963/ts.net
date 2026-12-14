@@ -2990,6 +2990,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             !owner.captures.PlainClasses.ListTrueComparisons.ContainsKey(id) &&
             !owner.captures.OwnedArrayPresenceComparisons.ContainsKey(id) &&
             !owner.captures.PlainClasses.RecordComparisons.Contains(id) &&
+            !owner.captures.PlainClasses.PrototypeMethodComparisons.ContainsKey(id) &&
             !owner.captures.PrimitiveMissingComparisons.Contains(id) &&
             !owner.captures.RegExpNullComparisons.ContainsKey(id) && !owner.captures.RegExpMissingCaptures.ContainsKey(id) &&
             !owner.captures.RegExpUndefinedComparisons.ContainsKey(id);
@@ -3456,6 +3457,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     }
                     if (owner.captures.PlainClasses.RecordComparisons.Contains(id))
                         return CompareRecords(n, op == "!==");
+                    if (owner.captures.PlainClasses.PrototypeMethodComparisons.TryGetValue(id, out var prototypeMethod))
+                        return ComparePrototypeMethod(n, prototypeMethod);
                     if (op is "&&" or "||")
                     {
                         if (owner.captures.PlainClasses.GuardedRecordChoices.TryGetValue(id, out var choice))

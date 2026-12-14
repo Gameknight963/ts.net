@@ -241,10 +241,11 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
-    internal static bool MayExposeObjectPrototype(Compiler c)
+    internal static bool MayExposeObjectPrototype(Compiler c, IReadOnlySet<int> comparedMethods = null)
     {
         for (int id = 1; id <= c.node_store.count(); id++)
         {
+            if (comparedMethods?.Contains(id) == true) continue;
             var access = get_node(id, c);
             int name = access.kind switch
             {

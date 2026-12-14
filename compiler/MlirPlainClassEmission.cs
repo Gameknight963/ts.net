@@ -507,6 +507,17 @@ internal sealed partial class MlirFrontend
             if (MayBeMissingRecordReceiver(source)) RequireRecordReceiver(receiver, name);
         }
 
+        Value ComparePrototypeMethod(Node node, MlirPlainClasses.PrototypeMethodComparison test)
+        {
+            if (test.PrototypeFirst) CheckClass();
+            var receiver = Expression(test.Receiver);
+            RequireClassReadReceiver(test.Receiver, receiver, test.Name);
+            if (!test.PrototypeFirst) CheckClass();
+            return Boolean(owner.Op(node) == "===");
+
+            void CheckClass() => Line($"\"tsnet.static_check\"() {{slot = \"{test.Class}\"}} : () -> ()");
+        }
+
         void RequireRecordReceiver(Value receiver, int name)
         {
             var missing = RecordsEqual(receiver, MissingRecord(receiver.Type));

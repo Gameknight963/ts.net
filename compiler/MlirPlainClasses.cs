@@ -5,6 +5,13 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
+    internal readonly record struct PrototypeMethodComparison(int Class, int Prototype, int InstanceMethod,
+        int Receiver, int Name, bool PrototypeFirst);
+    readonly Dictionary<int, PrototypeMethodComparison> prototypeMethodCandidates = [];
+    readonly HashSet<(int Class, int Name)> classFieldPrototypeMethods = [];
+    internal readonly HashSet<int> ProposedPrototypeMethodReads = [];
+    internal readonly HashSet<int> ProvedPrototypeMethodReads = [];
+    internal readonly Dictionary<int, PrototypeMethodComparison> PrototypeMethodComparisons = [];
     internal sealed record Field(int Name, int Initializer, string Storage, Field[] Nested = null, int FactoryParameter = 0,
         int MethodSymbol = 0, Node CallbackSignature = default, int StoredClosure = 0, Field[] RowLayout = null,
         bool SharedCell = false, int ArraySlot = 0, bool Optional = false, int PayloadSlot = 0, int RecordSnapshot = 0,
@@ -354,8 +361,10 @@ internal sealed partial class MlirPlainClasses
                 Source: { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } source }
             ? source.left : 0;
 
-        LinkedClassPlan BuildLinkedPlan()
+        Dictionary<int, ClassDefinition> classDefinitions = null;
+        Dictionary<int, ClassDefinition> ClassDefinitions()
         {
+            if (classDefinitions != null) return classDefinitions;
             var definitions = new Dictionary<int, ClassDefinition>();
             foreach (int id in candidates)
             {
@@ -365,12 +374,54 @@ internal sealed partial class MlirPlainClasses
                     ReadClassDefinition(call) is { Class: { third: 0 } } definition)
                     definitions.Add(binding.symbol, definition);
             }
-            return FindClassUses(c, captures, definitions, SoleFunction, names, incoming, variants, ConstantInitializer,
-                proposeRegexStores: beforeRegExp);
+            return classDefinitions = definitions;
         }
+
+        LinkedClassPlan BuildLinkedPlan() =>
+            FindClassUses(c, captures, ClassDefinitions(), SoleFunction, names, incoming, variants, ConstantInitializer,
+                proposeRegexStores: beforeRegExp);
+
+        void FindPrototypeMethodComparisons()
+        {
+            foreach (var (symbol, definition) in ClassDefinitions())
+            {
+                var methods = List(definition.Class.children).Select(N).Where(member => member is
+                    { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0,
+                        fourth: 0, children: 0, constant: false }).Select(member => member.name).ToHashSet();
+                if (methods.Count == 0) continue;
+                foreach (int reference in names[symbol])
+                {
+                    int prototype = Parent(reference);
+                    int method = Parent(prototype);
+                    int comparison = Parent(method);
+                    if (incoming[reference] != 1 || !PlainProperty(prototype, reference) ||
+                        !is_text(N(prototype).name, "prototype", c) || !PlainProperty(method, prototype) ||
+                        !methods.Contains(N(method).name) || incoming[comparison] != 1) continue;
+                    var test = N(comparison);
+                    if (test is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                        !HasOp(test, "===") && !HasOp(test, "!==")) continue;
+                    bool prototypeFirst = test.left == method;
+                    if (!prototypeFirst && test.right != method) continue;
+                    int instance = prototypeFirst ? test.right : test.left;
+                    var property = N(instance);
+                    if (!PlainProperty(instance, property.left) || property.name != N(method).name) continue;
+                    prototypeMethodCandidates.TryAdd(comparison,
+                        new(symbol, prototype, instance, property.left, property.name, prototypeFirst));
+                    ProposedPrototypeMethodReads.Add(prototype);
+                }
+            }
+
+            bool PlainProperty(int id, int receiver) => incoming[id] == 1 && N(id) is
+                { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } property &&
+                property.left == receiver && receiver != 0;
+        }
+        bool? exposesOtherPrototypes = null;
+        bool CanComparePrototypeMethods() => !hasEval && ProposedPrototypeMethodReads.Count != 0 &&
+            !(exposesOtherPrototypes ??= MlirCapturePlan.MayExposeObjectPrototype(c, ProposedPrototypeMethodReads));
         var linked = new LinkedClassPlan();
         if (beforeRegExp && !hasEval && candidates.Length != 0)
         {
+            FindPrototypeMethodComparisons();
             if (captures.Declarations.Values.Any(binding => binding.IsParameter && MlirCapturePlan.StringDefault(binding.Source, c)))
                 SelectMethodStringDefaults(ProposedLinks());
             if (Enumerable.Range(1, incoming.Length - 1).Any(id => PayloadRegExpStorage(id, c) != null))
@@ -1266,6 +1317,7 @@ internal sealed partial class MlirPlainClasses
             var boundConstructions = new HashSet<int>();
             var fieldConstructions = new HashSet<int>();
             var staticReads = new Dictionary<int, (int ClassSymbol, int GetterSymbol)>();
+            var methodComparisons = new Dictionary<int, PrototypeMethodComparison>();
             var staticCalls = new Dictionary<int, (int ClassSymbol, int MethodSymbol)>();
             var staticAliases = new Dictionary<int, (int ClassSymbol, Node Method)>();
             var constructorSites = new List<(int ClassSite, int Use)>();
@@ -1278,6 +1330,8 @@ internal sealed partial class MlirPlainClasses
                 int useId = Parent(reference);
                 if (useId == 0 || incoming[reference] != 1 || incoming[useId] != 1) return;
                 var use = N(useId);
+                if (ProposedPrototypeMethodReads.Contains(useId) && classSite == id && CanComparePrototypeMethods())
+                    continue;
                 if (use is { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } &&
                     use.left == reference)
                 {
@@ -1897,6 +1951,14 @@ internal sealed partial class MlirPlainClasses
                     if (write.kind == NodeKind.Variable && linked.Defaults.TryGetValue(write.symbol, out var fallback) &&
                         fallback.Source == propertyId && fallback.Target == childClass)
                         return reads.TryAdd(propertyId, field);
+                    int comparison = Parent(writeId);
+                    if (prototypeMethodCandidates.TryGetValue(comparison, out var test) &&
+                        test.Class == childClass && test.InstanceMethod == writeId && test.Receiver == propertyId &&
+                        classFieldPrototypeMethods.Contains((childClass, test.Name)) && CanComparePrototypeMethods())
+                    {
+                        methodComparisons.TryAdd(comparison, test);
+                        return reads.TryAdd(propertyId, field);
+                    }
                     if (property.third != 0 || property.children != 0 ||
                         write is not { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
                         write.left != propertyId || incoming[writeId] != 1 ||
@@ -2112,6 +2174,16 @@ internal sealed partial class MlirPlainClasses
                         return false;
                     MarkNullableReceiver();
                     return getterReads.TryAdd(propertyId, N(functionId).symbol);
+                }
+                int comparison = Parent(propertyId);
+                if (functionId != 0 && !lexicalSuper && property.fourth == 0 &&
+                    prototypeMethodCandidates.TryGetValue(comparison, out var test) &&
+                    test.Class == nominalSymbol && test.InstanceMethod == propertyId &&
+                    baseDefinition == null && CanComparePrototypeMethods())
+                {
+                    MarkNullableReceiver();
+                    methodComparisons.TryAdd(comparison, test);
+                    return true;
                 }
                 if (!BindMethodCall(propertyId, functionId, lexicalSuper, out _)) return false;
                 if (property.fourth != 0) privateReferences.Add(property.fourth);
@@ -3182,9 +3254,15 @@ internal sealed partial class MlirPlainClasses
                 int symbol = N(classSite).symbol;
                 ClassDeclarations.Add(classSite, symbol);
                 if (fieldConstructions.Count != 0)
+                {
                     publicInstanceMethods.Add(symbol, publicMethods
                         .Where(member => !instanceGetters.Contains(member.Value) && methodReceivers.ContainsKey(N(member.Value).symbol))
                         .ToDictionary(member => member.Key, member => member.Value));
+                    foreach (var test in prototypeMethodCandidates.Values.Where(test => test.Class == symbol))
+                        if (!fields.ContainsKey(test.Name) && publicMethods.TryGetValue(test.Name, out int function) &&
+                            !instanceGetters.Contains(function))
+                            classFieldPrototypeMethods.Add((symbol, test.Name));
+                }
                 if (arguments.Length != 0) ClassFactoryArguments.Add(classSite, arguments);
                 captures.Captured.Remove(symbol);
             }
@@ -3287,6 +3365,11 @@ internal sealed partial class MlirPlainClasses
             ListLengths.UnionWith(lengths);
             ListPushes.UnionWith(pushes);
             foreach (int index in indices) ListReads.Add(index, layout);
+            foreach (var (comparison, test) in methodComparisons)
+            {
+                PrototypeMethodComparisons.Add(comparison, test);
+                ProvedPrototypeMethodReads.Add(test.Prototype);
+            }
             foreach (var (method, receiver) in methodReceivers)
             {
                 int functionId = get_symbol(method, c).function;

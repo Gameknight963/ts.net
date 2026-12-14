@@ -519,6 +519,9 @@ internal sealed partial class MlirCapturePlan
                     classOmissions: classOmissions);
             result.PlainClasses.ValidateClassFieldConstructions(c, result);
             result.ValidateRegExpReplacementFields(c);
+            if (result.MutableRegExpCaptures.Count != 0 &&
+                MayExposeObjectPrototype(c, result.PlainClasses.ProvedPrototypeMethodReads))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. Regex capture writes need closed prototype uses.");
             // A dead getter branch can prevent the first plan from typing a list.
             result.ValidateScheduledListCallbacks(c);
             if (result.pendingScheduledArrayParameters.Count != 0)
