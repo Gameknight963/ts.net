@@ -41,7 +41,7 @@ internal sealed partial class MlirPlainClasses
 
     static LinkedClassPlan FindClassUses(Compiler c, MlirCapturePlan captures,
         Dictionary<int, ClassDefinition> classes, Func<int, int> soleFunction, ILookup<int, int> names, int[] incoming,
-        List<MlirFunctionVariants.ClassMethodVariant> variants)
+        List<MlirFunctionVariants.ClassMethodVariant> variants, Func<int, int> constantInitializer)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         var plan = new LinkedClassPlan();
@@ -242,11 +242,6 @@ internal sealed partial class MlirPlainClasses
             plan.Classes.Add(target);
             plan.PayloadCopies.Add(id, assignment.right);
         }
-        var localLiterals = captures.Declarations.Values
-            .Where(binding => !binding.IsParameter && !binding.IsVar &&
-                binding.Source is { kind: NodeKind.Variable, constant: true, left: not 0 } &&
-                N(binding.Source.left).kind == NodeKind.Object)
-            .ToLookup(binding => binding.Storage.symbol, binding => binding.Source.left);
         foreach (int id in assignments)
         {
             var assignment = N(id);
@@ -261,10 +256,7 @@ internal sealed partial class MlirPlainClasses
                 !declaredFields.TryGetValue((target, destination.name), out var field) ||
                 !MlirCapturePlan.IsExplicitUndefined(field.right, c) || InheritedObjectProperty(destination.name, c) ||
                 plan.Fields.ContainsKey((target, destination.name))) continue;
-            var value = N(assignment.right);
-            int literal = value.kind == NodeKind.Name && localLiterals[value.symbol].Count() == 1
-                ? localLiterals[value.symbol].Single() : assignment.right;
-            if (LiteralFields(literal, c, allowNested: true) is not {} layout) continue;
+            if (DescribeClosedRecord(assignment.right, 16, c, constantInitializer) is not {} layout) continue;
             if (!AddField(owner, child.name, target)) return new();
             plan.Classes.Add(owner);
             plan.Classes.Add(target);

@@ -313,6 +313,11 @@ internal sealed partial class MlirPlainClasses
         var attempted = new HashSet<int>();
         LinkedClassPlan proposedLinks = null;
         LinkedClassPlan ProposedLinks() => proposedLinks ??= BuildLinkedPlan();
+        int ConstantInitializer(int symbol) => declarations[symbol].Count() == 1 &&
+            declarations[symbol].Single().Value is { IsVar: false, IsParameter: false,
+                Source: { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } source }
+            ? source.left : 0;
+
         LinkedClassPlan BuildLinkedPlan()
         {
             var definitions = new Dictionary<int, ClassDefinition>();
@@ -324,7 +329,7 @@ internal sealed partial class MlirPlainClasses
                     ReadClassDefinition(call) is { Class: { third: 0 } } definition)
                     definitions.Add(binding.symbol, definition);
             }
-            return FindClassUses(c, captures, definitions, SoleFunction, names, incoming, variants);
+            return FindClassUses(c, captures, definitions, SoleFunction, names, incoming, variants, ConstantInitializer);
         }
         var linked = new LinkedClassPlan();
         if (!beforeRegExp && !ownedArrayLayoutsOnly && !hasEval)
@@ -1285,9 +1290,9 @@ internal sealed partial class MlirPlainClasses
             }
 
             Field[] PayloadLiteral(int syntax, Func<int, string> leafStorage = null,
-                Func<int, bool> optionalUndefined = null) =>
+                Func<int, bool> optionalUndefined = null, Func<int, int, Field[]> recordReference = null) =>
                 EmptyPayloadLiteral(syntax) ? [] : LiteralFields(syntax, c, allowNested: true,
-                    leafStorage: leafStorage, packedPrimitive: id => N(id).kind == NodeKind.Null ||
+                    leafStorage: leafStorage, recordReference: recordReference, packedPrimitive: id => N(id).kind == NodeKind.Null ||
                         N(id).kind == NodeKind.Undefined && optionalUndefined?.Invoke(id) == true);
 
             Field[] ConstructorPayloadLayout(int syntax, int declaredType, int ownerField)
@@ -1394,7 +1399,9 @@ internal sealed partial class MlirPlainClasses
             {
                 if (incoming[syntax] != 1 || RecordLiterals.ContainsKey(syntax) ||
                     !payloadLiterals.TryAdd(syntax, layout)) return false;
-                return layout.All(field => field.Nested == null || RegisterPayloadLiteral(field.Initializer, field.Nested));
+                return layout.All(field => field.Nested == null || (N(field.Initializer).kind == NodeKind.Object
+                    ? RegisterPayloadLiteral(field.Initializer, field.Nested)
+                    : AcceptPayloadInput(field.Initializer, field.Nested)));
             }
             bool BindPayload(int declarationId, Field[] layout, int budget)
             {
@@ -1503,7 +1510,8 @@ internal sealed partial class MlirPlainClasses
                     var literal = PayloadLiteral(syntax, expected.Any(PayloadArray) ? ArrayFieldStorage : null,
                         initializer => LiteralMember(initializer) is { Optional: true } member &&
                             (member.Storage == MlirCapturePlan.PrimitiveValueStorage ||
-                             NominalOption(member) && MlirCapturePlan.IsExplicitUndefined(initializer, c)));
+                             NominalOption(member) && MlirCapturePlan.IsExplicitUndefined(initializer, c)),
+                        DescribePayloadReference);
                     if (literal == null) return false;
                     for (int index = 0; index < literal.Length; index++)
                     {
@@ -1567,9 +1575,13 @@ internal sealed partial class MlirPlainClasses
                     payloadFactories.Add(symbol, (sites, expected));
                     return AcceptPayloadInput(result, expected, budget - 1);
                 }
+                if (value.kind == NodeKind.Property && DescribePayloadReference(value.left, 16) is {} receiver)
+                    return AcceptPayloadInput(value.left, receiver, budget - 1);
                 // Resolve field reads and assignment results after collecting the class uses.
                 return value.kind is NodeKind.Property or NodeKind.Assign;
             }
+
+            Field[] DescribePayloadReference(int syntax, int depth) => DescribeClosedRecord(syntax, depth, c, ConstantInitializer);
 
             bool AcceptConstructorOptions(int actual, Field[] layout)
             {
@@ -2080,6 +2092,12 @@ internal sealed partial class MlirPlainClasses
                 if (SkipOptionUse(use.Syntax)) continue;
                 int parent = Parent(use.Syntax);
                 var consumer = parent != 0 ? N(parent) : default;
+                if (consumer.kind == NodeKind.Property && consumer.left == use.Syntax &&
+                    payloadLiterals.ContainsKey(Parent(parent)) && payloadInputs.TryGetValue(use.Syntax, out var initializer))
+                {
+                    if (!MatchPayloadLayout(use.Layout, initializer)) return;
+                    continue;
+                }
                 if (parent != 0 && consumer.kind == NodeKind.Property && consumer.left == use.Syntax &&
                     consumer.right == 0 && consumer.third == 0 && consumer.fourth == 0 && consumer.children == 0)
                 {

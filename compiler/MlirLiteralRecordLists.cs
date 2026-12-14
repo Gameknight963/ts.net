@@ -113,6 +113,26 @@ internal sealed partial class MlirPlainClasses
         get_node(node.children, c) is { kind: NodeKind.Spread, right: 0, third: 0, fourth: 0, children: 0, constant: false } spread &&
         MlirCapturePlan.IsExplicitUndefined(spread.left, c);
 
+    static Field[] DescribeClosedRecord(int id, int depth, Compiler c, Func<int, int> initializer)
+    {
+        int remaining = 128;
+        return Describe(id, depth);
+
+        Field[] Describe(int syntax, int budget)
+        {
+            if (syntax == 0 || budget == 0 || remaining-- <= 0) return null;
+            var value = get_node(syntax, c);
+            return value.kind switch
+            {
+                NodeKind.Object => LiteralFields(syntax, c, allowNested: true, budget: budget, recordReference: Describe),
+                NodeKind.Name => Describe(initializer(value.symbol), budget - 1),
+                NodeKind.Property when value is { left: not 0, right: 0, third: 0, fourth: 0, children: 0 } =>
+                    Describe(value.left, budget - 1)?.FirstOrDefault(field => field.Name == value.name)?.Nested,
+                _ => null
+            };
+        }
+    }
+
     internal static Field[] LiteralFields(int id, Compiler c, bool allowNested = false, int budget = 16,
         Func<int, string> leafStorage = null, Func<int, int> literalMethod = null, Func<int, int> storedClosure = null,
         Func<int, int, Field[]> recordReference = null, Dictionary<int, LiteralInitializer[]> initializers = null,

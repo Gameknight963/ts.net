@@ -545,6 +545,7 @@ try {
         'mlir-typed-class-instance-fields','mlir-typed-class-instance-field-reassignment',
         'mlir-typed-linked-classes','mlir-typed-linked-class-reassignment',
         'mlir-typed-linked-record-fields','mlir-typed-linked-record-fields-escape','mlir-typed-linked-record-fields-incompatible',
+        'mlir-typed-linked-rule-groups','mlir-typed-linked-rule-groups-incompatible',
         'mlir-typed-shared-constructor-options','mlir-typed-shared-constructor-options-rebound',
         'mlir-typed-constructor-null-options','mlir-typed-constructor-null-options-object',
         'mlir-typed-constructor-null-options-presence',
@@ -609,6 +610,7 @@ try {
                 'mlir-typed-class-instance-field-reassignment',
                 'mlir-typed-linked-class-reassignment',
                 'mlir-typed-linked-record-fields-escape','mlir-typed-linked-record-fields-incompatible',
+                'mlir-typed-linked-rule-groups-incompatible',
                 'mlir-typed-record-parameters-destructuring-getter',
                 'mlir-typed-generic-class-construction-mixed',
                 'mlir-typed-class-method-mixed-arguments',
@@ -744,6 +746,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different linked record code'
+            }
+        }
+        if($fixture -eq 'mlir-typed-linked-rule-groups'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch '"tsnet\.static_read"[^\r\n]+ -> !tsnet\.clr_record<' -or
+                $typedOutput -notmatch '"tsnet\.clr_record_write"[^\r\n]+!tsnet\.clr_record<[^\r\n]+>, !tsnet\.clr_record<' -or
+                $typedOutput -notmatch 'func.call @Tokenizer_scan_f\d+\('){
+                throw 'Expected typed loads and stores of shared rule groups'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different rule group code'
             }
         }
         if($fixture -in @('mlir-typed-static-optional-record','mlir-typed-static-constructor-options')){
