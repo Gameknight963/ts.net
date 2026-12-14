@@ -21,6 +21,7 @@ internal sealed partial class MlirPlainClasses
     readonly HashSet<int> sharedPayloadFactories = [];
     readonly HashSet<int> requiredPayloadFactoryCalls = [];
     readonly HashSet<int> provedPayloadFactoryCalls = [];
+    readonly Dictionary<int, int> requiredPayloadCopies = [];
     sealed record ClassDefinition(int Factory, int Fields, int Statics, Node Binding, Node Class,
         int StaticRead, int ResultRead, HashSet<int> Brands);
     internal readonly HashSet<int> ErasedFunctions = [];
@@ -100,6 +101,11 @@ internal sealed partial class MlirPlainClasses
             throw new MlirTypedRejectionException("Dynamic code is disabled. A shared options record needs a proven layout at every use.");
         if (!requiredPayloadFactoryCalls.IsSubsetOf(provedPayloadFactoryCalls))
             throw new MlirTypedRejectionException("Dynamic code is disabled. An options factory needs a proven result layout at every call.");
+        foreach (var (write, read) in requiredPayloadCopies)
+            if (Reads.GetValueOrDefault(read)?.Nested is not {} source ||
+                Writes.GetValueOrDefault(write)?.Nested is not {} destination ||
+                !CompatiblePayloadCopy(source, destination))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. An options assignment needs matching record layouts.");
         if (StaticMethodsNeedingReturnTypes.Any(method => !captures.ClosedScalarReturns.ContainsKey(method)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A static method needs a proven scalar return type.");
         if (!requiredLinkedClasses.SetEquals(LinkedClassLayouts.Values) ||
@@ -121,6 +127,19 @@ internal sealed partial class MlirPlainClasses
                 return !captures.IsOmittedStackCaptureRead(callee) && !captures.InEarlyDeadBranch(callee, c, incoming);
             }
         }
+    }
+
+    static bool CompatiblePayloadCopy(Field[] source, Field[] destination)
+    {
+        if (!SameFieldLayout(source, destination)) return false;
+        foreach (var field in source)
+        {
+            var other = destination.First(member => member.Name == field.Name);
+            // Array views also carry per-slot proofs, which would need to be joined.
+            if (field.Optional != other.Optional || PayloadArray(field) || field.PayloadSlot != 0 || other.PayloadSlot != 0 ||
+                field.Nested != null && !CompatiblePayloadCopy(field.Nested, other.Nested)) return false;
+        }
+        return true;
     }
     internal static bool ReadOnlyUse(int id, Compiler c, Vector<int> parents, bool stopAtOuterProperty = false)
     {
@@ -281,8 +300,9 @@ internal sealed partial class MlirPlainClasses
         var erasedFunctionInitializers = new Dictionary<int, HashSet<int>>();
         var candidateIds = candidates.ToHashSet();
         var attempted = new HashSet<int>();
-        var linked = new LinkedClassPlan();
-        if (!beforeRegExp && !ownedArrayLayoutsOnly && !hasEval)
+        LinkedClassPlan proposedLinks = null;
+        LinkedClassPlan ProposedLinks() => proposedLinks ??= BuildLinkedPlan();
+        LinkedClassPlan BuildLinkedPlan()
         {
             var definitions = new Dictionary<int, ClassDefinition>();
             foreach (int id in candidates)
@@ -293,10 +313,16 @@ internal sealed partial class MlirPlainClasses
                     ReadClassDefinition(call) is { Class: { third: 0 } } definition)
                     definitions.Add(binding.symbol, definition);
             }
-            linked = FindClassUses(c, captures, definitions, SoleFunction, names, incoming, variants);
+            return FindClassUses(c, captures, definitions, SoleFunction, names, incoming, variants);
+        }
+        var linked = new LinkedClassPlan();
+        if (!beforeRegExp && !ownedArrayLayoutsOnly && !hasEval)
+        {
+            linked = ProposedLinks();
             requiredLinkedClasses.UnionWith(linked.Classes);
             requiredLinkedWrites.UnionWith(linked.Writes.Keys);
             requiredLinkedConstructions.UnionWith(linked.OptionConstructions.Keys);
+            foreach (var (write, read) in linked.PayloadCopies) requiredPayloadCopies.Add(write, read);
         }
         ILookup<int, (RootCallSites Sites, int Index)> classMethodSites = null;
         ILookup<int, (RootCallSites Sites, int Index)> ClassMethodSites() =>
@@ -1148,6 +1174,8 @@ internal sealed partial class MlirPlainClasses
             // Discover closed calls before array storage analysis, even when only the parameters use arrays.
             if (ownedArrayLayoutsOnly ? staticGetters.Count != 0 || !hasArrayFields && !hasArrayMethodParameter
                 : hasArrayFields) return;
+            if ((beforeRegExp || ownedArrayLayoutsOnly) && !hasEval && retainedOptions.Count != 0 &&
+                ProposedLinks().SharedOptionClasses.Contains(nominalSymbol)) return;
             var reads = new Dictionary<int, Field>();
             var assertions = new HashSet<int>();
             var writes = new Dictionary<int, Field>();
@@ -1192,6 +1220,7 @@ internal sealed partial class MlirPlainClasses
             {
                 // Follow bindings for the layout only. The emitter still
                 // reads the original fallback at the short-circuit branch.
+                int fallback = N(syntax).kind == NodeKind.Name ? N(syntax).symbol : 0;
                 int budget = 48;
                 while (N(syntax) is { kind: NodeKind.Name } name)
                 {
@@ -1209,13 +1238,16 @@ internal sealed partial class MlirPlainClasses
                 if (literal == null) return null;
                 var shape = get_type(declaredType, c);
                 var fields = literal.ToList();
-                foreach (var option in classOptions)
+                IEnumerable<KeyValuePair<int, int>> classMembers = classOptions.Where(option => option.Record == ownerField)
+                    .Select(option => KeyValuePair.Create(option.Member, option.Target));
+                if (fallback != 0 && linked.OptionDefaults.GetValueOrDefault((nominalSymbol, ownerField)) == fallback &&
+                    linked.DefaultClassMembers.TryGetValue(fallback, out var sharedMembers)) classMembers = sharedMembers;
+                foreach (var (member, target) in classMembers)
                 {
-                    if (option.Record != ownerField) continue;
-                    int index = fields.FindIndex(field => field.Name == option.Member);
+                    int index = fields.FindIndex(field => field.Name == member);
                     int initializer = index < 0 ? 0 : fields[index].Initializer;
                     if (initializer != 0 && N(initializer).kind != NodeKind.Null) return null;
-                    var field = new Field(option.Member, initializer, LinkedClassStorage(option.Target), Optional: true);
+                    var field = new Field(member, initializer, LinkedClassStorage(target), Optional: true);
                     if (index < 0) fields.Add(field);
                     else fields[index] = field;
                 }
@@ -1978,6 +2010,7 @@ internal sealed partial class MlirPlainClasses
             }
             foreach (var use in deferredPayloadUses)
             {
+                if (linked.PayloadCopies.TryGetValue(Parent(use.Syntax), out int read) && read == use.Syntax) continue;
                 if (payloadInputs.TryGetValue(use.Syntax, out var expected))
                 {
                     if (!MatchPayloadLayout(use.Layout, expected)) return;
@@ -2000,6 +2033,9 @@ internal sealed partial class MlirPlainClasses
             foreach (var (syntax, expected) in payloadInputs)
             {
                 var value = N(syntax);
+                int destination = Parent(syntax);
+                if (linked.PayloadCopies.TryGetValue(destination, out int copyRead) && copyRead == syntax &&
+                    writes.GetValueOrDefault(destination)?.Nested is {} copied && MatchPayloadLayout(copied, expected)) continue;
                 if (value.kind == NodeKind.Property && (!reads.TryGetValue(syntax, out var read) ||
                     read.Nested == null || !MatchPayloadLayout(read.Nested, expected))) return;
                 if (value.kind == NodeKind.Assign && (!writes.TryGetValue(syntax, out var write) ||

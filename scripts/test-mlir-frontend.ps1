@@ -553,6 +553,7 @@ try {
         'mlir-typed-static-constructor-options-live',
         'mlir-typed-constructor-option-backreference','mlir-typed-constructor-option-backreference-replaced',
         'mlir-typed-null-constructor-option-guard','mlir-typed-null-constructor-option-guard-replaced',
+        'mlir-typed-copy-constructor-options','mlir-typed-copy-constructor-options-separate-defaults',
         'mlir-typed-record-parameters-destructuring','mlir-typed-record-parameters-destructuring-getter',
         'mlir-typed-generic-class-construction','mlir-typed-generic-class-construction-mixed',
         'mlir-typed-class-method-arguments','mlir-typed-class-method-mixed-arguments',
@@ -608,6 +609,7 @@ try {
                 'mlir-typed-static-constructor-options-live',
                 'mlir-typed-constructor-option-backreference-replaced',
                 'mlir-typed-null-constructor-option-guard-replaced',
+                'mlir-typed-copy-constructor-options-separate-defaults',
                 'mlir-typed-guarded-function-variants-escape','mlir-typed-guarded-function-variants-union',
                 'mlir-typed-nested-string-field-map-sparse','mlir-typed-nested-string-field-map-undefined',
                 'mlir-typed-nested-string-map-other-field','mlir-typed-nested-string-map-write',
@@ -745,6 +747,17 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different static array calls'
+            }
+        }
+        if($fixture -eq 'mlir-typed-copy-constructor-options'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $constructor=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Parser_constructor_f\d+\(.*?^  \}').Value
+            if($constructor -notmatch '(?ms)^\s*(%v\d+) = "tsnet\.clr_record_read"[^\r\n]+ -> !tsnet\.clr_record<[^\r\n]+\r?\n.*?^\s*"tsnet\.clr_record_write"\(%v\d+, \1\)'){
+                throw 'Expected the parser to store its existing options reference in the renderer'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different options assignments'
             }
         }
         if($fixture -eq 'mlir-typed-null-constructor-option-guard'){

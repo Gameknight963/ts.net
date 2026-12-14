@@ -29,6 +29,10 @@ internal sealed partial class MlirPlainClasses
         internal readonly Dictionary<int, ClassDefault> Defaults = [];
         internal readonly Dictionary<(int Owner, int Record, int Member), LinkedOption> Options = [];
         internal readonly Dictionary<int, int> OptionConstructions = [];
+        internal readonly Dictionary<(int Owner, int Field), int> OptionDefaults = [];
+        internal readonly Dictionary<int, Dictionary<int, int>> DefaultClassMembers = [];
+        internal readonly HashSet<int> SharedOptionClasses = [];
+        internal readonly Dictionary<int, int> PayloadCopies = [];
         internal RootCallSites[] MethodSites = [];
     }
 
@@ -90,6 +94,29 @@ internal sealed partial class MlirPlainClasses
 
         var assignments = classes.Count < 2 ? [] : Enumerable.Range(1, incoming.Length - 1)
             .Where(id => incoming[id] == 1 && MlirCapturePlan.PlainAssignment(N(id), c)).ToArray();
+        HashSet<int> moduleDefaults = null;
+        bool IsModuleDefault(int symbol) => (moduleDefaults ??= captures.Declarations.Values
+            .Where(binding => binding.Scope == 0 && !binding.IsParameter && !binding.IsVar &&
+                binding.Source is { kind: NodeKind.Variable, left: not 0 })
+            .GroupBy(binding => binding.Storage.symbol).Where(group => group.Count() == 1)
+            .Select(group => group.Key).ToHashSet()).Contains(symbol);
+        var ambiguousDefaults = new HashSet<(int, int)>();
+        foreach (int id in assignments)
+        {
+            var assignment = N(id);
+            var field = N(assignment.left);
+            var choice = N(assignment.right);
+            if (!FieldRead(field) || !receivers.TryGetValue(Owner(field.left), out int owner) ||
+                !declaredFields.ContainsKey((owner, field.name)) ||
+                CallbackOwner(id, c, captures) != soleFunction(classes[owner].Class.right) ||
+                choice is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                !is_text(get_token(choice.token, c).text, "||", c) ||
+                N(choice.left).kind != NodeKind.Name || N(choice.right) is not { kind: NodeKind.Name } fallback ||
+                !IsModuleDefault(fallback.symbol)) continue;
+            if (!plan.OptionDefaults.TryAdd((owner, field.name), fallback.symbol))
+                ambiguousDefaults.Add((owner, field.name));
+        }
+        foreach (var field in ambiguousDefaults) plan.OptionDefaults.Remove(field);
         foreach (int id in assignments)
         {
             var store = N(id);
@@ -143,6 +170,19 @@ internal sealed partial class MlirPlainClasses
                     Owner(basis.left) == receiver;
             }
         }
+        // Agree on nominal slots before selecting any class that can read the
+        // same defaults object. The binding identifies the object, not its factory.
+        foreach (var ((owner, record, member), option) in plan.Options)
+        {
+            if (!plan.OptionDefaults.TryGetValue((owner, record), out int fallback)) continue;
+            if (!plan.DefaultClassMembers.TryGetValue(fallback, out var members))
+                plan.DefaultClassMembers.Add(fallback, members = []);
+            if (!members.TryAdd(member, option.Target) && members[member] != option.Target) return new();
+        }
+        foreach (var group in plan.OptionDefaults.ToLookup(entry => entry.Value, entry => entry.Key))
+            if (plan.DefaultClassMembers.ContainsKey(group.Key) && group.Skip(1).Any())
+                foreach (var (owner, _) in group) plan.SharedOptionClasses.Add(owner);
+
         foreach (int id in assignments)
         {
             var assignment = N(id);
@@ -175,6 +215,29 @@ internal sealed partial class MlirPlainClasses
             plan.Classes.Add(owner);
             plan.Classes.Add(target);
             plan.Writes.Add(id, plan.Fields[(target, backlink.name)]);
+        }
+        foreach (int id in plan.DefaultClassMembers.Count == 0 ? Array.Empty<int>() : assignments)
+        {
+            var assignment = N(id);
+            var destination = N(assignment.left);
+            var child = N(destination.left);
+            var source = N(assignment.right);
+            var statement = N(captures.Parents.at(id));
+            int receiver = Owner(source.left);
+            if (statement.kind != NodeKind.Expression || statement.left != id ||
+                !FieldRead(source) || !FieldRead(destination) || !FieldRead(child) ||
+                incoming[assignment.left] != 1 || incoming[assignment.right] != 1 || incoming[destination.left] != 1 ||
+                receiver == 0 || Owner(child.left) != receiver ||
+                !receivers.TryGetValue(receiver, out int owner) ||
+                CallbackOwner(id, c, captures) != soleFunction(classes[owner].Class.right) ||
+                !initializers.TryGetValue((owner, child.name), out int target) ||
+                !plan.OptionDefaults.TryGetValue((owner, source.name), out int fallback) ||
+                plan.OptionDefaults.GetValueOrDefault((target, destination.name)) != fallback ||
+                !plan.DefaultClassMembers.ContainsKey(fallback)) continue;
+            if (!AddField(owner, child.name, target)) return new();
+            plan.Classes.Add(owner);
+            plan.Classes.Add(target);
+            plan.PayloadCopies.Add(id, assignment.right);
         }
         var constructedBindings = new Dictionary<int, int>();
         foreach (var group in captures.Declarations.Values.ToLookup(binding => binding.Storage.symbol))
