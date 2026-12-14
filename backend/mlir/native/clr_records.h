@@ -16,6 +16,27 @@ struct RecordStorage final : mlir::TypeStorage {
     KeyTy fields;
 };
 
+struct ClassStorage final : mlir::TypeStorage {
+    using KeyTy = mlir::StringAttr;
+    explicit ClassStorage(KeyTy name) : name(name) {}
+    bool operator==(const KeyTy &key) const { return name == key; }
+    static ClassStorage *construct(mlir::TypeStorageAllocator &allocator, const KeyTy &key) {
+        return new (allocator.allocate<ClassStorage>()) ClassStorage(key);
+    }
+    KeyTy name;
+};
+
+class ClrClassType : public mlir::Type::TypeBase<ClrClassType, mlir::Type, ClassStorage,
+    mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ClrClassType)
+    static constexpr llvm::StringLiteral name = "tsnet.clr_class";
+    mlir::StringAttr getClassName() const { return getImpl()->name; }
+};
+
+inline constexpr llvm::StringLiteral classLayoutsAttr = "tsnet.class_layouts";
+
 class ErrorType : public mlir::Type::TypeBase<ErrorType, mlir::Type, RecordStorage,
     mlir::MemRefElementTypeInterface::Trait> {
 public:

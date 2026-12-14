@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 
@@ -115,6 +116,7 @@ internal static partial class MlirAssemblyEmitter
         "clr_number_array_delegate" => new(Kind.ClrNumberArrayDelegate),
         "clr_list" when t.Element is {} element => new(Kind.ClrList, List: new(UnborrowedType(element))),
         "clr_weak_map" when t.Element is {} element => new(Kind.ClrWeakMap, List: new(UnborrowedType(element))),
+        "clr_class" => new(Kind.ClrRecord, Layout: new RecordLayout([], Text(t.DataHex))),
         "clr_record" or "clr_record_list" or "record_list_result" or "clr_record_map" or "clr_numeric_record_map" or "clr_ordered_record_map" => new(t.Kind switch
             { "clr_record_list" => Kind.ClrRecordList, "record_list_result" => Kind.RecordListResult, "clr_record_map" => Kind.ClrRecordMap,
                 "clr_numeric_record_map" => Kind.ClrNumericRecordMap, "clr_ordered_record_map" => Kind.ClrOrderedRecordMap,
@@ -229,6 +231,9 @@ internal static partial class MlirAssemblyEmitter
         if (module.Version != 3 || module.IndexBits != 64 || IntPtr.Size != 8)
             throw Unsupported("Requires snapshot version 3 and the 64-bit index target");
         if (!module.Attributes.IsEmpty) throw Unsupported("Module attributes/data-layout overrides are unsupported");
+        IReadOnlyDictionary<string, MlirType> classLayouts = module.ClassLayouts.IsDefaultOrEmpty ?
+            ImmutableDictionary<string, MlirType>.Empty :
+            module.ClassLayouts.ToDictionary(layout => Text(layout.NameHex), layout => layout.Type, StringComparer.Ordinal);
         var functions = module.Functions.Select(f => new Function(f)).ToArray();
         if (functions.Any(f => f.Output.Kind == Kind.ClrArrayReference ||
             f.Source.Blocks.IsEmpty && f.Inputs.Any(type => type.Kind == Kind.ClrArrayReference)))
@@ -239,7 +244,7 @@ internal static partial class MlirAssemblyEmitter
                 if (!function.Source.Blocks.IsEmpty)
                     function.Source = new ClrStorageLowering(function, byName, bindings).Lower(noDynamic);
         if (noDynamic)
-            functions = ValidateTypedCode(functions, byName, bindings, useRuntimeEntry);
+            functions = ValidateTypedCode(functions, byName, bindings, useRuntimeEntry, classLayouts);
         var stopFlow = noDynamic && optimizeStops ? FindStopFlow(functions, entryFunction, bindings) : null;
         using var plan = new Plan(assemblyName);
         int obj = plan.Ref("System.Runtime", "System", "Object");
@@ -396,6 +401,7 @@ internal static partial class MlirAssemblyEmitter
             _ => storage.IlType
         };
         clrRecords = new(plan, obj, IlType);
+        clrRecords.DefineClasses(classLayouts);
         var recordSorts = new Dictionary<int, int>();
         var recordMapKeys = new Dictionary<int, int>();
         int genericRecordSort = 0;

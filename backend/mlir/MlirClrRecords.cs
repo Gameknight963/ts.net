@@ -2,13 +2,16 @@ namespace Tsnet.Mlir;
 
 internal static partial class MlirAssemblyEmitter
 {
-    sealed class RecordLayout(IEnumerable<(string Name, Storage Storage)> fields) : IEquatable<RecordLayout>
+    sealed class RecordLayout(IEnumerable<(string Name, Storage Storage)> fields, string? className = null) : IEquatable<RecordLayout>
     {
         internal readonly (string Name, Storage Storage)[] Fields = fields.OrderBy(field => field.Name, StringComparer.Ordinal).ToArray();
-        public bool Equals(RecordLayout? other) => other != null && Fields.AsSpan().SequenceEqual(other.Fields);
+        internal readonly string? ClassName = className;
+        public bool Equals(RecordLayout? other) => other != null && ClassName == other.ClassName &&
+            (ClassName != null || Fields.AsSpan().SequenceEqual(other.Fields));
         public override bool Equals(object? obj) => obj is RecordLayout layout && Equals(layout);
         public override int GetHashCode()
         {
+            if (ClassName != null) return StringComparer.Ordinal.GetHashCode(ClassName);
             var hash = new HashCode();
             foreach (var (name, storage) in Fields)
             {
@@ -38,10 +41,39 @@ internal static partial class MlirAssemblyEmitter
         internal RecordType Record(RecordLayout layout, int baseError = 0)
         {
             if (records.TryGetValue((layout, baseError), out var existing)) return existing;
+            if (layout.ClassName != null) throw Unsupported($"Missing CLR layout for class '{layout.ClassName}'");
             // Recursive fields use the owner's token once it has been defined.
             var fieldTypes = layout.Fields.Select(field => field.Storage.Kind is
                 Kind.ClrRecordSelf or Kind.ClrRecordSelfList or Kind.ClrRecordSelfOrderedMap
                 ? 0 : fieldType(field.Storage)).ToArray();
+            var record = DefineRecord(baseError);
+            AddFields(record, layout, fieldTypes);
+            records.Add((layout, baseError), record);
+            return record;
+        }
+
+        internal void DefineClasses(IReadOnlyDictionary<string, MlirType> layouts)
+        {
+            // Publish all type handles before encoding field signatures.
+            var classes = new List<(RecordType Record, RecordLayout Layout)>();
+            foreach (var (name, definition) in layouts)
+            {
+                if (definition.Kind != "clr_record" || name.Length == 0)
+                    throw Unsupported("Expected a CLR class definition with named fields");
+                var layout = MlirAssemblyEmitter.Type(definition).Layout!;
+                if (layout.Fields.Any(field => field.Storage.Kind is
+                    Kind.ClrRecordSelf or Kind.ClrRecordSelfList or Kind.ClrRecordSelfOrderedMap))
+                    throw Unsupported("Use the CLR class name for self references");
+                var record = DefineRecord(0);
+                records.Add((new RecordLayout([], name), 0), record);
+                classes.Add((record, layout));
+            }
+            foreach (var (record, layout) in classes)
+                AddFields(record, layout, layout.Fields.Select(field => fieldType(field.Storage)).ToArray());
+        }
+
+        RecordType DefineRecord(int baseError)
+        {
             int type = plan.DefineType("__record" + records.Count, baseError == 0 ? objectType : baseError, flags: 0x100);
             int[] parameters = baseError == 0 ? [] : [-4, -2];
             int constructor = plan.Method(5, type, ".ctor", -1, parameters, flags: 0x1886);
@@ -59,7 +91,12 @@ internal static partial class MlirAssemblyEmitter
                 plan.Instruction(constructor, 0x28, errorConstructor);
             }
             plan.Instruction(constructor, 0x2a);
-            var fields = new Dictionary<string, (int Token, Storage Storage)>(StringComparer.Ordinal);
+            return new(type, constructor, new(StringComparer.Ordinal));
+        }
+
+        void AddFields(RecordType record, RecordLayout layout, int[] fieldTypes)
+        {
+            int type = record.Type;
             for (int i = 0; i < layout.Fields.Length; i++)
             {
                 var (name, storage) = layout.Fields[i];
@@ -78,11 +115,8 @@ internal static partial class MlirAssemblyEmitter
                     Kind.ClrRecordSelfOrderedMap => new(Kind.ClrOrderedRecordMap, Layout: layout),
                     _ => storage
                 };
-                fields.Add(name, (token, storage));
+                record.Fields.Add(name, (token, storage));
             }
-            var record = new RecordType(type, constructor, fields);
-            records.Add((layout, baseError), record);
-            return record;
         }
 
         internal ListType List(int elementType)

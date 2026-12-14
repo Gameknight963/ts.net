@@ -8,11 +8,13 @@ public sealed class MlirTypedRejectionException(string message) : Exception(mess
 internal static partial class MlirAssemblyEmitter
 {
     static Function[] ValidateTypedCode(Function[] functions, Dictionary<string, Function> byName,
-        IReadOnlyDictionary<string, MlirExternalBinding>? bindings, bool useRuntimeEntry)
+        IReadOnlyDictionary<string, MlirExternalBinding>? bindings, bool useRuntimeEntry,
+        IReadOnlyDictionary<string, MlirType> classLayouts)
     {
         if (useRuntimeEntry) throw new MlirTypedRejectionException("Dynamic code is disabled. The JavaScript runtime entry is unavailable.");
 
         var externals = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (name, layout) in classLayouts) CheckType(layout, name, null);
         foreach (var function in functions)
         {
             if (function.Source.Blocks.IsEmpty) continue;
@@ -51,6 +53,9 @@ internal static partial class MlirAssemblyEmitter
                 foreach (var argument in block.Arguments) CheckType(argument.Type, function, null);
             }
         }
+
+        void CheckType(MlirType type, string function, MlirSourceLocation? source) =>
+            CheckTypedStorage(type, function, source, classLayouts);
     }
 
     static bool IsTypedOperation(string name) =>
@@ -75,18 +80,20 @@ internal static partial class MlirAssemblyEmitter
             "tsnet.static_reset" or "tsnet.static_mark" or "tsnet.static_check" or
             "tsnet.static_initialize" or "tsnet.static_read" or "tsnet.static_write";
 
-    static void CheckType(MlirType type, string function, MlirSourceLocation? source)
+    static void CheckTypedStorage(MlirType type, string function, MlirSourceLocation? source,
+        IReadOnlyDictionary<string, MlirType> classLayouts)
     {
+        if (type.Kind == "clr_class" && classLayouts.ContainsKey(Text(type.DataHex))) return;
         if (type.Kind is "memref" or "clr_array_ref" or "clr_list" or "clr_weak_map" && type.Element is {} element)
         {
-            CheckType(element, function, source);
+            CheckTypedStorage(element, function, source, classLayouts);
             return;
         }
         if (type.Kind is "clr_record" or "clr_record_list" or "record_list_result" or "clr_record_map" or "clr_numeric_record_map" or "clr_ordered_record_map")
         {
             foreach (var field in type.Fields)
                 if (field.Type.Kind is not ("clr_record_self" or "clr_record_self_list" or "clr_record_self_ordered_map"))
-                    CheckType(field.Type, function, source);
+                    CheckTypedStorage(field.Type, function, source, classLayouts);
             return;
         }
         if (type.Kind == "error")
@@ -97,7 +104,7 @@ internal static partial class MlirAssemblyEmitter
         }
         if (type.Kind == "clr_delegate")
         {
-            foreach (var part in type.Inputs.Concat(type.Outputs)) CheckType(part, function, source);
+            foreach (var part in type.Inputs.Concat(type.Outputs)) CheckTypedStorage(part, function, source, classLayouts);
             return;
         }
         if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "byte_record" or "byte_view" or "uint16_view" or "text_decoder" or "uint16_array" or "int32_array" or "uint32_array" or "numeric_array" or

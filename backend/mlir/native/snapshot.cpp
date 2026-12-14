@@ -102,6 +102,8 @@ Object type(mlir::Type t) {
     if (mlir::isa<tsnet::ClrStringArrayListType>(t)) return Object{{"kind", "clr_string_array_list"}};
     if (mlir::isa<tsnet::ClrNumberArrayPromiseType>(t)) return Object{{"kind", "clr_number_array_promise"}};
     if (mlir::isa<tsnet::ClrNumberArrayDelegateType>(t)) return Object{{"kind", "clr_number_array_delegate"}};
+    if (auto klass = mlir::dyn_cast<tsnet::ClrClassType>(t))
+        return Object{{"kind", "clr_class"}, {"dataHex", hex(klass.getClassName().getValue())}};
     if (auto record = mlir::dyn_cast<tsnet::ClrRecordType>(t)) return clrRecordType(record.getFields(), "clr_record");
     if (auto map = mlir::dyn_cast<tsnet::ClrRecordMapType>(t)) return clrRecordType(map.getFields(), "clr_record_map");
     if (auto map = mlir::dyn_cast<tsnet::ClrNumericRecordMapType>(t)) return clrRecordType(map.getFields(), "clr_numeric_record_map");
@@ -264,8 +266,27 @@ std::string tsnetSnapshot(mlir::ModuleOp module) {
         if (!function) throw std::runtime_error("Only func.func is supported at module scope by the IL snapshot");
         functions.push_back(FunctionExporter().run(function));
     }
-    Object snapshot{{"version", 3}, {"indexBits", 64}, {"attributes", attributes(module->getAttrs())},
+    Array layouts;
+    llvm::SmallVector<mlir::NamedAttribute> moduleAttrs;
+    for (auto attr : module->getAttrs()) {
+        if (attr.getName().strref() != tsnet::classLayoutsAttr) {
+            moduleAttrs.push_back(attr);
+            continue;
+        }
+        auto declarations = mlir::dyn_cast<mlir::DictionaryAttr>(attr.getValue());
+        if (!declarations) throw std::runtime_error("CLR class layouts require a dictionary");
+        for (auto declaration : declarations) {
+            auto value = mlir::dyn_cast<mlir::TypeAttr>(declaration.getValue());
+            auto layout = value ? mlir::dyn_cast<tsnet::ClrRecordType>(value.getValue()) : tsnet::ClrRecordType{};
+            auto name = declaration.getName().strref();
+            if (!layout || name.empty() || name.contains('\0'))
+                throw std::runtime_error("CLR class layouts require names and record field types");
+            layouts.push_back(Object{{"nameHex", hex(name)}, {"type", type(layout)}});
+        }
+    }
+    Object snapshot{{"version", 3}, {"indexBits", 64}, {"attributes", attributes(moduleAttrs)},
         {"functions", std::move(functions)}};
+    if (!layouts.empty()) snapshot["classLayouts"] = std::move(layouts);
     std::string text; llvm::raw_string_ostream out(text); out << Value(std::move(snapshot));
     return text;
 }

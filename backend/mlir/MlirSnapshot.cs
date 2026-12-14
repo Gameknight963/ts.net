@@ -15,6 +15,7 @@ public sealed record MlirModuleSnapshot
     public required int IndexBits { get; init; }
     public required ImmutableArray<MlirNamedAttribute> Attributes { get; init; }
     public required ImmutableArray<MlirFunction> Functions { get; init; }
+    public ImmutableArray<MlirRecordField> ClassLayouts { get; init; } = [];
 }
 public sealed record MlirFunction
 {

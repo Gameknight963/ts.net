@@ -3,6 +3,7 @@
 #include "static_storage.h"
 #include "inline_typed.h"
 #include "mlir/IR/Builders.h"
+#include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/DialectImplementation.h"
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/IR/Matchers.h"
@@ -37,7 +38,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     // Promotion creates ub.poison even when the input has no UB operations.
     context->getOrLoadDialect<mlir::ub::UBDialect>();
     addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType, CollectionViewType>();
-    addTypes<ClrRecordType, ClrRecordListType, ClrListType, ClrRecordMapType, ClrNumericRecordMapType, ClrOrderedRecordMapType,
+    addTypes<ClrClassType, ClrRecordType, ClrRecordListType, ClrListType, ClrRecordMapType, ClrNumericRecordMapType, ClrOrderedRecordMapType,
         ClrDelegateType, ClrNumberDelegateType, ClrNumberDelegateListType>();
     addTypes<RecordListResultType>();
     addTypes<ClrWeakMapType>();
@@ -357,6 +358,16 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
         }
         return ClrListType::get(getContext(), element);
     }
+    if (tag == "clr_class") {
+        mlir::StringAttr name;
+        if (mlir::failed(parser.parseLess()) || mlir::failed(parser.parseAttribute(name)) ||
+            mlir::failed(parser.parseGreater())) return {};
+        if (name.getValue().empty() || name.getValue().contains('\0')) {
+            parser.emitError(parser.getNameLoc(), "CLR class requires a nonempty name");
+            return {};
+        }
+        return ClrClassType::get(getContext(), mlir::StringAttr::get(getContext(), name.getValue()));
+    }
     if (tag == "clr_record" || tag == "clr_record_list" || tag == "record_list_result" || tag == "clr_record_map" ||
         tag == "clr_ordered_record_map" || tag == "clr_numeric_record_map") {
         mlir::DictionaryAttr fields;
@@ -372,7 +383,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
             auto value = type.getValue();
             return value.isF64() || value.isSignlessInteger(1) ||
                 mlir::isa<NumberType, StringType, OptionalBooleanType, OptionalStringType, ClrNumberResolverType,
-                    RegExpType, RegExpArrayType, ClrDelegateType, ClrRecordType, ClrRecordListType, ClrListType,
+                    RegExpType, RegExpArrayType, ClrDelegateType, ClrClassType, ClrRecordType, ClrRecordListType, ClrListType,
                     ClrNumericRecordMapType,
                     StringArrayType, NumericArrayType, NumberStringArrayType, Uint8ArrayType, Uint16ArrayType, Int32ArrayType,
                     ByteRecordType, ByteViewType, Uint16ViewType, StringOrByteViewType, PrimitiveValueType, ErrorType>(value);
@@ -435,6 +446,10 @@ void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const
     if (mlir::isa<ClrStringArrayListType>(type)) { printer << "clr_string_array_list"; return; }
     if (mlir::isa<ClrNumberArrayPromiseType>(type)) { printer << "clr_number_array_promise"; return; }
     if (mlir::isa<ClrNumberArrayDelegateType>(type)) { printer << "clr_number_array_delegate"; return; }
+    if (auto klass = mlir::dyn_cast<ClrClassType>(type)) {
+        printer << "clr_class<" << klass.getClassName() << ">";
+        return;
+    }
     if (auto record = mlir::dyn_cast<ClrRecordType>(type)) {
         printer << "clr_record<" << record.getFields() << '>'; return;
     }
@@ -476,8 +491,19 @@ mlir::Type clrFieldType(mlir::Operation *operation) {
     auto record = mlir::dyn_cast<ClrRecordType>(receiver);
     auto error = mlir::dyn_cast<ErrorType>(receiver);
     auto name = operation->getAttrOfType<mlir::StringAttr>("field");
-    if ((!record && !error) || !name || operation->getAttrs().size() != 1) return {};
-    auto fields = record ? record.getFields() : error.getFields();
+    if (!name || operation->getAttrs().size() != 1) return {};
+    mlir::DictionaryAttr fields;
+    auto klass = mlir::dyn_cast<ClrClassType>(receiver);
+    if (klass) {
+        auto module = operation->getParentOfType<mlir::ModuleOp>();
+        auto layouts = module ? module->getAttrOfType<mlir::DictionaryAttr>(classLayoutsAttr) : mlir::DictionaryAttr{};
+        auto layout = layouts ? layouts.getAs<mlir::TypeAttr>(klass.getClassName().getValue()) : mlir::TypeAttr{};
+        auto shape = layout ? mlir::dyn_cast<ClrRecordType>(layout.getValue()) : ClrRecordType{};
+        if (!shape) return {};
+        fields = shape.getFields();
+    } else if (record) fields = record.getFields();
+    else if (error) fields = error.getFields();
+    else return {};
     if (auto marker = fields.getAs<mlir::StringAttr>(name.getValue())) {
         if (marker.getValue() == "self") return record;
         if (record && marker.getValue() == "self_list")
@@ -603,13 +629,13 @@ mlir::LogicalResult ClrRecordCastOp::verify() {
     return mlir::success();
 }
 mlir::LogicalResult ClrRecordNewOp::verify() {
-    if (!getOperation()->getAttrs().empty() || !mlir::isa<ClrRecordType>(getOperation()->getResult(0).getType()))
+    if (!getOperation()->getAttrs().empty() || !mlir::isa<ClrClassType, ClrRecordType>(getOperation()->getResult(0).getType()))
         return emitOpError("requires a CLR record result");
     return mlir::success();
 }
 mlir::LogicalResult ClrRecordMissingOp::verify() {
     auto *op = getOperation();
-    if (!op->getAttrs().empty() || !mlir::isa<ClrRecordType, ClrRecordListType, ClrListType, ByteRecordType>(op->getResult(0).getType()))
+    if (!op->getAttrs().empty() || !mlir::isa<ClrClassType, ClrRecordType, ClrRecordListType, ClrListType, ByteRecordType>(op->getResult(0).getType()))
         return emitOpError("requires a CLR record or list result");
     return mlir::success();
 }
@@ -637,7 +663,7 @@ mlir::LogicalResult RecordListResultFlagOp::verify() {
 }
 mlir::LogicalResult ClrRecordEqualOp::verify() {
     auto *op = getOperation();
-    if (!op->getAttrs().empty() || !mlir::isa<ClrRecordType, ClrRecordListType, ClrListType, ByteRecordType>(op->getOperand(0).getType()) ||
+    if (!op->getAttrs().empty() || !mlir::isa<ClrClassType, ClrRecordType, ClrRecordListType, ClrListType, ByteRecordType>(op->getOperand(0).getType()) ||
         op->getOperand(0).getType() != op->getOperand(1).getType() ||
         !op->getResult(0).getType().isSignlessInteger(1))
         return emitOpError("requires matching CLR record or list operands and a boolean result");
@@ -954,7 +980,7 @@ mlir::LogicalResult LocalOp::verify() {
          !mlir::isa<Uint8ArrayType, Uint16ArrayType, Int32ArrayType>(element)))
         return emitOpError("requires the default memory space or a typed array byref slot");
     if (!element.isF64() && !element.isSignlessInteger(1) &&
-        !mlir::isa<StringType, ValueType, Uint8ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrRecordType, ClrRecordListType, ClrRecordMapType, ClrNumericRecordMapType, ClrOrderedRecordMapType,
+        !mlir::isa<StringType, ValueType, Uint8ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrClassType, ClrRecordType, ClrRecordListType, ClrRecordMapType, ClrNumericRecordMapType, ClrOrderedRecordMapType,
             StringOrByteViewType, ClrListType, ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
             ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrStringArrayListType, RecordListResultType, ClrWeakMapType>(element))
         return emitOpError("requires a supported local element type");

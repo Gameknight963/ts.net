@@ -26,6 +26,7 @@ static class TypedCodeChecks
         Reject("module { func.func @array(%x: memref<1x!tsnet.value>) { return } }");
         Reject("module { func.func @erased_delegate(%x: !tsnet.clr_delegate<(!tsnet.value) -> f64>) { return } }");
         Reject("module { func.func @erased_delegate(%x: !tsnet.clr_delegate<() -> !tsnet.value>) { return } }");
+        Reject("""module { func.func @undeclared(%x: !tsnet.clr_class<"Missing">) { return } }""");
         const string external = """
             module {
               func.func private @external(f64) -> f64
@@ -40,6 +41,7 @@ static class TypedCodeChecks
         Reject("module { func.func @main() { return } }", runtimeEntry: true);
         CheckDelegates(session);
         CheckRecursiveRecords(session);
+        CheckLinkedClasses(session);
         CheckFreshRecordFields(session);
         CheckFreshRecordArguments(session);
         CheckRecordListFieldPresence(session);
@@ -994,6 +996,75 @@ static class TypedCodeChecks
             return;
         }
         throw new InvalidOperationException("The verifier accepted a recursive field write of another layout");
+    }
+
+    static void CheckLinkedClasses(MlirSession session)
+    {
+        const string lexer = """!tsnet.clr_class<"Lexer">""";
+        const string tokenizer = """!tsnet.clr_class<"Tokenizer">""";
+        const string otherLexer = """!tsnet.clr_class<"OtherLexer">""";
+        const string source = $$"""
+            module attributes {tsnet.class_layouts = {
+              Lexer = !tsnet.clr_record<{tokenizer = {{tokenizer}}}>,
+              OtherLexer = !tsnet.clr_record<{tokenizer = {{tokenizer}}}>,
+              Tokenizer = !tsnet.clr_record<{owner = {{lexer}}}>
+            } } {
+              func.func @owner(%child: {{tokenizer}}) -> {{lexer}} {
+                %value = "tsnet.clr_record_read"(%child) {field = "owner"} : ({{tokenizer}}) -> {{lexer}}
+                return %value : {{lexer}}
+              }
+              func.func @run() -> i1 {
+                %first = "tsnet.clr_record_new"() : () -> {{lexer}}
+                %second = "tsnet.clr_record_new"() : () -> {{lexer}}
+                %child = "tsnet.clr_record_new"() : () -> {{tokenizer}}
+                %initial = func.call @owner(%child) : ({{tokenizer}}) -> {{lexer}}
+                %missing = "tsnet.clr_record_missing"() : () -> {{lexer}}
+                %initiallyMissing = "tsnet.clr_record_equal"(%initial, %missing) : ({{lexer}}, {{lexer}}) -> i1
+                "tsnet.clr_record_write"(%first, %child) {field = "tokenizer"} : ({{lexer}}, {{tokenizer}}) -> ()
+                "tsnet.clr_record_write"(%child, %first) {field = "owner"} : ({{tokenizer}}, {{lexer}}) -> ()
+                %linked = "tsnet.clr_record_read"(%first) {field = "tokenizer"} : ({{lexer}}) -> {{tokenizer}}
+                %owner = func.call @owner(%linked) : ({{tokenizer}}) -> {{lexer}}
+                %cycle = "tsnet.clr_record_equal"(%owner, %first) : ({{lexer}}, {{lexer}}) -> i1
+                %equal = "tsnet.clr_record_equal"(%owner, %second) : ({{lexer}}, {{lexer}}) -> i1
+                %true = arith.constant true
+                %different = arith.xori %equal, %true : i1
+                %identity = arith.andi %cycle, %different : i1
+                %ok = arith.andi %initiallyMissing, %identity : i1
+                return %ok : i1
+              }
+            }
+            """;
+        foreach (string pipeline in new[] { "builtin.module()", MlirSession.TypedDefaultPipeline })
+        {
+            var context = new AssemblyLoadContext("LinkedClasses", isCollectible: true);
+            try
+            {
+                var bytes = session.CompileAssembly(source, "LinkedClasses", pipeline: pipeline, noDynamic: true);
+                var assembly = context.LoadFromStream(new MemoryStream(bytes));
+                var program = assembly.GetType("Program", true)!;
+                var run = program.GetMethod("run")!.CreateDelegate<Func<bool>>();
+                if (!run()) throw new InvalidOperationException("Class links lost their initial value or reference identity");
+                var owner = program.GetMethod("owner")!;
+                var tokenizerType = owner.GetParameters()[0].ParameterType;
+                if (owner.ReturnType.GetField("tokenizer")!.FieldType != tokenizerType ||
+                    tokenizerType.GetField("owner")!.FieldType != owner.ReturnType ||
+                    assembly.GetTypes().Count(t => t.GetField("tokenizer") != null) != 2)
+                    throw new InvalidOperationException("Linked fields did not use distinct CLR class types");
+            }
+            finally { context.Unload(); }
+        }
+
+        string invalid = source.Replace($"%second = \"tsnet.clr_record_new\"() : () -> {lexer}",
+                $"%second = \"tsnet.clr_record_new\"() : () -> {otherLexer}", StringComparison.Ordinal)
+            .Replace($"(%owner, %second) : ({lexer}, {lexer})", $"(%owner, %first) : ({lexer}, {lexer})", StringComparison.Ordinal)
+            .Replace($"(%child, %first) {{field = \"owner\"}} : ({tokenizer}, {lexer})",
+                $"(%child, %second) {{field = \"owner\"}} : ({tokenizer}, {otherLexer})", StringComparison.Ordinal);
+        try { session.CompileAssembly(invalid, "WrongLinkedClass", pipeline: "builtin.module()", noDynamic: true); }
+        catch (MlirException error) when (error.Diagnostics.Contains("value type must match a field", StringComparison.Ordinal))
+        {
+            return;
+        }
+        throw new InvalidOperationException("The verifier accepted a different class with the same fields");
     }
 
     static void CheckDelegates(MlirSession session)
