@@ -92,6 +92,8 @@ public sealed class TypedRegExp
         return new TypedRegExpMatch(text, first);
     }
 
+    public static bool TestUnavailable() => throw Js.MakeThrown(new JsCaughtError("TypeError", "Value is not callable"));
+
     public static bool Test(TypedRegExp regex, string text)
     {
         string matchingText = regex.foldInput ? Js.FoldRegExpInput(text) : text;

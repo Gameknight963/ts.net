@@ -182,6 +182,7 @@ internal static partial class MlirAssemblyEmitter
                 "ReadLastIndex" => Signature(Kind.Number, Kind.RegExp),
                 "WriteLastIndex" => Signature(Kind.Void, Kind.RegExp, Kind.Number),
                 "Test" => Signature(Kind.Boolean, Kind.RegExp, Kind.String),
+                "TestUnavailable" => Signature(Kind.Boolean),
                 "Exec" => Signature(Kind.RegExpMatch, Kind.RegExp, Kind.String),
                 "Split" or "SplitWithWholeCapture" => Signature(Kind.StringArray, Kind.String, Kind.RegExp, Kind.Number),
                 "SplitFirstMatch" => Signature(Kind.RegExpMatch, Kind.String, Kind.RegExp),

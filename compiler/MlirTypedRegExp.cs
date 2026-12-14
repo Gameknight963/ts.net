@@ -25,7 +25,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> RegExpTests = [];
     internal readonly HashSet<int> RegExpTruthMatches = [];
     internal readonly HashSet<int> RegExpExecs = [];
-    internal readonly Dictionary<int, MlirPlainClasses.RecordVariantRead> VariantRegExpExecs = [];
+    internal readonly Dictionary<int, (MlirPlainClasses.RecordVariantRead Plan, bool Exec)> VariantRegExpCalls = [];
     internal readonly HashSet<int> StringRegExpMatches = [];
     internal readonly HashSet<int> RegExpMatchBindings = [];
     internal readonly HashSet<int> RegExpMatchAssertions = [];
@@ -201,7 +201,7 @@ internal sealed partial class MlirCapturePlan
         var localRecordChoices = new Dictionary<int, MlirPlainClasses.RecordChoice>();
         var recordChoiceReads = new Dictionary<int, MlirPlainClasses.RecordChoiceRead>();
         var variantReads = new Dictionary<int, MlirPlainClasses.RecordVariantRead>();
-        var variantExecs = new Dictionary<int, MlirPlainClasses.RecordVariantRead>();
+        var variantCalls = new Dictionary<int, (MlirPlainClasses.RecordVariantRead Plan, bool Exec)>();
         var variantInputLayouts = new Dictionary<int, MlirPlainClasses.Field[]>();
         var variantInputs = new Dictionary<int, int>();
         var variantConditionalStores = new HashSet<int>();
@@ -421,7 +421,7 @@ internal sealed partial class MlirCapturePlan
         RegExpTests.UnionWith(tests);
         RegExpTruthMatches.UnionWith(truthMatches);
         RegExpExecs.UnionWith(execs);
-        foreach (var (call, plan) in variantExecs) VariantRegExpExecs.Add(call, plan);
+        foreach (var (call, plan) in variantCalls) VariantRegExpCalls.Add(call, plan);
         StringRegExpMatches.UnionWith(stringMatches);
         RegExpWrites.UnionWith(writes);
         foreach (var (id, layout) in recordLiterals) PlainClasses.RecordLiterals.Add(id, layout);
@@ -1428,8 +1428,8 @@ internal sealed partial class MlirCapturePlan
                 if (members.Any(member => member?.Storage == RegExpStorage) &&
                     members.Any(member => member?.Nested != null) &&
                     members.All(member => member is { Optional: false, OwnKeyFlag: 0, MethodSymbol: 0, StoredClosure: 0,
-                        Alternative: null } && (member.Storage == RegExpStorage || NullExec(member.Nested))))
-                    return UseVariantExec(write, new(field, members));
+                        Alternative: null } && (member.Storage == RegExpStorage || member.Nested != null)))
+                    return UseVariantRegExpCall(write, new(field, members));
                 var first = members[0];
                 return members.All(member => member is { Optional: false, MethodSymbol: 0, OwnKeyFlag: 0, StoredClosure: 0 } &&
                         MlirPlainClasses.CompatiblePayloadCopy([first], [member])) &&
@@ -1460,19 +1460,29 @@ internal sealed partial class MlirCapturePlan
                 N(MlirPlainClasses.SoleReturn(function, c)) is { kind: NodeKind.Null, left: 0 };
         }
 
-        bool UseVariantExec(int receiver, MlirPlainClasses.RecordVariantRead plan)
+        bool UseVariantRegExpCall(int receiver, MlirPlainClasses.RecordVariantRead plan)
         {
             int methodId = Parent(receiver);
             var method = N(methodId);
             if (method is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } ||
-                method.left != receiver || incoming[methodId] != 1 || !is_text(method.name, "exec", c))
+                method.left != receiver || incoming[methodId] != 1)
                 return false;
+            bool exec = is_text(method.name, "exec", c);
+            if (!exec && !is_text(method.name, "test", c)) return false;
+            foreach (var member in plan.Members)
+            {
+                if (member.Storage == RegExpStorage) continue;
+                // A custom test must retain ordinary object dispatch. The
+                // typed verifier also excludes prototype changes.
+                if (exec ? !NullExec(member.Nested) : member.Nested.Any(field => field.Name == method.name))
+                    return false;
+            }
             int id = Parent(methodId);
             var call = N(id);
             return call is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0, children: not 0 } &&
                 call.left == methodId && incoming[id] == 1 && N(call.children).next == 0 &&
                 (Scalar(call.children, TypeKind.String) || RequireMatchCapture(call.children)) &&
-                variantExecs.TryAdd(id, plan);
+                variantCalls.TryAdd(id, (plan, exec));
         }
 
         bool OrdinaryRecordAssignment(Node node) =>
@@ -1535,7 +1545,8 @@ internal sealed partial class MlirCapturePlan
             var missingCaptures = new Dictionary<int, int>();
             var members = new Dictionary<int, RegExpMatchMember>();
             var stores = new Dictionary<int, int>();
-            var work = new Queue<int>(execs.Concat(variantExecs.Keys).Concat(stringMatches));
+            var work = new Queue<int>(execs.Concat(variantCalls.Where(call => call.Value.Exec).Select(call => call.Key))
+                .Concat(stringMatches));
             while (work.TryDequeue(out int id))
             {
                 if (!matchValues.Add(id)) continue;

@@ -539,6 +539,8 @@ try {
         'mlir-typed-regexp-record-choice','mlir-typed-regexp-record-choice-incompatible',
         'mlir-typed-regexp-record-variant','mlir-typed-regexp-record-variant-incompatible',
         'mlir-typed-regexp-record-variant-exec',
+        'mlir-typed-regexp-record-variant-test','mlir-typed-regexp-record-variant-custom-test',
+        'mlir-typed-regexp-record-variant-inherited-test',
         'mlir-typed-regexp-destructuring','mlir-typed-regexp-destructuring-iterator',
         'mlir-typed-string-match-record-arguments','mlir-typed-string-match-record-global','mlir-typed-string-match-record-replaced',
         'mlir-typed-regexp-profile-helpers','mlir-typed-regexp-profile-helpers-incompatible',
@@ -639,6 +641,7 @@ try {
                 'mlir-typed-regexp-record-rule-missing-member',
                 'mlir-typed-regexp-record-choice-incompatible',
                 'mlir-typed-regexp-record-variant-incompatible',
+                'mlir-typed-regexp-record-variant-custom-test','mlir-typed-regexp-record-variant-inherited-test',
                 'mlir-typed-regexp-profile-helpers-incompatible',
                 'mlir-typed-regexp-destructuring-iterator',
                 'mlir-typed-string-match-record-global','mlir-typed-string-match-record-replaced',
@@ -2362,6 +2365,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different profile exec code'
+            }
+        }
+        if($fixture -eq 'mlir-typed-regexp-record-variant-test'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func.call @__tsnet_regexp_test\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_regexp_test_unavailable\(' -or
+                $typedOutput -match 'func.call @__tsnet_(property_get|method_)'){
+                throw 'Expected typed regex tests and a throw for the missing method'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different profile tests'
             }
         }
         if($fixture -eq 'mlir-typed-regexp-destructuring'){

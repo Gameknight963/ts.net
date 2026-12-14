@@ -16,6 +16,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_regexp_last_index(!tsnet.regexp) -> !tsnet.number
           func.func private @__tsnet_regexp_set_last_index(!tsnet.regexp, !tsnet.number)
           func.func private @__tsnet_regexp_test(!tsnet.regexp, !tsnet.string) -> i1
+          func.func private @__tsnet_regexp_test_unavailable() -> i1
           func.func private @__tsnet_regexp_exec(!tsnet.regexp, !tsnet.string) -> !tsnet.regexp_match
           func.func private @__tsnet_match_missing() -> !tsnet.regexp_match
           func.func private @__tsnet_match_present(!tsnet.regexp_match) -> i1
@@ -58,6 +59,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_regexp_last_index", new("Tsnet.Runtime", "", "TypedRegExp", "ReadLastIndex"));
         bindings.Add("__tsnet_regexp_set_last_index", new("Tsnet.Runtime", "", "TypedRegExp", "WriteLastIndex"));
         bindings.Add("__tsnet_regexp_test", new("Tsnet.Runtime", "", "TypedRegExp", "Test"));
+        bindings.Add("__tsnet_regexp_test_unavailable", new("Tsnet.Runtime", "", "TypedRegExp", "TestUnavailable"));
         bindings.Add("__tsnet_regexp_exec", new("Tsnet.Runtime", "", "TypedRegExp", "Exec"));
         bindings.Add("__tsnet_match_missing", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Missing"));
         bindings.Add("__tsnet_match_present", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Present"));
@@ -162,22 +164,26 @@ internal sealed partial class MlirFrontend
             var member = N(node.left);
             var receiver = TrySharedRegExpOperand(member.left, out var literal) ? literal : Expression(member.left);
             RequireRegExpReceiver(member.left, receiver, member);
+            return InvokeTypedRegExp(receiver, node, exec);
+        }
+
+        Value InvokeTypedRegExp(Value receiver, Node node, bool exec)
+        {
             var text = StringOperandOr(node.children, "undefined");
             return exec ? Call("__tsnet_regexp_exec", MlirCapturePlan.RegExpMatchStorage, receiver, text)
                 : Call("__tsnet_regexp_test", "i1", receiver, text);
         }
 
-        Value MatchVariantRegExp(Node node, MlirPlainClasses.RecordVariantRead plan) =>
+        Value MatchVariantRegExp(Node node, MlirPlainClasses.RecordVariantRead plan, bool exec) =>
             WithRecordVariantField(N(N(node.left).left), plan, (record, field) =>
             {
                 if (field.Storage == MlirCapturePlan.RegExpStorage)
-                {
-                    var regex = ReadClrField(record, field);
-                    var text = StringOperandOr(node.children, "undefined");
-                    return Call("__tsnet_regexp_exec", MlirCapturePlan.RegExpMatchStorage, regex, text);
-                }
+                    return InvokeTypedRegExp(ReadClrField(record, field), node, exec);
+                if (!exec)
+                    RequireRecordReceiver(ReadClrField(record, field), N(node.left).name);
                 DiscardExpression(node.children);
-                return Call("__tsnet_match_missing", MlirCapturePlan.RegExpMatchStorage);
+                return exec ? Call("__tsnet_match_missing", MlirCapturePlan.RegExpMatchStorage)
+                    : Call("__tsnet_regexp_test_unavailable", "i1");
             });
 
         Value MatchStringRegExp(Node node, bool exec)
