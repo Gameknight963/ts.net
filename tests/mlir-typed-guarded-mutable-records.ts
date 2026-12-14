@@ -1,6 +1,6 @@
 export {};
 
-type Token = { label: string };
+type Token = { label: string; group?: string };
 type State = { live: boolean; last?: Token };
 type Extension = (this: { lexer: Lexer }, label: string, tokens: Token[]) => Token | undefined;
 type Options = { extensions?: { block?: Extension[] } | null };
@@ -8,8 +8,8 @@ const defaults: Options = { extensions: null };
 
 function readToken(label: string): Token | undefined {
     console.log("produce", label);
-    if (label.length === 0) return;
-    return { label };
+    const capture = /^(.+?)(?:!([a-z]*))?$/.exec(label);
+    if (capture && capture[0].length > 0) return { label: capture[0], group: capture[2] };
 }
 
 class Lexer {
@@ -25,7 +25,7 @@ class Lexer {
 
     read(first: string, second: string): string {
         this.append(this.tokens, first, second);
-        return this.state.last?.label ?? "empty";
+        return (this.state.last?.label ?? "empty") + ":" + (this.state.last?.group ?? "missing");
     }
 
     private append(tokens: Token[], first: string, second: string): void {
@@ -47,5 +47,5 @@ class Lexer {
 
 const lexer = new Lexer();
 console.log(lexer.read("", ""), lexer.read("skip", "not called"),
-    lexer.read("heading", ""), lexer.read("heading", "text"));
+    lexer.read("heading", ""), lexer.read("heading", "text!"), lexer.read("heading", "text!tag"));
 console.log(new Lexer({}).read("omitted", ""), new Lexer({ extensions: null }).read("null", ""));

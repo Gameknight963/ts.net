@@ -2642,6 +2642,9 @@ internal sealed partial class MlirPlainClasses
 
             (int Literal, Field[] Fields)[] DescribeListProducer(int item) => DescribeProducer(item, 48);
 
+            string ProducerStringStorage(int value) => captures.IsRegExpStringRead(value)
+                ? "!tsnet.optional_string" : OptionalStringStorage(value, c);
+
             (int Literal, Field[] Fields)[] DescribeProducer(int source, int budget)
             {
                 for (; ; budget--)
@@ -2666,7 +2669,7 @@ internal sealed partial class MlirPlainClasses
                     source = local.left;
                 }
                 if (N(source).kind == NodeKind.Object)
-                    return LiteralFields(source, c, leafStorage: value => OptionalStringStorage(value, c)) is {} fields
+                    return LiteralFields(source, c, leafStorage: ProducerStringStorage) is {} fields
                         ? [(source, fields)] : [];
                 if (N(source) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } invocation ||
                     incoming[invocation.left] != 1) return [];
@@ -2695,7 +2698,7 @@ internal sealed partial class MlirPlainClasses
                 {
                     if (MlirCapturePlan.IsExplicitUndefined(exit, c)) continue;
                     if (incoming[exit] != 1 ||
-                        LiteralFields(exit, c, leafStorage: value => OptionalStringStorage(value, c)) is not {} exitFields)
+                        LiteralFields(exit, c, leafStorage: ProducerStringStorage) is not {} exitFields)
                         return [];
                     rows.Add((exit, exitFields));
                 }
