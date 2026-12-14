@@ -2369,7 +2369,7 @@ internal sealed partial class MlirPlainClasses
                 }
                 var plan = PlanClosedRecordList(0, 0, attachment?.Literal ?? N(write).right, nested: false,
                     fieldReads.Except(returned).Except(forwarded).Except(attachmentReceivers),
-                    c, captures, names, declarations, incoming, density: null, allowDifferentRows: attachment == null);
+                    c, captures, names, declarations, incoming, density: null, allowDifferentRows: true);
                 if (plan == null) return;
                 int[] resets = writes.Where(entry => entry.Key != write && ReferenceEquals(entry.Value, field))
                     .Select(entry => entry.Key).ToArray();

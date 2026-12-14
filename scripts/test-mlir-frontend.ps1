@@ -583,6 +583,7 @@ try {
         'mlir-typed-class-record-list-missing-write',
         'mlir-typed-class-list-returns','mlir-typed-class-list-returns-sparse-write',
         'mlir-typed-class-list-attachments','mlir-typed-class-list-attachments-escape',
+        'mlir-typed-class-union-list-attachments',
         'mlir-typed-forwarded-link-dictionaries','mlir-typed-forwarded-link-dictionaries-mixed',
         'mlir-typed-forwarded-link-entries-missing',
         'mlir-typed-nullable-string-records',
@@ -989,6 +990,17 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different missing receiver checks'
+            }
+        }
+        if($fixture -eq 'mlir-typed-class-union-list-attachments'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch '(?m)(%v\d+) = "tsnet\.clr_list_upcast"[^\r\n]+!tsnet\.optional_string[^\r\n]+\r?\n\s+%v\d+ = func\.call @Lexer_render_f\d+\(\1\)' -or
+                $typedOutput -notmatch '!tsnet\.clr_record_map'){
+                throw 'Expected the attached list to pass its typed optional rows directly to the renderer'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different attached union lists'
             }
         }
         if($fixture -eq 'mlir-typed-class-list-attachments'){
