@@ -129,6 +129,8 @@ internal sealed partial class MlirPlainClasses
             if (!plan.Options.TryAdd((owner, record.name, member.name), option) ||
                 !plan.OptionConstructions.TryAdd(choice.right, target) || !plan.Writes.TryAdd(second.left, link) ||
                 !plan.Reads.TryAdd(copy.right, link)) return new();
+            if (initializers.TryGetValue((owner, destination.name), out int previous) && previous != target) return new();
+            initializers.TryAdd((owner, destination.name), target);
             plan.Classes.Add(owner);
             plan.Classes.Add(target);
 
