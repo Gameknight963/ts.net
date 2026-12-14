@@ -425,6 +425,7 @@ internal sealed partial class MlirPlainClasses
         var emptyListFields = new List<(RecordBinding Owner, Field Field)>();
         var pendingListFields = new Queue<(RecordBinding Owner, Field Field, int Budget)>();
         var nestedListWrites = new HashSet<int>();
+        var sourceListWrites = new Dictionary<int, (RecordBinding Source, RecordBinding Owner)>();
         var nestedListOwners = new Dictionary<int, RecordBinding>();
         var nestedFields = new Dictionary<RecordBinding, Dictionary<int, RecordBinding>>();
         var nestedRecordFields = new Dictionary<RecordBinding, Dictionary<int, RecordBinding>>();
@@ -2246,6 +2247,7 @@ internal sealed partial class MlirPlainClasses
         }
         var copiedFields = new Dictionary<int, Field[]>();
         var mapLayouts = fieldMaps.Keys.Select(call => recursiveUses[call].Elements).ToHashSet();
+        ConnectSourceListWrites();
         ResolveNestedFieldLayouts();
         var linkedUses = new Dictionary<RecordBinding, LinkedRecordUses>();
         bool? exposesObjectPrototype = null;
@@ -2853,6 +2855,31 @@ internal sealed partial class MlirPlainClasses
             return CopyScalar(first) && CopyScalar(second) ? primitiveField : null;
         }
 
+        void ConnectSourceListWrites()
+        {
+            var stores = listOrigins.Where(origin => origin.List.Flow is { FieldStores.Count: > 0 }).ToArray();
+            if (stores.Length == 0) return;
+            var owners = CollectLayoutComponents().Components.SelectMany(component => component)
+                .SelectMany(owner => owner.Assignments.Select(id => (Id: id, Owner: owner)))
+                .ToLookup(pair => pair.Id, pair => pair.Owner);
+            foreach (var source in stores)
+            {
+                foreach (int id in source.List.Flow.FieldStores)
+                {
+                    var destination = owners[id].Take(2).ToArray();
+                    if (destination.Length != 1 ||
+                        FindFieldThroughAliases(destination[0], N(N(id).left).name, nestedElements) is not {} child ||
+                        !sourceListWrites.TryAdd(id, (source, destination[0])))
+                    {
+                        source.Unsupported = true;
+                        continue;
+                    }
+                    Connect(source, child);
+                    nestedListWrites.Add(id);
+                }
+            }
+        }
+
         int NewOwnKeyFlag(int field, int[] reservedNames)
         {
             int index = 0;
@@ -3091,6 +3118,17 @@ internal sealed partial class MlirPlainClasses
         if (copySources.Any(entry => !copySourceFields.ContainsKey(entry.Key) ||
             entry.Value == null || !HasLayout(entry.Value)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A copied tuple record needs a proven plain layout.");
+
+        foreach (var (id, (source, owner)) in sourceListWrites)
+        {
+            if (!HasLayout(source)) continue;
+            int name = N(N(id).left).name;
+            if (!HasLayout(owner) ||
+                layouts[valid[owner]].FirstOrDefault(field => field.Name == name) is not
+                    { Storage: "!tsnet.clr_record_list", RowLayout: {} rows } ||
+                !SameFieldLayout(rows, layouts[valid[source]]))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A list assignment needs a proven field layout.");
+        }
 
         if (mappedListHolders.Count != mappedListFields.Count)
             throw new MlirTypedRejectionException("Dynamic code is disabled. A mapped list must initialize a typed record field.");
@@ -3433,6 +3471,7 @@ internal sealed partial class MlirPlainClasses
                 .Select(entry => entry.Key).ToArray();
             layoutComponents ??= valid.ToLookup(entry => entry.Value, entry => entry.Key);
             dense = literals.Count != 0 &&
+                !sourceListWrites.Values.Any(store => valid.GetValueOrDefault(store.Source) == root) &&
                 !nestedListWrites.Any(write => literals.Contains(N(write).right) && N(N(write).right).children != 0) &&
                 (maps.Length == 0 || allowMaps && layoutComponents[root].All(binding => binding.List == null)) &&
                 literals.All(literal => Nodes(N(literal).children).All(item => PresentListItem(item))) &&
