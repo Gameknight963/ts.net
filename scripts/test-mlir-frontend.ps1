@@ -561,6 +561,7 @@ try {
         'mlir-typed-static-scalar-results','mlir-typed-static-scalar-results-mixed','mlir-typed-static-scalar-results-missing',
         'mlir-typed-static-optional-record','mlir-typed-static-constructor-options','mlir-typed-static-constructor-options-mutation',
         'mlir-typed-static-constructor-options-live',
+        'mlir-typed-static-linked-options','mlir-typed-static-linked-options-observed',
         'mlir-typed-constructor-option-backreference','mlir-typed-constructor-option-backreference-replaced',
         'mlir-typed-null-constructor-option-guard','mlir-typed-null-constructor-option-guard-replaced',
         'mlir-typed-copy-constructor-options','mlir-typed-copy-constructor-options-separate-defaults',
@@ -638,6 +639,7 @@ try {
                 'mlir-typed-static-scalar-results-mixed','mlir-typed-static-scalar-results-missing',
                 'mlir-typed-static-constructor-options-mutation',
                 'mlir-typed-static-constructor-options-live',
+                'mlir-typed-static-linked-options-observed',
                 'mlir-typed-constructor-option-backreference-replaced',
                 'mlir-typed-null-constructor-option-guard-replaced',
                 'mlir-typed-copy-constructor-options-separate-defaults',
@@ -811,10 +813,10 @@ try {
                 throw 'Default and typed-only compilation emitted different profile helper code'
             }
         }
-        if($fixture -in @('mlir-typed-static-optional-record','mlir-typed-static-constructor-options')){
+        if($fixture -in @('mlir-typed-static-optional-record','mlir-typed-static-constructor-options','mlir-typed-static-linked-options')){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func\.func private @(?:Formatter_format|Parser_parse)_f\d+\([^\r\n]+: !tsnet\.clr_record<' -or
-                ($fixture -eq 'mlir-typed-static-constructor-options' -and
+                ($fixture -ne 'mlir-typed-static-optional-record' -and
                  $typedOutput -notmatch 'func\.call @Parser_constructor_f\d+\(')){
                 throw 'Expected typed options on a static method and a direct constructor call when forwarding'
             }

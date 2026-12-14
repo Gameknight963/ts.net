@@ -538,6 +538,7 @@ internal sealed partial class MlirPlainClasses
             var payloadRegExpInputs = new HashSet<int>();
             var payloadBindings = new Dictionary<int, (MlirLexicalBinding Binding, Field[] Layout)>();
             var payloadInputs = new Dictionary<int, Field[]>();
+            var staticConstructorOptions = new HashSet<int>();
             var payloadFactories = new Dictionary<int, (RootCallSites Sites, Field[] Layout)>();
             var payloadFactoryCalls = new HashSet<int>();
             var payloadArrayInitializers = new Dictionary<int, Field>();
@@ -1648,8 +1649,14 @@ internal sealed partial class MlirPlainClasses
                 // Forward the missing reference to the constructor. Its
                 // existing fallback chooses the defaults at the original read.
                 optionalPayloadParameters.Add(value.symbol);
-                return sites.Arguments.All(arguments => MlirCapturePlan.IsMissingOwnedArrayArgument(arguments[position], c) ||
-                    AcceptPayloadInput(arguments[position], layout));
+                foreach (var arguments in sites.Arguments)
+                {
+                    int argument = arguments[position];
+                    if (MlirCapturePlan.IsMissingOwnedArrayArgument(argument, c)) continue;
+                    if (!AcceptPayloadInput(argument, layout)) return false;
+                    staticConstructorOptions.Add(argument);
+                }
+                return true;
             }
 
             var classFieldCalls = new HashSet<int>();
@@ -2160,6 +2167,11 @@ internal sealed partial class MlirPlainClasses
                     captures.WeakMapKeyArguments.Contains(use.Syntax))) continue;
                 else if (consumer.kind == NodeKind.Call && consumer.left != use.Syntax)
                 {
+                    if (staticConstructorOptions.Contains(use.Syntax))
+                    {
+                        if (!MatchPayloadLayout(use.Layout, payloadInputs[use.Syntax])) return;
+                        continue;
+                    }
                     var witnesses = ClosedHelperSites()[parent];
                     if (witnesses.Count() != 1) return;
                     var (sites, index) = witnesses.Single();
