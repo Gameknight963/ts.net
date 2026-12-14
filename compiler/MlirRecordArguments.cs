@@ -1710,18 +1710,21 @@ internal sealed partial class MlirPlainClasses
                 tupleRecords.Add(reference, binding);
                 return;
             }
-            if (access.kind == NodeKind.Assert && (RecordReceiverNameNode(id, incoming, c) == reference ||
-                access is { left: not 0, right: 0, third: 0, fourth: 0, children: 0 } && access.left == reference &&
-                incoming[id] == 1 && is_text(get_token(access.token, c).text, "non-null assertion", c)))
+            bool nonNull = access is { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                access.left == reference && incoming[id] == 1 && is_text(get_token(access.token, c).text, "non-null assertion", c);
+            if (access.kind == NodeKind.Assert && (nonNull || RecordReceiverNameNode(id, incoming, c) == reference))
             {
                 int member = captures.Parents.at(id);
                 var read = N(member);
-                if (incoming[member] == 1 && read.left == id && RecordReadName(read, c) != 0 &&
-                    ReadOnlyUse(member, c, captures.Parents))
+                if (incoming[member] == 1 && read.left == id && RecordReadName(read, c) != 0)
                 {
-                    binding.Reads.Add(member);
-                    binding.ReceiverAssertions.Add(id);
-                    return;
+                    bool readOnly = ReadOnlyUse(member, c, captures.Parents);
+                    if (readOnly || nonNull && AddFieldAssignment(member, read))
+                    {
+                        if (readOnly) binding.Reads.Add(member);
+                        binding.ReceiverAssertions.Add(id);
+                        return;
+                    }
                 }
             }
             if ((binding.Lexical is { IsParameter: false } || directRecordParameters.Contains(binding) ||
@@ -1736,18 +1739,7 @@ internal sealed partial class MlirPlainClasses
                 binding.ScalarShortCircuits.Add(id);
                 return;
             }
-            if (access is { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } &&
-                access.left == reference)
-            {
-                int parent = captures.Parents.at(id);
-                var write = N(parent);
-                if (parent != 0 && incoming[parent] == 1 && write.left == id &&
-                    (MlirCapturePlan.PlainAssignment(write, c) || NumericRecordFieldUpdate(write)))
-                {
-                    binding.Assignments.Add(parent);
-                    return;
-                }
-            }
+            if (access.left == reference && AddFieldAssignment(id, access)) return;
             if (access is { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } &&
                 access.left == reference)
             {
@@ -1808,6 +1800,17 @@ internal sealed partial class MlirPlainClasses
                 }
             }
             binding.Unsupported = true;
+
+            bool AddFieldAssignment(int member, Node field)
+            {
+                if (field is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 }) return false;
+                int parent = captures.Parents.at(member);
+                var write = N(parent);
+                if (parent == 0 || incoming[parent] != 1 || write.left != member ||
+                    !MlirCapturePlan.PlainAssignment(write, c) && !NumericRecordFieldUpdate(write)) return false;
+                binding.Assignments.Add(parent);
+                return true;
+            }
         }
 
         bool ScalarAssignmentFits(Node write, Dictionary<int, Field> fields)
@@ -2582,8 +2585,10 @@ internal sealed partial class MlirPlainClasses
                 ? HasMissingInputOtherThanTrackedReturn(binding) && !HasTrackedLocalUndefined(binding)
                 : !hasNullInput && binding.Missing.Count != 0 && (!hasTrackedLocalUndefined ||
                     binding.HasMissingInput && (!IsMutableRecordLocal(binding) || binding.HasUntrackedMissingInput));
+            // Class-owned lists always store references to the record being updated.
             if (assignments.Length != 0 &&
-                (component.Any(binding => binding.List != null && binding.Assignments.Count != 0 ||
+                (component.Any(binding => binding.Assignments.Count != 0 && binding.List is {} list &&
+                     !classRecordListLayouts.ContainsKey(list.Literal) ||
                      UnsupportedMissingWrite(binding)) ||
                  assignments.Any(id => Writes.ContainsKey(id) || !nestedListWrites.Contains(id) &&
                      !(nestedRecordWrites.ContainsKey(id) &&

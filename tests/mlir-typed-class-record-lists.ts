@@ -27,6 +27,11 @@ class Queue {
         return entry ? entry.text : "empty";
     }
 
+    renameLast(text: string): void {
+        this.entries.at(-1)!.text = text;
+        this.entries.at(-1)!.index++;
+    }
+
     pop(): void {
         this.entries.pop();
     }
@@ -43,6 +48,8 @@ second.add("other");
 first.add("two");
 console.log(first.length(), second.length());
 console.log(first.describe(0), first.describe(1), second.describe(0));
+second.renameLast("renamed");
+console.log(first.describe(0), second.describe(0));
 first.pop();
 console.log(first.last(), second.last());
 first.clear();
