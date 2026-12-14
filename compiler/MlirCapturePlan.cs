@@ -384,6 +384,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanUncalledPrivateArrows(c);
             result.PlanProvisionalLocalStringArrays(c);
             result.PlainClasses.SelectRecordArguments(c, result);
+            result.PlainClasses.ValidateClassRecordLists();
             result.PlainClasses.SelectNullPrototypeRecordMaps(c, result);
             result.PlainClasses.ValidateListAttachments();
             if (result.SingletonListParameters.Values.Any(plan => !result.PlainClasses.SingletonListWrites.Contains(plan.Assignment)))

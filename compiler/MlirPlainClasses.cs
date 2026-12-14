@@ -521,6 +521,7 @@ internal sealed partial class MlirPlainClasses
             var callbackFields = new Dictionary<int, (int Argument, int Store, int Parameter, bool Optional)>();
             var presentCallbackFields = new HashSet<int>();
             var constructorRecordFields = new Dictionary<int, int>();
+            var constructorRecordLists = new Dictionary<int, int>();
             var classFields = new Dictionary<int, int>();
             var callbackParameters = new Dictionary<int, Node>();
             var missingCallbackValues = new Dictionary<int, Node>();
@@ -708,6 +709,15 @@ internal sealed partial class MlirPlainClasses
                             };
                             if (storage == null)
                             {
+                                var declared = get_type(get_field(member, c).type, c);
+                                if (declared is { kind: TypeKind.Array, element: not 0 } &&
+                                    get_type(declared.element, c).kind == TypeKind.Shape &&
+                                    ConstructorFieldWrites(name).FirstOrDefault(EmptyRecordListStore) is not 0 and var listWrite)
+                                {
+                                    constructorRecordLists.Add(name, listWrite);
+                                    fields[name] = field with { Storage = "!tsnet.clr_record_list" };
+                                    continue;
+                                }
                                 var (nested, write) = ConstructorRecordField(name, get_field(member, c).type);
                                 if (nested == null) return;
                                 fields[name] = field with { Nested = nested };
@@ -744,7 +754,7 @@ internal sealed partial class MlirPlainClasses
                     return true;
                 }
 
-                (Field[] Layout, int Write) ConstructorRecordField(int name, int declaredType)
+                IEnumerable<int> ConstructorFieldWrites(int name)
                 {
                     foreach (int statement in constructorStatements)
                     {
@@ -756,8 +766,17 @@ internal sealed partial class MlirPlainClasses
                             property.name != name ||
                             N(property.left) is not { kind: NodeKind.ResolveThis, constant: false } receiver ||
                             !IsName(receiver.left, thisSymbol)) continue;
+                        yield return expression.left;
+                    }
+                }
+
+                (Field[] Layout, int Write) ConstructorRecordField(int name, int declaredType)
+                {
+                    foreach (int write in ConstructorFieldWrites(name))
+                    {
+                        var assignment = N(write);
                         if (N(assignment.right).kind == NodeKind.Object)
-                            return (ConstructorPayloadLayout(assignment.right, declaredType, name), expression.left);
+                            return (ConstructorPayloadLayout(assignment.right, declaredType, name), write);
                         int reference = RetainedOptionReference(assignment.right);
                         if (reference == 0) continue;
                         int symbol = N(reference).symbol;
@@ -771,7 +790,7 @@ internal sealed partial class MlirPlainClasses
                         if (layout == null) return default;
                         retainedOptions.Add(assignment.right,
                             new(declarations[symbol].Single().Key, parameter.Position, reference, fallback.left, fallback.right, layout));
-                        return (layout, expression.left);
+                        return (layout, write);
                     }
                     return default;
                 }
@@ -1544,6 +1563,13 @@ internal sealed partial class MlirPlainClasses
                 int writeId = Parent(propertyId);
                 var property = N(propertyId);
                 var write = writeId != 0 ? N(writeId) : default;
+                if (constructorRecordLists.TryGetValue(field.Name, out int listInitializer))
+                {
+                    if (write.kind is NodeKind.Assign or NodeKind.Update && write.left == propertyId)
+                        return (writeId == listInitializer || EmptyRecordListStore(writeId)) &&
+                            writes.TryAdd(writeId, field);
+                    return property is { third: 0, fourth: 0, children: 0 } && reads.TryAdd(propertyId, field);
+                }
                 if (nominal && linked.Fields.TryGetValue((nominalSymbol, field.Name), out var link) && field == link.Field)
                 {
                     if (!linked.Reads.TryGetValue(propertyId, out var read) || read != link) return false;
@@ -1642,6 +1668,11 @@ internal sealed partial class MlirPlainClasses
                 else if (!ReadOnlyUse(propertyId, c, captures.Parents, stopAtOuterProperty: field.ArraySlot != 0 || PayloadArray(field))) return false;
                 return reads.TryAdd(propertyId, field);
             }
+            bool EmptyRecordListStore(int id) => incoming[id] == 1 && MlirCapturePlan.PlainAssignment(N(id), c) &&
+                N(N(id).left) is { kind: NodeKind.Property, third: 0, fourth: 0, children: 0 } &&
+                N(N(id).right) is { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0, children: 0,
+                    constant: false } && incoming[N(id).right] == 1 &&
+                N(Parent(id)) is { kind: NodeKind.Expression } statement && statement.left == id;
             var getterReads = new Dictionary<int, int>();
             var helperParameters = new Dictionary<int, int[]>();
             var pendingHelperParameters = new Queue<int>();
@@ -2112,6 +2143,26 @@ internal sealed partial class MlirPlainClasses
                     !captures.ReadsHaveValue(0, false, beforeInitialization, [write], c, incoming,
                         parameterBody: N(constructorId).left, requiredOnExit: true)) return;
             }
+            var classListPlans = new List<(RecordList Plan, ClassRecordListLayout Layout)>();
+            foreach (var (name, write) in constructorRecordLists)
+            {
+                var field = fields[name];
+                int[] fieldReads = reads.Where(read => ReferenceEquals(read.Value, field)).Select(read => read.Key).ToArray();
+                var beforeInitialization = fieldReads.Concat(memberInvocations).Where(InConstructor).ToHashSet();
+                if (!writes.ContainsKey(write) ||
+                    !captures.ReadsHaveValue(0, false, beforeInitialization, [write], c, incoming,
+                        parameterBody: N(constructorId).left, requiredOnExit: true)) return;
+                var plan = PlanClosedRecordList(0, 0, N(write).right, nested: false, fieldReads,
+                    c, captures, names, declarations, incoming, density: null);
+                if (plan == null) return;
+                int[] resets = writes.Where(entry => entry.Key != write && ReferenceEquals(entry.Value, field))
+                    .Select(entry => entry.Key).ToArray();
+                fields[name] = field = field with { RowLayout = plan.Records.Values.First() };
+                writes[write] = field;
+                foreach (int reset in resets) writes[reset] = field;
+                foreach (int read in fieldReads) reads[read] = field;
+                classListPlans.Add((plan, new(field.RowLayout, resets.Select(reset => N(reset).right).ToArray())));
+            }
             foreach (var option in classOptions)
             {
                 // The short-circuit allocation may call other methods. The
@@ -2135,6 +2186,11 @@ internal sealed partial class MlirPlainClasses
                 .ToHashSet();
             Field[] layout = fields.Values.Where(field => !constantFields.Contains(field)).ToArray();
             if (arrayCallbackFields.Values.Any(targets => !arrayCallbackCalls.ContainsValue(targets))) return;
+            foreach (var (plan, listLayout) in classListPlans)
+            {
+                classRecordListLayouts.Add(plan.Literal, listLayout);
+                literalLists.Add(plan);
+            }
             foreach (var (method, sites) in methodArgumentSites)
                 requiredMethodArgumentSites.TryAdd(method, sites);
             foreach (var (parameter, fallback) in classDefaults)

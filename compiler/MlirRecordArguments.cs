@@ -2629,9 +2629,11 @@ internal sealed partial class MlirPlainClasses
             else if (reads.Any(linkedReceivers.Contains)) continue;
 
             // Destructuring and prototype construction keep their separately
-            // selected field storage.
+            // selected field storage. Class fields also keep the element
+            // storage already selected for their list signatures.
             if (literals.Length != 0 && !patterns.ContainsKey(root) &&
                 !component.Any(binding => binding.List?.CopyMaps is { Count: > 0 }) &&
+                !component.Any(binding => binding.List is {} list && classRecordListLayouts.ContainsKey(list.Literal)) &&
                 !component.Any(mapLayouts.Contains) &&
                 !literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key)))
             {

@@ -6,9 +6,21 @@ internal sealed partial class MlirPlainClasses
 {
     sealed record RecordListOwner(int Literal, Field[] Fields, Dictionary<int, int> Reads, NestedRowReturn Result);
     sealed record NestedRows(List<int> Reads, Dictionary<int, RecordMap> Maps);
+    sealed record ClassRecordListLayout(Field[] Fields, int[] FreshLists);
+    readonly Dictionary<int, ClassRecordListLayout> classRecordListLayouts = [];
     internal readonly Dictionary<int, Field[]> NestedRowBindings = [];
     internal readonly Dictionary<int, Field[]> NestedRowLiterals = [];
     internal readonly Dictionary<int, Field[]> NestedRowReads = [];
+
+    internal void ValidateClassRecordLists()
+    {
+        foreach (var (literal, list) in classRecordListLayouts)
+        {
+            if (!ListLiterals.TryGetValue(literal, out var layout) || !SameFieldLayout(list.Fields, layout))
+                throw new Tsnet.Mlir.MlirTypedRejectionException("Dynamic code is disabled. A class list needs a matching record layout at every use.");
+            foreach (int initializer in list.FreshLists) ListLiterals.Add(initializer, layout);
+        }
+    }
 
     static bool IsNestedRecordList(int element, Compiler c) =>
         element != 0 && get_type(element, c) is { kind: TypeKind.Array, element: not 0 } row &&
@@ -90,16 +102,23 @@ internal sealed partial class MlirPlainClasses
     static RecordList PlanClosedRecordList(MlirLexicalBinding binding, int literal, bool nested, IEnumerable<int> receivers,
         Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
+        int[] incoming, DenseStringArrayProof density, RecordListOwner holder = null) =>
+        PlanClosedRecordList(binding.Storage.symbol, holder == null ? declarations[binding.Storage.symbol].Single().Key : 0,
+            literal, nested, receivers, c, captures, names, declarations, incoming, density, holder);
+
+    static RecordList PlanClosedRecordList(int symbol, int declaration, int literal, bool nested, IEnumerable<int> receivers,
+        Compiler c, MlirCapturePlan captures,
+        ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
         int[] incoming, DenseStringArrayProof density, RecordListOwner holder = null)
     {
-        int symbol = binding.Storage.symbol;
-        int declaration = declarations[symbol].Single().Key;
         var maps = new Dictionary<int, RecordMap>();
         var records = new Dictionary<int, Field[]>();
         var lengths = new HashSet<int>();
         var pushes = new HashSet<int>();
         var rows = new List<int>();
         var elements = new List<int>();
+        var atReads = new HashSet<int>();
+        var pops = new HashSet<int>();
         Field[] layout = null;
         Node N(int id) => id == 0 ? default : get_node(id, c);
         int Parent(int id) => captures.Parents.at(id);
@@ -107,7 +126,7 @@ internal sealed partial class MlirPlainClasses
 
         foreach (int reference in receivers)
         {
-            if (holder == null && !captures.BindingPrecedes(declaration, reference, incoming, c)) return null;
+            if (declaration != 0 && !captures.BindingPrecedes(declaration, reference, incoming, c)) return null;
             int member = Parent(reference);
             if (!Member(member, reference)) return null;
             if (Property(member, "length") && ReadOnly(member))
@@ -131,6 +150,20 @@ internal sealed partial class MlirPlainClasses
                 continue;
             }
             int invocation = Parent(member);
+            if (!nested && Property(member, "at") && incoming[invocation] == 1 &&
+                N(invocation) is { kind: NodeKind.Call } at && at.left == member && RecordListAtCall(at, c))
+            {
+                atReads.Add(invocation);
+                continue;
+            }
+            if (!nested && Property(member, "pop") && incoming[invocation] == 1 &&
+                N(invocation) is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0, children: 0 } pop &&
+                pop.left == member && N(Parent(invocation)) is { kind: NodeKind.Expression } statement &&
+                statement.left == invocation)
+            {
+                pops.Add(invocation);
+                continue;
+            }
             if (!Property(member, "push") || incoming[invocation] != 1 || N(invocation) is not
                 { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } push || push.left != member) return null;
             for (int value = push.children; value != 0; value = N(value).next)
@@ -156,7 +189,7 @@ internal sealed partial class MlirPlainClasses
             pushes.Add(invocation);
         }
         return layout == null ? null : new(symbol, literal, false, records, lengths, pushes, elements,
-            [], [], [], [], null, nested ? new(rows, maps) : null, holder);
+            [], [], [], [], null, nested ? new(rows, maps) : null, holder, Pops: pops, AtReads: atReads);
 
         bool Member(int id, int receiver) => id != 0 && incoming[id] == 1 &&
             N(id) is { third: 0, fourth: 0, children: 0 } member && member.left == receiver;

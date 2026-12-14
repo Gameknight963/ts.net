@@ -558,6 +558,7 @@ try {
         'mlir-typed-surplus-method-arguments','mlir-typed-surplus-method-arguments-observed',
         'mlir-typed-link-dictionaries','mlir-typed-link-dictionaries-escape',
         'mlir-typed-list-attached-dictionaries','mlir-typed-list-attached-dictionaries-escape',
+        'mlir-typed-class-record-lists','mlir-typed-class-record-lists-early-read',
         'mlir-typed-record-parameters-destructuring','mlir-typed-record-parameters-destructuring-getter',
         'mlir-typed-generic-class-construction','mlir-typed-generic-class-construction-mixed',
         'mlir-typed-class-method-arguments','mlir-typed-class-method-mixed-arguments',
@@ -569,7 +570,7 @@ try {
         $source="tests/$fixture.ts"
         tsc.cmd $source --strict --target ES2022 --module commonjs --outDir $directory
         if($LASTEXITCODE){throw "Typed reference compilation failed: $fixture"}
-        $expectedExit=if($fixture -in @('mlir-typed-record-copy-tdz','mlir-typed-byte-record-fields-list','mlir-typed-record-list-byte-fields','mlir-typed-promise-rejection','mlir-typed-promise-all-rejection','mlir-typed-error','mlir-typed-module-arrows-tdz','mlir-typed-module-closure-arrays-missing','mlir-typed-class-writes-missing','mlir-typed-regexp-null-read','mlir-typed-string-rows-missing')){1}else{0}
+        $expectedExit=if($fixture -in @('mlir-typed-record-copy-tdz','mlir-typed-byte-record-fields-list','mlir-typed-record-list-byte-fields','mlir-typed-promise-rejection','mlir-typed-promise-all-rejection','mlir-typed-error','mlir-typed-module-arrows-tdz','mlir-typed-module-closure-arrays-missing','mlir-typed-class-writes-missing','mlir-typed-regexp-null-read','mlir-typed-string-rows-missing','mlir-typed-class-record-lists-early-read')){1}else{0}
         $previous=$ErrorActionPreference
         try {
             $ErrorActionPreference='Continue'
@@ -618,6 +619,7 @@ try {
                 'mlir-typed-surplus-method-arguments-observed',
                 'mlir-typed-link-dictionaries-escape',
                 'mlir-typed-list-attached-dictionaries-escape',
+                'mlir-typed-class-record-lists-early-read',
                 'mlir-typed-guarded-function-variants-escape','mlir-typed-guarded-function-variants-union',
                 'mlir-typed-nested-string-field-map-sparse','mlir-typed-nested-string-field-map-undefined',
                 'mlir-typed-nested-string-map-other-field','mlir-typed-nested-string-map-write',
@@ -755,6 +757,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different static array calls'
+            }
+        }
+        if($fixture -eq 'mlir-typed-class-record-lists'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if(([regex]::Matches($typedOutput,'"tsnet\.clr_list_new"')).Count -ne 2 -or
+                $typedOutput -notmatch '"tsnet\.clr_list_append"' -or
+                $typedOutput -notmatch '"tsnet\.clr_list_remove_last"' -or
+                $typedOutput -notmatch '"tsnet\.clr_list_read"[^\r\n]+null_on_missing'){
+                throw 'Expected a typed list created in the constructor and replaced by a fresh list on reset'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different class list operations'
             }
         }
         if($fixture -eq 'mlir-typed-list-attached-dictionaries'){

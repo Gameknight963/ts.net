@@ -1472,7 +1472,7 @@ internal sealed partial class MlirPlainClasses
             SingletonListWrites.Add(list.Normalization.Assignment);
         else if (list.WeakMap)
             captures.PublishWeakMapList(list.Symbol, layout);
-        else if (list.Owner == null)
+        else if (list.Owner == null && list.Symbol != 0)
         {
             Lists.Add(list.Symbol, layout);
             if (list.ScheduledCapture)
