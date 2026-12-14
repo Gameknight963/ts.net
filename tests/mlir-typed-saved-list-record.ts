@@ -3,6 +3,11 @@ export {};
 type Token = { type: string; raw: string };
 type State = { top: boolean; lastToken?: Token };
 
+function observe(field: string, value: string): string {
+    console.log(field, value);
+    return value;
+}
+
 class Lexer {
     private state: State;
     private tokens: Token[];
@@ -18,7 +23,12 @@ class Lexer {
 
     private append(tokens: Token[], type: string, raw: string): void {
         const destination = tokens;
-        destination.push({ type, raw });
+        if (type === "heading") {
+            const row = { type: observe("type", type), raw: observe("raw", raw) };
+            destination.push(row as Token);
+        } else {
+            destination.push({ type: observe("type", type), raw: observe("raw", raw) } as Token);
+        }
         this.state.lastToken = destination.at(-1);
     }
 

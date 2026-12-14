@@ -2643,19 +2643,30 @@ internal sealed partial class MlirPlainClasses
             (int Literal, Field[] Fields)[] DescribeListProducer(int item)
             {
                 int source = item;
-                if (N(item) is { kind: NodeKind.Name } reference)
+                for (int budget = 48; ; budget--)
                 {
+                    if (budget == 0 || incoming[source] != 1) return [];
+                    var reference = N(source);
+                    if (RecordAsAssertion(reference, c))
+                    {
+                        source = reference.left;
+                        continue;
+                    }
+                    if (reference.kind != NodeKind.Name) break;
                     if (captures.Captured.Contains(reference.symbol) || declarations[reference.symbol].Count() != 1)
                         return [];
                     var (declaration, binding) = declarations[reference.symbol].Single();
                     if (binding is not { IsVar: false, IsParameter: false, Scope: > 0,
                             Source: { kind: NodeKind.Variable, constant: true, left: not 0 } local } ||
-                        CallbackOwner(declaration, c, captures) != CallbackOwner(item, c, captures) ||
-                        !captures.BindingPrecedes(declaration, item, incoming, c)) return [];
+                        CallbackOwner(declaration, c, captures) != CallbackOwner(source, c, captures) ||
+                        !captures.BindingPrecedes(declaration, source, incoming, c)) return [];
                     source = local.left;
                 }
+                if (N(source).kind == NodeKind.Object)
+                    return LiteralFields(source, c, leafStorage: value => OptionalStringStorage(value, c)) is {} fields
+                        ? [(source, fields)] : [];
                 if (N(source) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } invocation ||
-                    incoming[source] != 1 || incoming[invocation.left] != 1) return [];
+                    incoming[invocation.left] != 1) return [];
                 var witnesses = ClosedHelperSites()[source];
                 // A linked receiver's class audits this call when it selects its layout.
                 if (!witnesses.Any() && nominal && N(invocation.left) is { kind: NodeKind.Property } member &&
@@ -2681,9 +2692,9 @@ internal sealed partial class MlirPlainClasses
                 {
                     if (MlirCapturePlan.IsExplicitUndefined(exit, c)) continue;
                     if (incoming[exit] != 1 ||
-                        LiteralFields(exit, c, leafStorage: value => OptionalStringStorage(value, c)) is not {} fields)
+                        LiteralFields(exit, c, leafStorage: value => OptionalStringStorage(value, c)) is not {} exitFields)
                         return [];
-                    rows.Add((exit, fields));
+                    rows.Add((exit, exitFields));
                 }
                 return rows.ToArray();
             }
