@@ -621,6 +621,7 @@ try {
         'mlir-typed-queued-list-fill','mlir-typed-queued-list-fill-missing',
         'mlir-typed-queued-list-null-extension',
         'mlir-typed-recursive-returned-lists','mlir-typed-recursive-returned-lists-different-rows',
+        'mlir-typed-finally','mlir-typed-finally-replaces-return',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
         'mlir-typed-class-list-record-producers',
         'mlir-typed-guarded-mutable-records','mlir-typed-guarded-mutable-records-missing',
@@ -768,6 +769,7 @@ try {
                 'mlir-typed-queued-empty-lists-unrelated',
                 'mlir-typed-queued-list-fill-missing',
                 'mlir-typed-recursive-returned-lists-different-rows',
+                'mlir-typed-finally-replaces-return',
                 'mlir-typed-guarded-mutable-records-missing',
                 'mlir-typed-guarded-mutable-records-live-extension',
                 'mlir-typed-class-list-arguments-other-source',
@@ -1357,6 +1359,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different initially empty queued lists'
+            }
+        }
+        if($fixture -eq 'mlir-typed-finally'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if([regex]::Matches($typedOutput,'"tsnet\.try_finally"\(').Count -lt 6 -or
+                $typedOutput -notmatch '"tsnet\.end_finally"\(' -or
+                $typedOutput -match '"tsnet\.try"\(|func\.call @__tsnet_rethrow\('){
+                throw 'Expected typed finalizers without boxed exception completions'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different finalizers'
             }
         }
         if($fixture -eq 'mlir-typed-recursive-returned-lists'){

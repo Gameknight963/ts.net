@@ -116,6 +116,8 @@ internal static partial class MlirAssemblyEmitter
                                 Copy(Origins((owner, edge.Arguments[index])), Origins((owner, destination[index].Id)));
                         }
                         break;
+                    case "tsnet.try_finally":
+                        return null; // A synchronous stop must preserve CLR exception unwinding through finalizers.
                     case "tsnet.try_catch":
                         if (op.Results.Any(result => Track(result.Type))) return null;
                         break;

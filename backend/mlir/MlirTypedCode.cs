@@ -64,6 +64,7 @@ internal static partial class MlirAssemblyEmitter
         name.StartsWith("cf.", StringComparison.Ordinal) ||
         name.StartsWith("memref.", StringComparison.Ordinal) ||
         name is "func.return" or "ub.poison" or "poc.string" or "tsnet.local" or "tsnet.try_catch" or "tsnet.leave_protected" or
+            "tsnet.try_finally" or "tsnet.end_finally" or
             "tsnet.string_constant" or "tsnet.string_equal" or "tsnet.string_compare" or "tsnet.string_length" or
             "tsnet.proven_string" or "tsnet.proven_number" or "tsnet.number_pack" or "tsnet.number_payload" or "tsnet.number_defined" or
             "tsnet.boolean_pack" or "tsnet.boolean_payload" or "tsnet.boolean_defined" or

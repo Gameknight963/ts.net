@@ -47,7 +47,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     addTypes<Uint8ArrayType, Uint32ArrayType, NumericArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringOrRegExpType, PrimitiveValueType, StringArrayType>();
     addTypes<Uint16ArrayType, Int32ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, StringOrByteViewType, TextDecoderType, ErrorType>();
     addOperations<StaticResetOp, StaticMarkOp, StaticCheckOp, StaticInitializeOp, StaticReadOp, StaticWriteOp>();
-    addOperations<TryCatchOp, LeaveProtectedOp>();
+    addOperations<TryCatchOp, TryFinallyOp, EndFinallyOp, LeaveProtectedOp>();
     addOperations<ErrorNewOp, ErrorBaseOp>();
     addOperations<ClrRecordCastOp, ClrRecordNewOp, ClrRecordMissingOp, ClrRecordEqualOp, ClrRecordReadOp, ClrRecordWriteOp, ClrListNewOp,
         ClrListUpcastOp, ClrListAppendOp, ClrListReadOp, ClrListWriteOp, ClrListIndexOfOp, ClrListCountOp, ClrListCopyOp, ClrListSortOp, ClrListReverseOp, ClrListRemoveLastOp>();
@@ -105,37 +105,53 @@ mlir::LogicalResult YieldOp::verify() {
         return emitOpError("requires direct tsnet.try parent and i32/value completion operands");
     return mlir::success();
 }
+static mlir::LogicalResult verifyTypedProtected(mlir::Operation *op) {
+    if (!op->getAttrs().empty()) return op->emitOpError("does not support attributes");
+    auto results = op->getResultTypes();
+    if (results.size() > 3 || (!results.empty() && !results[0].isSignlessInteger(1)) ||
+        (results.size() == 3 && !results[2].isSignlessInteger(1)))
+        return op->emitOpError("requires optional completion results (i1, payload, presence)");
+    for (auto &region : op->getRegions()) {
+        bool finalizer = mlir::isa<TryFinallyOp>(op) && &region == &op->getRegion(1);
+        if (region.empty() || region.front().getNumArguments())
+            return op->emitOpError("requires nonempty protected regions with zero entry arguments");
+        for (auto &block : region) {
+            if (block.empty() || !block.back().hasTrait<mlir::OpTrait::IsTerminator>())
+                return op->emitOpError("protected blocks require terminators");
+            auto *end = block.getTerminator();
+            if (mlir::isa<ThrowOp>(end) ||
+                (finalizer ? mlir::isa<EndFinallyOp>(end) : mlir::isa<LeaveProtectedOp>(end))) continue;
+            if (end->getNumSuccessors() == 0) return op->emitOpError("invalid protected exit");
+            for (auto *successor : end->getSuccessors())
+                if (successor->getParent() != &region) return op->emitOpError("branch leaves protected region");
+        }
+    }
+    return mlir::success();
+}
 mlir::LogicalResult TryCatchOp::verify() {
     auto *op = getOperation();
-    if (!op->getAttrs().empty()) return emitOpError("does not support attributes");
     if (op->getNumOperands() > 1 || (op->getNumOperands() &&
         (!mlir::isa<ErrorType>(op->getOperand(0).getType()) ||
          mlir::cast<ErrorType>(op->getOperand(0).getType()).hasOwnFields())))
         return emitOpError("requires an optional typed Error to match");
-    auto results = op->getResultTypes();
-    if (results.size() > 3 || (!results.empty() && !results[0].isSignlessInteger(1)) ||
-        (results.size() == 3 && !results[2].isSignlessInteger(1)))
-        return emitOpError("requires optional completion results (i1, payload, presence)");
-    for (auto &region : op->getRegions()) {
-        if (region.empty() || region.front().getNumArguments())
-            return emitOpError("requires nonempty try and catch regions with zero entry arguments");
-        for (auto &block : region) {
-            if (block.empty() || !block.back().hasTrait<mlir::OpTrait::IsTerminator>())
-                return emitOpError("protected blocks require terminators");
-            auto *end = block.getTerminator();
-            if (mlir::isa<LeaveProtectedOp, ThrowOp>(end)) continue;
-            if (end->getNumSuccessors() == 0) return emitOpError("protected exits must leave or throw");
-            for (auto *successor : end->getSuccessors())
-                if (successor->getParent() != &region) return emitOpError("branch leaves protected region");
-        }
-    }
+    return verifyTypedProtected(op);
+}
+mlir::LogicalResult TryFinallyOp::verify() {
+    return verifyTypedProtected(getOperation());
+}
+mlir::LogicalResult EndFinallyOp::verify() {
+    auto *op = getOperation();
+    auto *parent = op->getParentOp();
+    if (!op->getAttrs().empty() || !parent || !mlir::isa<TryFinallyOp>(parent) || op->getParentRegion() != &parent->getRegion(1))
+        return emitOpError("requires a direct finalizer region and no attributes");
     return mlir::success();
 }
 mlir::LogicalResult LeaveProtectedOp::verify() {
     auto *op = getOperation();
     auto *parent = op->getParentOp();
-    if (!op->getAttrs().empty() || !mlir::isa<TryCatchOp>(parent))
-        return emitOpError("requires direct tsnet.try_catch parent and no attributes");
+    if (!op->getAttrs().empty() || !parent || (!mlir::isa<TryCatchOp>(parent) &&
+        (!mlir::isa<TryFinallyOp>(parent) || op->getParentRegion() != &parent->getRegion(0))))
+        return emitOpError("requires a direct try or catch region and no attributes");
     if (op->getNumOperands() && !llvm::equal(op->getOperandTypes(), parent->getResultTypes()))
         return emitOpError("return operands must match the parent completion types");
     return mlir::success();

@@ -4225,7 +4225,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     Operation($"\"tsnet.throw\"({thrown.Name}) : ({thrown.Type}) -> ()"); terminated = true; break;
                 }
                 case NodeKind.Try:
-                    if (!TryTypedCatch(n, IsVoidTypedBody)) TryStatement(n);
+                    if (!TryTypedProtectedRegion(n, IsVoidTypedBody)) TryStatement(n);
                     break;
                 case NodeKind.AsyncBindingScope: break;
                 case NodeKind.Debugger: Effect("__tsnet_debugger"); break;

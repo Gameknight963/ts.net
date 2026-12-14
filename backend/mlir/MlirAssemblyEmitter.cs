@@ -1172,7 +1172,7 @@ internal static partial class MlirAssemblyEmitter
                             throw Unsupported("Invalid operation shape: " + op.Name);
                     }
                     Storage Result() => f.Values[op.Results[0].Id].Type;
-                    if (!op.Regions.IsEmpty && op.Name is not ("tsnet.try" or "tsnet.try_catch"))
+                    if (!op.Regions.IsEmpty && op.Name is not ("tsnet.try" or "tsnet.try_catch" or "tsnet.try_finally"))
                         throw Unsupported("Unexpected nested regions on " + op.Name);
                     if (op.Operands.Any(refOrigins.ContainsKey) && op.Name is not ("memref.load" or "memref.store" or "func.call"))
                         throw Unsupported("Unsupported use of an array byref slot");
@@ -1264,9 +1264,32 @@ internal static partial class MlirAssemblyEmitter
                             plan.Catch(f.Method, start, end, handler, handlerEnd, exception);
                             break;
                         }
+                        case "tsnet.try_finally":
+                        {
+                            if (!op.Operands.IsEmpty || op.Results.Length > 3 || op.Regions.Length != 2 ||
+                                op.Regions.Any(region => region.Blocks.IsEmpty || !region.Blocks[0].Arguments.IsEmpty))
+                                throw Unsupported("Invalid typed try/finally");
+                            if (!op.Results.IsEmpty) Expect(op.Results[0].Id, new(Kind.Boolean));
+                            if (op.Results.Length == 3) Expect(op.Results[2].Id, new(Kind.Boolean));
+                            int start = f.NextLabel++, handler = f.NextLabel++, done = f.NextLabel++;
+                            Ins(-1, start);
+                            EmitBlocks(op.Regions[0].Blocks, op, done);
+                            Ins(-1, handler);
+                            EmitBlocks(op.Regions[1].Blocks, op, -1);
+                            Ins(-1, done);
+                            plan.Finally(f.Method, start, handler, handler, done);
+                            break;
+                        }
+                        case "tsnet.end_finally":
+                            Arity(0, 0);
+                            if (protectedOp?.Name != "tsnet.try_finally" || continuation != -1)
+                                throw Unsupported("End finally outside typed finalizer");
+                            Ins(0xdc);
+                            break;
                         case "tsnet.leave_protected":
                         {
-                            if (protectedOp?.Name != "tsnet.try_catch") throw Unsupported("Leave outside typed try/catch");
+                            if (protectedOp?.Name is not ("tsnet.try_catch" or "tsnet.try_finally") || continuation < 0)
+                                throw Unsupported("Leave outside typed try or catch");
                             if (!op.Results.IsEmpty) throw Unsupported("Unexpected typed leave result");
                             if (op.Operands.IsEmpty)
                             {
@@ -2394,7 +2417,8 @@ internal static partial class MlirAssemblyEmitter
                         default: throw Unsupported("Unsupported operation " + op.Name);
                     }
                     if (attrs.Count != 0) throw Unsupported($"Unsupported attributes on {op.Name}: {string.Join(", ", attrs.Keys)}");
-                    if (op.Results.Length == 1 && op.Name != "tsnet.try_catch" && !refOrigins.ContainsKey(op.Results[0].Id))
+                    if (op.Results.Length == 1 && op.Name is not ("tsnet.try_catch" or "tsnet.try_finally") &&
+                        !refOrigins.ContainsKey(op.Results[0].Id))
                         Store(op.Results[0].Id);
                     if (stopFlow?.Calls.Contains(op) == true)
                     {
@@ -2510,6 +2534,11 @@ internal static partial class MlirAssemblyEmitter
         {
             writer.Write(13); writer.Write(method); writer.Write(start); writer.Write(end);
             writer.Write(handler); writer.Write(handlerEnd); writer.Write(type);
+        }
+        public void Finally(int method, int start, int end, int handler, int handlerEnd)
+        {
+            writer.Write(24); writer.Write(method); writer.Write(start); writer.Write(end);
+            writer.Write(handler); writer.Write(handlerEnd);
         }
         public void StringBytes(int method, byte[] bytes)
         {

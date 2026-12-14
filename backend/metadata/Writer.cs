@@ -19,14 +19,14 @@ sealed class AssemblyPlan
     sealed record FieldRow(int Id, int Attributes, int Type, string Name);
     sealed record Instruction(int Code, int Operand, double Number = 0, string? Text = null, long Integer = 0);
     sealed record DebugPoint(int Instruction, string File, int Line, int Column);
-    sealed record CatchRegion(int Start, int End, int Handler, int HandlerEnd, int Type);
+    sealed record ExceptionRegion(int Start, int End, int Handler, int HandlerEnd, int? CatchType);
     sealed class MethodRow(int id, int owner, int attributes, int result, int[] parameters, string name)
     {
         public int Id = id, Owner = owner, Attributes = attributes, Result = result;
         public int[] Parameters = parameters;
         public SortedDictionary<int, int>? ParameterFlags;
         public string Name = name;
-        public List<CatchRegion> Catches = [];
+        public List<ExceptionRegion> ExceptionRegions = [];
         public List<int> Locals = [];
         public List<Instruction> Instructions = [];
         public List<DebugPoint> Locations = [];
@@ -142,7 +142,8 @@ sealed class AssemblyPlan
                     target.Locations.Add(new(target.Instructions.Count, Text(reader), reader.ReadInt32(), reader.ReadInt32()));
                     break;
                 case 14: functionSources.Add((id,reader.ReadInt32(),Text(reader))); break;
-                case 13: methodRows[id].Catches.Add(new(reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32())); break;
+                case 13: methodRows[id].ExceptionRegions.Add(new(reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32())); break;
+                case 24: methodRows[id].ExceptionRegions.Add(new(reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),null)); break;
                 case 12: specifications.Add((id, reader.ReadInt32(), reader.ReadInt32())); break;
                 default: throw new InvalidDataException("Unknown IL plan command");
             }
@@ -230,14 +231,14 @@ sealed class AssemblyPlan
             maximum = Math.Max(maximum, depth);
         }
         Visit(0, 0);
-        foreach(var region in method.Catches) Visit(labels[region.Handler],1);
+        foreach (var region in method.ExceptionRegions) Visit(labels[region.Handler], region.CatchType.HasValue ? 1 : 0);
         while (pending.TryDequeue(out int index))
         {
             var instruction = instructions[index];
             int pop = 0, push = 0;
             switch (instruction.Code)
             {
-                case -1: case 0x00: case 0x38: case 0xdd: case 0xfe1a: break;
+                case -1: case 0x00: case 0x38: case 0xdc: case 0xdd: case 0xfe1a: break;
                 case 0x14:
                 case 0x16:
                 case 0x20:
@@ -317,6 +318,11 @@ sealed class AssemblyPlan
                 if (depth != 0) throw new InvalidDataException($"Nonempty return stack in {method.Name}");
                 continue;
             }
+            if (instruction.Code == 0xdc)
+            {
+                if (depth != 0) throw new InvalidDataException($"Nonempty finally stack in {method.Name}");
+                continue;
+            }
             if (instruction.Code is 0x7a or 0xfe1a) continue;
             if (instruction.Code is 0x38 or 0x39 or 0x3a or 0xdd) Visit(labels[instruction.Operand], instruction.Code==0xdd?0:depth);
             if (instruction.Code is not (0x38 or 0xdd)) Visit(index + 1, depth);
@@ -372,7 +378,15 @@ sealed class AssemblyPlan
                 default: il.OpCode((ILOpCode)instruction.Code); break;
             }
         }
-        foreach(var region in method.Catches) flow.AddCatchRegion(Label(region.Start),Label(region.End),Label(region.Handler),Label(region.HandlerEnd),Handle(region.Type));
+        foreach (var region in method.ExceptionRegions)
+        {
+            var start = Label(region.Start);
+            var end = Label(region.End);
+            var handler = Label(region.Handler);
+            var handlerEnd = Label(region.HandlerEnd);
+            if (region.CatchType is int type) flow.AddCatchRegion(start, end, handler, handlerEnd, Handle(type));
+            else flow.AddFinallyRegion(start, end, handler, handlerEnd);
+        }
         StandaloneSignatureHandle locals = default;
         if (method.Locals.Count != 0)
         {

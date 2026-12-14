@@ -108,12 +108,15 @@ internal sealed partial class MlirFrontend
     {
         bool protectedReturn;
 
-        bool TryTypedCatch(Node node, bool returnsVoid)
+        bool TryTypedProtectedRegion(Node node, bool returnsVoid)
         {
             bool guarded = owner.captures.IdentityCatches.TryGetValue(node.right, out var identity);
-            if (!owner.NoDynamic || protectedScope != null || node.right == 0 || node.third != 0 ||
+            bool finalizer = node.right == 0 && node.third != 0;
+            int handler = finalizer ? node.third : guarded ? identity.Tail : node.right;
+            if (!owner.NoDynamic || protectedScope != null || handler == 0 || !finalizer && node.third != 0 ||
                 !LocalProtectedControlFlow(node.left, siblings: false, out bool tryReturns) ||
-                !LocalProtectedControlFlow(guarded ? identity.Tail : node.right, siblings: guarded, out bool catchReturns))
+                !LocalProtectedControlFlow(handler, siblings: guarded, out bool handlerReturns) ||
+                finalizer && handlerReturns)
             {
                 if (guarded) throw RejectTyped(node, "An identity catch cannot transfer control out of its protected blocks");
                 return false;
@@ -123,7 +126,7 @@ internal sealed partial class MlirFrontend
             var expected = guarded ? AsBaseError(Expression(identity.Expected), node) : default;
 
             bool enclosingReturn = protectedReturn;
-            bool hasReturn = function.HasValue && (tryReturns || catchReturns);
+            bool hasReturn = function.HasValue && (tryReturns || handlerReturns);
             string storage = hasReturn && !returnsVoid ? owner.StorageType(function.Value) : null;
             bool paired = storage != null && Paired(storage);
             string results = !hasReturn ? "()" : storage == null ? "i1" : paired ? $"(i1, {storage}, i1)" : $"(i1, {storage})";
@@ -131,25 +134,27 @@ internal sealed partial class MlirFrontend
             string prefix = !hasReturn ? "" : storage == null ? $"{completion} = " : $"{completion}:{(paired ? 3 : 2)} = ";
             protectedReturn = hasReturn;
             var before = initialized;
-            bool Region(Action emit)
+            bool Region(Action emit, bool endFinally = false)
             {
                 initialized = new(before);
                 terminated = false;
                 emit();
                 if (terminated) return false;
-                LeaveProtected();
+                if (endFinally) Operation("\"tsnet.end_finally\"() : () -> ()");
+                else LeaveProtected();
                 return true;
             }
-            Line(prefix + $"\"tsnet.try_catch\"({expected.Name}) ({{");
+            string operation = finalizer ? "tsnet.try_finally" : "tsnet.try_catch";
+            Line(prefix + $"\"{operation}\"({expected.Name}) ({{");
             bool tryContinues = Region(() => Statement(node.left));
             Line("}, {");
-            bool catchContinues = Region(() =>
+            bool handlerContinues = Region(() =>
             {
-                if (!guarded) Statement(node.right);
+                if (!guarded) Statement(handler);
                 else
                     for (int statement = identity.Tail; statement != 0 && !terminated; statement = N(statement).next)
                         Statement(statement);
-            });
+            }, endFinally: finalizer);
             Line($"}}) : ({expected.Type}) -> {results}");
             protectedReturn = enclosingReturn;
             initialized = before;
@@ -157,7 +162,7 @@ internal sealed partial class MlirFrontend
             if (!hasReturn) return true;
 
             string resume = null;
-            if (tryContinues || catchContinues)
+            if (tryContinues || !finalizer && handlerContinues)
             {
                 string finish = Label();
                 resume = Label();
