@@ -599,6 +599,7 @@ try {
         'mlir-typed-mixed-string-record-rows','mlir-typed-mixed-string-record-rows-other-type',
         'mlir-typed-returned-token-list','mlir-typed-returned-token-list-own-field',
         'mlir-typed-returned-token-list-conflicting-store',
+        'mlir-typed-regexp-string-field-replace','mlir-typed-regexp-string-field-replace-override',
         'mlir-typed-saved-list-record','mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
         'mlir-typed-saved-list-record-local-override',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
@@ -728,6 +729,7 @@ try {
                 'mlir-typed-mixed-string-record-rows-other-type',
                 'mlir-typed-returned-token-list-own-field',
                 'mlir-typed-returned-token-list-conflicting-store',
+                'mlir-typed-regexp-string-field-replace-override',
                 'mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
                 'mlir-typed-saved-list-record-local-override',
                 'mlir-typed-guarded-mutable-records-missing',
@@ -2659,6 +2661,18 @@ try {
                 $typedOutput -notmatch 'func.call @__tsnet_read_string_index\(' -or
                 $typedOutput -match 'func.call @__tsnet_(construct\(|method_)'){
                 throw 'Expected typed regex replacement and numeric string reads'
+            }
+        }
+        if($fixture -eq 'mlir-typed-regexp-string-field-replace'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if([regex]::Matches($typedOutput,'func.call @__tsnet_replace_regexp\(').Count -ne 1 -or
+                $typedOutput -notmatch 'func.call @replace_f\d+\(' -or
+                $typedOutput -match 'func.call @__tsnet_(property_get|method_|frame_)'){
+                throw 'Expected direct calls to the string replacement and the custom method'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different replacement calls'
             }
         }
         if($fixture -eq 'mlir-typed-regexp-editor'){

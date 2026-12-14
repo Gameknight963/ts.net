@@ -696,8 +696,16 @@ internal sealed partial class MlirCapturePlan
                 !(is_text(method.name, "replace", c) || is_text(method.name, "split", c))) return false;
             if (N(method.left).kind != NodeKind.Undefined && Scalar(method.left, TypeKind.String)) return true;
             int invocation = Parent(argument);
-            return !PlainClasses.Calls.ContainsKey(invocation) && !recordMethodCalls.ContainsKey(invocation) &&
-                RequireMatchCapture(method.left);
+            if (PlainClasses.Calls.ContainsKey(invocation) || PlainClasses.StaticMethodCalls.ContainsKey(invocation) ||
+                recordMethodCalls.ContainsKey(invocation)) return false;
+            int receiver = method.left;
+            // A closed record can prove a string even when the source field is typed as any.
+            var field = recordReads.GetValueOrDefault(receiver) ?? PlainClasses.Reads.GetValueOrDefault(receiver);
+            if (field is { Storage: "!tsnet.string" or "!tsnet.optional_string", Optional: false, OwnKeyFlag: 0,
+                    MethodSymbol: 0, StoredClosure: 0, Alternative: null } &&
+                !PlainClasses.InstanceGetterReads.ContainsKey(receiver) && !PlainClasses.StaticGetterReads.ContainsKey(receiver) &&
+                !PlainClasses.RecordVariantReads.ContainsKey(receiver)) return true;
+            return RequireMatchCapture(receiver);
         }
 
         bool TruthOnlyStringMatch(int id, int argument)
@@ -1310,6 +1318,7 @@ internal sealed partial class MlirCapturePlan
         string RegexLeaf(int id)
         {
             var leaf = N(id);
+            if (TypedString(id)) return "!tsnet.optional_string";
             return Constructor(id) ||
                 (leaf.kind is NodeKind.Name or NodeKind.Property or NodeKind.Call &&
                  get_type(leaf.type, c).kind is TypeKind.Any or TypeKind.Unknown or TypeKind.Shape)
