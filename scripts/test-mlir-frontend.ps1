@@ -596,6 +596,7 @@ try {
         'mlir-typed-record-regexp-predicates','mlir-typed-record-regexp-predicates-escape',
         'mlir-typed-record-regexp-predicates-getter',
         'mlir-typed-forwarded-regexp-fields','mlir-typed-forwarded-regexp-fields-reassigned',
+        'mlir-typed-mixed-string-record-rows','mlir-typed-mixed-string-record-rows-other-type',
         'mlir-typed-saved-list-record','mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
         'mlir-typed-saved-list-record-local-override',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
@@ -722,6 +723,7 @@ try {
                 'mlir-typed-record-list-filter-prototype','mlir-typed-record-list-filter-sparse',
                 'mlir-typed-record-regexp-predicates-escape','mlir-typed-record-regexp-predicates-getter',
                 'mlir-typed-forwarded-regexp-fields-reassigned',
+                'mlir-typed-mixed-string-record-rows-other-type',
                 'mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
                 'mlir-typed-saved-list-record-local-override',
                 'mlir-typed-guarded-mutable-records-missing',
@@ -1198,6 +1200,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different saved list fields'
+            }
+        }
+        if($fixture -eq 'mlir-typed-mixed-string-record-rows'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func.call @tokenize_f\d+\([^\r\n]*\) -> !tsnet\.clr_record_list[^\r\n]*!tsnet\.optional_string' -or
+                $typedOutput -notmatch 'func.call @__tsnet_regexp_test\(' -or
+                $typedOutput -match 'func.call @__tsnet_(method_|call_|frame_)'){
+                throw 'Expected one typed list layout for string fields and a direct regex test'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different string row layouts'
             }
         }
         if($fixture -eq 'mlir-typed-forwarded-regexp-fields'){

@@ -2604,21 +2604,21 @@ internal sealed partial class MlirPlainClasses
                 var stringFields = literals.SelectMany(literal => literal.Value)
                     .Where(field => field.Storage is "!tsnet.string" or "!tsnet.optional_string")
                     .Select(field => field.Name).ToHashSet();
-                if (recursive || sourceInputs.Length != 0)
+                // A field initialized in every row can use the optional string
+                // slot even if some of its initializers are always defined.
+                // Only recursive records and copies admit missing properties here.
+                foreach (var group in literals.SelectMany(literal => literal.Value).GroupBy(field => field.Name))
                 {
-                    // Infer storage for recursive links and fields observed only through a copy.
-                    // Missing fields and maybe-undefined strings share one string slot.
-                    foreach (var group in literals.SelectMany(literal => literal.Value).GroupBy(field => field.Name))
-                    {
-                        if (primitiveFields.Contains(group.Key) || !stringFields.Contains(group.Key) || InheritedObjectProperty(group.Key, c) ||
-                            group.Any(field => field.Storage != missingField &&
-                                field.Storage is not ("!tsnet.string" or "!tsnet.optional_string")) ||
-                            group.Count() == literals.Length &&
-                                (group.All(field => field.Storage == "!tsnet.string") ||
-                                 group.All(field => field.Storage == "!tsnet.optional_string")))
-                            continue;
-                        optionalFields.TryAdd(group.Key, new(group.Key, 0, "!tsnet.optional_string"));
-                    }
+                    bool allRows = group.Count() == literals.Length;
+                    if (primitiveFields.Contains(group.Key) || !stringFields.Contains(group.Key) || InheritedObjectProperty(group.Key, c) ||
+                        group.Any(field => field.Storage != missingField &&
+                            field.Storage is not ("!tsnet.string" or "!tsnet.optional_string")) ||
+                        (!recursive && sourceInputs.Length == 0 && (!allRows ||
+                            group.Any(field => field.Storage == missingField || field.Optional || field.OwnKeyFlag != 0))) ||
+                        allRows && (group.All(field => field.Storage == "!tsnet.string") ||
+                            group.All(field => field.Storage == "!tsnet.optional_string")))
+                        continue;
+                    optionalFields.TryAdd(group.Key, new(group.Key, 0, "!tsnet.optional_string"));
                 }
                 if (sourceInputs.Length != 0)
                     foreach (var group in literals.SelectMany(literal => literal.Value).GroupBy(field => field.Name))
