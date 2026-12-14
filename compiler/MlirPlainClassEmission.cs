@@ -486,7 +486,11 @@ internal sealed partial class MlirFrontend
 
         void RequireClassReadReceiver(int source, Value receiver, int name)
         {
-            if (!MayBeMissingRecordReceiver(source)) return;
+            if (MayBeMissingRecordReceiver(source)) RequireRecordReceiver(receiver, name);
+        }
+
+        void RequireRecordReceiver(Value receiver, int name)
+        {
             var missing = RecordsEqual(receiver, MissingRecord(receiver.Type));
             Effect("__tsnet_require_property_receiver", Not(missing), Literal(name));
         }

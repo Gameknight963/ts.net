@@ -163,8 +163,9 @@ internal sealed partial class MlirFrontend
             return true;
         }
 
-        void BindRecordPattern(MlirPlainClasses.RecordPatternField[] fields, Value source)
+        void BindRecordPattern(MlirPlainClasses.RecordPatternField[] fields, Value source, bool mayBeMissing = false)
         {
+            if (mayBeMissing) RequireRecordReceiver(source, fields[0].Field.Name);
             foreach (var field in fields)
             {
                 Store(field.Symbol, ReadClrField(source, field.Field), initialize: true);

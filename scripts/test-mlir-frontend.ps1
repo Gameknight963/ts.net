@@ -584,6 +584,7 @@ try {
         'mlir-typed-forwarded-link-entries-missing',
         'mlir-typed-nullable-string-records',
         'mlir-typed-record-parameters-destructuring','mlir-typed-record-parameters-destructuring-getter',
+        'mlir-typed-list-parameter-destructuring',
         'mlir-typed-optional-record-pattern-fields','mlir-typed-optional-record-pattern-fields-inherited',
         'mlir-typed-generic-class-construction','mlir-typed-generic-class-construction-mixed',
         'mlir-typed-class-method-arguments','mlir-typed-class-method-mixed-arguments',
@@ -1152,6 +1153,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different linked class code'
+            }
+        }
+        if($fixture -eq 'mlir-typed-list-parameter-destructuring'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.func private @Renderer_render_f\d+\([^\r\n]+!tsnet\.clr_record<' -or
+                $typedOutput -notmatch 'func\.call @__tsnet_require_property_receiver\(' -or
+                $typedOutput -notmatch '"tsnet\.clr_record_read"' -or
+                $typedOutput -match 'func\.call @__tsnet_destructure_'){
+                throw 'Expected a guarded typed record parameter from a list'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different list parameter patterns'
             }
         }
         if($fixture -eq 'mlir-typed-record-parameters-destructuring'){

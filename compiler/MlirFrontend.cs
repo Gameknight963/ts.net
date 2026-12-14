@@ -2344,7 +2344,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (p.right != 0)
                     {
                         if (owner.captures.PlainClasses.RecordPatterns.TryGetValue(p.right, out var fields))
-                            BindRecordPattern(fields, argument);
+                            BindRecordPattern(fields, argument, owner.captures.PlainClasses.NullableRecordBindings.Contains(p.symbol));
                         else BindingPattern(p.right, Convert(argument, "!tsnet.value", p));
                     }
                 }

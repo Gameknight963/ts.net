@@ -2641,8 +2641,14 @@ internal sealed partial class MlirPlainClasses
                 NumericSelections(keys, name => fields.GetValueOrDefault(name)) == null))) continue;
             if (component.Any(binding => binding.Patterns.Count != 0))
             {
-                if (component.Any(binding => binding.List != null || binding.Missing.Count != 0)) continue;
-                if (component.Any(binding => binding.Lexical?.IsParameter == true &&
+                if (component.Any(binding => binding.Missing.Count != 0)) continue;
+                bool listPatterns = component.Any(binding => binding.List != null);
+                if (listPatterns && component.Any(binding =>
+                    binding.List != null && (binding.List.Sparse || binding.List.NullableItem != 0 ||
+                        indexedSpreadInputs.ContainsKey(binding)) ||
+                    binding.Patterns.Any(pattern => binding.Lexical is not { IsParameter: true } parameter ||
+                        parameter.Source.right != pattern))) continue;
+                if (!listPatterns && component.Any(binding => binding.Lexical?.IsParameter == true &&
                     binding.Patterns.Contains(binding.Lexical.Source.right) && nullable.Contains(binding))) continue;
                 var selectedPatterns = new Dictionary<int, RecordPatternField[]>();
                 foreach (int pattern in component.SelectMany(binding => binding.Patterns))
