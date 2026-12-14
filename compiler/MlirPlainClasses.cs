@@ -52,10 +52,10 @@ internal sealed partial class MlirPlainClasses
         parameter.type != 0 && get_type(parameter.type, c).kind is TypeKind.Any or TypeKind.Shape &&
         MlirCapturePlan.EmptyOptionDefault(parameter, c);
 
-    internal static bool MethodArgumentsFit(Node[] parameters, int supplied, Compiler c) =>
+    internal static bool MethodArgumentsFit(Node[] parameters, int supplied, Compiler c, Func<Node, bool> classDefault = null) =>
         supplied <= parameters.Length && parameters.Skip(supplied)
             .All(parameter => CanOmitMethodParameter(parameter, c) || OptionalRecordCandidate(parameter, c) ||
-                DefaultMethodOptions(parameter, c));
+                DefaultMethodOptions(parameter, c) || classDefault?.Invoke(parameter) == true);
     internal readonly HashSet<int> ConstructorRoutingStatements = [];
     internal readonly HashSet<int> ConstructorRoutingNames = [];
     internal readonly HashSet<int> ConstructorEmptyOptions = [];
@@ -85,7 +85,7 @@ internal sealed partial class MlirPlainClasses
         if (!requiredLinkedClasses.SetEquals(LinkedClassLayouts.Values) ||
             !requiredLinkedReads.All(Reads.ContainsKey) || !requiredLinkedWrites.All(Writes.ContainsKey) ||
             !requiredLinkedWrites.IsSubsetOf(provedLinkedWriteValues) ||
-            !requiredLinkedConstructions.All(Constructions.ContainsKey))
+            !requiredLinkedConstructions.All(Constructions.ContainsKey) || !requiredClassDefaultReads.All(Reads.ContainsKey))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A linked class field needs a proven class layout.");
         if (requiredMethodArgumentSites.Count != 0)
         {
@@ -274,6 +274,8 @@ internal sealed partial class MlirPlainClasses
             classMethodSites ??= linked.MethodSites
                 .SelectMany(sites => sites.Calls.Select((call, index) => (call, sites, index)))
                 .ToLookup(entry => entry.call, entry => (entry.sites, entry.index));
+        var methodSites = linked.MethodSites.ToDictionary(sites => sites.Function.symbol);
+        bool HasClassDefault(Node parameter) => linked.Defaults.ContainsKey(parameter.symbol);
         void SelectCandidate(int id)
         {
             if (attempted.Add(id)) SelectClass(id);
@@ -775,7 +777,8 @@ internal sealed partial class MlirPlainClasses
                     if (!valueReturningFunctions.Contains(functionId))
                         voidFunctions.Add(fn.symbol);
                 }
-                if (List(firstParameter).Select(N).Any(param => !RecordPatternParameter(param, c) && (param.kind != NodeKind.Variable ||
+                if (List(firstParameter).Select(N).Any(param => !RecordPatternParameter(param, c) &&
+                    !HasClassDefault(param) && (param.kind != NodeKind.Variable ||
                     param.right != 0 || param.third != 0 ||
                     (param.left != 0 || param.constant && !CanOmitMethodParameter(param, c) &&
                         !OptionalRecordCandidate(param, c)) && !DefaultMethodOptions(param, c))))
@@ -1340,6 +1343,9 @@ internal sealed partial class MlirPlainClasses
                 }
                 if (classFields.TryGetValue(field.Name, out int childClass))
                 {
+                    if (write.kind == NodeKind.Variable && linked.Defaults.TryGetValue(write.symbol, out var fallback) &&
+                        fallback.Source == propertyId && fallback.Target == childClass)
+                        return reads.TryAdd(propertyId, field);
                     if (property.third != 0 || property.children != 0 ||
                         write is not { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
                         write.left != propertyId || incoming[writeId] != 1 ||
@@ -1420,6 +1426,7 @@ internal sealed partial class MlirPlainClasses
             var constructorHelperCalls = new HashSet<int>();
             var linkedWriteValues = new HashSet<int>();
             var methodArgumentSites = new Dictionary<int, int[]>();
+            var classDefaults = new Dictionary<int, ClassDefault>();
 
             bool BindMethodCall(int propertyId, int functionId, bool strict, out int callId)
             {
@@ -1431,7 +1438,7 @@ internal sealed partial class MlirPlainClasses
                 int firstParameter = method.fourth == 0 ? method.children : N(method.fourth).next;
                 if (invocation.kind != NodeKind.Call || invocation.left != propertyId ||
                     List(invocation.children).Any(arg => N(arg).kind == NodeKind.Spread) ||
-                    !MethodArgumentsFit(List(firstParameter).Select(N).ToArray(), List(invocation.children).Count(), c))
+                    !MethodArgumentsFit(List(firstParameter).Select(N).ToArray(), List(invocation.children).Count(), c, HasClassDefault))
                     return false;
                 if ((strict || captures.RootFunctions.ContainsKey(method.symbol)) &&
                     (incoming[callId] > 1 || invocation.right != 0 || invocation.third != 0 || invocation.fourth != 0 ||
@@ -1457,11 +1464,19 @@ internal sealed partial class MlirPlainClasses
                 if (witnesses.Count() != 1) return false;
                 var (sites, index) = witnesses.Single();
                 int position = Array.IndexOf(sites.Arguments[index], argument);
-                if (position < 0) return false;
-                int parameterId = List(sites.Function.children).ElementAt(position);
-                var parameter = N(parameterId);
+                if (position < 0 || !BindInstanceParameter(sites, position, methodCall)) return false;
+                helperArguments.Add(argument);
+                if (ownReceiver && IsName(value.left, constructorReceiver)) constructorHelperCalls.Add(call);
+                return true;
+            }
+
+            bool BindInstanceParameter(RootCallSites sites, int position, bool methodCall)
+            {
+                var parameter = N(List(sites.Function.children).ElementAt(position));
                 int symbol = parameter.symbol;
-                if (!OrdinaryForwardingParameter(parameter) || parameter.constant || parameter.type == 0 ||
+                var fallback = linked.Defaults.GetValueOrDefault(symbol);
+                if (fallback != null && (!methodCall || fallback.Target != nominalSymbol)) return false;
+                if (fallback == null && (!OrdinaryForwardingParameter(parameter) || parameter.constant) || parameter.type == 0 ||
                     get_type(parameter.type, c).kind is not (TypeKind.Shape or TypeKind.Any) ||
                     declarations[symbol].Count() != 1 || !declarations[symbol].Single().Value.IsParameter ||
                     captures.Captured.Contains(symbol) || Instances.ContainsKey(symbol) || LocalInstances.ContainsKey(symbol) ||
@@ -1469,9 +1484,8 @@ internal sealed partial class MlirPlainClasses
                     captures.TypedCallbackBindings.ContainsKey(symbol)) return false;
                 if (helperParameters.TryAdd(symbol, sites.Arguments.Select(actuals => actuals[position]).ToArray()))
                     pendingHelperParameters.Enqueue(symbol);
-                helperArguments.Add(argument);
+                if (fallback != null) classDefaults.TryAdd(symbol, fallback);
                 if (methodCall) methodArgumentSites.TryAdd(sites.Function.symbol, sites.Calls);
-                if (ownReceiver && IsName(value.left, constructorReceiver)) constructorHelperCalls.Add(call);
                 return true;
             }
 
@@ -1702,13 +1716,20 @@ internal sealed partial class MlirPlainClasses
                     if (target.Target != nominalSymbol) continue;
                     var parent = N(Parent(reference));
                     if (parent.kind == NodeKind.Assign && parent.left == reference) continue;
+                    if (parent.kind == NodeKind.Variable && linked.Defaults.TryGetValue(parent.symbol, out var fallback) &&
+                        fallback.Source == reference) continue;
                     if (!Use(reference, false)) return;
                 }
+            foreach (var fallback in linked.Defaults.Values)
+                if (fallback.Target == nominalSymbol &&
+                    (!methodSites.TryGetValue(fallback.Method, out var sites) ||
+                        !BindInstanceParameter(sites, fallback.Position, methodCall: true))) return;
             while (pendingHelperParameters.TryDequeue(out int parameter))
                 if (!names[parameter].All(reference => Use(reference, false))) return;
             // Forwarding cycles are fine once every entry into them comes from a
             // construction or receiver of this exact class.
-            if (helperParameters.Values.Any(actuals => !actuals.All(helperArguments.Contains))) return;
+            if (helperParameters.Any(entry => entry.Value.Any(actual => !helperArguments.Contains(actual) &&
+                !(classDefaults.ContainsKey(entry.Key) && RecordDefaultArgumentMissing(actual, c))))) return;
             foreach (int brand in brands)
                 if (!names[brand].All(reference => privateReferences.Contains(reference) ||
                     Parent(reference) != 0 && (N(Parent(reference)).kind == NodeKind.ClassField && N(Parent(reference)).fourth == reference ||
@@ -1827,6 +1848,12 @@ internal sealed partial class MlirPlainClasses
             if (arrayCallbackFields.Values.Any(targets => !arrayCallbackCalls.ContainsValue(targets))) return;
             foreach (var (method, sites) in methodArgumentSites)
                 requiredMethodArgumentSites.TryAdd(method, sites);
+            foreach (var (parameter, fallback) in classDefaults)
+            {
+                DefaultRecordParameters.Add(parameter);
+                requiredClassDefaultReads.Add(fallback.Source);
+                if (fallback.MayBeMissing) NullableRecordBindings.Add(parameter);
+            }
             if (nominal)
             {
                 LinkedClassLayouts.Add(layout, nominalSymbol);

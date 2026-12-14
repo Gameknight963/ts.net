@@ -11,10 +11,12 @@ internal sealed partial class MlirPlainClasses
     readonly HashSet<int> requiredLinkedReads = [];
     readonly HashSet<int> requiredLinkedConstructions = [];
     readonly Dictionary<int, int[]> requiredMethodArgumentSites = [];
+    readonly HashSet<int> requiredClassDefaultReads = [];
 
     internal static string LinkedClassStorage(int symbol) => $"!tsnet.clr_class<\"class{symbol}\">";
 
     sealed record LinkedField(int Target, Field Field);
+    sealed record ClassDefault(int Source, int Target, int Method, int Position, bool MayBeMissing);
 
     sealed class LinkedClassPlan
     {
@@ -22,6 +24,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly Dictionary<(int Class, int Name), LinkedField> Fields = [];
         internal readonly Dictionary<int, LinkedField> Writes = [];
         internal readonly Dictionary<int, LinkedField> Reads = [];
+        internal readonly Dictionary<int, ClassDefault> Defaults = [];
         internal RootCallSites[] MethodSites = [];
     }
 
@@ -136,6 +139,30 @@ internal sealed partial class MlirPlainClasses
                 KnownInstanceClass(assignment.right) == link.Target)
                 plan.Writes.TryAdd(id, link);
         }
+        foreach (var ((owner, _), function) in instanceMethods)
+        {
+            var method = N(function);
+            if (method.fourth == 0) continue;
+            int receiver = N(method.fourth).symbol;
+            int position = 0;
+            foreach (int id in CallbackNodes(c, N(method.fourth).next))
+            {
+                var parameter = N(id);
+                int argumentPosition = position++;
+                var field = N(parameter.left);
+                if (!OrdinaryDefaultParameter(parameter) || !FieldRead(field) ||
+                    incoming[parameter.left] != 1 || Owner(field.left) != receiver) continue;
+                var linkedField = plan.Reads.GetValueOrDefault(parameter.left);
+                int target = linkedField?.Target ?? initializers.GetValueOrDefault((owner, field.name));
+                if (target == 0 || !declaredFields.TryGetValue((owner, field.name), out var declaration)) continue;
+                // Ordinary child fields are still checked by the existing
+                // constructor initializer proof. A later assignment alone
+                // gives no guarantee that a default read can see a value.
+                if (linkedField == null && N(declaration.right).kind != NodeKind.Construct) continue;
+                plan.Defaults.TryAdd(parameter.symbol, new(parameter.left, target, method.symbol, argumentPosition,
+                    MlirCapturePlan.IsExplicitUndefined(declaration.right, c)));
+            }
+        }
         if (instanceMethods.Count != 0) plan.MethodSites = FindMethodSites().ToArray();
         return plan;
 
@@ -193,10 +220,12 @@ internal sealed partial class MlirPlainClasses
                 if (method.right != 0 || method.internal_continuation) continue;
                 int first = method.fourth == 0 ? method.children : N(method.fourth).next;
                 if (OrdinaryCallSites(c, captures, method.symbol, method with { children = first }, names, incoming,
-                    canOmit: parameter => CanOmitMethodParameter(parameter, c) || DefaultMethodOptions(parameter, c),
-                    supportsDefault: parameter => DefaultMethodOptions(parameter, c), references: sites) is {} calls)
+                    canOmit: parameter => CanOmitMethodParameter(parameter, c) || SupportsDefault(parameter),
+                    supportsDefault: SupportsDefault, references: sites) is {} calls)
                     yield return calls;
             }
         }
+
+        bool SupportsDefault(Node parameter) => DefaultMethodOptions(parameter, c) || plan.Defaults.ContainsKey(parameter.symbol);
     }
 }
