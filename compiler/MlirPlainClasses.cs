@@ -192,7 +192,13 @@ internal sealed partial class MlirPlainClasses
                 if (child != node.fourth) incoming[child]++;
         }
         var declarations = captures.Declarations.ToLookup(entry => entry.Value.Storage.symbol);
-        ILookup<int, (RootCallSites Sites, int Index)> payloadCallSites = null;
+        ILookup<int, (RootCallSites Sites, int Index)> closedHelperSites = null;
+        ILookup<int, (RootCallSites Sites, int Index)> ClosedHelperSites() =>
+            closedHelperSites ??= FindRootCallSites(c, captures, names, functionValues, incoming)
+                .Where(sites => captures.RootFunctions.ContainsKey(sites.Function.symbol) ||
+                    captures.ModuleArrowBindings.ContainsKey(sites.Function.symbol))
+                .SelectMany(sites => sites.Calls.Select((call, index) => (call, sites, index)))
+                .ToLookup(entry => entry.call, entry => (entry.sites, entry.index));
         int Parent(int id) => captures.Parents.at(id);
         bool Binding(int id) => root.ContainsKey(id) && captures.Declarations.TryGetValue(id, out var declaration) &&
             declaration.Scope == 0 && declarations[declaration.Storage.symbol].Count() == 1;
@@ -1295,6 +1301,42 @@ internal sealed partial class MlirPlainClasses
                 return reads.TryAdd(propertyId, field);
             }
             var getterReads = new Dictionary<int, int>();
+            var helperParameters = new Dictionary<int, int[]>();
+            var pendingHelperParameters = new Queue<int>();
+            var helperArguments = new HashSet<int>();
+            var constructorHelperCalls = new HashSet<int>();
+
+            bool ForwardInstance(int source, int argument, int call)
+            {
+                var value = N(source);
+                bool ownReceiver = value.kind == NodeKind.ResolveThis && methodReceivers.Any(method =>
+                    method.Value != 0 && IsName(value.left, method.Value) &&
+                    CallbackOwner(source, c, captures) == get_symbol(method.Key, c).function);
+                if (hasEval || !ownReceiver && !constructions.Contains(source) &&
+                    !(value.kind == NodeKind.Name && (instanceSymbols.Contains(value.symbol) ||
+                        localInstances.Contains(value.symbol) || helperParameters.ContainsKey(value.symbol)))) return false;
+
+                var witnesses = ClosedHelperSites()[call];
+                if (witnesses.Count() != 1) return false;
+                var (sites, index) = witnesses.Single();
+                int position = Array.IndexOf(sites.Arguments[index], argument);
+                if (position < 0) return false;
+                int parameterId = List(sites.Function.children).ElementAt(position);
+                var parameter = N(parameterId);
+                int symbol = parameter.symbol;
+                if (!OrdinaryForwardingParameter(parameter) || parameter.constant || parameter.type == 0 ||
+                    get_type(parameter.type, c).kind is not (TypeKind.Shape or TypeKind.Any) ||
+                    declarations[symbol].Count() != 1 || !declarations[symbol].Single().Value.IsParameter ||
+                    captures.Captured.Contains(symbol) || Instances.ContainsKey(symbol) || LocalInstances.ContainsKey(symbol) ||
+                    payloadBindings.ContainsKey(symbol) || captures.TypedArrayBindings.ContainsKey(symbol) ||
+                    captures.TypedCallbackBindings.ContainsKey(symbol)) return false;
+                if (helperParameters.TryAdd(symbol, sites.Arguments.Select(actuals => actuals[position]).ToArray()))
+                    pendingHelperParameters.Enqueue(symbol);
+                helperArguments.Add(argument);
+                if (ownReceiver && IsName(value.left, constructorReceiver)) constructorHelperCalls.Add(call);
+                return true;
+            }
+
             bool Use(int receiver, bool allowPrivate, bool lexicalSuper = false)
             {
                 int source = receiver;
@@ -1313,6 +1355,8 @@ internal sealed partial class MlirPlainClasses
                     if (propertyId == 0 || incoming[propertyId] != 1) return false;
                     property = N(propertyId);
                 }
+                if (!lexicalSuper && property.kind == NodeKind.Call && property.left != receiver)
+                    return ForwardInstance(source, receiver, propertyId);
                 if (property.kind != NodeKind.Property || property.left != receiver || property.right != 0 || property.name == 0)
                     return false;
                 if (!lexicalSuper && property.fourth == 0 && fields.TryGetValue(property.name, out var field))
@@ -1522,6 +1566,11 @@ internal sealed partial class MlirPlainClasses
             }
             if (baseDefinition != null &&
                 names[inner.symbol].Any(read => read != staticRead && read != resultRead && !superHomes.Contains(read))) return;
+            while (pendingHelperParameters.TryDequeue(out int parameter))
+                if (!names[parameter].All(reference => Use(reference, false))) return;
+            // Forwarding cycles are fine once every entry into them comes from a
+            // construction or receiver of this exact class.
+            if (helperParameters.Values.Any(actuals => !actuals.All(helperArguments.Contains))) return;
             foreach (int brand in brands)
                 if (!names[brand].All(reference => privateReferences.Contains(reference) ||
                     Parent(reference) != 0 && (N(Parent(reference)).kind == NodeKind.ClassField && N(Parent(reference)).fourth == reference ||
@@ -1547,13 +1596,9 @@ internal sealed partial class MlirPlainClasses
                     captures.WeakMapKeyArguments.Contains(use.Syntax))) continue;
                 else if (consumer.kind == NodeKind.Call && consumer.left != use.Syntax)
                 {
-                    payloadCallSites ??= FindRootCallSites(c, captures, names, functionValues, incoming)
-                        .Where(sites => captures.RootFunctions.ContainsKey(sites.Function.symbol) ||
-                            captures.ModuleArrowBindings.ContainsKey(sites.Function.symbol))
-                        .SelectMany(sites => sites.Calls.Select((call, index) => (call, sites, index)))
-                        .ToLookup(entry => entry.call, entry => (entry.sites, entry.index));
-                    if (payloadCallSites[parent].Count() != 1) return;
-                    var (sites, index) = payloadCallSites[parent].Single();
+                    var witnesses = ClosedHelperSites()[parent];
+                    if (witnesses.Count() != 1) return;
+                    var (sites, index) = witnesses.Single();
                     if (!BindPayloadArgument(use.Syntax, use.Layout, sites, index)) return;
                 }
                 else if (N(use.Syntax).kind != NodeKind.Assign || parent != 0 &&
@@ -1582,7 +1627,8 @@ internal sealed partial class MlirPlainClasses
             }
 
             var checkedArrays = new Dictionary<int, ArrayField>();
-            var memberInvocations = calls.Keys.Concat(getterReads.Keys);
+            if (helperParameters.Keys.Any(payloadBindings.ContainsKey)) return;
+            var memberInvocations = calls.Keys.Concat(getterReads.Keys).Concat(constructorHelperCalls);
             foreach (var (name, callback) in callbackFields)
             {
                 if (callback.Store == 0 || callback.Optional && !presentCallbackFields.Contains(name)) continue;
@@ -1693,6 +1739,7 @@ internal sealed partial class MlirPlainClasses
             StaticGettersNeedingReturnTypes.UnionWith(gettersNeedingTypes);
             foreach (int symbol in instanceSymbols) Instances.Add(symbol, layout);
             foreach (int symbol in localInstances) LocalInstances.Add(symbol, layout);
+            foreach (int symbol in helperParameters.Keys) LocalInstances.Add(symbol, layout);
             foreach (var (symbol, literal) in lists)
             {
                 Lists.Add(symbol, layout);
