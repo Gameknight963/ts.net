@@ -12,6 +12,7 @@ internal sealed partial class MlirPlainClasses
     readonly HashSet<int> requiredLinkedConstructions = [];
     readonly Dictionary<int, int[]> requiredMethodArgumentSites = [];
     readonly HashSet<int> requiredClassDefaultReads = [];
+    readonly HashSet<int> requiredExternalRecordStores = [];
 
     internal static string LinkedClassStorage(int symbol) => $"!tsnet.clr_class<\"class{symbol}\">";
 
@@ -33,6 +34,8 @@ internal sealed partial class MlirPlainClasses
         internal readonly Dictionary<int, Dictionary<int, int>> DefaultClassMembers = [];
         internal readonly HashSet<int> SharedOptionClasses = [];
         internal readonly Dictionary<int, int> PayloadCopies = [];
+        internal readonly Dictionary<(int Class, int Name), Field> ExternalRecordFields = [];
+        internal readonly HashSet<int> ExternalRecordStores = [];
         internal RootCallSites[] MethodSites = [];
     }
 
@@ -239,6 +242,36 @@ internal sealed partial class MlirPlainClasses
             plan.Classes.Add(target);
             plan.PayloadCopies.Add(id, assignment.right);
         }
+        var localLiterals = captures.Declarations.Values
+            .Where(binding => !binding.IsParameter && !binding.IsVar &&
+                binding.Source is { kind: NodeKind.Variable, constant: true, left: not 0 } &&
+                N(binding.Source.left).kind == NodeKind.Object)
+            .ToLookup(binding => binding.Storage.symbol, binding => binding.Source.left);
+        foreach (int id in assignments)
+        {
+            var assignment = N(id);
+            var destination = N(assignment.left);
+            var child = N(destination.left);
+            int receiver = Owner(child.left);
+            if (!FieldRead(destination) || !FieldRead(child) ||
+                incoming[assignment.left] != 1 || incoming[destination.left] != 1 || incoming[assignment.right] != 1 ||
+                !receivers.TryGetValue(receiver, out int owner) ||
+                CallbackOwner(id, c, captures) != soleFunction(classes[owner].Class.right) ||
+                !initializers.TryGetValue((owner, child.name), out int target) ||
+                !declaredFields.TryGetValue((target, destination.name), out var field) ||
+                !MlirCapturePlan.IsExplicitUndefined(field.right, c) || InheritedObjectProperty(destination.name, c) ||
+                plan.Fields.ContainsKey((target, destination.name))) continue;
+            var value = N(assignment.right);
+            int literal = value.kind == NodeKind.Name && localLiterals[value.symbol].Count() == 1
+                ? localLiterals[value.symbol].Single() : assignment.right;
+            if (LiteralFields(literal, c, allowNested: true) is not {} layout) continue;
+            if (!AddField(owner, child.name, target)) return new();
+            plan.Classes.Add(owner);
+            plan.Classes.Add(target);
+            // The seed only proposes a layout. SelectClass checks every store and use.
+            plan.ExternalRecordFields.TryAdd((target, destination.name), new(destination.name, field.right, null, layout));
+            plan.ExternalRecordStores.Add(id);
+        }
         var constructedBindings = new Dictionary<int, int>();
         foreach (var group in captures.Declarations.Values.ToLookup(binding => binding.Storage.symbol))
         {
@@ -319,6 +352,7 @@ internal sealed partial class MlirPlainClasses
 
         bool AddField(int symbol, int name, int target)
         {
+            if (plan.ExternalRecordFields.ContainsKey((symbol, name))) return false;
             if (plan.Fields.TryGetValue((symbol, name), out var existing)) return existing.Target == target;
             var field = declaredFields[(symbol, name)];
             plan.Fields.Add((symbol, name), new(target, new(name, field.right, LinkedClassStorage(target))));

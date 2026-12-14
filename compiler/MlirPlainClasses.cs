@@ -121,6 +121,8 @@ internal sealed partial class MlirPlainClasses
             !requiredLinkedWrites.IsSubsetOf(provedLinkedWriteValues) ||
             !requiredLinkedConstructions.All(Constructions.ContainsKey) || !requiredClassDefaultReads.All(Reads.ContainsKey))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A linked class field needs a proven class layout.");
+        if (!requiredExternalRecordStores.All(Writes.ContainsKey))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A linked class record field needs a proven layout at every store.");
         if (requiredMethodArgumentSites.Count != 0)
         {
             var incoming = RecordIncomingEdges(c);
@@ -331,6 +333,7 @@ internal sealed partial class MlirPlainClasses
             requiredLinkedClasses.UnionWith(linked.Classes);
             requiredLinkedWrites.UnionWith(linked.Writes.Keys);
             requiredLinkedConstructions.UnionWith(linked.OptionConstructions.Keys);
+            requiredExternalRecordStores.UnionWith(linked.ExternalRecordStores);
             foreach (var (write, read) in linked.PayloadCopies) requiredPayloadCopies.Add(write, read);
         }
         ILookup<int, (RootCallSites Sites, int Index)> classMethodSites = null;
@@ -548,6 +551,11 @@ internal sealed partial class MlirPlainClasses
                 {
                     if (!IsFieldName(field.name) || UsesFieldReceiver(field.right) ||
                         !fields.TryAdd(field.name, link.Field)) return;
+                    continue;
+                }
+                if (nominal && linked.ExternalRecordFields.TryGetValue((nominalSymbol, field.name), out var external))
+                {
+                    if (!IsFieldName(field.name) || !fields.TryAdd(field.name, external)) return;
                     continue;
                 }
                 var initializer = N(field.right);
@@ -1597,6 +1605,8 @@ internal sealed partial class MlirPlainClasses
 
             var classFieldCalls = new HashSet<int>();
             bool NominalOption(Field field) => field.Storage?.StartsWith("!tsnet.clr_class<", StringComparison.Ordinal) == true;
+            bool ExternalRecord(Field field) =>
+                ReferenceEquals(linked.ExternalRecordFields.GetValueOrDefault((nominalSymbol, field.Name)), field);
             bool UseField(int receiver, int propertyId, Field field)
             {
                 int writeId = Parent(propertyId);
@@ -1701,9 +1711,11 @@ internal sealed partial class MlirPlainClasses
                     });
                     if (!fits) return false;
                     if (N(receiver).kind == NodeKind.Index) nullableIndices.Add(receiver);
+                    if (ExternalRecord(field) && !IsDiscardedExpression(writeId, c, captures, incoming)) return false;
                     if (field.Nested != null) payloadUses.Enqueue((writeId, field.Nested));
                     return writes.TryAdd(writeId, field);
                 }
+                if (ExternalRecord(field) && (write.kind != NodeKind.Property || write.left != propertyId)) return false;
                 if (field.Nested != null) payloadUses.Enqueue((propertyId, field.Nested));
                 else if (!ReadOnlyUse(propertyId, c, captures.Parents, stopAtOuterProperty: field.ArraySlot != 0 || PayloadArray(field))) return false;
                 return reads.TryAdd(propertyId, field);
@@ -2440,7 +2452,8 @@ internal sealed partial class MlirPlainClasses
             foreach (var (read, field) in reads)
             {
                 Reads.Add(read, field);
-                if (nominal && linked.Reads.ContainsKey(read) && MlirCapturePlan.IsExplicitUndefined(field.Initializer, c))
+                if (ExternalRecord(field) ||
+                    nominal && linked.Reads.ContainsKey(read) && MlirCapturePlan.IsExplicitUndefined(field.Initializer, c))
                     RecursiveRecordReads.Add(read);
                 if (PayloadArray(field))
                 {
