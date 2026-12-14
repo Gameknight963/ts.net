@@ -581,6 +581,7 @@ try {
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
         'mlir-typed-class-list-record-producers',
         'mlir-typed-class-list-guarded-producers','mlir-typed-class-list-guarded-producers-unguarded',
+        'mlir-typed-class-list-guarded-producers-destructuring',
         'mlir-typed-class-union-record-lists','mlir-typed-class-union-record-lists-own-keys',
         'mlir-typed-class-record-list-missing-write',
         'mlir-typed-class-list-returns','mlir-typed-class-list-returns-sparse-write',
@@ -1044,6 +1045,17 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different class-owned union lists'
+            }
+        }
+        if($fixture -eq 'mlir-typed-class-list-guarded-producers-destructuring'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $body=[regex]::Match($typedOutput,'(?ms)^  func\.func private @TextRenderer_text_f\d+\([^\r\n]+!tsnet\.clr_record<.*?^  \}').Value
+            if(!$body.Contains('"tsnet.clr_record_read"') -or $typedOutput -notmatch 'func\.call @TextRenderer_text_f\d+\('){
+                throw 'Expected a direct call and field read when destructuring a guarded producer row'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different guarded record destructuring'
             }
         }
         if($fixture -eq 'mlir-typed-class-list-guarded-producers'){

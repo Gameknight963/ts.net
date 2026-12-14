@@ -1462,6 +1462,7 @@ internal sealed partial class MlirPlainClasses
                 foreach (int reference in names[symbol])
                     if (CollectOptionalRecordUse(binding, optional, reference)) consumed.Add(reference);
 
+        var guardedProducerInputs = new HashSet<RecordBinding>();
         foreach (var (list, item, argument) in guardedPushes)
         {
             if (!ProvePresentRecordRead(item, argument) || !consumed.Add(argument))
@@ -1472,6 +1473,11 @@ internal sealed partial class MlirPlainClasses
             // The guard proves that this particular element is present.
             // Share the layout without propagating the cursor's nullability.
             Connect(list, item);
+            var pending = new Stack<RecordBinding>();
+            pending.Push(item);
+            while (pending.TryPop(out var source))
+                if (guardedProducerInputs.Add(source))
+                    foreach (var input in source.ValueInputs) pending.Push(input);
         }
 
         bool foundProjections;
@@ -2082,6 +2088,15 @@ internal sealed partial class MlirPlainClasses
         }
         bool HasMissingInputOtherThanTrackedReturn(RecordBinding binding) => binding.HasMissingInput &&
             (!directRecordResults.Contains(binding) || binding.HasUntrackedMissingInput);
+
+        bool MissingOnlyFromGuardedProducer(RecordBinding binding)
+        {
+            if (!guardedProducerInputs.Contains(binding) || !directRecordResults.Contains(binding) ||
+                !binding.MayReceiveMissingRecord || binding.HasNullInput || binding.HasUntrackedMissingInput)
+                return false;
+            factoryReturns ??= returned.ToLookup(site => site.Binding, site => site.Expression);
+            return binding.Missing.All(exit => MlirCapturePlan.IsExplicitUndefined(exit, c) && factoryReturns[binding].Contains(exit));
+        }
         bool HasTrackedLocalUndefined(RecordBinding binding) => IsMutableRecordLocal(binding) &&
             binding.HasMissingInput && !binding.HasUntrackedMissingInput;
         bool NullReceiversAreGuarded(RecordBinding binding)
@@ -2655,8 +2670,12 @@ internal sealed partial class MlirPlainClasses
                 NumericSelections(keys, name => fields.GetValueOrDefault(name)) == null))) continue;
             if (component.Any(binding => binding.Patterns.Count != 0))
             {
-                if (component.Any(binding => binding.Missing.Count != 0)) continue;
                 bool listPatterns = component.Any(binding => binding.List != null);
+                var missing = component.Where(binding => binding.Missing.Count != 0).ToArray();
+                // Only the present value flows from a guarded push into the list.
+                if (missing.Length != 0 && (!listPatterns ||
+                    missing.Any(binding => !MissingOnlyFromGuardedProducer(binding)) ||
+                    nullable.Any(binding => binding.Patterns.Count != 0))) continue;
                 if (listPatterns && component.Any(binding =>
                     binding.List != null && (binding.List.Sparse || binding.List.NullableItem != 0 ||
                         indexedSpreadInputs.ContainsKey(binding)) ||
