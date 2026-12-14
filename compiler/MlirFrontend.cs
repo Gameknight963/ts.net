@@ -2167,6 +2167,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Block: for (int child = n.children; child != 0; child = N(child).next) Collect(child); break;
                 case NodeKind.Variable:
                     if (owner.StaticBindingType(n.symbol) == null &&
+                        !owner.captures.PlainClasses.NullishOptionInitializers.ContainsKey(id) &&
                         !owner.captures.UnusedWeakMapDeclarations.Contains(id) &&
                         !owner.captures.OmittedOptionAliases.Contains(n.symbol) &&
                         !owner.captures.EmptyOptionLocals.Contains(n.symbol) &&
@@ -2181,7 +2182,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     break;
                 case NodeKind.AsyncBindingScope: break;
                 case NodeKind.Destructure: CollectPattern(id); break;
-                case NodeKind.If: Collect(n.right); Collect(n.third); break;
+                case NodeKind.If:
+                    if (!owner.captures.PlainClasses.NullishOptionBranches.Contains(id)) Collect(n.right);
+                    Collect(n.third);
+                    break;
                 case NodeKind.Try: Collect(n.left); Collect(n.right); Collect(n.third); break;
                 case NodeKind.Label: Collect(n.left); break;
                 case NodeKind.For:
@@ -4019,6 +4023,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Variable:
                 {
+                    if (owner.captures.PlainClasses.NullishOptionInitializers.TryGetValue(id, out int nullishBase))
+                    {
+                        DiscardExpression(nullishBase);
+                        break;
+                    }
                     if (owner.captures.UnusedWeakMapDeclarations.Contains(id)) break;
                     if (owner.captures.OmittedOptionAliases.Contains(n.symbol) || owner.captures.EmptyOptionLocals.Contains(n.symbol)) break;
                     if (owner.captures.ElidedLocalFunctionBindings.Contains(n.symbol)) break;

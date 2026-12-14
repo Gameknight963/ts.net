@@ -552,6 +552,7 @@ try {
         'mlir-typed-static-optional-record','mlir-typed-static-constructor-options','mlir-typed-static-constructor-options-mutation',
         'mlir-typed-static-constructor-options-live',
         'mlir-typed-constructor-option-backreference','mlir-typed-constructor-option-backreference-replaced',
+        'mlir-typed-null-constructor-option-guard','mlir-typed-null-constructor-option-guard-replaced',
         'mlir-typed-record-parameters-destructuring','mlir-typed-record-parameters-destructuring-getter',
         'mlir-typed-generic-class-construction','mlir-typed-generic-class-construction-mixed',
         'mlir-typed-class-method-arguments','mlir-typed-class-method-mixed-arguments',
@@ -606,6 +607,7 @@ try {
                 'mlir-typed-static-constructor-options-mutation',
                 'mlir-typed-static-constructor-options-live',
                 'mlir-typed-constructor-option-backreference-replaced',
+                'mlir-typed-null-constructor-option-guard-replaced',
                 'mlir-typed-guarded-function-variants-escape','mlir-typed-guarded-function-variants-union',
                 'mlir-typed-nested-string-field-map-sparse','mlir-typed-nested-string-field-map-undefined',
                 'mlir-typed-nested-string-map-other-field','mlir-typed-nested-string-map-write',
@@ -743,6 +745,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different static array calls'
+            }
+        }
+        if($fixture -eq 'mlir-typed-null-constructor-option-guard'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $render=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Parser_render_f\d+\(.*?^  \}').Value
+            if($render -notmatch '"tsnet\.clr_record_read"\([^\r\n]+ -> !tsnet\.primitive_value' -or
+                $render -match 'func\.call @__tsnet_(?:call|invoke|has_own|index_get)'){
+                throw 'Expected the base field read without the disabled extension call'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different extension guards'
             }
         }
         if($fixture -eq 'mlir-typed-constructor-option-backreference'){

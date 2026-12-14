@@ -245,6 +245,9 @@ internal sealed partial class MlirPlainClasses
         bool HasNestedFunctions(int method) => (nestedFunctionOwners ??= List(c.functions)
             .Concat(functionValues.SelectMany(group => group))
             .Select(function => CallbackOwner(captures.Parents.at(function), c, captures)).ToHashSet()).Contains(method);
+        HashSet<int> functionsWithVar = null;
+        bool HasVar(int method) => (functionsWithVar ??= captures.Declarations.Where(entry => entry.Value.IsVar)
+            .Select(entry => CallbackOwner(entry.Key, c, captures)).ToHashSet()).Contains(method);
         ILookup<int, (RootCallSites Sites, int Index)> ClosedHelperSites() =>
             closedHelperSites ??= FindRootCallSites(c, captures, names, functionValues, incoming)
                 .Where(sites => captures.RootFunctions.ContainsKey(sites.Function.symbol) ||
@@ -1867,6 +1870,31 @@ internal sealed partial class MlirPlainClasses
                     !Use(construction, false)) return;
             foreach (int symbol in instanceSymbols.Concat(localInstances))
                 if (!names[symbol].All(reference => listItems.Contains(reference) || Use(reference, false))) return;
+            var nullishGuards = new List<NullishOptionGuard>();
+            var skippedOptionBranches = new HashSet<int>();
+            if (constructorRecordFields.Count != 0)
+                foreach (int receiver in methodReceivers.Values.Where(symbol => symbol != 0))
+                foreach (int reference in names[receiver])
+                {
+                    int resolve = Parent(reference), recordId = Parent(resolve), memberId = Parent(recordId);
+                    var record = N(recordId);
+                    var member = N(memberId);
+                    if (N(resolve) is not { kind: NodeKind.ResolveThis, constant: false } self || self.left != reference ||
+                        record.kind != NodeKind.Property || record.left != resolve ||
+                        member.kind != NodeKind.Property || member.left != recordId ||
+                        !constructorRecordFields.ContainsKey(record.name) ||
+                        fields[record.name].Nested.FirstOrDefault(field => field.Name == member.name) is not
+                            { Storage: MlirCapturePlan.PrimitiveValueStorage, Initializer: not 0 } leaf ||
+                        N(leaf.Initializer).kind != NodeKind.Null ||
+                        FindNullishOptionGuard(memberId, c, captures, names, incoming) is not {} guard ||
+                        !LocalConstant(guard.Declaration)) continue;
+                    int owner = CallbackOwner(reference, c, captures);
+                    if (owner == 0 || HasNestedFunctions(owner) || HasVar(owner)) continue;
+                    nullishGuards.Add(guard);
+                    skippedOptionBranches.UnionWith(guard.Skipped);
+                }
+            bool SkipOptionUse(int syntax) => InNullishOptionBranch(syntax, skippedOptionBranches, c, captures, incoming);
+
             var superReceivers = new Dictionary<int, int>();
             var superHomes = new HashSet<int>();
             foreach (var (method, receiver) in methodReceivers)
@@ -1874,6 +1902,7 @@ internal sealed partial class MlirPlainClasses
                 if (receiver == 0) continue;
                 foreach (int reference in names[receiver])
                 {
+                    if (SkipOptionUse(reference)) continue;
                     int resolve = Parent(reference);
                     if (baseDefinition != null && !baseMethodSymbols.Contains(method) && resolve != 0 &&
                         N(resolve) is { kind: NodeKind.SuperBase, constant: false, third: 0, fourth: 0, children: 0 } super &&
@@ -1920,6 +1949,7 @@ internal sealed partial class MlirPlainClasses
             if (hasEval && payloadLiterals.Count != 0) return;
             while (payloadUses.TryDequeue(out var use))
             {
+                if (SkipOptionUse(use.Syntax)) continue;
                 int parent = Parent(use.Syntax);
                 var consumer = parent != 0 ? N(parent) : default;
                 if (parent != 0 && consumer.kind == NodeKind.Property && consumer.left == use.Syntax &&
@@ -1975,6 +2005,11 @@ internal sealed partial class MlirPlainClasses
                 if (value.kind == NodeKind.Assign && (!writes.TryGetValue(syntax, out var write) ||
                     write.Nested == null || !MatchPayloadLayout(write.Nested, expected))) return;
             }
+            // Each base must still be a proved field read. The payload plan
+            // checks all live producers and stores before publishing any guard.
+            if (nullishGuards.Any(guard => reads.GetValueOrDefault(guard.Base) is not
+                { Storage: MlirCapturePlan.PrimitiveValueStorage, Initializer: not 0 } field ||
+                N(field.Initializer).kind != NodeKind.Null)) return;
 
             var checkedArrays = new Dictionary<int, ArrayField>();
             if (helperParameters.Keys.Any(payloadBindings.ContainsKey)) return;
@@ -2147,6 +2182,13 @@ internal sealed partial class MlirPlainClasses
             foreach (var field in layout)
                 if (classFields.ContainsKey(field.Name)) unclaimedClassFieldConstructions.Remove(field.Initializer);
             foreach (var (read, target) in staticReads) StaticGetterReads.Add(read, target);
+            foreach (var guard in nullishGuards)
+            {
+                if (!captures.KnownBranches.TryAdd(guard.Statement, false) && captures.KnownBranches[guard.Statement])
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. Branch proofs disagree.");
+                NullishOptionInitializers.Add(guard.Declaration, guard.Base);
+                NullishOptionBranches.Add(guard.Statement);
+            }
             foreach (var (callId, target) in staticCalls) StaticMethodCalls.Add(callId, target);
             foreach (var (symbol, alias) in staticAliases)
             {
