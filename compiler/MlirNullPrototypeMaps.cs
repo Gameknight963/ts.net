@@ -247,8 +247,19 @@ internal sealed partial class MlirPlainClasses
         bool StringKey(int id) => incoming[id] == 1 &&
             (LiteralKey(N(id), c) != 0 || N(id).type != 0 && get_type(N(id).type, c).kind == TypeKind.String);
 
-        string StringFieldStorage(int id) => N(id).type != 0 && get_type(N(id).type, c).kind == TypeKind.String
+        string StringFieldStorage(int id) => OptionalStringValue(id)
             ? "!tsnet.optional_string" : null;
+
+        bool OptionalStringValue(int id, int budget = 16)
+        {
+            if (id == 0 || budget == 0) return false;
+            var value = N(id);
+            if (value.kind == NodeKind.Conditional)
+                return incoming[value.right] == 1 && incoming[value.third] == 1 &&
+                    OptionalStringValue(value.right, budget - 1) && OptionalStringValue(value.third, budget - 1);
+            return MlirCapturePlan.IsExplicitUndefined(id, c) ||
+                value.type != 0 && get_type(value.type, c).kind == TypeKind.String;
+        }
 
         bool HasOwnCall(int id)
         {

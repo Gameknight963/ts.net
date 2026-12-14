@@ -1,7 +1,7 @@
 export {};
 
 type Token = { text: string };
-type Link = { href: string; title: string };
+type Link = { href: string; title?: string };
 type Links = Record<string, Link>;
 type Tokens = Token[] & { links: Links };
 
@@ -10,7 +10,7 @@ function store(links: Links, label: string, href: string, remaining: number): vo
         store(links, label, href, remaining - 1);
         return;
     }
-    links[label] = { href, title: "reference" };
+    links[label] = { href, title: label === "__proto__" ? undefined : observed("stored title", "reference") };
 }
 
 function outputLink(link: Link | undefined): string {
