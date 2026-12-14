@@ -3,7 +3,7 @@ function unusedDependency(): string {
 }
 
 export class Renderer {
-    private offset: number;
+    offset: number;
 
     constructor(offset: number) {
         console.log("constructor", offset);

@@ -165,7 +165,8 @@ func (b *irBuilder) unusedClassMethods(entry *ast.SourceFile, files []*ast.Sourc
 				break
 			}
 			for _, use := range references[binding] {
-				if use != declaration.Name() && !memberUse(use, false) {
+				// Defined fields are own data properties on the closed instance.
+				if use != declaration.Name() && !memberUse(use, true) {
 					closed = false
 					break
 				}

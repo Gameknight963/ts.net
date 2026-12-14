@@ -11,9 +11,10 @@ func TestUnusedClassMethods(t *testing.T) {
 	const imports = `import { Render as Renderer } from "./renderer.js";`
 	const source = `
 export class Render {
+    value: number = 5;
     constructor() {}
     live(): number { return this.helper(); }
-    helper(): number { return 5; }
+    helper(): number { return this.value; }
     hidden(): number { return 7; }
 }
 `
@@ -23,6 +24,12 @@ export class Render {
 	}{
 		{"direct", source, `console.log(new Renderer().live());`, true},
 		{"local", source, `const renderer = new Renderer(); console.log(renderer.live());`, true},
+		{"assign own field", source, `const renderer = new Renderer(); renderer.value = 8; console.log(renderer.live());`, true},
+		{"read method in field assignment", source, `const renderer = new Renderer(); renderer.value = renderer.hidden(); console.log(renderer.live());`, false},
+		{"assign computed field", source, `const renderer = new Renderer(); renderer["value"] = 8; console.log(renderer.live());`, false},
+		{"assign field then reflect", source, `const renderer = new Renderer(); renderer.value = 8; console.log(Reflect.get(renderer, "hidden").call(renderer));`, false},
+		{"replace method", source, `const renderer = new Renderer(); renderer.hidden = () => 8; console.log(renderer.hidden());`, false},
+		{"delete field then assign", source, `const renderer = new Renderer(); Reflect.deleteProperty(renderer, "value"); renderer.value = 8; console.log(renderer.live());`, false},
 		{"reflective member", source, `const renderer = new Renderer(); console.log(Reflect.get(renderer, "hidden").call(renderer));`, false},
 		{"escaped constructor", source, `console.log(Reflect.get(Renderer.prototype, "hidden"));`, false},
 		{"exported class", source, `export { Renderer }; console.log(new Renderer().live());`, false},
