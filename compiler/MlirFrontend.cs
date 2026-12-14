@@ -3064,6 +3064,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (owner.captures.PlainClasses.TupleMapCreations.TryGetValue(id, out var tupleMapFields))
                 return CreateTupleMap(id, tupleMapFields);
             if (owner.captures.PlainClasses.TupleMapReads.Contains(id)) return ReadTupleMap(N(id));
+            if (owner.captures.PlainClasses.RecordMapReads.Contains(id)) return LookupRecordMap(N(id));
+            if (owner.captures.PlainClasses.RecordMapMembershipTests.Contains(id)) return TestRecordMapMembership(N(id));
             if (owner.captures.PlainClasses.TupleMapPayloadReads.TryGetValue(id, out var payload))
                 return ReadClrField(Read(N(id)), payload);
             if (owner.captures.PlainClasses.TupleMapDirectoryReads.TryGetValue(id, out var directory))

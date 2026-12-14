@@ -383,6 +383,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanUncalledPrivateArrows(c);
             result.PlanProvisionalLocalStringArrays(c);
             result.PlainClasses.SelectRecordArguments(c, result);
+            result.PlainClasses.SelectNullPrototypeRecordMaps(c, result);
             if (result.SingletonListParameters.Values.Any(plan => !result.PlainClasses.SingletonListWrites.Contains(plan.Assignment)))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A singleton list needs a proven record layout and read-only uses.");
             result.ValidateArrayGuardRecordReads(c);

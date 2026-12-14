@@ -71,7 +71,8 @@ internal sealed partial class MlirPlainClasses
         var ids = Enumerable.Range(1, c.node_store.count());
         int[] incoming = null;
         var bindingsWithLiterals = captures.Declarations.Select(pair =>
-            (Binding: pair.Key, Creation: pair.Value.Source.left, NullPrototype: NullPrototypeCall(pair.Value.Source.left)))
+            (Binding: pair.Key, Creation: pair.Value.Source.left,
+                NullPrototype: NullPrototypeRecordMapCall(pair.Value.Source.left, c, ref incoming)))
             .Where(candidate => candidate.NullPrototype != 0 || DirectoryLiteral(candidate.Creation) &&
                 (N(candidate.Creation).children == 0 || HasMapInitializers(candidate.Creation)));
         var literalArguments = ids.Where(id => N(id).kind == NodeKind.Object &&
@@ -559,26 +560,6 @@ internal sealed partial class MlirPlainClasses
             return true;
         }
 
-        int NullPrototypeCall(int id)
-        {
-            var node = N(id);
-            while (node is { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0, type: not 0 } &&
-                get_type(node.type, c).kind is TypeKind.Shape or TypeKind.Any or TypeKind.Unknown &&
-                is_text(get_token(node.token, c).text, "as", c))
-            {
-                incoming ??= RecordIncomingEdges(c);
-                if (incoming[id] != 1) return 0;
-                id = node.left;
-                node = N(id);
-            }
-            if (!ObjectCreateCall(node, c)) return 0;
-            incoming ??= RecordIncomingEdges(c);
-            if (incoming[id] != 1 || incoming[node.left] != 1 ||
-                incoming[N(node.left).left] != 1 || incoming[node.children] != 1) return 0;
-            return N(node.children) is { kind: NodeKind.Null, left: 0, right: 0, third: 0, fourth: 0, children: 0, next: 0 }
-                ? id : 0;
-        }
-
         bool ExposesObject(int id)
         {
             var node = N(id);
@@ -646,6 +627,27 @@ internal sealed partial class MlirPlainClasses
                 is_text(get_token(value.token, c).text, "+", c) &&
                 SafePrefixedEnumerationKey(value.left, value.right, c, captures, declarations, names, incoming, ClosedFunctions);
         }
+    }
+
+    static int NullPrototypeRecordMapCall(int id, Compiler c, ref int[] incoming)
+    {
+        Node N(int entry) => entry == 0 ? default : get_node(entry, c);
+        var node = N(id);
+        while (node is { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0, type: not 0 } &&
+            get_type(node.type, c).kind is TypeKind.Shape or TypeKind.Any or TypeKind.Unknown &&
+            is_text(get_token(node.token, c).text, "as", c))
+        {
+            incoming ??= RecordIncomingEdges(c);
+            if (incoming[id] != 1) return 0;
+            id = node.left;
+            node = N(id);
+        }
+        if (!ObjectCreateCall(node, c)) return 0;
+        incoming ??= RecordIncomingEdges(c);
+        if (incoming[id] != 1 || incoming[node.left] != 1 ||
+            incoming[N(node.left).left] != 1 || incoming[node.children] != 1) return 0;
+        return N(node.children) is { kind: NodeKind.Null, left: 0, right: 0, third: 0, fourth: 0, children: 0, next: 0 }
+            ? id : 0;
     }
 
     internal static bool KeyHasLiteralAffix(Node expression, Compiler c)
@@ -729,13 +731,26 @@ internal sealed partial class MlirFrontend
 
         Value ReadTupleMap(Node access)
         {
-            var receiver = N(access.left);
-            string type = owner.PlainClassType(owner.captures.PlainClasses.TupleMaps[receiver.symbol].Fields);
-            var map = Expression(access.left);
-            var key = TupleMapKey(access);
-            var tuple = Instruction($"\"tsnet.clr_record_map_read\"({map.Name}, {key.Name}) : ({map.Type}, {key.Type}) -> {type}", type);
-            Effect("__tsnet_require_iterable_value", Not(RecordsEqual(tuple, MissingRecord(type))));
+            var tuple = LookupRecordMap(access);
+            Effect("__tsnet_require_iterable_value", Not(RecordsEqual(tuple, MissingRecord(tuple.Type))));
             return tuple;
+        }
+
+        Value LookupRecordMap(Value map, int symbol, Value key)
+        {
+            string type = owner.PlainClassType(owner.captures.PlainClasses.TupleMaps[symbol].Fields);
+            return Instruction($"\"tsnet.clr_record_map_read\"({map.Name}, {key.Name}) : ({map.Type}, {key.Type}) -> {type}", type);
+        }
+
+        Value LookupRecordMap(Node access) =>
+            LookupRecordMap(Expression(access.left), N(access.left).symbol, TupleMapKey(access));
+
+        Value TestRecordMapMembership(Node call)
+        {
+            int receiver = call.children;
+            var record = LookupRecordMap(Expression(receiver), N(receiver).symbol,
+                StringOperandOr(N(receiver).next, "undefined"));
+            return Not(RecordsEqual(record, MissingRecord(record.Type)));
         }
 
         Value WriteTupleMap(Node assignment)

@@ -556,6 +556,7 @@ try {
         'mlir-typed-copy-constructor-options','mlir-typed-copy-constructor-options-separate-defaults',
         'mlir-typed-nullable-class-method-argument','mlir-typed-nullable-class-method-argument-null',
         'mlir-typed-surplus-method-arguments','mlir-typed-surplus-method-arguments-observed',
+        'mlir-typed-link-dictionaries','mlir-typed-link-dictionaries-escape',
         'mlir-typed-record-parameters-destructuring','mlir-typed-record-parameters-destructuring-getter',
         'mlir-typed-generic-class-construction','mlir-typed-generic-class-construction-mixed',
         'mlir-typed-class-method-arguments','mlir-typed-class-method-mixed-arguments',
@@ -614,6 +615,7 @@ try {
                 'mlir-typed-copy-constructor-options-separate-defaults',
                 'mlir-typed-nullable-class-method-argument-null',
                 'mlir-typed-surplus-method-arguments-observed',
+                'mlir-typed-link-dictionaries-escape',
                 'mlir-typed-guarded-function-variants-escape','mlir-typed-guarded-function-variants-union',
                 'mlir-typed-nested-string-field-map-sparse','mlir-typed-nested-string-field-map-undefined',
                 'mlir-typed-nested-string-map-other-field','mlir-typed-nested-string-map-write',
@@ -751,6 +753,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different static array calls'
+            }
+        }
+        if($fixture -eq 'mlir-typed-link-dictionaries'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch '"tsnet\.clr_record_map_new"' -or
+                $typedOutput -notmatch '"tsnet\.clr_record_map_read"' -or
+                $typedOutput -notmatch '"tsnet\.clr_record_map_write"' -or
+                $typedOutput -match 'func\.call @__tsnet_index_(get|set)'){
+                throw 'Expected direct dictionary operations for links'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different dictionary operations'
             }
         }
         if($fixture -eq 'mlir-typed-surplus-method-arguments'){
