@@ -539,6 +539,7 @@ try {
         'mlir-typed-regexp-profile-helpers','mlir-typed-regexp-profile-helpers-incompatible',
         'mlir-typed-class-static-methods','mlir-typed-class-static-methods-mutation',
         'mlir-typed-class-unused-static-getter','mlir-typed-class-unused-static-getter-escape',
+        'mlir-typed-class-static-getter-regexp',
         'mlir-typed-class-unused-instance-method','mlir-typed-class-unused-instance-method-observed',
         'mlir-typed-imported-class-methods','mlir-typed-imported-class-methods-observed',
         'mlir-typed-class-static-construction','mlir-typed-class-static-construction-alias',
@@ -852,12 +853,24 @@ try {
         if($fixture -eq 'mlir-typed-class-unused-static-getter'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func.call @Reader_read_f\d+\(' -or
+                $typedOutput -notmatch 'func\.call @__tsnet_regexp_test\(' -or
                 $typedOutput -notmatch 'func.call @Reader_get_count_f\d+\(' -or $typedOutput -match '@Reader_get_rules_f\d+\('){
                 throw 'Expected only the reachable static members'
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different static members'
+            }
+        }
+        if($fixture -eq 'mlir-typed-class-static-getter-regexp'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.call @Reader_get_rules_f\d+\(' -or
+                $typedOutput -notmatch 'func\.call @__tsnet_regexp_test\('){
+                throw 'Expected the live getter and regex test to have direct calls'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different regex getters'
             }
         }
         if($fixture -eq 'mlir-typed-class-unused-instance-method'){

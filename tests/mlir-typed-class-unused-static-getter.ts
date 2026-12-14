@@ -4,9 +4,9 @@ class Reader {
     value: number;
     constructor(value: number) { this.value = value; }
 
-    static get rules(): { prefix: string } {
+    static get rules(): { prefix: RegExp } {
         console.log("rules getter ran");
-        return { prefix: "#" };
+        return { prefix: /#/ };
     }
 
     static get count(): number {
@@ -19,4 +19,4 @@ class Reader {
     }
 }
 
-console.log(Reader.read(4), Reader.count);
+console.log(Reader.read(4), Reader.count, /a/.test("a"));

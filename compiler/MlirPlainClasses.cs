@@ -32,6 +32,7 @@ internal sealed partial class MlirPlainClasses
     sealed record ClassDefinition(int Factory, int Fields, int Statics, Node Binding, Node Class,
         int StaticRead, int ResultRead, HashSet<int> Brands);
     internal readonly HashSet<int> ErasedFunctions = [];
+    internal readonly HashSet<int> UnusedStaticMembers = [];
     internal readonly Dictionary<int, Field> PayloadArrayInitializers = [];
     internal readonly Dictionary<int, string> PayloadArraySlots = [];
     internal readonly HashSet<(int Left, int Right)> EquivalentPayloadArraySlots = [];
@@ -2468,7 +2469,11 @@ internal sealed partial class MlirPlainClasses
             if (returningFactory != 0) ErasedFunctions.Add(N(returningFactory).symbol);
             foreach (int fn in new[] { factoryId, fieldsId, staticsId })
                 ErasedFunctions.Add(N(fn).symbol);
-            foreach (int method in unusedStatics) ErasedFunctions.Add(N(method).symbol);
+            foreach (int method in unusedStatics)
+            {
+                ErasedFunctions.Add(N(method).symbol);
+                UnusedStaticMembers.Add(N(method).symbol);
+            }
             foreach (int method in unusedMethods) ErasedFunctions.Add(N(method).symbol);
             if (constructorBody != 0) Constructors.Add(constructorBody);
             else if (constructorId != 0) ErasedFunctions.Add(N(constructorId).symbol);

@@ -141,6 +141,8 @@ internal sealed partial class MlirCapturePlan
         }
 
         var ids = Enumerable.Range(1, c.node_store.count());
+        if (PlainClasses.UnusedStaticMembers.Count != 0)
+            ids = ids.Where(LiveSyntax).ToArray();
         var origins = ids.Where(Constructor).ToArray();
         if (origins.Length == 0) return;
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
@@ -157,10 +159,12 @@ internal sealed partial class MlirCapturePlan
         var unionParameters = new HashSet<int>();
         var unionReads = new Dictionary<int, bool>();
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(EnclosingFunction);
-        var closureCalls = PlainClasses.Calls.ToLookup(call => call.Value, call => call.Key);
+        var closureCalls = PlainClasses.Calls.Where(call => LiveSyntax(call.Key))
+            .ToLookup(call => call.Value, call => call.Key);
         var rootCalls = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming).ToArray();
         var directCallsByFunction = rootCalls.ToDictionary(group => group.Function.symbol, group => group.Calls);
-        var staticGetterSites = PlainClasses.StaticGetterReads.ToLookup(site => site.Value.GetterSymbol, site => site.Key);
+        var staticGetterSites = PlainClasses.StaticGetterReads.Where(site => LiveSyntax(site.Key))
+            .ToLookup(site => site.Value.GetterSymbol, site => site.Key);
         var returnedClosures = FindRecordClosures(c, rootCalls, names, functionValues, declarations, module, incoming);
         var storedClosures = returnedClosures.Values.SelectMany(closure =>
             closure.StoredValues.Select(id => (Id: id, Method: closure.Function.symbol)))
@@ -179,7 +183,7 @@ internal sealed partial class MlirCapturePlan
         var writes = new HashSet<int>();
         var pending = new Queue<int>(origins);
         foreach (var (read, field) in PlainClasses.Reads)
-            if (field.Storage == RegExpStorage) pending.Enqueue(read);
+            if (field.Storage == RegExpStorage && LiveSyntax(read)) pending.Enqueue(read);
         var recordWork = new Queue<int>();
         var recordValues = new Dictionary<int, MlirPlainClasses.Field[]>();
         var recordBindings = new Dictionary<int, MlirPlainClasses.Field[]>();
@@ -221,8 +225,8 @@ internal sealed partial class MlirCapturePlan
         // Array reads are the only sources of a missing reference in this representation.
         var regexFlow = new List<(int From, int To)>();
         var needsPresent = new HashSet<int>();
-        requiredValues.UnionWith(PlainClasses.PayloadRegExpInputs);
-        needsPresent.UnionWith(PlainClasses.PayloadRegExpInputs);
+        requiredValues.UnionWith(PlainClasses.PayloadRegExpInputs.Where(LiveSyntax));
+        needsPresent.UnionWith(requiredValues);
         var requiredMatchCaptures = new HashSet<int>();
         var undefinedComparisons = new Dictionary<int, int>();
         foreach (int initializer in storedClosures.Keys)
@@ -793,7 +797,7 @@ internal sealed partial class MlirCapturePlan
                 if (ModuleArrows.TryGetValue(target.symbol, out var arrow))
                 {
                     function = arrow.Function;
-                    calls = arrow.Calls;
+                    calls = arrow.Calls.Where(LiveSyntax);
                 }
                 else
                 {
@@ -818,7 +822,7 @@ internal sealed partial class MlirCapturePlan
         {
             if (ModuleArrowBindings.TryGetValue(function.symbol, out int binding))
             {
-                calls = [..ModuleArrows[binding].Calls];
+                calls = [..ModuleArrows[binding].Calls.Where(LiveSyntax)];
                 return true;
             }
             calls = [];
@@ -840,6 +844,14 @@ internal sealed partial class MlirCapturePlan
         {
             while (id != 0 && N(id).kind != NodeKind.Function) id = Parent(id);
             return id;
+        }
+
+        bool LiveSyntax(int id)
+        {
+            if (PlainClasses.UnusedStaticMembers.Count == 0) return true;
+            var node = N(id);
+            return !(node.kind == NodeKind.FunctionValue && PlainClasses.UnusedStaticMembers.Contains(node.symbol)) &&
+                !PlainClasses.UnusedStaticMembers.Contains(N(EnclosingFunction(id)).symbol);
         }
 
         bool ReturnedValues(int owner, out int[] expressions)
@@ -915,6 +927,7 @@ internal sealed partial class MlirCapturePlan
 
             void AddCall(int call)
             {
+                if (!LiveSyntax(call)) return;
                 regexFlow.Add((owner, call));
                 pending.Enqueue(call);
             }
