@@ -717,12 +717,16 @@ internal sealed partial class MlirCapturePlan
                         BindingPrecedes(pattern.Pattern, id, incoming, c) && pattern.Producers.Length != 0 &&
                         pattern.Producers.All(producer => PresentListValue(producer, budget));
                 if (!binding.IsParameter)
-                    return binding.Scope > 0 && !binding.IsVar && binding.Source is { left: not 0 } local &&
-                        BindingPrecedes(declaration, id, incoming, c) &&
-                        (local.constant || local.kind == NodeKind.Variable && presentSnapshots.Contains(local.left) && names[node.symbol].All(read =>
+                {
+                    if (binding.IsVar || binding.Source is not { left: not 0 } local) return false;
+                    bool initialized = binding.Scope == 0
+                        ? local.constant && module.Contains(declaration) && ModuleBindingPrecedes(declaration, id, incoming, c)
+                        : BindingPrecedes(declaration, id, incoming, c) &&
+                          (local.constant || local.kind == NodeKind.Variable && presentSnapshots.Contains(local.left) && names[node.symbol].All(read =>
                             MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true) ||
-                            InDeadBranch(read, byteRecordBranches, c, incoming))) &&
-                        PresentListValue(local.left, budget);
+                            InDeadBranch(read, byteRecordBranches, c, incoming)));
+                    return initialized && PresentListValue(local.left, budget);
+                }
                 if (optional.ContainsKey(node.symbol) ||
                     !functions.TryGetValue(N(FunctionOwner(declaration)).symbol, out var group)) return false;
                 int position = 0;

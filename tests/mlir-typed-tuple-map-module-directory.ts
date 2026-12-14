@@ -28,6 +28,11 @@ function printFiles(): void {
 
 try { printFiles(); } catch { console.log("directory not initialized"); }
 
-const tree: Directory = { folder: { "file.bin": new Uint8Array([1, 2, 3]) } };
+function makeBytes(): Uint8Array {
+    return new Uint8Array([1, 2, 3]);
+}
+
+const bytes = makeBytes();
+const tree: Directory = { folder: { "file.bin": bytes } };
 printFiles();
 printFiles();
