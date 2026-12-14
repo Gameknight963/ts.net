@@ -2848,8 +2848,18 @@ internal sealed partial class MlirPlainClasses
                     forwardedPushes: () => ChildListPushes(list, field));
                 return plan == null ? null : ClassListElementLayout(plan);
 
-                // The queue fields describe the parent row, not fields on the child row.
-                Field[] DescribeChildLiteral(int literal) => LiteralFields(literal, c, leafStorage: ProducerStringStorage);
+                Field[] DescribeChildLiteral(int literal) => LiteralFields(literal, c, leafStorage: ProducerStringStorage,
+                    describeField: (_, property) => DescribeFreshListField(N(property)));
+
+                Field DescribeFreshListField(Node property)
+                {
+                    int initializer = property.left;
+                    var value = N(initializer);
+                    if (value.kind != NodeKind.Call || value.type == 0 || get_type(value.type, c).kind != TypeKind.Array ||
+                        InheritedObjectProperty(property.name, c)) return null;
+                    var rows = DescribeReturnedList(initializer, allowQueuedReturn: false);
+                    return rows == null ? null : new(property.name, initializer, NestedListField, RowLayout: rows);
+                }
             }
 
             IEnumerable<int> ChildListReferences(int list, int field)
@@ -2925,7 +2935,7 @@ internal sealed partial class MlirPlainClasses
                 }
             }
 
-            Field[] DescribeReturnedList(int call)
+            Field[] DescribeReturnedList(int call, bool allowQueuedReturn = true)
             {
                 if (!FindProducerFunction(call, out var factory) ||
                     RecordReturnExpressions(factory, c, captures, ListReturnStatements(), incoming) is not [var exit] ||
@@ -2935,6 +2945,7 @@ internal sealed partial class MlirPlainClasses
                 var (declaration, binding) = declarations[result.symbol].Single();
                 if (binding.IsParameter)
                 {
+                    if (!allowQueuedReturn) return null;
                     activeReturnedLists ??= [];
                     if (activeReturnedLists.Count >= 48 || !activeReturnedLists.Add(factory.symbol)) return null;
                     try { return DescribeQueuedReturn(result.symbol); }

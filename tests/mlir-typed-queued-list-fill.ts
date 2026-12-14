@@ -1,5 +1,6 @@
 export {};
-type Token = { type: "text"; raw: string; text: string };
+type Leaf = { raw: string; size: number };
+type Token = { type: "text"; raw: string; text: string; children?: Leaf[] };
 type Heading = { type: "heading"; raw: string; text: string; depth: number; tokens: Token[] };
 
 type State = { live: boolean; last?: Heading };
@@ -24,14 +25,23 @@ class Lexer {
         tokens.push(first);
         let second: Token | undefined;
         if (second = this.tryMakeText(text)) {
-            console.log(first === second);
+            console.log(first === second, first.children!.length, first.children![0].size);
             tokens.push(second);
         }
     }
 
-    private makeText(text: string): Token { return { type: "text", raw: text, text }; }
+    private makeText(text: string): Token {
+        return { type: "text", raw: text, text, children: this.scan(text) };
+    }
+
+    private scan(text: string): Leaf[] {
+        const parts: Leaf[] = [];
+        parts.push({ raw: text, size: text.length });
+        return parts;
+    }
+
     private tryMakeText(text: string): Token | undefined {
-        if (text.includes("second")) return this.makeText(text);
+        if (text.includes("second")) return { type: "text", raw: text, text };
     }
 
     private drain(): void {

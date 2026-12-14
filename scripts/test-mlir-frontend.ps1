@@ -1372,13 +1372,15 @@ try {
         if($fixture -eq 'mlir-typed-queued-list-fill'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             $fill=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Lexer_fill_f\d+\(.*?^  \}').Value
+            $makeText=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Lexer_makeText_f\d+\(.*?^  \}').Value
             $calls=[regex]::Matches($typedOutput,'func\.call @Lexer_fill_f\d+\([^\r\n]+!tsnet\.clr_record_list<')
             if($fill -notmatch '@Lexer_fill_f\d+\([^\r\n]+: !tsnet\.clr_record_list<' -or
                 $fill -notmatch 'func\.call @Lexer_makeText_f\d+\([^\r\n]+ -> !tsnet\.clr_record<' -or
                 $fill -notmatch 'func\.call @Lexer_tryMakeText_f\d+\([^\r\n]+ -> !tsnet\.clr_record<' -or
+                $makeText -notmatch 'func\.call @Lexer_scan_f\d+\([^\r\n]+ -> !tsnet\.clr_record_list<' -or
                 [regex]::Matches($fill,'"tsnet\.clr_list_append"\(').Count -ne 2 -or $calls.Count -ne 2 -or
                 $typedOutput -match 'func.call @__tsnet_(method_|frame_)'){
-                throw 'Expected typed producer results to be appended to the original queue lists'
+                throw 'Expected typed producers to build child lists and append to the original queue lists'
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
