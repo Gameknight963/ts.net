@@ -4126,6 +4126,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         value = Expression(initializer.left);
                     else if (owner.captures.OptionalStringArrayLocals.Contains(n.symbol))
                         value = Call("__tsnet_missing_string_array", StringArrayStorage);
+                    else if (owner.captures.RegExpMatchBindings.Contains(n.symbol) && MissingInitializer(n))
+                        value = Call("__tsnet_match_missing", MlirCapturePlan.RegExpMatchStorage);
                     else if (owner.captures.PlainClasses.UninitializedRecordLists.Contains(n.symbol))
                         value = MissingRecord(owner.StorageType(n));
                     else if (owner.captures.NumberResolverBindings.Contains(n.symbol)) value = DeclarePromiseResolver();

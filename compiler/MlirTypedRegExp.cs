@@ -151,6 +151,7 @@ internal sealed partial class MlirCapturePlan
         if (origins.Length == 0) return;
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        Dictionary<int, int> guardedMatchAssignments = null;
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var module = ModuleVariableDeclarations(c.statements, c).ToHashSet();
@@ -782,14 +783,64 @@ internal sealed partial class MlirCapturePlan
             if (receiver.kind != NodeKind.Name || declarations[receiver.symbol].Count() != 1) return false;
             var binding = declarations[receiver.symbol].Single().Value;
             if (binding.IsVar || binding.IsParameter || binding.Source is not
-                { kind: NodeKind.Variable, constant: true, left: not 0, right: 0, third: 0, fourth: 0 }) return false;
-            var call = N(binding.Source.left);
+                { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 }) return false;
+            int source = binding.Source.constant ? binding.Source.left : N(GuardedMatchAssignment(receiver.symbol)).right;
+            var call = N(source);
             var method = N(call.left);
             if (call is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } ||
                 method is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
                 !is_text(method.name, "exec", c)) return false;
             requiredMatchCaptures.Add(id);
             return true;
+        }
+
+        int GuardedMatchAssignment(int symbol)
+        {
+            guardedMatchAssignments ??= [];
+            if (guardedMatchAssignments.TryGetValue(symbol, out int assignment)) return assignment;
+            assignment = FindAssignment();
+            guardedMatchAssignments.Add(symbol, assignment);
+            return assignment;
+
+            int FindAssignment()
+            {
+                if (Captured.Contains(symbol) || declarations[symbol].Count() != 1) return 0;
+                var (declaration, binding) = declarations[symbol].Single();
+                if (binding is not { Scope: > 0, IsParameter: false, IsVar: false,
+                    Source: { kind: NodeKind.Variable, constant: false, left: not 0, right: 0, third: 0, fourth: 0 } source } ||
+                    N(source.left) is not { kind: NodeKind.Undefined, constant: true, left: 0 } initializer ||
+                    !Op(initializer, "undefined")) return 0;
+                int target = 0, store = 0;
+                foreach (int use in names[symbol])
+                {
+                    if (incoming[use] != 1) return 0;
+                    int consumer = Parent(use);
+                    var node = N(consumer);
+                    if (node.kind == NodeKind.Assign && node.left == use)
+                    {
+                        if (store != 0 || incoming[consumer] != 1 || !Op(node, "=")) return 0;
+                        target = use;
+                        store = consumer;
+                    }
+                    else if (!MlirPlainClasses.ReadOnlyUse(use, c, Parents)) return 0;
+                }
+                if (store == 0) return 0;
+                int guard = Parent(store);
+                var branch = N(guard);
+                if (branch.kind != NodeKind.If || branch.left != store || !BindingPrecedes(declaration, guard, incoming, c))
+                    return 0;
+                // No accepted read can distinguish the initial undefined
+                // binding from the default match used for its CLR slot.
+                return names[symbol].All(use => use == target || AfterAssignment(use)) ? store : 0;
+
+                bool AfterAssignment(int use)
+                {
+                    if (BindingPrecedes(guard, use, incoming, c)) return true;
+                    int child = use;
+                    while (child != 0 && Parent(child) != guard && incoming[child] == 1) child = Parent(child);
+                    return child != 0 && Parent(child) == guard && (child == branch.right || child == branch.third);
+                }
+            }
         }
 
         bool StringArgument(int id) => N(id) is { kind: not NodeKind.Undefined, type: not 0 } value &&
@@ -1716,7 +1767,11 @@ internal sealed partial class MlirCapturePlan
                 }
                 if (use.kind == NodeKind.Assign && Op(use, "=") && N(use.left).kind == NodeKind.Name)
                 {
-                    stores.TryAdd(parent, N(use.left).symbol);
+                    int symbol = N(use.left).symbol;
+                    if (GuardedMatchAssignment(symbol) == parent && matchBindings.Add(symbol))
+                        foreach (int read in names[symbol])
+                            if (read != use.left) work.Enqueue(read);
+                    stores.TryAdd(parent, symbol);
                     work.Enqueue(parent);
                     continue;
                 }
