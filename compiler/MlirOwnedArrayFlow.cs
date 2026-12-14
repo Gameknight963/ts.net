@@ -101,10 +101,12 @@ internal sealed partial class MlirCapturePlan
             {
                 if (followKnownBranches && KnownBranches.TryGetValue(id, out bool taken))
                     return Walk(taken ? node.right : node.third, ref assigned);
-                if (clears?.Contains(node.left) == true)
+                int assignment = clears == null ? 0 : LastConjunct(node.left, c, incoming);
+                if (clears?.Contains(assignment) == true)
                 {
                     // The RHS reads the old value, but neither branch inherits its presence.
-                    if (!WalkExpression(node.left, ref assigned)) return false;
+                    if (assignment != node.left && !ReadsAreAssigned(node.left, assigned) ||
+                        !WalkExpression(assignment, ref assigned)) return false;
                 }
                 else if (!ReadsAreAssigned(node.left, assigned)) return false;
                 bool? present = presenceOnTrue?.Invoke(node.left);
@@ -196,6 +198,21 @@ internal sealed partial class MlirCapturePlan
             }
             return true;
         }
+    }
+
+    internal static bool Conjunction(Node node, Compiler c) =>
+        node is { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+        is_text(get_token(node.token, c).text, "&&", c);
+
+    internal static int LastConjunct(int condition, Compiler c, int[] incoming)
+    {
+        while (condition != 0 && incoming[condition] == 1)
+        {
+            var test = get_node(condition, c);
+            if (!Conjunction(test, c) || incoming[test.left] != 1 || incoming[test.right] != 1) break;
+            condition = test.right;
+        }
+        return condition;
     }
 
     internal bool DiscardedAssignment(int id, Compiler c, int[] incoming)

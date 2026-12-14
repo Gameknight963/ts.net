@@ -26,7 +26,7 @@ class Lexer {
     private append(tokens: (Token | undefined)[], label: string): void {
         let token: Token | undefined;
         if (token = readToken(label)) {
-            if (token = readToken("")) tokens.push(token);
+            if (label.length > 0 && (token = readToken(""))) tokens.push(token);
             else tokens.push(token);
         }
         console.log("length", tokens.length);

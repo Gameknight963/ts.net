@@ -26,11 +26,12 @@ class Lexer {
     private append(tokens: Token[], first: string, second: string): void {
         let token: Token | undefined;
         if (token = readToken(first)) tokens.push(token);
-        token = readToken(second);
-        if (token) tokens.push(token);
+        if (first.length > 0 && first !== "skip" && (token = readToken(second))) tokens.push(token);
+        else console.log("remaining", token?.label ?? "cleared");
         this.state.last = tokens.at(-1);
     }
 }
 
 const lexer = new Lexer();
-console.log(lexer.read("", ""), lexer.read("heading", ""), lexer.read("", "text"));
+console.log(lexer.read("", ""), lexer.read("skip", "not called"),
+    lexer.read("heading", ""), lexer.read("heading", "text"));

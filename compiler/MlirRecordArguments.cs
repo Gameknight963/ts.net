@@ -98,9 +98,16 @@ internal sealed partial class MlirPlainClasses
 
     static bool IsIfAssignment(int assignment, Compiler c, Vector<int> parents, int[] incoming)
     {
-        int branch = parents.at(assignment);
-        return branch != 0 && incoming[branch] == 1 &&
-            get_node(branch, c) is { kind: NodeKind.If } test && test.left == assignment;
+        int condition = assignment;
+        for (int parent = parents.at(condition); parent != 0 && incoming[parent] == 1; parent = parents.at(condition))
+        {
+            var test = get_node(parent, c);
+            if (test.kind == NodeKind.If) return test.left == condition;
+            if (!MlirCapturePlan.Conjunction(test, c) || test.right != condition ||
+                incoming[test.left] != 1 || incoming[test.right] != 1) return false;
+            condition = parent;
+        }
+        return false;
     }
 
     sealed class OptionalRecordParameter(int body)
@@ -1671,7 +1678,8 @@ internal sealed partial class MlirPlainClasses
             int owner = ReturnOwner(declaration);
             return owner != 0 && captures.ReadsHaveValue(lexical.IsParameter ? 0 : declaration, false,
                 [read], [], c, incoming, parameterBody: lexical.IsParameter ? N(owner).left : 0,
-                presenceOnTrue: condition => condition != 0 && (binding.Rebindings.Contains(condition) ||
+                presenceOnTrue: condition => condition != 0 &&
+                    (binding.Rebindings.Contains(MlirCapturePlan.LastConjunct(condition, c, incoming)) ||
                     N(condition) is { kind: NodeKind.Name } name && name.symbol == symbol) ? true : null,
                 clears: binding.Optional?.Rebindings ?? binding.Rebindings);
         }
@@ -2157,7 +2165,7 @@ internal sealed partial class MlirPlainClasses
             }
             int declaration = declarations[lexical.Storage.symbol].Single().Key;
             return captures.ReadsHaveValue(declaration, false, accesses, [], c, incoming,
-                presenceOnTrue: test => binding.Rebindings.Contains(test) ? true :
+                presenceOnTrue: test => binding.Rebindings.Contains(MlirCapturePlan.LastConjunct(test, c, incoming)) ? true :
                     tests.TryGetValue(test, out bool present) ? present : null,
                 clears: binding.Rebindings);
         }
