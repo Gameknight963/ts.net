@@ -133,7 +133,8 @@ internal sealed partial class MlirPlainClasses
             bool DefaultOptions(Node parameter) => DefaultMethodOptions(parameter, c);
             if (OrdinaryCallSites(c, captures, group.Key, function with { children = first }, names, incoming,
                 canOmit: parameter => CanOmitMethodParameter(parameter, c) || DefaultOptions(parameter),
-                supportsDefault: DefaultOptions, references: references, supportsRecordPatterns: supportsRecordPatterns) is {} sites)
+                supportsDefault: DefaultOptions, references: references, supportsRecordPatterns: supportsRecordPatterns,
+                allowSurplus: group.All(ClassMethodCalls.Contains) && CanDiscardSurplusMethodArguments(function, c)) is {} sites)
                 yield return sites;
         }
     }
@@ -183,7 +184,7 @@ internal sealed partial class MlirPlainClasses
 
     internal static RootCallSites? OrdinaryCallSites(Compiler c, MlirCapturePlan captures, int binding, Node function,
         ILookup<int, int> names, int[] incoming, Func<Node, bool> canOmit = null, Func<Node, bool> supportsDefault = null,
-        IEnumerable<int> references = null, bool supportsRecordPatterns = false)
+        IEnumerable<int> references = null, bool supportsRecordPatterns = false, bool allowSurplus = false)
     {
         Node N(int id) => get_node(id, c);
         var parameters = CallbackNodes(c, function.children).ToArray();
@@ -200,7 +201,8 @@ internal sealed partial class MlirPlainClasses
             if (incoming[name] != 1 || id == 0 || incoming[id] > 1 || call.kind != NodeKind.Call ||
                 call.left != name || call.right != 0 || call.third != 0 || call.fourth != 0) return null;
             var arguments = CallbackNodes(c, call.children).ToArray();
-            if (arguments.Length > parameters.Length || arguments.Any(arg => N(arg).kind == NodeKind.Spread)) return null;
+            if ((arguments.Length > parameters.Length && !allowSurplus) ||
+                arguments.Any(arg => N(arg).kind == NodeKind.Spread)) return null;
             // The caller may prove another ABI that can carry a missing argument.
             for (int index = arguments.Length; index < parameters.Length; index++)
             {

@@ -372,7 +372,8 @@ internal sealed partial class MlirPlainClasses
                 int first = method.fourth == 0 ? method.children : N(method.fourth).next;
                 if (OrdinaryCallSites(c, captures, method.symbol, method with { children = first }, names, incoming,
                     canOmit: parameter => CanOmitMethodParameter(parameter, c) || SupportsDefault(parameter),
-                    supportsDefault: SupportsDefault, references: sites) is {} calls)
+                    supportsDefault: SupportsDefault, references: sites,
+                    allowSurplus: CanDiscardSurplusMethodArguments(method, c)) is {} calls)
                     yield return calls;
             }
         }

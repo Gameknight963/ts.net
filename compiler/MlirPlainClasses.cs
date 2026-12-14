@@ -59,10 +59,18 @@ internal sealed partial class MlirPlainClasses
         parameter.type != 0 && get_type(parameter.type, c).kind is TypeKind.Any or TypeKind.Shape &&
         MlirCapturePlan.EmptyOptionDefault(parameter, c);
 
-    internal static bool MethodArgumentsFit(Node[] parameters, int supplied, Compiler c, Func<Node, bool> classDefault = null) =>
-        supplied <= parameters.Length && parameters.Skip(supplied)
+    internal static bool MethodArgumentsFit(Node[] parameters, int supplied, Compiler c,
+        Func<Node, bool> classDefault = null, bool allowSurplus = false) =>
+        (supplied <= parameters.Length || allowSurplus) && parameters.Skip(supplied)
             .All(parameter => CanOmitMethodParameter(parameter, c) || OptionalRecordCandidate(parameter, c) ||
                 DefaultMethodOptions(parameter, c) || classDefault?.Invoke(parameter) == true);
+    internal static bool CanDiscardSurplusMethodArguments(Node method, Compiler c)
+    {
+        if (method.right != 0 || method.internal_continuation) return false;
+        var receiver = method.fourth == 0 ? default : get_node(method.fourth, c);
+        return receiver.name == 0 && CallbackNodes(c, method.fourth == 0 ? method.children : receiver.next)
+            .All(parameter => get_node(parameter, c).third == 0);
+    }
     internal readonly HashSet<int> ConstructorRoutingStatements = [];
     internal readonly HashSet<int> ConstructorRoutingNames = [];
     internal readonly HashSet<int> ConstructorEmptyOptions = [];
@@ -1651,9 +1659,12 @@ internal sealed partial class MlirPlainClasses
                 var invocation = N(callId);
                 var method = N(functionId);
                 int firstParameter = method.fourth == 0 ? method.children : N(method.fourth).next;
+                bool allowSurplus = !hasEval && methodReceivers.ContainsKey(method.symbol) &&
+                    CanDiscardSurplusMethodArguments(method, c);
                 if (invocation.kind != NodeKind.Call || invocation.left != propertyId ||
                     List(invocation.children).Any(arg => N(arg).kind == NodeKind.Spread) ||
-                    !MethodArgumentsFit(List(firstParameter).Select(N).ToArray(), List(invocation.children).Count(), c, HasClassDefault))
+                    !MethodArgumentsFit(List(firstParameter).Select(N).ToArray(), List(invocation.children).Count(),
+                        c, HasClassDefault, allowSurplus))
                     return false;
                 if ((strict || captures.RootFunctions.ContainsKey(method.symbol)) &&
                     (incoming[callId] > 1 || invocation.right != 0 || invocation.third != 0 || invocation.fourth != 0 ||

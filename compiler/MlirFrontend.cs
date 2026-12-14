@@ -3658,6 +3658,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             arguments.Add(DirectArgument(value, parameter, n));
                             if (argument != 0) argument = N(argument).next;
                         }
+                        if (owner.captures.PlainClasses.ClassMethodCalls.Contains(id))
+                            for (; argument != 0; argument = N(argument).next) DiscardExpression(argument);
                         if (owner.captures.PlainClasses.VoidFunctions.Contains(typedMethod))
                         {
                             Effect(owner.FunctionName(targetMethod), arguments.ToArray());
