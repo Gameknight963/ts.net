@@ -1651,7 +1651,8 @@ internal sealed partial class MlirCapturePlan
         // The early proof owns forwarded regexes. A fresh regex can still use
         // the normal class initializer proof without depending on record flow.
         bool NeedsRegexRecordStore(MlirPlainClasses.Field field) =>
-            field.Alternative != null || field.Storage == RegExpStorage && !Constructor(field.Initializer) ||
+            field.Alternative != null || field.StoredClosure != 0 || field.MethodSymbol != 0 ||
+            field.Storage == RegExpStorage && !Constructor(field.Initializer) ||
             field.Nested?.Any(NeedsRegexRecordStore) == true;
 
         bool NullExec(MlirPlainClasses.Field[] fields)
