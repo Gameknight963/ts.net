@@ -2654,13 +2654,14 @@ internal sealed partial class MlirPlainClasses
                         continue;
                     }
                     if (reference.kind != NodeKind.Name) break;
-                    if (captures.Captured.Contains(reference.symbol) || declarations[reference.symbol].Count() != 1)
-                        return [];
+                    if (declarations[reference.symbol].Count() != 1) return [];
                     var (declaration, binding) = declarations[reference.symbol].Single();
                     if (binding is not { IsVar: false, IsParameter: false, Scope: > 0,
                             Source: { kind: NodeKind.Variable, left: not 0 } local } ||
                         CallbackOwner(declaration, c, captures) != CallbackOwner(source, c, captures) ||
                         !captures.BindingPrecedes(declaration, source, incoming, c)) return [];
+                    if (captures.Captured.Contains(reference.symbol) &&
+                        (local.constant || !CapturesInSkippedOptions(declaration, reference.symbol))) return [];
                     if (!local.constant) return DescribeMutableProducer(declaration, local, budget - 1);
                     source = local.left;
                 }
@@ -2699,6 +2700,24 @@ internal sealed partial class MlirPlainClasses
                     rows.Add((exit, exitFields));
                 }
                 return rows.ToArray();
+            }
+
+            bool CapturesInSkippedOptions(int declaration, int symbol)
+            {
+                // The provisional layout lets the class publish its omission proof.
+                // Capture planning and the final record audit run again with that proof.
+                int owner = UniqueEnclosingFunction(declaration);
+                if (owner == 0 || nullishGuards.Count == 0) return false;
+                bool found = false;
+                foreach (int reference in names[symbol])
+                {
+                    int reader = UniqueEnclosingFunction(reference);
+                    if (reader == 0) return false;
+                    if (reader == owner) continue;
+                    if (!SkipOptionUse(reference)) return false;
+                    found = true;
+                }
+                return found;
             }
 
             (int Literal, Field[] Fields)[] DescribeMutableProducer(int declaration, Node local, int budget)
