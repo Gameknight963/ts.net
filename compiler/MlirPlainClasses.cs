@@ -2327,10 +2327,20 @@ internal sealed partial class MlirPlainClasses
                         !captures.BindingPrecedes(declaration, item, incoming, c)) return [];
                     source = local.left;
                 }
-                if (N(source).kind != NodeKind.Call || incoming[source] != 1) return [];
+                if (N(source) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } invocation ||
+                    incoming[source] != 1 || incoming[invocation.left] != 1) return [];
                 var witnesses = ClosedHelperSites()[source];
-                if (witnesses.Count() != 1) return [];
-                var function = witnesses.Single().Sites.Function;
+                Node function;
+                if (witnesses.Count() == 1)
+                    function = witnesses.Single().Sites.Function;
+                else if (!witnesses.Any() && calls.TryGetValue(source, out int method) &&
+                    (methodReceivers.ContainsKey(method) || classFieldCalls.Contains(source)))
+                {
+                    function = N(get_symbol(method, c).function);
+                    if (function.kind != NodeKind.Function || function.right != 0 || function.internal_continuation)
+                        return [];
+                }
+                else return [];
                 int literal = SoleReturn(function, c);
                 int[] exits = literal != 0 ? [literal] :
                     RecordReturnExpressions(function, c, captures, ListReturnStatements(), incoming, out _);
