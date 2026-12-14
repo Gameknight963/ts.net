@@ -1131,9 +1131,11 @@ internal sealed partial class MlirPlainClasses
                     ? RecordReceiverNameNode(fallback.left, incoming, c) : 0;
             }
 
-            Field[] PayloadLiteral(int syntax, Func<int, string> leafStorage = null) =>
+            Field[] PayloadLiteral(int syntax, Func<int, string> leafStorage = null,
+                Func<int, bool> optionalUndefined = null) =>
                 EmptyPayloadLiteral(syntax) ? [] : LiteralFields(syntax, c, allowNested: true,
-                    leafStorage: leafStorage, packedPrimitive: id => N(id).kind == NodeKind.Null);
+                    leafStorage: leafStorage, packedPrimitive: id => N(id).kind == NodeKind.Null ||
+                        N(id).kind == NodeKind.Undefined && optionalUndefined?.Invoke(id) == true);
 
             Field[] ConstructorPayloadLayout(int syntax, int declaredType)
             {
@@ -1162,6 +1164,12 @@ internal sealed partial class MlirPlainClasses
                     {
                         var member = get_field(id, c);
                         if (!member.optional || InheritedObjectProperty(member.name, c)) continue;
+                        int index = fields.FindIndex(field => field.Name == member.name);
+                        if (index >= 0 && fields[index].Storage == MlirCapturePlan.PrimitiveValueStorage)
+                        {
+                            fields[index] = fields[index] with { Optional = true };
+                            continue;
+                        }
                         string storage = MlirCapturePlan.OwnedArrayStorage(member.arrayFamily) ?? (get_type(member.type, c).kind switch
                         {
                             TypeKind.Number => "!tsnet.number",
@@ -1169,7 +1177,6 @@ internal sealed partial class MlirPlainClasses
                             _ => null
                         });
                         if (storage == null) continue;
-                        int index = fields.FindIndex(field => field.Name == member.name);
                         if (index < 0) fields.Add(new(member.name, 0, storage, Optional: true));
                         else if (fields[index].Storage == storage)
                             fields[index] = fields[index] with { Optional = true };
@@ -1326,7 +1333,8 @@ internal sealed partial class MlirPlainClasses
                 var value = N(syntax);
                 if (value.kind == NodeKind.Object)
                 {
-                    var literal = PayloadLiteral(syntax, expected.Any(PayloadArray) ? ArrayFieldStorage : null);
+                    var literal = PayloadLiteral(syntax, expected.Any(PayloadArray) ? ArrayFieldStorage : null,
+                        initializer => LiteralMember(initializer) is { Optional: true, Storage: MlirCapturePlan.PrimitiveValueStorage });
                     if (literal == null) return false;
                     for (int index = 0; index < literal.Length; index++)
                     {
@@ -1352,11 +1360,14 @@ internal sealed partial class MlirPlainClasses
                     }
                     return true;
 
-                    string ArrayFieldStorage(int initializer)
+                    string ArrayFieldStorage(int initializer) =>
+                        LiteralMember(initializer) is {} field && PayloadArray(field) ? field.Storage : null;
+
+                    Field LiteralMember(int initializer)
                     {
                         int property = Parent(initializer);
                         return property != 0 && Parent(property) == syntax && N(property).left == initializer
-                            ? expected.FirstOrDefault(field => field.Name == N(property).name && PayloadArray(field))?.Storage
+                            ? expected.FirstOrDefault(field => field.Name == N(property).name)
                             : null;
                     }
                 }
@@ -1453,7 +1464,7 @@ internal sealed partial class MlirPlainClasses
                     }
                     if (write.right == 0) return false;
                     var value = N(write.right);
-                    if (value.type == 0 && value.kind != NodeKind.Null) return false;
+                    if (value.type == 0 && value.kind is not (NodeKind.Null or NodeKind.Undefined)) return false;
                     var kind = value.type == 0 ? default : get_type(value.type, c).kind;
                     bool fits = field.ArraySlot != 0 || PayloadArray(field) ||
                         (field.Nested != null ? AcceptPayloadInput(write.right, field.Nested) : field.Storage switch
@@ -1464,7 +1475,8 @@ internal sealed partial class MlirPlainClasses
                         "!tsnet.optional_boolean" => kind == TypeKind.Boolean,
                         "!tsnet.optional_string" => kind == TypeKind.String || value.kind == NodeKind.Undefined,
                         "!tsnet.string" => kind == TypeKind.String && DefinedStringLiteral(write.right, c),
-                        MlirCapturePlan.PrimitiveValueStorage => value.kind == NodeKind.Null,
+                        MlirCapturePlan.PrimitiveValueStorage =>
+                            value.kind == NodeKind.Null || field.Optional && value.kind == NodeKind.Undefined,
                         _ => false
                     });
                     if (!fits) return false;

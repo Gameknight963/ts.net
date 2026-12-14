@@ -1,6 +1,6 @@
 export {};
 
-type Options = { enabled: boolean; extension: null };
+type Options = { enabled: boolean; extension?: null };
 
 function makeDefaults(): Options {
     return { enabled: false, extension: null };
@@ -12,8 +12,9 @@ class Parser {
     private options: Options;
     constructor(options?: Options) {
         this.options = options || defaults;
-        this.options.extension = null;
     }
+    reset(): void { this.options.extension = null; }
+    clear(): void { this.options.extension = undefined; }
     check(): void {
         console.log(this.options.enabled, null === this.options.extension,
             this.options.extension === undefined, typeof this.options.extension);
@@ -22,3 +23,10 @@ class Parser {
 
 new Parser().check();
 new Parser({ enabled: true, extension: null }).check();
+new Parser({ enabled: true, extension: void console.log("evaluate undefined") }).check();
+const omitted = new Parser({ enabled: true });
+omitted.check();
+omitted.reset();
+omitted.check();
+omitted.clear();
+omitted.check();
