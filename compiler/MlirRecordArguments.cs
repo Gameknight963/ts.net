@@ -416,6 +416,7 @@ internal sealed partial class MlirPlainClasses
         var returned = new List<(RecordBinding Binding, int Expression)>();
         var elementOrigins = new Dictionary<int, RecordBinding>();
         var listOrigins = new List<RecordBinding>();
+        var pendingStoredListFields = new HashSet<(int Receiver, int Field)>();
         var recursiveElements = new Dictionary<RecordBinding, RecordBinding>();
         var recursiveLiterals = new Dictionary<int, RecordBinding>();
         var nestedElements = new Dictionary<(RecordBinding Owner, int Name), RecordBinding>();
@@ -456,6 +457,13 @@ internal sealed partial class MlirPlainClasses
         {
             var origin = new RecordBinding(list: list);
             listOrigins.Add(origin);
+            if (list.Flow is { FieldStores.Count: > 0 } flow)
+                foreach (int store in flow.FieldStores)
+                {
+                    var member = N(N(store).left);
+                    if (N(member.left) is { kind: NodeKind.Name, symbol: not 0 } receiver)
+                        pendingStoredListFields.Add((receiver.symbol, member.name));
+                }
             foreach (int index in list.Indices) elementOrigins.Add(index, origin);
             foreach (int call in list.AtReads ?? []) elementOrigins.Add(call, origin);
             foreach (int loop in list.Iterations ?? [])
@@ -522,7 +530,14 @@ internal sealed partial class MlirPlainClasses
             {
                 var type = member.type == 0 ? default : get_type(member.type, c);
                 if (type is { kind: TypeKind.Array, element: not 0 })
-                    return IsDistinctShape(type.element);
+                {
+                    // Treat the matching store as a candidate. ConnectSourceListWrites
+                    // checks its actual owner and joins the layouts before code is emitted.
+                    return IsDistinctShape(type.element) ||
+                        get_type(type.element, c).kind == TypeKind.Any &&
+                        N(member.left) is { kind: NodeKind.Name, symbol: not 0 } receiver &&
+                        pendingStoredListFields.Contains((receiver.symbol, member.name));
+                }
                 // The frontend can erase a possibly absent array's element type.
                 // A producer at push can still identify a candidate element layout.
                 int method = captures.Parents.at(reference);

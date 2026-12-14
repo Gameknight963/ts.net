@@ -597,6 +597,8 @@ try {
         'mlir-typed-record-regexp-predicates-getter',
         'mlir-typed-forwarded-regexp-fields','mlir-typed-forwarded-regexp-fields-reassigned',
         'mlir-typed-mixed-string-record-rows','mlir-typed-mixed-string-record-rows-other-type',
+        'mlir-typed-returned-token-list','mlir-typed-returned-token-list-own-field',
+        'mlir-typed-returned-token-list-conflicting-store',
         'mlir-typed-saved-list-record','mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
         'mlir-typed-saved-list-record-local-override',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
@@ -724,6 +726,8 @@ try {
                 'mlir-typed-record-regexp-predicates-escape','mlir-typed-record-regexp-predicates-getter',
                 'mlir-typed-forwarded-regexp-fields-reassigned',
                 'mlir-typed-mixed-string-record-rows-other-type',
+                'mlir-typed-returned-token-list-own-field',
+                'mlir-typed-returned-token-list-conflicting-store',
                 'mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
                 'mlir-typed-saved-list-record-local-override',
                 'mlir-typed-guarded-mutable-records-missing',
@@ -1202,7 +1206,7 @@ try {
                 throw 'Default and typed-only compilation emitted different saved list fields'
             }
         }
-        if($fixture -eq 'mlir-typed-mixed-string-record-rows'){
+        if($fixture -in @('mlir-typed-mixed-string-record-rows','mlir-typed-returned-token-list')){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func.call @tokenize_f\d+\([^\r\n]*\) -> !tsnet\.clr_record_list[^\r\n]*!tsnet\.optional_string' -or
                 $typedOutput -notmatch 'func.call @__tsnet_regexp_test\(' -or

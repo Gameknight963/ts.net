@@ -501,9 +501,18 @@ internal sealed partial class MlirPlainClasses
             }
             // The frontend also reports object unions as Any. For a new literal
             // candidate, every initializer must prove its fields from the source.
-            else SelectList(binding, visitorCapture, requireLiteralFields:
-                get_type(type.element, c).kind == TypeKind.Any && !CanInferFactoryList(binding) &&
-                prototypePushArguments.Count == 0);
+            else
+            {
+                bool erasedElements = get_type(type.element, c).kind == TypeKind.Any;
+                bool factory = erasedElements && CanInferFactoryList(binding);
+                int count = literalLists.Count;
+                SelectList(binding, visitorCapture, requireLiteralFields:
+                    erasedElements && !factory && prototypePushArguments.Count == 0);
+                // Closed callers can supply a destination layout for a returned list.
+                if (factory && literalLists.Count == count && names[binding.Storage.symbol].Any(reference =>
+                    N(Parent(reference)) is { kind: NodeKind.Return } result && result.left == reference))
+                    SelectList(binding, visitorCapture, inferStoredRows: true);
+            }
         }
         HashSet<int> scheduledHosts = null;
         foreach (var (declaration, binding) in sparseCandidates)
@@ -619,7 +628,7 @@ internal sealed partial class MlirPlainClasses
             MlirCapturePlan.SingletonListNormalization normalization = default, int initialStore = 0,
             int[] suppliedArguments = null, MlirCapturePlan.WeakMapListPlan weakMap = null,
             RecordList classOrigin = null, int[] classMethods = null, IEnumerable<int> classUses = null,
-            bool requireLiteralFields = false)
+            bool requireLiteralFields = false, bool inferStoredRows = false)
         {
             int list = binding?.Storage.symbol ?? 0;
             var attachment = ListAttachments.GetValueOrDefault(list);
@@ -674,7 +683,7 @@ internal sealed partial class MlirPlainClasses
                         fields = PrototypeCreations[initializer].Layout;
                     }
                     else fields = LiteralFields(item, c,
-                        leafStorage: classOrigin == null ? null : value => OptionalStringStorage(value, c));
+                        leafStorage: classOrigin == null && !inferStoredRows ? null : value => OptionalStringStorage(value, c));
                     if (fields == null)
                     {
                         if (requireFields) return false;
@@ -692,7 +701,7 @@ internal sealed partial class MlirPlainClasses
                     else if (fields.Length != layout.Length || fields.Any(field =>
                         !fieldsByName.TryGetValue(field.Name, out var expected) || expected.Storage != field.Storage))
                     {
-                        if (!requireLiteralFields &&
+                        if (!requireLiteralFields && !inferStoredRows &&
                             (classOrigin is not { DifferentLiteralRows: true } ||
                              fields.Any(field => !fieldsByName.TryGetValue(field.Name, out var expected) ||
                                 field.Storage != expected.Storage && OptionalCopyStorage(field.Storage) != expected.Storage) ||
@@ -904,6 +913,7 @@ internal sealed partial class MlirPlainClasses
                 return;
             flow.Results.UnionWith(requiredReturns.Keys);
             if (classMethods != null) flow.Results.UnionWith(classMethods);
+            if (inferStoredRows && (flow.FieldStores.Count == 0 || deferredItems.Count != 0)) return;
             if (!ValidateNullableUses() || !ValidateCompletionUses()) return;
             if (differentLiteralRows && (deferredItems.Count != (classOrigin?.DeferredItems.Count ?? 0) || copyMaps.Count != 0 ||
                 predicates.Count != 0 || sorts.Count != 0 || records.Keys.Any(PrototypeCreations.ContainsKey))) return;
@@ -927,7 +937,7 @@ internal sealed partial class MlirPlainClasses
             if (!hasTypedUse || deferredItems.Count == 0 &&
                 (layout == null || sorts.Values.Any(sort => sort.Reads.Any(read =>
                     !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number")))) return;
-            if (predicates.Count == 0 && binding != null && CanInferFactoryList(binding) && binding.Storage.type != 0 &&
+            if (!inferStoredRows && predicates.Count == 0 && binding != null && CanInferFactoryList(binding) && binding.Storage.type != 0 &&
                 get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } array &&
                 get_type(array.element, c).kind == TypeKind.Any && prototypePushArguments.Count == 0 &&
                 !deferredItems.Any(item => N(item).kind == NodeKind.Call)) return;
