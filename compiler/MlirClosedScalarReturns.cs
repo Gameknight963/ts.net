@@ -220,6 +220,7 @@ internal sealed partial class MlirCapturePlan
                 NodeKind.Number when Literal(result) => "f64",
                 NodeKind.Boolean when Literal(result) => "i1",
                 NodeKind.String when Literal(result) => "!tsnet.string",
+                NodeKind.Binary or NodeKind.Conditional when PresentString(id, 48) => "!tsnet.string",
                 NodeKind.Name => parameters.GetValueOrDefault(result.symbol),
                 NodeKind.Property when PlainClasses.Reads.TryGetValue(id, out var field) &&
                     !PlainClasses.RecordFieldSelections.ContainsKey(id) &&
@@ -228,6 +229,18 @@ internal sealed partial class MlirCapturePlan
                     !PlainClasses.ConstantFieldReads.ContainsKey(id) => RecordScalarStorage(field),
                 _ => null
             };
+        }
+
+        bool PresentString(int id, int budget)
+        {
+            if (id == 0 || budget == 0 || incoming[id] != 1) return false;
+            var value = N(id);
+            if (value is { kind: NodeKind.String } literal) return Literal(literal);
+            if (value is { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                is_text(get_token(value.token, c).text, "+", c))
+                return PresentString(value.left, budget - 1) || PresentString(value.right, budget - 1);
+            return value is { kind: NodeKind.Conditional, left: not 0, right: not 0, third: not 0, fourth: 0, children: 0 } &&
+                PresentString(value.right, budget - 1) && PresentString(value.third, budget - 1);
         }
 
         // Scalar return storage selects the payload. The return ABI still

@@ -562,6 +562,7 @@ try {
         'mlir-typed-static-array-parameters','mlir-typed-static-array-parameters-replaced',
         'mlir-typed-static-scalar-results','mlir-typed-static-scalar-results-mixed','mlir-typed-static-scalar-results-missing',
         'mlir-typed-class-scalar-record-results','mlir-typed-class-scalar-record-results-mixed',
+        'mlir-typed-class-computed-string-results','mlir-typed-class-computed-string-results-missing',
         'mlir-typed-static-optional-record','mlir-typed-static-constructor-options','mlir-typed-static-constructor-options-mutation',
         'mlir-typed-static-constructor-options-live',
         'mlir-typed-static-linked-options','mlir-typed-static-linked-options-observed',
@@ -643,6 +644,7 @@ try {
                 'mlir-typed-static-array-parameters-replaced',
                 'mlir-typed-static-scalar-results-mixed','mlir-typed-static-scalar-results-missing',
                 'mlir-typed-class-scalar-record-results-mixed',
+                'mlir-typed-class-computed-string-results-missing',
                 'mlir-typed-static-constructor-options-mutation',
                 'mlir-typed-static-constructor-options-live',
                 'mlir-typed-static-linked-options-observed',
@@ -868,16 +870,17 @@ try {
                 throw 'Default and typed-only compilation emitted different imported methods'
             }
         }
-        if($fixture -eq 'mlir-typed-class-scalar-record-results'){
+        if($fixture -in @('mlir-typed-class-scalar-record-results','mlir-typed-class-computed-string-results')){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
-            foreach($method in @('destructure', 'field', 'maybe')){
+            $methods=if($fixture -eq 'mlir-typed-class-computed-string-results'){@('render', 'missing')}else{@('destructure', 'field', 'maybe')}
+            foreach($method in $methods){
                 if($typedOutput -notmatch "func\.func private @Renderer_${method}_f\d+\([^\r\n]+ -> !tsnet\.optional_string"){
                     throw "Expected a typed string return from $method"
                 }
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
-                throw 'Default and typed-only compilation emitted different record method results'
+                throw 'Default and typed-only compilation emitted different class method results'
             }
         }
         if($fixture -eq 'mlir-typed-static-scalar-results'){
