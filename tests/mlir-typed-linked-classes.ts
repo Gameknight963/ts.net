@@ -8,9 +8,9 @@ class Tokenizer<Context> {
         return forward(this.lexer, observe(live()));
     }
     dormantDiagnostic(depth: number): string {
-        return depth > 0 ? this.dormantDiagnostic(depth - 1) : this.diagnosticMessage(depth);
+        return depth > 0 ? this.dormantDiagnostic(depth - 1) : this.#diagnosticMessage(depth);
     }
-    diagnosticMessage(depth: number): string {
+    #diagnosticMessage(depth: number): string {
         while (depth > 0) {
             const unusedRead = () => diagnosticText(this.dormantDiagnostic(0), depth);
             if (depth === 1) break;
@@ -66,3 +66,9 @@ console.log("a|b".replace(/\|/g, (match, offset, input) => {
 
 const unrelated = { diagnosticMessage: "unrelated record" };
 console.log(unrelated.diagnosticMessage.toUpperCase());
+
+class LiveDiagnostics {
+    #diagnosticMessage(value: number): number { return value * 2; }
+    report(value: number): number { return this.#diagnosticMessage(value); }
+}
+console.log(new LiveDiagnostics().report(4));

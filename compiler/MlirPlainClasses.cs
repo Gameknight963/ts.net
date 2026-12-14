@@ -594,6 +594,10 @@ internal sealed partial class MlirPlainClasses
             var arrayCallbackCalls = new Dictionary<int, Node[]>();
             var unusedMethods = new HashSet<int>();
             var unusedMethodBodies = new HashSet<int>();
+            var privateBrandMarkers = brands.Count == 0 ? null : List(fieldBody.children)
+                .Select(N).Where(field => brands.Contains(field.symbol)).Select(field => field.fourth)
+                .Concat(List(klass.children).Select(N).Where(PrivateMethod).Select(method => method.right))
+                .ToHashSet();
             bool canOmitMembers = !beforeRegExp && !ownedArrayLayoutsOnly && !hasEval &&
                 returningFactory == 0 && baseDefinition == null;
             var classMemberNames = canOmitMembers ? List(klass.children).Select(member => N(member).name).ToHashSet() : null;
@@ -602,24 +606,27 @@ internal sealed partial class MlirPlainClasses
                 // The class and receiver use checks below still have to rule
                 // out computed access, reflection and escaping instances.
                 var fieldNames = List(fieldBody.children).Select(field => N(field).name).ToHashSet();
-                var methodCandidates = new List<(int Name, int[] Bodies)>();
+                var methodCandidates = new List<(int Name, int Brand, int[] Bodies)>();
                 HashSet<int> inlineFunctions = null;
                 ILookup<int, int> nestedBodies = null;
                 foreach (int member in List(klass.children))
                 {
                     var property = N(member);
                     if (property is not { kind: NodeKind.Property, constant: false, name: not 0, left: not 0,
-                        right: 0, third: 0, fourth: 0, symbol: 0, children: 0 } ||
-                        fieldNames.Contains(property.name)) continue;
+                        third: 0, children: 0 }) continue;
+                    bool isPrivate = PrivateMethod(property);
+                    if (!isPrivate && (property.right != 0 || property.fourth != 0 || property.symbol != 0 ||
+                        fieldNames.Contains(property.name))) continue;
                     int method = SoleFunction(property.left);
                     if (method != 0 && N(method) is { right: 0, internal_continuation: false } function &&
                         !names.Contains(function.symbol) && OmissionBodies(method) is {} bodies)
-                        methodCandidates.Add((property.name, bodies));
+                        methodCandidates.Add((property.name, property.symbol, bodies));
                 }
                 var owners = methodCandidates.SelectMany(candidate => candidate.Bodies.Select(body => (body, candidate.Bodies[0])))
                     .ToDictionary(pair => pair.body, pair => pair.Item2);
-                var callees = methodCandidates.SelectMany(candidate => MemberAccesses(candidate.Name)
-                    .Where(CanCallMethod)
+                var callees = methodCandidates.SelectMany(candidate => (candidate.Brand == 0
+                        ? MemberAccesses(candidate.Name).Where(CanCallMethod)
+                        : names[candidate.Brand].Where(reference => !PrivateBrandDeclaration(reference)))
                     .Select(access => (Caller: owners.GetValueOrDefault(UniqueEnclosingFunction(access)), Callee: candidate.Bodies[0])))
                     .ToLookup(use => use.Caller, use => use.Callee);
                 var reachable = new HashSet<int>();
@@ -630,7 +637,8 @@ internal sealed partial class MlirPlainClasses
                 foreach (var candidate in methodCandidates.Where(candidate => !reachable.Contains(candidate.Bodies[0])))
                 {
                     unusedMethods.Add(candidate.Bodies[0]);
-                    if (candidate.Bodies.Length > 1) unusedMethodBodies.UnionWith(candidate.Bodies);
+                    if (candidate.Brand != 0 || candidate.Bodies.Length > 1)
+                        unusedMethodBodies.UnionWith(candidate.Bodies);
                 }
 
                 // Ordinary methods can only be bound as direct callees. The
@@ -667,6 +675,10 @@ internal sealed partial class MlirPlainClasses
                 syntaxOwner ??= UniqueSyntaxOwners(c, captures.Parents, RecordIncomingEdges(c));
                 return syntaxOwner(access);
             }
+            bool PrivateMethod(Node property) => brands.Contains(property.symbol) &&
+                IsName(property.right, property.symbol) && Marker(property.fourth, "1");
+            bool PrivateBrandDeclaration(int reference) =>
+                incoming[reference] == 1 && privateBrandMarkers?.Contains(reference) == true;
             foreach (int fieldId in List(fieldBody.children))
             {
                 var field = N(fieldId);
@@ -999,7 +1011,11 @@ internal sealed partial class MlirPlainClasses
                 var fn = N(functionId);
                 if (unusedMethods.Contains(functionId))
                 {
-                    if (!publicMethods.TryAdd(property.name, functionId)) return;
+                    if (PrivateMethod(property))
+                    {
+                        if (!privateMethods.TryAdd(property.symbol, functionId)) return;
+                    }
+                    else if (!publicMethods.TryAdd(property.name, functionId)) return;
                     continue;
                 }
                 int receiver = fn.fourth == 0 ? 0 : N(fn.fourth).symbol;
@@ -2256,8 +2272,14 @@ internal sealed partial class MlirPlainClasses
                 !(classDefaults.ContainsKey(entry.Key) && RecordDefaultArgumentMissing(actual, c))))) return;
             foreach (int brand in brands)
                 if (!names[brand].All(reference => privateReferences.Contains(reference) ||
-                    Parent(reference) != 0 && (N(Parent(reference)).kind == NodeKind.ClassField && N(Parent(reference)).fourth == reference ||
-                    N(Parent(reference)).kind == NodeKind.Property && N(Parent(reference)).right == reference))) return;
+                    PrivateBrandDeclaration(reference) || InUnusedMethod(reference))) return;
+
+            bool InUnusedMethod(int reference)
+            {
+                if (unusedMethods.Count == 0) return false;
+                int owner = UniqueEnclosingFunction(reference);
+                return unusedMethods.Contains(owner) || unusedMethodBodies.Contains(owner);
+            }
 
             if (hasEval && payloadLiterals.Count != 0) return;
             while (payloadUses.TryDequeue(out var use))
