@@ -1183,13 +1183,19 @@ internal sealed partial class MlirPlainClasses
                 if (exits.Length == 0 || exits.Any(exit => MlirCapturePlan.IsExplicitUndefined(exit, c)))
                 {
                     var valued = new List<int>();
-                    bool missing = !AlwaysReturnsOrThrows(target.left, c);
+                    bool missing = !AlwaysReturnsOrThrows(target.left, c, FollowFinally);
                     foreach (int statement in returns[function])
                     {
                         if (captures.InEarlyDeadBranch(statement, c, incoming)) continue;
                         if (incoming[statement] != 1) return false;
-                        for (int parent = Parent(statement); parent != function; parent = Parent(parent))
-                            if (parent == 0 || N(parent).kind == NodeKind.Try) return false;
+                        int child = statement;
+                        for (int parent = Parent(child); parent != function; parent = Parent(child))
+                        {
+                            if (parent == 0) return false;
+                            var region = N(parent);
+                            if (region.kind == NodeKind.Try && (region.left != child || !FollowFinally(region))) return false;
+                            child = parent;
+                        }
                         int value = N(statement).left;
                         if (value != 0 && incoming[value] != 1) return false;
                         if (value == 0 || MlirCapturePlan.IsExplicitUndefined(value, c))
@@ -1208,6 +1214,10 @@ internal sealed partial class MlirPlainClasses
                 foreach (int call in sites.Calls) pending.Enqueue(call);
                 return true;
             }
+
+            bool FollowFinally(Node node) => node.right == 0 && node.third != 0 &&
+                captures.LocalProtectedControlFlow(node.left, c, siblings: false, out _) &&
+                captures.LocalProtectedControlFlow(node.third, c, siblings: false, out bool returns) && !returns;
 
             void TrackLocalCall(RootCallSites sites)
             {

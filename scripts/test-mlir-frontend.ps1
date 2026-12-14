@@ -1378,6 +1378,8 @@ try {
             $parse=[regex]::Match($typedOutput,'(?ms)^  func\.func @parse_f\d+\(.*?^  \}').Value
             if($parse -notmatch '@parse_f\d+\([^\r\n]+: !tsnet\.clr_record_list<[^\r\n]+ -> !tsnet\.clr_record_list<' -or
                 $parse -notmatch '"tsnet\.clr_list_new"\(\)' -or
+                $parse -notmatch '"tsnet\.try_finally"\(' -or
+                $parse -notmatch '"tsnet\.leave_protected"[^\r\n]+!tsnet\.clr_record_list<' -or
                 [regex]::Matches($parse,'func\.call @parse_f\d+\([^\r\n]+ -> !tsnet\.clr_record_list<').Count -ne 1 -or
                 $parse -notmatch '"tsnet\.clr_record_write"[^\r\n]+field = "\\63\\68\\69\\6C\\64\\72\\65\\6E"[^\r\n]+"self_list"' -or
                 $parse -match 'func\.call @__tsnet_(method_|frame_|property_get)'){

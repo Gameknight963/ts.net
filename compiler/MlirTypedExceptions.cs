@@ -100,6 +100,46 @@ internal sealed partial class MlirCapturePlan
             }
         }
     }
+
+    internal bool LocalProtectedControlFlow(int root, Compiler c, bool siblings, out bool hasReturn)
+    {
+        hasReturn = false;
+        var visited = new HashSet<int>();
+        var targets = new HashSet<int>();
+        var pending = new Stack<int>();
+        if (siblings) PushStatements(root);
+        else pending.Push(root);
+        while (pending.TryPop(out int id))
+        {
+            if (id == 0 || !visited.Add(id)) continue;
+            var node = get_node(id, c);
+            if (node.kind == NodeKind.CatchValue) return false;
+            if (node.kind == NodeKind.Try && IdentityCatches.TryGetValue(node.right, out var identity))
+            {
+                pending.Push(node.left);
+                PushStatements(identity.Tail);
+                continue;
+            }
+            if (node.kind == NodeKind.Return) hasReturn = true;
+            if (node.kind is NodeKind.Break or NodeKind.Continue)
+            {
+                targets.Add(node.left);
+                continue;
+            }
+            if (node.kind is NodeKind.Function or NodeKind.FunctionValue) continue;
+            pending.Push(node.left);
+            pending.Push(node.right);
+            pending.Push(node.third);
+            pending.Push(node.fourth);
+            for (int child = node.children; child != 0; child = get_node(child, c).next) pending.Push(child);
+        }
+        return targets.IsSubsetOf(visited);
+
+        void PushStatements(int first)
+        {
+            for (int statement = first; statement != 0; statement = get_node(statement, c).next) pending.Push(statement);
+        }
+    }
 }
 
 internal sealed partial class MlirFrontend
@@ -114,8 +154,8 @@ internal sealed partial class MlirFrontend
             bool finalizer = node.right == 0 && node.third != 0;
             int handler = finalizer ? node.third : guarded ? identity.Tail : node.right;
             if (!owner.NoDynamic || protectedScope != null || handler == 0 || !finalizer && node.third != 0 ||
-                !LocalProtectedControlFlow(node.left, siblings: false, out bool tryReturns) ||
-                !LocalProtectedControlFlow(handler, siblings: guarded, out bool handlerReturns) ||
+                !owner.captures.LocalProtectedControlFlow(node.left, C, siblings: false, out bool tryReturns) ||
+                !owner.captures.LocalProtectedControlFlow(handler, C, siblings: guarded, out bool handlerReturns) ||
                 finalizer && handlerReturns)
             {
                 if (guarded) throw RejectTyped(node, "An identity catch cannot transfer control out of its protected blocks");
@@ -204,46 +244,6 @@ internal sealed partial class MlirFrontend
         void EmitVoidReturn()
         {
             if (!ReturnThroughProtectedRegion()) Jump(returnLabel);
-        }
-
-        bool LocalProtectedControlFlow(int root, bool siblings, out bool hasReturn)
-        {
-            hasReturn = false;
-            var visited = new HashSet<int>();
-            var targets = new HashSet<int>();
-            var pending = new Stack<int>();
-            if (siblings) PushStatements(root);
-            else pending.Push(root);
-            while (pending.TryPop(out int id))
-            {
-                if (id == 0 || !visited.Add(id)) continue;
-                var node = N(id);
-                if (node.kind == NodeKind.CatchValue) return false;
-                if (node.kind == NodeKind.Try && owner.captures.IdentityCatches.TryGetValue(node.right, out var identity))
-                {
-                    pending.Push(node.left);
-                    PushStatements(identity.Tail);
-                    continue;
-                }
-                if (node.kind == NodeKind.Return) hasReturn = true;
-                if (node.kind is NodeKind.Break or NodeKind.Continue)
-                {
-                    targets.Add(node.left);
-                    continue;
-                }
-                if (node.kind is NodeKind.Function or NodeKind.FunctionValue) continue;
-                pending.Push(node.left);
-                pending.Push(node.right);
-                pending.Push(node.third);
-                pending.Push(node.fourth);
-                for (int child = node.children; child != 0; child = N(child).next) pending.Push(child);
-            }
-            return targets.IsSubsetOf(visited);
-
-            void PushStatements(int first)
-            {
-                for (int statement = first; statement != 0; statement = N(statement).next) pending.Push(statement);
-            }
         }
     }
 }

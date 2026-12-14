@@ -9,7 +9,12 @@ function parse(text: string, rows: Row[] = []): Row[] {
         rows.push({ raw: text, children });
         if (text.length === 2) children.push({ raw: "added through alias", children: [] });
     }
-    return rows;
+    try {
+        return rows;
+    } finally {
+        if (text === "xy") rows.push({ raw: "added by cleanup", children: [] });
+        if (text === "stop") throw new Error("cleanup failed");
+    }
 }
 
 const rows = parse("abc");
@@ -24,4 +29,6 @@ console.log(empty.length, rows.length);
 const supplied: Row[] = [];
 const result = parse("xy", supplied);
 result.push({ raw: "added after return", children: [] });
-console.log(supplied.length, supplied[0].raw, supplied[1].raw);
+console.log(supplied.length, supplied[0].raw, supplied[1].raw, supplied[2].raw);
+try { parse("stop"); console.log("unexpected return"); }
+catch { console.log("caught cleanup failure"); }

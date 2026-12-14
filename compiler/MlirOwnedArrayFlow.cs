@@ -249,9 +249,10 @@ internal sealed partial class MlirCapturePlan
 
 internal sealed partial class MlirPlainClasses
 {
-    internal static bool AlwaysReturnsOrThrows(int id, Compiler c) => AlwaysLeavesBranch(id, c, includeJumps: false);
+    internal static bool AlwaysReturnsOrThrows(int id, Compiler c, Func<Node, bool> followFinally = null) =>
+        AlwaysLeavesBranch(id, c, includeJumps: false, followFinally: followFinally);
 
-    internal static bool AlwaysLeavesBranch(int id, Compiler c, bool includeJumps)
+    internal static bool AlwaysLeavesBranch(int id, Compiler c, bool includeJumps, Func<Node, bool> followFinally = null)
     {
         if (id == 0) return false;
         var node = get_node(id, c);
@@ -259,13 +260,16 @@ internal sealed partial class MlirPlainClasses
         // Only look through constructs that cannot catch an enclosing jump.
         if (includeJumps && node is { kind: NodeKind.Break or NodeKind.Continue, left: not 0 }) return true;
         if (node.kind == NodeKind.If)
-            return AlwaysLeavesBranch(node.right, c, includeJumps) && AlwaysLeavesBranch(node.third, c, includeJumps);
+            return AlwaysLeavesBranch(node.right, c, includeJumps, followFinally) &&
+                AlwaysLeavesBranch(node.third, c, includeJumps, followFinally);
+        if (node.kind == NodeKind.Try && followFinally?.Invoke(node) == true)
+            return AlwaysLeavesBranch(node.left, c, includeJumps: false, followFinally: followFinally);
         if (node is { kind: NodeKind.For, right: 0 })
             return ConditionlessLoopCannotExit(id, node.fourth, c);
         if (node.kind != NodeKind.Block) return false;
         int last = node.children;
         while (last != 0 && get_node(last, c).next != 0) last = get_node(last, c).next;
-        return AlwaysLeavesBranch(last, c, includeJumps);
+        return AlwaysLeavesBranch(last, c, includeJumps, followFinally);
     }
 
     static bool ConditionlessLoopCannotExit(int loop, int body, Compiler c)
