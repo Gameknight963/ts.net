@@ -1,4 +1,5 @@
 using System;
+using System.Text.RegularExpressions;
 
 public static partial class Js
 {
@@ -19,12 +20,7 @@ public static partial class Js
         if (!HasBuiltinRegExpExec(regex) || search && !regex.LastIndexWritable || !search && flags != regex.Flags) return MatchCustomRegExp(text, regex, search, flags);
         bool sticky = regex.Flags.Contains('y');
         string matchingText = RegExpInput(regex, text);
-        if (search)
-        {
-            // Searching starts at zero without changing the caller's lastIndex.
-            var match = regex.Engine.Match(matchingText);
-            return match.Success && (!sticky || match.Index == 0) ? (double)match.Index : -1d;
-        }
+        if (search) return RegExpSearchIndex(regex.Engine, matchingText, sticky);
         if (!regex.Flags.Contains('g')) return RegExpMatch(regex, text, false);
         regex.LastIndex = 0d;
         var result = new JsArray(0);
@@ -37,6 +33,13 @@ public static partial class Js
             position = match.Length != 0 ? match.Index + match.Length : RegExpAdvanceIndex(text, match.Index, (regex.Flags.Contains('u') || regex.Flags.Contains('v')));
         }
         return result.Length() == 0 ? null : result;
+    }
+
+    internal static double RegExpSearchIndex(Regex engine, string matchingText, bool sticky)
+    {
+        // Searching starts at zero and leaves the original lastIndex intact.
+        var match = engine.Match(matchingText);
+        return match.Success && (!sticky || match.Index == 0) ? match.Index : -1d;
     }
     static bool HasBuiltinRegExpExec(JsRegExp regex)
     {

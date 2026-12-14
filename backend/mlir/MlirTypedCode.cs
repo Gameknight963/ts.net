@@ -184,6 +184,7 @@ internal static partial class MlirAssemblyEmitter
                 "Test" => Signature(Kind.Boolean, Kind.RegExp, Kind.String),
                 "TestUnavailable" => Signature(Kind.Boolean),
                 "Exec" => Signature(Kind.RegExpMatch, Kind.RegExp, Kind.String),
+                "Search" => Signature(Kind.Double, Kind.RegExp, Kind.String),
                 "Split" or "SplitWithWholeCapture" => Signature(Kind.StringArray, Kind.String, Kind.RegExp, Kind.Number),
                 "SplitFirstMatch" => Signature(Kind.RegExpMatch, Kind.String, Kind.RegExp),
                 "Replace" => Signature(Kind.String, Kind.String, Kind.RegExp, Kind.String),

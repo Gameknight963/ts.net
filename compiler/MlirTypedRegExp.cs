@@ -28,6 +28,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, (MlirPlainClasses.RecordVariantRead Plan, bool Exec)> VariantRegExpCalls = [];
     internal readonly Dictionary<int, (MlirPlainClasses.RecordVariantRead Plan, int[] Slots)> GuardedRegExpReads = [];
     internal readonly HashSet<int> StringRegExpMatches = [];
+    internal readonly HashSet<int> StringRegExpSearches = [];
     internal readonly HashSet<int> RegExpMatchBindings = [];
     internal readonly HashSet<int> MutableRegExpWholeCaptures = [];
     internal readonly HashSet<int> RegExpWholeCaptureWrites = [];
@@ -191,6 +192,7 @@ internal sealed partial class MlirCapturePlan
         var truthMatches = new HashSet<int>();
         var execs = new HashSet<int>();
         var stringMatches = new HashSet<int>();
+        var stringSearches = new HashSet<int>();
         var writes = new HashSet<int>();
         var pending = new Queue<int>(origins);
         foreach (var (read, field) in PlainClasses.Reads)
@@ -353,6 +355,13 @@ internal sealed partial class MlirCapturePlan
                     needsPresent.Add(id);
                     continue;
                 }
+                if (use.children == id && N(id).next == 0 && incoming[parent] == 1 &&
+                    TypedString(MethodReceiver(use, "search", c)))
+                {
+                    stringSearches.Add(parent);
+                    needsPresent.Add(id);
+                    continue;
+                }
                 if (StringPatternArgument(use, id)) { needsPresent.Add(id); continue; }
                 if (!BindArgument(parent, id)) return;
                 continue;
@@ -434,6 +443,7 @@ internal sealed partial class MlirCapturePlan
         foreach (var (call, plan) in variantCalls) VariantRegExpCalls.Add(call, plan);
         foreach (var (read, slots) in guardedSlots) GuardedRegExpReads.Add(read, (guardedReads[read], slots));
         StringRegExpMatches.UnionWith(stringMatches);
+        StringRegExpSearches.UnionWith(stringSearches);
         RegExpWrites.UnionWith(writes);
         foreach (var (id, layout) in recordLiterals) PlainClasses.RecordLiterals.Add(id, layout);
         PlainClasses.RecordAssertions.UnionWith(recordAssertions);

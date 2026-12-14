@@ -18,6 +18,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_regexp_test(!tsnet.regexp, !tsnet.string) -> i1
           func.func private @__tsnet_regexp_test_unavailable() -> i1
           func.func private @__tsnet_regexp_exec(!tsnet.regexp, !tsnet.string) -> !tsnet.regexp_match
+          func.func private @__tsnet_regexp_search(!tsnet.regexp, !tsnet.string) -> f64
           func.func private @__tsnet_match_missing() -> !tsnet.regexp_match
           func.func private @__tsnet_match_present(!tsnet.regexp_match) -> i1
           func.func private @__tsnet_match_require_iterable(!tsnet.regexp_match)
@@ -62,6 +63,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_regexp_test", new("Tsnet.Runtime", "", "TypedRegExp", "Test"));
         bindings.Add("__tsnet_regexp_test_unavailable", new("Tsnet.Runtime", "", "TypedRegExp", "TestUnavailable"));
         bindings.Add("__tsnet_regexp_exec", new("Tsnet.Runtime", "", "TypedRegExp", "Exec"));
+        bindings.Add("__tsnet_regexp_search", new("Tsnet.Runtime", "", "TypedRegExp", "Search"));
         bindings.Add("__tsnet_match_missing", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Missing"));
         bindings.Add("__tsnet_match_present", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Present"));
         bindings.Add("__tsnet_match_require_iterable", new("Tsnet.Runtime", "", "TypedRegExpMatch", "RequireIterable"));
@@ -190,13 +192,25 @@ internal sealed partial class MlirFrontend
 
         Value MatchStringRegExp(Node node, bool exec)
         {
+            var (regex, text) = StringRegExpOperands(node);
+            return exec ? Call("__tsnet_regexp_exec", MlirCapturePlan.RegExpMatchStorage, regex, text)
+                : Call("__tsnet_regexp_test", "i1", regex, text);
+        }
+
+        Value SearchStringRegExp(Node node)
+        {
+            var (regex, text) = StringRegExpOperands(node);
+            return Call("__tsnet_regexp_search", "f64", regex, text);
+        }
+
+        (Value Regex, Value Text) StringRegExpOperands(Node node)
+        {
             var member = N(node.left);
             var text = Convert(Expression(member.left), "!tsnet.string", member);
             if (text.Defined != null)
                 Effect("__tsnet_require_property_receiver", Defined(text), Literal(member.name));
             var regex = TrySharedRegExpOperand(node.children, out var literal) ? literal : Expression(node.children);
-            return exec ? Call("__tsnet_regexp_exec", MlirCapturePlan.RegExpMatchStorage, regex, text)
-                : Call("__tsnet_regexp_test", "i1", regex, text);
+            return (regex, text);
         }
 
         void BindRegExpMatchPattern(Node pattern)

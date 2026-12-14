@@ -114,6 +114,9 @@ public sealed class TypedRegExp
         return match == null ? default : new TypedRegExpMatch(text, match);
     }
 
+    public static double Search(TypedRegExp regex, string text) =>
+        Js.RegExpSearchIndex(regex.engine, regex.foldInput ? Js.FoldRegExpInput(text) : text, regex.sticky);
+
     public static string Replace(string text, TypedRegExp regex, string replacement)
     {
         if (regex.global) regex.lastIndex = 0;
