@@ -62,3 +62,5 @@ console.log(initialized.space("text"), initialized.space("\n"));
 console.log(initialized.rules.block.newline.test("\n"));
 try { uninitialized.space("\n"); }
 catch { console.log("other instance has no rules"); }
+uninitialized.rules = { block: { newline: /^text/ } } as RootRules;
+console.log(uninitialized.space("text"), initialized.space("text"));

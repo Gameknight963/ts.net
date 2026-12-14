@@ -554,6 +554,7 @@ internal sealed partial class MlirPlainClasses
             var payloadConstructorArguments = new Dictionary<int, Field[]>();
             var payloadUses = new Queue<(int Syntax, Field[] Layout)>();
             var retainedOptions = new Dictionary<int, RetainedOptions>();
+            var assertions = new HashSet<int>();
             var emptyRecordAssertions = new HashSet<int>();
             var optionalPayloadParameters = new HashSet<int>();
             var deferredPayloadUses = new List<(int Syntax, Field[] Layout)>();
@@ -1319,7 +1320,6 @@ internal sealed partial class MlirPlainClasses
             if ((beforeRegExp || ownedArrayLayoutsOnly) && !hasEval && retainedOptions.Count != 0 &&
                 ProposedLinks().SharedOptionClasses.Contains(nominalSymbol)) return;
             var reads = new Dictionary<int, Field>();
-            var assertions = new HashSet<int>();
             var writes = new Dictionary<int, Field>();
             var nullableIndices = new HashSet<int>();
             var calls = new Dictionary<int, int>();
@@ -1574,6 +1574,12 @@ internal sealed partial class MlirPlainClasses
                 if (emptyRecordAssertions.Contains(syntax))
                     return AcceptPayloadInput(N(syntax).left, expected, budget - 1);
                 var value = N(syntax);
+                if (RecordAsAssertion(value, c))
+                {
+                    if (!AcceptPayloadInput(value.left, expected, budget - 1)) return false;
+                    assertions.Add(syntax);
+                    return true;
+                }
                 if (value.kind == NodeKind.Object)
                 {
                     var literal = PayloadLiteral(syntax, expected.Any(PayloadArray) ? ArrayFieldStorage : null,

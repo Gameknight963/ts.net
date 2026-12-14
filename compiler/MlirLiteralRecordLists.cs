@@ -160,6 +160,7 @@ internal sealed partial class MlirPlainClasses
                 NodeKind.Object => LiteralFields(syntax, c, allowNested: true, budget: budget,
                     leafStorage: leafStorage, recordReference: Describe),
                 NodeKind.Name => Describe(initializer(value.symbol), budget - 1),
+                NodeKind.Assert when RecordAsAssertion(value, c) => Describe(value.left, budget - 1),
                 NodeKind.Property when value is { left: not 0, right: 0, third: 0, fourth: 0, children: 0 } =>
                     Describe(value.left, budget - 1)?.FirstOrDefault(field => field.Name == value.name)?.Nested,
                 _ => null
