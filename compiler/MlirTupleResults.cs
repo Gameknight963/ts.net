@@ -78,12 +78,12 @@ internal sealed partial class MlirPlainClasses
                     !captures.InDeadBranch(tuple.Expression, c, incoming)).ToArray() };
             if (TupleMapCreations.ContainsKey(map.Creation) || map.Directories.Keys.Any(TupleMapCreations.ContainsKey) ||
                 map.Bindings.Any(symbol => TupleMaps.ContainsKey(symbol) || captures.StaticBindings.ContainsKey(symbol) ||
-                LocalInstances.ContainsKey(symbol)) || values.Returns.Length == 0 ||
+                LocalInstances.ContainsKey(symbol)) || values.Returns.Length == 0 && !map.OnlyBareEntries ||
                 map.Aliases.Any(symbol => captures.StaticBindings.ContainsKey(symbol) ||
                     LocalInstances.ContainsKey(symbol)) ||
                 Select(values, allowNested: true, map) is not {} layout) continue;
-            var tag = map.HasUntupledEntries ? layout[2] : null;
             var directory = map.Directories.Count != 0 ? layout[^1] : null;
+            var tag = map.HasUntupledEntries ? layout[directory == null ? ^1 : ^2] : null;
             var mapLayout = new TupleMapLayout(layout, map.Iterations.Length != 0, tag, directory);
             TupleMapCreations.Add(map.Creation, mapLayout);
             if (map.Initializers.Length != 0) TupleMapInitializers.Add(map.Creation, map.Initializers);
@@ -127,7 +127,9 @@ internal sealed partial class MlirPlainClasses
             var literals = new Dictionary<int, (Field[] Fields, int Directory)>();
             string payloadStorage = map is { Directories.Count: > 0 }
                 ? captures.OwnedArrayTupleElements.GetValueOrDefault(map.PayloadProducers.FirstOrDefault()) : null;
-            Field[] layout = null;
+            Field[] layout = map?.OnlyBareEntries == true && payloadStorage is
+                (MlirCapturePlan.Uint8ArrayStorage or MlirCapturePlan.ByteViewStorage)
+                ? [new(TupleSlotName(0), 0, payloadStorage)] : null;
             foreach (var (id, elements) in tuple.Returns)
             {
                 bool wrapsDirectory = map?.DirectoryValues.Contains(elements[0]) == true;
@@ -138,7 +140,7 @@ internal sealed partial class MlirPlainClasses
                 layout ??= fields;
                 literals.Add(id, (fields, wrapsDirectory ? elements[0] : 0));
             }
-            if (literals.Count != tuple.Returns.Length) return null;
+            if (layout == null || literals.Count != tuple.Returns.Length) return null;
             var nestedFields = literals.Values.SelectMany(literal => literal.Fields)
                 .Where(field => field.Nested != null).ToArray();
             if (nestedFields.Any(field => N(field.Initializer).kind == NodeKind.Object &&
@@ -290,7 +292,7 @@ internal sealed partial class MlirCapturePlan
 
         void AddColumns(MlirPlainClasses.TupleResult tuple, MlirPlainClasses.TupleMap map = null)
         {
-            int count = tuple.Returns[0].Elements.Length;
+            int count = map?.OnlyBareEntries == true ? 1 : tuple.Returns[0].Elements.Length;
             var bindings = Enumerable.Range(0, count).Select(_ => new List<(int Pattern, int Symbol)>()).ToArray();
             if (!tuple.Patterns.All(MatchPattern)) return;
             for (int index = 0; index < count; index++)

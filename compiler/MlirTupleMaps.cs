@@ -9,9 +9,10 @@ internal sealed partial class MlirPlainClasses
         (int Name, int Value)[] Initializers, TupleResult Values, int[] Aliases, (int Read, int Index)[] Projections,
         int[] BareEntries, int[] PayloadReads, (int Assignment, int Operand)[] Unwraps, int[] ViewBranches,
         Dictionary<int, (int Name, int Value)[]> Directories, HashSet<int> DirectoryValues,
-        int[] DirectoryReads, int[] DirectoryAssertions)
+        int[] DirectoryReads, int[] DirectoryAssertions, int[] BareEntryBranches)
     {
         internal bool HasUntupledEntries => BareEntries.Length != 0 || Directories.Count != 0;
+        internal bool OnlyBareEntries => Values.Returns.Length == 0;
         internal IEnumerable<int> PayloadProducers => Values.Returns.Select(tuple => tuple.Elements[0])
             .Where(id => !DirectoryValues.Contains(id)).Concat(BareEntries);
     }
@@ -63,14 +64,18 @@ internal sealed partial class MlirPlainClasses
             tupleObjects.Add((id, budget), hasTuple);
             return hasTuple;
         }
+        bool HasMapInitializers(int id) => TupleObject(id) || CallbackNodes(c, N(id).children).Any(child =>
+            N(child) is { kind: NodeKind.Property, left: not 0 } property &&
+            (DirectoryLiteral(property.left) || DirectoryDeclaration(property.left) != 0));
+
         var ids = Enumerable.Range(1, c.node_store.count());
         int[] incoming = null;
         var bindingsWithLiterals = captures.Declarations.Select(pair =>
             (Binding: pair.Key, Creation: pair.Value.Source.left, NullPrototype: NullPrototypeCall(pair.Value.Source.left)))
             .Where(candidate => candidate.NullPrototype != 0 || DirectoryLiteral(candidate.Creation) &&
-                (N(candidate.Creation).children == 0 || TupleObject(candidate.Creation)));
+                (N(candidate.Creation).children == 0 || HasMapInitializers(candidate.Creation)));
         var literalArguments = ids.Where(id => N(id).kind == NodeKind.Object &&
-            N(captures.Parents.at(id)) is { kind: NodeKind.Call } call && call.left != id && TupleObject(id))
+            N(captures.Parents.at(id)) is { kind: NodeKind.Call } call && call.left != id && HasMapInitializers(id))
             .Select(id => (Binding: 0, Creation: id, NullPrototype: 0));
         var candidates = bindingsWithLiterals.Concat(literalArguments).ToArray();
         if (candidates.Length == 0) return;
@@ -122,17 +127,20 @@ internal sealed partial class MlirPlainClasses
             var unwraps = new List<(int Assignment, int Operand)>();
             var possibleViewBranches = new HashSet<int>();
             var assumedViewBranches = new HashSet<int>();
+            var bareEntryBranches = new HashSet<int>();
             bool hasDirectoryTuples = false;
-            bool validInitializers = incoming[creation] == 1 && (!TupleObject(creation) || AddInitializers(creation, initializers, 32));
+            bool validInitializers = incoming[creation] == 1 && (!HasMapInitializers(creation) || AddInitializers(creation, initializers, 32));
             triedDirectoryTuples = hasDirectoryTuples;
             if (!validInitializers ||
                 !(declarationId == 0 ? ForwardArgument(captures.Parents.at(creation), creation) : AddBinding(declarationId)) ||
-                reads.Count == 0 && iterations.Count == 0 || literals.Count == 0 ||
+                reads.Count == 0 && iterations.Count == 0 ||
+                literals.Count == 0 && (directories.Count == 0 || bareEntries.Count == 0 ||
+                    bareEntryBranches.Count == 0 || projections.Count != 0) ||
                 !keySources.IsSubsetOf(iterations) ||
                 !callArguments.All(argument => UsesSameMap(argument) || directoryArguments.Contains(argument) ||
                     directories.Count == 0 && AssumedDeadViewArm(argument))) return false;
             if (HasUntupledEntries() && (patterns.Count != 0 || writes.Count != 0 ||
-                literals[0].Elements.Length != 2)) return false;
+                literals.Count != 0 && literals[0].Elements.Length != 2)) return false;
             if (directories.Count != 0 && (iterations.Count == 0 || unwraps.Count == 0) ||
                 hasDirectoryTuples && directoryReads.Count == 0) return false;
             if (directorySymbols.Any(symbol => !names[symbol].All(directoryValues.Contains))) return false;
@@ -142,7 +150,8 @@ internal sealed partial class MlirPlainClasses
             TupleMapCandidates.Add(new(creation, bindings.ToArray(), reads.ToArray(), writes.ToArray(), iterations.ToArray(),
                 initializers.ToArray(), new(patterns.ToArray(), literals.ToArray()), aliases.ToArray(), projections.ToArray(),
                 bareEntries.ToArray(), payloadReads.ToArray(), unwraps.ToArray(), assumedViewBranches.ToArray(),
-                directories, directoryValues, directoryReads.ToArray(), directoryAssertions.ToArray()));
+                directories, directoryValues, directoryReads.ToArray(), directoryAssertions.ToArray(),
+                literals.Count == 0 ? bareEntryBranches.ToArray() : []));
             return true;
 
             bool HasUntupledEntries() => bareEntries.Count != 0 || directories.Count != 0;
@@ -282,6 +291,7 @@ internal sealed partial class MlirPlainClasses
                 if (targets.Length != 1 || !FindUnwrap(id, local.symbol, targets[0], out int branch, out int operand))
                     return false;
                 unwraps.Add((captures.Parents.at(targets[0]), operand));
+                bareEntryBranches.Add(branch);
                 foreach (int read in references)
                 {
                     int guard = FindViewGuard(read, branch);
@@ -439,7 +449,8 @@ internal sealed partial class MlirPlainClasses
                     var test = N(branch.left);
                     if (!IsCertifiedArrayTest(test, c) || incoming[branch.left] != 1 || incoming[test.children] != 1 ||
                         N(test.children) is not { kind: NodeKind.Name } argument || argument.symbol != symbol) continue;
-                    if (child == branch.right) return AddProjection(receiver);
+                    if (child == branch.right)
+                        return literals.Count == 0 && bareEntryBranches.Contains(parent) || AddProjection(receiver);
                     return directories.Count == 0 && UsePayload(receiver);
                 }
                 return false;
@@ -752,10 +763,15 @@ internal sealed partial class MlirCapturePlan
             if (map.PayloadProducers.Any(id => !PresentTupleMapPayloads.Contains(id)))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A tuple map guard needs present byte arrays.");
             foreach (int branch in map.ViewBranches)
-            {
-                if (!KnownBranches.TryAdd(branch, true) && !KnownBranches[branch])
-                    throw new MlirTypedRejectionException("Dynamic code is disabled. A tuple map guard has incompatible outcomes.");
-            }
+                Confirm(branch, true);
+            foreach (int branch in map.BareEntryBranches)
+                Confirm(branch, false);
+        }
+
+        void Confirm(int branch, bool outcome)
+        {
+            if (!KnownBranches.TryAdd(branch, outcome) && KnownBranches[branch] != outcome)
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A tuple map guard has incompatible outcomes.");
         }
     }
 }
