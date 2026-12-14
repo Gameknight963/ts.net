@@ -112,7 +112,8 @@ internal sealed partial class MlirPlainClasses
     static RecordList PlanClosedRecordList(int symbol, int declaration, int literal, bool nested, IEnumerable<int> receivers,
         Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
-        int[] incoming, DenseStringArrayProof density, RecordListOwner holder = null, bool allowDifferentRows = false)
+        int[] incoming, DenseStringArrayProof density, RecordListOwner holder = null, bool allowDifferentRows = false,
+        Func<int, (int Literal, Field[] Fields)> describeProducer = null)
     {
         var maps = new Dictionary<int, RecordMap>();
         var records = new Dictionary<int, Field[]>();
@@ -122,6 +123,8 @@ internal sealed partial class MlirPlainClasses
         var elements = new List<int>();
         var atReads = new HashSet<int>();
         var pops = new HashSet<int>();
+        var deferred = new List<int>();
+        var producerRows = new Dictionary<int, Field[]>();
         Field[] layout = null;
         bool differentLiteralRows = false;
         Node N(int id) => id == 0 ? default : get_node(id, c);
@@ -186,7 +189,14 @@ internal sealed partial class MlirPlainClasses
                     if (incoming[value] != 1) return null;
                     fields = LiteralFields(value, c, leafStorage: id => OptionalStringStorage(id, c));
                 }
-                if (fields == null || !records.TryAdd(element, fields)) return null;
+                if (fields == null && describeProducer?.Invoke(value) is { Literal: not 0, Fields: not null } producer)
+                {
+                    // The literal describes storage. The later record proof still owns the call and its returned object.
+                    fields = producer.Fields;
+                    producerRows.TryAdd(producer.Literal, fields);
+                    deferred.Add(value);
+                }
+                else if (fields == null || !records.TryAdd(element, fields)) return null;
                 if (layout != null && !SameFieldLayout(layout, fields))
                 {
                     if (!allowDifferentRows) return null;
@@ -197,8 +207,8 @@ internal sealed partial class MlirPlainClasses
             pushes.Add(invocation);
         }
         return layout == null ? null : new(symbol, literal, false, records, lengths, pushes, elements,
-            [], [], [], [], null, nested ? new(rows, maps) : null, holder, Pops: pops, AtReads: atReads,
-            DifferentLiteralRows: differentLiteralRows);
+            [], [], deferred, [], null, nested ? new(rows, maps) : null, holder, Pops: pops, AtReads: atReads,
+            DifferentLiteralRows: differentLiteralRows, ProducerRows: producerRows.Values.ToArray());
 
         bool Member(int id, int receiver) => id != 0 && incoming[id] == 1 &&
             N(id) is { third: 0, fourth: 0, children: 0 } member && member.left == receiver;

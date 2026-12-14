@@ -579,6 +579,7 @@ try {
         'mlir-typed-list-attached-dictionaries','mlir-typed-list-attached-dictionaries-escape',
         'mlir-typed-class-record-lists','mlir-typed-class-record-lists-early-read',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
+        'mlir-typed-class-list-record-producers',
         'mlir-typed-class-union-record-lists','mlir-typed-class-union-record-lists-own-keys',
         'mlir-typed-class-record-list-missing-write',
         'mlir-typed-class-list-returns','mlir-typed-class-list-returns-sparse-write',
@@ -1041,6 +1042,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different class-owned union lists'
+            }
+        }
+        if($fixture -eq 'mlir-typed-class-list-record-producers'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if([regex]::Matches($typedOutput,'func\.call @text_f\d+\([^\r\n]+ -> !tsnet\.clr_record<').Count -ne 2 -or
+                $typedOutput -notmatch 'func\.call @lineBreak_f\d+\([^\r\n]+ -> !tsnet\.clr_record<' -or
+                $typedOutput -notmatch '"tsnet\.clr_list_append"[^\r\n]+!tsnet\.optional_string'){
+                throw 'Expected typed producer calls and append operations on the class list'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different class list producers'
             }
         }
         if($fixture -eq 'mlir-typed-class-list-arguments'){

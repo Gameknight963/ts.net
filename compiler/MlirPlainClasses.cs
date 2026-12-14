@@ -2309,6 +2309,12 @@ internal sealed partial class MlirPlainClasses
             }
             var classListPlans = new List<(RecordList Plan, ClassRecordListLayout Layout, int[] ForwardedReads)>();
             var classAttachmentPlans = new List<(int Id, ListAttachment Attachment, int[] FieldReads)>();
+            (int Literal, Field[] Fields) DescribeListProducer(int item)
+            {
+                if (N(item).kind != NodeKind.Call || !PayloadFactory(item, out _, out int literal) ||
+                    incoming[literal] != 1) return default;
+                return (literal, LiteralFields(literal, c, leafStorage: value => OptionalStringStorage(value, c)));
+            }
             foreach (var (name, write) in constructorRecordLists)
             {
                 var field = fields[name];
@@ -2369,14 +2375,16 @@ internal sealed partial class MlirPlainClasses
                 }
                 var plan = PlanClosedRecordList(0, 0, attachment?.Literal ?? N(write).right, nested: false,
                     fieldReads.Except(returned).Except(forwarded).Except(attachmentReceivers),
-                    c, captures, names, declarations, incoming, density: null, allowDifferentRows: true);
+                    c, captures, names, declarations, incoming, density: null, allowDifferentRows: true,
+                    describeProducer: DescribeListProducer);
                 if (plan == null) return;
                 int[] resets = writes.Where(entry => entry.Key != write && ReferenceEquals(entry.Value, field))
                     .Select(entry => entry.Key).ToArray();
-                var elementLayout = plan.Records.Values.First();
+                var rows = plan.Records.Values.Concat(plan.ProducerRows).ToArray();
+                var elementLayout = rows[0];
                 if (plan.DifferentLiteralRows)
                 {
-                    var optional = OptionalLiteralListFields(plan.Records.Values, c);
+                    var optional = OptionalLiteralListFields(rows, c);
                     if (optional == null) return;
                     elementLayout = elementLayout.Where(member => !optional.ContainsKey(member.Name))
                         .Concat(optional.Values).ToArray();

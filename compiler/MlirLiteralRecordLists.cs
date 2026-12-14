@@ -59,7 +59,8 @@ internal sealed partial class MlirPlainClasses
         Dictionary<int, RecordMap> CopyMaps = null, Dictionary<int, RecordPredicate> Predicates = null,
         MlirCapturePlan.SingletonListNormalization Normalization = default, int NullableItem = 0, bool Sparse = false,
         HashSet<int> Iterations = null, HashSet<int> ReverseReceivers = null, bool ScheduledCapture = false,
-        HashSet<int> Pops = null, bool WeakMap = false, HashSet<int> AtReads = null, bool DifferentLiteralRows = false);
+        HashSet<int> Pops = null, bool WeakMap = false, HashSet<int> AtReads = null, bool DifferentLiteralRows = false,
+        Field[][] ProducerRows = null);
     readonly List<RecordList> literalLists = [];
 
     internal static bool EmptyArrayDefault(Node parameter, Compiler c) =>
@@ -640,7 +641,7 @@ internal sealed partial class MlirPlainClasses
             var predicates = new Dictionary<int, RecordPredicate>();
             var iterations = new HashSet<int>();
             var reversals = new HashSet<int>();
-            var deferredItems = new List<int>();
+            var deferredItems = new List<int>(classOrigin?.DeferredItems ?? []);
             var replacements = new Dictionary<int, int?>();
             var flow = new RecordListFlow([], [], [], [], [], defaultArguments != null);
             var requiredArguments = new Dictionary<int, int[]>();
@@ -650,7 +651,8 @@ internal sealed partial class MlirPlainClasses
             var checkedValues = new HashSet<int>();
             bool differentLiteralRows = classOrigin?.DifferentLiteralRows == true;
             var requiredClassFields = differentLiteralRows
-                ? layout.Where(field => classOrigin.Records.Values.All(row => row.Any(item => item.Name == field.Name))).ToArray()
+                ? layout.Where(field => classOrigin.Records.Values.Concat(classOrigin.ProducerRows ?? [])
+                    .All(row => row.Any(item => item.Name == field.Name))).ToArray()
                 : [];
 
             bool IncludeItems(int first, bool requireFields = false)
@@ -885,7 +887,7 @@ internal sealed partial class MlirPlainClasses
             flow.Results.UnionWith(requiredReturns.Keys);
             if (classMethods != null) flow.Results.UnionWith(classMethods);
             if (!ValidateNullableUses() || !ValidateCompletionUses()) return;
-            if (differentLiteralRows && (deferredItems.Count != 0 || copyMaps.Count != 0 ||
+            if (differentLiteralRows && (deferredItems.Count != (classOrigin?.DeferredItems.Count ?? 0) || copyMaps.Count != 0 ||
                 predicates.Count != 0 || sorts.Count != 0 || records.Keys.Any(PrototypeCreations.ContainsKey))) return;
             if (copyMaps.Count != 0 && (replacements.Count != 0 || deferredItems.Count != 0 ||
                 records.Keys.Any(PrototypeCreations.ContainsKey))) return;
