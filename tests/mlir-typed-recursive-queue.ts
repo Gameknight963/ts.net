@@ -30,7 +30,11 @@ class Lexer {
         return tokens;
     }
     private link(text: string): Token {
-        return { raw: text, tokens: this.scan(text.slice(1)) };
+        if (text.length === 2) return { raw: text, tokens: this.scan(text.slice(1)) };
+        const tokens = this.scan(text.slice(1));
+        tokens.push({ raw: "appended before storing" });
+        console.log("store children", text, tokens.length);
+        return { raw: text, tokens };
     }
     private drain(): void {
         for (let i = 0; i < this.queue.length; i++) {

@@ -1378,7 +1378,7 @@ try {
         if($fixture -eq 'mlir-typed-recursive-queue'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             $link=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Lexer_link_f\d+\(.*?^  \}').Value
-            if($link -notmatch 'func\.call @Lexer_scan_f\d+\([^\r\n]+ -> !tsnet\.clr_record_list<[^\r\n]+"self_list"' -or
+            if([regex]::Matches($link,'func\.call @Lexer_scan_f\d+\([^\r\n]+ -> !tsnet\.clr_record_list<[^\r\n]+"self_list"').Count -ne 2 -or
                 $link -notmatch '"tsnet\.clr_record_write"[^\r\n]+field = "\\74\\6F\\6B\\65\\6E\\73"[^\r\n]+"self_list"' -or
                 $typedOutput -match 'func\.call @__tsnet_(property_get|method_|frame_)'){
                 throw 'Expected the queued row to contain the typed scanner result'

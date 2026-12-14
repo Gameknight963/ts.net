@@ -728,7 +728,7 @@ internal sealed partial class MlirPlainClasses
                     }
                     else if (fields.Length != layout.Length || fields.Any(field =>
                         !fieldsByName.TryGetValue(field.Name, out var expected) ||
-                        expected.Storage != field.Storage && (classOrigin == null ||
+                        expected.Storage != field.Storage && (classOrigin == null && fieldArguments == null ||
                             field.Storage != "!tsnet.string" || expected.Storage != "!tsnet.optional_string")))
                     {
                         if (!requireLiteralFields && !inferStoredRows &&
@@ -821,9 +821,7 @@ internal sealed partial class MlirPlainClasses
                     incoming[Parent(id)] == 1 &&
                     N(Parent(id)) is { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false } &&
                     !InheritedObjectProperty(member.name, c) &&
-                    (binding is { Scope: > 0 } || fieldArguments != null && N(reference).kind == NodeKind.Call &&
-                        ListCallsById().TryGetValue(reference, out var result) &&
-                        requiredReturns.ContainsKey(result.Sites.Function.symbol)))
+                    (binding is { Scope: > 0 } || fieldArguments != null && ReturnedListInitializer(reference)))
                 {
                     flow.FieldInitializers.Add(reference);
                     continue;
@@ -1024,6 +1022,23 @@ internal sealed partial class MlirPlainClasses
             bool AddListBinding(int symbol, bool moduleBinding, bool scheduledParameter = false) =>
                 symbol != list && CanBindList(symbol, moduleBinding, scheduledParameter) &&
                 flow.Bindings.TryAdd(symbol, moduleBinding);
+
+            bool ReturnedListInitializer(int reference)
+            {
+                int source = reference;
+                if (N(reference) is { kind: NodeKind.Name } local)
+                {
+                    if (!flow.Bindings.TryGetValue(local.symbol, out bool moduleAlias) || moduleAlias ||
+                        declarations[local.symbol].Count() != 1) return false;
+                    var (declaration, alias) = declarations[local.symbol].Single();
+                    if (!LocalConstant(alias) || !captures.BindingPrecedes(declaration, reference, incoming, c) ||
+                        FunctionOwner(declaration) != FunctionOwner(reference)) return false;
+                    source = alias.Source.left;
+                }
+                return N(source).kind == NodeKind.Call && checkedValues.Contains(source) &&
+                    ListCallsById().TryGetValue(source, out var result) &&
+                    requiredReturns.ContainsKey(result.Sites.Function.symbol);
+            }
 
             bool AssignListLocal(int assignment, int destination)
             {

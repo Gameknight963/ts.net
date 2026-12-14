@@ -2856,13 +2856,22 @@ internal sealed partial class MlirPlainClasses
                 Field DescribeFreshListField(Node property)
                 {
                     int initializer = property.left;
-                    var value = N(initializer);
+                    int source = initializer;
+                    if (N(initializer) is { kind: NodeKind.Name } local)
+                    {
+                        source = ConstantInitializer(local.symbol);
+                        if (source == 0 || incoming[initializer] != 1) return null;
+                        int declaration = declarations[local.symbol].Single().Key;
+                        if (!LocalConstant(declaration) || !captures.BindingPrecedes(declaration, initializer, incoming, c) ||
+                            CallbackOwner(declaration, c, captures) != CallbackOwner(initializer, c, captures)) return null;
+                    }
+                    var value = N(source);
                     if (value.kind != NodeKind.Call || value.type == 0 || get_type(value.type, c).kind != TypeKind.Array ||
                         InheritedObjectProperty(property.name, c)) return null;
-                    var rows = DescribeReturnedList(initializer, allowQueuedReturn: false);
+                    var rows = DescribeReturnedList(source, allowQueuedReturn: false);
                     if (rows != null) return new(property.name, initializer, NestedListField, RowLayout: rows);
                     // This only proposes a row layout. The record graph must prove the exact returned list.
-                    if (FindProducerFunction(initializer, out var target) &&
+                    if (FindProducerFunction(source, out var target) &&
                         List(target.children).Any(parameter => formals.Contains(N(parameter).symbol)))
                         return new(property.name, initializer, SelfListField);
                     return null;
