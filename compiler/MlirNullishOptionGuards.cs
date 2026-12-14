@@ -71,8 +71,8 @@ internal sealed partial class MlirPlainClasses
 internal sealed partial class MlirCapturePlan
 {
     sealed record ClassOmissionReplay(IReadOnlyDictionary<int, int> NullishConditions, HashSet<int> UnusedBodies);
-    HashSet<int> replayUnusedInstanceBodies;
-    Func<int, bool> replayUnusedInstanceSyntax;
+    HashSet<int> replayUnusedFunctionBodies;
+    Func<int, bool> replayUnusedFunctionSyntax;
 
     internal static HashSet<int> ClosedInlineFunctions(Compiler c, ILookup<int, int> names,
         ILookup<int, int> values, int[] incoming)
@@ -89,19 +89,21 @@ internal sealed partial class MlirCapturePlan
 
     Func<int, bool> PlanDeadClassUses(Compiler c, ClassOmissionReplay omissions)
     {
-        replayUnusedInstanceBodies = omissions.UnusedBodies;
-        foreach (int body in replayUnusedInstanceBodies)
-            PlainClasses.ErasedFunctions.Add(get_node(body, c).symbol);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
-        if (replayUnusedInstanceBodies.Count != 0)
-        {
-            var owner = MlirPlainClasses.UniqueSyntaxOwners(c, Parents, incoming);
-            replayUnusedInstanceSyntax = id => replayUnusedInstanceBodies.Contains(owner(id));
-        }
+        var owner = MlirPlainClasses.UniqueSyntaxOwners(c, Parents, incoming);
         var skippedOptions = omissions.NullishConditions.Count != 0
             ? PlanDeadNullishOptionUses(c, omissions.NullishConditions, incoming) : null;
-        return id => replayUnusedInstanceSyntax?.Invoke(id) == true ||
-            skippedOptions?.Invoke(id) == true;
+        bool DeadClassUse(int id) => omissions.UnusedBodies.Contains(owner(id)) || skippedOptions?.Invoke(id) == true;
+        replayUnusedFunctionBodies = new(omissions.UnusedBodies);
+        replayUnusedFunctionBodies.UnionWith(DeadBundleFunctionBodies(c, incoming, owner, DeadClassUse));
+        foreach (int body in replayUnusedFunctionBodies)
+        {
+            int symbol = get_node(body, c).symbol;
+            PlainClasses.ErasedFunctions.Add(symbol);
+            if (c.BundleLocalFunctionBindings.Contains(symbol)) RootFunctions.Remove(symbol);
+        }
+        replayUnusedFunctionSyntax = id => replayUnusedFunctionBodies.Contains(owner(id));
+        return id => replayUnusedFunctionSyntax(id) || skippedOptions?.Invoke(id) == true;
     }
 
     Func<int, bool> PlanDeadNullishOptionUses(Compiler c, IReadOnlyDictionary<int, int> conditions, int[] incoming)

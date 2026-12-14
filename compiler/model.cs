@@ -141,6 +141,7 @@ internal sealed class Compiler
     internal readonly HashSet<int> ContextualNumberStringArrays = [];
     internal readonly HashSet<int> RecordArrayPropertyHints = [];
     internal readonly HashSet<int> ModuleLocalArrowBindings = [];
+    internal readonly HashSet<int> BundleLocalFunctionBindings = [];
     internal ClassFieldPlan ClassFields;
     internal readonly Dictionary<int,int> function_sources = [];
     internal readonly Dictionary<int,int> class_sources = [];

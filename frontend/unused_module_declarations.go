@@ -6,10 +6,7 @@ import (
 	"github.com/microsoft/typescript-go/internal/ast"
 )
 
-func (b *irBuilder) moduleLocalArrows(files []*ast.SourceFile) []int {
-	if b.moduleLoader {
-		return nil
-	}
+func (b *irBuilder) exportedModuleDeclarations(files []*ast.SourceFile) map[*ast.Node]bool {
 	exported := map[*ast.Node]bool{}
 	for _, file := range files {
 		module := file.AsNode().Symbol()
@@ -35,7 +32,7 @@ func (b *irBuilder) moduleLocalArrows(files []*ast.SourceFile) []int {
 				return nil
 			}
 			// A default export of a value can be a snapshot with its own symbol.
-			expression := statement.Expression()
+			expression := ast.SkipOuterExpressions(statement.Expression(), ast.OEKAll)
 			if expression.Kind == ast.KindIdentifier {
 				if symbol := b.c.GetSymbolAtLocation(expression); symbol != nil {
 					for _, declaration := range symbol.Declarations {
@@ -45,7 +42,17 @@ func (b *irBuilder) moduleLocalArrows(files []*ast.SourceFile) []int {
 			}
 		}
 	}
+	return exported
+}
 
+func (b *irBuilder) moduleLocalArrows(files []*ast.SourceFile) []int {
+	if b.moduleLoader {
+		return nil
+	}
+	exported := b.exportedModuleDeclarations(files)
+	if exported == nil {
+		return nil
+	}
 	var bindings []int
 	for _, file := range files {
 		for _, statement := range file.Statements.Nodes {
@@ -63,6 +70,54 @@ func (b *irBuilder) moduleLocalArrows(files []*ast.SourceFile) []int {
 			if id := b.symbolIDs[symbol]; id > 0 {
 				bindings = append(bindings, id)
 			}
+		}
+	}
+	slices.Sort(bindings)
+	return slices.Compact(bindings)
+}
+
+// Named declarations can be private to the bundle even when imported by
+// another file. Preserve the entry exports and any open module namespace.
+func (b *irBuilder) bundleLocalFunctions(entry *ast.SourceFile, files []*ast.SourceFile, functions map[*ast.Node]int) []int {
+	if b.moduleLoader || len(functions) == 0 {
+		return nil
+	}
+	exported := b.exportedModuleDeclarations([]*ast.SourceFile{entry})
+	if exported == nil {
+		return nil
+	}
+	var openNamespace func(*ast.Node) bool
+	openNamespace = func(node *ast.Node) bool {
+		if ast.IsTypeNode(node) && node.Kind != ast.KindExpressionWithTypeArguments {
+			return false
+		}
+		switch node.Kind {
+		case ast.KindNamespaceImport, ast.KindNamespaceExport, ast.KindImportEqualsDeclaration:
+			return true
+		case ast.KindExportAssignment:
+			if node.AsExportAssignment().IsExportEquals {
+				return true
+			}
+		case ast.KindIdentifier:
+			if node.Text() == "eval" && !ast.IsRightSideOfPropertyAccess(node) {
+				return true
+			}
+		}
+		return node.ForEachChild(openNamespace)
+	}
+	for _, file := range files {
+		if !ast.IsExternalModule(file) || openNamespace(file.AsNode()) {
+			return nil
+		}
+	}
+	var bindings []int
+	for declaration, body := range functions {
+		if declaration.Name() == nil || exported[declaration] {
+			continue
+		}
+		symbol := b.c.GetSymbolAtLocation(declaration.Name())
+		if symbol != nil && uniqueModuleImplementation(declaration, symbol.Declarations) {
+			bindings = append(bindings, b.nodes[body-1].symbol)
 		}
 	}
 	slices.Sort(bindings)

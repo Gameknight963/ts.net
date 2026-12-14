@@ -189,8 +189,11 @@ internal sealed partial class MlirPlainClasses
         var moduleRoots = CallbackNodes(c, c.statements).ToHashSet();
         return access =>
         {
-            for (int id = access; id != 0 && syntaxIncoming[id] == 1 && !moduleRoots.Contains(id); id = parents.at(id))
-                if (get_node(id, c).kind == NodeKind.Function) return id;
+            for (int id = access; id != 0 && !moduleRoots.Contains(id); id = parents.at(id))
+            {
+                if (get_node(id, c).kind == NodeKind.Function) return syntaxIncoming[id] <= 1 ? id : 0;
+                if (syntaxIncoming[id] != 1) break;
+            }
             return 0;
         };
     }

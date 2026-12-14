@@ -158,6 +158,20 @@ internal static partial class CompilerFunctions
             c.ModuleLocalArrowBindings.Add(binding);
             previous = binding;
         }
+        count = r.id();
+        previous = 0;
+        for (int i = 0; i < count; i++)
+        {
+            int binding = r.id();
+            if (binding <= previous || binding > c.next_symbol)
+                throw new CompilationException("invalid frontend bundle-local function binding");
+            int function = get_symbol(binding, c).function;
+            if (function == 0 || function > c.node_store.count() ||
+                get_node(function, c) is not { kind: NodeKind.Function } declaration || declaration.symbol != binding)
+                throw new CompilationException("invalid frontend bundle-local function declaration");
+            c.BundleLocalFunctionBindings.Add(binding);
+            previous = binding;
+        }
         if (!r.AtEnd) { print("tsnetc: trailing frontend IR data"); exit(1); }
     }
 }

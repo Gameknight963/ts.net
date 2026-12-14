@@ -1733,6 +1733,11 @@ func exportIR(s *session) (result []byte, err error) {
 	for _, binding := range localArrows {
 		put(binding)
 	}
+	localFunctions := b.bundleLocalFunctions(s.file, files, functions)
+	put(len(localFunctions))
+	for _, binding := range localFunctions {
+		put(binding)
+	}
 	return data.Bytes(), nil
 }
 

@@ -12,7 +12,7 @@ class Tokenizer<Context> {
     }
     diagnosticMessage(depth: number): string {
         while (depth > 0) {
-            const unusedRead = () => this.dormantDiagnostic(0);
+            const unusedRead = () => diagnosticText(this.dormantDiagnostic(0), depth);
             if (depth === 1) break;
             return unusedRead();
         }
@@ -33,6 +33,15 @@ class Lexer {
     }
     bump(bytes: number): number { return this.total += bytes; }
     lex(bytes: number): number { return this.tokenizer.scan(bytes); }
+}
+
+function diagnosticText(value: string, depth: number): string {
+    if (depth > 0) return diagnosticContinuation(value, depth - 1);
+    const lookup = { current: () => value };
+    return Reflect.get(lookup, "current")();
+}
+function diagnosticContinuation(value: string, depth: number): string {
+    return diagnosticText(value, depth);
 }
 
 function observe(bytes: number): number {

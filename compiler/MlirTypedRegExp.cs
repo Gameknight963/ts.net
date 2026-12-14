@@ -141,7 +141,7 @@ internal sealed partial class MlirCapturePlan
         }
 
         var ids = Enumerable.Range(1, c.node_store.count());
-        if (PlainClasses.UnusedStaticMembers.Count != 0 || replayUnusedInstanceBodies is { Count: > 0 })
+        if (PlainClasses.UnusedStaticMembers.Count != 0 || replayUnusedFunctionBodies is { Count: > 0 })
             ids = ids.Where(LiveSyntax).ToArray();
         var origins = ids.Where(Constructor).ToArray();
         if (origins.Length == 0) return;
@@ -848,10 +848,10 @@ internal sealed partial class MlirCapturePlan
 
         bool LiveSyntax(int id)
         {
-            if (PlainClasses.UnusedStaticMembers.Count == 0 && replayUnusedInstanceBodies is not { Count: > 0 }) return true;
+            if (PlainClasses.UnusedStaticMembers.Count == 0 && replayUnusedFunctionBodies is not { Count: > 0 }) return true;
             var node = N(id);
-            if (replayUnusedInstanceBodies is { Count: > 0 } omitted &&
-                (replayUnusedInstanceSyntax(id) || node.kind == NodeKind.FunctionValue && omitted.Contains(node.left)))
+            if (replayUnusedFunctionBodies is { Count: > 0 } omitted &&
+                (replayUnusedFunctionSyntax(id) || node.kind == NodeKind.FunctionValue && omitted.Contains(node.left)))
                 return false;
             return !(node.kind == NodeKind.FunctionValue && PlainClasses.UnusedStaticMembers.Contains(node.symbol)) &&
                 !PlainClasses.UnusedStaticMembers.Contains(N(EnclosingFunction(id)).symbol);
