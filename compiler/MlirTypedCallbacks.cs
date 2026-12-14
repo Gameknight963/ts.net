@@ -123,7 +123,8 @@ internal sealed partial class MlirPlainClasses
     internal IEnumerable<RootCallSites> ClosedClassCallSites(Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, int[] incoming, bool supportsRecordPatterns = false)
     {
-        foreach (var group in ClassMethodCalls.ToLookup(call => Calls[call]))
+        var calls = ClassMethodCalls.Select(call => KeyValuePair.Create(call, Calls[call])).Concat(StaticCallTargets());
+        foreach (var group in calls.ToLookup(call => call.Value, call => call.Key))
         {
             var function = get_node(get_symbol(group.Key, c).function, c);
             if (function.right != 0 || function.internal_continuation) continue;

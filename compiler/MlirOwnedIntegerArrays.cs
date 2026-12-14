@@ -1225,6 +1225,7 @@ internal sealed partial class MlirCapturePlan
         {
             foreach (var group in PlainClasses.Calls.Where(call => PlainClasses.ClosureMethods.ContainsKey(call.Value) ||
                     PlainClasses.Methods.Contains(call.Value))
+                .Concat(PlainClasses.StaticCallTargets())
                 .ToLookup(call => call.Value, call => call.Key))
             {
                 var method = N(get_symbol(group.Key, c).function);

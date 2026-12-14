@@ -547,6 +547,7 @@ try {
         'mlir-typed-constructor-null-options','mlir-typed-constructor-null-options-object',
         'mlir-typed-constructor-null-options-presence',
         'mlir-typed-constructor-class-options','mlir-typed-constructor-class-options-observed',
+        'mlir-typed-static-array-parameters','mlir-typed-static-array-parameters-replaced',
         'mlir-typed-record-parameters-destructuring','mlir-typed-record-parameters-destructuring-getter',
         'mlir-typed-generic-class-construction','mlir-typed-generic-class-construction-mixed',
         'mlir-typed-class-method-arguments','mlir-typed-class-method-mixed-arguments',
@@ -596,6 +597,7 @@ try {
                 'mlir-typed-constructor-null-options-object',
                 'mlir-typed-constructor-null-options-presence',
                 'mlir-typed-constructor-class-options-observed',
+                'mlir-typed-static-array-parameters-replaced',
                 'mlir-typed-guarded-function-variants-escape','mlir-typed-guarded-function-variants-union',
                 'mlir-typed-nested-string-field-map-sparse','mlir-typed-nested-string-field-map-undefined',
                 'mlir-typed-nested-string-map-other-field','mlir-typed-nested-string-map-write',
@@ -694,6 +696,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different class field code'
+            }
+        }
+        if($fixture -eq 'mlir-typed-static-array-parameters'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.func private @Counter_count_f\d+\([^\r\n]+: !tsnet\.string_array' -or
+                $typedOutput -notmatch 'func\.func private @Counter_sum_f\d+\([^\r\n]+: !tsnet\.numeric_array' -or
+                $typedOutput -notmatch 'func\.func private @Counter_read_f\d+\([^\r\n]+: !tsnet\.uint8_array'){
+                throw 'Expected typed static array parameters'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different static array calls'
             }
         }
         if($fixture -eq 'mlir-typed-constructor-class-options'){

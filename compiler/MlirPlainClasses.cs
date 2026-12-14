@@ -82,6 +82,11 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, (int ClassSymbol, int GetterSymbol)> StaticGetterReads = [];
     internal readonly Dictionary<int, (int ClassSymbol, int MethodSymbol)> StaticMethodCalls = [];
     internal readonly Dictionary<int, int> StaticMethodAliasClasses = [];
+    readonly Dictionary<int, int> staticMethodAliasCalls = [];
+
+    internal IEnumerable<KeyValuePair<int, int>> StaticCallTargets() =>
+        StaticMethodCalls.Select(call => KeyValuePair.Create(call.Key, call.Value.MethodSymbol))
+            .Concat(staticMethodAliasCalls);
     internal readonly HashSet<int> StaticGettersNeedingReturnTypes = [];
 
     internal void ValidateClassFieldConstructions(Compiler c, MlirCapturePlan captures)
@@ -760,9 +765,10 @@ internal sealed partial class MlirPlainClasses
                         staticGetters.ContainsKey(property.name) || staticMethods.ContainsKey(property.name)) return;
                     if (property.third == 0)
                     {
-                        if (baseDefinition != null || !scalar || !List(fn.children).Select(N).All(parameter =>
-                            OrdinaryForwardingParameter(parameter) && !parameter.constant && parameter.type != 0 &&
-                            get_type(parameter.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String)) return;
+                        var parameters = List(fn.children).ToArray();
+                        if (baseDefinition != null || !scalar || !parameters.All(StaticParameter)) return;
+                        if (ownedArrayLayoutsOnly && parameters.Any(c.ArrayParameterHints.ContainsKey))
+                            hasArrayMethodParameter = true;
                         staticMethods.Add(property.name, functionId);
                         continue;
                     }
@@ -820,6 +826,15 @@ internal sealed partial class MlirPlainClasses
                     !Marker(property.fourth, "1") || !privateMethods.TryAdd(property.symbol, functionId)) return;
             }
             if (!brands.SetEquals(privateMethods.Keys)) return;
+
+            bool StaticParameter(int id)
+            {
+                var parameter = N(id);
+                return OrdinaryForwardingParameter(parameter) && !parameter.constant && parameter.type != 0 &&
+                    (get_type(parameter.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Array ||
+                     c.ArrayParameterHints.ContainsKey(id));
+            }
+
             int[] innerConstructorReferences = [];
             if (staticGetters.Count != 0 || staticMethods.Count != 0)
             {
@@ -2072,6 +2087,8 @@ internal sealed partial class MlirPlainClasses
             foreach (var (symbol, alias) in staticAliases)
             {
                 StaticMethodAliasClasses.Add(symbol, alias.ClassSymbol);
+                foreach (int read in names[symbol])
+                    staticMethodAliasCalls.Add(Parent(read), alias.Method.symbol);
                 captures.ModuleFunctionAliases.Add(symbol, alias.Method);
                 captures.Captured.Remove(symbol);
             }
