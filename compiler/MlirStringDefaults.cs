@@ -67,8 +67,8 @@ internal sealed partial class MlirCapturePlan
             node.kind == NodeKind.Number && number(get_token(node.token, c).text, c) == 0;
     }
 
-    static bool StringDefault(Node parameter, Compiler c) =>
-        parameter.kind == NodeKind.Variable && parameter.left != 0 &&
+    internal static bool StringDefault(Node parameter, Compiler c) =>
+        parameter.kind == NodeKind.Variable && parameter.left != 0 && parameter.type != 0 &&
         get_type(parameter.type, c).kind == TypeKind.Any &&
         get_type(get_node(parameter.left, c).type, c).kind == TypeKind.String &&
         OrdinaryForwardingParameter(parameter with { left = 0 });
@@ -110,31 +110,47 @@ internal sealed partial class MlirCapturePlan
     }
 
     // The front end keeps default string parameters open to all values for the
-    // compatibility ABI. Closed calls and read-only bindings can use strings.
-    internal void SelectStringDefaults(Compiler c, Node function, IReadOnlyList<int> calls, ILookup<int, int> names)
+    // compatibility ABI. Closed calls can use strings after each write is audited.
+    internal bool SelectStringDefaults(Compiler c, Node function, IReadOnlyList<int> calls,
+        ILookup<int, int> names, int[] classIncoming = null)
     {
-        if (calls.Count == 0) return;
+        if (calls.Count == 0) return false;
         Node N(int id) => get_node(id, c);
         var options = new List<Node>();
         for (int parameter = function.children; parameter != 0; parameter = N(parameter).next)
             options.Add(N(parameter));
-        if (!options.Any(parameter => StringDefault(parameter, c))) return;
+        if (!options.Any(parameter => StringDefault(parameter, c))) return false;
 
         var compatible = options.Select(parameter => StringDefault(parameter, c) &&
-            names[parameter.symbol].All(read => MlirPlainClasses.ReadOnlyUse(read, c, Parents))).ToArray();
+            (classIncoming == null || !Captured.Contains(parameter.symbol)) && names[parameter.symbol].All(Use)).ToArray();
         foreach (int call in calls)
         {
             int position = 0;
             for (int arg = N(call).children; arg != 0; arg = N(arg).next, position++)
             {
                 var argument = N(arg);
-                if (argument.kind == NodeKind.Spread) return;
+                if (argument.kind == NodeKind.Spread) return false;
                 if (position < options.Count && argument.kind != NodeKind.Undefined &&
-                    get_type(argument.type, c).kind != TypeKind.String) compatible[position] = false;
+                    !StringValue(argument)) compatible[position] = false;
             }
         }
         for (int position = 0; position < options.Count; position++)
             if (compatible[position]) StringDefaultParameters.Add(options[position].symbol);
+        return compatible.Any(value => value);
+
+        bool StringValue(Node node) => node.type != 0 && get_type(node.type, c).kind == TypeKind.String &&
+            (classIncoming == null || node.kind is not (NodeKind.Assert or NodeKind.Null));
+
+        bool Use(int id)
+        {
+            if (classIncoming != null && classIncoming[id] != 1) return false;
+            if (MlirPlainClasses.ReadOnlyUse(id, c, Parents)) return true;
+            if (classIncoming == null) return false;
+            int parent = Parents.at(id);
+            var write = N(parent);
+            return classIncoming[parent] == 1 && PlainAssignment(write, c) && write.left == id &&
+                StringValue(N(write.right));
+        }
     }
 }
 

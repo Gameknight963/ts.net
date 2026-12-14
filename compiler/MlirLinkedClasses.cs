@@ -456,6 +456,6 @@ internal sealed partial class MlirPlainClasses
         }
 
         bool SupportsDefault(Node parameter) => DefaultMethodOptions(parameter, c) || ScalarLiteralDefault(parameter, c) ||
-            plan.Defaults.ContainsKey(parameter.symbol);
+            MlirCapturePlan.StringDefault(parameter, c) || plan.Defaults.ContainsKey(parameter.symbol);
     }
 }

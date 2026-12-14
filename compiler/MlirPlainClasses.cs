@@ -366,21 +366,26 @@ internal sealed partial class MlirPlainClasses
                 proposeRegexStores: beforeRegExp);
         }
         var linked = new LinkedClassPlan();
-        if (beforeRegExp && !hasEval && candidates.Length != 0 &&
-            Enumerable.Range(1, incoming.Length - 1).Any(id => PayloadRegExpStorage(id, c) != null))
+        if (beforeRegExp && !hasEval && candidates.Length != 0)
         {
-            var proposals = ProposedLinks();
-            foreach (var group in proposals.ExternalRecordCandidates.GroupBy(site => site.Value))
-                if (group.Count() == 1)
-                {
-                    var site = group.Single();
-                    ProposedRegexRecordStores.Add(site.Key, site.Value);
-                }
-            ProposedRegexRecordReads = proposals.ExternalRecordCandidateReads;
+            if (captures.Declarations.Values.Any(binding => binding.IsParameter && MlirCapturePlan.StringDefault(binding.Source, c)))
+                SelectMethodStringDefaults(ProposedLinks());
+            if (Enumerable.Range(1, incoming.Length - 1).Any(id => PayloadRegExpStorage(id, c) != null))
+            {
+                var proposals = ProposedLinks();
+                foreach (var group in proposals.ExternalRecordCandidates.GroupBy(site => site.Value))
+                    if (group.Count() == 1)
+                    {
+                        var site = group.Single();
+                        ProposedRegexRecordStores.Add(site.Key, site.Value);
+                    }
+                ProposedRegexRecordReads = proposals.ExternalRecordCandidateReads;
+            }
         }
         if (!beforeRegExp && !ownedArrayLayoutsOnly && !hasEval)
         {
             linked = ProposedLinks();
+            SelectMethodStringDefaults(linked);
             requiredLinkedClasses.UnionWith(linked.Classes);
             requiredLinkedWrites.UnionWith(linked.Writes.Keys);
             requiredLinkedConstructions.UnionWith(linked.OptionConstructions.Keys);
@@ -394,7 +399,15 @@ internal sealed partial class MlirPlainClasses
                 .ToLookup(entry => entry.call, entry => (entry.sites, entry.index));
         var methodSites = linked.MethodSites.ToDictionary(sites => sites.Function.symbol);
         var linkedOptions = linked.Options.ToLookup(option => option.Key.Owner, option => option.Value);
-        bool HasClassDefault(Node parameter) => linked.Defaults.ContainsKey(parameter.symbol);
+        bool HasClassDefault(Node parameter) => linked.Defaults.ContainsKey(parameter.symbol) ||
+            captures.StringDefaultParameters.Contains(parameter.symbol);
+
+        void SelectMethodStringDefaults(LinkedClassPlan plan)
+        {
+            foreach (var sites in plan.MethodSites)
+                if (captures.SelectStringDefaults(c, sites.Function, sites.Calls, names, incoming))
+                    requiredMethodArgumentSites.TryAdd(sites.Function.symbol, sites.Calls);
+        }
         void SelectCandidate(int id)
         {
             if (attempted.Add(id)) SelectClass(id);
