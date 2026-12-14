@@ -581,6 +581,7 @@ try {
         'mlir-typed-forwarded-link-entries-missing',
         'mlir-typed-nullable-string-records',
         'mlir-typed-record-parameters-destructuring','mlir-typed-record-parameters-destructuring-getter',
+        'mlir-typed-optional-record-pattern-fields','mlir-typed-optional-record-pattern-fields-inherited',
         'mlir-typed-generic-class-construction','mlir-typed-generic-class-construction-mixed',
         'mlir-typed-class-method-arguments','mlir-typed-class-method-mixed-arguments',
         'mlir-typed-default-class-arguments','mlir-typed-default-class-argument-null',
@@ -633,6 +634,7 @@ try {
                 'mlir-typed-linked-regexp-profiles-extra-store','mlir-typed-linked-regexp-profiles-escape',
                 'mlir-typed-linked-regexp-profile-helpers-escape',
                 'mlir-typed-record-parameters-destructuring-getter',
+                'mlir-typed-optional-record-pattern-fields-inherited',
                 'mlir-typed-generic-class-construction-mixed',
                 'mlir-typed-class-method-mixed-arguments',
                 'mlir-typed-default-class-argument-null',
@@ -1146,6 +1148,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different parameter binding code'
+            }
+        }
+        if($fixture -eq 'mlir-typed-optional-record-pattern-fields'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            foreach($storage in @('optional_string', 'optional_boolean', 'number')){
+                if($typedOutput -notmatch "`"tsnet\.clr_record_read`"[^\r\n]+ -> !tsnet\.$storage "){
+                    throw "Expected a typed pattern field read yielding $storage"
+                }
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different optional pattern fields'
             }
         }
         if($fixture -eq 'mlir-typed-generic-class-construction'){

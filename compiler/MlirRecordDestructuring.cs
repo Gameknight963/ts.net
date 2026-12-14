@@ -4,7 +4,7 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
-    internal sealed record RecordPatternField(int Symbol, Field Field, bool Module);
+    internal sealed record RecordPatternField(int Symbol, Field Field, bool Module, string ScalarStorage = null);
     internal readonly Dictionary<int, RecordPatternField[]> RecordPatterns = [];
     internal readonly Dictionary<int, int> AuditedTupleRecordBindings = [];
 
@@ -51,6 +51,7 @@ internal sealed partial class MlirPlainClasses
         {
             var bind = get_node(child, c);
             Field field;
+            string scalarStorage = null;
             if (tuple != null)
             {
                 if (index >= tuple.Length) return null;
@@ -94,10 +95,19 @@ internal sealed partial class MlirPlainClasses
             {
                 if (binding.Storage.type == 0) return null;
                 var kind = get_type(binding.Storage.type, c).kind;
-                if ((field.Storage, kind) is not (("f64" or "!tsnet.number", TypeKind.Number) or
-                    ("i1" or "!tsnet.optional_boolean", TypeKind.Boolean) or
-                    ("!tsnet.string" or "!tsnet.optional_string", TypeKind.String)))
-                    return null;
+                var (storage, scalarKind) = field.Storage switch
+                {
+                    "f64" or "!tsnet.number" => ("f64", TypeKind.Number),
+                    "i1" or "!tsnet.optional_boolean" => ("i1", TypeKind.Boolean),
+                    "!tsnet.string" or "!tsnet.optional_string" => ("!tsnet.string", TypeKind.String),
+                    _ => ((string)null, TypeKind.Any)
+                };
+                if (storage == null) return null;
+                if (kind != scalarKind)
+                {
+                    if (binding.Scope <= 0 || kind != TypeKind.Any) return null;
+                    scalarStorage = storage;
+                }
             }
             if (captures.RequiredRecordArrayBindings.TryGetValue(bind.symbol, out var required))
             {
@@ -108,7 +118,7 @@ internal sealed partial class MlirPlainClasses
                          : ReadOnlyUse(read, c, captures.Parents)))) return null;
             bool module = binding.Scope == 0;
             if (module ? !IsModuleStatement(id, c, captures) : captures.Captured.Contains(bind.symbol)) return null;
-            matches.Add(new(bind.symbol, field, module));
+            matches.Add(new(bind.symbol, field, module, scalarStorage));
         }
         return matches.ToArray();
     }
@@ -121,6 +131,7 @@ internal sealed partial class MlirPlainClasses
             if (field.Field.Nested != null && !AuditedTupleRecordBindings.ContainsKey(field.Symbol))
                 LocalInstances.Add(field.Symbol, field.Field.Nested);
             if (RecordArrayField(field.Field)) captures.TypedArrayBindings.Add(field.Symbol, field.Field.Storage);
+            if (field.ScalarStorage != null) captures.ClosedScalarLocals.Add(field.Symbol, field.ScalarStorage);
             if (!field.Module) continue;
             captures.StaticBindings.Add(field.Symbol, field.Field.Storage);
             captures.Captured.Remove(field.Symbol);

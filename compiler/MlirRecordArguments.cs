@@ -2180,6 +2180,7 @@ internal sealed partial class MlirPlainClasses
         var mapLayouts = fieldMaps.Keys.Select(call => recursiveUses[call].Elements).ToHashSet();
         ResolveNestedFieldLayouts();
         var linkedUses = new Dictionary<RecordBinding, LinkedRecordUses>();
+        bool? exposesObjectPrototype = null;
         foreach (var component in LayoutOrder())
         {
             var root = component[0];
@@ -2452,6 +2453,39 @@ internal sealed partial class MlirPlainClasses
                     !InitializerOverwritten(binding, field.Name))))) continue;
             foreach (int name in primitiveFields) optionalFields.Add(name, new(name, 0, primitiveField));
             bool conflictingScalars = false;
+            HashSet<int> optionalPatternFields = null;
+            // Infer missing pattern fields from the same closed literal inputs
+            // that determine the record layout.
+            if (literals.Length != 0 && sourceInputs.Length == 0 && copies == null && assignments.Length == 0 &&
+                component.Any(binding => binding.Patterns.Count != 0) &&
+                component.All(binding => binding.Deletes.Count == 0 && binding.ComputedAssignments.Count == 0) &&
+                literals.All(literal => !PrototypeCreations.ContainsKey(literal.Key) &&
+                    N(literal.Key) is { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false }))
+            {
+                var members = component.SelectMany(binding => binding.Patterns)
+                    .Where(pattern => N(pattern).constant)
+                    .SelectMany(pattern => Nodes(N(pattern).children))
+                    .GroupBy(binding => RecordPatternKey(N(binding), c));
+                foreach (var group in members)
+                {
+                    int name = group.Key;
+                    if (name == 0 || optionalFields.ContainsKey(name) || InheritedObjectProperty(name, c)) continue;
+                    var provided = literals.SelectMany(literal => literal.Value.Where(field => field.Name == name)).ToArray();
+                    if (provided.Length == literals.Length && provided[0].Storage != missingField &&
+                        provided.All(field => field.Storage == provided[0].Storage)) continue;
+                    if (provided.Any(field => field.Storage == missingField && !MlirCapturePlan.IsExplicitUndefined(field.Initializer, c)))
+                        continue;
+                    var storages = provided.Where(field => field.Storage != missingField)
+                        .Select(field => OptionalCopyStorage(field.Storage)).Distinct().ToArray();
+                    if (storages.Length == 0)
+                        storages = group.Select(binding => OptionalScalarStorage(N(binding))).Where(storage => storage != null)
+                            .Distinct().ToArray();
+                    if (storages is not [not null] || (exposesObjectPrototype ??= MlirCapturePlan.MayExposeObjectPrototype(c)))
+                        continue;
+                    optionalFields.Add(name, new(name, 0, storages[0]));
+                    (optionalPatternFields ??= []).Add(name);
+                }
+            }
             // Writes to ordinary list items are checked against the inferred field layout below.
             if (literals.Length != 0 && component.All(binding => binding.Patterns.Count == 0) &&
                 (assignments.Length == 0 || component.All(binding => binding.List == null) ||
@@ -2566,7 +2600,9 @@ internal sealed partial class MlirPlainClasses
             if (literals.Any(literal => literal.Value.Count(field => !optionalFields.ContainsKey(field.Name)) != requiredCount ||
                 literal.Value.Any(field => field.Storage is not (missingField or emptyObjectInitializer) &&
                     (!fields.TryGetValue(field.Name, out var expected) ||
-                      field.Storage != expected.Storage && !(field.Initializer == 0 && CopyStorageFits(field.Storage, expected.Storage)) &&
+                      field.Storage != expected.Storage &&
+                     !((field.Initializer == 0 || optionalPatternFields?.Contains(field.Name) == true) &&
+                         CopyStorageFits(field.Storage, expected.Storage)) &&
                      !(field.Storage == SelfListField && expected.RowLayout != null) &&
                      (field.Storage != "!tsnet.string" || expected.Storage != "!tsnet.optional_string") &&
                      (expected.Storage != primitiveField || !CopyScalar(field.Storage)) &&
@@ -3153,7 +3189,7 @@ internal sealed partial class MlirPlainClasses
                     if (field.Storage == primitiveField && !captures.IsPackedPrimitive(field.Initializer, c))
                         PrimitiveRecordInputs.Add(field.Initializer);
                     if (storage == primitiveField) return field with { Storage = storage };
-                    if (storage == "f64" || storage == "!tsnet.optional_string" && field.Storage == "!tsnet.string" ||
+                    if (storage == "f64" || OptionalCopyStorage(field.Storage) == storage ||
                         MlirCapturePlan.ViewStorageForArray(field.Storage) == storage)
                         return field with { Storage = storage };
                     if (field.Storage != missingField) return field;
