@@ -34,6 +34,17 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> RecordListIterations = [];
     internal readonly Dictionary<int, Field> RecursiveFieldDeletes = [];
 
+    static int OptionalRecordScalarMember(Node chain, Compiler c, int[] incoming) =>
+        chain is { kind: NodeKind.OptionalChain, constant: false, children: not 0, right: 0, third: 0, fourth: 0 } &&
+        incoming[chain.children] == 1 &&
+        get_node(chain.children, c) is { kind: NodeKind.ChainProperty, constant: true, name: not 0,
+            left: 0, right: 0, third: 0, children: 0, next: 0 } step ? step.name : 0;
+
+    static bool OwnRecordScalar(Field field) => field is
+        { Optional: false, OwnKeyFlag: 0, Nested: null, ArraySlot: 0, MethodSymbol: 0, StoredClosure: 0,
+            Storage: "f64" or "!tsnet.number" or "i1" or "!tsnet.optional_boolean" or
+                "!tsnet.string" or "!tsnet.optional_string" };
+
     internal static int RecordReadName(Node node, Compiler c)
     {
         if (node is not { left: not 0, third: 0, fourth: 0, children: 0 }) return 0;
@@ -1717,6 +1728,8 @@ internal sealed partial class MlirPlainClasses
         void AddUse(RecordBinding binding, int reference)
         {
             if (consumed.Contains(reference) || recordCopyInputs.Contains(reference) ||
+                binding.List is {} list && ClassListRowStores.TryGetValue(reference, out int sourceList) &&
+                    sourceList == list.Literal ||
                 N(reference) is { kind: NodeKind.Name } normalization && captures.SingletonListParameters.ContainsKey(normalization.symbol) ||
                 captures.FoldedShapeGuardReads.Contains(reference) || captures.InDeadBranch(reference, c, incoming)) return;
             int id = captures.Parents.at(reference);
@@ -1728,11 +1741,7 @@ internal sealed partial class MlirPlainClasses
                 return;
             }
             if (access.kind == NodeKind.Expression && access.left == reference) return;
-            if (access.left == reference &&
-                access is { kind: NodeKind.OptionalChain, constant: false, children: not 0, right: 0, third: 0, fourth: 0 } &&
-                incoming[id] == 1 && incoming[access.children] == 1 &&
-                N(access.children) is { kind: NodeKind.ChainProperty, constant: true, name: not 0,
-                    left: 0, right: 0, third: 0, children: 0, next: 0 })
+            if (access.left == reference && incoming[id] == 1 && OptionalRecordScalarMember(access, c, incoming) != 0)
             {
                 binding.OptionalScalarReads.Add(id);
                 return;
@@ -2633,10 +2642,7 @@ internal sealed partial class MlirPlainClasses
                 continue;
             var fields = layout.ToDictionary(field => field.Name);
             if (optionalScalarReads.Length != 0 && (sourceInputs.Length != 0 ||
-                optionalScalarReads.Any(id => fields.GetValueOrDefault(N(N(id).children).name) is not
-                    { Optional: false, OwnKeyFlag: 0, Nested: null, ArraySlot: 0, MethodSymbol: 0, StoredClosure: 0,
-                        Storage: "f64" or "!tsnet.number" or "i1" or "!tsnet.optional_boolean" or
-                            "!tsnet.string" or "!tsnet.optional_string" }))) continue;
+                optionalScalarReads.Any(id => !OwnRecordScalar(fields.GetValueOrDefault(N(N(id).children).name))))) continue;
             if (component.Any(binding => binding.Deletes.Any(id => !CanDeleteField(id, binding))))
                 continue;
 

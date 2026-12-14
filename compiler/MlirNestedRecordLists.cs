@@ -23,6 +23,12 @@ internal sealed partial class MlirPlainClasses
                 throw new Tsnet.Mlir.MlirTypedRejectionException("Dynamic code is disabled. A returned class list needs a typed layout at every call.");
             foreach (int initializer in list.FreshLists) ListLiterals.Add(initializer, layout);
         }
+        foreach (var (input, literal) in ClassListRowStores)
+        {
+            var row = RecordListAtReads.GetValueOrDefault(input) ?? ListReads.GetValueOrDefault(input);
+            if (row == null || !CompatiblePayloadCopy(row, classRecordListLayouts[literal].Fields))
+                throw new Tsnet.Mlir.MlirTypedRejectionException("Dynamic code is disabled. A saved list item needs a matching record layout.");
+        }
     }
 
     static bool IsNestedRecordList(int element, Compiler c) =>

@@ -1,0 +1,57 @@
+export {};
+
+type Token = { type: string; raw: string };
+type State = { top: boolean; lastToken?: Token };
+
+class Lexer {
+    private state: State;
+    private tokens: Token[];
+
+    constructor() {
+        this.tokens = [];
+        this.state = { top: true };
+    }
+
+    push(type: string, raw: string): void {
+        this.tokens.push({ type, raw });
+        this.state.lastToken = this.tokens.at(-1);
+    }
+
+    describe(): string {
+        const prior = this.state.lastToken;
+        return prior ? prior.type + ":" + prior.raw : "empty";
+    }
+
+    rename(): void {
+        const prior = this.state.lastToken;
+        if (prior) prior.raw = "renamed";
+    }
+
+    kind(): string { return this.state.lastToken?.type ?? "empty"; }
+    remember(index: number): void { this.state.lastToken = this.tokens[index]; }
+    clear(): void { this.state.lastToken = undefined; }
+    lastRaw(): string { return this.tokens.at(-1)?.raw ?? "empty"; }
+
+    replaceThenRestore(): void {
+        const saved = this.state.lastToken;
+        this.state.lastToken = this.tokens.at(-1);
+        console.log("temporary", this.kind());
+        this.state.lastToken = saved;
+    }
+}
+
+const lexer = new Lexer();
+console.log(lexer.describe(), lexer.kind(), lexer.lastRaw());
+lexer.push("heading", "# heading");
+console.log(lexer.describe());
+lexer.rename();
+console.log(lexer.lastRaw());
+lexer.clear();
+lexer.replaceThenRestore();
+console.log(lexer.describe(), lexer.lastRaw(), lexer.kind());
+lexer.push("text", "a paragraph");
+lexer.remember(0);
+lexer.replaceThenRestore();
+console.log(lexer.describe(), lexer.lastRaw(), lexer.kind());
+lexer.remember(123);
+console.log(lexer.describe(), lexer.kind());

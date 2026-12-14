@@ -100,6 +100,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, int> Calls = [];
     internal readonly HashSet<int> ClassMethodCalls = [];
     internal readonly HashSet<int> RecordCallsWithSurplus = [];
+    internal readonly Dictionary<int, int> ClassListRowStores = [];
     internal bool HasClassArrayMethods { get; private set; }
     internal readonly Dictionary<int, int> SuperReceivers = [];
     internal readonly Dictionary<int, int> InstanceGetterReads = [];
@@ -352,6 +353,7 @@ internal sealed partial class MlirPlainClasses
         var erasedFunctionInitializers = new Dictionary<int, HashSet<int>>();
         var candidateIds = candidates.ToHashSet();
         var attempted = new HashSet<int>();
+        bool? exposesObjectPrototype = null;
         LinkedClassPlan proposedLinks = null;
         LinkedClassPlan ProposedLinks() => proposedLinks ??= BuildLinkedPlan();
         int ConstantInitializer(int symbol) => declarations[symbol].Count() == 1 &&
@@ -579,6 +581,10 @@ internal sealed partial class MlirPlainClasses
             var assertions = new HashSet<int>();
             var emptyRecordAssertions = new HashSet<int>();
             var optionalPayloadParameters = new HashSet<int>();
+            var nullablePayloadBindings = new HashSet<int>();
+            var nullablePayloadReads = new HashSet<int>();
+            var optionalPayloadScalarReads = new Dictionary<int, Field>();
+            var listRowStores = new Dictionary<int, (int List, Field[] Layout)>();
             var deferredPayloadUses = new List<(int Syntax, Field[] Layout)>();
             var sharedFallbackReads = new HashSet<int>();
             var initialBrands = new HashSet<int>();
@@ -1580,6 +1586,9 @@ internal sealed partial class MlirPlainClasses
                     lexical.IsVar || lexical.IsParameter || !Binding(declarationId) && !LocalConstant(declarationId) ||
                     Instances.ContainsKey(source.symbol) || LocalInstances.ContainsKey(source.symbol)) return false;
                 payloadBindings.Add(source.symbol, (lexical, layout));
+                if (nullablePayloadReads.Contains(source.left) || N(source.left) is { kind: NodeKind.Name } alias &&
+                    nullablePayloadBindings.Contains(alias.symbol))
+                    nullablePayloadBindings.Add(source.symbol);
                 foreach (int use in names[source.symbol]) payloadUses.Enqueue((use, layout));
                 return AcceptPayloadInput(source.left, layout, budget - 1);
             }
@@ -1663,6 +1672,7 @@ internal sealed partial class MlirPlainClasses
             bool AcceptPayloadInput(int syntax, Field[] expected, int budget = 48)
             {
                 if (syntax == 0 || budget <= 0 || incoming[syntax] != 1) return false;
+                if (listRowStores.TryGetValue(syntax, out var row)) return MatchPayloadLayout(row.Layout, expected);
                 if (payloadInputs.TryGetValue(syntax, out var existing)) return MatchPayloadLayout(existing, expected);
                 payloadInputs.Add(syntax, expected);
                 if (retainedOptions.TryGetValue(syntax, out var option))
@@ -1897,7 +1907,10 @@ internal sealed partial class MlirPlainClasses
                     if (value.type == 0 && value.kind is not (NodeKind.Null or NodeKind.Undefined)) return false;
                     var kind = value.type == 0 ? default : get_type(value.type, c).kind;
                     bool fits = field.ArraySlot != 0 || PayloadArray(field) ||
-                        (field.Nested != null ? AcceptPayloadInput(write.right, field.Nested) : field.Storage switch
+                        (field.Nested != null
+                        ? field.Storage == NestedRecordField && MlirCapturePlan.IsExplicitUndefined(write.right, c) ||
+                            AcceptPayloadInput(write.right, field.Nested)
+                        : field.Storage switch
                     {
                         "f64" => kind == TypeKind.Number && hasDefinedNumber(write.right),
                         "i1" => kind == TypeKind.Boolean && scalar_class_literal(write.right, kind, c),
@@ -1918,7 +1931,11 @@ internal sealed partial class MlirPlainClasses
                     return writes.TryAdd(writeId, field);
                 }
                 if (ExternalRecord(field) && (write.kind != NodeKind.Property || write.left != propertyId)) return false;
-                if (field.Nested != null) payloadUses.Enqueue((propertyId, field.Nested));
+                if (field.Nested != null)
+                {
+                    payloadUses.Enqueue((propertyId, field.Nested));
+                    if (field.Storage == NestedRecordField) nullablePayloadReads.Add(propertyId);
+                }
                 else if (field.Storage != MlirCapturePlan.RegExpStorage &&
                     !ReadOnlyUse(propertyId, c, captures.Parents, stopAtOuterProperty: field.ArraySlot != 0 || PayloadArray(field))) return false;
                 return reads.TryAdd(propertyId, field);
@@ -2287,12 +2304,111 @@ internal sealed partial class MlirPlainClasses
                 return unusedMethods.Contains(owner) || unusedMethodBodies.Contains(owner);
             }
 
+            void InferSavedListRows()
+            {
+                if (constructorRecordLists.Count == 0 || constructorRecordFields.Count == 0) return;
+                var candidateLists = new Dictionary<int, (RecordList Plan, Field[] Layout)>();
+                foreach (var (name, initialization) in constructorRecordFields)
+                {
+                    int literal = N(initialization).right;
+                    var field = fields[name];
+                    if (N(literal).kind != NodeKind.Object || !payloadLiterals.TryGetValue(literal, out var original) ||
+                        !ReferenceEquals(writes.GetValueOrDefault(initialization), field) ||
+                        writes.Any(write => write.Key != initialization && ReferenceEquals(write.Value, field))) continue;
+                    int member = CompilerFunctions.field(declaredInstanceType, name, c);
+                    if (member == 0) continue;
+                    int stateType = get_field(member, c).type;
+                    int[] rootReads = reads.Where(read => ReferenceEquals(read.Value, field)).Select(read => read.Key).ToArray();
+                    if (rootReads.Any(read => N(Parent(read)).left != read || RecordReadName(N(Parent(read)), c) == 0))
+                        continue;
+
+                    var savedFields = new Dictionary<int, Field>();
+                    var savedInputs = new Dictionary<int, (int List, Field[] Layout)>();
+                    bool compatible = true;
+                    foreach (int read in rootReads)
+                    {
+                        int access = Parent(read);
+                        int child = RecordReadName(N(access), c);
+                        if (original.Any(item => item.Name == child) || InheritedObjectProperty(child, c) ||
+                            N(access).kind != NodeKind.Property) continue;
+                        int declaredChild = CompilerFunctions.field(stateType, child, c);
+                        int store = Parent(access);
+                        var assignment = N(store);
+                        if (declaredChild == 0 || !get_field(declaredChild, c).optional || incoming[store] != 1 ||
+                            assignment.left != access || !MlirCapturePlan.PlainAssignment(assignment, c) ||
+                            !TryListRow(assignment.right, out int list, out var layout)) continue;
+                        if (savedFields.TryGetValue(child, out var existing) && !CompatiblePayloadCopy(existing.Nested, layout))
+                        {
+                            compatible = false;
+                            break;
+                        }
+                        savedFields.TryAdd(child, new(child, 0, NestedRecordField, layout, Optional: true));
+                        savedInputs.Add(assignment.right, (list, layout));
+                    }
+                    if (!compatible || savedFields.Count == 0) continue;
+                    if (exposesObjectPrototype ??= MlirCapturePlan.MayExposeObjectPrototype(c)) return;
+                    foreach (var (input, witness) in savedInputs) listRowStores.Add(input, witness);
+
+                    // Only this constructor literal creates the state record, and every root use
+                    // is a named field access. Publish one extended layout to those uses.
+                    Field[] extended = [..original, ..savedFields.Values];
+                    var state = field with { Nested = extended };
+                    fields[name] = state;
+                    writes[initialization] = state;
+                    payloadLiterals[literal] = extended;
+                    payloadInputs[literal] = extended;
+                    foreach (int read in rootReads) reads[read] = state;
+                    var uses = payloadUses.ToArray();
+                    payloadUses.Clear();
+                    foreach (var use in uses)
+                        payloadUses.Enqueue(ReferenceEquals(use.Layout, field.Nested) ? (use.Syntax, extended) : use);
+                }
+
+                bool TryListRow(int source, out int literal, out Field[] layout)
+                {
+                    literal = 0;
+                    layout = null;
+                    var item = N(source);
+                    int receiver = item.kind == NodeKind.Index ? item.left : MlirCapturePlan.MethodReceiver(item, "at", c);
+                    if (!reads.TryGetValue(receiver, out var list) ||
+                        !ReferenceEquals(fields.GetValueOrDefault(list.Name), list) ||
+                        !constructorRecordLists.TryGetValue(list.Name, out int write)) return false;
+                    var attachment = constructorListAttachments.GetValueOrDefault(list.Name);
+                    literal = attachment?.Literal ?? N(write).right;
+                    if (!candidateLists.TryGetValue(literal, out var candidate))
+                    {
+                        var uses = reads.Where(read => ReferenceEquals(read.Value, list)).Select(read => read.Key)
+                            .Where(read => !IsReturnedClassList(read) && !IsForwardedClassList(read) &&
+                                !IsClassListAttachmentRead(read, attachment));
+                        var plan = PlanClassList(literal, uses);
+                        candidate = (plan, plan == null ? null : ClassListElementLayout(plan));
+                        candidateLists.Add(literal, candidate);
+                    }
+                    layout = candidate.Layout;
+                    return layout != null && (candidate.Plan.Indices.Contains(source) || candidate.Plan.AtReads.Contains(source));
+                }
+            }
+
             if (hasEval && payloadLiterals.Count != 0) return;
+            InferSavedListRows();
             while (payloadUses.TryDequeue(out var use))
             {
                 if (SkipOptionUse(use.Syntax)) continue;
                 int parent = Parent(use.Syntax);
                 var consumer = parent != 0 ? N(parent) : default;
+                if (nullablePayloadReads.Contains(use.Syntax) || N(use.Syntax) is { kind: NodeKind.Name } local &&
+                    nullablePayloadBindings.Contains(local.symbol))
+                {
+                    if (IsTruthRead(use.Syntax, c, captures.Parents, incoming)) continue;
+                    int member = consumer.left == use.Syntax && incoming[parent] == 1
+                        ? OptionalRecordScalarMember(consumer, c, incoming) : 0;
+                    if (member != 0)
+                    {
+                        var scalar = use.Layout.FirstOrDefault(field => field.Name == member);
+                        if (!OwnRecordScalar(scalar) || !optionalPayloadScalarReads.TryAdd(parent, scalar)) return;
+                        continue;
+                    }
+                }
                 if (consumer.kind == NodeKind.Property && consumer.left == use.Syntax &&
                     payloadLiterals.ContainsKey(Parent(parent)) && payloadInputs.TryGetValue(use.Syntax, out var initializer))
                 {
@@ -2509,14 +2625,8 @@ internal sealed partial class MlirPlainClasses
                     attachment = attachment with { Reads = attachmentReads.ToArray() };
                     classAttachmentPlans.Add((-N(write).right, attachment, fieldReads));
                 }
-                var returned = fieldReads.Where(read =>
-                    N(Parent(read)) is { kind: NodeKind.Return } exit && exit.left == read).ToHashSet();
-                var forwarded = fieldReads.Where(read =>
-                {
-                    int invocation = Parent(read);
-                    return N(invocation) is { kind: NodeKind.Call } call && call.left != read &&
-                        calls.TryGetValue(invocation, out int method) && methodReceivers.ContainsKey(method);
-                }).ToHashSet();
+                var returned = fieldReads.Where(IsReturnedClassList).ToHashSet();
+                var forwarded = fieldReads.Where(IsForwardedClassList).ToHashSet();
                 var returningMethods = new List<int>();
                 foreach (var group in returned.GroupBy(read => CallbackOwner(read, c, captures)))
                 {
@@ -2528,28 +2638,43 @@ internal sealed partial class MlirPlainClasses
                     if (exits.Length == 0 || !exits.ToHashSet().SetEquals(group)) return;
                     returningMethods.Add(method.symbol);
                 }
-                var plan = PlanClosedRecordList(0, 0, attachment?.Literal ?? N(write).right, nested: false,
-                    fieldReads.Except(returned).Except(forwarded).Except(attachmentReceivers),
-                    c, captures, names, declarations, incoming, density: null, allowDifferentRows: true,
-                    describeProducer: DescribeListProducer);
+                var plan = PlanClassList(attachment?.Literal ?? N(write).right,
+                    fieldReads.Except(returned).Except(forwarded).Except(attachmentReceivers));
                 if (plan == null) return;
                 int[] resets = writes.Where(entry => entry.Key != write && ReferenceEquals(entry.Value, field))
                     .Select(entry => entry.Key).ToArray();
-                var rows = plan.Records.Values.Concat(plan.ProducerRows).ToArray();
-                var elementLayout = rows[0];
-                if (plan.DifferentLiteralRows)
-                {
-                    var optional = OptionalLiteralListFields(rows, c);
-                    if (optional == null) return;
-                    elementLayout = elementLayout.Where(member => !optional.ContainsKey(member.Name))
-                        .Concat(optional.Values).ToArray();
-                }
+                var elementLayout = ClassListElementLayout(plan);
+                if (elementLayout == null) return;
                 if (attachment == null) fields[name] = field = field with { RowLayout = elementLayout };
                 writes[write] = field;
                 foreach (int reset in resets) writes[reset] = field;
                 foreach (int read in fieldReads) reads[read] = field;
                 classListPlans.Add((plan, new(elementLayout, resets.Select(reset => N(reset).right).ToArray(),
                     returningMethods.ToArray()), forwarded.ToArray()));
+            }
+            foreach (var (input, witness) in listRowStores)
+                if (!classListPlans.Any(list => list.Plan.Literal == witness.List &&
+                    (list.Plan.Indices.Contains(input) || list.Plan.AtReads.Contains(input)) &&
+                    CompatiblePayloadCopy(list.Layout.Fields, witness.Layout))) return;
+
+            bool IsReturnedClassList(int read) => N(Parent(read)) is { kind: NodeKind.Return } exit && exit.left == read;
+            bool IsForwardedClassList(int read) => N(Parent(read)) is { kind: NodeKind.Call } call && call.left != read &&
+                calls.TryGetValue(Parent(read), out int method) && methodReceivers.ContainsKey(method);
+            bool IsClassListAttachmentRead(int read, ListAttachment attachment) => attachment != null &&
+                N(Parent(read)).left == read && RecordReadName(N(Parent(read)), c) == N(attachment.Member).name;
+
+            RecordList PlanClassList(int literal, IEnumerable<int> receivers) =>
+                PlanClosedRecordList(0, 0, literal, nested: false, receivers, c, captures, names, declarations, incoming,
+                    density: null, allowDifferentRows: true, describeProducer: DescribeListProducer);
+
+            Field[] ClassListElementLayout(RecordList plan)
+            {
+                var rows = plan.Records.Values.Concat(plan.ProducerRows).ToArray();
+                var layout = rows[0];
+                if (!plan.DifferentLiteralRows) return layout;
+                var optional = OptionalLiteralListFields(rows, c);
+                return optional == null ? null : layout.Where(member => !optional.ContainsKey(member.Name))
+                    .Concat(optional.Values).ToArray();
             }
             foreach (var option in classOptions)
             {
@@ -2580,6 +2705,7 @@ internal sealed partial class MlirPlainClasses
                 if (listLayout.Methods.Length == 0 && forwarded.Length == 0) literalLists.Add(plan);
                 else classRecordListFlows.Add((plan, listLayout.Methods, forwarded));
             }
+            foreach (var (row, witness) in listRowStores) ClassListRowStores.Add(row, witness.List);
             foreach (var (attachmentId, attachment, fieldReads) in classAttachmentPlans)
             {
                 ClassListAttachments.Add(attachmentId, attachment);
@@ -2767,6 +2893,9 @@ internal sealed partial class MlirPlainClasses
                 if (N(receiver).kind == NodeKind.Index) nullableIndices.Add(receiver);
             }
             NullableListReads.UnionWith(nullableIndices);
+            RecursiveRecordReads.UnionWith(nullablePayloadReads);
+            NullableRecordBindings.UnionWith(nullablePayloadBindings);
+            foreach (var (access, scalar) in optionalPayloadScalarReads) OptionalRecordScalarReads.Add(access, scalar);
             RecordAssertions.UnionWith(assertions);
             RecordAssertions.UnionWith(emptyRecordAssertions);
             foreach (var (write, field) in writes)
