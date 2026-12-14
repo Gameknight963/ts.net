@@ -2307,7 +2307,7 @@ internal sealed partial class MlirPlainClasses
                     !captures.ReadsHaveValue(0, false, beforeInitialization, [write], c, incoming,
                         parameterBody: N(constructorId).left, requiredOnExit: true)) return;
             }
-            var classListPlans = new List<(RecordList Plan, ClassRecordListLayout Layout)>();
+            var classListPlans = new List<(RecordList Plan, ClassRecordListLayout Layout, int[] ForwardedReads)>();
             var classAttachmentPlans = new List<(int Id, ListAttachment Attachment, int[] FieldReads)>();
             foreach (var (name, write) in constructorRecordLists)
             {
@@ -2348,6 +2348,12 @@ internal sealed partial class MlirPlainClasses
                 }
                 var returned = fieldReads.Where(read =>
                     N(Parent(read)) is { kind: NodeKind.Return } exit && exit.left == read).ToHashSet();
+                var forwarded = fieldReads.Where(read =>
+                {
+                    int invocation = Parent(read);
+                    return N(invocation) is { kind: NodeKind.Call } call && call.left != read &&
+                        calls.TryGetValue(invocation, out int method) && methodReceivers.ContainsKey(method);
+                }).ToHashSet();
                 var returningMethods = new List<int>();
                 foreach (var group in returned.GroupBy(read => CallbackOwner(read, c, captures)))
                 {
@@ -2362,7 +2368,7 @@ internal sealed partial class MlirPlainClasses
                     returningMethods.Add(method.symbol);
                 }
                 var plan = PlanClosedRecordList(0, 0, attachment?.Literal ?? N(write).right, nested: false,
-                    fieldReads.Where(read => !returned.Contains(read) && !attachmentReceivers.Contains(read)),
+                    fieldReads.Except(returned).Except(forwarded).Except(attachmentReceivers),
                     c, captures, names, declarations, incoming, density: null);
                 if (plan == null) return;
                 int[] resets = writes.Where(entry => entry.Key != write && ReferenceEquals(entry.Value, field))
@@ -2373,7 +2379,7 @@ internal sealed partial class MlirPlainClasses
                 foreach (int reset in resets) writes[reset] = field;
                 foreach (int read in fieldReads) reads[read] = field;
                 classListPlans.Add((plan, new(elementLayout, resets.Select(reset => N(reset).right).ToArray(),
-                    returningMethods.ToArray())));
+                    returningMethods.ToArray()), forwarded.ToArray()));
             }
             foreach (var option in classOptions)
             {
@@ -2398,11 +2404,11 @@ internal sealed partial class MlirPlainClasses
                 .ToHashSet();
             Field[] layout = fields.Values.Where(field => !constantFields.Contains(field)).ToArray();
             if (arrayCallbackFields.Values.Any(targets => !arrayCallbackCalls.ContainsValue(targets))) return;
-            foreach (var (plan, listLayout) in classListPlans)
+            foreach (var (plan, listLayout, forwarded) in classListPlans)
             {
                 classRecordListLayouts.Add(plan.Literal, listLayout);
-                if (listLayout.Methods.Length == 0) literalLists.Add(plan);
-                else classRecordListReturns.Add((plan, listLayout.Methods));
+                if (listLayout.Methods.Length == 0 && forwarded.Length == 0) literalLists.Add(plan);
+                else classRecordListFlows.Add((plan, listLayout.Methods, forwarded));
             }
             foreach (var (attachmentId, attachment, fieldReads) in classAttachmentPlans)
             {

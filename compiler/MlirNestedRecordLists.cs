@@ -8,7 +8,7 @@ internal sealed partial class MlirPlainClasses
     sealed record NestedRows(List<int> Reads, Dictionary<int, RecordMap> Maps);
     sealed record ClassRecordListLayout(Field[] Fields, int[] FreshLists, int[] Methods);
     readonly Dictionary<int, ClassRecordListLayout> classRecordListLayouts = [];
-    readonly List<(RecordList List, int[] Methods)> classRecordListReturns = [];
+    readonly List<(RecordList List, int[] ReturningMethods, int[] ForwardedReads)> classRecordListFlows = [];
     internal readonly Dictionary<int, Field[]> NestedRowBindings = [];
     internal readonly Dictionary<int, Field[]> NestedRowLiterals = [];
     internal readonly Dictionary<int, Field[]> NestedRowReads = [];

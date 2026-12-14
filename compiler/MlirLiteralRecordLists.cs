@@ -50,6 +50,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly Dictionary<int, (int Value, bool Equal)> TrueComparisons = [];
         internal readonly HashSet<int> ScheduledParameters = [];
         internal readonly Dictionary<int, int> MissingScheduledArguments = [];
+        internal readonly HashSet<int> ForwardedDefaultParameters = [];
     }
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, HashSet<int> Copies,
@@ -345,7 +346,7 @@ internal sealed partial class MlirPlainClasses
             get_type(array.element, c).kind is TypeKind.Shape or TypeKind.Any).ToArray();
         if (candidates.Length == 0 && sparseCandidates.Length == 0 && fieldCandidates.Length == 0 && stringArrayRecords.Length == 0 &&
             defaults.Length == 0 && assigned.Length == 0 && captures.SingletonListParameters.Count == 0 &&
-            suppliedParameters.Count == 0 && captures.WeakMapListPlans.Count == 0 && classRecordListReturns.Count == 0) return;
+            suppliedParameters.Count == 0 && captures.WeakMapListPlans.Count == 0 && classRecordListFlows.Count == 0) return;
 
         int Parent(int id) => captures.Parents.at(id);
         var ids = Enumerable.Range(1, c.node_store.count());
@@ -374,7 +375,7 @@ internal sealed partial class MlirPlainClasses
         Dictionary<int, RootCallSites> ListCallSites() =>
             listCallSites ??= DirectCalls().Values
                 .Where(site => !captures.ScheduledListCallbackSites.ContainsKey(site.Function.symbol))
-                .Concat(ClosedClassCallSites(c, captures, names, incoming))
+                .Concat(ClosedClassCallSites(c, captures, names, incoming, supportsListDefaults: true))
                 .Concat(LocalCalls().Values).Concat(captures.ScheduledListCallbackSites.Values)
                 .ToDictionary(site => site.Function.symbol);
 
@@ -388,14 +389,15 @@ internal sealed partial class MlirPlainClasses
         foreach (var (symbol, plan) in captures.WeakMapListPlans)
             SelectList(captures.Bindings[symbol], visitorCapture: false, weakMap: plan);
 
-        if (classRecordListReturns.Count != 0)
+        if (classRecordListFlows.Count != 0)
         {
             var calls = Calls.ToLookup(call => call.Value, call => call.Key);
-            foreach (var (origin, methods) in classRecordListReturns)
+            foreach (var (origin, methods, forwarded) in classRecordListFlows)
             {
                 var uses = methods.SelectMany(method => calls[method]).ToArray();
-                if (uses.All(ClassMethodCalls.Contains))
-                    SelectList(null, visitorCapture: false, classOrigin: origin, classMethods: methods, classCalls: uses);
+                if (uses.All(ClassMethodCalls.Contains) && forwarded.All(read => ClassMethodCalls.Contains(Parent(read))))
+                    SelectList(null, visitorCapture: false, classOrigin: origin, classMethods: methods,
+                        classUses: uses.Concat(forwarded));
             }
         }
         foreach (var binding in stringArrayRecords)
@@ -588,7 +590,7 @@ internal sealed partial class MlirPlainClasses
         void SelectList(MlirLexicalBinding binding, bool visitorCapture, HashSet<int> defaultArguments = null,
             MlirCapturePlan.SingletonListNormalization normalization = default, int initialStore = 0,
             int[] suppliedArguments = null, MlirCapturePlan.WeakMapListPlan weakMap = null,
-            RecordList classOrigin = null, int[] classMethods = null, int[] classCalls = null,
+            RecordList classOrigin = null, int[] classMethods = null, IEnumerable<int> classUses = null,
             bool requireLiteralFields = false)
         {
             int list = binding?.Storage.symbol ?? 0;
@@ -676,7 +678,7 @@ internal sealed partial class MlirPlainClasses
             }
             else if (!IncludeItems(sourceLiteral.children, requireLiteralFields)) return;
             int[] mapReads = weakMap?.Calls.Where(call => call.Value == "get").Select(call => call.Key).ToArray() ?? [];
-            var pending = classOrigin != null ? new Queue<int>(classCalls) : weakMap != null ? new Queue<int>(mapReads) :
+            var pending = classOrigin != null ? new Queue<int>(classUses) : weakMap != null ? new Queue<int>(mapReads) :
                 initialStore == 0 ? new Queue<int>(names[list]) : new Queue<int>();
             if (initialStore != 0)
             {
@@ -984,7 +986,8 @@ internal sealed partial class MlirPlainClasses
                 if (requiredArguments.ContainsKey(symbol)) return true;
                 bool scheduledParameter = captures.Captured.Contains(symbol) &&
                     captures.IsScheduledRecordCallCandidate(target.Sites.Function.symbol);
-                if (parameter.constant || !OrdinaryForwardingParameter(parameter) || parameter.type == 0 ||
+                bool hasDefault = classOrigin != null && ClassMethodCalls.Contains(call) && EmptyArrayDefault(parameter, c);
+                if (!hasDefault && (parameter.constant || !OrdinaryForwardingParameter(parameter)) || parameter.type == 0 ||
                     get_type(parameter.type, c).kind is not (TypeKind.Array or TypeKind.Any) &&
                         !captures.ClosedArrayParameters.Contains(symbol) ||
                     declarations[symbol].Count() != 1 ||
@@ -992,6 +995,12 @@ internal sealed partial class MlirPlainClasses
                     !AddListBinding(symbol, false, scheduledParameter)) return false;
                 if (scheduledParameter) flow.ScheduledParameters.Add(symbol);
                 var arguments = target.Sites.Arguments.Select(arguments => arguments[position]).ToArray();
+                if (hasDefault)
+                {
+                    if (incoming[parameter.left] != 1 || !flow.SuppliedLiterals.Add(parameter.left)) return false;
+                    flow.ForwardedDefaultParameters.Add(symbol);
+                    arguments = arguments.Where(argument => !RecordDefaultArgumentMissing(argument, c)).ToArray();
+                }
                 if (captures.ScheduledListCallbackSites.ContainsKey(target.Sites.Function.symbol))
                 {
                     foreach (int argument in arguments)
@@ -1131,6 +1140,7 @@ internal sealed partial class MlirPlainClasses
                     if (binding == 0 && consumer.right == reference && MlirCapturePlan.PlainAssignment(consumer, c))
                         binding = N(consumer.left).symbol;
                     if (binding == 0 || !flow.Bindings.ContainsKey(binding)) return false;
+                    if (flow.ForwardedDefaultParameters.Contains(binding)) continue;
                     foreach (int use in names[binding])
                     {
                         var write = N(Parent(use));
@@ -1610,6 +1620,7 @@ internal sealed partial class MlirPlainClasses
         if (list.Flow is {} flow)
         {
             if (flow.HasDefault) DefaultRecordParameters.Add(list.Symbol);
+            DefaultRecordParameters.UnionWith(flow.ForwardedDefaultParameters);
             foreach (int literal in flow.SuppliedLiterals) ListLiterals.Add(literal, layout);
             RecordAssertions.UnionWith(flow.Assertions);
             UninitializedRecordLists.UnionWith(flow.Uninitialized);
