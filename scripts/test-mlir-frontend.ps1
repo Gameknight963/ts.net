@@ -532,6 +532,7 @@ try {
         'mlir-typed-unused-object-field','mlir-typed-unused-object-field-mutation','mlir-typed-unused-closure-factory',
         'mlir-typed-string-match','mlir-typed-string-match-global','mlir-typed-string-match-hooks',
         'mlir-typed-string-fallback-receiver',
+        'mlir-typed-regexp-capture-local',
         'mlir-typed-regexp-record-rule','mlir-typed-regexp-record-rule-missing-member',
         'mlir-typed-regexp-record-choice','mlir-typed-regexp-record-choice-incompatible',
         'mlir-typed-regexp-record-variant','mlir-typed-regexp-record-variant-incompatible',
@@ -2567,6 +2568,18 @@ try {
                 throw "Default and typed compilation differ: $fixture"
             }
             $assemblies+='Default'
+        }
+        if($fixture -eq 'mlir-typed-regexp-capture-local'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.call @__tsnet_match_capture\(' -or
+                $typedOutput -notmatch 'func\.call @tag_f\d+\([^\r\n]+: \(!tsnet\.optional_string\)' -or
+                $typedOutput -notmatch 'memref<1x!tsnet\.string>'){
+                throw 'Expected a typed capture local and direct string argument'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different regex capture locals'
+            }
         }
         if($fixture -eq 'mlir-typed-string-fallback-receiver'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
