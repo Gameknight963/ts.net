@@ -13,15 +13,39 @@ func TestUnusedObjectPreservesChecks(t *testing.T) {
 	for _, test := range []struct {
 		name, library string
 		effect        ast.Kind
+		callee        string
 	}{
 		{"later const", `
 // @ts-expect-error This fixture must preserve the read before initialization.
 export const dropped = { value: later };
 const later = 1;
-`, ast.KindIdentifier},
+`, ast.KindIdentifier, ""},
 		{"scalar assertion", `
 export const dropped = { value: {} as unknown as number };
-`, ast.KindAsExpression},
+`, ast.KindAsExpression, ""},
+		{"discarded closure factory", `
+function announce(): number { console.log("argument"); return 1; }
+function make(seed: number) {
+    const cache: number[] = [];
+    return () => { cache.push(seed); return cache.length; };
+}
+export const dropped = { value: make(announce()) };
+`, ast.KindCallExpression, "announce"},
+		{"default argument", `
+function announce(): number { console.log("default"); return 1; }
+function make(seed = announce()) { return () => seed; }
+export const dropped = { value: make() };
+`, ast.KindCallExpression, "make"},
+		{"reassigned factory", `
+function make() { return () => 1; }
+// @ts-expect-error Deliberately replace the function at runtime.
+make = () => { console.log("replacement"); return () => 2; };
+export const dropped = { value: make() };
+`, ast.KindCallExpression, "make"},
+		{"effectful factory", `
+function make() { console.log("factory body"); return () => 1; }
+export const dropped = { value: make() };
+`, ast.KindCallExpression, "make"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -52,6 +76,9 @@ export const dropped = { value: {} as unknown as number };
 				}
 				if len(effects) != 1 || effects[0].Kind != test.effect {
 					t.Fatalf("expected one %s effect, got %v", test.effect, effects)
+				}
+				if test.callee != "" && effects[0].Expression().Text() != test.callee {
+					t.Fatalf("expected a call to %s, got %s", test.callee, effects[0].Expression().Text())
 				}
 				return
 			}

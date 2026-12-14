@@ -33,7 +33,7 @@ type moduleObjectField struct {
 	start, end int
 }
 
-func (b *irBuilder) moduleObjectEffects(file *ast.SourceFile) func(*ast.Node, *[]*ast.Node, *[]moduleObjectField) bool {
+func (b *irBuilder) moduleObjectEffects(file *ast.SourceFile, bindingWritten func(*ast.Symbol) bool) func(*ast.Node, *[]*ast.Node, *[]moduleObjectField) bool {
 	type localConst struct {
 		statement   *ast.Node
 		declaration *ast.Node
@@ -180,6 +180,22 @@ func (b *irBuilder) moduleObjectEffects(file *ast.SourceFile) func(*ast.Node, *[
 			return true
 		}
 		switch node.Kind {
+		case ast.KindCallExpression:
+			call := node.AsCallExpression()
+			if call.QuestionDotToken == nil && call.Expression.Kind == ast.KindIdentifier &&
+				b.discardableModuleCall(file, call.Expression, bindingWritten) {
+				var arguments []*ast.Node
+				for _, argument := range call.Arguments.Nodes {
+					if argument.Kind == ast.KindSpreadElement || !effectsOf(argument, &arguments, nil) {
+						*effects = append(*effects, source)
+						return true
+					}
+				}
+				*effects = append(*effects, arguments...)
+			} else {
+				*effects = append(*effects, source)
+			}
+			return true
 		case ast.KindObjectLiteralExpression:
 			for _, property := range node.AsObjectLiteralExpression().Properties.Nodes {
 				start := len(*effects)
@@ -224,4 +240,45 @@ func (b *irBuilder) moduleObjectEffects(file *ast.SourceFile) func(*ast.Node, *[
 		}
 	}
 	return effectsOf
+}
+
+// A call that only allocates a discarded value can be replaced by the
+// evaluation of its arguments. The body of a returned closure never runs here.
+func (b *irBuilder) discardableModuleCall(file *ast.SourceFile, callee *ast.Node, bindingWritten func(*ast.Symbol) bool) bool {
+	symbol := b.c.GetSymbolAtLocation(callee)
+	if symbol == nil || symbol.Flags&ast.SymbolFlagsAlias != 0 {
+		return false
+	}
+	function := symbol.ValueDeclaration
+	if function == nil || function.Kind != ast.KindFunctionDeclaration ||
+		function.Parent != file.AsNode() || !uniqueModuleImplementation(function, symbol.Declarations) ||
+		ast.HasAmbientModifier(function) || generatorFunction(function) ||
+		ast.GetCombinedModifierFlags(function)&ast.ModifierFlagsAsync != 0 ||
+		bindingWritten(symbol) {
+		return false
+	}
+	body := function.Body()
+	if body == nil || body.Kind != ast.KindBlock {
+		return false
+	}
+	for _, parameter := range function.Parameters() {
+		if parameter.Name().Kind != ast.KindIdentifier || parameter.Initializer() != nil ||
+			parameter.AsParameterDeclaration().DotDotDotToken != nil {
+			return false
+		}
+	}
+	discardableValue := func(node *ast.Node) bool {
+		return b.moduleLiteralHasNoEffects(node) || functionExpression(node)
+	}
+	statements := body.AsBlock().Statements.Nodes
+	if len(statements) == 0 {
+		return false
+	}
+	for _, statement := range statements[:len(statements)-1] {
+		if declaration := singleModuleConst(statement); declaration == nil || !discardableValue(declaration.Initializer()) {
+			return false
+		}
+	}
+	result := statements[len(statements)-1]
+	return result.Kind == ast.KindReturnStatement && discardableValue(result.Expression())
 }

@@ -81,13 +81,20 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 	objectFields := map[*ast.Node][]moduleObjectField{}
 	pureNamespaces := b.pristineNamespaceInitializers(files, entry)
 	pureClasses := b.pristineClassInitializers(files, entry)
+	var writes map[*ast.Symbol]bool
+	bindingWritten := func(symbol *ast.Symbol) bool {
+		if writes == nil {
+			writes = b.moduleBindingWrites(files)
+		}
+		return writes[b.moduleBinding(symbol)]
+	}
 	for _, file := range files {
 		if !ast.IsExternalModule(file) {
 			return nil, nil
 		}
 		var objectEffects func(*ast.Node, *[]*ast.Node, *[]moduleObjectField) bool
 		if file != entry {
-			objectEffects = b.moduleObjectEffects(file)
+			objectEffects = b.moduleObjectEffects(file, bindingWritten)
 		}
 		for _, statement := range file.Statements.Nodes {
 			if statement.Kind == ast.KindExportAssignment && statement.AsExportAssignment().IsExportEquals {
@@ -190,7 +197,6 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 	directEval := false
 	projections := map[*ast.Node]moduleObjectRead{}
 	directCalls := map[*ast.Node]bool{}
-	var writes map[*ast.Symbol]bool
 	receiverFree := map[*ast.Symbol]bool{}
 	var visit func(*ast.Node) bool
 	visit = func(node *ast.Node) bool {
@@ -220,10 +226,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 						target := b.moduleBinding(member)
 						safe, checked := receiverFree[target]
 						if !checked {
-							if writes == nil {
-								writes = b.moduleBindingWrites(files)
-							}
-							safe = !writes[target] && receiverFreeFunction(target.ValueDeclaration)
+							safe = !bindingWritten(target) && receiverFreeFunction(target.ValueDeclaration)
 							receiverFree[target] = safe
 						}
 						if safe {
@@ -231,7 +234,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 							directCalls[node] = true
 							return false
 						}
-						if writes[target] {
+						if bindingWritten(target) {
 							// A replacement can observe the namespace receiver
 							// even if the original declaration ignores it.
 							directCalls[node] = false

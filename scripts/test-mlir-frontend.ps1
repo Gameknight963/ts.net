@@ -529,7 +529,7 @@ try {
         'mlir-typed-computed-record-reads','mlir-typed-computed-record-reads-escape',
         'mlir-typed-unused-weak-map','mlir-typed-unused-weak-map-effects',
         'mlir-typed-unused-object-spread','mlir-typed-unused-object-spread-effects',
-        'mlir-typed-unused-object-field','mlir-typed-unused-object-field-mutation',
+        'mlir-typed-unused-object-field','mlir-typed-unused-object-field-mutation','mlir-typed-unused-closure-factory',
         'mlir-typed-string-match','mlir-typed-string-match-global','mlir-typed-string-match-hooks',
         'mlir-typed-class-static-methods','mlir-typed-class-static-methods-mutation',
         'mlir-typed-class-unused-static-getter','mlir-typed-class-unused-static-getter-escape',
@@ -2421,10 +2421,14 @@ try {
             }
             $assemblies+='Default'
         }
-        if($fixture -in @('mlir-typed-unused-object-spread','mlir-typed-unused-object-field')){
+        if($fixture -in @('mlir-typed-unused-object-spread','mlir-typed-unused-object-field','mlir-typed-unused-closure-factory')){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -match 'clr_record_new|func.call @__tsnet_object_fields'){
                 throw 'Expected initializer effects without allocating the unused objects'
+            }
+            if($fixture -eq 'mlir-typed-unused-closure-factory' -and
+                ($typedOutput -match '@memoize_f\d+\(' -or $typedOutput -notmatch 'func.call @announce_f\d+\(')){
+                throw 'Expected factory arguments without the unused factory call'
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
