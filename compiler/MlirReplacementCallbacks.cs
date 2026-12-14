@@ -49,7 +49,7 @@ internal sealed partial class MlirCapturePlan
                 call is { kind: NodeKind.Call, children: not 0, right: 0, third: 0, fourth: 0 } &&
                 N(call.children).next == id && N(call.left) is
                     { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } member &&
-                Text(member.name, "replace") && StringType(N(member.left));
+                Text(member.name, "replace") && (StringType(N(member.left)) || IsRegExpStringRead(member.left));
         }
 
         bool IsStringCallback(int arrow, out Node function, out int arity)

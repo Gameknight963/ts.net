@@ -2068,6 +2068,7 @@ try {
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func.call @__tsnet_match_missing\(' -or
                 $typedOutput -notmatch 'func.call @__tsnet_regexp_exec\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_replace_regexp_callback\(' -or
                 $typedOutput -match 'func.call @__tsnet_(method_|call_|null\()'){
                 throw 'Expected regex results and the null arm to use the same typed match'
             }
