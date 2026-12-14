@@ -180,6 +180,7 @@ internal sealed partial class MlirCapturePlan
                 if (allowedArguments.Contains(id)) return true;
                 int parentId = Parent(id);
                 var parent = N(parentId);
+                if (parent.children == id && MlirPlainClasses.IsCertifiedArrayTest(parent, c)) return true;
                 if (parent.right == id && SupportsTypedArrayIteration(parentId, parent, TypeKind.String, c)) return true;
                 if (RecordClosureCalls.TryGetValue(parentId, out int closure))
                 {

@@ -241,7 +241,7 @@ internal sealed partial class MlirFrontend
 {
     sealed partial class Body
     {
-        Value LocalArrayDefaultIsMissing(Value argument) =>
+        Value ScalarArrayIsMissing(Value argument) =>
             Call(argument.Type == NumericArrayStorage ? "__tsnet_numeric_array_is_missing" : "__tsnet_string_array_is_missing",
                 "i1", argument);
 

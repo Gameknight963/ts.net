@@ -28,6 +28,7 @@ function run(): number {
     console.log(build(true).length);
 
     const missing: string[] = rows[1.5];
+    console.log(Array.isArray(first), Array.isArray(missing));
     console.log("before read");
     try { console.log(missing[key()]); } catch { console.log("missing index"); }
     try { missing.push("abc".slice(key())); } catch { console.log("missing receiver"); }

@@ -2284,7 +2284,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (p.left != 0 && !owner.captures.HasScheduledCallbackDefault(p))
                     {
                         var missing = owner.captures.OptionalOwnedArrayParameters.Contains(p.symbol) ? Not(OwnedArrayPresent(argument))
-                            : owner.captures.LocalArrayDefaults.Contains(p.symbol) ? LocalArrayDefaultIsMissing(argument)
+                            : owner.captures.LocalArrayDefaults.Contains(p.symbol) ? ScalarArrayIsMissing(argument)
                             : owner.captures.PlainClasses.DefaultRecordParameters.Contains(p.symbol) ? RecordsEqual(argument, MissingRecord(argument.Type))
                             : Paired(argument.Type) ? Not(Defined(argument))
                             : Call("__tsnet_is_undefined", "i1", argument);

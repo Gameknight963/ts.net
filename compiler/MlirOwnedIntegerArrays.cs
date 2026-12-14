@@ -1904,9 +1904,18 @@ internal sealed partial class MlirFrontend
                 if (argument.left != 0) DiscardExpression(argument.left);
                 return Boolean(false);
             }
+            if (!testForView && argument.kind == NodeKind.Array &&
+                MlirPlainClasses.CallbackNodes(C, argument.children).All(element => N(element).kind != NodeKind.Spread))
+            {
+                foreach (int element in MlirPlainClasses.CallbackNodes(C, argument.children))
+                    DiscardExpression(element);
+                return Boolean(true);
+            }
             var value = Expression(call.children);
             if (MlirCapturePlan.OwnedIntegerStorage(value.Type) || MlirCapturePlan.ArrayViewStorage(value.Type))
                 return testForView ? OwnedArrayPresent(value) : Boolean(false);
+            if (!testForView && value.Type is NumericArrayStorage or StringArrayStorage)
+                return Not(ScalarArrayIsMissing(value));
             if (!testForView && argument.kind == NodeKind.Name &&
                 owner.captures.PlainClasses.TupleMapTags.TryGetValue(argument.symbol, out var tag))
                 return ReadClrField(value, tag);
