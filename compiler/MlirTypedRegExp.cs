@@ -117,7 +117,7 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
-    void PlanTypedRegExp(Compiler c)
+    void PlanTypedRegExp(Compiler c, HashSet<int> provisionalUnusedGetters = null)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         int Parent(int id) => id == 0 ? 0 : Parents.at(id);
@@ -153,8 +153,11 @@ internal sealed partial class MlirCapturePlan
             return List(node.children).Take(3).Count() <= 2 && List(node.children).All(ConstructorString);
         }
 
+        var provisionalEdges = provisionalUnusedGetters is { Count: > 0 }
+            ? MlirPlainClasses.RecordIncomingEdges(c) : null;
         var ids = Enumerable.Range(1, c.node_store.count());
-        if (PlainClasses.UnusedStaticMembers.Count != 0 || replayUnusedFunctionBodies is { Count: > 0 })
+        if (PlainClasses.UnusedStaticMembers.Count != 0 || replayUnusedFunctionBodies is { Count: > 0 } ||
+            provisionalUnusedGetters is { Count: > 0 })
             ids = ids.Where(LiveSyntax).ToArray();
         var origins = ids.Where(Constructor).ToArray();
         if (origins.Length == 0) return;
@@ -164,7 +167,7 @@ internal sealed partial class MlirCapturePlan
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var module = ModuleVariableDeclarations(c.statements, c).ToHashSet();
-        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var incoming = provisionalEdges ?? MlirPlainClasses.RecordIncomingEdges(c);
 
         var values = new HashSet<int>();
         var bindings = new HashSet<int>();
@@ -1008,13 +1011,23 @@ internal sealed partial class MlirCapturePlan
 
         bool LiveSyntax(int id)
         {
-            if (PlainClasses.UnusedStaticMembers.Count == 0 && replayUnusedFunctionBodies is not { Count: > 0 }) return true;
+            if (PlainClasses.UnusedStaticMembers.Count == 0 && replayUnusedFunctionBodies is not { Count: > 0 } &&
+                provisionalUnusedGetters is not { Count: > 0 }) return true;
             var node = N(id);
             if (replayUnusedFunctionBodies is { Count: > 0 } omitted &&
                 (replayUnusedFunctionSyntax(id) || node.kind == NodeKind.FunctionValue && omitted.Contains(node.left)))
                 return false;
-            return !(node.kind == NodeKind.FunctionValue && PlainClasses.UnusedStaticMembers.Contains(node.symbol)) &&
-                !PlainClasses.UnusedStaticMembers.Contains(N(EnclosingFunction(id)).symbol);
+            if (node.kind == NodeKind.FunctionValue && PlainClasses.UnusedStaticMembers.Contains(node.symbol)) return false;
+            int owner = EnclosingFunction(id);
+            int symbol = N(owner).symbol;
+            if (PlainClasses.UnusedStaticMembers.Contains(symbol)) return false;
+            if (provisionalEdges == null) return true;
+            if (node.kind == NodeKind.FunctionValue && provisionalEdges[id] == 1 &&
+                provisionalUnusedGetters.Contains(node.symbol)) return false;
+            if (!provisionalUnusedGetters.Contains(symbol)) return true;
+            for (int current = id; current != owner; current = Parent(current))
+                if (provisionalEdges[current] != 1) return true;
+            return false;
         }
 
         bool ReturnedValues(int owner, out int[] expressions)

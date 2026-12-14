@@ -550,6 +550,7 @@ try {
         'mlir-typed-regexp-profile-helpers','mlir-typed-regexp-profile-helpers-incompatible',
         'mlir-typed-class-static-methods','mlir-typed-class-static-methods-mutation',
         'mlir-typed-class-unused-static-getter','mlir-typed-class-unused-static-getter-escape',
+        'mlir-typed-regex-rules-unused-getter','mlir-typed-regex-rules-constructor-escape',
         'mlir-typed-class-static-getter-regexp',
         'mlir-typed-class-unused-instance-method','mlir-typed-class-unused-instance-method-observed',
         'mlir-typed-imported-class-methods','mlir-typed-imported-class-methods-observed',
@@ -677,6 +678,7 @@ try {
                 'mlir-typed-string-match-record-global','mlir-typed-string-match-record-replaced',
                 'mlir-typed-class-static-methods-mutation',
                 'mlir-typed-class-unused-static-getter-escape',
+                'mlir-typed-regex-rules-constructor-escape',
                 'mlir-typed-class-unused-instance-method-observed',
                 'mlir-typed-imported-class-methods-observed',
                 'mlir-typed-class-static-construction-alias',
@@ -937,6 +939,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different static options'
+            }
+        }
+        if($fixture -eq 'mlir-typed-regex-rules-unused-getter'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $scan=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Tokenizer_loose_f\d+\(.*?^  \}').Value
+            if($scan -notmatch 'func\.call @__tsnet_regexp_test\(' -or
+                $typedOutput -match 'func\.func [^\r\n]*@Lexer_rules_f\d+|func.call @__tsnet_(method_|frame_)'){
+                throw 'Expected direct regex tests and no unused getter in typed code'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different rules'
             }
         }
         if($fixture -eq 'mlir-typed-class-unused-static-getter'){

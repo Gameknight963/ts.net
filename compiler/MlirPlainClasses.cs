@@ -39,6 +39,7 @@ internal sealed partial class MlirPlainClasses
         int StaticRead, int ResultRead, HashSet<int> Brands);
     internal readonly HashSet<int> ErasedFunctions = [];
     internal readonly HashSet<int> UnusedStaticMembers = [];
+    internal readonly HashSet<int> ProvisionalUnusedStaticGetters = [];
     internal readonly HashSet<int> UnusedInstanceBodies = [];
     internal readonly Dictionary<int, Field> PayloadArrayInitializers = [];
     internal readonly Dictionary<int, string> PayloadArraySlots = [];
@@ -467,6 +468,36 @@ internal sealed partial class MlirPlainClasses
             return definition;
         }
 
+        void ProposeUnusedStaticGetters(int symbol, ClassDefinition definition)
+        {
+            var getters = List(definition.Class.children).Select(N).Where(property => property is
+                { kind: NodeKind.Property, constant: true, name: not 0, left: not 0, right: 0, fourth: 0, children: 0 } &&
+                Marker(property.third, "accessor") && N(property.third).constant).ToArray();
+            if (getters.Length == 0) return;
+            var referenced = new HashSet<int>();
+            foreach (int read in names[symbol].Concat(names[definition.Binding.symbol]
+                .Where(read => read != definition.StaticRead && read != definition.ResultRead)))
+            {
+                int parent = Parent(read);
+                var use = N(parent);
+                if (incoming[read] != 1 || incoming[parent] != 1 || use.left != read) return;
+                if (use.kind == NodeKind.Construct) continue;
+                if (use is not { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 })
+                    return;
+                referenced.Add(use.name);
+            }
+            foreach (var property in getters)
+            {
+                if (referenced.Contains(property.name)) continue;
+                int method = SoleFunction(property.left);
+                var function = N(method);
+                if (method == 0 || function.symbol == 0 || function.children != 0 || function.fourth != 0 ||
+                    get_type(function.type, c).kind is not (TypeKind.Shape or TypeKind.Any or TypeKind.Unknown) ||
+                    names.Contains(function.symbol) || HasNestedFunctions(method)) continue;
+                ProvisionalUnusedStaticGetters.Add(function.symbol);
+            }
+        }
+
         void SelectClass(int id)
         {
             var declaration = N(id);
@@ -542,6 +573,8 @@ internal sealed partial class MlirPlainClasses
             if (ReadClassDefinition(call) is not {} definition) return;
             var (factoryId, fieldsId, staticsId, inner, klass, staticRead, resultRead, brands) = definition;
             int nominalSymbol = N(id).symbol;
+            if (beforeRegExp && returningFactory == 0 && klass.third == 0 && !hasEval)
+                ProposeUnusedStaticGetters(nominalSymbol, definition);
             bool nominal = linked.Classes.Contains(nominalSymbol);
             var classOptions = linkedOptions[nominalSymbol];
             int baseDeclaration = 0;

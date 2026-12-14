@@ -331,6 +331,15 @@ internal sealed partial class MlirCapturePlan
             result.PlainClasses.Select(c, result, beforeRegExp: true);
             result.PlanUninitializedStringLocals(c);
             result.PlanTypedRegExp(c);
+            var provisionalGetters = result.PlainClasses.ProvisionalUnusedStaticGetters;
+            bool assumedUnusedGetters = false;
+            if (result.RegExpConstructions.Count == 0 && provisionalGetters.Count != 0 &&
+                !provisionalGetters.IsSubsetOf(result.PlainClasses.UnusedStaticMembers))
+            {
+                // Regex fields can be needed to close the class that owns an unused getter.
+                result.PlanTypedRegExp(c, provisionalGetters);
+                assumedUnusedGetters = result.RegExpConstructions.Count != 0;
+            }
             result.PlainClasses.ProposedRegexRecordStores.Clear();
             result.PlainClasses.ProposedRegexRecordReads = null;
             result.PlanRegExpSplitArrays(c);
@@ -360,6 +369,8 @@ internal sealed partial class MlirCapturePlan
                 classOmissions.NullishCoalesces.Any(option => provedNullishCoalesces.GetValueOrDefault(option.Key) != option.Value) ||
                 !classOmissions.UnusedBodies.SetEquals(provedUnusedBodies)))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. The class omission proof changed.");
+            if (assumedUnusedGetters && !provisionalGetters.IsSubsetOf(result.PlainClasses.UnusedStaticMembers))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A regex proof needs an unused static getter.");
             bool classRegExpInputs = result.PlainClasses.PayloadRegExpInputs.Count != 0;
             if (classRegExpInputs && result.RegExpConstructions.Count != 0)
                 throw new MlirTypedRejectionException("Dynamic code is disabled. Class regex inputs need a common proof.");
