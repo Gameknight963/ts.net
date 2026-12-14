@@ -604,6 +604,7 @@ try {
         'mlir-typed-saved-list-record','mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
         'mlir-typed-saved-list-record-local-override',
         'mlir-typed-class-list-forwarded-record-results','mlir-typed-class-list-forwarded-record-results-missing',
+        'mlir-typed-class-list-child-initializers','mlir-typed-class-list-child-initializers-missing',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
         'mlir-typed-class-list-record-producers',
         'mlir-typed-guarded-mutable-records','mlir-typed-guarded-mutable-records-missing',
@@ -736,6 +737,7 @@ try {
                 'mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
                 'mlir-typed-saved-list-record-local-override',
                 'mlir-typed-class-list-forwarded-record-results-missing',
+                'mlir-typed-class-list-child-initializers-missing',
                 'mlir-typed-guarded-mutable-records-missing',
                 'mlir-typed-guarded-mutable-records-live-extension',
                 'mlir-typed-class-list-arguments-other-source',
@@ -1224,6 +1226,20 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different factory results'
+            }
+        }
+        if($fixture -eq 'mlir-typed-class-list-child-initializers'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $heading=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Lexer_heading_f\d+\(.*?^  \}').Value
+            $returnedList='(?m)^\s+(?<list>%\w+) = func\.call @Lexer_inline_f\d+[^\r\n]+ -> !tsnet\.clr_record_list[^\r\n]*\r?\n'
+            $storeList='\s+"tsnet\.clr_record_write"\(%\w+, \k<list>\) \{field = "\\74\\6F\\6B\\65\\6E\\73"'
+            if($heading -notmatch ($returnedList + $storeList) -or
+                $typedOutput -match 'func.call @__tsnet_(method_|frame_)'){
+                throw 'Expected a direct call returning the list stored in the heading'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different child lists'
             }
         }
         if($fixture -in @('mlir-typed-mixed-string-record-rows','mlir-typed-returned-token-list')){

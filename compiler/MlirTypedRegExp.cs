@@ -1146,7 +1146,7 @@ internal sealed partial class MlirCapturePlan
                         var layout = MlirPlainClasses.LiteralFields(value, c, allowNested: true, budget: budget,
                             leafStorage: RegexLeaf, literalMethod: LiteralMethod, storedClosure: storedClosures.GetValueOrDefault,
                             recordReference: DescribeRecord, initializers: initializers,
-                            variantField: (holder, property) => DescribeVariant(holder, property, budget - 1));
+                            describeField: (holder, property) => DescribeVariant(holder, property, budget - 1));
                         if (layout != null) literals.Add(value, layout);
                         return layout;
                     }

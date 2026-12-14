@@ -2517,6 +2517,7 @@ internal sealed partial class MlirPlainClasses
                 }
             }
 
+            Dictionary<int, Field[]> producerListFields = null;
             if (hasEval && payloadLiterals.Count != 0) return;
             InferSavedListRows();
             while (payloadUses.TryDequeue(out var use))
@@ -2678,6 +2679,40 @@ internal sealed partial class MlirPlainClasses
             string ProducerStringStorage(int value) => captures.IsRegExpStringRead(value)
                 ? "!tsnet.optional_string" : OptionalStringStorage(value, c);
 
+            Field[] DescribeProducerLiteral(int literal) => LiteralFields(literal, c, leafStorage: ProducerStringStorage,
+                describeField: (_, property) => DescribeListField(N(property)));
+
+            Field DescribeListField(Node property)
+            {
+                int initializer = property.left;
+                if (N(initializer) is not { kind: NodeKind.Call, type: not 0 } call ||
+                    get_type(call.type, c).kind != TypeKind.Array || InheritedObjectProperty(property.name, c)) return null;
+                producerListFields ??= [];
+                if (!producerListFields.TryGetValue(initializer, out var rows))
+                    producerListFields.Add(initializer, rows = DescribeReturnedList(initializer));
+                return rows == null ? null : new(property.name, initializer, NestedListField, RowLayout: rows);
+            }
+
+            Field[] DescribeReturnedList(int call)
+            {
+                if (!FindProducerFunction(call, out var factory) ||
+                    RecordReturnExpressions(factory, c, captures, ListReturnStatements(), incoming) is not [var exit] ||
+                    N(exit) is not { kind: NodeKind.Name, symbol: not 0 } result ||
+                    declarations[result.symbol].Count() != 1 || captures.Captured.Contains(result.symbol))
+                    return null;
+                var (declaration, binding) = declarations[result.symbol].Single();
+                int literal = binding.Source.left;
+                if (!LocalConstant(declaration) || !EmptyRecordListLiteral(N(literal)) ||
+                    incoming[literal] != 1 || incoming[exit] != 1 ||
+                    CallbackOwner(exit, c, captures) != CallbackOwner(declaration, c, captures) ||
+                    !captures.BindingPrecedes(declaration, exit, incoming, c)) return null;
+                // The final list analysis still has to prove the initializer's layout at every call.
+                var uses = names[result.symbol].Where(use => use != exit && !captures.InDeadBranch(use, c, incoming));
+                var plan = PlanClosedRecordList(result.symbol, declaration, literal, nested: false,
+                    uses, c, captures, names, declarations, incoming, density: null, allowDifferentRows: true);
+                return plan == null ? null : ClassListElementLayout(plan);
+            }
+
             (int Literal, Field[] Fields)[] DescribeProducer(int source, int budget, ref int remainingReturns)
             {
                 for (; ; budget--)
@@ -2702,27 +2737,9 @@ internal sealed partial class MlirPlainClasses
                     source = local.left;
                 }
                 if (N(source).kind == NodeKind.Object)
-                    return LiteralFields(source, c, leafStorage: ProducerStringStorage) is {} fields
+                    return DescribeProducerLiteral(source) is {} fields
                         ? [(source, fields)] : [];
-                if (N(source) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } invocation ||
-                    incoming[invocation.left] != 1) return [];
-                var witnesses = ClosedHelperSites()[source];
-                // A linked receiver's class audits this call when it selects its layout.
-                if (!witnesses.Any() && nominal && N(invocation.left) is { kind: NodeKind.Property } member &&
-                    reads.TryGetValue(member.left, out var receiver) &&
-                    linked.Reads.TryGetValue(member.left, out var link) && ReferenceEquals(receiver, link.Field))
-                    witnesses = ClassMethodSites()[source];
-                Node function;
-                if (witnesses.Count() == 1)
-                    function = witnesses.Single().Sites.Function;
-                else if (!witnesses.Any() && calls.TryGetValue(source, out int method) &&
-                    (methodReceivers.ContainsKey(method) || classFieldCalls.Contains(source)))
-                {
-                    function = N(get_symbol(method, c).function);
-                    if (function.kind != NodeKind.Function || function.right != 0 || function.internal_continuation)
-                        return [];
-                }
-                else return [];
+                if (!FindProducerFunction(source, out var function)) return [];
                 int literal = SoleReturn(function, c);
                 int[] exits = literal != 0 ? [literal] :
                     RecordReturnExpressions(function, c, captures, ListReturnStatements(), incoming, out _);
@@ -2733,7 +2750,7 @@ internal sealed partial class MlirPlainClasses
                     if (incoming[exit] != 1) return [];
                     if (N(exit).kind == NodeKind.Object)
                     {
-                        if (LiteralFields(exit, c, leafStorage: ProducerStringStorage) is not {} fields) return [];
+                        if (DescribeProducerLiteral(exit) is not {} fields) return [];
                         rows.Add((exit, fields));
                         continue;
                     }
@@ -2744,6 +2761,29 @@ internal sealed partial class MlirPlainClasses
                     rows.AddRange(forwarded);
                 }
                 return rows.ToArray();
+            }
+
+            bool FindProducerFunction(int source, out Node function)
+            {
+                function = default;
+                if (incoming[source] != 1 ||
+                    N(source) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } invocation ||
+                    incoming[invocation.left] != 1) return false;
+                var witnesses = ClosedHelperSites()[source];
+                // A linked receiver's class audits this call when it selects its layout.
+                if (!witnesses.Any() && nominal && N(invocation.left) is { kind: NodeKind.Property } member &&
+                    reads.TryGetValue(member.left, out var receiver) &&
+                    linked.Reads.TryGetValue(member.left, out var link) && ReferenceEquals(receiver, link.Field))
+                    witnesses = ClassMethodSites()[source];
+                if (witnesses.Count() == 1)
+                {
+                    function = witnesses.Single().Sites.Function;
+                    return true;
+                }
+                if (witnesses.Any() || !calls.TryGetValue(source, out int method) ||
+                    !methodReceivers.ContainsKey(method) && !classFieldCalls.Contains(source)) return false;
+                function = N(get_symbol(method, c).function);
+                return function is { kind: NodeKind.Function, right: 0, internal_continuation: false };
             }
 
             bool CapturesInSkippedOptions(int declaration, int symbol)

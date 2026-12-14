@@ -185,7 +185,7 @@ internal sealed partial class MlirPlainClasses
         Func<int, string> leafStorage = null, Func<int, int> literalMethod = null, Func<int, int> storedClosure = null,
         Func<int, int, Field[]> recordReference = null, Dictionary<int, LiteralInitializer[]> initializers = null,
         bool allowDeletionHint = false, Func<int, bool> packedPrimitive = null,
-        Func<int, int, Field> variantField = null)
+        Func<int, int, Field> describeField = null)
     {
         if (budget == 0) return null;
         Node N(int entry) => get_node(entry, c);
@@ -221,9 +221,9 @@ internal sealed partial class MlirPlainClasses
             int size = text_size(field.name, c);
             if (size == 0 || Enumerable.Range(0, size).Any(offset => text_byte(field.name, offset, c) == 0))
                 return null;
-            if (variantField?.Invoke(id, child) is {} variant)
+            if (describeField?.Invoke(id, child) is {} described)
             {
-                if (!IncludeInitializer(variant)) return null;
+                if (!IncludeInitializer(described)) return null;
                 continue;
             }
             int closure = storedClosure?.Invoke(field.left) ?? 0;
@@ -247,7 +247,7 @@ internal sealed partial class MlirPlainClasses
                     ? LiteralFields(field.left, c, allowNested: true, budget: budget - 1,
                         leafStorage: leafStorage, literalMethod: literalMethod, storedClosure: storedClosure,
                         recordReference: recordReference, initializers: initializers, packedPrimitive: packedPrimitive,
-                        variantField: variantField)
+                        describeField: describeField)
                     : recordReference?.Invoke(field.left, budget - 1);
             if (nested == null) storage ??= leafStorage?.Invoke(field.left);
             int method = storage == null && nested == null && value.kind == NodeKind.FunctionValue
