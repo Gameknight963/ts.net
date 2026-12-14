@@ -48,7 +48,8 @@ static class TypedCodeChecks
         CheckRecordListFieldPresence(session);
         CheckRecordListResults(session);
         CheckTypedInlining(session);
-        CheckRecursiveInlining(session);
+        CheckRecursiveInlining(session, 130);
+        CheckRecursiveInlining(session, 1, branching: true);
         CheckProjectedByteStores(session);
         CheckStringScanBindings(session);
         CheckOptionalStringGuard(session);
@@ -316,30 +317,47 @@ static class TypedCodeChecks
         finally { context.Unload(); }
     }
 
-    static void CheckRecursiveInlining(MlirSession session)
+    static void CheckRecursiveInlining(MlirSession session, int additions, bool branching = false)
     {
-        const int additions = 130;
         string chain = string.Join('\n', Enumerable.Range(0, additions).Select(i =>
             $"%sum{i} = arith.addf {(i == 0 ? "%x" : $"%sum{i - 1}")}, %one : f64"));
-        string Method(string name, string other) => $$"""
-            func.func private @{{name}}(%depth: f64, %x: f64) -> f64 {
-              %zero = arith.constant 0.0 : f64
-              %one = arith.constant 1.0 : f64
-              %done = arith.cmpf oeq, %depth, %zero : f64
-              cf.cond_br %done, ^base, ^step
-            ^base:
-              return %x : f64
-            ^step:
-              %next = arith.subf %depth, %one : f64
-              {{chain}}
-              %result = func.call @{{other}}(%next, %sum{{additions - 1}}) : (f64, f64) -> f64
-              return %result : f64
-            }
-            """;
+        string Method(string name, string other, bool repeat = false)
+        {
+            string tail = repeat ? $"""
+                %second_input = arith.addf %sum{additions - 1}, %one : f64
+                %second = func.call @{other}(%next, %second_input) : (f64, f64) -> f64
+                %total = arith.addf %result, %second : f64
+                return %total : f64
+                """ : "return %result : f64";
+            return $$"""
+                func.func private @{{name}}(%depth: f64, %x: f64) -> f64 {
+                  %zero = arith.constant 0.0 : f64
+                  %one = arith.constant 1.0 : f64
+                  %done = arith.cmpf oeq, %depth, %zero : f64
+                  cf.cond_br %done, ^base, ^step
+                ^base:
+                  return %x : f64
+                ^step:
+                  %next = arith.subf %depth, %one : f64
+                  {{chain}}
+                  %result = func.call @{{other}}(%next, %sum{{additions - 1}}) : (f64, f64) -> f64
+                  {{tail}}
+                }
+                """;
+        }
         string source = $$"""
             module {
-              {{Method("even", "odd")}}
+              {{Method("even", "odd", branching)}}
               {{Method("odd", "even")}}
+              func.func private @increment(%x: f64) -> f64 {
+                %one = arith.constant 1.0 : f64
+                %result = arith.addf %x, %one : f64
+                return %result : f64
+              }
+              func.func @ordinary(%x: f64) -> f64 {
+                %result = func.call @increment(%x) : (f64) -> f64
+                return %result : f64
+              }
               func.func @run(%depth: f64, %x: f64) -> f64 {
                 %result = func.call @even(%depth, %x) : (f64, f64) -> f64
                 return %result : f64
@@ -355,11 +373,13 @@ static class TypedCodeChecks
                 string optimized = session.Optimize(source, pipeline);
                 if (!optimized.Contains("call @odd", StringComparison.Ordinal) ||
                     !optimized.Contains("call @even", StringComparison.Ordinal))
-                    throw new InvalidOperationException("Large mutually recursive calls must stay separate");
+                    throw new InvalidOperationException("Mutually recursive calls that can grow quickly must stay separate");
+                if (optimized.Contains("call @increment", StringComparison.Ordinal))
+                    throw new InvalidOperationException("An unrelated acyclic call should still inline");
                 byte[] bytes = session.CompileAssembly(source, name + "RecursiveInlining", pipeline: pipeline, noDynamic: true);
                 var program = context.LoadFromStream(new MemoryStream(bytes)).GetType("Program", true)!;
                 var run = program.GetMethod("run")!.CreateDelegate<Func<double, double, double>>();
-                if (run(0, 2) != 2 || run(3, 2) != 3 * additions + 2)
+                if (run(0, 2) != 2 || run(3, 2) != (branching ? 24 : 3 * additions + 2))
                     throw new InvalidOperationException("Keeping mutually recursive calls changed the result");
             }
         }

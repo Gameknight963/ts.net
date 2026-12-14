@@ -25,17 +25,28 @@ using DirectCalls = llvm::DenseMap<Operation *, SmallVector<func::FuncOp, 4>>;
 constexpr unsigned largeBody = 1000;
 constexpr unsigned inliningIterations = 4;
 
-llvm::SmallPtrSet<CallGraphNode *, 8> largeRecursiveTargets(const CallGraph &graph) {
+llvm::SmallPtrSet<CallGraphNode *, 8> recursiveTargetsToKeep(const CallGraph &graph, const DirectCalls &calls) {
     llvm::SmallPtrSet<CallGraphNode *, 8> targets;
     // Repeated inlining can multiply the size of a mutually recursive group.
     // Leave room for the ordinary four inliner sweeps when estimating its size.
     constexpr unsigned limit = largeBody / inliningIterations;
     for (auto component = llvm::scc_begin(&graph); !component.isAtEnd(); ++component) {
         if (component->size() < 2) continue;
+        llvm::SmallPtrSet<Operation *, 8> members;
+        for (auto *node : *component)
+            if (!node->isExternal()) members.insert(node->getCallableRegion()->getParentOp());
+
         unsigned size = 0;
         for (auto *node : *component) {
             if (node->isExternal()) continue;
-            if (node->getCallableRegion()->walk([&](Operation *) {
+            Region *body = node->getCallableRegion();
+            auto outgoing = calls.find(body->getParentOp());
+            // Count call sites, including multiple calls to one target. Even
+            // small bodies can grow rapidly when inlining duplicates a cycle.
+            if ((outgoing != calls.end() && llvm::count_if(outgoing->second, [&](func::FuncOp target) {
+                    return members.contains(target);
+                }) > 1) ||
+                body->walk([&](Operation *) {
                     return ++size >= limit ? WalkResult::interrupt() : WalkResult::advance();
                 }).wasInterrupted()) {
                 targets.insert(component->begin(), component->end());
@@ -288,16 +299,12 @@ struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
     Option<unsigned> inliningThreshold{*this, "inlining-threshold",
         llvm::cl::desc("Maximum callee size as a percentage of the caller size"), llvm::cl::init(-1U)};
     Option<bool> fullInlining{*this, "full-inlining",
-        llvm::cl::desc("Relax size limits outside large recursive groups"), llvm::cl::init(false)};
+        llvm::cl::desc("Relax size limits outside large or branching recursive groups"), llvm::cl::init(false)};
     StringRef getArgument() const override { return "tsnet-inline-typed"; }
     StringRef getDescription() const override { return "Inline typed calls while keeping large bodies separate"; }
 
     void runOnOperation() override {
         ModuleOp module = getOperation();
-        if (fullInlining) {
-            inlineCalls(module, -1U);
-            return;
-        }
         CallCounts counts;
         DirectCalls calls;
         llvm::DenseMap<Operation *, Operation *> callers;
@@ -310,6 +317,10 @@ struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
             calls[caller].push_back(callee);
             callers[callee] = caller;
         });
+        if (fullInlining) {
+            inlineCalls(module, calls, -1U);
+            return;
+        }
 
         llvm::DenseSet<Operation *> shared, singleUse, withProof, kept;
         for (auto function : module.getOps<func::FuncOp>()) {
@@ -361,13 +372,13 @@ struct InlineTyped final : PassWrapper<InlineTyped, OperationPass<ModuleOp>> {
             else if (!budgetApplied)
                 module->setAttr("tsnet.skipped_inlining_limit", UnitAttr::get(&getContext()));
         }
-        inlineCalls(module, threshold);
+        inlineCalls(module, calls, threshold);
         for (auto function : module.getOps<func::FuncOp>()) function->removeAttr(tsnet::keepCallAttr);
     }
 
-    void inlineCalls(ModuleOp module, unsigned threshold) {
+    void inlineCalls(ModuleOp module, const DirectCalls &calls, unsigned threshold) {
         auto &graph = getAnalysis<CallGraph>();
-        auto recursive = largeRecursiveTargets(graph);
+        auto recursive = recursiveTargetsToKeep(graph, calls);
         if (recursive.empty()) {
             OpPassManager inliner(ModuleOp::getOperationName());
             std::string pipeline = "inline{default-pipeline=\"canonicalize{top-down=false}\"";
