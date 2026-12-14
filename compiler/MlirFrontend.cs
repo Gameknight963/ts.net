@@ -3376,6 +3376,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     Expression(n.left); return Expression(n.right);
                 case NodeKind.Nullish:
                 {
+                    if (owner.captures.PlainClasses.NullishOptionCoalesces.TryGetValue(id, out int nullishBase))
+                    {
+                        DiscardExpression(nullishBase);
+                        return Expression(n.right, discardResult: discardResult);
+                    }
                     if (owner.captures.AbsentOptionReads.Contains(n.left)) return Expression(n.right);
                     if (owner.captures.OwnedArrayFallbacks.Contains(id)) return OwnedArrayFallback(n);
                     var left = Expression(n.left);

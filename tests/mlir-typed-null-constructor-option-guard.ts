@@ -27,6 +27,10 @@ class Parser {
         const live = () => text + "!";
         return this.stamp(live());
     }
+    renderCoalesced(text: string): string {
+        return this.options.extensions?.renderers.text.call({ parser: this }, observe(text))
+            ?? fallback(this.stamp(text));
+    }
 }
 
 function observe(text: string): string {
@@ -34,7 +38,14 @@ function observe(text: string): string {
     return text;
 }
 
+function fallback(text: string): string {
+    console.log("fallback", text);
+    return text;
+}
+
 console.log(new Parser().render("default"), new Parser({}).render("omitted"));
 console.log(new Parser({ extensions: null }).render("explicit"), new Parser().render("else"));
 console.log(new Parser().renderDirect("fallback"), new Parser({}).renderDirect("omitted"));
 console.log(new Parser({ extensions: null }).renderDirect("else"));
+console.log(new Parser().renderCoalesced("default"), new Parser({}).renderCoalesced("omitted"));
+console.log(new Parser({ extensions: null }).renderCoalesced("explicit"));

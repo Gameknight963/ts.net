@@ -1188,6 +1188,12 @@ try {
                 $render -match 'func\.call @__tsnet_(?:call|invoke|has_own|index_get)'){
                 throw 'Expected the base field read without the disabled extension call'
             }
+            $coalesced=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Parser_renderCoalesced_f\d+\(.*?^  \}').Value
+            if($coalesced -notmatch '"tsnet\.clr_record_read"\([^\r\n]+ -> !tsnet\.primitive_value' -or
+                $coalesced -notmatch 'func\.call @fallback_f\d+\(' -or
+                $coalesced -match 'func\.call @(?:observe_f\d+|__tsnet_(?:call|invoke))'){
+                throw 'Expected only the fallback call after reading the null extension field'
+            }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different extension guards'

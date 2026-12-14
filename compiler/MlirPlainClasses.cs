@@ -2684,6 +2684,11 @@ internal sealed partial class MlirPlainClasses
             foreach (var (read, target) in staticReads) StaticGetterReads.Add(read, target);
             foreach (var guard in nullishGuards)
             {
+                if (guard.Coalesce != 0)
+                {
+                    NullishOptionCoalesces.Add(guard.Coalesce, guard.Base);
+                    continue;
+                }
                 if (!captures.KnownBranches.TryAdd(guard.Statement, false) && captures.KnownBranches[guard.Statement])
                     throw new MlirTypedRejectionException("Dynamic code is disabled. Branch proofs disagree.");
                 if (guard.Declaration == 0) NullishOptionConditions.Add(guard.Statement, guard.Base);

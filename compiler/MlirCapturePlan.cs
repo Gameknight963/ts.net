@@ -347,12 +347,16 @@ internal sealed partial class MlirCapturePlan
             classVariants?.Clear();
             result.PlainClasses.Select(c, result, variants: classVariants);
             var provedNullishOptions = result.PlainClasses.NullishOptionConditions;
+            var provedNullishCoalesces = result.PlainClasses.NullishOptionCoalesces;
             var provedUnusedBodies = result.PlainClasses.UnusedInstanceBodies;
-            if (classOmissions == null && (provedNullishOptions.Count != 0 || provedUnusedBodies.Count != 0))
+            if (classOmissions == null &&
+                (provedNullishOptions.Count != 0 || provedNullishCoalesces.Count != 0 || provedUnusedBodies.Count != 0))
                 return Create(c, typedModuleStorage, getterBranches, omittedGuards, classVariants,
-                    new(provedNullishOptions, provedUnusedBodies));
+                    new(provedNullishOptions, provedNullishCoalesces, provedUnusedBodies));
             if (classOmissions != null && (classOmissions.NullishConditions.Count != provedNullishOptions.Count ||
                 classOmissions.NullishConditions.Any(option => provedNullishOptions.GetValueOrDefault(option.Key) != option.Value) ||
+                classOmissions.NullishCoalesces.Count != provedNullishCoalesces.Count ||
+                classOmissions.NullishCoalesces.Any(option => provedNullishCoalesces.GetValueOrDefault(option.Key) != option.Value) ||
                 !classOmissions.UnusedBodies.SetEquals(provedUnusedBodies)))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. The class omission proof changed.");
             bool classRegExpInputs = result.PlainClasses.PayloadRegExpInputs.Count != 0;

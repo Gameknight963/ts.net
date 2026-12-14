@@ -4,9 +4,10 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
-    sealed record NullishOptionGuard(int Declaration, int Base, int Statement, int[] Skipped);
+    sealed record NullishOptionGuard(int Declaration, int Base, int Statement, int[] Skipped, int Coalesce = 0);
     internal readonly Dictionary<int, int> NullishOptionInitializers = [];
     internal readonly Dictionary<int, int> NullishOptionConditions = [];
+    internal readonly Dictionary<int, int> NullishOptionCoalesces = [];
     internal readonly HashSet<int> NullishOptionBranches = [];
 
     static NullishOptionGuard FindNullishOptionGuard(int basis, Compiler c, MlirCapturePlan captures,
@@ -22,6 +23,10 @@ internal sealed partial class MlirPlainClasses
 
         int declarationId = Parent(chainId);
         var declaration = N(declarationId);
+        if (incoming[declarationId] == 1 && declaration.left == chainId &&
+            declaration is { kind: NodeKind.Nullish, right: not 0, third: 0, fourth: 0, children: 0 })
+            return new(0, basis, 0, CallbackNodes(c, chain.children).ToArray(), declarationId);
+
         if (incoming[declarationId] == 1 && declaration.kind == NodeKind.If && declaration.left == chainId)
             return new(0, basis, declarationId, SkippedNullishOptionRoots(declaration, c).ToArray());
 
@@ -70,7 +75,8 @@ internal sealed partial class MlirPlainClasses
 
 internal sealed partial class MlirCapturePlan
 {
-    sealed record ClassOmissionReplay(IReadOnlyDictionary<int, int> NullishConditions, HashSet<int> UnusedBodies);
+    sealed record ClassOmissionReplay(IReadOnlyDictionary<int, int> NullishConditions,
+        IReadOnlyDictionary<int, int> NullishCoalesces, HashSet<int> UnusedBodies);
     HashSet<int> replayUnusedFunctionBodies;
     Func<int, bool> replayUnusedFunctionSyntax;
 
@@ -91,8 +97,8 @@ internal sealed partial class MlirCapturePlan
     {
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var owner = MlirPlainClasses.UniqueSyntaxOwners(c, Parents, incoming);
-        var skippedOptions = omissions.NullishConditions.Count != 0
-            ? PlanDeadNullishOptionUses(c, omissions.NullishConditions, incoming) : null;
+        var skippedOptions = omissions.NullishConditions.Count != 0 || omissions.NullishCoalesces.Count != 0
+            ? PlanDeadNullishOptionUses(c, omissions, incoming) : null;
         bool DeadClassUse(int id) => omissions.UnusedBodies.Contains(owner(id)) || skippedOptions?.Invoke(id) == true;
         replayUnusedFunctionBodies = new(omissions.UnusedBodies);
         replayUnusedFunctionBodies.UnionWith(DeadBundleFunctionBodies(c, incoming, owner, DeadClassUse));
@@ -106,9 +112,15 @@ internal sealed partial class MlirCapturePlan
         return id => replayUnusedFunctionSyntax(id) || skippedOptions?.Invoke(id) == true;
     }
 
-    Func<int, bool> PlanDeadNullishOptionUses(Compiler c, IReadOnlyDictionary<int, int> conditions, int[] incoming)
+    Func<int, bool> PlanDeadNullishOptionUses(Compiler c, ClassOmissionReplay omissions, int[] incoming)
     {
-        var skipped = conditions.Keys.SelectMany(id => MlirPlainClasses.SkippedNullishOptionRoots(get_node(id, c), c)).ToHashSet();
+        var skipped = omissions.NullishConditions.Keys
+            .SelectMany(id => MlirPlainClasses.SkippedNullishOptionRoots(get_node(id, c), c)).ToHashSet();
+        foreach (int id in omissions.NullishCoalesces.Keys)
+        {
+            var chain = get_node(get_node(id, c).left, c);
+            skipped.UnionWith(MlirPlainClasses.CallbackNodes(c, chain.children));
+        }
         var nodes = Enumerable.Range(1, c.node_store.count());
         var names = nodes.Where(id => get_node(id, c).kind == NodeKind.Name).ToLookup(id => get_node(id, c).symbol);
         var values = nodes.Where(id => get_node(id, c).kind == NodeKind.FunctionValue).ToLookup(id => get_node(id, c).symbol);
