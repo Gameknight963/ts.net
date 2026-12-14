@@ -579,6 +579,7 @@ try {
         'mlir-typed-list-attached-dictionaries','mlir-typed-list-attached-dictionaries-escape',
         'mlir-typed-class-record-lists','mlir-typed-class-record-lists-early-read',
         'mlir-typed-saved-list-record','mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
+        'mlir-typed-saved-list-record-local-override',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
         'mlir-typed-class-list-record-producers',
         'mlir-typed-class-list-guarded-producers','mlir-typed-class-list-guarded-producers-unguarded',
@@ -682,6 +683,7 @@ try {
                 'mlir-typed-list-attached-dictionaries-escape',
                 'mlir-typed-class-record-lists-early-read',
                 'mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
+                'mlir-typed-saved-list-record-local-override',
                 'mlir-typed-class-list-arguments-other-source',
                 'mlir-typed-class-list-guarded-producers-unguarded',
                 'mlir-typed-class-union-record-lists-own-keys',
@@ -1122,6 +1124,13 @@ try {
             if($fresh -notmatch '"tsnet\.clr_list_new"[^\r\n]+ -> !tsnet\.clr_record_list<' -or
                 $fresh -notmatch 'func\.call @Lexer_save_f\d+\('){
                 throw 'Expected each explicit empty list to be created at its call site'
+            }
+            foreach($method in 'Lexer_useLocal','Tokenizer_collect'){
+                $local=[regex]::Match($typedOutput,"(?ms)^  func\.func private @${method}_f\d+\(.*?^  \}").Value
+                if([regex]::Matches($local,'"tsnet\.clr_list_new"[^\r\n]+ -> !tsnet\.clr_record_list<').Count -ne 1 -or
+                    [regex]::Matches($local,'func\.call @Lexer_save_f\d+\(').Count -ne 2){
+                    throw "Expected $method to create a typed list once and reuse it across calls"
+                }
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){

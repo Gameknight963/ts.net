@@ -2308,7 +2308,8 @@ internal sealed partial class MlirPlainClasses
             {
                 if (constructorRecordLists.Count == 0 || constructorRecordFields.Count == 0) return;
                 var candidateLists = new Dictionary<int, (RecordList Plan, Field[] Layout)>();
-                Dictionary<int, int[]> parameters = null;
+                Dictionary<int, (Node Parameter, int[] Inputs)> parameters = null;
+                ILookup<int, (Node Parameter, int[] Inputs)> forwardedLocals = null;
                 foreach (var (name, initialization) in constructorRecordFields)
                 {
                     int literal = N(initialization).right;
@@ -2410,11 +2411,12 @@ internal sealed partial class MlirPlainClasses
                     parameters ??= ClosedClassCallSites(c, captures, names, incoming,
                             calls.Where(call => methodReceivers.ContainsKey(call.Value)), _ => true, supportsListDefaults: true)
                         .SelectMany(site => List(site.Function.children).Select((parameter, position) =>
-                            (N(parameter).symbol, Inputs: site.Arguments.Select(actuals => actuals[position]).ToArray())))
-                        .ToDictionary(entry => entry.symbol, entry => entry.Inputs);
+                            (Parameter: N(parameter), Inputs: site.Arguments.Select(actuals => actuals[position]).ToArray())))
+                        .ToDictionary(entry => entry.Parameter.symbol);
                     Field origin = null;
                     var pending = new Stack<int>([receiver]);
                     var visited = new HashSet<int>();
+                    var expandedLocals = new HashSet<int>();
                     while (pending.TryPop(out int candidate))
                     {
                         if (!visited.Add(candidate)) continue;
@@ -2428,19 +2430,38 @@ internal sealed partial class MlirPlainClasses
                             declarations[local.symbol].Count() != 1) return null;
                         var (declaration, binding) = declarations[local.symbol].Single();
                         if (LocalConstant(declaration) && captures.BindingPrecedes(declaration, candidate, incoming, c))
-                            pending.Push(binding.Source.left);
-                        else if (binding.IsParameter && parameters.TryGetValue(local.symbol, out var inputs))
                         {
-                            foreach (int input in inputs)
+                            int initializer = binding.Source.left;
+                            if (initializer == 0) return null;
+                            if (!EmptyRecordListLiteral(N(initializer)))
+                                pending.Push(initializer);
+                            else if (incoming[initializer] != 1) return null;
+                            else if (expandedLocals.Add(local.symbol))
                             {
-                                if (EmptyArrayDefault(binding.Source, c) && RecordDefaultArgumentMissing(input, c) ||
-                                    incoming[input] == 1 && EmptyRecordListLiteral(N(input))) continue;
-                                pending.Push(input);
+                                // An empty local can share a row layout with an owning list
+                                // through the other arguments of the same closed parameters.
+                                forwardedLocals ??= parameters.Values.SelectMany(site => site.Inputs
+                                        .Where(input => input != 0 && N(input).kind == NodeKind.Name)
+                                        .Select(input => (N(input).symbol, Site: site)))
+                                    .ToLookup(entry => entry.symbol, entry => entry.Site);
+                                foreach (var site in forwardedLocals[local.symbol]) FollowArguments(site);
                             }
                         }
+                        else if (binding.IsParameter && parameters.TryGetValue(local.symbol, out var site))
+                            FollowArguments(site);
                         else return null;
                     }
                     return origin;
+
+                    void FollowArguments((Node Parameter, int[] Inputs) site)
+                    {
+                        foreach (int input in site.Inputs)
+                        {
+                            if (EmptyArrayDefault(site.Parameter, c) && RecordDefaultArgumentMissing(input, c) ||
+                                incoming[input] == 1 && EmptyRecordListLiteral(N(input))) continue;
+                            pending.Push(input);
+                        }
+                    }
                 }
             }
 

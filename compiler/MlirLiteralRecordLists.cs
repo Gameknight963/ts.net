@@ -1038,11 +1038,18 @@ internal sealed partial class MlirPlainClasses
                 }
                 if (classOrigin != null)
                     foreach (int argument in arguments)
+                    {
                         if (incoming[argument] == 1 && EmptyRecordListLiteral(N(argument)))
                         {
                             flow.SuppliedLiterals.Add(argument);
                             checkedValues.Add(argument);
                         }
+                        else if (incoming[argument] == 1 && N(argument) is { kind: NodeKind.Name } local &&
+                            declarations[local.symbol].Count() == 1 &&
+                            declarations[local.symbol].Single().Value is {} binding && LocalConstant(binding) &&
+                            incoming[binding.Source.left] == 1 && EmptyRecordListLiteral(N(binding.Source.left)) &&
+                            !IncludeSuppliedList(argument)) return false;
+                    }
                 if (captures.ScheduledListCallbackSites.ContainsKey(target.Sites.Function.symbol))
                 {
                     foreach (int argument in arguments)

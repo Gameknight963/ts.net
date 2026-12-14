@@ -32,7 +32,7 @@ class Lexer {
     clear(): void { this.state.lastToken = undefined; }
     lastRaw(): string { return this.tokens.at(-1)?.raw ?? "empty"; }
 
-    private save(note: string, tokens: Token[] = []): void {
+    save(note: string, tokens: Token[] = []): void {
         if (note) {
             tokens.push({ type: note, raw: note });
             console.log("fresh size", tokens.length);
@@ -47,6 +47,14 @@ class Lexer {
 
     useDefault(): void { this.save(""); }
     useFresh(note: string): void { this.save(note, []); }
+
+    useLocal(first: string, second: string): void {
+        const local: Token[] = [];
+        this.save(first, local);
+        this.save(second, local);
+        console.log("local size", local.length);
+        this.state.lastToken = local.at(0);
+    }
 
     replaceThenRestore(): void {
         const saved = this.state.lastToken;
@@ -78,3 +86,22 @@ lexer.useFresh("first fresh list");
 console.log(lexer.describe(), lexer.lastRaw());
 lexer.useFresh("second fresh list");
 console.log(lexer.describe(), lexer.lastRaw());
+lexer.useLocal("first local", "second local");
+console.log(lexer.describe(), lexer.lastRaw());
+
+class Tokenizer {
+    private lexer = new Lexer();
+
+    collect(first: string, second: string): string {
+        const local: Token[] = [];
+        this.lexer.push("heading", "owned");
+        this.lexer.save(first, local);
+        this.lexer.save(second, local);
+        console.log("foreign local size", local.length, local.at(0)?.raw ?? "empty");
+        return this.lexer.describe();
+    }
+}
+
+const tokenizer = new Tokenizer();
+console.log(tokenizer.collect("first foreign row", "second foreign row"));
+console.log(tokenizer.collect("another first row", "another second row"));
