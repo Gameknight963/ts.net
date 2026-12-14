@@ -1427,11 +1427,11 @@ internal sealed partial class MlirCapturePlan
             if (consumer.right == id && OrdinaryRecordAssignment(consumer))
             {
                 if (PlainClasses.ProposedRegexRecordStores.TryGetValue(parent, out var target) &&
-                    layout.Any(field => field.Alternative != null))
+                    layout.Any(NeedsRegexRecordStore))
                 {
                     if (!MlirPlainClasses.IsDiscardedExpression(parent, c, this, incoming) ||
                         !regexRecordStores.TryAdd(parent, layout)) return false;
-                    foreach (int root in PlainClasses.ProposedRegexRecordReads[target])
+                    foreach (int root in PlainClasses.ProposedRegexRecordReads[target].Where(LiveSyntax))
                     {
                         if (!QueueRecord(root, layout)) return false;
                         regexRecordRootReads.Add(root);
@@ -1547,6 +1547,12 @@ internal sealed partial class MlirCapturePlan
             pending.Enqueue(property);
             return true;
         }
+
+        // The early proof owns forwarded regexes. A fresh regex can still use
+        // the normal class initializer proof without depending on record flow.
+        bool NeedsRegexRecordStore(MlirPlainClasses.Field field) =>
+            field.Alternative != null || field.Storage == RegExpStorage && !Constructor(field.Initializer) ||
+            field.Nested?.Any(NeedsRegexRecordStore) == true;
 
         bool NullExec(MlirPlainClasses.Field[] fields)
         {
