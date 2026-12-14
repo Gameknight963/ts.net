@@ -52,6 +52,8 @@ internal sealed partial class MlirPlainClasses
         internal readonly Dictionary<int, int> MissingScheduledArguments = [];
         internal readonly HashSet<int> ForwardedDefaultParameters = [];
         internal readonly HashSet<int> FieldStores = [];
+        internal readonly HashSet<int> FieldInitializers = [];
+        internal bool HasFieldDestinations => FieldStores.Count != 0 || FieldInitializers.Count != 0;
     }
     sealed record RecordList(int Symbol, int Literal, bool Module, Dictionary<int, Field[]> Records,
         HashSet<int> Lengths, HashSet<int> Pushes, List<int> Indices, HashSet<int> Copies,
@@ -785,6 +787,15 @@ internal sealed partial class MlirPlainClasses
                         !(flow.HasDefault && defaultArguments.Contains(reference)) && !PassListArgument(id, reference)) return;
                     continue;
                 }
+                if (binding is { Scope: > 0 } && member is
+                    { kind: NodeKind.Property, name: not 0, right: 0, children: 0, constant: false } &&
+                    incoming[Parent(id)] == 1 &&
+                    N(Parent(id)) is { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false } &&
+                    !InheritedObjectProperty(member.name, c))
+                {
+                    flow.FieldInitializers.Add(reference);
+                    continue;
+                }
                 if (member.kind == NodeKind.Return)
                 {
                     if (suppliedArguments != null || !FollowReturns(FunctionOwner(id), reference)) return;
@@ -913,7 +924,7 @@ internal sealed partial class MlirPlainClasses
                 return;
             flow.Results.UnionWith(requiredReturns.Keys);
             if (classMethods != null) flow.Results.UnionWith(classMethods);
-            if (inferStoredRows && (flow.FieldStores.Count == 0 || deferredItems.Count != 0)) return;
+            if (inferStoredRows && (!flow.HasFieldDestinations || deferredItems.Count != 0)) return;
             if (!ValidateNullableUses() || !ValidateCompletionUses()) return;
             if (differentLiteralRows && (deferredItems.Count != (classOrigin?.DeferredItems.Count ?? 0) || copyMaps.Count != 0 ||
                 predicates.Count != 0 || sorts.Count != 0 || records.Keys.Any(PrototypeCreations.ContainsKey))) return;
@@ -923,7 +934,7 @@ internal sealed partial class MlirPlainClasses
                 records.Keys.Any(PrototypeCreations.ContainsKey))) return;
             // Pop can reduce the minimum count assumed by the indexed-store proofs.
             if (pops.Count != 0 && replacements.Count != 0) return;
-            if (flow.FieldStores.Count != 0 && (replacements.Count != 0 || predicates.Count != 0 || copyMaps.Count != 0))
+            if (flow.HasFieldDestinations && (replacements.Count != 0 || predicates.Count != 0 || copyMaps.Count != 0))
                 return;
             foreach (var (assignment, index) in replacements)
                 if (index is int offset ? offset >= MinimumCount(assignment) : !BoundedPostIncrement(assignment)) return;
@@ -933,7 +944,7 @@ internal sealed partial class MlirPlainClasses
                 (lengths.Count != 0 || pushes.Count != 0) ||
                 visitorCapture && pushes.Count != 0 ||
                 (flow.Results.Count != 0 || flow.Bindings.Count != 0 || CapturedList(binding) && pushes.Count != 0) &&
-                lengths.Count != 0 || copyMaps.Count != 0 || predicates.Count != 0 || flow.FieldStores.Count != 0;
+                lengths.Count != 0 || copyMaps.Count != 0 || predicates.Count != 0 || flow.HasFieldDestinations;
             if (!hasTypedUse || deferredItems.Count == 0 &&
                 (layout == null || sorts.Values.Any(sort => sort.Reads.Any(read =>
                     !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number")))) return;
@@ -945,7 +956,7 @@ internal sealed partial class MlirPlainClasses
             // Fixed numeric records already have a lowering that can eliminate
             // list storage and checked index conversions.
             if (initialStore == 0 && !flow.HasDefault && suppliedArguments == null && flow.Results.Count == 0 &&
-                flow.Bindings.Count == 0 && flow.FieldStores.Count == 0 && map == null && deferredItems.Count == 0 &&
+                flow.Bindings.Count == 0 && !flow.HasFieldDestinations && map == null && deferredItems.Count == 0 &&
                 binding is { Scope: > 0 } && copies.Count == 0 && pushes.Count == 0 &&
                 sorts.Count == 0 && replacements.Count == 0 && copyMaps.Count == 0 && predicates.Count == 0 &&
                 iterations.Count == 0 && reversals.Count == 0 && pops.Count == 0 && atReads.Count == 0 &&
@@ -1625,7 +1636,7 @@ internal sealed partial class MlirPlainClasses
 
     static int FixedRecordCount(RecordList list) => list is
         { Module: true, DeferredItems.Count: 0, Pushes.Count: 0, Copies.Count: 0, Sorts.Count: 0, Replacements.Count: 0,
-          Flow: null or { Bindings.Count: 0, FieldStores.Count: 0 }, CopyMaps: null or { Count: 0 }, Predicates: null or { Count: 0 },
+          Flow: null or { Bindings.Count: 0, HasFieldDestinations: false }, CopyMaps: null or { Count: 0 }, Predicates: null or { Count: 0 },
           Iterations: null or { Count: 0 }, ReverseReceivers: null or { Count: 0 }, Pops: null or { Count: 0 },
           AtReads: null or { Count: 0 } }
         ? list.Records.Count : 0;

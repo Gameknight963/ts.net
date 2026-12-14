@@ -599,6 +599,7 @@ try {
         'mlir-typed-mixed-string-record-rows','mlir-typed-mixed-string-record-rows-other-type',
         'mlir-typed-returned-token-list','mlir-typed-returned-token-list-own-field',
         'mlir-typed-returned-token-list-conflicting-store',
+        'mlir-typed-returned-list-initializers','mlir-typed-returned-list-initializers-missing',
         'mlir-typed-regexp-string-field-replace','mlir-typed-regexp-string-field-replace-override',
         'mlir-typed-saved-list-record','mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
         'mlir-typed-saved-list-record-local-override',
@@ -730,6 +731,7 @@ try {
                 'mlir-typed-mixed-string-record-rows-other-type',
                 'mlir-typed-returned-token-list-own-field',
                 'mlir-typed-returned-token-list-conflicting-store',
+                'mlir-typed-returned-list-initializers-missing',
                 'mlir-typed-regexp-string-field-replace-override',
                 'mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
                 'mlir-typed-saved-list-record-local-override',
@@ -1234,6 +1236,20 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different string row layouts'
+            }
+        }
+        if($fixture -eq 'mlir-typed-returned-list-initializers'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $returnedList='(?m)^\s+(?<list>%\w+) = func\.call @tokenize_f\d+[^\r\n]+ -> !tsnet\.clr_record_list[^\r\n]*\r?\n'
+            $storeList='\s+"tsnet\.clr_record_write"\(%\w+, \k<list>\) \{field = "\\74\\6F\\6B\\65\\6E\\73"'
+            if($typedOutput -notmatch ($returnedList + $storeList) -or
+                $typedOutput -notmatch 'func.call @__tsnet_regexp_test\(' -or
+                $typedOutput -match 'func.call @__tsnet_(method_|frame_)'){
+                throw 'Expected the returned list itself in the typed tokens field'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different list initializers'
             }
         }
         if($fixture -eq 'mlir-typed-forwarded-regexp-fields'){
