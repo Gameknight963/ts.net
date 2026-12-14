@@ -329,6 +329,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanTypedCollections(c);
             // Return analysis needs to know which property reads call a closed getter.
             result.PlainClasses.Select(c, result, beforeRegExp: true);
+            result.PlanUninitializedStringLocals(c);
             result.PlanTypedRegExp(c);
             result.PlainClasses.ProposedRegexRecordStores.Clear();
             result.PlainClasses.ProposedRegexRecordReads = null;

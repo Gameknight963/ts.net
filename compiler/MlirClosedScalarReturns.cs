@@ -261,6 +261,55 @@ internal sealed partial class MlirCapturePlan
         static bool Literal(Node node) => node is { left: 0, right: 0, third: 0, fourth: 0, children: 0 };
     }
 
+    void PlanUninitializedStringLocals(Compiler c)
+    {
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        var candidates = Declarations.GroupBy(entry => entry.Value.Storage.symbol)
+            .Where(group => group.Count() == 1 && Candidate(group.Single().Value)).ToArray();
+        if (candidates.Length == 0) return;
+
+        var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
+            .ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var owner = MlirPlainClasses.UniqueSyntaxOwners(c, Parents, incoming);
+        foreach (var group in candidates)
+        {
+            int declaration = group.Single().Key;
+            int function = owner(declaration);
+            bool hasStringWrite = false;
+            if (function != 0 && names[group.Key].All(Audit) && hasStringWrite)
+                ClosedScalarLocals.TryAdd(group.Key, "!tsnet.string");
+
+            bool Audit(int id)
+            {
+                if (owner(id) != function || !BindingPrecedes(declaration, id, incoming, c)) return false;
+                int parent = Parents.at(id);
+                var use = N(parent);
+                if (use.left != id || !PlainAssignment(use, c))
+                    return MlirPlainClasses.ReadOnlyUse(id, c, Parents);
+                if (incoming[parent] != 1 || incoming[use.right] != 1) return false;
+                var value = N(use.right);
+                if (value.kind == NodeKind.Undefined) return true;
+                if (value.type == 0 || get_type(value.type, c).kind != TypeKind.String ||
+                    value.kind is NodeKind.Assert or NodeKind.Null) return false;
+                hasStringWrite = true;
+                return true;
+            }
+        }
+
+        bool Candidate(MlirLexicalBinding binding)
+        {
+            var local = binding.Source;
+            return binding is { Scope: > 0, IsVar: false, IsParameter: false } &&
+                local is { kind: NodeKind.Variable, constant: false, type: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                get_type(local.type, c).kind == TypeKind.Any && !Captured.Contains(local.symbol) &&
+                !LocalArrowCells.ContainsKey(local.symbol) && !BindingAlreadyTyped(local.symbol) &&
+                !StringOrByteViewLocals.Contains(local.symbol) &&
+                (local.left == 0 || N(local.left) is { kind: NodeKind.Undefined, left: 0 });
+        }
+    }
+
     void PlanScalarLocals(Compiler c, ILookup<int, int> names, int[] incoming, Dictionary<int, string> scalarCalls)
     {
         if (scalarCalls.Count == 0 && RegExpMatchReads.Count == 0 ||

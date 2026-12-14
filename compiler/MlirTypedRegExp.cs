@@ -125,7 +125,8 @@ internal sealed partial class MlirCapturePlan
         {
             var node = N(id);
             return node.kind == NodeKind.Undefined ||
-                kind == TypeKind.String && node.kind == NodeKind.Name && StringDefaultParameters.Contains(node.symbol) ||
+                kind == TypeKind.String && node.kind == NodeKind.Name &&
+                    (StringDefaultParameters.Contains(node.symbol) || ClosedScalarLocals.GetValueOrDefault(node.symbol) == "!tsnet.string") ||
                 node.type != 0 && get_type(node.type, c).kind == kind;
         }
         IEnumerable<int> List(int id)
