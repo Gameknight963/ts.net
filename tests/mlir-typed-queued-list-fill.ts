@@ -20,7 +20,18 @@ class Lexer {
     }
 
     private fill(text: string, tokens: Token[]): void {
-        tokens.push({ type: "text", raw: text, text });
+        const first = this.makeText(text);
+        tokens.push(first);
+        let second: Token | undefined;
+        if (second = this.tryMakeText(text)) {
+            console.log(first === second);
+            tokens.push(second);
+        }
+    }
+
+    private makeText(text: string): Token { return { type: "text", raw: text, text }; }
+    private tryMakeText(text: string): Token | undefined {
+        if (text.includes("second")) return this.makeText(text);
     }
 
     private drain(): void {

@@ -1374,9 +1374,11 @@ try {
             $fill=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Lexer_fill_f\d+\(.*?^  \}').Value
             $calls=[regex]::Matches($typedOutput,'func\.call @Lexer_fill_f\d+\([^\r\n]+!tsnet\.clr_record_list<')
             if($fill -notmatch '@Lexer_fill_f\d+\([^\r\n]+: !tsnet\.clr_record_list<' -or
-                $fill -notmatch '"tsnet\.clr_list_append"\(' -or $calls.Count -ne 2 -or
+                $fill -notmatch 'func\.call @Lexer_makeText_f\d+\([^\r\n]+ -> !tsnet\.clr_record<' -or
+                $fill -notmatch 'func\.call @Lexer_tryMakeText_f\d+\([^\r\n]+ -> !tsnet\.clr_record<' -or
+                [regex]::Matches($fill,'"tsnet\.clr_list_append"\(').Count -ne 2 -or $calls.Count -ne 2 -or
                 $typedOutput -match 'func.call @__tsnet_(method_|frame_)'){
-                throw 'Expected both callers to pass the original typed queue lists directly to the fill method'
+                throw 'Expected typed producer results to be appended to the original queue lists'
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){

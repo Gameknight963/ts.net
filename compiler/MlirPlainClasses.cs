@@ -2783,10 +2783,10 @@ internal sealed partial class MlirPlainClasses
                 classListReturnStatements ??= Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Return)
                     .ToLookup(id => CallbackOwner(id, c, captures));
 
-            (int Literal, Field[] Fields)[] DescribeListProducer(int item, int list)
+            (int Literal, Field[] Fields)[] DescribeListProducer(int item, Func<int, Field[]> describeLiteral)
             {
                 int remainingReturns = 128;
-                return DescribeProducer(item, list, 48, ref remainingReturns);
+                return DescribeProducer(item, describeLiteral, 48, ref remainingReturns);
             }
 
             string ProducerStringStorage(int value) => captures.IsRegExpStringRead(value)
@@ -2843,8 +2843,13 @@ internal sealed partial class MlirPlainClasses
             Field[] DescribeListFromWrites(int list, int field)
             {
                 var plan = PlanClosedRecordList(0, 0, 0, nested: false, [], c, captures, names, declarations, incoming,
-                    density: null, allowDifferentRows: true, forwardedPushes: () => ChildListPushes(list, field));
+                    density: null, allowDifferentRows: true,
+                    describeProducer: item => DescribeListProducer(item, DescribeChildLiteral),
+                    forwardedPushes: () => ChildListPushes(list, field));
                 return plan == null ? null : ClassListElementLayout(plan);
+
+                // The queue fields describe the parent row, not fields on the child row.
+                Field[] DescribeChildLiteral(int literal) => LiteralFields(literal, c, leafStorage: ProducerStringStorage);
             }
 
             IEnumerable<int> ChildListReferences(int list, int field)
@@ -2971,7 +2976,8 @@ internal sealed partial class MlirPlainClasses
                 return layout;
             }
 
-            (int Literal, Field[] Fields)[] DescribeProducer(int source, int list, int budget, ref int remainingReturns)
+            (int Literal, Field[] Fields)[] DescribeProducer(int source, Func<int, Field[]> describeLiteral,
+                int budget, ref int remainingReturns)
             {
                 for (; ; budget--)
                 {
@@ -2991,11 +2997,12 @@ internal sealed partial class MlirPlainClasses
                         !captures.BindingPrecedes(declaration, source, incoming, c)) return [];
                     if (captures.Captured.Contains(reference.symbol) &&
                         (local.constant || !CapturesInSkippedOptions(declaration, reference.symbol))) return [];
-                    if (!local.constant) return DescribeMutableProducer(declaration, local, list, budget - 1, ref remainingReturns);
+                    if (!local.constant)
+                        return DescribeMutableProducer(declaration, local, describeLiteral, budget - 1, ref remainingReturns);
                     source = local.left;
                 }
                 if (N(source).kind == NodeKind.Object)
-                    return DescribeProducerLiteral(source, list) is {} fields
+                    return describeLiteral(source) is {} fields
                         ? [(source, fields)] : [];
                 if (!FindProducerFunction(source, out var function)) return [];
                 int literal = SoleReturn(function, c);
@@ -3008,13 +3015,13 @@ internal sealed partial class MlirPlainClasses
                     if (incoming[exit] != 1) return [];
                     if (N(exit).kind == NodeKind.Object)
                     {
-                        if (DescribeProducerLiteral(exit, list) is not {} fields) return [];
+                        if (describeLiteral(exit) is not {} fields) return [];
                         rows.Add((exit, fields));
                         continue;
                     }
                     // Share a budget across return branches of the same pushed value.
                     if (remainingReturns-- == 0) return [];
-                    var forwarded = DescribeProducer(exit, list, budget - 1, ref remainingReturns);
+                    var forwarded = DescribeProducer(exit, describeLiteral, budget - 1, ref remainingReturns);
                     if (forwarded.Length == 0) return [];
                     rows.AddRange(forwarded);
                 }
@@ -3062,7 +3069,8 @@ internal sealed partial class MlirPlainClasses
                 return found;
             }
 
-            (int Literal, Field[] Fields)[] DescribeMutableProducer(int declaration, Node local, int list, int budget, ref int remainingReturns)
+            (int Literal, Field[] Fields)[] DescribeMutableProducer(int declaration, Node local, Func<int, Field[]> describeLiteral,
+                int budget, ref int remainingReturns)
             {
                 if (budget == 0) return [];
                 var inputs = new List<int> { local.left };
@@ -3083,7 +3091,7 @@ internal sealed partial class MlirPlainClasses
                 foreach (int input in inputs)
                 {
                     if (MlirCapturePlan.IsExplicitUndefined(input, c)) continue;
-                    var described = DescribeProducer(input, list, budget, ref remainingReturns);
+                    var described = DescribeProducer(input, describeLiteral, budget, ref remainingReturns);
                     if (described.Length == 0) return [];
                     rows.AddRange(described);
                 }
@@ -3163,11 +3171,15 @@ internal sealed partial class MlirPlainClasses
             bool IsClassListAttachmentRead(int read, ListAttachment attachment) => attachment != null &&
                 N(Parent(read)).left == read && RecordReadName(N(Parent(read)), c) == N(attachment.Member).name;
 
-            RecordList PlanClassList(int name, int literal, IEnumerable<int> receivers) =>
-                PlanClosedRecordList(0, 0, literal, nested: false, receivers, c, captures, names, declarations, incoming,
-                    density: null, allowDifferentRows: true, describeProducer: item => DescribeListProducer(item, name),
+            RecordList PlanClassList(int name, int literal, IEnumerable<int> receivers)
+            {
+                return PlanClosedRecordList(0, 0, literal, nested: false, receivers, c, captures, names, declarations, incoming,
+                    density: null, allowDifferentRows: true, describeProducer: item => DescribeListProducer(item, DescribeRow),
                     forwardedPushes: () => (forwardedPushes ??= FindForwardedPushes()
                         .ToLookup(push => push.Field, push => push.Call))[name]);
+
+                Field[] DescribeRow(int syntax) => DescribeProducerLiteral(syntax, name);
+            }
 
             Field[] ClassListElementLayout(RecordList plan)
             {
