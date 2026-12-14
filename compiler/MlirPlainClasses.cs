@@ -2669,12 +2669,16 @@ internal sealed partial class MlirPlainClasses
                 classListReturnStatements ??= Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Return)
                     .ToLookup(id => CallbackOwner(id, c, captures));
 
-            (int Literal, Field[] Fields)[] DescribeListProducer(int item) => DescribeProducer(item, 48);
+            (int Literal, Field[] Fields)[] DescribeListProducer(int item)
+            {
+                int remainingReturns = 128;
+                return DescribeProducer(item, 48, ref remainingReturns);
+            }
 
             string ProducerStringStorage(int value) => captures.IsRegExpStringRead(value)
                 ? "!tsnet.optional_string" : OptionalStringStorage(value, c);
 
-            (int Literal, Field[] Fields)[] DescribeProducer(int source, int budget)
+            (int Literal, Field[] Fields)[] DescribeProducer(int source, int budget, ref int remainingReturns)
             {
                 for (; ; budget--)
                 {
@@ -2694,7 +2698,7 @@ internal sealed partial class MlirPlainClasses
                         !captures.BindingPrecedes(declaration, source, incoming, c)) return [];
                     if (captures.Captured.Contains(reference.symbol) &&
                         (local.constant || !CapturesInSkippedOptions(declaration, reference.symbol))) return [];
-                    if (!local.constant) return DescribeMutableProducer(declaration, local, budget - 1);
+                    if (!local.constant) return DescribeMutableProducer(declaration, local, budget - 1, ref remainingReturns);
                     source = local.left;
                 }
                 if (N(source).kind == NodeKind.Object)
@@ -2726,10 +2730,18 @@ internal sealed partial class MlirPlainClasses
                 foreach (int exit in exits)
                 {
                     if (MlirCapturePlan.IsExplicitUndefined(exit, c)) continue;
-                    if (incoming[exit] != 1 ||
-                        LiteralFields(exit, c, leafStorage: ProducerStringStorage) is not {} exitFields)
-                        return [];
-                    rows.Add((exit, exitFields));
+                    if (incoming[exit] != 1) return [];
+                    if (N(exit).kind == NodeKind.Object)
+                    {
+                        if (LiteralFields(exit, c, leafStorage: ProducerStringStorage) is not {} fields) return [];
+                        rows.Add((exit, fields));
+                        continue;
+                    }
+                    // Share a budget across return branches of the same pushed value.
+                    if (remainingReturns-- == 0) return [];
+                    var forwarded = DescribeProducer(exit, budget - 1, ref remainingReturns);
+                    if (forwarded.Length == 0) return [];
+                    rows.AddRange(forwarded);
                 }
                 return rows.ToArray();
             }
@@ -2752,7 +2764,7 @@ internal sealed partial class MlirPlainClasses
                 return found;
             }
 
-            (int Literal, Field[] Fields)[] DescribeMutableProducer(int declaration, Node local, int budget)
+            (int Literal, Field[] Fields)[] DescribeMutableProducer(int declaration, Node local, int budget, ref int remainingReturns)
             {
                 if (budget == 0) return [];
                 var inputs = new List<int> { local.left };
@@ -2773,7 +2785,7 @@ internal sealed partial class MlirPlainClasses
                 foreach (int input in inputs)
                 {
                     if (MlirCapturePlan.IsExplicitUndefined(input, c)) continue;
-                    var described = DescribeProducer(input, budget);
+                    var described = DescribeProducer(input, budget, ref remainingReturns);
                     if (described.Length == 0) return [];
                     rows.AddRange(described);
                 }
