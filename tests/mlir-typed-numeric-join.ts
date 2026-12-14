@@ -28,6 +28,12 @@ console.log(joined.length, joined.charCodeAt(), joined.charCodeAt(joined.length 
 const word = "a🙂";
 console.log(word.repeat(2.8).slice(-3), word.slice(1, undefined).length, word.slice(1, 0 / 0));
 console.log(word.charCodeAt(0 / 0), word.charCodeAt(1.8), word.charCodeAt(99));
+console.log(word.charCodeAt(-0.75), word.charCodeAt(-1), word.charCodeAt(1 / 0), "".charCodeAt(0 / 0));
+function characterOrFirst(position?: number): number {
+    // @ts-expect-error A missing numeric index is converted to zero.
+    return word.charCodeAt(position);
+}
+console.log(characterOrFirst(), characterOrFirst(1));
 console.log(word.repeat(0 / 0), word.repeat(1));
 try { word.repeat(-1); } catch { console.log("repeat failed"); }
 
@@ -35,6 +41,11 @@ let missing!: string;
 console.log(values.join(missing));
 function effect(): number { console.log("argument ran"); return 0; }
 try { missing.charCodeAt(effect()); } catch { console.log("receiver failed"); }
+// @ts-expect-error The void expression is evaluated and then converted to zero.
+console.log(word.charCodeAt(void effect()));
+let position = 1;
+// @ts-expect-error Surplus arguments are evaluated, then ignored.
+console.log(word.charCodeAt(position++, effect()), position);
 
 const indentCount: number = 4;
 const indents: string[] = new Array(indentCount).fill(0).map((_, index: number): string => {

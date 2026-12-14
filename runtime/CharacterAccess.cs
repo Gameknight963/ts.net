@@ -69,9 +69,13 @@ public static partial class Js
         return first;
     }
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static double MlirReadCharCode(string text, double? position)
+    public static double MlirReadCharCode(string text, double? position) =>
+        MlirReadCharCodeAt(text, position.GetValueOrDefault());
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double MlirReadCharCodeAt(string text, double position)
     {
-        int index = CharacterIndex(text, position.GetValueOrDefault());
+        int index = CharacterIndex(text, position);
         return index < 0 ? double.NaN : text[index];
     }
 

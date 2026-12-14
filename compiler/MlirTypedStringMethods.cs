@@ -20,7 +20,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_substring_text(!tsnet.string, !tsnet.number, !tsnet.number) -> !tsnet.string
           func.func private @__tsnet_substr_text(!tsnet.string, !tsnet.number, !tsnet.number) -> !tsnet.string
           func.func private @__tsnet_require_nullable_string(!tsnet.optional_string) -> !tsnet.string
-          func.func private @__tsnet_read_char_code(!tsnet.string, !tsnet.number) -> f64
+          func.func private @__tsnet_read_char_code_at(!tsnet.string, f64) -> f64
           func.func private @__tsnet_scan_code_unit(!tsnet.string, f64, f64) -> f64
           func.func private @__tsnet_scan_any_code_unit(!tsnet.string, f64, f64, f64, f64) -> f64
           func.func private @__tsnet_read_char(!tsnet.string, !tsnet.number) -> !tsnet.string
@@ -59,7 +59,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_substring_text", new("Tsnet.Runtime", "", "Js", "MlirSubstringText"));
         bindings.Add("__tsnet_substr_text", new("Tsnet.Runtime", "", "Js", "MlirSubstrText"));
         bindings.Add("__tsnet_require_nullable_string", new("Tsnet.Runtime", "", "Js", "MlirRequireNullableString"));
-        bindings.Add("__tsnet_read_char_code", new("Tsnet.Runtime", "", "Js", "MlirReadCharCode"));
+        bindings.Add("__tsnet_read_char_code_at", new("Tsnet.Runtime", "", "Js", "MlirReadCharCodeAt"));
         bindings.Add("__tsnet_scan_code_unit", new("Tsnet.Runtime", "", "Js", "MlirScanCodeUnit"));
         bindings.Add("__tsnet_scan_any_code_unit", new("Tsnet.Runtime", "", "Js", "MlirScanAnyCodeUnit"));
         bindings.Add("__tsnet_read_char", new("Tsnet.Runtime", "", "Js", "MlirReadChar"));
@@ -302,7 +302,8 @@ internal sealed partial class MlirFrontend
 
             int arity = transform != null ? 0 : method is "slice" or "substring" or "substr" ? 2 : 1;
             var arguments = new List<Value>(arity);
-            Value Missing() => Pack(Constant(0) with { Defined = Boolean(false).Name });
+            bool charCode = method == "charCodeAt";
+            Value Missing() => charCode ? Constant(0) : Pack(Constant(0) with { Defined = Boolean(false).Name });
             for (int id = call.children, position = 0; id != 0; id = N(id).next, position++)
             {
                 var source = N(id);
@@ -318,7 +319,8 @@ internal sealed partial class MlirFrontend
                 if (position >= arity) continue;
                 if (value.Type != "f64" && !value.Missing)
                     throw RejectTyped(source, "String method arguments require numeric values");
-                arguments.Add(Pack(Convert(value, "f64", source)));
+                var number = Convert(value, "f64", source);
+                arguments.Add(charCode ? NumericValue(number, source) : Pack(number));
             }
             while (arguments.Count < arity) arguments.Add(Missing());
             result = method switch
@@ -330,7 +332,7 @@ internal sealed partial class MlirFrontend
                 "substr" => Call("__tsnet_substr_text", "!tsnet.string", receiver, arguments[0], arguments[1]),
                 "charAt" => Call("__tsnet_read_char", "!tsnet.string", receiver, arguments[0]),
                 "codePointAt" => Unpack(Call("__tsnet_read_code_point", "!tsnet.number", receiver, arguments[0])),
-                _ => Call("__tsnet_read_char_code", "f64", receiver, arguments[0])
+                _ => Call("__tsnet_read_char_code_at", "f64", receiver, arguments[0])
             };
             return true;
         }

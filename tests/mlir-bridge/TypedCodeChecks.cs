@@ -190,6 +190,25 @@ static class TypedCodeChecks
         var written = References(TwoNeedles(write: true));
         if (written.Contains("MlirScanAnyCodeUnit") || !written.Contains("MlirReadCharCode"))
             throw new InvalidOperationException("A write between the read and the loop prevents reusing the read");
+
+        string scalar = source
+            .Replace("func.func private @__tsnet_read_char_code(!tsnet.string, !tsnet.number) -> f64",
+                """
+                func.func private @__tsnet_read_char_code(!tsnet.string, !tsnet.number) -> f64
+                func.func private @__tsnet_read_char_code_at(!tsnet.string, f64) -> f64
+                """)
+            .Replace("@__tsnet_read_char_code(%text, %position) : (!tsnet.string, !tsnet.number)",
+                "@__tsnet_read_char_code_at(%text, %index) : (!tsnet.string, f64)");
+        bindings["__tsnet_read_char_code_at"] = new("Tsnet.Runtime", "", "Js", "MlirReadCharCodeAt");
+        var scalarScan = References(scalar);
+        if (!scalarScan.Contains("MlirScanCodeUnit") || scalarScan.Contains("MlirReadCharCodeAt"))
+            throw new InvalidOperationException("An effect-free scan should also accept a scalar index");
+        bindings["__tsnet_read_char_code_at"] = new("CustomAssembly", "", "Custom", "CustomScalarCharacterRead");
+        var remappedScalar = References(scalar);
+        if (!remappedScalar.Contains("CustomScalarCharacterRead") || remappedScalar.Contains("MlirScanCodeUnit"))
+            throw new InvalidOperationException("A trusted nullable reader does not authorize a custom scalar reader");
+        bindings.Remove("__tsnet_read_char_code_at");
+
         bindings["__tsnet_read_char_code"] = new("CustomAssembly", "", "Custom", "CustomCharacterRead");
         var remapped = References(source);
         if (!remapped.Contains("CustomCharacterRead") || remapped.Contains("MlirScanCodeUnit"))

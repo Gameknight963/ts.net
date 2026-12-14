@@ -98,15 +98,16 @@ public sealed class MlirSession : IDisposable
         // different code. The built-in pipelines may only combine these calls
         // when the assembly will use the corresponding runtime methods.
         bool requireString = RuntimeBinding("__tsnet_require_string", "MlirRequireString");
-        bool stringScans = requireString &&
-            RuntimeBinding("__tsnet_read_char_code", "MlirReadCharCode") &&
+        bool optionalCharRead = RuntimeBinding("__tsnet_read_char_code", "MlirReadCharCode");
+        bool scalarCharRead = RuntimeBinding("__tsnet_read_char_code_at", "MlirReadCharCodeAt");
+        bool stringScans = requireString && (optionalCharRead || scalarCharRead) &&
             RuntimeBinding("__tsnet_scan_code_unit", "MlirScanCodeUnit");
         bool stringGuards = requireString && RuntimeBinding("__tsnet_require_nullable_string", "MlirRequireNullableString");
         bool scanAny = stringScans && RuntimeBinding("__tsnet_scan_any_code_unit", "MlirScanAnyCodeUnit");
         bool trimmedEquality = RuntimeBinding("__tsnet_trim_text", "MlirTrimText") &&
             RuntimeBinding("__tsnet_trimmed_text_equals", "MlirTrimmedTextEquals");
         string scanPass = !stringScans && !stringGuards && !trimmedEquality ? "," :
-            $",tsnet-string-scans{{allow-scans={Flag(stringScans)} allow-any={Flag(scanAny)} fold-guards={Flag(stringGuards)} fold-trim-equality={Flag(trimmedEquality)}}},";
+            $",tsnet-string-scans{{allow-scans={Flag(stringScans)} allow-optional-read={Flag(optionalCharRead)} allow-scalar-read={Flag(scalarCharRead)} allow-any={Flag(scanAny)} fold-guards={Flag(stringGuards)} fold-trim-equality={Flag(trimmedEquality)}}},";
         string integerCarries = RuntimeBinding("__tsnet_int32", "ToInt32")
             ? ",tsnet-narrow-integer-carries{coerce-seeds=true}," : ",";
         static string Flag(bool enabled) => enabled ? "true" : "false";

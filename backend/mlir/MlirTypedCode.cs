@@ -410,6 +410,7 @@ internal static partial class MlirAssemblyEmitter
                 Signature(Kind.Boolean, Kind.String, Kind.String, Kind.Number),
             "MlirJsonStringifyString" => Signature(Kind.OptionalString, Kind.OptionalString),
             "MlirReadCharCode" => Signature(Kind.Double, Kind.String, Kind.Number),
+            "MlirReadCharCodeAt" => Signature(Kind.Double, Kind.String, Kind.Double),
             "MlirScanCodeUnit" => Signature(Kind.Double, Kind.String, Kind.Double, Kind.Double),
             "MlirScanAnyCodeUnit" => Signature(Kind.Double, Kind.String, Kind.Double, Kind.Double, Kind.Double, Kind.Double),
             "MlirReadChar" => Signature(Kind.String, Kind.String, Kind.Number),

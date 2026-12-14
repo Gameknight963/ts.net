@@ -17,7 +17,7 @@ namespace {
 using namespace mlir;
 
 struct Imports {
-    func::FuncOp requireString, readCharCode, scan, scanAny;
+    func::FuncOp requireString, readCharCode, readCharCodeAt, scan, scanAny;
 };
 
 struct ScanBody {
@@ -356,13 +356,21 @@ bool rewriteScan(Block &header, DominanceInfo &dominance, const Imports &imports
 
     auto read = compare.getLhs().getDefiningOp<func::CallOp>();
     Value needle = compare.getRhs();
-    if (!calls(read, imports.readCharCode)) {
+    auto isCharRead = [&](func::CallOp call) {
+        return calls(call, imports.readCharCode) || calls(call, imports.readCharCodeAt);
+    };
+    if (!isCharRead(read)) {
         read = needle.getDefiningOp<func::CallOp>();
         needle = compare.getLhs();
     }
-    if (!calls(read, imports.readCharCode) || read->getBlock() != check || !dominance.dominates(text, bounds)) return false;
-    auto packed = read.getOperand(1).getDefiningOp<tsnet::NumberPackOp>();
-    if (!packed || packed->getOperand(0) != index || !constantBoolean(packed->getOperand(1), true)) return false;
+    if (!isCharRead(read) || read->getBlock() != check || !dominance.dominates(text, bounds)) return false;
+    tsnet::NumberPackOp packed;
+    if (calls(read, imports.readCharCodeAt)) {
+        if (read.getOperand(1) != index) return false;
+    } else {
+        packed = read.getOperand(1).getDefiningOp<tsnet::NumberPackOp>();
+        if (!packed || packed->getOperand(0) != index || !constantBoolean(packed->getOperand(1), true)) return false;
+    }
 
     auto require = read.getOperand(0).getDefiningOp<func::CallOp>();
     if (read.getOperand(0) != text) {
@@ -428,6 +436,8 @@ struct StringScans final : PassWrapper<StringScans, OperationPass<ModuleOp>> {
     StringScans(const StringScans &other) : PassWrapper(other) {}
 
     Option<bool> allowScans{*this, "allow-scans", llvm::cl::desc("Enable code-unit scans"), llvm::cl::init(true)};
+    Option<bool> allowOptionalRead{*this, "allow-optional-read", llvm::cl::desc("Recognize optional numeric character reads"), llvm::cl::init(true)};
+    Option<bool> allowScalarRead{*this, "allow-scalar-read", llvm::cl::desc("Recognize scalar numeric character reads"), llvm::cl::init(true)};
     Option<bool> allowAny{*this, "allow-any", llvm::cl::desc("Enable scans with multiple code units"), llvm::cl::init(true)};
     Option<bool> foldGuards{*this, "fold-guards", llvm::cl::desc("Combine optional string projections at a runtime guard"), llvm::cl::init(false)};
     Option<bool> foldTrimEquality{*this, "fold-trim-equality", llvm::cl::desc("Compare trimmed ranges without creating strings"), llvm::cl::init(false)};
@@ -441,11 +451,12 @@ struct StringScans final : PassWrapper<StringScans, OperationPass<ModuleOp>> {
         Type f64 = Float64Type::get(context), i1 = IntegerType::get(context, 1);
         Imports imports{
             external(module, "__tsnet_require_string", {string, i1}, {string}),
-            external(module, "__tsnet_read_char_code", {string, number}, {f64}),
+            allowOptionalRead ? external(module, "__tsnet_read_char_code", {string, number}, {f64}) : func::FuncOp{},
+            allowScalarRead ? external(module, "__tsnet_read_char_code_at", {string, f64}, {f64}) : func::FuncOp{},
             external(module, "__tsnet_scan_code_unit", {string, f64, f64}, {f64}),
             allowAny ? external(module, "__tsnet_scan_any_code_unit", {string, f64, f64, f64, f64}, {f64}) : func::FuncOp{},
         };
-        if (allowScans && imports.readCharCode && imports.scan) {
+        if (allowScans && (imports.readCharCode || imports.readCharCodeAt) && imports.scan) {
             for (auto function : module.getOps<func::FuncOp>()) {
                 if (function.isExternal() || function.getBody().hasOneBlock()) continue;
                 bool changed;
