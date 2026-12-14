@@ -177,6 +177,11 @@ internal sealed partial class MlirCapturePlan
 
     void ResolveWeakMapKeyParameters(Compiler c)
     {
+        if (weakMapKeyParameters.Count == 0) return;
+        var nominalLayouts = PlainClasses.LinkedClassLayouts
+            .GroupBy(entry => MlirPlainClasses.LinkedClassStorage(entry.Value))
+            .Where(group => group.Count() == 1)
+            .ToDictionary(group => group.Key, group => group.Single().Key);
         foreach (var (symbol, arguments) in weakMapKeyParameters)
         {
             var layout = ArgumentLayout(arguments[0]);
@@ -198,7 +203,8 @@ internal sealed partial class MlirCapturePlan
                     PlainClasses.LocalInstances.GetValueOrDefault(argument.symbol),
                 NodeKind.ResolveThis when !argument.constant =>
                     PlainClasses.Receivers.GetValueOrDefault(get_node(argument.left, c).symbol),
-                NodeKind.Property => PlainClasses.Reads.GetValueOrDefault(id)?.Nested,
+                NodeKind.Property when PlainClasses.Reads.TryGetValue(id, out var field) =>
+                    field.Nested ?? (field.Storage is {} storage ? nominalLayouts.GetValueOrDefault(storage) : null),
                 _ => null
             };
         }
@@ -217,7 +223,8 @@ internal sealed partial class MlirFrontend
         {
             var map = Expression(N(node.left).left);
             var key = Expression(node.children);
-            if (!key.Type.StartsWith("!tsnet.clr_record<", StringComparison.Ordinal))
+            if (!key.Type.StartsWith("!tsnet.clr_record<", StringComparison.Ordinal) &&
+                !key.Type.StartsWith("!tsnet.clr_class<", StringComparison.Ordinal))
                 throw RejectTyped(node, "A WeakMap key needs a proven CLR object");
             string operands = $"{map.Name}, {key.Name}";
             string types = $"{map.Type}, {key.Type}";

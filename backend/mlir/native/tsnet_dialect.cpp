@@ -738,7 +738,7 @@ mlir::LogicalResult ClrWeakMapCallOp::verify() {
     auto *op = getOperation();
     auto method = op->getAttrOfType<mlir::StringAttr>("method");
     if (!method || op->getAttrs().size() != 1 || op->getNumOperands() < 2 ||
-        !mlir::isa<ClrRecordType>(op->getOperand(1).getType()))
+        !mlir::isa<ClrRecordType, ClrClassType>(op->getOperand(1).getType()))
         return emitOpError("requires a method, map and CLR object key");
     auto map = mlir::dyn_cast<ClrWeakMapType>(op->getOperand(0).getType());
     if (!map) return emitOpError("requires a CLR weak map receiver");
