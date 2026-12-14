@@ -884,6 +884,8 @@ internal sealed partial class MlirPlainClasses
             var staticReads = new Dictionary<int, (int ClassSymbol, int GetterSymbol)>();
             var staticCalls = new Dictionary<int, (int ClassSymbol, int MethodSymbol)>();
             var staticAliases = new Dictionary<int, (int ClassSymbol, Node Method)>();
+            int declaredInstanceType = N(klass.fourth).type;
+            if (declaredInstanceType == 0) return;
             foreach (int classSite in classSites.Keys)
             foreach (int reference in classSite == id
                 ? names[N(classSite).symbol].Concat(innerConstructorReferences) : names[N(classSite).symbol])
@@ -921,8 +923,17 @@ internal sealed partial class MlirPlainClasses
                     }
                 }
                 int instanceId = Parent(useId);
-                if (use.kind != NodeKind.Construct || use.left != reference ||
-                    use.type != N(klass.fourth).type) return;
+                if (use.kind != NodeKind.Construct || use.left != reference || use.type == 0) return;
+                if (use.type != declaredInstanceType)
+                {
+                    // The exact constructor binding fixes the class. Generic
+                    // instantiations share its fields and implementation.
+                    var declared = get_type(declaredInstanceType, c);
+                    var constructed = get_type(use.type, c);
+                    if (declared.kind != TypeKind.Shape || declared.name == 0 ||
+                        constructed.kind != TypeKind.Shape || constructed.name != declared.name)
+                        return;
+                }
                 int suppliedArguments = List(use.children).Count();
                 if (suppliedArguments < requiredArgumentCount || suppliedArguments > argumentCount ||
                     List(use.children).Any(arg => N(arg).kind == NodeKind.Spread)) return;

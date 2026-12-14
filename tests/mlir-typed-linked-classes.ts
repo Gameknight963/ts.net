@@ -1,15 +1,15 @@
 export {};
 
-class Tokenizer {
+class Tokenizer<Context> {
     lexer!: Lexer;
     scan(bytes: number): number { return forward(this.lexer, observe(bytes)); }
 }
 
 class Lexer {
-    readonly tokenizer: Tokenizer;
+    readonly tokenizer: Tokenizer<Lexer>;
     total: number = 0;
     constructor() {
-        this.tokenizer = new Tokenizer();
+        this.tokenizer = new Tokenizer<Lexer>();
         this.tokenizer.lexer = this;
     }
     bump(bytes: number): number { return this.total += bytes; }
@@ -28,5 +28,5 @@ const second = new Lexer();
 console.log(first.lex(3), second.lex(1), first.tokenizer.scan(5), first.total, second.total);
 first.tokenizer.lexer = second;
 console.log(first.lex(2), first.total, second.total);
-try { new Tokenizer().scan(7); }
+try { new Tokenizer<number>().scan(7); }
 catch { console.log("unset link"); }
