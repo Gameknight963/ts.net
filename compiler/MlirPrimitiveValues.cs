@@ -9,13 +9,14 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, (TypeKind Type, bool MayBeUndefined)> PrimitiveReads = [];
     internal readonly HashSet<int> PrimitiveMissingComparisons = [];
     internal readonly HashSet<int> PrimitiveLocals = [];
+    internal readonly HashSet<int> PrimitiveStringNullFallbacks = [];
     internal readonly HashSet<int> PrimitiveIndexLocals = [];
     internal readonly HashSet<int> PrimitiveNumericComparisonReads = [];
 
     internal bool IsPackedPrimitive(int id, Compiler c, int budget = 16)
     {
         if (id == 0 || budget == 0 || ByteLengthNumberFallbacks.Contains(id)) return false;
-        if (PrimitiveReturnCalls.Contains(id)) return true;
+        if (PrimitiveReturnCalls.Contains(id) || PrimitiveStringNullFallbacks.Contains(id)) return true;
         var node = get_node(id, c);
         if (node.kind == NodeKind.Name)
             return PrimitiveLocals.Contains(node.symbol) ||
@@ -39,12 +40,13 @@ internal sealed partial class MlirCapturePlan
             IsPackedPrimitive(id, c, budget);
     }
 
-    void PlanPrimitiveLocals(Compiler c)
+    void PlanPrimitiveLocals(Compiler c, bool nullableStringsOnly = false)
     {
-        var fields = PlainClasses.Reads.Where(read => read.Value.Storage == PrimitiveValueStorage)
+        var fields = nullableStringsOnly ? [] : PlainClasses.Reads.Where(read => read.Value.Storage == PrimitiveValueStorage)
             .Select(read => read.Key).ToHashSet();
-        if (fields.Count == 0 && NumberStringArrayLiterals.Count == 0 && PrimitiveReturnCalls.Count == 0) return;
-        Node N(int id) => get_node(id, c);
+        if ((nullableStringsOnly || fields.Count == 0 && NumberStringArrayLiterals.Count == 0 && PrimitiveReturnCalls.Count == 0) &&
+            !Declarations.Values.Any(binding => IsStringNullFallback(binding.Source.left, c))) return;
+        Node N(int id) => id == 0 ? default : get_node(id, c);
         var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name)
             .ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
@@ -57,23 +59,39 @@ internal sealed partial class MlirCapturePlan
             if (group.Count() != 1) continue;
             var (id, binding) = group.Single();
             var local = binding.Source;
-            if (binding is not { IsParameter: false, IsVar: false, Scope: > 0 } ||
+            bool stringOrNull = IsStringNullFallback(local.left, c);
+            if (nullableStringsOnly && !stringOrNull || PrimitiveLocals.Contains(local.symbol) ||
+                binding is not { IsParameter: false, IsVar: false, Scope: > 0 } ||
                 local is not { kind: NodeKind.Variable, constant: true, left: not 0, fourth: 0 } ||
                 incoming[local.left] != 1 ||
-                !PrimitiveReturnCalls.Contains(local.left) && !fields.Contains(local.left) && !IsNumberStringIndexedRead(N(local.left), c) ||
+                !stringOrNull && !PrimitiveReturnCalls.Contains(local.left) && !fields.Contains(local.left) &&
+                    !IsNumberStringIndexedRead(N(local.left), c) ||
                 Captured.Contains(local.symbol) || BindingAlreadyTyped(local.symbol)) continue;
             var reads = names[local.symbol];
             if (!reads.Any() || !reads.All(read => BindingPrecedes(id, read, incoming, c) &&
                     MlirPlainClasses.ReadOnlyUse(read, c, Parents)) ||
                 MlirPlainClasses.PrimitiveCallbackReads(local.symbol, reads, c, this, incoming,
-                    allowRawRead: read => FindNumberStringArrayPush(read, c, incoming) != 0 ||
+                    allowRawRead: read => stringOrNull && OwnRecordInitializer(read) ||
+                        FindNumberStringArrayPush(read, c, incoming) != 0 ||
                         PrimitiveReturnCalls.Contains(local.left) && IsConsoleArgument(read),
-                    falseOrString: FalseOrStringReturnCalls.Contains(local.left), declaration: id) is not {} uses) continue;
+                    falseOrString: FalseOrStringReturnCalls.Contains(local.left), declaration: id,
+                    stringOrNull: stringOrNull) is not {} uses) continue;
             PrimitiveLocals.Add(local.symbol);
+            if (stringOrNull) PrimitiveStringNullFallbacks.Add(local.left);
             foreach (var (read, type) in uses.Reads) PrimitiveReads.Add(read, (type, uses.MayBeUndefined));
             PrimitiveMissingComparisons.UnionWith(uses.MissingComparisons);
             foreach (int read in reads)
                 if (!uses.Reads.ContainsKey(read)) AddPrimitivePush(read);
+        }
+
+        bool OwnRecordInitializer(int read)
+        {
+            int property = Parents.at(read);
+            int record = Parents.at(property);
+            return incoming[property] == 1 && incoming[record] == 1 &&
+                N(property) is { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0,
+                    children: 0, constant: false } member && member.left == read &&
+                N(record) is { kind: NodeKind.Object, left: 0, third: 0, fourth: 0, constant: false };
         }
 
         void AddPrimitivePush(int read)
@@ -88,6 +106,16 @@ internal sealed partial class MlirCapturePlan
             return parent.kind == NodeKind.Call && builtin(parent.left, text_console, text_log, c);
         }
     }
+
+    internal bool IsStringNullFallback(int id, Compiler c)
+    {
+        if (id == 0 || get_node(id, c) is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0,
+                children: 0 } fallback || !is_text(get_token(fallback.token, c).text, "||", c) ||
+            get_node(fallback.right, c) is not { kind: NodeKind.Null, left: 0, right: 0, third: 0, fourth: 0, children: 0 })
+            return false;
+        return get_node(fallback.left, c) is { type: not 0 } value && get_type(value.type, c).kind == TypeKind.String ||
+            PlainClasses.Reads.GetValueOrDefault(fallback.left)?.Storage is "!tsnet.string" or "!tsnet.optional_string";
+    }
 }
 
 internal sealed partial class MlirPlainClasses
@@ -97,7 +125,8 @@ internal sealed partial class MlirPlainClasses
 
     internal static PrimitiveUse PrimitiveCallbackReads(int symbol, IEnumerable<int> references,
         Compiler c, MlirCapturePlan captures, int[] incoming, IReadOnlyDictionary<int, int> inspectorInputs = null,
-        bool numberOrString = false, Func<int, bool> allowRawRead = null, bool falseOrString = false, int declaration = 0)
+        bool numberOrString = false, Func<int, bool> allowRawRead = null, bool falseOrString = false, int declaration = 0,
+        bool stringOrNull = false)
     {
         Node N(int id) => get_node(id, c);
         var result = new Dictionary<int, TypeKind>();
@@ -131,21 +160,21 @@ internal sealed partial class MlirPlainClasses
                 result.Add(read, TypeKind.String);
             else if (allowRawRead?.Invoke(read) != true)
             {
-                if (!falseOrString || declaration == 0) return null;
+                if ((!falseOrString && !stringOrNull) || declaration == 0) return null;
                 (deferredStrings ??= []).Add(read);
             }
         }
         if (deferredStrings != null)
         {
             if (!captures.ReadsHaveValue(declaration, false, deferredStrings, [], c, incoming,
-                    presenceOnTrue: test => StringOutcome(test, symbol, c, incoming))) return null;
+                    presenceOnTrue: test => StringOutcome(test, symbol, c, incoming, stringOrNull))) return null;
             foreach (int read in deferredStrings) result.Add(read, TypeKind.String);
         }
         return new(result, comparisons, MayBeUndefined: numberOrString || falseOrString, Inspectors: inspectors);
     }
 
     // A known outcome of the condition establishes a string on that path.
-    static bool? StringOutcome(int id, int symbol, Compiler c, int[] incoming)
+    static bool? StringOutcome(int id, int symbol, Compiler c, int[] incoming, bool stringOrNull)
     {
         if (id == 0 || incoming[id] != 1) return null;
         var test = get_node(id, c);
@@ -155,8 +184,8 @@ internal sealed partial class MlirPlainClasses
         bool and = is_text(op, "&&", c);
         if (and || is_text(op, "||", c))
         {
-            bool? left = StringOutcome(test.left, symbol, c, incoming);
-            bool? right = StringOutcome(test.right, symbol, c, incoming);
+            bool? left = StringOutcome(test.left, symbol, c, incoming, stringOrNull);
+            bool? right = StringOutcome(test.right, symbol, c, incoming, stringOrNull);
             if (left == and || right == and) return and;
             return left == !and && right == !and ? !and : null;
         }
@@ -164,6 +193,9 @@ internal sealed partial class MlirPlainClasses
         if (!equal && !is_text(op, "!==", c)) return null;
         var first = get_node(test.left, c);
         var second = get_node(test.right, c);
+        if (stringOrNull && (first.kind == NodeKind.Name && first.symbol == symbol && second.kind == NodeKind.Null ||
+            second.kind == NodeKind.Name && second.symbol == symbol && first.kind == NodeKind.Null))
+            return !equal;
         if (first.kind == NodeKind.Name && first.symbol == symbol && FalseComparison(test, test.left, c) ||
             second.kind == NodeKind.Name && second.symbol == symbol && FalseComparison(test, test.right, c))
             return !equal;

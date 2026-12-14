@@ -3451,6 +3451,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         var value = numericLogicalResult ? NumericLogicalOperand(n.left, coerce: false) : Expression(n.left);
                         if (value.Addition != null) value = Convert(value, "!tsnet.value", n);
                         var condition = Truthy(value, n);
+                        if (owner.captures.PrimitiveStringNullFallbacks.Contains(id))
+                            return Merge(condition, () => PackPrimitive(Expect(value, "!tsnet.string", n), n),
+                                () => PrimitiveArgument(n.right), n);
                         if (op == "&&" && value.Type == StringOrByteViewStorage)
                             return ShortCircuitStringOrByteView(value, condition, n);
                         if (owner.captures.ByteLengthNumberFallbacks.Contains(id))

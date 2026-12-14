@@ -15,7 +15,9 @@ function store(links: Links, label: string, href: string, remaining: number): vo
 
 function outputLink(link: Link | undefined): string {
     if (!link) return "missing";
-    return link.title === "" ? "empty title " + link.href : link.href + " " + link.title;
+    const title = link.title || null;
+    if (title === undefined) return "undefined title";
+    return title === null ? "empty title " + link.href : link.href + " " + title;
 }
 
 function observed(field: string, value: string): string {

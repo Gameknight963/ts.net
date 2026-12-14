@@ -244,7 +244,8 @@ internal sealed partial class MlirPlainClasses
                     var (source, binding) = declarations[value.symbol].Single();
                     if (stateDeclarations.Contains(source) && binding.Storage.type != 0 &&
                         get_type(binding.Storage.type, c).kind is (TypeKind.Shape or TypeKind.Any) &&
-                        incoming[valueId] == 1 && captures.BindingPrecedes(source, valueId, incoming, c))
+                        incoming[valueId] == 1 && captures.BindingPrecedes(source, valueId, incoming, c) &&
+                        !captures.IsStringNullFallback(binding.Source.left, c))
                     {
                         var field = new Field(property.name, valueId, "!tsnet.clr_record", RecordSnapshot: value.symbol);
                         snapshotProperties.Add(property.name, field);
