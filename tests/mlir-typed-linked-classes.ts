@@ -3,12 +3,16 @@ export {};
 class Tokenizer<Context> {
     lexer!: Lexer;
     private unusedSettings!: { message: string };
-    scan(bytes: number): number { return forward(this.lexer, observe(bytes)); }
+    scan(bytes: number): number {
+        const live = () => bytes;
+        return forward(this.lexer, observe(live()));
+    }
     dormantDiagnostic(depth: number): string {
         return depth > 0 ? this.dormantDiagnostic(depth - 1) : this.diagnosticMessage(depth);
     }
     diagnosticMessage(depth: number): string {
-        return depth < 0 ? this.dormantDiagnostic(0) : this.unusedSettings.message;
+        const unusedRead = () => depth < 0 ? this.dormantDiagnostic(0) : this.unusedSettings.message;
+        return unusedRead();
     }
 }
 

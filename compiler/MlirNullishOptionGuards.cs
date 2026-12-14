@@ -70,6 +70,9 @@ internal sealed partial class MlirPlainClasses
 
 internal sealed partial class MlirCapturePlan
 {
+    sealed record ClassOmissionReplay(IReadOnlyDictionary<int, int> NullishConditions, HashSet<int> UnusedBodies);
+    HashSet<int> replayUnusedInstanceBodies;
+
     internal static HashSet<int> ClosedInlineFunctions(Compiler c, ILookup<int, int> names,
         ILookup<int, int> values, int[] incoming)
     {
@@ -83,13 +86,24 @@ internal sealed partial class MlirCapturePlan
             .Select(value => N(value).left).ToHashSet();
     }
 
-    Func<int, bool> PlanDeadNullishOptionUses(Compiler c, IReadOnlyDictionary<int, int> conditions)
+    Func<int, bool> PlanDeadClassUses(Compiler c, ClassOmissionReplay omissions)
+    {
+        replayUnusedInstanceBodies = omissions.UnusedBodies;
+        foreach (int body in replayUnusedInstanceBodies)
+            PlainClasses.ErasedFunctions.Add(get_node(body, c).symbol);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var skippedOptions = omissions.NullishConditions.Count != 0
+            ? PlanDeadNullishOptionUses(c, omissions.NullishConditions, incoming) : null;
+        return id => MlirPlainClasses.InNullishOptionBranch(id, replayUnusedInstanceBodies, c, this, incoming) ||
+            skippedOptions?.Invoke(id) == true;
+    }
+
+    Func<int, bool> PlanDeadNullishOptionUses(Compiler c, IReadOnlyDictionary<int, int> conditions, int[] incoming)
     {
         var skipped = conditions.Keys.SelectMany(id => MlirPlainClasses.SkippedNullishOptionRoots(get_node(id, c), c)).ToHashSet();
         var nodes = Enumerable.Range(1, c.node_store.count());
         var names = nodes.Where(id => get_node(id, c).kind == NodeKind.Name).ToLookup(id => get_node(id, c).symbol);
         var values = nodes.Where(id => get_node(id, c).kind == NodeKind.FunctionValue).ToLookup(id => get_node(id, c).symbol);
-        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var inlineFunctions = ClosedInlineFunctions(c, names, values, incoming);
         bool Skipped(int id) => MlirPlainClasses.InNullishOptionBranch(id, skipped, c, this, incoming, inlineFunctions);
         foreach (int function in inlineFunctions.Where(Skipped))

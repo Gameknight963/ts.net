@@ -33,6 +33,7 @@ internal sealed partial class MlirPlainClasses
         int StaticRead, int ResultRead, HashSet<int> Brands);
     internal readonly HashSet<int> ErasedFunctions = [];
     internal readonly HashSet<int> UnusedStaticMembers = [];
+    internal readonly HashSet<int> UnusedInstanceBodies = [];
     internal readonly Dictionary<int, Field> PayloadArrayInitializers = [];
     internal readonly Dictionary<int, string> PayloadArraySlots = [];
     internal readonly HashSet<(int Left, int Right)> EquivalentPayloadArraySlots = [];
@@ -577,6 +578,7 @@ internal sealed partial class MlirPlainClasses
             var arrayCallbackFields = new Dictionary<int, Node[]>();
             var arrayCallbackCalls = new Dictionary<int, Node[]>();
             var unusedMethods = new HashSet<int>();
+            var unusedMethodBodies = new HashSet<int>();
             bool canOmitMembers = !beforeRegExp && !ownedArrayLayoutsOnly && !hasEval &&
                 returningFactory == 0 && baseDefinition == null;
             var classMemberNames = canOmitMembers ? List(klass.children).Select(member => N(member).name).ToHashSet() : null;
@@ -585,7 +587,9 @@ internal sealed partial class MlirPlainClasses
                 // The class and receiver use checks below still have to rule
                 // out computed access, reflection and escaping instances.
                 var fieldNames = List(fieldBody.children).Select(field => N(field).name).ToHashSet();
-                var methodCandidates = new List<(int Name, int Body)>();
+                var methodCandidates = new List<(int Name, int[] Bodies)>();
+                HashSet<int> inlineFunctions = null;
+                ILookup<int, int> nestedBodies = null;
                 foreach (int member in List(klass.children))
                 {
                     var property = N(member);
@@ -594,26 +598,53 @@ internal sealed partial class MlirPlainClasses
                         fieldNames.Contains(property.name)) continue;
                     int method = SoleFunction(property.left);
                     if (method != 0 && N(method) is { right: 0, internal_continuation: false } function &&
-                        !names.Contains(function.symbol) && !HasNestedFunctions(method))
-                        methodCandidates.Add((property.name, method));
+                        !names.Contains(function.symbol) && OmissionBodies(method) is {} bodies)
+                        methodCandidates.Add((property.name, bodies));
                 }
-                var bodies = methodCandidates.Select(candidate => candidate.Body).ToHashSet();
+                var owners = methodCandidates.SelectMany(candidate => candidate.Bodies.Select(body => (body, candidate.Bodies[0])))
+                    .ToDictionary(pair => pair.body, pair => pair.Item2);
                 var callees = methodCandidates.SelectMany(candidate => MemberAccesses(candidate.Name)
-                    .Select(access => (Caller: OmissionCandidateCaller(access), Callee: candidate.Body)))
+                    .Select(access => (Caller: owners.GetValueOrDefault(UniqueEnclosingFunction(access)), Callee: candidate.Bodies[0])))
                     .ToLookup(use => use.Caller, use => use.Callee);
                 var reachable = new HashSet<int>();
                 var pending = new Queue<int>(callees[0]);
                 while (pending.TryDequeue(out int method))
                     if (reachable.Add(method))
                         foreach (int callee in callees[method]) pending.Enqueue(callee);
-                unusedMethods.UnionWith(bodies.Except(reachable));
-
-                int OmissionCandidateCaller(int access)
+                foreach (var candidate in methodCandidates.Where(candidate => !reachable.Contains(candidate.Bodies[0])))
                 {
-                    for (int id = access; id != 0 && incoming[id] == 1; id = Parent(id))
-                        if (N(id).kind == NodeKind.Function) return bodies.Contains(id) ? id : 0;
-                    return 0;
+                    unusedMethods.Add(candidate.Bodies[0]);
+                    if (candidate.Bodies.Length > 1) unusedMethodBodies.UnionWith(candidate.Bodies);
                 }
+
+                int[] OmissionBodies(int method)
+                {
+                    if (incoming[method] != 1) return null;
+                    if (!HasNestedFunctions(method)) return [method];
+                    inlineFunctions ??= MlirCapturePlan.ClosedInlineFunctions(c, names, functionValues, incoming);
+                    nestedBodies ??= List(c.functions)
+                        .Concat(functionValues.SelectMany(group => group).Select(value => N(value).left))
+                        .Where(id => id != 0 && N(id).kind == NodeKind.Function).Distinct()
+                        .ToLookup(id => CallbackOwner(Parent(id), c, captures));
+
+                    var bodies = new List<int> { method };
+                    for (int index = 0; index < bodies.Count; index++)
+                        foreach (int child in nestedBodies[bodies[index]])
+                        {
+                            int value = Parent(child);
+                            if (!inlineFunctions.Contains(child) ||
+                                N(value) is not { kind: NodeKind.FunctionValue } creation || creation.left != child ||
+                                UniqueEnclosingFunction(value) != bodies[index]) return null;
+                            bodies.Add(child);
+                        }
+                    return bodies.Count > 1 ? bodies.ToArray() : null;
+                }
+            }
+            int UniqueEnclosingFunction(int access)
+            {
+                for (int id = access; id != 0 && incoming[id] == 1; id = Parent(id))
+                    if (N(id).kind == NodeKind.Function) return id;
+                return 0;
             }
             foreach (int fieldId in List(fieldBody.children))
             {
@@ -678,7 +709,11 @@ internal sealed partial class MlirPlainClasses
                 if (!hasEval && initializer.kind == NodeKind.Undefined && Marker(field.right, "undefined"))
                 {
                     if (canOmitMembers && IsFieldName(field.name) && !classMemberNames.Contains(field.name) &&
-                        MemberAccesses(field.name).All(access => unusedMethods.Contains(CallbackOwner(access, c, captures))))
+                        MemberAccesses(field.name).All(access =>
+                        {
+                            int owner = UniqueEnclosingFunction(access);
+                            return unusedMethods.Contains(owner) || unusedMethodBodies.Contains(owner);
+                        }))
                         continue;
                     if (!IsFieldName(field.name) || !fields.TryAdd(field.name, new(field.name, field.right, null))) return;
                     uninitializedFields.Add(field.name);
@@ -2568,6 +2603,8 @@ internal sealed partial class MlirPlainClasses
                 UnusedStaticMembers.Add(N(method).symbol);
             }
             foreach (int method in unusedMethods) ErasedFunctions.Add(N(method).symbol);
+            foreach (int body in unusedMethodBodies) ErasedFunctions.Add(N(body).symbol);
+            UnusedInstanceBodies.UnionWith(unusedMethodBodies);
             if (constructorBody != 0) Constructors.Add(constructorBody);
             else if (constructorId != 0) ErasedFunctions.Add(N(constructorId).symbol);
             VoidFunctions.UnionWith(voidFunctions);

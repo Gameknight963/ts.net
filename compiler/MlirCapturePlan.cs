@@ -58,7 +58,7 @@ internal sealed partial class MlirCapturePlan
 
     static MlirCapturePlan Create(Compiler c, bool typedModuleStorage, Dictionary<int, GetterBranch> getterBranches,
         OmittedGuardReplay omittedGuards = null, List<MlirFunctionVariants.ClassMethodVariant> classVariants = null,
-        IReadOnlyDictionary<int, int> nullishOptionConditions = null)
+        ClassOmissionReplay classOmissions = null)
     {
         var parents = il_node_parents(c);
         var result = new MlirCapturePlan { Parents = parents };
@@ -181,7 +181,7 @@ internal sealed partial class MlirCapturePlan
             if (!result.Bindings.ContainsKey(node.symbol) || parameter) result.Bindings[node.symbol] = binding;
         }
         var omittedGuardReads = new HashSet<int>();
-        Func<int, bool> deadOptionUse = null;
+        Func<int, bool> deadClassUse = null;
         if (typedModuleStorage)
         {
             result.PlanLiteralBranches(c);
@@ -199,12 +199,12 @@ internal sealed partial class MlirCapturePlan
                             throw new MlirTypedRejectionException("Dynamic code is disabled. Branch proofs disagree.");
                         omittedGuardReads.Add(read);
                     }
-            if (nullishOptionConditions != null)
+            if (classOmissions != null)
             {
-                foreach (int statement in nullishOptionConditions.Keys)
+                foreach (int statement in classOmissions.NullishConditions.Keys)
                     if (!result.KnownBranches.TryAdd(statement, false) && result.KnownBranches[statement])
                         throw new MlirTypedRejectionException("Dynamic code is disabled. Branch proofs disagree.");
-                deadOptionUse = result.PlanDeadNullishOptionUses(c, nullishOptionConditions);
+                deadClassUse = result.PlanDeadClassUses(c, classOmissions);
             }
             result.PlanClosedShapeGuards(c);
             if (result.KnownBranches.Count != 0)
@@ -220,7 +220,7 @@ internal sealed partial class MlirCapturePlan
         {
             var node = get_node(id, c);
             if (node.kind == NodeKind.Name && node.symbol != 0 && !result.IsOmittedStackCaptureRead(id) && !omittedGuardReads.Contains(id) &&
-                deadOptionUse?.Invoke(id) != true &&
+                deadClassUse?.Invoke(id) != true &&
                 (branchIncoming == null || !result.InDeadBranch(id, c, branchIncoming)))
                 referencedSymbols.Add(node.symbol);
         }
@@ -242,7 +242,7 @@ internal sealed partial class MlirCapturePlan
         {
             var node = get_node(id, c);
             if (node.kind != NodeKind.Name || node.symbol == 0 || snapshotReads.Contains(id) || omittedGuardReads.Contains(id) ||
-                result.IsOmittedStackCaptureRead(id) || deadOptionUse?.Invoke(id) == true ||
+                result.IsOmittedStackCaptureRead(id) || deadClassUse?.Invoke(id) == true ||
                 branchIncoming != null && result.InDeadBranch(id, c, branchIncoming)) continue;
             int parentId = parents.at(id); var parent = parentId == 0 ? default : get_node(parentId, c);
             bool direct = parent.kind == NodeKind.Call && parent.left == id;
@@ -347,12 +347,14 @@ internal sealed partial class MlirCapturePlan
             classVariants?.Clear();
             result.PlainClasses.Select(c, result, variants: classVariants);
             var provedNullishOptions = result.PlainClasses.NullishOptionConditions;
-            // Rebuild captures without callbacks whose creation is skipped by a nullish condition.
-            if (nullishOptionConditions == null && provedNullishOptions.Count != 0)
-                return Create(c, typedModuleStorage, getterBranches, omittedGuards, classVariants, provedNullishOptions);
-            if (nullishOptionConditions != null && (nullishOptionConditions.Count != provedNullishOptions.Count ||
-                nullishOptionConditions.Any(option => provedNullishOptions.GetValueOrDefault(option.Key) != option.Value)))
-                throw new MlirTypedRejectionException("Dynamic code is disabled. A nullish option needs a proven field read.");
+            var provedUnusedBodies = result.PlainClasses.UnusedInstanceBodies;
+            if (classOmissions == null && (provedNullishOptions.Count != 0 || provedUnusedBodies.Count != 0))
+                return Create(c, typedModuleStorage, getterBranches, omittedGuards, classVariants,
+                    new(provedNullishOptions, provedUnusedBodies));
+            if (classOmissions != null && (classOmissions.NullishConditions.Count != provedNullishOptions.Count ||
+                classOmissions.NullishConditions.Any(option => provedNullishOptions.GetValueOrDefault(option.Key) != option.Value) ||
+                !classOmissions.UnusedBodies.SetEquals(provedUnusedBodies)))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. The class omission proof changed.");
             bool classRegExpInputs = result.PlainClasses.PayloadRegExpInputs.Count != 0;
             if (classRegExpInputs && result.RegExpConstructions.Count != 0)
                 throw new MlirTypedRejectionException("Dynamic code is disabled. Class regex inputs need a common proof.");
@@ -375,7 +377,7 @@ internal sealed partial class MlirCapturePlan
                 try
                 {
                     return Create(c, typedModuleStorage, getterBranches, new(provedOmissions, result.optionBranches), classVariants,
-                        nullishOptionConditions);
+                        classOmissions);
                 }
                 catch (MlirTypedRejectionException)
                 {
@@ -458,7 +460,7 @@ internal sealed partial class MlirCapturePlan
                 // A dead arm can prevent a captured value from getting typed storage.
                 if (result.FindGetterBranches(c) is { Count: > 0 } proved)
                     return Create(c, typedModuleStorage, proved, classVariants: classVariants,
-                        nullishOptionConditions: nullishOptionConditions);
+                        classOmissions: classOmissions);
                 throw;
             }
             result.PlanLocalArrayParameters(c);
@@ -498,7 +500,7 @@ internal sealed partial class MlirCapturePlan
             }
             else if (omittedGuards == null && result.Enabled && result.FindGetterBranches(c) is { Count: > 0 } proved)
                 return Create(c, typedModuleStorage, proved, classVariants: classVariants,
-                    nullishOptionConditions: nullishOptionConditions);
+                    classOmissions: classOmissions);
             result.PlainClasses.ValidateClassFieldConstructions(c, result);
             // A dead getter branch can prevent the first plan from typing a list.
             result.ValidateScheduledListCallbacks(c);
