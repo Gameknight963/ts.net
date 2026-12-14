@@ -1849,6 +1849,7 @@ internal sealed partial class MlirCapturePlan
             var matchValues = new HashSet<int>();
             var matchBindings = new HashSet<int>();
             var nullChoices = new HashSet<int>();
+            var matchFallbacks = new HashSet<int>();
             var assertions = new HashSet<int>();
             var patterns = new HashSet<int>();
             var comparisons = new Dictionary<int, int>();
@@ -1909,6 +1910,14 @@ internal sealed partial class MlirCapturePlan
                     continue;
                 }
                 if (BooleanUse(id) || use.kind == NodeKind.Expression && use.left == id) continue;
+                if (use is { left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                    (use.left == id || use.right == id) && incoming[parent] == 1 &&
+                    (use.kind == NodeKind.Nullish || use.kind == NodeKind.Binary && Op(use, "||")))
+                {
+                    matchFallbacks.Add(parent);
+                    work.Enqueue(parent);
+                    continue;
+                }
                 if (use.kind == NodeKind.Destructure && use.left == id)
                 {
                     if (!MatchPattern(parent, use)) return false;
@@ -1956,6 +1965,7 @@ internal sealed partial class MlirCapturePlan
                 else return false;
             }
             if (stores.Any(pair => !matchBindings.Contains(pair.Value) || !matchValues.Contains(N(pair.Key).right)) ||
+                matchFallbacks.Any(id => !matchValues.Contains(N(id).left) || !matchValues.Contains(N(id).right)) ||
                 !mutableWholeCaptures.All(UseLocalCaptureOverride) ||
                 requiredMatchCaptures.Any(id => !members.TryGetValue(id, out var member) || member != RegExpMatchMember.Capture))
                 return false;

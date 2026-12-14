@@ -3405,8 +3405,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.OwnedArrayFallbacks.Contains(id)) return OwnedArrayFallback(n);
                     var left = Expression(n.left);
                     if (left.Addition != null) left = Convert(left, "!tsnet.value", n);
-                    var isNullish = Paired(left.Type) ? Not(Defined(left))
-                        : Call("__tsnet_nullish", "i1", Convert(left, "!tsnet.value", n));
+                    var isNullish = left.Type == MlirCapturePlan.RegExpMatchStorage ? Not(Truthy(left, n)) :
+                        Paired(left.Type) ? Not(Defined(left)) :
+                        Call("__tsnet_nullish", "i1", Convert(left, "!tsnet.value", n));
                     return Merge(isNullish, () => Expression(n.right), () => left, n);
                 }
                 case NodeKind.Unary:
