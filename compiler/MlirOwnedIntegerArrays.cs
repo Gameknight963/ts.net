@@ -375,11 +375,15 @@ internal sealed partial class MlirCapturePlan
             }
             if (byteRecordReads.Contains(id) && use.kind != NodeKind.Variable && !GuardArrayRead(id, storage))
             {
-                // A key from the record's own snapshot still names a byte view.
-                if (!byteRecordSnapshotReads.Contains(id)) return;
-                if (use.right == id && PlainAssignment(use, c) && PlanByteRecordWrite(parent, storage)) continue;
-                if (use.kind == NodeKind.Array && PlanTupleElement(id)) continue;
-                if (!directArgument && !localAssignment) return;
+                if (byteRecordSnapshotReads.Contains(id))
+                {
+                    // A key from the record's own snapshot still names a byte view.
+                    if (use.right == id && PlainAssignment(use, c) && PlanByteRecordWrite(parent, storage)) continue;
+                    if (use.kind == NodeKind.Array && PlanTupleElement(id)) continue;
+                    if (!directArgument && !localAssignment) return;
+                }
+                else if (use.kind != NodeKind.Call || !directArgument || !GuardByteRecordArgument(parent, id, storage))
+                    return;
             }
             if (copySources.Contains(id)) continue;
             if (use.right == id && PlainClasses.ArrayFields.TryGetValue(parent, out var classField) &&
@@ -1563,6 +1567,24 @@ internal sealed partial class MlirCapturePlan
             int receiver = GuardedArrayReadReceiver(reference);
             if (receiver == 0) return false;
             guardedReads.TryAdd(receiver, storage);
+            return true;
+        }
+
+        bool GuardByteRecordArgument(int call, int argument, string storage)
+        {
+            // A missing entry is passed to the helper as a missing view. Only
+            // the helper's actual dereference should throw.
+            foreach (var site in calls[call])
+            {
+                int position = Array.IndexOf(site.group.Arguments[site.index], argument);
+                if (position < 0) return false;
+                int parameter = site.group.Function.children;
+                for (int i = 0; i < position && parameter != 0; i++) parameter = N(parameter).next;
+                var formal = N(parameter);
+                if (formal.kind != NodeKind.Variable || formal.constant || !OrdinaryForwardingParameter(formal) ||
+                    Captured.Contains(formal.symbol) || declarations[formal.symbol].Count() != 1 ||
+                    !names[formal.symbol].All(read => GuardArrayRead(read, storage))) return false;
+            }
             return true;
         }
 
