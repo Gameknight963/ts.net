@@ -3381,7 +3381,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.NullishOptionCoalesces.TryGetValue(id, out int nullishBase))
                     {
                         DiscardExpression(nullishBase);
-                        return Expression(n.right, discardResult: discardResult);
+                        return Expression(n.right);
                     }
                     if (owner.captures.AbsentOptionReads.Contains(n.left)) return Expression(n.right);
                     if (owner.captures.OwnedArrayFallbacks.Contains(id)) return OwnedArrayFallback(n);
