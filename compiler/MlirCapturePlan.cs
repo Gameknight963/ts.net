@@ -424,6 +424,7 @@ internal sealed partial class MlirCapturePlan
             result.FinalizeFixedViewArrays(c);
             result.PlainClasses.ValidatePrototypeRecordLists();
             result.PlanReplacementCallbacks(c);
+            result.PlanInferredNumericLocals(c);
             result.ValidateConstructorReadIntrinsics(c);
             result.PlanStringFallbacks(c);
             result.ValidateOwnedArrayRecordFields(c);

@@ -170,7 +170,8 @@ internal sealed partial class MlirFrontend
             if (!HasTypedStringReceiver(node.left)) return false;
             var key = N(node.right);
             if (key.kind != NodeKind.Undefined && (key.type == 0 || get_type(key.type, C).kind != TypeKind.Number) &&
-                (key.kind != NodeKind.Name || owner.captures.RegexCallbackScalars.GetValueOrDefault(key.symbol) != "f64")) return false;
+                (key.kind != NodeKind.Name || owner.captures.RegexCallbackScalars.GetValueOrDefault(key.symbol) != "f64" &&
+                    !owner.captures.InferredNumericLocals.Contains(key.symbol))) return false;
             var receiver = Pack(Convert(Expression(node.left), "!tsnet.string", node));
             var index = Pack(OptionalNumberOperand(node.right, node));
             result = Unpack(Call("__tsnet_read_string_index", "!tsnet.optional_string", receiver, index));

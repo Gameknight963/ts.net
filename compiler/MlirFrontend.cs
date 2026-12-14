@@ -495,7 +495,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (node.kind == NodeKind.Function && captures.ErrorResults.Contains(node.symbol)) return ErrorStorage;
         if (captures.ErrorBindings.Contains(node.symbol)) return ErrorLayoutType(captures.ErrorBindingOrigins.GetValueOrDefault(node.symbol));
         if (captures.RegexCallbackScalars.TryGetValue(node.symbol, out string callbackScalar)) return callbackScalar;
-        if (captures.NumericArrayLocals.Contains(node.symbol)) return "f64";
+        if (captures.NumericArrayLocals.Contains(node.symbol) || captures.InferredNumericLocals.Contains(node.symbol)) return "f64";
         if (node is { kind: NodeKind.Variable, constant: true } &&
             captures.ByteLengthNumberFallbacks.Contains(node.left)) return "f64";
         if (captures.OptionalOwnedArrayLengthBindings.Contains(node.symbol)) return "f64";
@@ -2456,7 +2456,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             CheckSwitchBinding(node.symbol);
             string type = owner.StorageType(slots[node.symbol]);
             var value = Instruction($"memref.load %s{node.symbol}[%zero_index] : memref<1x{type}>", type);
-            if (Paired(type) && !definedLoopLocals.Contains(node.symbol) && !owner.captures.DefinedStringReadLocals.Contains(node.symbol))
+            if (Paired(type) && !definedLoopLocals.Contains(node.symbol) &&
+                !owner.captures.DefinedStringReadLocals.Contains(node.symbol) &&
+                !owner.captures.InferredNumericLocals.Contains(node.symbol))
                 value = value with { Defined = Instruction($"memref.load %d{node.symbol}[%zero_index] : memref<1xi1>", "i1").Name };
             return value;
         }

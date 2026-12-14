@@ -5,7 +5,7 @@ function consumeLines(text: string): number {
     const original = lines;
     let total: number = 0;
     while (lines.length > 0) {
-        let i: number;
+        let i;
         for (i = 0; i < lines.length; i++) {
             if (lines[i][0] === "#") break;
             total += lines[i].length;
@@ -26,5 +26,14 @@ function replaceLines(useLiteral: boolean): number {
     return lines.length;
 }
 
+function separator(text: string): number {
+    let i;
+    for (i = 0; i < text.length; i++) {
+        if (text[i] === ":") break;
+    }
+    return i;
+}
+
 console.log(consumeLines("abc\n#header\nde\nf\n#other\ng"));
 console.log(replaceLines(true), replaceLines(false));
+console.log(separator(""), separator("ab:cd"), separator("abc"), Array.isArray([1]));
