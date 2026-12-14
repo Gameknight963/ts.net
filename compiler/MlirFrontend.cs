@@ -2262,7 +2262,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 Collect(f.left);
                 bool privateBody = IsVoidTypedBody || owner.captures.PlainClasses.Methods.Contains(f.symbol) ||
-                    owner.IsModuleLocalArrow(f.symbol);
+                    owner.IsModuleLocalArrow(f.symbol) || owner.captures.DirectStringMapFunctions.Contains(f.symbol);
                 owner.module.Append(privateBody ? "  func.func private @" : "  func.func @")
                     .Append(owner.FunctionName(f)).Append('(')
                     .Append(string.Join(", ", ExecutorCaptureParameters().Concat(owner.captures.Enabled ? ["%parent_environment: !tsnet.value"] : [])
@@ -2587,6 +2587,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         void EmitReturn(Value value, Node fn)
         {
             value = Convert(value, owner.StorageType(fn), fn);
+            if (owner.captures.DirectStringMapFunctions.Contains(fn.symbol) && (value.Defined != null || value.Missing))
+                throw RejectTyped(fn, "The mapped string may be undefined");
             if (protectedScope != null)
             {
                 protectedScope.Returns = true;

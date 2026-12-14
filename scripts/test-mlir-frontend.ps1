@@ -452,6 +452,7 @@ try {
         'mlir-typed-closed-array-guards','mlir-typed-closed-array-guards-mixed','mlir-typed-closed-array-guards-override',
         'mlir-typed-string-array-map','mlir-typed-string-array-map-holes','mlir-typed-string-array-map-override',
         'mlir-typed-string-array-map-captures','mlir-typed-string-array-map-capture-escape',
+        'mlir-typed-string-array-map-statements','mlir-typed-string-array-map-statements-undefined',
         'mlir-typed-record-string-map','mlir-typed-record-string-map-sparse',
         'mlir-typed-string-field-checked-append','mlir-typed-string-field-unchecked-append',
         'mlir-typed-record-copy-map','mlir-typed-record-copy-map-mutation',
@@ -654,6 +655,7 @@ try {
                 'mlir-typed-linked-record-fields-escape','mlir-typed-linked-record-fields-incompatible',
                 'mlir-typed-linked-rule-groups-incompatible',
                 'mlir-typed-string-array-map-capture-escape',
+                'mlir-typed-string-array-map-statements-undefined',
                 'mlir-typed-linked-regex-records-invalid',
                 'mlir-typed-linked-regexp-profiles-extra-store','mlir-typed-linked-regexp-profiles-escape',
                 'mlir-typed-linked-regexp-profile-helpers-escape',
@@ -755,6 +757,10 @@ try {
                 $ErrorActionPreference='Continue'
                 $diagnostic=(& dotnet compiler/bin/Release/net10.0/tsnetc.dll --no-dynamic --emit-mlir $rejectedDump $source $rejectedAssembly 2>&1) -join "`n"
                 if($LASTEXITCODE -eq 0 -or $diagnostic -notmatch 'Dynamic code is disabled'){throw "Typed compiler should reject $fixture"}
+                if($fixture -eq 'mlir-typed-string-array-map-statements-undefined' -and
+                    $diagnostic -notmatch 'The mapped string may be undefined'){
+                    throw "Expected the typed string map to reject an undefined result"
+                }
             } finally { $ErrorActionPreference=$previous }
             if([IO.File]::ReadAllText($rejectedAssembly) -cne $sentinel -or [IO.File]::ReadAllText($rejectedDump) -cne $sentinel){
                 throw "Typed rejection overwrote an output: $fixture"
@@ -2045,6 +2051,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different captured string maps'
+            }
+        }
+        if($fixture -eq 'mlir-typed-string-array-map-statements'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.func private @function__f\d+\([^\r\n]*!tsnet\.clr_record' -or
+                $typedOutput -notmatch 'func.call @function__f\d+\(' -or
+                $typedOutput -notmatch 'func.call @__tsnet_write_string_array_iteration\(' -or
+                $typedOutput -match 'func.call @__tsnet_(method_|call_)|tsnet\.make_function'){
+                throw 'Expected a direct call to the typed string map callback'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different statement-bodied string maps'
             }
         }
         if($fixture -eq 'mlir-typed-closed-array-guards'){

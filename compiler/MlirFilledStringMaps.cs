@@ -5,7 +5,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal sealed record StringMap(int Source, int Expression, int Value, int Index, bool StringInput = false,
-        int[] SourceReads = null);
+        int[] SourceReads = null, int DirectFunction = 0);
     internal readonly Dictionary<int, StringMap> StringMaps = [];
 
     void PlanFilledStringMaps(Compiler c)
@@ -108,36 +108,61 @@ internal sealed partial class MlirFrontend
             Line($"cf.cond_br {more.Name}, ^{body}, ^{done}");
             Mark(body);
             var key = mapping.StringInput ? index : Pack(index);
-            if (mapping.Value != 0)
-                packedValues.Add(mapping.Value, mapping.StringInput
-                    ? Unpack(Call("__tsnet_read_string_array_iteration", "!tsnet.optional_string", source, key)) with { Defined = null }
-                    : Unpack(Call("__tsnet_read_numeric_array", "!tsnet.number", source, key)));
-            if (mapping.Index != 0)
-                packedValues.Add(mapping.Index, mapping.StringInput ? FromInt32(index, unsigned: true) : index);
-            if (mapping.SourceReads != null)
-                foreach (int read in mapping.SourceReads)
-                    packedReads.Add(read, (source, default, source.Type));
-            try
-            {
-                var item = StringOperand(mapping.Expression);
-                if (mapping.StringInput && item.Defined != null)
-                    throw RejectTyped(N(mapping.Expression), "The mapped string may be undefined");
-                if (mapping.StringInput) Effect("__tsnet_write_string_array_iteration", result, key, item);
-                else Effect("__tsnet_write_string_array", result, key, Pack(item));
-            }
-            finally
-            {
-                if (mapping.Value != 0) packedValues.Remove(mapping.Value);
-                if (mapping.Index != 0) packedValues.Remove(mapping.Index);
-                if (mapping.SourceReads != null)
-                    foreach (int read in mapping.SourceReads) packedReads.Remove(read);
-            }
+            if (mapping.DirectFunction != 0)
+                EmitDirectItem();
+            else
+                EmitInlineItem();
             var one = mapping.StringInput ? Integer(1) : Constant(1);
             string add = mapping.StringInput ? "addi" : "addf";
             var next = Instruction($"arith.{add} {index.Name}, {one.Name} : {indexType}", indexType);
             Jump($"{check}({next.Name} : {indexType})");
             Mark(done);
             return result;
+
+            void EmitDirectItem()
+            {
+                var callback = N(mapping.DirectFunction);
+                var arguments = new List<Value>();
+                foreach (var binding in LocalArrowCaptures(callback))
+                    arguments.Add(LocalArrowArgument(binding, callback));
+                foreach (var parameter in owner.Parameters(callback))
+                {
+                    var argument = parameter.symbol == mapping.Value
+                        ? Unpack(Call("__tsnet_read_string_array_iteration", "!tsnet.optional_string", source, key))
+                        : FromInt32(index, unsigned: true);
+                    arguments.Add(DirectArgument(argument, parameter, callback));
+                }
+                var item = Unpack(Call(owner.FunctionName(callback), owner.AbiType(callback), arguments.ToArray()));
+                Effect("__tsnet_write_string_array_iteration", result, key, item);
+            }
+
+            void EmitInlineItem()
+            {
+                if (mapping.Value != 0)
+                    packedValues.Add(mapping.Value, mapping.StringInput
+                        ? Unpack(Call("__tsnet_read_string_array_iteration", "!tsnet.optional_string", source, key)) with { Defined = null }
+                        : Unpack(Call("__tsnet_read_numeric_array", "!tsnet.number", source, key)));
+                if (mapping.Index != 0)
+                    packedValues.Add(mapping.Index, mapping.StringInput ? FromInt32(index, unsigned: true) : index);
+                if (mapping.SourceReads != null)
+                    foreach (int read in mapping.SourceReads)
+                        packedReads.Add(read, (source, default, source.Type));
+                try
+                {
+                    var item = StringOperand(mapping.Expression);
+                    if (mapping.StringInput && item.Defined != null)
+                        throw RejectTyped(N(mapping.Expression), "The mapped string may be undefined");
+                    if (mapping.StringInput) Effect("__tsnet_write_string_array_iteration", result, key, item);
+                    else Effect("__tsnet_write_string_array", result, key, Pack(item));
+                }
+                finally
+                {
+                    if (mapping.Value != 0) packedValues.Remove(mapping.Value);
+                    if (mapping.Index != 0) packedValues.Remove(mapping.Index);
+                    if (mapping.SourceReads != null)
+                        foreach (int read in mapping.SourceReads) packedReads.Remove(read);
+                }
+            }
         }
     }
 }

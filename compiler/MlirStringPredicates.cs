@@ -7,7 +7,8 @@ internal sealed partial class MlirCapturePlan
     internal sealed record StringArrayCallback(int Source, int Function, int Expression, int Value, int Index, bool Some,
         int[] SourceReads);
     internal readonly Dictionary<int, StringArrayCallback> StringPredicates = [];
-    readonly HashSet<int> inlinedStringCallbackReads = [];
+    internal readonly HashSet<int> DirectStringMapFunctions = [];
+    readonly HashSet<int> closedStringCallbackReads = [];
 
     void PlanStringArrayCallbacks(Compiler c, bool mapping)
     {
@@ -22,7 +23,7 @@ internal sealed partial class MlirCapturePlan
         if (calls.Length == 0) return;
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
-        var candidates = new Dictionary<int, (StringArrayCallback Callback, int[] OuterReads)>();
+        var candidates = new Dictionary<int, (StringArrayCallback Callback, int[] OuterReads, int DirectFunction)>();
         foreach (var (id, some, source) in calls)
         {
             var call = N(id);
@@ -44,11 +45,14 @@ internal sealed partial class MlirCapturePlan
                 continue;
             var body = N(fn.left);
             var result = body.kind == NodeKind.Block ? N(body.children) : body;
-            if (result is not { kind: NodeKind.Return, left: not 0, next: 0 } ||
-                !ClosedCallback(id, source, result.left, value.symbol, index.symbol, out var sourceReads,
-                    out var outerReads)) continue;
-            candidates.Add(id, (new(source, fn.symbol, result.left, value.symbol, index.symbol, some, sourceReads),
-                outerReads));
+            bool direct = result is not { kind: NodeKind.Return, left: not 0, next: 0 };
+            if (direct && (!mapping || body.kind != NodeKind.Block ||
+                !MlirPlainClasses.AlwaysReturnsOrThrows(fn.left, c))) continue;
+            int entry = direct ? fn.left : result.left;
+            if (!ClosedCallback(id, source, entry, value.symbol, index.symbol, direct ? arrow.left : 0,
+                out var sourceReads, out var outerReads)) continue;
+            candidates.Add(id, (new(source, fn.symbol, direct ? 0 : entry, value.symbol, index.symbol, some, sourceReads),
+                outerReads, direct ? arrow.left : 0));
         }
         if (candidates.Count == 0) return;
 
@@ -57,34 +61,55 @@ internal sealed partial class MlirCapturePlan
         ILookup<int, int> functionValues = null;
         // An enclosing reference could alias a named source or a field. Only
         // admit new captures when the callback receives a freshly made array.
-        var eligible = candidates.Where(entry => entry.Value.OuterReads == null ||
-            density.IsFreshDenseValue(entry.Value.Callback.Source) && UnobservedCallback(entry.Value.Callback.Function))
-            .ToArray();
+        bool hasEval = candidates.Values.Any(candidate => candidate.OuterReads != null || candidate.DirectFunction != 0) &&
+            names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c));
+        var eligible = candidates.Where(entry => Eligible(entry.Value)).ToArray();
         var terminals = eligible.Select(entry => entry.Value.Callback.Source).ToHashSet();
         var borrowed = new HashSet<int>();
-        foreach (var (id, (predicate, outerReads)) in eligible)
+        foreach (var (id, (predicate, outerReads, directFunction)) in eligible)
         {
             if (!density.IsDenseSource(predicate.Source, terminals)) continue;
-            PlainClasses.ErasedFunctions.Add(predicate.Function);
+            if (directFunction != 0)
+            {
+                var captures = (outerReads ?? []).Select(read => N(read).symbol).Distinct()
+                    .Select(symbol => declarations[symbol].Single().Value.Storage).ToArray();
+                UpdateDirectLocalFunction(new(new(N(directFunction), [], []), captures));
+                DirectStringMapFunctions.Add(predicate.Function);
+                if (predicate.Value != 0) DefinedStringReadLocals.Add(predicate.Value);
+            }
+            else
+                PlainClasses.ErasedFunctions.Add(predicate.Function);
             if (mapping)
                 StringMaps.Add(N(id).children, new(predicate.Source, predicate.Expression, predicate.Value,
-                    predicate.Index, StringInput: true, SourceReads: predicate.SourceReads));
+                    predicate.Index, StringInput: true, SourceReads: predicate.SourceReads, DirectFunction: directFunction));
             else
                 StringPredicates.Add(id, predicate);
             if (outerReads == null) continue;
-            inlinedStringCallbackReads.UnionWith(outerReads);
+            closedStringCallbackReads.UnionWith(outerReads);
             foreach (int read in outerReads) borrowed.Add(N(read).symbol);
         }
-        if (borrowed.Count != 0 && !names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c)))
+        if (!hasEval)
             foreach (int symbol in borrowed)
             {
                 var (id, binding) = declarations[symbol].Single();
                 int owner = FunctionOwner(id);
                 if (names[symbol].All(read => incoming[read] == 1 &&
-                    (inlinedStringCallbackReads.Contains(read) || FunctionOwner(read) == owner &&
+                    (closedStringCallbackReads.Contains(read) || FunctionOwner(read) == owner &&
                         (binding.IsParameter ? InFunctionBody(read, owner) : BindingPrecedes(id, read, incoming, c)))))
                     Captured.Remove(symbol);
             }
+
+        bool Eligible((StringArrayCallback Callback, int[] OuterReads, int DirectFunction) candidate)
+        {
+            var (callback, outerReads, direct) = candidate;
+            if (outerReads == null && direct == 0) return true;
+            if (!UnobservedCallback(callback.Function) ||
+                outerReads != null && !density.IsFreshDenseValue(callback.Source)) return false;
+            if (direct == 0) return true;
+            return !hasEval && (outerReads ?? []).Select(read => N(read).symbol).Distinct()
+                .All(symbol => names[symbol].All(read =>
+                    MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true)));
+        }
 
         bool UnobservedCallback(int symbol)
         {
@@ -106,26 +131,31 @@ internal sealed partial class MlirCapturePlan
             return id != 0 && id == N(owner).left;
         }
 
-        bool ClosedCallback(int call, int source, int expression, int value, int index, out int[] sourceReads,
-            out int[] outerReads)
+        bool ClosedCallback(int call, int source, int expression, int value, int index, int directFunction,
+            out int[] sourceReads, out int[] outerReads)
         {
             sourceReads = null;
             outerReads = null;
             List<int> reads = null;
             List<int> outer = null;
             int owner = FunctionOwner(call);
-            bool allowFieldRead = mapping ? PlainClasses.RequiredStringFieldMaps.Contains(call) :
-                PlainClasses.RequiredStringFieldPredicates.Contains(call);
+            bool allowFieldRead = directFunction == 0 && (mapping ? PlainClasses.RequiredStringFieldMaps.Contains(call) :
+                PlainClasses.RequiredStringFieldPredicates.Contains(call));
             var sourceMember = N(source);
+            bool returnsValue = false;
             var pending = new Stack<int>();
             pending.Push(expression);
             while (pending.TryPop(out int id))
             {
                 var node = N(id);
-                if (incoming[id] != 1 || node.kind is NodeKind.FunctionValue or NodeKind.ClassValue or
+                if (incoming[id] != 1 || node.kind is NodeKind.Function or NodeKind.FunctionValue or NodeKind.ClassValue or
                     NodeKind.ResolveThis or NodeKind.Arguments) return false;
+                if (node.kind == NodeKind.Return && node.left != 0) returnsValue = true;
                 if (node.kind == NodeKind.Name && !IsConsoleReceiver(id, node))
                 {
+                    if (directFunction != 0 && node.symbol != value && node.symbol != index &&
+                        declarations[node.symbol].Count() == 1 &&
+                        FunctionOwner(declarations[node.symbol].Single().Key) == directFunction) continue;
                     if (node.symbol == 0 || !MlirPlainClasses.ReadOnlyUse(id, c, Parents)) return false;
                     if (node.symbol != value && node.symbol != index)
                     {
@@ -135,7 +165,7 @@ internal sealed partial class MlirCapturePlan
                         else return false;
                     }
                 }
-                if (node.left != 0) pending.Push(node.left);
+                if (node.left != 0 && node.kind is not (NodeKind.Break or NodeKind.Continue)) pending.Push(node.left);
                 if (node.right != 0) pending.Push(node.right);
                 if (node.third != 0) pending.Push(node.third);
                 if (node.fourth != 0) pending.Push(node.fourth);
@@ -144,7 +174,7 @@ internal sealed partial class MlirCapturePlan
             }
             sourceReads = reads?.ToArray();
             outerReads = outer?.ToArray();
-            return true;
+            return directFunction == 0 || returnsValue;
 
             bool CanBorrow(int symbol)
             {
@@ -153,7 +183,9 @@ internal sealed partial class MlirCapturePlan
                 var (id, binding) = declarations[symbol].Single();
                 if (binding is not { Scope: > 0, IsVar: false } || FunctionOwner(id) != owner) return false;
                 return binding.IsParameter
-                    ? N(owner).fourth != id && OrdinaryForwardingParameter(binding.Source)
+                    ? N(owner).fourth != id && OrdinaryForwardingParameter(binding.Source) &&
+                        (directFunction == 0 || N(owner).fourth == 0 ||
+                            !is_text(N(N(owner).fourth).name, "arguments receiver", c))
                     : binding.Source is { kind: NodeKind.Variable, constant: true, left: not 0 } &&
                         BindingPrecedes(id, call, incoming, c);
             }
