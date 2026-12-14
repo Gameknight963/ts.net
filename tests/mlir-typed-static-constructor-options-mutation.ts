@@ -1,0 +1,20 @@
+export {};
+
+type Options = { separator: string };
+const defaults: Options = { separator: "," };
+
+class Parser {
+    private options: Options;
+    constructor(options?: Options) { this.options = options || defaults; }
+    render(words: string[]): string { return words.join(this.options.separator); }
+
+    static parse(words: string[], options?: Options): string {
+        const parser = new Parser(options);
+        if (options) options.separator = "|";
+        return parser.render(words);
+    }
+}
+
+const options: Options = { separator: "-" };
+const words: string[] = ["one", "two"];
+console.log(Parser.parse(words), Parser.parse(words, options), options.separator);

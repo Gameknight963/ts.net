@@ -10,7 +10,7 @@ internal sealed partial class MlirCapturePlan
     Dictionary<int, OmittedGuardProof> FindOmittedGuards(Compiler c)
     {
         var proofs = new Dictionary<int, OmittedGuardProof>();
-        if (PlainClasses.ClassMethodCalls.Count == 0) return proofs;
+        if (!PlainClasses.HasClassCallSites) return proofs;
 
         Node N(int id) => id == 0 ? default : get_node(id, c);
         var ids = Enumerable.Range(1, c.node_store.count());

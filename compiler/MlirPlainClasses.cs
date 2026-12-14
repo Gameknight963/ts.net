@@ -83,6 +83,8 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, (int ClassSymbol, int MethodSymbol)> StaticMethodCalls = [];
     internal readonly Dictionary<int, int> StaticMethodAliasClasses = [];
     readonly Dictionary<int, int> staticMethodAliasCalls = [];
+    internal bool HasClassCallSites => ClassMethodCalls.Count != 0 ||
+        StaticMethodCalls.Count != 0 || staticMethodAliasCalls.Count != 0;
 
     internal IEnumerable<KeyValuePair<int, int>> StaticCallTargets() =>
         StaticMethodCalls.Select(call => KeyValuePair.Create(call.Key, call.Value.MethodSymbol))
@@ -839,7 +841,8 @@ internal sealed partial class MlirPlainClasses
             bool StaticParameter(int id)
             {
                 var parameter = N(id);
-                return OrdinaryForwardingParameter(parameter) && !parameter.constant && parameter.type != 0 &&
+                return OptionalRecordCandidate(parameter, c) ||
+                    OrdinaryForwardingParameter(parameter) && !parameter.constant && parameter.type != 0 &&
                     (get_type(parameter.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Array ||
                      c.ArrayParameterHints.ContainsKey(id));
             }
@@ -968,9 +971,9 @@ internal sealed partial class MlirPlainClasses
                     {
                         int classSymbol = N(classSite).symbol;
                         var target = N(method);
-                        int arity = List(target.children).Count();
+                        var parameters = List(target.children).Select(N).ToArray();
                         int consumer = Parent(useId);
-                        if (DirectStaticCall(useId, arity))
+                        if (DirectStaticCall(useId, parameters))
                         {
                             staticCalls.Add(consumer, (classSymbol, target.symbol));
                             continue;
@@ -980,7 +983,7 @@ internal sealed partial class MlirPlainClasses
                             alias.left != useId || captures.Declarations[consumer].IsVar ||
                             captures.StaticBindings.ContainsKey(alias.symbol) ||
                             captures.ModuleFunctionAliases.ContainsKey(alias.symbol) ||
-                            !names[alias.symbol].All(read => DirectStaticCall(read, arity)) ||
+                            !names[alias.symbol].All(read => DirectStaticCall(read, parameters)) ||
                             !staticAliases.TryAdd(alias.symbol, (classSymbol, target))) return;
                         continue;
                     }
@@ -1023,12 +1026,12 @@ internal sealed partial class MlirPlainClasses
                     fieldConstructions.Add(useId);
             }
 
-            bool DirectStaticCall(int reference, int arity)
+            bool DirectStaticCall(int reference, Node[] parameters)
             {
                 int callId = Parent(reference);
                 return incoming[reference] == 1 && callId != 0 && incoming[callId] == 1 &&
                     N(callId) is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } call &&
-                    call.left == reference && List(call.children).Count() == arity &&
+                    call.left == reference && MethodArgumentsFit(parameters, List(call.children).Count(), c) &&
                     !List(call.children).Any(argument => N(argument).kind == NodeKind.Spread);
             }
             if (constructions.Count != 0)
@@ -1043,8 +1046,7 @@ internal sealed partial class MlirPlainClasses
                     foreach (var actuals in arguments)
                     {
                         int actual = option.Position < actuals.Length ? actuals[option.Position] : 0;
-                        if (!MlirCapturePlan.IsMissingOwnedArrayArgument(actual, c) &&
-                            !AcceptPayloadInput(actual, option.Layout)) return;
+                        if (!AcceptConstructorOptions(actual, option.Layout)) return;
                     }
                 }
                 foreach (var (field, callback) in callbackFields)
@@ -1440,6 +1442,39 @@ internal sealed partial class MlirPlainClasses
                 // Resolve field reads and assignment results after collecting the class uses.
                 return value.kind is NodeKind.Property or NodeKind.Assign;
             }
+
+            bool AcceptConstructorOptions(int actual, Field[] layout)
+            {
+                if (MlirCapturePlan.IsMissingOwnedArrayArgument(actual, c)) return true;
+                var value = N(actual);
+                if (value.kind != NodeKind.Name || !declarations.Contains(value.symbol))
+                    return AcceptPayloadInput(actual, layout);
+                int owner = CallbackOwner(actual, c, captures);
+                if (!staticMethods.ContainsValue(owner)) return AcceptPayloadInput(actual, layout);
+                if (declarations[value.symbol].Count() != 1) return false;
+                var (parameterId, binding) = declarations[value.symbol].Single();
+                if (!binding.IsParameter) return AcceptPayloadInput(actual, layout);
+                if (!OptionalRecordCandidate(N(parameterId), c) || captures.Captured.Contains(value.symbol) ||
+                    incoming[actual] != 1 || !names[value.symbol].SequenceEqual([actual]) ||
+                    Instances.ContainsKey(value.symbol) || LocalInstances.ContainsKey(value.symbol) ||
+                    captures.TypedArrayBindings.ContainsKey(value.symbol) || captures.TypedCallbackBindings.ContainsKey(value.symbol))
+                    return false;
+
+                var method = N(owner);
+                int position = Array.IndexOf(List(method.children).ToArray(), parameterId);
+                if (position < 0) return false;
+                var references = staticCalls.Where(call => call.Value.MethodSymbol == method.symbol).Select(call => N(call.Key).left)
+                    .Concat(staticAliases.Where(alias => alias.Value.Method.symbol == method.symbol).SelectMany(alias => names[alias.Key]));
+                if (OrdinaryCallSites(c, captures, method.symbol, method, names, incoming, references: references) is not {} sites ||
+                    !payloadBindings.TryAdd(value.symbol, (binding, layout))) return false;
+
+                // Forward the missing reference to the constructor. Its
+                // existing fallback chooses the defaults at the original read.
+                optionalPayloadParameters.Add(value.symbol);
+                return sites.Arguments.All(arguments => MlirCapturePlan.IsMissingOwnedArrayArgument(arguments[position], c) ||
+                    AcceptPayloadInput(arguments[position], layout));
+            }
+
             var classFieldCalls = new HashSet<int>();
             bool NominalOption(Field field) => field.Storage?.StartsWith("!tsnet.clr_class<", StringComparison.Ordinal) == true;
             bool UseField(int receiver, int propertyId, Field field)

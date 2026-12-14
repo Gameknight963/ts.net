@@ -41,7 +41,7 @@ internal sealed partial class MlirCapturePlan
                 parameter.type != 0 && !parameter.constant && OrdinaryForwardingParameter(parameter) &&
                     get_type(parameter.type, c).kind is TypeKind.Shape or TypeKind.Any
             : EmptyDefault(parameter);
-        if (classMethods && PlainClasses.ClassMethodCalls.Count == 0 ||
+        if (classMethods && !PlainClasses.HasClassCallSites ||
             !Declarations.Values.Any(binding => binding.IsParameter && Candidate(binding.Source))) return;
 
         var ids = Enumerable.Range(1, c.node_store.count());

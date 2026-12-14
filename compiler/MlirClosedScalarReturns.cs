@@ -14,8 +14,7 @@ internal sealed partial class MlirCapturePlan
     {
         if (earlyStringJoins && !PlainClasses.HasClassArrayMethods) return;
         bool hasRootCandidates = RootFunctions.Values.Any(function => get_type(function.type, c).kind == TypeKind.Any);
-        if (!hasRootCandidates && PlainClasses.ClassMethodCalls.Count == 0 &&
-            PlainClasses.StaticMethodsNeedingReturnTypes.Count == 0) return;
+        if (!hasRootCandidates && !PlainClasses.HasClassCallSites) return;
 
         Node N(int id) => get_node(id, c);
         var ids = Enumerable.Range(1, c.node_store.count());
