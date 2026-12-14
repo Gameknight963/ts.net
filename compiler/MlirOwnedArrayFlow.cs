@@ -10,7 +10,8 @@ internal sealed partial class MlirCapturePlan
 
     internal bool ReadsHaveValue(int declaration, bool initializer, HashSet<int> reads, HashSet<int> writes, Compiler c, int[] incoming,
         int parameterBody = 0, Func<int, bool?> presenceOnTrue = null, HashSet<int> clears = null,
-        Func<int, bool> guardRead = null, bool requiredOnExit = false, bool followKnownBranches = false)
+        Func<int, bool> guardRead = null, bool requiredOnExit = false, bool followKnownBranches = false,
+        Func<int, (bool WhenTrue, bool WhenFalse)> assignedOnOutcome = null)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         int block = parameterBody == 0 ? Parents.at(declaration) : parameterBody;
@@ -110,8 +111,9 @@ internal sealed partial class MlirCapturePlan
                 }
                 else if (!ReadsAreAssigned(node.left, assigned)) return false;
                 bool? present = presenceOnTrue?.Invoke(node.left);
-                var yes = assigned || present == true;
-                var no = assigned || present == false;
+                var outcomes = assignedOnOutcome?.Invoke(node.left) ?? default;
+                var yes = assigned || present == true || outcomes.WhenTrue;
+                var no = assigned || present == false || outcomes.WhenFalse;
                 if (!Walk(node.right, ref yes) || !Walk(node.third, ref no)) return false;
                 assigned = presenceOnTrue == null && !requiredOnExit ? yes && no :
                     (yes || MlirPlainClasses.AlwaysLeavesBranch(node.right, c, includeJumps: clears != null)) &&
@@ -119,6 +121,21 @@ internal sealed partial class MlirCapturePlan
                 return true;
             }
             if (node.kind == NodeKind.Expression) return WalkExpression(node.left, ref assigned);
+            if (assignedOnOutcome != null && node.kind is NodeKind.While or NodeKind.Do or NodeKind.For)
+            {
+                bool counted = node.kind == NodeKind.For;
+                int test = counted ? node.right : node.left;
+                if (counted && !ReadsAreAssigned(node.left, assigned) || !ReadsAreAssigned(test, assigned)) return false;
+                var outcomes = assignedOnOutcome(test);
+                bool head = assigned || node.kind != NodeKind.Do && outcomes.WhenTrue;
+                bool body = head;
+                if (!Walk(counted ? node.fourth : node.right, ref body) ||
+                    counted && !ReadsAreAssigned(node.third, head)) return false;
+                // A break follows a true test, and normal exit follows a false test.
+                // A do-while can break before running its test at all.
+                assigned |= node.kind != NodeKind.Do && outcomes.WhenTrue && outcomes.WhenFalse;
+                return true;
+            }
             if (clears != null && node.kind is NodeKind.While or NodeKind.Do or NodeKind.For)
             {
                 int test = node.kind == NodeKind.For ? node.right : node.left;

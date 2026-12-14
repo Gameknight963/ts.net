@@ -545,6 +545,7 @@ try {
         'mlir-typed-guarded-regexp-alias','mlir-typed-guarded-regexp-alias-replaced','mlir-typed-guarded-regexp-alias-argument',
         'mlir-typed-regexp-destructuring','mlir-typed-regexp-destructuring-iterator',
         'mlir-typed-regexp-guard-assignment','mlir-typed-regexp-guard-assignment-early-read',
+        'mlir-typed-regexp-match-reassignment','mlir-typed-regexp-match-reassignment-mixed',
         'mlir-typed-regexp-capture-write','mlir-typed-regexp-capture-write-alias',
         'mlir-typed-regexp-numbered-capture-write','mlir-typed-regexp-capture-write-from-alias',
         'mlir-typed-string-match-record-arguments','mlir-typed-string-match-record-global','mlir-typed-string-match-record-replaced',
@@ -685,6 +686,7 @@ try {
                 'mlir-typed-string-match-linked-sticky',
                 'mlir-typed-regexp-match-fallbacks-mixed',
                 'mlir-typed-regexp-match-arguments-mutation',
+                'mlir-typed-regexp-match-reassignment-mixed',
                 'mlir-typed-class-static-methods-mutation',
                 'mlir-typed-class-unused-static-getter-escape',
                 'mlir-typed-regex-rules-constructor-escape',
@@ -2703,6 +2705,21 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different match destructuring'
+            }
+        }
+        if($fixture -eq 'mlir-typed-regexp-match-reassignment'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $choice=[regex]::Match($typedOutput,'(?ms)^  func\.func (?:private )?@choice_f\d+\(.*?^  \}').Value
+            $strip=[regex]::Match($typedOutput,'(?ms)^  func\.func (?:private )?@strip_f\d+\(.*?^  \}').Value
+            if([regex]::Matches($choice,'func\.call @__tsnet_regexp_exec\(').Count -ne 2 -or
+                $strip -notmatch 'func\.call @__tsnet_regexp_exec\(' -or
+                $strip -notmatch 'memref\.store [^\r\n]*memref<1x!tsnet\.regexp_match>' -or
+                $typedOutput -match 'func.call @__tsnet_(method_|frame_|box_)'){
+                throw 'Expected typed match assignments in both the fallback and loop condition'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different match assignments'
             }
         }
         if($fixture -eq 'mlir-typed-regexp-guard-assignment'){

@@ -12,6 +12,7 @@ internal sealed partial class MlirCapturePlan
     internal enum RegExpMember { Source, LastIndex }
     internal enum RegExpMatchMember { Capture, OptionalCapture, Index, Length, Input }
     sealed record RegExpFieldPath(int Name, RegExpFieldPath Next);
+    sealed record MatchLocalAssignments(HashSet<int> Writes, HashSet<int> Reads);
     internal readonly HashSet<int> RegExpBindings = [];
     internal readonly HashSet<int> RegExpArrayLiterals = [];
     internal readonly HashSet<int> MissingRegExpValues = [];
@@ -187,7 +188,7 @@ internal sealed partial class MlirCapturePlan
         if (origins.Length == 0) return;
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
-        Dictionary<int, int> guardedMatchAssignments = null;
+        Dictionary<int, MatchLocalAssignments> guardedMatchAssignments = null;
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var module = ModuleVariableDeclarations(c.statements, c).ToHashSet();
@@ -866,16 +867,21 @@ internal sealed partial class MlirCapturePlan
             var binding = declarations[receiver.symbol].Single().Value;
             if (binding.IsVar || binding.IsParameter || binding.Source is not
                 { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 }) return false;
-            int source = binding.Source.constant ? binding.Source.left : N(GuardedMatchAssignment(receiver.symbol)).right;
-            int arm = MatchArmOfNullChoice(source);
-            if (arm != 0) source = arm;
-            var call = N(source);
-            var method = N(call.left);
-            if (call is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } ||
-                method is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
-                !is_text(method.name, "exec", c)) return false;
+            if (binding.Source.constant ? !ExecSource(binding.Source.left) :
+                AssignedMatchLocal(receiver.symbol) is not {} local || !local.Writes.All(write => ExecSource(N(write).right)))
+                return false;
             requiredMatchCaptures.Add(id);
             return true;
+
+            bool ExecSource(int source)
+            {
+                int arm = MatchArmOfNullChoice(source);
+                var call = N(arm == 0 ? source : arm);
+                var method = N(call.left);
+                return call is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } &&
+                    method is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                    is_text(method.name, "exec", c);
+            }
         }
 
         int MatchArmOfNullChoice(int id)
@@ -889,51 +895,71 @@ internal sealed partial class MlirCapturePlan
             bool PlainNull(int arm) => N(arm) is { kind: NodeKind.Null, left: 0, right: 0, third: 0, fourth: 0, children: 0 };
         }
 
-        int GuardedMatchAssignment(int symbol)
+        MatchLocalAssignments AssignedMatchLocal(int symbol)
         {
             guardedMatchAssignments ??= [];
-            if (guardedMatchAssignments.TryGetValue(symbol, out int assignment)) return assignment;
-            assignment = FindAssignment();
+            if (guardedMatchAssignments.TryGetValue(symbol, out var assignment)) return assignment;
+            assignment = FindAssignments();
             guardedMatchAssignments.Add(symbol, assignment);
             return assignment;
 
-            int FindAssignment()
+            MatchLocalAssignments FindAssignments()
             {
-                if (Captured.Contains(symbol) || declarations[symbol].Count() != 1) return 0;
+                if (Captured.Contains(symbol) || declarations[symbol].Count() != 1) return null;
                 var (declaration, binding) = declarations[symbol].Single();
                 if (binding is not { Scope: > 0, IsParameter: false, IsVar: false,
                     Source: { kind: NodeKind.Variable, constant: false, left: not 0, right: 0, third: 0, fourth: 0 } source } ||
                     N(source.left) is not { kind: NodeKind.Undefined, constant: true, left: 0 } initializer ||
-                    !Op(initializer, "undefined")) return 0;
-                int target = 0, store = 0;
+                    !Op(initializer, "undefined")) return null;
+                var writes = new HashSet<int>();
+                var reads = new HashSet<int>();
                 foreach (int use in names[symbol])
                 {
-                    if (incoming[use] != 1) return 0;
+                    if (incoming[use] != 1) return null;
                     int consumer = Parent(use);
                     var node = N(consumer);
                     if (node.kind == NodeKind.Assign && node.left == use)
                     {
-                        if (store != 0 || incoming[consumer] != 1 || !Op(node, "=")) return 0;
-                        target = use;
-                        store = consumer;
+                        if (incoming[consumer] != 1 || !PlainAssignment(node, c) ||
+                            !SupportedMatchStore(consumer)) return null;
+                        writes.Add(consumer);
                     }
-                    else if (!MlirPlainClasses.ReadOnlyUse(use, c, Parents, stopAtOuterProperty: true)) return 0;
+                    else reads.Add(use);
                 }
-                if (store == 0) return 0;
-                int guard = Parent(store);
-                var branch = N(guard);
-                if (branch.kind != NodeKind.If || branch.left != store || !BindingPrecedes(declaration, guard, incoming, c))
-                    return 0;
-                // No accepted read can distinguish the initial undefined
-                // binding from the default match used for its CLR slot.
-                return names[symbol].All(use => use == target || AfterAssignment(use)) ? store : 0;
+                return writes.Count != 0 && ReadsHaveValue(declaration, initializer: false, reads, writes, c, incoming,
+                    assignedOnOutcome: condition => AssignsOnOutcome(condition, 64)) ? new(writes, reads) : null;
 
-                bool AfterAssignment(int use)
+                bool SupportedMatchStore(int store)
                 {
-                    if (BindingPrecedes(guard, use, incoming, c)) return true;
-                    int child = use;
-                    while (child != 0 && Parent(child) != guard && incoming[child] == 1) child = Parent(child);
-                    return child != 0 && Parent(child) == guard && (child == branch.right || child == branch.third);
+                    if (DiscardedAssignment(store, c, incoming)) return true;
+                    for (int child = store, parent = Parent(child); parent != 0; child = parent, parent = Parent(parent))
+                    {
+                        if (incoming[parent] != 1) return false;
+                        var node = N(parent);
+                        if (node.kind is NodeKind.If or NodeKind.While) return node.left == child;
+                        if (node.kind == NodeKind.Binary && (Op(node, "&&") || Op(node, "||")) &&
+                            (node.left == child || node.right == child)) continue;
+                        if (node.kind != NodeKind.Unary || !Op(node, "!") || node.left != child) return false;
+                    }
+                    return false;
+                }
+
+                (bool WhenTrue, bool WhenFalse) AssignsOnOutcome(int test, int remaining)
+                {
+                    if (test == 0 || remaining == 0 || incoming[test] != 1) return default;
+                    if (writes.Contains(test)) return (true, true);
+                    var node = N(test);
+                    if (node.kind == NodeKind.Unary && Op(node, "!"))
+                    {
+                        var inner = AssignsOnOutcome(node.left, remaining - 1);
+                        return (inner.WhenFalse, inner.WhenTrue);
+                    }
+                    if (node.kind != NodeKind.Binary || !Op(node, "&&") && !Op(node, "||")) return default;
+                    var left = AssignsOnOutcome(node.left, remaining - 1);
+                    var right = AssignsOnOutcome(node.right, remaining - 1);
+                    return Op(node, "&&")
+                        ? (left.WhenTrue || right.WhenTrue, left.WhenFalse && (left.WhenTrue || right.WhenFalse))
+                        : (left.WhenTrue && (left.WhenFalse || right.WhenTrue), left.WhenFalse || right.WhenFalse);
                 }
             }
         }
@@ -1860,6 +1886,7 @@ internal sealed partial class MlirCapturePlan
             var missingCaptures = new Dictionary<int, int>();
             var members = new Dictionary<int, RegExpMatchMember>();
             var stores = new Dictionary<int, int>();
+            var assignedLocals = new Dictionary<int, MatchLocalAssignments>();
             var mutableCaptures = new Dictionary<int, HashSet<uint>>();
             var captureWrites = new Dictionary<int, uint>();
             var matchArguments = new Dictionary<int, int>();
@@ -1892,9 +1919,11 @@ internal sealed partial class MlirCapturePlan
                 if (use.kind == NodeKind.Assign && Op(use, "=") && N(use.left).kind == NodeKind.Name)
                 {
                     int symbol = N(use.left).symbol;
-                    if (GuardedMatchAssignment(symbol) == parent && matchBindings.Add(symbol))
-                        foreach (int read in names[symbol])
-                            if (read != use.left) work.Enqueue(read);
+                    if (AssignedMatchLocal(symbol) is {} local && local.Writes.Contains(parent) && matchBindings.Add(symbol))
+                    {
+                        assignedLocals.Add(symbol, local);
+                        foreach (int read in local.Reads) work.Enqueue(read);
+                    }
                     stores.TryAdd(parent, symbol);
                     work.Enqueue(parent);
                     continue;
@@ -1975,6 +2004,7 @@ internal sealed partial class MlirCapturePlan
                 else return false;
             }
             if (stores.Any(pair => !matchBindings.Contains(pair.Value) || !matchValues.Contains(N(pair.Key).right)) ||
+                assignedLocals.Any(entry => entry.Value.Writes.Any(write => stores.GetValueOrDefault(write) != entry.Key)) ||
                 matchFallbacks.Any(id => !matchValues.Contains(N(id).left) || !matchValues.Contains(N(id).right)) ||
                 matchParameters.Any(parameter => parameter.Value.Any(input =>
                     matchArguments.GetValueOrDefault(input) != parameter.Key || !matchValues.Contains(input))) ||
@@ -2042,17 +2072,17 @@ internal sealed partial class MlirCapturePlan
                     declarations[symbol].Single().Value.Scope <= 0) return false;
                 // Another reference to the match could observe the original
                 // capture. Audit every use before keeping it in a local slot.
-                int guardedAssignment = parameter ? 0 : GuardedMatchAssignment(symbol);
+                var local = parameter ? null : AssignedMatchLocal(symbol);
                 if (!parameter)
                 {
-                    int source = guardedAssignment != 0 ? N(guardedAssignment).right : declarations[symbol].Single().Value.Source.left;
-                    if (!FreshMatch(source, 64)) return false;
+                    if (local == null ? !FreshMatch(declarations[symbol].Single().Value.Source.left, 64) :
+                        !local.Writes.All(write => FreshMatch(N(write).right, 64))) return false;
                 }
                 foreach (int read in names[symbol])
                 {
                     int parent = Parent(read);
                     var use = N(parent);
-                    if (parent == guardedAssignment && use.left == read) continue;
+                    if (local?.Writes.Contains(parent) == true && use.left == read) continue;
                     if (members.TryGetValue(parent, out var member))
                     {
                         int key = member == RegExpMatchMember.OptionalCapture ? N(use.children).right : use.right;
