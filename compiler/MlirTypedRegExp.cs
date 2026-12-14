@@ -178,6 +178,8 @@ internal sealed partial class MlirCapturePlan
         var stringMatches = new HashSet<int>();
         var writes = new HashSet<int>();
         var pending = new Queue<int>(origins);
+        foreach (var (read, field) in PlainClasses.Reads)
+            if (field.Storage == RegExpStorage) pending.Enqueue(read);
         var recordWork = new Queue<int>();
         var recordValues = new Dictionary<int, MlirPlainClasses.Field[]>();
         var recordBindings = new Dictionary<int, MlirPlainClasses.Field[]>();
@@ -205,6 +207,8 @@ internal sealed partial class MlirCapturePlan
         // Array reads are the only sources of a missing reference in this representation.
         var regexFlow = new List<(int From, int To)>();
         var needsPresent = new HashSet<int>();
+        requiredValues.UnionWith(PlainClasses.PayloadRegExpInputs);
+        needsPresent.UnionWith(PlainClasses.PayloadRegExpInputs);
         var requiredMatchCaptures = new HashSet<int>();
         var undefinedComparisons = new Dictionary<int, int>();
         foreach (int initializer in storedClosures.Keys)
@@ -244,6 +248,8 @@ internal sealed partial class MlirCapturePlan
             var use = N(parent);
             if (use.kind == NodeKind.Property && use.left == id && N(Parent(parent)).kind == NodeKind.Object)
             {
+                if (PlainClasses.PayloadRegExpInputs.Contains(id) &&
+                    PlainClasses.RecordLiterals.ContainsKey(Parent(parent))) continue;
                 if (!AddRecordLiteral(Parent(parent))) return;
                 continue;
             }
@@ -278,6 +284,8 @@ internal sealed partial class MlirCapturePlan
                 }
                 if (use.right == id)
                 {
+                    if (PlainClasses.PayloadRegExpInputs.Contains(id) &&
+                        PlainClasses.Writes.GetValueOrDefault(parent)?.Storage == RegExpStorage) continue;
                     var target = N(use.left);
                     if (target.kind == NodeKind.Name)
                     {

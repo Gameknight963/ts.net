@@ -333,6 +333,17 @@ internal sealed partial class MlirCapturePlan
             result.FinalizeReturnedClosures();
             classVariants?.Clear();
             result.PlainClasses.Select(c, result, variants: classVariants);
+            if (result.PlainClasses.PayloadRegExpInputs.Count != 0)
+            {
+                // A linked field can become provable after the first regex pass.
+                // Retry only when that pass published no storage decisions.
+                if (result.RegExpConstructions.Count != 0)
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. Class regex inputs need a common proof.");
+                result.PlanTypedRegExp(c);
+                if (result.RegExpConstructions.Count == 0)
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. Class regex inputs need proven values.");
+                result.PlanRegExpSplitArrays(c);
+            }
             result.PlanOptionProperties(c, classMethods: true);
             var provedOmissions = result.FindOmittedGuards(c);
             if (omittedGuards == null && provedOmissions.Keys.Any(result.Captured.Contains))

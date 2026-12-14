@@ -30,6 +30,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<(int Left, int Right)> EquivalentPayloadArraySlots = [];
     internal readonly HashSet<int> RawPayloadArraySlots = [];
     internal readonly Dictionary<int, Field[]> PayloadConstructorArguments = [];
+    internal readonly HashSet<int> PayloadRegExpInputs = [];
     int nextPayloadSlot;
     internal readonly Dictionary<int, int> ClassDeclarations = [];
     internal readonly Dictionary<int, FactoryArgument[]> ClassFactoryArguments = [];
@@ -509,6 +510,7 @@ internal sealed partial class MlirPlainClasses
             var publicMethods = new Dictionary<int, int>();
             var functionInitializers = new List<int>();
             var payloadLiterals = new Dictionary<int, Field[]>();
+            var payloadRegExpInputs = new HashSet<int>();
             var payloadBindings = new Dictionary<int, (MlirLexicalBinding Binding, Field[] Layout)>();
             var payloadInputs = new Dictionary<int, Field[]>();
             var payloadFactories = new Dictionary<int, (RootCallSites Sites, Field[] Layout)>();
@@ -1292,7 +1294,8 @@ internal sealed partial class MlirPlainClasses
             Field[] PayloadLiteral(int syntax, Func<int, string> leafStorage = null,
                 Func<int, bool> optionalUndefined = null, Func<int, int, Field[]> recordReference = null) =>
                 EmptyPayloadLiteral(syntax) ? [] : LiteralFields(syntax, c, allowNested: true,
-                    leafStorage: leafStorage, recordReference: recordReference, packedPrimitive: id => N(id).kind == NodeKind.Null ||
+                    leafStorage: id => leafStorage?.Invoke(id) ?? LateRegExpStorage(id),
+                    recordReference: recordReference, packedPrimitive: id => N(id).kind == NodeKind.Null ||
                         N(id).kind == NodeKind.Undefined && optionalUndefined?.Invoke(id) == true);
 
             Field[] ConstructorPayloadLayout(int syntax, int declaredType, int ownerField)
@@ -1399,9 +1402,14 @@ internal sealed partial class MlirPlainClasses
             {
                 if (incoming[syntax] != 1 || RecordLiterals.ContainsKey(syntax) ||
                     !payloadLiterals.TryAdd(syntax, layout)) return false;
-                return layout.All(field => field.Nested == null || (N(field.Initializer).kind == NodeKind.Object
-                    ? RegisterPayloadLiteral(field.Initializer, field.Nested)
-                    : AcceptPayloadInput(field.Initializer, field.Nested)));
+                foreach (var field in layout)
+                {
+                    if (field.Nested != null && !(N(field.Initializer).kind == NodeKind.Object
+                        ? RegisterPayloadLiteral(field.Initializer, field.Nested)
+                        : AcceptPayloadInput(field.Initializer, field.Nested))) return false;
+                    if (field.Storage == MlirCapturePlan.RegExpStorage) payloadRegExpInputs.Add(field.Initializer);
+                }
+                return true;
             }
             bool BindPayload(int declarationId, Field[] layout, int budget)
             {
@@ -1581,7 +1589,11 @@ internal sealed partial class MlirPlainClasses
                 return value.kind is NodeKind.Property or NodeKind.Assign;
             }
 
-            Field[] DescribePayloadReference(int syntax, int depth) => DescribeClosedRecord(syntax, depth, c, ConstantInitializer);
+            string LateRegExpStorage(int syntax) =>
+                beforeRegExp || ownedArrayLayoutsOnly ? null : PayloadRegExpStorage(syntax, c);
+
+            Field[] DescribePayloadReference(int syntax, int depth) =>
+                DescribeClosedRecord(syntax, depth, c, ConstantInitializer, LateRegExpStorage);
 
             bool AcceptConstructorOptions(int actual, Field[] layout)
             {
@@ -1717,11 +1729,13 @@ internal sealed partial class MlirPlainClasses
                         "!tsnet.optional_boolean" => kind == TypeKind.Boolean,
                         "!tsnet.optional_string" => kind == TypeKind.String || value.kind == NodeKind.Undefined,
                         "!tsnet.string" => kind == TypeKind.String && DefinedStringLiteral(write.right, c),
+                        MlirCapturePlan.RegExpStorage => IsDiscardedExpression(writeId, c, captures, incoming),
                         MlirCapturePlan.PrimitiveValueStorage =>
                             value.kind == NodeKind.Null || field.Optional && value.kind == NodeKind.Undefined,
                         _ => false
                     });
                     if (!fits) return false;
+                    if (field.Storage == MlirCapturePlan.RegExpStorage) payloadRegExpInputs.Add(write.right);
                     if (N(receiver).kind == NodeKind.Index) nullableIndices.Add(receiver);
                     if (ExternalRecord(field) && !IsDiscardedExpression(writeId, c, captures, incoming)) return false;
                     if (field.Nested != null) payloadUses.Enqueue((writeId, field.Nested));
@@ -1729,7 +1743,8 @@ internal sealed partial class MlirPlainClasses
                 }
                 if (ExternalRecord(field) && (write.kind != NodeKind.Property || write.left != propertyId)) return false;
                 if (field.Nested != null) payloadUses.Enqueue((propertyId, field.Nested));
-                else if (!ReadOnlyUse(propertyId, c, captures.Parents, stopAtOuterProperty: field.ArraySlot != 0 || PayloadArray(field))) return false;
+                else if (field.Storage != MlirCapturePlan.RegExpStorage &&
+                    !ReadOnlyUse(propertyId, c, captures.Parents, stopAtOuterProperty: field.ArraySlot != 0 || PayloadArray(field))) return false;
                 return reads.TryAdd(propertyId, field);
             }
             bool EmptyRecordListStore(int id) => incoming[id] == 1 && MlirCapturePlan.PlainAssignment(N(id), c) &&
@@ -2492,6 +2507,7 @@ internal sealed partial class MlirPlainClasses
                 if (PayloadArray(field)) PayloadArrayAccesses.Add(write, field);
             }
             foreach (var (syntax, payload) in payloadLiterals) RecordLiterals.Add(syntax, payload);
+            PayloadRegExpInputs.UnionWith(payloadRegExpInputs);
             foreach (var (initializer, field) in payloadArrayInitializers) PayloadArrayInitializers.Add(initializer, field);
             foreach (var (slot, storage) in payloadSlots) PayloadArraySlots.Add(slot, storage);
             EquivalentPayloadArraySlots.UnionWith(equivalentPayloadSlots);

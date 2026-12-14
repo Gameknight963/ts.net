@@ -256,7 +256,8 @@ internal sealed partial class MlirPlainClasses
                 !declaredFields.TryGetValue((target, destination.name), out var field) ||
                 !MlirCapturePlan.IsExplicitUndefined(field.right, c) || InheritedObjectProperty(destination.name, c) ||
                 plan.Fields.ContainsKey((target, destination.name))) continue;
-            if (DescribeClosedRecord(assignment.right, 16, c, constantInitializer) is not {} layout) continue;
+            if (DescribeClosedRecord(assignment.right, 16, c, constantInitializer,
+                leafStorage: syntax => PayloadRegExpStorage(syntax, c)) is not {} layout) continue;
             if (!AddField(owner, child.name, target)) return new();
             plan.Classes.Add(owner);
             plan.Classes.Add(target);
